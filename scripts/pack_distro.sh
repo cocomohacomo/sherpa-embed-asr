@@ -31,8 +31,10 @@ printf '%s\n' "Run scripts/fetch_models.sh (or windows/fetch_models.ps1) before 
   > "$OUT/models/FETCH_ME.txt"
 
 if [[ -d "$ROOT/build" ]]; then
-  find "$ROOT/build" \( -name 'libasr_sherpa_lfm*' -o -name 'asr_sherpa_lfm.dll' \
-    -o -name 'asr_demo_file*' \) 2>/dev/null | while read -r f; do
+  find "$ROOT/build" -maxdepth 1 \( \
+      -name 'libasr_sherpa_lfm.so*' -o -name 'asr_sherpa_lfm.dll' \
+      -o -name 'asr_demo_file' -o -name 'asr_demo_file.exe' \
+    \) 2>/dev/null | while read -r f; do
       cp -a "$f" "$OUT/bin/" || true
     done
 fi
