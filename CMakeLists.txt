@@ -47,7 +47,7 @@ endif()
 
 add_library(asr_sherpa_lfm SHARED
   src/engine.cpp
-  src/diarization_stub.cpp
+  src/diarization.cpp
   src/polish_stub.cpp
 )
 add_library(asr_sherpa_lfm::asr_sherpa_lfm ALIAS asr_sherpa_lfm)

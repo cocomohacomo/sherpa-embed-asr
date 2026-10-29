@@ -66,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.quiet:
             return
         et = ev.get("type")
-        if et in ("partial", "final", "metrics", "speaker", "polished"):
+        if et in ("partial", "final", "metrics", "speaker", "polished", "turn"):
             print(f"[{et}] {json.dumps(ev, ensure_ascii=False)}")
         if et == "final":
             finals.append(ev.get("text") or "")

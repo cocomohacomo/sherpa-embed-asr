@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from .diarization import DiarizationConfig, OnlineSpeakerClusterer
+from .events import SpeakerTurnMerger, TranscriptSegment, TurnOptions
 from .metrics import RtfAccumulator, WallTimer, rss_bytes
 
 EventCallback = Callable[[dict], None]
@@ -30,6 +32,13 @@ class AsrHarnessConfig:
     max_speech_sec: float = 20.0
     rtf_warn_threshold: float = 1.2
     enable_diarization: bool = False
+    # 0 = unbounded (product); never treat as suite hard N=3.
+    max_speakers: int = 0
+    diarization_soft_cap: int = 32
+    diarization_similarity: float = 0.55
+    diarization_speaker_memory: int = 50
+    diarization_gap_seconds: float = 1.0
+    embedding_model: str = "models/wespeaker_zh_cn_cnceleb_resnet34.onnx"
     polish_level: str = "off"
     debug: bool = False
 
@@ -38,6 +47,7 @@ class AsrHarnessConfig:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         asr = data.get("asr", {})
         vad = data.get("vad", {})
+        dia = data.get("diarization", {})
         model_dir = asr.get(
             "model_dir",
             cls.model_dir,
@@ -54,7 +64,26 @@ class AsrHarnessConfig:
             num_threads_asr=int(data.get("num_threads_asr", 2)),
             max_speech_sec=float(data.get("max_speech_sec", 20)),
             rtf_warn_threshold=float(data.get("rtf_warn_threshold", 1.2)),
-            enable_diarization=bool(data.get("enable_diarization", False)),
+            enable_diarization=bool(
+                data.get(
+                    "enable_diarization",
+                    dia.get("enabled", False),
+                )
+            ),
+            max_speakers=int(
+                data.get("max_speakers", dia.get("max_speakers", 0))
+            ),
+            diarization_soft_cap=int(dia.get("soft_cap", 32)),
+            diarization_similarity=float(
+                dia.get("similarity_threshold", 0.55)
+            ),
+            diarization_speaker_memory=int(dia.get("speaker_memory", 50)),
+            diarization_gap_seconds=float(
+                dia.get("speaker_gap_seconds", 1.0)
+            ),
+            embedding_model=str(
+                dia.get("embedding_model", cls.embedding_model)
+            ),
             polish_level=str(data.get("polish_level", "off")),
         )
 
@@ -68,6 +97,8 @@ class AsrHarnessConfig:
             return str((root / path).resolve())
 
         model_dir = _p(self.model_dir)
+        emb = self.embedding_model
+        emb_resolved = _p(emb) if emb else ""
         return AsrHarnessConfig(
             model_dir=model_dir,
             vad_model_path=_p(self.vad_model_path),
@@ -93,6 +124,12 @@ class AsrHarnessConfig:
             max_speech_sec=self.max_speech_sec,
             rtf_warn_threshold=self.rtf_warn_threshold,
             enable_diarization=self.enable_diarization,
+            max_speakers=self.max_speakers,
+            diarization_soft_cap=self.diarization_soft_cap,
+            diarization_similarity=self.diarization_similarity,
+            diarization_speaker_memory=self.diarization_speaker_memory,
+            diarization_gap_seconds=self.diarization_gap_seconds,
+            embedding_model=emb_resolved,
             polish_level=self.polish_level,
             debug=self.debug,
         )
@@ -107,6 +144,12 @@ class SimulateStreamingAsr:
     metrics: RtfAccumulator = field(init=False)
     provider_used: str = field(default="", init=False)
     fell_back_to_cpu: bool = field(default=False, init=False)
+    diarizer: Optional[OnlineSpeakerClusterer] = field(
+        default=None, init=False, repr=False
+    )
+    turn_merger: SpeakerTurnMerger = field(
+        default_factory=SpeakerTurnMerger, init=False, repr=False
+    )
 
     _vad: object = field(default=None, init=False, repr=False)
     _recognizer: object = field(default=None, init=False, repr=False)
@@ -122,6 +165,20 @@ class SimulateStreamingAsr:
         self.metrics = RtfAccumulator(
             warn_threshold=self.config.rtf_warn_threshold
         )
+        self.turn_merger = SpeakerTurnMerger(TurnOptions())
+        if self.config.enable_diarization:
+            self.diarizer = OnlineSpeakerClusterer(
+                DiarizationConfig(
+                    enabled=True,
+                    max_speakers=self.config.max_speakers,
+                    soft_cap=self.config.diarization_soft_cap,
+                    similarity_threshold=self.config.diarization_similarity,
+                    speaker_memory=self.config.diarization_speaker_memory,
+                    speaker_gap_seconds=self.config.diarization_gap_seconds,
+                    embedding_model=self.config.embedding_model,
+                    sample_rate=self.config.sample_rate,
+                )
+            )
 
     def _emit(self, event: dict) -> None:
         if self.on_event:
@@ -214,12 +271,23 @@ class SimulateStreamingAsr:
 
         self.metrics.provider_used = self.provider_used
         self.metrics.fell_back_to_cpu = self.fell_back_to_cpu
+
+        emb_loaded = False
+        if self.diarizer is not None and self.config.embedding_model:
+            emb_loaded = self.diarizer.try_load_embedding_model(
+                self.config.embedding_model
+            )
+
         self._emit(
             {
                 "type": "metrics",
                 "text": "engine_ready",
                 "provider_used": self.provider_used,
                 "fell_back_to_cpu": self.fell_back_to_cpu,
+                "diarization": self.diarizer is not None,
+                "diarization_embedding_loaded": emb_loaded,
+                "max_speakers": self.config.max_speakers,
+                "diarization_soft_cap": self.config.diarization_soft_cap,
                 "rss_bytes": rss_bytes(),
             }
         )
@@ -255,16 +323,34 @@ class SimulateStreamingAsr:
             }
         )
         if is_final:
-            if self.config.enable_diarization:
+            spk_id: Optional[str] = None
+            if self.diarizer is not None:
+                try:
+                    spk_id = self.diarizer.assign(samples, t0, t1)
+                except Exception as exc:  # noqa: BLE001 — fail-open like suite
+                    spk_id = None
+                    self._emit(
+                        {
+                            "type": "metrics",
+                            "text": "diarization_failed",
+                            "warning": str(exc),
+                        }
+                    )
                 self._emit(
                     {
                         "type": "speaker",
-                        "spk_id": "spk_0",
-                        "text": "diarization_stub",
+                        "spk_id": spk_id,
+                        "text": text,
                         "t0": t0,
                         "t1": t1,
+                        "speaker_count": self.diarizer.speaker_count,
                     }
                 )
+                seg = TranscriptSegment(
+                    start=t0, end=t1, text=text, speaker=spk_id
+                )
+                for turn_ev in self.turn_merger.add(seg):
+                    self._emit(turn_ev.to_dict())
             if self.config.polish_level != "off":
                 self._emit(
                     {
@@ -334,6 +420,9 @@ class SimulateStreamingAsr:
     def flush(self) -> None:
         if self._speech_started and self._buffer:
             self._decode(self._buffer, self._partial_t0, self._stream_time, True)
+        if self.diarizer is not None:
+            for turn_ev in self.turn_merger.close_open():
+                self._emit(turn_ev.to_dict())
         self.reset()
 
     def reset(self) -> None:
@@ -342,3 +431,12 @@ class SimulateStreamingAsr:
         self._speech_started = False
         if self._vad is not None:
             self._vad.reset()
+        # Keep diarization prototypes across flush of one utterance buffer;
+        # call reset_diarization() for a fresh speaker space.
+        self.turn_merger = SpeakerTurnMerger(TurnOptions())
+
+    def reset_diarization(self) -> None:
+        """Clear online speaker prototypes (new meeting / session)."""
+        if self.diarizer is not None:
+            self.diarizer.reset()
+        self.turn_merger = SpeakerTurnMerger(TurnOptions())

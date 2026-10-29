@@ -23,8 +23,22 @@
     "joiner": "joiner-epoch-99-avg-1.int8.onnx",
     "tokens": "tokens.txt"
   },
+  "diarization": {
+    "enabled": false,
+    "max_speakers": 0,
+    "soft_cap": 32,
+    "similarity_threshold": 0.55,
+    "speaker_memory": 50,
+    "speaker_gap_seconds": 1.0,
+    "embedding_model": "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+    "note": "max_speakers=0 means unbounded; soft_cap is RSS guard only (do not copy suite hard N=3)"
+  },
   "benchmark": {
     "compare_suite": "https://github.com/cocomohacomo/whisper-diarization-suite",
-    "cer_corpora": ["jsut_basic5000", "common_voice_ja"]
+    "cer_corpora": ["jsut_basic5000", "common_voice_ja"],
+    "cer_gate": 0.1,
+    "rtf_gate": 1.2,
+    "cer_normalize": "suite_normalize_for_cer",
+    "rtf_definition": "processing_seconds / audio_seconds (warmup excluded)"
   }
 }

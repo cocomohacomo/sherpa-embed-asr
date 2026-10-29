@@ -6,6 +6,7 @@
 #define ASR_SHERPA_LFM_ENGINE_HPP_
 
 #include "asr_sherpa_lfm/asr_c_api.h"
+#include "asr_sherpa_lfm/diarization.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -37,6 +38,9 @@ class Engine {
   bool Flush();
   bool Reset();
 
+  void SetDiarizationSoftCap(int32_t max_prototypes);
+  int32_t DiarizationSpeakerCount() const;
+
   const char* LastError() const { return last_error_.c_str(); }
   const EngineStats& Stats() const { return stats_; }
   double Rtf() const;
@@ -48,6 +52,8 @@ class Engine {
   EngineStats stats_;
   AsrEventCallback callback_ = nullptr;
   void* user_data_ = nullptr;
+  std::unique_ptr<OnlineSpeakerClusterer> diarizer_;
+  std::string last_spk_id_;
 
   void Emit(const AsrEvent& event);
   void DecodeBuffer(const std::vector<float>& pcm,
