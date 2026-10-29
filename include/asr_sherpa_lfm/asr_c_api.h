@@ -30,10 +30,11 @@ ASR_API const char* asr_version(void);
 typedef enum AsrEventType {
   ASR_EVENT_PARTIAL = 1,
   ASR_EVENT_FINAL = 2,
-  ASR_EVENT_SPEAKER = 3,   /* Phase 3 stub */
+  ASR_EVENT_SPEAKER = 3,   /* anonymous spk_N (unbounded online) */
   ASR_EVENT_POLISHED = 4,  /* Phase 4 stub */
   ASR_EVENT_METRICS = 5,
-  ASR_EVENT_ERROR = 6
+  ASR_EVENT_ERROR = 6,
+  ASR_EVENT_TURN = 7       /* suite TurnEvent: opened|updated|closed */
 } AsrEventType;
 
 typedef enum AsrPolishLevel {
@@ -69,7 +70,7 @@ typedef struct AsrConfig {
 
 typedef struct AsrEvent {
   AsrEventType type;
-  const char* text;       /* partial/final/polished/error */
+  const char* text;       /* partial/final/polished/error; turn kind */
   const char* spk_id;     /* "spk_N" when diarization on */
   double t0_sec;
   double t1_sec;
@@ -79,6 +80,8 @@ typedef struct AsrEvent {
   int64_t rss_bytes;      /* best-effort; 0 if unknown */
   const char* provider_used;
   int32_t fell_back_to_cpu;
+  int32_t turn_index;     /* ASR_EVENT_TURN index; else -1 */
+  int32_t speaker_count;  /* live prototype count when diarization on */
 } AsrEvent;
 
 typedef void (*AsrEventCallback)(const AsrEvent* event, void* user_data);
@@ -117,10 +120,13 @@ ASR_API int asr_engine_fell_back_to_cpu(const AsrEngine* engine);
 ASR_API double asr_engine_rtf(const AsrEngine* engine);
 ASR_API int64_t asr_engine_segment_count(const AsrEngine* engine);
 
-/* Phase 3/4 stubs (always linked; return unavailable until implemented). */
+/* Diarization: unbounded online clustering (soft_cap = RSS guard only). */
 ASR_API int asr_diarization_available(void);
 ASR_API void asr_diarization_set_soft_cap(AsrEngine* engine,
                                           int32_t max_prototypes);
+ASR_API int32_t asr_diarization_speaker_count(const AsrEngine* engine);
+
+/* Phase 4 stub. */
 ASR_API int asr_polish_available(void);
 ASR_API int asr_polish_request(AsrEngine* engine,
                                AsrPolishLevel level,

@@ -26,6 +26,19 @@ else
   echo "$ASR_DIR present"
 fi
 
+# Optional speaker embedding (Phase 3). Band-energy fingerprint is the fallback.
+EMB_URL="${ASR_EMB_URL:-}"
+if [[ -n "$EMB_URL" ]]; then
+  EMB_NAME="$(basename "$EMB_URL")"
+  if [[ ! -f "$EMB_NAME" ]]; then
+    echo "Fetching speaker embedding: $EMB_NAME"
+    curl -L -o "$EMB_NAME" "$EMB_URL"
+  fi
+else
+  echo "Speaker embedding skipped (set ASR_EMB_URL to fetch WeSpeaker/3D-Speaker ONNX)."
+  echo "Online diarization still works with band-energy fingerprint fallback."
+fi
+
 echo "Models ready under $MODELS"
 ls -la "$MODELS"
 ls -la "$MODELS/$ASR_DIR" | head

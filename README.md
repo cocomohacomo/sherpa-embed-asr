@@ -8,12 +8,13 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 | Targets | RTF ≤ 1.2 · CER < 0.1 · ~3.8 GB laptop (i5-10310U / UHD / OpenVINO) |
 | Baseline compare | [whisper-diarization-suite](https://github.com/cocomohacomo/whisper-diarization-suite) |
 
-## Phase 1 MVP (this tree)
+## Phase 2 (this tree)
 
-- C ABI + C++ engine (VAD + JA Zipformer simulate-streaming, OpenVINO → CPU fallback)
-- Python RTF harness
-- **配布セット** pack scripts + **benchmark app** (suite UI + Zipformer `pipeline_factory`)
-- Diarization / LFM polish: stubs only (Phases 3–4)
+- Phase 1 MVP: C ABI + VAD + JA Zipformer simulate-streaming, OpenVINO → CPU fallback
+- **Online CER gate**: suite-mirrored `normalize_for_cer` + EditOps; JSUT / CV-JA fetch; gate CER < 0.1 / RTF ≤ 1.2
+- **Unbounded online diarization**: anonymous `spk_N` + soft_cap (RSS guard); **not** suite hard N=3
+- Turn events (`opened` / `updated` / `closed`) aligned with suite `TurnEvent`
+- LFM polish: still stub (Phase 4)
 
 ## Quick start
 
@@ -52,10 +53,26 @@ scripts/                  fetch_models, pack_distro (+ windows/)
 csharp/                   DX P/Invoke stub
 ```
 
+### CER gate
+
+```bash
+./scripts/fetch_eval_data.sh 20 jsut_basic5000
+python -m pip install -e "./python[cer]"
+python -m asr_sherpa_lfm.cer_eval --corpus jsut_basic5000 --limit 20 --root . --provider cpu \
+  --json-out benchmark_out/cer_jsut20.json
+```
+
+### Diarization (unbounded)
+
+```bash
+# configs/asr_default.json → enable_diarization / diarization.enabled
+python -m asr_sherpa_lfm.harness testdata/fixtures/sample_16k.wav --root . --provider cpu
+```
+
 ## Known gaps (next phases)
 
-- Phase 2: online CER (JSUT / CV-JA) gate < 0.1
-- Phase 3: unbounded online diarization (`spk_N`)
+- Phase 2/3: CER < 0.1 still needs model tuning (int8 vs int8-fp32 A/B) on target PC
+- Phase 3: WeSpeaker ONNX fetch + richer DER metrics vs suite
 - Phase 4: LFM2.5 polish a→b→c (async)
 - Phase 5: full C# sample + low_mem + official vs-suite report on target PC
 - Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)

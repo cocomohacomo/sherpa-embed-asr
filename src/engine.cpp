@@ -25,7 +25,7 @@ namespace {
 
 constexpr int32_t kSampleRate = 16000;
 constexpr int32_t kVadWindow = 512;
-constexpr const char* kVersion = "0.1.0-mvp";
+constexpr const char* kVersion = "0.2.0-phase2";
 constexpr const char* kDefaultProvider =
     "openvino:configs/openvino-cpu.config";
 
@@ -160,6 +160,15 @@ bool Engine::Init(const AsrConfig& config) {
     return false;
   }
 
+  if (config.enable_diarization) {
+    DiarizationOptions dopt;
+    dopt.max_speakers = config.max_speakers; /* 0 = unbounded */
+    dopt.sample_rate = kSampleRate;
+    diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
+  } else {
+    diarizer_.reset();
+  }
+
 #if !ASR_SHERPA_LFM_HAS_SHERPA
   last_error_ =
       "Built without sherpa-onnx (ASR_SHERPA_LFM_HAS_SHERPA=0). "
@@ -248,9 +257,25 @@ bool Engine::Init(const AsrConfig& config) {
   ready.provider_used = impl_->provider_used.c_str();
   ready.fell_back_to_cpu = stats_.fell_back_to_cpu ? 1 : 0;
   ready.text = "engine_ready";
+  ready.turn_index = -1;
+  ready.speaker_count =
+      diarizer_ ? diarizer_->SpeakerCount() : 0;
   Emit(ready);
   return true;
 #endif
+}
+
+void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
+  if (!diarizer_) {
+    DiarizationOptions dopt;
+    dopt.sample_rate = kSampleRate;
+    diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
+  }
+  diarizer_->SetSoftCap(max_prototypes);
+}
+
+int32_t Engine::DiarizationSpeakerCount() const {
+  return diarizer_ ? diarizer_->SpeakerCount() : 0;
 }
 
 void Engine::DecodeBuffer(const std::vector<float>& pcm,
@@ -299,6 +324,8 @@ void Engine::DecodeBuffer(const std::vector<float>& pcm,
   ev.wall_sec = wall_sec;
   ev.provider_used = impl_->provider_used.c_str();
   ev.fell_back_to_cpu = stats_.fell_back_to_cpu ? 1 : 0;
+  ev.turn_index = -1;
+  ev.speaker_count = DiarizationSpeakerCount();
   Emit(ev);
 
   if (is_final) {
@@ -310,17 +337,43 @@ void Engine::DecodeBuffer(const std::vector<float>& pcm,
     metrics.provider_used = impl_->provider_used.c_str();
     metrics.fell_back_to_cpu = stats_.fell_back_to_cpu ? 1 : 0;
     metrics.text = rtf > impl_->rtf_warn ? "rtf_warn" : "rtf_ok";
+    metrics.turn_index = -1;
+    metrics.speaker_count = DiarizationSpeakerCount();
     Emit(metrics);
 
-    /* Phase 3/4 hooks: emit stub events when enabled in config. */
+    /* Unbounded online diarization (anonymous spk_N; soft_cap only). */
     if (impl_->config.enable_diarization) {
+      if (!diarizer_) {
+        DiarizationOptions dopt;
+        dopt.max_speakers = impl_->config.max_speakers;
+        dopt.sample_rate = kSampleRate;
+        diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
+      }
+      last_spk_id_ = diarizer_->Assign(
+          pcm.data(), static_cast<int32_t>(pcm.size()), t0, t1);
       AsrEvent spk{};
       spk.type = ASR_EVENT_SPEAKER;
-      spk.spk_id = "spk_0";
+      spk.spk_id = last_spk_id_.c_str();
       spk.t0_sec = t0;
       spk.t1_sec = t1;
-      spk.text = "diarization_stub";
+      spk.text = (result && result->text) ? result->text : "";
+      spk.turn_index = -1;
+      spk.speaker_count = diarizer_->SpeakerCount();
       Emit(spk);
+
+      /* Suite-compatible turn lifecycle: opened then closed per final. */
+      AsrEvent turn_open{};
+      turn_open.type = ASR_EVENT_TURN;
+      turn_open.text = "opened";
+      turn_open.spk_id = last_spk_id_.c_str();
+      turn_open.t0_sec = t0;
+      turn_open.t1_sec = t1;
+      turn_open.turn_index = static_cast<int32_t>(stats_.segment_count - 1);
+      turn_open.speaker_count = diarizer_->SpeakerCount();
+      Emit(turn_open);
+      AsrEvent turn_close = turn_open;
+      turn_close.text = "closed";
+      Emit(turn_close);
     }
     if (impl_->config.polish_level != ASR_POLISH_OFF) {
       AsrEvent pol{};
@@ -328,6 +381,7 @@ void Engine::DecodeBuffer(const std::vector<float>& pcm,
       pol.text = (result && result->text) ? result->text : "";
       pol.t0_sec = t0;
       pol.t1_sec = t1;
+      pol.turn_index = -1;
       Emit(pol);
     }
   }
@@ -450,7 +504,7 @@ struct AsrEngine {
 
 extern "C" {
 
-ASR_API const char* asr_version(void) { return "0.1.0-mvp"; }
+ASR_API const char* asr_version(void) { return "0.2.0-phase2"; }
 
 ASR_API void asr_config_init_defaults(AsrConfig* config) {
   if (!config) {
@@ -549,6 +603,21 @@ ASR_API int64_t asr_engine_segment_count(const AsrEngine* engine) {
     return 0;
   }
   return engine->core.Stats().segment_count;
+}
+
+ASR_API void asr_diarization_set_soft_cap(AsrEngine* engine,
+                                          int32_t max_prototypes) {
+  if (!engine) {
+    return;
+  }
+  engine->core.SetDiarizationSoftCap(max_prototypes);
+}
+
+ASR_API int32_t asr_diarization_speaker_count(const AsrEngine* engine) {
+  if (!engine) {
+    return 0;
+  }
+  return engine->core.DiarizationSpeakerCount();
 }
 
 }  /* extern "C" */

@@ -1,12 +1,34 @@
 #!/usr/bin/env bash
-# Phase 2 hook: fetch online JA CER corpora into .eval_cache (gitignored).
+# Fetch online JA CER corpora into .eval_cache (gitignored). Not vendored.
+# P0: JSUT basic5000, Common Voice JA. P1 TEDx is manual.
+#
+# Usage:
+#   ./scripts/fetch_eval_data.sh [limit] [corpus]
+#   ./scripts/fetch_eval_data.sh 50 jsut_basic5000
+#   ./scripts/fetch_eval_data.sh 50 common_voice_ja
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CACHE="${ROOT}/.eval_cache"
+LIMIT="${1:-50}"
+CORPUS="${2:-jsut_basic5000}"
+
 mkdir -p "$CACHE"
-echo "CER corpora are fetched on demand (not vendored)."
-echo "P0: japanese-asr/ja_asr.jsut_basic5000"
-echo "P0: japanese-asr/ja_asr.common_voice_8_0"
-echo "P1: laboroai/TEDxJP-10K (optional)"
-echo "Cache: $CACHE"
-echo "Implement huggingface datasets download in Phase 2 (python -m asr_sherpa_lfm.cer_eval)."
+cd "$ROOT"
+
+export PYTHONPATH="${ROOT}/python${PYTHONPATH:+:$PYTHONPATH}"
+
+if ! python -c "import datasets, soundfile" 2>/dev/null; then
+  echo "Installing datasets + soundfile (CER fetch deps)…"
+  python -m pip install -q 'datasets>=2.14' soundfile huggingface_hub
+fi
+
+echo "Fetching corpus=${CORPUS} limit=${LIMIT} → ${CACHE}"
+python -m asr_sherpa_lfm.cer_eval \
+  --root "$ROOT" \
+  --cache-dir "$CACHE" \
+  --corpus "$CORPUS" \
+  --limit "$LIMIT" \
+  --fetch-only
+
+echo "Done. Cache: $CACHE/$CORPUS"
+ls -la "$CACHE/$CORPUS" | head
