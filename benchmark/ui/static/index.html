@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8"/>
+  <title>asr-sherpa-lfm Benchmark Viewer</title>
+  <style>
+    :root {
+      --bg: #f3efe6;
+      --ink: #1c1915;
+      --accent: #0f5c4c;
+      --panel: #fffdf8;
+    }
+    body {
+      margin: 0;
+      font-family: "IBM Plex Sans JP", "Segoe UI", sans-serif;
+      background:
+        radial-gradient(1200px 600px at 10% -10%, #d9e8e2 0%, transparent 55%),
+        linear-gradient(180deg, #efe8da, var(--bg));
+      color: var(--ink);
+      min-height: 100vh;
+    }
+    main { max-width: 960px; margin: 0 auto; padding: 2.5rem 1.25rem; }
+    h1 { font-size: clamp(1.6rem, 3vw, 2.2rem); letter-spacing: -0.02em; }
+    p.lead { max-width: 40rem; line-height: 1.5; opacity: 0.85; }
+    .panel {
+      background: var(--panel);
+      border: 1px solid #d8d0c2;
+      padding: 1rem 1.1rem;
+      margin-top: 1.25rem;
+    }
+    button, label.file {
+      background: var(--accent);
+      color: #f7fffb;
+      border: 0;
+      padding: 0.55rem 0.9rem;
+      cursor: pointer;
+      font: inherit;
+    }
+    label.file { display: inline-block; }
+    input[type=file] { display: none; }
+    table { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: 0.9rem; }
+    th, td { border-bottom: 1px solid #ddd; padding: 0.4rem; text-align: left; }
+    .muted { opacity: 0.7; font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>asr-sherpa-lfm</h1>
+    <p class="lead">
+      配布セット同梱のオフライン結果ビューアです。
+      <code>benchmark_out/compare.json</code> を読み込み、Zipformer パスと
+      whisper-diarization-suite 基準行を並べます。
+    </p>
+    <div class="panel">
+      <label class="file">compare.json を開く
+        <input id="file" type="file" accept="application/json,.json"/>
+      </label>
+      <p class="muted">CLI: <code>benchmark\\run_benchmark.ps1 -Wav ...</code></p>
+      <div id="table"></div>
+    </div>
+  </main>
+  <script>
+    const el = document.getElementById("file");
+    const table = document.getElementById("table");
+    el.addEventListener("change", async () => {
+      const f = el.files[0];
+      if (!f) return;
+      const rows = JSON.parse(await f.text());
+      if (!Array.isArray(rows) || !rows.length) {
+        table.textContent = "空の結果です";
+        return;
+      }
+      const keys = [...new Set(rows.flatMap(r => Object.keys(r)))].sort();
+      let html = "<table><thead><tr>" + keys.map(k => `<th>${k}</th>`).join("") + "</tr></thead><tbody>";
+      for (const row of rows) {
+        html += "<tr>" + keys.map(k => `<td>${row[k] ?? ""}</td>`).join("") + "</tr>";
+      }
+      html += "</tbody></table>";
+      table.innerHTML = html;
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+{
+  "language": "ja",
+  "provider": "openvino:configs/openvino-cpu.config",
+  "provider_fallback": "cpu",
+  "sample_rate": 16000,
+  "num_threads_asr": 2,
+  "enable_diarization": false,
+  "max_speakers": 0,
+  "polish_level": "off",
+  "polish_residency": "lazy_unload",
+  "max_speech_sec": 20,
+  "rtf_warn_threshold": 1.2,
+  "vad": {
+    "model": "models/silero_vad.int8.onnx",
+    "threshold": 0.5,
+    "min_silence_duration": 0.1,
+    "min_speech_duration": 0.25
+  },
+  "asr": {
+    "model_dir": "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01",
+    "encoder": "encoder-epoch-99-avg-1.int8.onnx",
+    "decoder": "decoder-epoch-99-avg-1.onnx",
+    "joiner": "joiner-epoch-99-avg-1.int8.onnx",
+    "tokens": "tokens.txt"
+  },
+  "benchmark": {
+    "compare_suite": "https://github.com/cocomohacomo/whisper-diarization-suite",
+    "cer_corpora": ["jsut_basic5000", "common_voice_ja"]
+  }
+}

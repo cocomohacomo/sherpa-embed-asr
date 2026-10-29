@@ -1,0 +1,22 @@
+name: smoke
+on:
+  push:
+  pull_request:
+
+jobs:
+  cmake-abi-shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (no sherpa → ABI shell)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Run file demo (expects model/init error without sherpa)
+        run: |
+          set +e
+          LD_LIBRARY_PATH=$PWD/build ./build/asr_demo_file testdata/fixtures/sample_16k.wav --provider cpu
+          test $? -ne 0
+      - name: Python syntax
+        run: |
+          python -m py_compile python/asr_sherpa_lfm/*.py benchmark/run_benchmark.py benchmark/app/*.py

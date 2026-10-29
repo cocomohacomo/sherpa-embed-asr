@@ -1,0 +1,122 @@
+"""RTF / RSS measurement helpers for the JA Zipformer hot path."""
+
+from __future__ import annotations
+
+import os
+import time
+from dataclasses import dataclass, field
+from typing import Optional
+
+
+def rss_bytes() -> int:
+    """Best-effort resident set size in bytes (Linux /proc; else 0)."""
+    try:
+        with open("/proc/self/status", "r", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("VmRSS:"):
+                    parts = line.split()
+                    # kB
+                    return int(parts[1]) * 1024
+    except OSError:
+        pass
+    try:
+        import resource
+
+        usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        # Linux: kB; macOS: bytes
+        if os.uname().sysname == "Darwin":
+            return int(usage)
+        return int(usage) * 1024
+    except Exception:
+        return 0
+
+
+@dataclass
+class RtfSample:
+    """One decoded segment timing sample."""
+
+    audio_sec: float
+    wall_sec: float
+    text: str = ""
+    is_final: bool = True
+
+    @property
+    def rtf(self) -> float:
+        if self.audio_sec <= 0:
+            return 0.0
+        return self.wall_sec / self.audio_sec
+
+
+@dataclass
+class RtfAccumulator:
+    """Aggregate RTF = sum(wall) / sum(audio); gate target ≤ 1.2."""
+
+    warn_threshold: float = 1.2
+    samples: list[RtfSample] = field(default_factory=list)
+    provider_used: str = ""
+    fell_back_to_cpu: bool = False
+
+    def add(
+        self,
+        audio_sec: float,
+        wall_sec: float,
+        text: str = "",
+        is_final: bool = True,
+    ) -> RtfSample:
+        sample = RtfSample(
+            audio_sec=audio_sec,
+            wall_sec=wall_sec,
+            text=text,
+            is_final=is_final,
+        )
+        if is_final:
+            self.samples.append(sample)
+        return sample
+
+    @property
+    def audio_sec_total(self) -> float:
+        return sum(s.audio_sec for s in self.samples)
+
+    @property
+    def wall_sec_total(self) -> float:
+        return sum(s.wall_sec for s in self.samples)
+
+    @property
+    def rtf(self) -> float:
+        audio = self.audio_sec_total
+        if audio <= 0:
+            return 0.0
+        return self.wall_sec_total / audio
+
+    @property
+    def passes_gate(self) -> bool:
+        return self.rtf <= self.warn_threshold
+
+    def summary(self) -> dict:
+        return {
+            "segment_count": len(self.samples),
+            "audio_sec": self.audio_sec_total,
+            "wall_sec": self.wall_sec_total,
+            "rtf": self.rtf,
+            "rtf_warn_threshold": self.warn_threshold,
+            "passes_rtf_gate": self.passes_gate,
+            "provider_used": self.provider_used,
+            "fell_back_to_cpu": self.fell_back_to_cpu,
+            "rss_bytes": rss_bytes(),
+        }
+
+
+class WallTimer:
+    """Context manager for wall-clock seconds."""
+
+    def __init__(self) -> None:
+        self.elapsed: float = 0.0
+        self._t0: Optional[float] = None
+
+    def __enter__(self) -> "WallTimer":
+        self._t0 = time.perf_counter()
+        return self
+
+    def __exit__(self, *args) -> None:
+        assert self._t0 is not None
+        self.elapsed = time.perf_counter() - self._t0

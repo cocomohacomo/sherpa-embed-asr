@@ -1,0 +1,55 @@
+# Benchmark app（配布セット同梱）
+
+Suite UI（window / console / web）を **whisper-diarization-suite**（MIT）から移植し、
+`pipeline_factory` で **asr-sherpa-lfm Zipformer** を駆動します。
+
+## 起動（Windows / 配布セット）
+
+モデル取得後:
+
+```powershell
+cd D:\DX\asr-sherpa-lfm   # または dist\asr-sherpa-lfm
+.\scripts\windows\fetch_models.ps1
+python -m pip install -e .\python
+# 任意: wxPython（ウィンドウ版）, sounddevice（マイク）
+python -m pip install sounddevice
+# 配布ルートにコピーされたランチャ、または開発ツリーから:
+.\benchmark\launchers\asr-bench.cmd
+# または
+python .\benchmark\asr_bench.py --console
+python .\benchmark\asr_bench.py --web
+```
+
+| ランチャ | モード |
+|----------|--------|
+| `asr-bench.cmd` | ウィンドウ（wx 無ければコンソール） |
+| `asr-bench-console.cmd` | コンソール |
+| `asr-bench-web.cmd` | ブラウザ `127.0.0.1` |
+
+## 構成
+
+| パス | 役割 |
+|------|------|
+| `asr_bench.py` | 公式エントリ（Zipformer factory 注入） |
+| `zipformer_pipeline.py` | `EngineHost` 向け RealtimePipeline |
+| `whisper_diarization_suite/benchmark/` | suite UI（engine/gui/console/server） |
+| `whisper_diarization_suite/*.py` | suite 依存の薄いシム |
+| `launchers/*.cmd` | 配布ルート用 |
+| `licenses/` | MIT / Silero / 第三者注意 |
+| `run_benchmark.py` | 軽量 RTF CLI（比較 JSON） |
+
+## ライセンス
+
+- Suite UI / packaging 由来コード: **MIT**（`licenses/SUITE_LICENSE_MIT.txt`）
+- Silero VAD: **MIT**
+- 話者分離 ONNX を同梱する場合のみ **CC BY 4.0**（現状 MVP は Zipformer+VAD のみ。diarization はスタブ）
+- **CC BY-NC の samples/ は同梱しない**
+
+## 環境変数
+
+| 変数 | 意味 |
+|------|------|
+| `ASR_SHERPA_LFM_ROOT` / `WDS_INSTALL_ROOT` | 配布ルート |
+| `ASR_ZIPFORMER_MODEL_DIR` | Zipformer モデル dir |
+| `ASR_VAD_MODEL` | Silero VAD onnx |
+| `OPENVINO_DISABLE_TELEMETRY` | `1`（ランチャが設定） |

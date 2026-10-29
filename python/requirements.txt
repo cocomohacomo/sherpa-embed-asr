@@ -1,0 +1,8 @@
+# Measurement harness only (product API is native C ABI / C#).
+sherpa-onnx>=1.10.0,<3
+numpy>=1.24
+soundfile>=0.12; platform_system!="Windows" or python_version>="3.9"
+
+# Optional Phase 2 CER fetch
+# datasets>=2.18
+# huggingface_hub>=0.22

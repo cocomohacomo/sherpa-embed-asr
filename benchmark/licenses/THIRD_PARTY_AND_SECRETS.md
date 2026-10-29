@@ -1,0 +1,41 @@
+# Licenses, model notices, secrets
+
+## Code in this export
+
+| Item | License | Notes |
+| --- | --- | --- |
+| whisper-diarization-suite (benchmark + packaging scripts) | MIT | `SUITE_LICENSE_MIT.txt` — keep copyright notice when redistributing |
+| Silero VAD (referenced by suite runtime, not copied as ONNX here) | MIT | `silero_vad.LICENSE.txt` — ONNX lives in suite `data/`, not in this export |
+
+## Models used by the *suite* distro (not copied into this export)
+
+Do **not** silently rebundle these without notices. Suite `pack_embed.py` writes `THIRD_PARTY_NOTICES.md` into the embed folder:
+
+| Asset | Provenance | License |
+| --- | --- | --- |
+| `models/whisper-large-v3-turbo-ov-int8/` | OpenAI Whisper large-v3-turbo → OpenVINO IR | MIT (Whisper) — **replace with Zipformer/sherpa-onnx assets for asr-sherpa-lfm** |
+| `models/diarization/segmentation-community-1.onnx` | pyannote community-1 (ONNX conversion) | **CC BY 4.0** (attribution required) |
+| `models/diarization/embedding_encoder.onnx` (+ optional `resnet_seg_1_*.npy`) | pyannote community-1 embedding split | **CC BY 4.0** |
+| Silero VAD ONNX in package `data/` | snakers4/silero-vad (+ faster-whisper vad.py ancestry) | MIT |
+
+## Do not redistribute from suite tree
+
+| Path | Why |
+| --- | --- |
+| `samples/` (IngCrowd dialogue, etc.) | **CC BY-NC 4.0** — suite pack intentionally excludes these from embed zips |
+| HF conversion-time weights / CT2 trees | Not part of offline embed; export scripts may need Hub access on a *dev* machine only |
+
+## Secrets / telemetry / credentials
+
+| Item | Status |
+| --- | --- |
+| API keys / HF tokens in benchmark app | **None** in benchmark sources. Hub is only for optional `wds export-asr` / wheel fetch on a networked *build* machine |
+| `OPENVINO_DISABLE_TELEMETRY=1` | Set by suite launchers / package init — preserve in asr-sherpa-lfm launchers |
+| Telemetry / cloud endpoints in bench UI | Browser UI is local-only (`127.0.0.1`); no third-party CDN |
+| Git remotes | Use public `https://github.com/cocomohacomo/whisper-diarization-suite` — never paste CI `x-access-token` URLs into docs |
+
+## Optional GUI dep
+
+| Package | Notes |
+| --- | --- |
+| `wxPython>=4.2.1` | `pyproject` extra `gui` — not required for console/web; wheel fetched by `scripts/fetch_wheels.py` for Windows embed |
