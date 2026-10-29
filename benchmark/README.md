@@ -1,69 +1,55 @@
 # Benchmark app（配布セット同梱）
 
-Windows `D:\DX\asr-sherpa-lfm` および GitHub 配布物に含める **比較ベンチマークアプリ**です。
+Suite UI（window / console / web）を **whisper-diarization-suite**（MIT）から移植し、
+`pipeline_factory` で **asr-sherpa-lfm Zipformer** を駆動します。
 
-## 目的
+## 起動（Windows / 配布セット）
 
-| 軸 | asr-sherpa-lfm | whisper-diarization-suite（基準） |
-|----|----------------|-------------------------------------|
-| RTF / 壁時計 | ≤ 1.2 目標（VAD+ASR） | 同一 WAV で計測 |
-| CER | < 0.1（Phase 2） | 同一正規化 |
-| RSS | ライブラリ設計 ~1.2 GB | 同機比較 |
-| Diarization | Phase 3（匿名 `spk_N`） | 定性比較可 |
-| リアルタイム | simulate-streaming | 非対応項目は **N/A** |
-
-基準リポ: https://github.com/cocomohacomo/whisper-diarization-suite  
-Cursor environment（suite 側）: `e891a5ac-bd88-11f1-977f-f6b8f2fcf9b2`
-
-## 配布セット内の位置
-
-```text
-asr-sherpa-lfm-dist/          # scripts/pack_distro.(sh|ps1) の出力
-  bin/                        # asr_sherpa_lfm.dll / .so + demos
-  include/                    # C ABI
-  configs/
-  models/                     # fetch 後に配置（巨大ファイルは別 DL）
-  python/                     # 計測ハーネス
-  benchmark/                  # ← 本アプリ
-    run_benchmark.py          # CLI エントリ
-    run_benchmark.ps1         # Windows ランチャ
-    app/                      # 薄い UI / レポート生成
-    ui/static/index.html      # ローカル結果ビューア（オフライン）
-  docs/
-```
-
-## 使い方（Windows）
+モデル取得後:
 
 ```powershell
-cd D:\DX\asr-sherpa-lfm
+cd D:\DX\asr-sherpa-lfm   # または dist\asr-sherpa-lfm
 .\scripts\windows\fetch_models.ps1
 python -m pip install -e .\python
-.\benchmark\run_benchmark.ps1 -Wav .\testdata\fixtures\sample_16k.wav
+# 任意: wxPython（ウィンドウ版）, sounddevice（マイク）
+python -m pip install sounddevice
+# 配布ルートにコピーされたランチャ、または開発ツリーから:
+.\benchmark\launchers\asr-bench.cmd
+# または
+python .\benchmark\asr_bench.py --console
+python .\benchmark\asr_bench.py --web
 ```
 
-Suite と比較する場合（ローカルに clone 済み）:
+| ランチャ | モード |
+|----------|--------|
+| `asr-bench.cmd` | ウィンドウ（wx 無ければコンソール） |
+| `asr-bench-console.cmd` | コンソール |
+| `asr-bench-web.cmd` | ブラウザ `127.0.0.1` |
 
-```powershell
-$env:WHISPER_DIARIZATION_SUITE_ROOT = "D:\DX\whisper-diarization-suite"
-.\benchmark\run_benchmark.ps1 -Wav .\testdata\fixtures\sample_16k.wav -CompareSuite
-```
-
-## エントリポイント
+## 構成
 
 | パス | 役割 |
 |------|------|
-| `benchmark/run_benchmark.py` | 公式 CLI（Zipformer パス必須） |
-| `benchmark/run_benchmark.ps1` | Windows 配布用ラッパ |
-| `benchmark/app/report.py` | JSON → HTML/CSV レポート |
-| `python/asr_sherpa_lfm/compare_suite.py` | suite アダプタ |
+| `asr_bench.py` | 公式エントリ（Zipformer factory 注入） |
+| `zipformer_pipeline.py` | `EngineHost` 向け RealtimePipeline |
+| `whisper_diarization_suite/benchmark/` | suite UI（engine/gui/console/server） |
+| `whisper_diarization_suite/*.py` | suite 依存の薄いシム |
+| `launchers/*.cmd` | 配布ルート用 |
+| `licenses/` | MIT / Silero / 第三者注意 |
+| `run_benchmark.py` | 軽量 RTF CLI（比較 JSON） |
 
-## Suite 移植メモ（MVP）
+## ライセンス
 
-2026-10-29 時点で本エージェントから `whisper-diarization-suite` GitHub へは **認証・可視性の都合で clone 不可**でした。  
-そのため本ディレクトリは:
+- Suite UI / packaging 由来コード: **MIT**（`licenses/SUITE_LICENSE_MIT.txt`）
+- Silero VAD: **MIT**
+- 話者分離 ONNX を同梱する場合のみ **CC BY 4.0**（現状 MVP は Zipformer+VAD のみ。diarization はスタブ）
+- **CC BY-NC の samples/ は同梱しない**
 
-1. スイート想定 CLI パスを探索するアダプタ（`compare_suite.py`）
-2. asr-sherpa-lfm 側の完全な計測パイプライン
-3. 同一メトリクス表スキーマ
+## 環境変数
 
-を先に配布セットへ載せています。スイート本体の UI/スクリプトが取得でき次第、`benchmark/app/suite_adapter.py` を実エントリに合わせて差し替えます（メトリクス列は維持）。
+| 変数 | 意味 |
+|------|------|
+| `ASR_SHERPA_LFM_ROOT` / `WDS_INSTALL_ROOT` | 配布ルート |
+| `ASR_ZIPFORMER_MODEL_DIR` | Zipformer モデル dir |
+| `ASR_VAD_MODEL` | Silero VAD onnx |
+| `OPENVINO_DISABLE_TELEMETRY` | `1`（ランチャが設定） |

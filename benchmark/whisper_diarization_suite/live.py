@@ -1,0 +1,170 @@
+"""LiveTranscriber shim over ZipformerRealtimePipeline + microphone."""
+
+from __future__ import annotations
+
+import threading
+import time
+import wave
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+
+from whisper_diarization_suite.audio.capture import MicrophoneStream
+from whisper_diarization_suite.audio.level import LevelMeter
+from whisper_diarization_suite.types import TranscriptResult, TranscriptSegment
+
+
+@dataclass
+class LiveStatus:
+    backlog_seconds: float = 0.0
+    asr_device: str = "CPU"
+    capturing: bool = True
+
+
+class LiveTranscriber:
+    def __init__(
+        self,
+        pipeline: Any,
+        *,
+        device: int | str | None = None,
+        record_path: Path | None = None,
+        journal_path: Path | None = None,
+        on_segment: Callable[[TranscriptSegment], None] | None = None,
+        on_capture_lost: Callable[[str], None] | None = None,
+        on_capture_restored: Callable[[str], None] | None = None,
+        on_capture_end: Callable[[], None] | None = None,
+        stream: Any | None = None,
+    ) -> None:
+        self._pipeline = pipeline
+        self._device = device
+        self._record_path = record_path
+        self._journal_path = journal_path
+        self._on_segment = on_segment
+        self._on_capture_lost = on_capture_lost
+        self._on_capture_restored = on_capture_restored
+        self._on_capture_end = on_capture_end
+        self._external_stream = stream
+        self._stop = threading.Event()
+        self._paused = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._meter = LevelMeter(16000)
+        self._heard = 0.0
+        self._paused_seconds = 0.0
+        self._segments: list[TranscriptSegment] = []
+        self._capturing = False
+        self._wav: wave.Wave_write | None = None
+
+    def start(self) -> None:
+        self._stop.clear()
+        self._paused.clear()
+        self._thread = threading.Thread(target=self._run, name="zipformer-live", daemon=True)
+        self._thread.start()
+
+    def pause(self) -> None:
+        self._paused.set()
+
+    def resume(self) -> None:
+        self._paused.clear()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(15.0)
+        if self._on_capture_end:
+            self._on_capture_end()
+
+    @property
+    def paused(self) -> bool:
+        return self._paused.is_set()
+
+    @property
+    def capturing(self) -> bool:
+        return self._capturing
+
+    @property
+    def heard_seconds(self) -> float:
+        return self._heard
+
+    @property
+    def paused_seconds(self) -> float:
+        return self._paused_seconds
+
+    @property
+    def input_level(self):
+        return self._meter.level()
+
+    def describe(self) -> str:
+        return f"device={self._device!r}"
+
+    def status(self) -> LiveStatus:
+        return LiveStatus(
+            backlog_seconds=float(getattr(self._pipeline, "realtime_lag_seconds", 0.0)),
+            asr_device=str(getattr(self._pipeline, "asr_device", "CPU")),
+            capturing=self._capturing,
+        )
+
+    def result(self) -> TranscriptResult:
+        text = "".join(s.text for s in self._segments)
+        return TranscriptResult(
+            segments=list(self._segments),
+            audio_seconds=self._heard,
+            processing_seconds=getattr(self._pipeline.stats, "total", 0.0),
+            text=text,
+        )
+
+    def _run(self) -> None:
+        stream = self._external_stream
+        owns = stream is None
+        if owns:
+            stream = MicrophoneStream(device=self._device)
+            stream.__enter__()
+        self._capturing = True
+        if self._record_path is not None:
+            self._wav = wave.open(str(self._record_path), "wb")
+            self._wav.setnchannels(1)
+            self._wav.setsampwidth(2)
+            self._wav.setframerate(16000)
+        engine = getattr(self._pipeline, "streaming_engine", None)
+        try:
+            stop = self._stop
+            for frame in stream.frames(stop):
+                if self._paused.is_set():
+                    t0 = time.monotonic()
+                    while self._paused.is_set() and not stop.is_set():
+                        time.sleep(0.05)
+                    self._paused_seconds += time.monotonic() - t0
+                if stop.is_set():
+                    break
+                self._meter.update(frame)
+                self._heard += len(frame) / 16000.0
+                if self._wav is not None:
+                    pcm = np.clip(frame, -1, 1)
+                    self._wav.writeframes((pcm * 32767).astype(np.int16).tobytes())
+                if engine is not None:
+                    before = len(getattr(engine, "_finals", []))
+                    engine.push_pcm(frame)
+                    # Collect new finals via pipeline helper if present
+                    finals = getattr(self._pipeline, "drain_live_finals", lambda: [])()
+                    for seg in finals:
+                        self._segments.append(seg)
+                        if self._on_segment:
+                            self._on_segment(seg)
+                _ = before
+            if engine is not None:
+                engine.flush()
+                for seg in getattr(self._pipeline, "drain_live_finals", lambda: [])():
+                    self._segments.append(seg)
+                    if self._on_segment:
+                        self._on_segment(seg)
+        finally:
+            self._capturing = False
+            if self._wav is not None:
+                self._wav.close()
+                self._wav = None
+            if owns:
+                try:
+                    stream.__exit__(None, None, None)
+                except Exception:
+                    pass

@@ -1,0 +1,882 @@
+"""ベンチマークアプリの状態（エンジンの読み込み・ファイル・リアルタイム・マイクテスト）。
+
+HTTP の層から切り離してあり、テストでは偽のパイプラインと偽のマイクを渡す。
+パイプラインで同時に動かせる文字起こしは 1 つなので、ファイルとリアルタイムは
+排他にする（``BusyError``）。マイクテストはモデルを使わないので、読み込み中でも動く。
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Future
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from whisper_diarization_suite.audio.level import LevelMeter
+from whisper_diarization_suite.benchmark.requirements import evaluate_requirements
+from whisper_diarization_suite.diagnostics import Diagnostic
+from whisper_diarization_suite.live import LiveTranscriber
+from whisper_diarization_suite.pipeline import RealtimePipeline
+from whisper_diarization_suite.protocols import CaptureStream
+from whisper_diarization_suite.timing import StageTimes
+from whisper_diarization_suite.turns import (
+    MergedTurn,
+    SpeakerTurnMerger,
+    TurnOptions,
+    merge_speaker_turns,
+)
+from whisper_diarization_suite.types import TranscriptResult, TranscriptSegment
+
+_log = logging.getLogger(__name__)
+
+DEVICES = ("AUTO", "GPU", "CPU")
+# 状態の問い合わせがこの秒数途絶えたら、ブラウザを閉じたとみなしてマイクを止める。
+IDLE_STOP_SECONDS = 60.0
+# リアルタイムの状態を記録する間隔。
+SAMPLE_SECONDS = 1.0
+# 終了時の待ち方。溜まった音声の処理は少しだけ待ち、残りは捨てて止める（パイプラインの
+# close() が中断する）。読み込み中（GPU のコンパイルは止められない）は長く待たない。
+_FINISH_GRACE_SECONDS = 10.0
+_FINISH_RECORD_SECONDS = 10.0
+CLOSE_TIMEOUT_SECONDS = 30.0
+_CLOSE_WHILE_LOADING_SECONDS = 2.0
+# 警告の表示に残す件数。
+MAX_EVENTS = 200
+# リアルタイムの判定: 遅れがこれを超えたら「追いついていない」。
+LAG_LIMIT_SECONDS = 30.0
+# 画面から変えられる発話のまとめ方（TurnOptions の項目）と、秒の上限。
+_TURN_NUMBERS = ("max_gap_seconds", "max_turn_seconds", "backchannel_seconds")
+_TURN_FLAGS = ("merge_unknown", "absorb_backchannel")
+_TURN_MAX_SECONDS = 3600.0
+
+
+class BusyError(RuntimeError):
+    """別の処理の最中で始められない（HTTP では 409）。"""
+
+
+PipelineFactory = Callable[[str], RealtimePipeline]
+StreamFactory = Callable[[int | str | None], CaptureStream]
+
+
+def default_pipeline_factory(device: str) -> RealtimePipeline:
+    """asr-sherpa-lfm 既定: JA Zipformer (+ OpenVINO EP when available)."""
+    # Import from distro benchmark root (sibling of whisper_diarization_suite/).
+    from zipformer_pipeline import zipformer_pipeline_factory
+
+    return zipformer_pipeline_factory(device)
+
+
+def default_stream_factory(device: int | str | None) -> CaptureStream:
+    """マイクテスト用に、つなぎ直しをしない素の取り込みを開く。"""
+    from whisper_diarization_suite.audio.capture import MicrophoneStream
+
+    return MicrophoneStream(device=device)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _stages(times: StageTimes) -> dict[str, float]:
+    data = {key: round(float(value), 3) for key, value in asdict(times).items()}
+    data["rtf"] = round(times.rtf, 3)
+    return data
+
+
+@dataclass
+class _FileJob:
+    name: str
+    state: str = "running"  # running / done / failed
+    started: float = field(default_factory=time.monotonic)
+    error: str | None = None
+    run: dict[str, Any] | None = None
+
+
+@dataclass
+class _Live:
+    transcriber: LiveTranscriber
+    device: int | str | None
+    started_at: str
+    started: float = field(default_factory=time.monotonic)
+    state: str = "running"  # running / stopping / done / failed
+    error: str | None = None
+    segments: list[TranscriptSegment] = field(default_factory=list)
+    max_lag: float = 0.0
+    max_backlog: float = 0.0
+    max_shedding: int = 0
+    devices: list[str] = field(default_factory=list)
+    timeline: list[dict[str, float]] = field(default_factory=list)
+    record_dir: Path | None = None
+    # 停止の後始末（溜まった音声の処理）をしているスレッド。close() はこれを待つ。
+    finisher: threading.Thread | None = None
+
+
+@dataclass
+class _MicTest:
+    device: int | str | None
+    meter: LevelMeter
+    stop: threading.Event = field(default_factory=threading.Event)
+    error: str | None = None
+    thread: threading.Thread | None = None
+
+
+class EngineHost:
+    """ベンチマークアプリの全状態。HTTP の各要求から呼ばれる（スレッド安全）。"""
+
+    def __init__(
+        self,
+        *,
+        pipeline_factory: PipelineFactory = default_pipeline_factory,
+        stream_factory: StreamFactory = default_stream_factory,
+        live_stream_factory: StreamFactory | None = None,
+        system_info: Callable[[], dict[str, Any]] | None = None,
+        idle_stop_seconds: float = IDLE_STOP_SECONDS,
+        sample_rate: int = 16000,
+    ) -> None:
+        if system_info is None:
+            from whisper_diarization_suite.benchmark.sysinfo import collect_system_info
+
+            system_info = collect_system_info
+        self._pipeline_factory = pipeline_factory
+        self._stream_factory = stream_factory
+        # None ならマイク（LiveTranscriber が開く）。テストでは偽の音源を渡す。
+        self._live_stream_factory = live_stream_factory
+        self._system_info = system_info
+        self._idle_stop_seconds = idle_stop_seconds
+        self._sample_rate = sample_rate
+        self._lock = threading.RLock()
+        self._pipeline: RealtimePipeline | None = None
+        self._device = "AUTO"
+        self._loading: Future[float] | None = None
+        # パイプラインを作り直している最中（閉じてから start_warmup() まで）。
+        self._switching = False
+        self._load_started = 0.0
+        self._load_error: str | None = None
+        self._load_seconds: float | None = None
+        self._warmup_breakdown: dict[str, float] = {}
+        self._loads: list[dict[str, Any]] = []
+        self._file: _FileJob | None = None
+        self._live: _Live | None = None
+        self._mictest: _MicTest | None = None
+        self._runs: list[dict[str, Any]] = []
+        # 発話のまとめ方。変えると、記録済みの結果の発話も区間から作り直す。
+        self._turn_options = TurnOptions()
+        self._events: list[dict[str, Any]] = []
+        self._event_serial = 0
+        self._system: dict[str, Any] | None = None
+        self._last_seen = time.monotonic()
+        self._closed = threading.Event()
+        # close() を始めたら真（新しい読み込みを断る）。released は close() の結果。
+        self._closing = False
+        self._released: bool | None = None
+        self._close_lock = threading.Lock()  # close() を同時に 2 回走らせない
+        self._temp = Path(tempfile.mkdtemp(prefix="wds-benchmark-"))
+        self._watchdog = threading.Thread(target=self._watch, name="wds-bench-watchdog", daemon=True)
+        self._watchdog.start()
+
+    # --- 環境 ------------------------------------------------------------------
+
+    def system(self, *, refresh: bool = False) -> dict[str, Any]:
+        with self._lock:
+            cached = self._system
+        if cached is not None and not refresh:
+            return cached
+        info = dict(self._system_info())
+        info["requirements"] = evaluate_requirements(info)
+        with self._lock:
+            self._system = info
+        return info
+
+    @property
+    def temp_dir(self) -> Path:
+        """アップロードと録音を置く一時フォルダ（終了時に消す）。"""
+        return self._temp
+
+    # --- エンジンの読み込み ---------------------------------------------------------
+
+    def load(self, device: str = "AUTO") -> None:
+        """パイプラインを作り直して読み込みを始める（すぐ戻る）。"""
+        device = device.upper()
+        if device not in DEVICES:
+            raise ValueError(f"デバイスは {' / '.join(DEVICES)} のどれかです。")
+        with self._lock:
+            if self._closing:
+                raise BusyError("終了しています。")
+            self._refuse_if_transcribing()
+            if self._switching or (self._loading is not None and not self._loading.done()):
+                raise BusyError("モデルを読み込んでいます。終わってから切り替えてください。")
+            old, self._pipeline = self._pipeline, None
+            self._switching = True
+            self._device = device
+            self._load_error = None
+            self._load_seconds = None
+            self._warmup_breakdown = {}
+            self._load_started = time.monotonic()
+        try:
+            self._switch(old, device)
+        finally:
+            with self._lock:
+                self._switching = False
+
+    def _switch(self, old: RealtimePipeline | None, device: str) -> None:
+        if old is not None:
+            old.close()
+        started = self._load_started
+        try:
+            pipeline = self._pipeline_factory(device)
+        except Exception as exc:  # noqa: BLE001 - 欠落なども画面に出す
+            with self._lock:
+                self._load_error = f"{type(exc).__name__}: {exc}"
+                self._record_load(device, None, started)
+            return
+        pipeline.on_diagnostic = self._diagnostic
+        with self._lock:
+            if self._closing:
+                # 作っている間に close() が始まった: 読み込まずに手放す。
+                _close_quietly(pipeline, _CLOSE_WHILE_LOADING_SECONDS)
+                return
+            self._pipeline = pipeline
+            try:
+                self._loading = pipeline.start_warmup()
+            except Exception as exc:  # noqa: BLE001 - 画面に出す
+                self._load_error = f"{type(exc).__name__}: {exc}"
+                self._record_load(device, None, started)
+                return
+            self._loading.add_done_callback(lambda future: self._loaded(pipeline, future))
+
+    def _loaded(self, pipeline: RealtimePipeline, future: Future[float]) -> None:
+        with self._lock:
+            if pipeline is not self._pipeline:
+                return
+            error = (
+                RuntimeError("読み込みが取り消されました。") if future.cancelled() else future.exception()
+            )
+            if error is not None:
+                self._load_error = f"{type(error).__name__}: {error}"
+            else:
+                self._load_seconds = time.monotonic() - self._load_started
+                self._warmup_breakdown = dict(getattr(pipeline, "warmup_breakdown", {}))
+            self._record_load(self._device, pipeline, self._load_started)
+
+    def _record_load(self, device: str, pipeline: RealtimePipeline | None, started: float) -> None:
+        self._loads.append(
+            {
+                "at": _now(),
+                "requested_device": device,
+                "asr_device": None if pipeline is None or self._load_error else pipeline.asr_device,
+                "seconds": None if self._load_error else round(time.monotonic() - started, 2),
+                "breakdown": {key: round(value, 2) for key, value in self._warmup_breakdown.items()},
+                "error": self._load_error,
+            }
+        )
+
+    def _ready_pipeline(self) -> RealtimePipeline:
+        pipeline = self._pipeline
+        if pipeline is None:
+            raise BusyError(self._load_error or "エンジンを読み込んでいません。")
+        if not pipeline.ready:
+            raise BusyError(self._load_error or "モデルを読み込んでいます。準備ができるまで待ってください。")
+        return pipeline
+
+    def _refuse_if_transcribing(self) -> None:
+        if self._file is not None and self._file.state == "running":
+            raise BusyError("ファイルを文字起こししています。")
+        if self._live is not None and self._live.state in ("running", "stopping"):
+            raise BusyError("リアルタイム文字起こしの最中です。停止してください。")
+
+    # --- ファイル ----------------------------------------------------------------
+
+    def start_file(self, path: Path, name: str, *, remove: bool = True) -> None:
+        """音声ファイルを文字起こしする。
+
+        ``remove`` が真なら終わったら消す（画面から受け取って一時フォルダに置いたもの）。
+        コンソール版は利用者のファイルをそのまま渡すので偽にする。
+        """
+        with self._lock:
+            try:
+                self._refuse_if_transcribing()
+                pipeline = self._ready_pipeline()
+            except BaseException:
+                if remove:
+                    path.unlink(missing_ok=True)
+                raise
+            job = _FileJob(name=name)
+            self._file = job
+        threading.Thread(
+            target=self._run_file, args=(pipeline, job, path, remove), name="wds-bench-file", daemon=True
+        ).start()
+
+    def _run_file(self, pipeline: RealtimePipeline, job: _FileJob, path: Path, remove: bool = True) -> None:
+        started_at = _now()
+        try:
+            result = pipeline.transcribe_file(path)
+        except Exception as exc:  # noqa: BLE001 - 失敗も画面とレポートに出す
+            with self._lock:
+                job.state, job.error = "failed", f"{type(exc).__name__}: {exc}"
+                self._runs.append(
+                    {"kind": "file", "name": job.name, "started_at": started_at, "error": job.error}
+                )
+            return
+        finally:
+            if remove:
+                path.unlink(missing_ok=True)
+        stats = pipeline.stats
+        with self._lock:
+            job.state = "done"
+            job.run = {
+                "kind": "file",
+                "name": job.name,
+                "started_at": started_at,
+                "asr_device": pipeline.asr_device,
+                "audio_seconds": round(result.audio_seconds, 2),
+                "processing_seconds": round(result.processing_seconds, 2),
+                "rtf": round(result.rtf, 3),
+                "meets_realtime_budget": result.meets_realtime_budget,
+                "stages": _stages(stats),
+                "warnings": list(result.warnings),
+                "segments": [segment.to_dict() for segment in result.segments],
+                "turns": _turn_dicts(merge_speaker_turns(result.segments, self._turn_options)),
+                "text": result.text,
+            }
+            self._runs.append(job.run)
+
+    # --- リアルタイム --------------------------------------------------------------
+
+    def start_live(self, device: int | str | None = None, *, record: bool = False) -> None:
+        # マイクテストは同じマイクを開いているので、先に止める。
+        self.stop_mictest()
+        with self._lock:
+            self._refuse_if_transcribing()
+            pipeline = self._ready_pipeline()
+            record_dir: Path | None = None
+            if record:
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                record_dir = self._temp / f"live-{stamp}-{len(self._runs)}"
+                record_dir.mkdir()
+            holder: dict[str, _Live] = {}
+            stream = None if self._live_stream_factory is None else self._live_stream_factory(device)
+            transcriber = LiveTranscriber(
+                pipeline,
+                device=device,
+                record_path=None if record_dir is None else record_dir / "mic.wav",
+                journal_path=None if record_dir is None else record_dir / "mic.jsonl",
+                on_segment=lambda segment: self._live_segment(holder, segment),
+                on_capture_lost=lambda reason: self._event("capture_lost", reason, "capture"),
+                on_capture_restored=lambda name: self._event("capture_restored", name, "capture"),
+                on_capture_end=lambda: self._event(
+                    "capture_end", "マイクが止まりました。停止して結果を確定してください。", "capture"
+                ),
+                stream=stream,
+            )
+            transcriber.start()  # 開けなければ CaptureError（HTTP で 400 にする）
+            live = _Live(transcriber, device, _now(), record_dir=record_dir)
+            holder["live"] = live
+            self._live = live
+            self._last_seen = time.monotonic()
+        threading.Thread(target=self._sample_live, args=(live,), name="wds-bench-live", daemon=True).start()
+
+    def _live_segment(self, holder: dict[str, _Live], segment: TranscriptSegment) -> None:
+        with self._lock:
+            live = holder.get("live")
+            if live is not None:
+                live.segments.append(segment)
+
+    def _sample_live(self, live: _Live) -> None:
+        pipeline = self._pipeline
+        while live.state == "running" and not self._closed.is_set():
+            self._sample(live, pipeline)
+            time.sleep(SAMPLE_SECONDS)
+
+    def _sample(self, live: _Live, pipeline: RealtimePipeline | None) -> None:
+        try:
+            status = live.transcriber.status()
+        except Exception:  # noqa: BLE001 - 止めた直後など
+            return
+        lag = 0.0 if pipeline is None else float(pipeline.realtime_lag_seconds)
+        shedding = 0 if pipeline is None else int(pipeline.shedding_level)
+        with self._lock:
+            live.max_lag = max(live.max_lag, lag)
+            live.max_backlog = max(live.max_backlog, status.backlog_seconds)
+            live.max_shedding = max(live.max_shedding, shedding)
+            if status.asr_device not in live.devices:
+                live.devices.append(status.asr_device)
+            live.timeline.append(
+                {
+                    "t": round(time.monotonic() - live.started, 1),
+                    "lag": round(lag, 2),
+                    "backlog": round(status.backlog_seconds, 2),
+                    "shedding": shedding,
+                }
+            )
+
+    def pause_live(self) -> None:
+        self._running_live().transcriber.pause()
+
+    def resume_live(self) -> None:
+        self._running_live().transcriber.resume()
+
+    def stop_live(self) -> None:
+        """取り込みを止め、溜まった音声を別スレッドで処理し切る（すぐ戻る）。"""
+        with self._lock:
+            live = self._running_live()
+            live.state = "stopping"
+            live.finisher = threading.Thread(
+                target=self._finish_live, args=(live,), name="wds-bench-stop", daemon=True
+            )
+        live.finisher.start()
+
+    def _running_live(self) -> _Live:
+        live = self._live
+        if live is None or live.state != "running":
+            raise BusyError("リアルタイム文字起こしは動いていません。")
+        return live
+
+    def _finish_live(self, live: _Live) -> None:
+        pipeline = self._pipeline
+        error: str | None = None
+        try:
+            live.transcriber.stop()
+        except Exception as exc:  # noqa: BLE001 - 途中までの区間と記録は残す
+            error = f"{type(exc).__name__}: {exc}"
+        result: TranscriptResult | None
+        try:
+            result = live.transcriber.result()
+        except Exception:  # noqa: BLE001
+            result = None
+        stats = None if pipeline is None else pipeline.stats
+        with self._lock:
+            live.state, live.error = ("failed" if error else "done"), error
+            heard = live.transcriber.heard_seconds
+            compute_rtf = None if stats is None else round(stats.rtf, 3)
+            dropped = 0.0 if pipeline is None else round(pipeline.dropped_audio_seconds, 2)
+            verdict = live_verdict(
+                compute_rtf=compute_rtf,
+                max_lag=live.max_lag,
+                max_shedding=live.max_shedding,
+                dropped_seconds=dropped,
+            )
+            self._runs.append(
+                {
+                    "kind": "live",
+                    "started_at": live.started_at,
+                    "device": live.device,
+                    "heard_seconds": round(heard, 2),
+                    "paused_seconds": round(live.transcriber.paused_seconds, 2),
+                    "asr_devices": list(live.devices),
+                    "compute_rtf": compute_rtf,
+                    "max_lag_seconds": round(live.max_lag, 2),
+                    "max_backlog_seconds": round(live.max_backlog, 2),
+                    "max_shedding_level": live.max_shedding,
+                    "dropped_seconds": dropped,
+                    "verdict": verdict,
+                    "stages": None if stats is None else _stages(stats),
+                    "timeline": list(live.timeline),
+                    "warnings": [] if result is None else list(result.warnings),
+                    "error": error,
+                    "segments": [segment.to_dict() for segment in live.segments],
+                    "turns": _turn_dicts(merge_speaker_turns(live.segments, self._turn_options)),
+                    "text": "" if result is None else result.text,
+                }
+            )
+
+    def live_state(self, since: int = 0, turn_since: int = 0) -> dict[str, Any]:
+        """画面の問い合わせ（区間は ``since`` 番目から、発話は ``turn_since`` 番目から後だけ）。
+
+        同じ話者が続く区間をまとめた発話は、最後の 1 つだけが伸びる。``turns_stable``
+        はもう変わらない発話の数で、画面は次の問い合わせでそこから後を受け取り直す。
+        """
+        self.touch()
+        with self._lock:
+            live = self._live
+            mictest = self._mictest
+        level = None
+        if mictest is not None:
+            level = mictest.meter.level().to_dict()
+        if live is None:
+            return {"state": "idle", "level": level, "mictest": _mictest_state(mictest)}
+        transcriber = live.transcriber
+        pipeline = self._pipeline
+        with self._lock:
+            segments = [segment.to_dict() for segment in live.segments[max(0, since):]]
+            total = len(live.segments)
+            confirmed = list(live.segments)
+            options = self._turn_options
+            running = live.state in ("running", "stopping")
+        status = None
+        try:
+            status = asdict(transcriber.status())
+        except Exception:  # noqa: BLE001 - 閉じた後
+            status = None
+        if level is None and live.state == "running":
+            level = transcriber.input_level.to_dict()
+        # 発話は確定した区間から毎回作り直す（まとめ方を途中で変えても揃う）。
+        # 録音中は、まだ伸びうる発話から後を「未確定」として送り直す。
+        turns, stable = _live_turns(confirmed, options, running=running)
+        return {
+            "state": live.state,
+            "error": live.error,
+            "elapsed_seconds": round(time.monotonic() - live.started, 1),
+            "heard_seconds": round(transcriber.heard_seconds, 1),
+            "paused": transcriber.paused,
+            "capturing": transcriber.capturing,
+            "device": transcriber.describe(),
+            "segments": segments,
+            "next": total,
+            "turns": _turn_dicts(turns[max(0, turn_since):]),
+            "turns_total": len(turns),
+            "turns_stable": stable,
+            "status": status,
+            "lag_seconds": None if pipeline is None else round(pipeline.realtime_lag_seconds, 1),
+            "shedding_level": None if pipeline is None else pipeline.shedding_level,
+            "max_lag_seconds": round(live.max_lag, 1),
+            "level": level,
+            "mictest": _mictest_state(mictest),
+            "recording": self.recording_files(),
+        }
+
+    def recording_files(self) -> dict[str, str]:
+        """直近のリアルタイムで残した録音とジャーナル（名前 → パス）。"""
+        live = self._live
+        if live is None or live.record_dir is None or live.state not in ("done", "failed"):
+            return {}
+        return {
+            path.name: str(path)
+            for path in sorted(live.record_dir.iterdir())
+            if path.is_file() and path.suffix in (".wav", ".jsonl")
+        }
+
+    # --- マイクテスト --------------------------------------------------------------
+
+    def start_mictest(self, device: int | str | None = None) -> None:
+        """文字起こしせずにマイクを開き、入力レベルだけを見る。"""
+        with self._lock:
+            if self._live is not None and self._live.state in ("running", "stopping"):
+                raise BusyError("リアルタイム文字起こしの最中はマイクテストできません。")
+            if self._mictest is not None:
+                raise BusyError("マイクテストは動いています。")
+            stream = self._stream_factory(device)
+            stream.__enter__()  # 開けなければ CaptureError
+            test = _MicTest(device, LevelMeter(self._sample_rate))
+            thread = threading.Thread(
+                target=self._run_mictest, args=(stream, test), name="wds-bench-mictest", daemon=True
+            )
+            test.thread = thread
+            self._mictest = test
+            self._last_seen = time.monotonic()
+        thread.start()
+
+    def _run_mictest(self, stream: CaptureStream, test: _MicTest) -> None:
+        try:
+            for frame in stream.frames(test.stop):
+                test.meter.update(frame)
+                if test.stop.is_set():
+                    break
+        except Exception as exc:  # noqa: BLE001 - 画面に出す
+            test.error = f"{type(exc).__name__}: {exc}"
+        finally:
+            try:
+                stream.__exit__(None, None, None)
+            except Exception as exc:  # noqa: BLE001
+                _log.warning("マイクを閉じられない: %r", exc)
+
+    def stop_mictest(self) -> None:
+        with self._lock:
+            test, self._mictest = self._mictest, None
+        if test is None:
+            return
+        test.stop.set()
+        if test.thread is not None:
+            test.thread.join(5.0)
+
+    # --- 状態・警告・レポート -----------------------------------------------------------
+
+    # --- 発話のまとめ方 ------------------------------------------------------------
+
+    @property
+    def turn_options(self) -> TurnOptions:
+        with self._lock:
+            return self._turn_options
+
+    def set_turn_options(self, values: Mapping[str, Any]) -> dict[str, Any]:
+        """発話のまとめ方を変える（送られた項目だけ。不正なら ValueError）。
+
+        元の区間は変えないので、記録済みの結果（ファイル・止めたリアルタイム）の
+        発話も新しいまとめ方で作り直す。録音中の発話は次の問い合わせから変わる。
+        """
+        with self._lock:
+            options = _turn_options(self._turn_options, values)
+            self._turn_options = options
+            for run in self._runs:
+                if "segments" in run:
+                    segments = [TranscriptSegment.from_dict(item) for item in run["segments"]]
+                    run["turns"] = _turn_dicts(merge_speaker_turns(segments, options))
+            return asdict(options)
+
+    def touch(self) -> None:
+        self._last_seen = time.monotonic()
+
+    def state(self) -> dict[str, Any]:
+        self.touch()
+        with self._lock:
+            pipeline = self._pipeline
+            loading = self._switching or (self._loading is not None and not self._loading.done())
+            file_job = self._file
+            live = self._live
+            busy = None
+            if file_job is not None and file_job.state == "running":
+                busy = "file"
+            elif live is not None and live.state in ("running", "stopping"):
+                busy = "live"
+            elif self._mictest is not None:
+                busy = "mictest"
+            return {
+                "engine": {
+                    "requested_device": self._device,
+                    "asr_device": None if pipeline is None else pipeline.asr_device,
+                    "loading": loading,
+                    "ready": pipeline is not None and pipeline.ready and not loading,
+                    "load_elapsed": round(time.monotonic() - self._load_started, 1) if loading else None,
+                    "load_seconds": None if self._load_seconds is None else round(self._load_seconds, 2),
+                    "breakdown": {key: round(value, 2) for key, value in self._warmup_breakdown.items()},
+                    "error": self._load_error,
+                },
+                "busy": busy,
+                "file": None if file_job is None else self._file_state(file_job),
+                "events": list(self._events[-50:]),
+                "loads": [dict(load) for load in self._loads],
+                "runs": [_run_summary(run) for run in self._runs],
+                "turn_options": asdict(self._turn_options),
+                "turn_defaults": asdict(TurnOptions()),
+            }
+
+    def _file_state(self, job: _FileJob) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "name": job.name,
+            "state": job.state,
+            "elapsed_seconds": round(time.monotonic() - job.started, 1),
+            "error": job.error,
+        }
+        if job.run is not None:
+            data["result"] = job.run
+        return data
+
+    def _diagnostic(self, item: Diagnostic) -> None:
+        self._event(item.code, item.message, item.source)
+
+    def _event(self, code: str, message: str, source: str) -> None:
+        with self._lock:
+            self._event_serial += 1
+            self._events.append(
+                {"id": self._event_serial, "at": _now(), "code": code, "message": message, "source": source}
+            )
+            del self._events[:-MAX_EVENTS]
+
+    def report(self, *, include_text: bool = False) -> dict[str, Any]:
+        """複数の PC で比べるためのレポート。本文は ``include_text`` のときだけ入れる。"""
+        from whisper_diarization_suite import __version__
+
+        with self._lock:
+            runs = [dict(run) for run in self._runs]
+            loads = [dict(load) for load in self._loads]
+            events = list(self._events)
+            turn_options = asdict(self._turn_options)
+        if not include_text:
+            for run in runs:
+                run.pop("text", None)
+                run.pop("segments", None)
+                run.pop("turns", None)
+        return {
+            "report": "asr-sherpa-lfm benchmark",
+            "suite_ui": "whisper-diarization-suite (MIT, adapted)",
+            "backend": "zipformer-ja",
+            "version": __version__,
+            "generated_at": _now(),
+            "includes_text": include_text,
+            "system": self.system(),
+            "engine_loads": loads,
+            "turn_options": turn_options,
+            "runs": runs,
+            "events": events,
+        }
+
+    # --- 終了 ------------------------------------------------------------------
+
+    def _watch(self) -> None:
+        """問い合わせが途絶えたら（ブラウザを閉じた）、マイクを止める。"""
+        while not self._closed.wait(1.0):
+            if time.monotonic() - self._last_seen < self._idle_stop_seconds:
+                continue
+            with self._lock:
+                live, test = self._live, self._mictest
+            if live is not None and live.state == "running":
+                self._event("idle_stop", "画面からの問い合わせが途絶えたため、リアルタイムを停止した。", "benchmark")
+                try:
+                    self.stop_live()
+                except BusyError:
+                    pass
+            if test is not None:
+                self.stop_mictest()
+
+    def close(self, timeout: float = CLOSE_TIMEOUT_SECONDS) -> bool:
+        """マイクを止め、リアルタイムを止め、モデルを解放して一時フォルダを消す。
+
+        戻り値は、モデルを解放できたか。偽なら、読み込み（GPU のコンパイル）や推論が
+        時間内に終わらなかった。``RealtimePipeline.close()`` の約束どおり、呼び出し側は
+        プロセスを終える（``exit_if_not_released()``）。応答しない推論はプロセスの中から
+        止められず、読み込みのスレッドは Python の終了処理が待つので、終われなくなる。
+
+        リアルタイムの最中・停止の後始末の最中なら、溜まった音声の処理を
+        ``_FINISH_GRACE_SECONDS`` だけ待ち、残りは捨てて止める（パイプラインの close() が
+        中断する）。止めるまでの結果は記録に残る。2 回目以降は何もせず同じ結果を返す。
+        """
+        with self._close_lock:
+            if self._released is None:
+                self._released = self._close(timeout)
+            return self._released
+
+    def _close(self, timeout: float) -> bool:
+        with self._lock:
+            self._closing = True
+            live = self._live
+        self.stop_mictest()
+        if live is not None and live.state == "running":
+            try:
+                self.stop_live()
+            except BusyError:
+                pass
+        finisher = None if live is None else live.finisher
+        if finisher is not None:
+            finisher.join(_FINISH_GRACE_SECONDS)
+        self._closed.set()
+        with self._lock:
+            pipeline, self._pipeline = self._pipeline, None
+        released = True
+        if pipeline is not None:
+            wait = _CLOSE_WHILE_LOADING_SECONDS if pipeline.loading else timeout
+            released = _close_quietly(pipeline, wait)
+        if finisher is not None:
+            # 中断で止まった後始末が、結果を記録し終えるのを待つ。
+            finisher.join(_FINISH_RECORD_SECONDS)
+        shutil.rmtree(self._temp, ignore_errors=True)
+        return released
+
+
+def _close_quietly(pipeline: RealtimePipeline, timeout: float) -> bool:
+    """パイプラインを閉じる。時間内に閉じられなければ偽（例外は出さない）。"""
+    try:
+        pipeline.close(timeout=timeout)
+    except TimeoutError as exc:
+        _log.warning("モデルを解放できない（%s 秒で終わらない）: %s", timeout, exc)
+        return False
+    except Exception as exc:  # noqa: BLE001 - 終了を止めない
+        _log.warning("パイプラインを閉じられない: %r", exc)
+        return False
+    return True
+
+
+def exit_if_not_released(released: bool) -> None:
+    """``EngineHost.close()`` がモデルを解放できなかったら、プロセスを終える。
+
+    読み込みや推論のスレッドが残ったままだと、Python の終了処理がそれを待ち続ける
+    （GPU のコンパイルなら数分）。出力を書き出してから、待たずに終える。
+    """
+    if released:
+        return
+    print(
+        "モデルの読み込みか推論が時間内に終わらないため、待たずに終了します。",
+        file=sys.stderr,
+        flush=True,
+    )
+    sys.stdout.flush()
+    logging.shutdown()
+    os._exit(0)
+
+
+def live_verdict(
+    *,
+    compute_rtf: float | None,
+    max_lag: float,
+    max_shedding: int,
+    dropped_seconds: float,
+) -> dict[str, Any]:
+    """リアルタイムの結果から、この PC で実時間に追いつけたかを判定する。"""
+    reasons: list[str] = []
+    if compute_rtf is not None and compute_rtf > 1.0:
+        reasons.append(f"処理が音声より遅い（RTF {compute_rtf:.2f}）")
+    if max_lag > LAG_LIMIT_SECONDS:
+        reasons.append(f"最大 {max_lag:.0f} 秒遅れた")
+    if max_shedding > 0:
+        reasons.append("縮退（再復号や話者分離の省略）が入った")
+    if dropped_seconds > 0:
+        reasons.append(f"音声を {dropped_seconds:.1f} 秒取りこぼした")
+    return {"ok": not reasons, "reasons": reasons}
+
+
+def _mictest_state(test: _MicTest | None) -> dict[str, Any] | None:
+    if test is None:
+        return None
+    return {"device": test.device, "error": test.error}
+
+
+def _turn_dicts(turns: Sequence[MergedTurn]) -> list[dict[str, object]]:
+    return [turn.to_dict() for turn in turns]
+
+
+def _live_turns(
+    segments: Sequence[TranscriptSegment],
+    options: TurnOptions,
+    *,
+    running: bool,
+) -> tuple[list[MergedTurn], int]:
+    """確定した順の区間から発話を作り、もう変わらない発話の数と返す。
+
+    録音中は最後の発話がまだ伸びうる（相槌をまたぐ設定では、その後ろに相槌の
+    発話が並ぶこともある）ので、伸びうる発話の番号から後を未確定とする。
+    """
+    merger = SpeakerTurnMerger(options)
+    for segment in segments:
+        merger.add(segment)
+    if not running:
+        merger.close()
+    index = merger.open_index
+    return list(merger.turns), len(merger.turns) if index is None else index
+
+
+def _turn_options(current: TurnOptions, values: Mapping[str, Any]) -> TurnOptions:
+    """画面から送られた値で ``current`` を変えた設定（型と範囲を確かめる）。"""
+    unknown = set(values) - set(_TURN_NUMBERS) - set(_TURN_FLAGS)
+    if unknown:
+        raise ValueError(f"知らない設定です: {', '.join(sorted(unknown))}")
+    changes: dict[str, Any] = {}
+    for name in _TURN_NUMBERS:
+        if name not in values:
+            continue
+        value = values[name]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"{name} は数で指定してください。")
+        if not math.isfinite(value) or not 0 <= value <= _TURN_MAX_SECONDS:
+            raise ValueError(f"{name} は 0〜{_TURN_MAX_SECONDS:g} 秒です。")
+        changes[name] = float(value)
+    for name in _TURN_FLAGS:
+        if name not in values:
+            continue
+        if not isinstance(values[name], bool):
+            raise ValueError(f"{name} は true / false で指定してください。")
+        changes[name] = values[name]
+    return replace(current, **changes)
+
+
+def _run_summary(run: dict[str, Any]) -> dict[str, Any]:
+    """画面の一覧用（本文と区間と時系列を除く）。"""
+    return {key: value for key, value in run.items() if key not in ("segments", "turns", "text", "timeline")}
+

@@ -25,7 +25,9 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 python -m pip install -e ./python
 python -m asr_sherpa_lfm.harness testdata/fixtures/sample_16k.wav --root . --provider cpu
 
-# Benchmark app (ships in distro)
+# Suite UI benchmark (Zipformer) — window/console/web
+python benchmark/asr_bench.py --console
+# Lightweight RTF CLI
 python benchmark/run_benchmark.py --wav testdata/fixtures/sample_16k.wav --root . --provider cpu
 
 # Native ABI shell (full ASR needs sherpa-onnx C API / SHERPA_ONNX_ROOT)
