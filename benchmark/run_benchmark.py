@@ -3,12 +3,16 @@
 
 Drives asr-sherpa-lfm (Zipformer + Silero VAD) and optionally compares
 against whisper-diarization-suite when WHISPER_DIARIZATION_SUITE_ROOT is set.
+
+On Windows target PCs prefer:
+  .\\scripts\\windows\\compare_vs_suite.ps1
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -20,11 +24,13 @@ for _p in (_ROOT, _PY):
         sys.path.insert(0, str(_p))
 
 from asr_sherpa_lfm.compare_suite import (  # noqa: E402
+    maybe_attach_cer,
     run_suite_baseline,
     run_zipformer,
     write_table,
 )
 from asr_sherpa_lfm.harness import load_wav_mono_16k  # noqa: E402
+from asr_sherpa_lfm.host_info import collect_host_info  # noqa: E402
 from benchmark.app.report import write_html_report  # noqa: E402
 
 
@@ -38,7 +44,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--compare-suite", action="store_true")
     parser.add_argument("--suite-root", type=Path, default=None)
-    parser.add_argument("--suite-preset", default=None)
+    parser.add_argument("--suite-preset", default="windows_uhd")
+    parser.add_argument("--suite-asr-device", default="GPU")
+    parser.add_argument("--suite-backend", default="openvino")
+    parser.add_argument("--suite-window-seconds", type=float, default=None)
+    parser.add_argument("--suite-diarizer", default="community1")
+    parser.add_argument("--suite-openvino-model-dir", type=Path, default=None)
+    parser.add_argument("--suite-no-overlap", action="store_true")
+    parser.add_argument(
+        "--ref",
+        type=Path,
+        default=None,
+        help="Optional reference text for CER on both backends",
+    )
     parser.add_argument(
         "--out-dir",
         type=Path,
@@ -53,10 +71,17 @@ def main(argv: list[str] | None = None) -> int:
     # Validate early for clearer errors.
     _ = load_wav_mono_16k(args.wav)
 
-    rows = [run_zipformer(args.wav, args.root, args.provider)]
-    if args.compare_suite:
-        import os
+    ref_text = None
+    if args.ref is not None:
+        ref_text = args.ref.read_text(encoding="utf-8")
 
+    rows = [
+        maybe_attach_cer(
+            run_zipformer(args.wav, args.root, args.provider),
+            ref_text,
+        )
+    ]
+    if args.compare_suite:
         suite_root = args.suite_root or Path(
             os.environ.get("WHISPER_DIARIZATION_SUITE_ROOT", "")
         )
@@ -65,7 +90,9 @@ def main(argv: list[str] | None = None) -> int:
                 {
                     "backend": "whisper-diarization-suite",
                     "status": "unavailable",
-                    "reason": "Set --suite-root or WHISPER_DIARIZATION_SUITE_ROOT",
+                    "reason": (
+                        "Set --suite-root or WHISPER_DIARIZATION_SUITE_ROOT"
+                    ),
                     "rtf": None,
                     "mode": "N/A",
                     "wav": str(args.wav),
@@ -73,18 +100,50 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             rows.append(
-                run_suite_baseline(args.wav, suite_root, args.suite_preset)
+                maybe_attach_cer(
+                    run_suite_baseline(
+                        args.wav,
+                        suite_root,
+                        args.suite_preset,
+                        asr_device=args.suite_asr_device,
+                        backend=args.suite_backend,
+                        window_seconds=args.suite_window_seconds,
+                        diarizer=args.suite_diarizer,
+                        openvino_model_dir=args.suite_openvino_model_dir,
+                        no_overlap=args.suite_no_overlap,
+                    ),
+                    ref_text,
+                )
             )
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     json_path = args.out_dir / "compare.json"
     csv_path = args.out_dir / "compare.csv"
     html_path = args.out_dir / "report.html"
+    host_path = args.out_dir / "host_info.json"
     write_table(rows, json_path)
     write_table(rows, csv_path)
     write_html_report(rows, html_path, source_wav=str(args.wav))
+    suite_for_info = None
+    if args.compare_suite:
+        suite_for_info = args.suite_root or Path(
+            os.environ.get("WHISPER_DIARIZATION_SUITE_ROOT", "")
+        )
+        if not str(suite_for_info):
+            suite_for_info = None
+    host_path.write_text(
+        json.dumps(
+            collect_host_info(
+                asr_root=args.root,
+                suite_root=suite_for_info,
+            ),
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     print(json.dumps(rows, ensure_ascii=False, indent=2))
-    print(f"Wrote {json_path}, {csv_path}, {html_path}")
+    print(f"Wrote {json_path}, {csv_path}, {html_path}, {host_path}")
     return 0
 
 

@@ -7,11 +7,19 @@ pip install -e .
 pip install -e ".[cer]"   # online JSUT / CV-JA fetch
 python -m asr_sherpa_lfm.harness ../testdata/fixtures/sample_16k.wav --root ..
 python -m asr_sherpa_lfm.compare_suite ../testdata/fixtures/sample_16k.wav --root .. --skip-suite
+python -m asr_sherpa_lfm.host_info --asr-root ..
+
+# Same WAV vs suite (set WHISPER_DIARIZATION_SUITE_ROOT or --suite-root)
+python -m asr_sherpa_lfm.compare_suite ../testdata/fixtures/sample_16k.wav \
+  --root .. --provider openvino:configs/openvino-cpu.config \
+  --suite-root "$WHISPER_DIARIZATION_SUITE_ROOT" --suite-asr-device GPU
 
 # CER gate (suite normalize_for_cer; product CER < 0.1 / RTF ≤ 1.2)
 python -m asr_sherpa_lfm.cer_eval --list-corpora
 python -m asr_sherpa_lfm.cer_eval --corpus jsut_basic5000 --limit 20 --root .. --provider cpu
 ```
+
+Windows one-shot: `..\scripts\windows\compare_vs_suite.ps1`.
 
 CER normalizer and EditOps mirror
 [whisper-diarization-suite `text/cer.py`](https://github.com/cocomohacomo/whisper-diarization-suite).
