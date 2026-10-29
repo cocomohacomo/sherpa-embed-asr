@@ -4,7 +4,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 
 | | |
 |--|--|
-| Product path | `D:\DX\asr-sherpa-lfm` ↔ GitHub (**rename target** `asr-sherpa-lfm`; current remote may still be `ASR-sherpa-onnx_zipformer`) |
+| Product path | `D:\DX\asr-sherpa-lfm` ↔ GitHub repo currently **`ASR-sherpa-onnx_LFM2.5`** (product rename target still `asr-sherpa-lfm`) |
 | Targets | RTF ≤ 1.2 · CER < 0.1 · ~3.8 GB laptop (i5-10310U / UHD / OpenVINO) |
 | Baseline compare | [whisper-diarization-suite](https://github.com/cocomohacomo/whisper-diarization-suite) |
 
@@ -12,7 +12,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 
 - C ABI + C++ engine (VAD + JA Zipformer simulate-streaming, OpenVINO → CPU fallback)
 - Python RTF harness
-- **配布セット** pack scripts + **benchmark app** (Zipformer driver + suite comparison adapter)
+- **配布セット** pack scripts + **benchmark app** (suite UI + Zipformer `pipeline_factory`)
 - Diarization / LFM polish: stubs only (Phases 3–4)
 
 ## Quick start
@@ -46,7 +46,7 @@ include/asr_sherpa_lfm/   C ABI
 src/                      engine + Phase 3/4 stubs
 apps/                     file demo
 python/                   RTF / CER / suite harness
-benchmark/                配布セット benchmark app + offline viewer
+benchmark/                suite UI + Zipformer factory + offline viewer
 configs/                  OpenVINO default JSON/config
 scripts/                  fetch_models, pack_distro (+ windows/)
 csharp/                   DX P/Invoke stub
@@ -58,5 +58,4 @@ csharp/                   DX P/Invoke stub
 - Phase 3: unbounded online diarization (`spk_N`)
 - Phase 4: LFM2.5 polish a→b→c (async)
 - Phase 5: full C# sample + low_mem + official vs-suite report on target PC
-- GitHub repo rename to `asr-sherpa-lfm` (ops follow-up)
-- Drop-in port of suite UI once `whisper-diarization-suite` is cloneable with CI credentials
+- Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)
