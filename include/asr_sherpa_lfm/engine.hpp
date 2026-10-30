@@ -7,9 +7,11 @@
 
 #include "asr_sherpa_lfm/asr_c_api.h"
 #include "asr_sherpa_lfm/diarization.hpp"
+#include "asr_sherpa_lfm/polish.hpp"
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -41,6 +43,17 @@ class Engine {
   void SetDiarizationSoftCap(int32_t max_prototypes);
   int32_t DiarizationSpeakerCount() const;
 
+  bool RequestPolish(AsrPolishLevel level,
+                     const char* text,
+                     double t0_sec,
+                     double t1_sec);
+  void EmitPolished(AsrPolishLevel level,
+                    const std::string& text,
+                    const std::string& original,
+                    double t0_sec,
+                    double t1_sec,
+                    const std::string& error);
+
   const char* LastError() const { return last_error_.c_str(); }
   const EngineStats& Stats() const { return stats_; }
   double Rtf() const;
@@ -52,8 +65,11 @@ class Engine {
   EngineStats stats_;
   AsrEventCallback callback_ = nullptr;
   void* user_data_ = nullptr;
+  std::mutex emit_mu_;
   std::unique_ptr<OnlineSpeakerClusterer> diarizer_;
+  std::unique_ptr<PolishRuntime> polish_;
   std::string last_spk_id_;
+  std::string last_polish_text_;  /* backing store for async event text */
 
   void Emit(const AsrEvent& event);
   void DecodeBuffer(const std::vector<float>& pcm,

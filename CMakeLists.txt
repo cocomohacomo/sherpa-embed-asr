@@ -48,7 +48,7 @@ endif()
 add_library(asr_sherpa_lfm SHARED
   src/engine.cpp
   src/diarization.cpp
-  src/polish_stub.cpp
+  src/polish.cpp
 )
 add_library(asr_sherpa_lfm::asr_sherpa_lfm ALIAS asr_sherpa_lfm)
 
@@ -68,7 +68,10 @@ else()
 endif()
 
 if(MSVC)
-  target_compile_options(asr_sherpa_lfm PRIVATE /W4)
+  target_compile_options(asr_sherpa_lfm PRIVATE /W4 /utf-8)
+  if(TARGET asr_demo_file)
+    # asr_demo_file added below; utf-8 applied after target exists
+  endif()
 else()
   target_compile_options(asr_sherpa_lfm PRIVATE -Wall -Wextra -Wpedantic)
 endif()
@@ -76,6 +79,9 @@ endif()
 if(ASR_SHERPA_LFM_BUILD_APPS)
   add_executable(asr_demo_file apps/asr_demo_file.cpp)
   target_link_libraries(asr_demo_file PRIVATE asr_sherpa_lfm)
+  if(MSVC)
+    target_compile_options(asr_demo_file PRIVATE /utf-8)
+  endif()
 endif()
 
 install(TARGETS asr_sherpa_lfm

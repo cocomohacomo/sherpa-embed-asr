@@ -75,7 +75,7 @@ Repo remote name `ASR-sherpa-onnx_LFM2.5` is historical; product path remains `a
 - [x] `scripts/windows/fetch_polish_model.ps1` (GGUF Q4 + llama.cpp ≥b11938)
 - [x] Python async polish worker (`llama-server` + harness `--polish`)
 - [x] Hard split: ASR realtime vs LFM async stages
-- [ ] Wire `asr_polish_available` / `asr_polish_request` in C ABI (beyond stub)
+- [x] Wire `asr_polish_available` / `asr_polish_request` in C ABI (`src/polish.cpp` + engine enqueue)
 - [x] Gate: soft RSS skip + unload after idle (`lazy_unload`)
 
 ## Explicit non-goals

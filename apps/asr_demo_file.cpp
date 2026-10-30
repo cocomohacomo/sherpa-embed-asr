@@ -8,11 +8,13 @@
 #include "asr_sherpa_lfm/asr_c_api.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -111,15 +113,28 @@ bool LoadWavPcm16Mono(const std::string& path,
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::cerr << "Usage: " << argv[0]
-              << " <wav16mono.wav> [--provider cpu|openvino:...]\n";
+              << " <wav16mono.wav> [--provider cpu|openvino:...]"
+              << " [--polish keba|filler|normalize]\n";
     return 1;
   }
   const std::string wav = argv[1];
   const char* provider = nullptr;
+  AsrPolishLevel polish = ASR_POLISH_OFF;
   for (int i = 2; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--provider" && i + 1 < argc) {
       provider = argv[++i];
+    } else if (a == "--polish" && i + 1 < argc) {
+      const std::string p = argv[++i];
+      if (p == "keba" || p == "a") {
+        polish = ASR_POLISH_KEBA;
+      } else if (p == "filler" || p == "b") {
+        polish = ASR_POLISH_FILLER;
+      } else if (p == "normalize" || p == "c" || p == "seibun") {
+        polish = ASR_POLISH_NORMALIZE;
+      } else if (p == "summarize") {
+        polish = ASR_POLISH_SUMMARIZE;
+      }
     }
   }
 
@@ -139,8 +154,10 @@ int main(int argc, char** argv) {
   if (provider) {
     cfg.provider = provider;
   }
+  cfg.polish_level = polish;
 
   std::cout << "asr-sherpa-lfm " << asr_version() << "\n";
+  std::cout << "polish_available=" << asr_polish_available() << "\n";
   AsrEngine* engine = asr_engine_create(&cfg);
   asr_engine_set_callback(engine, OnEvent, nullptr);
 
@@ -161,6 +178,12 @@ int main(int argc, char** argv) {
     }
   }
   asr_engine_flush(engine);
+
+  /* Allow async polish worker to finish a first job when enabled. */
+  if (polish != ASR_POLISH_OFF && asr_polish_available()) {
+    std::cout << "(waiting briefly for async polish…)\n";
+    std::this_thread::sleep_for(std::chrono::seconds(15));
+  }
 
   std::cout << "segments=" << asr_engine_segment_count(engine)
             << " aggregate_rtf=" << asr_engine_rtf(engine)
