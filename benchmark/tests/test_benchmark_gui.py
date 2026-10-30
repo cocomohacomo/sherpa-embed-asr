@@ -107,17 +107,40 @@ def test_system_failure_is_shown(app: object, tmp_path: Path) -> None:
 
 
 def test_engine_libraries_still_load_after_the_window_module() -> None:
-    """ウィンドウ版を読み込んだプロセスで、onnxruntime と openvino の本体を読める（Windows の DLL の順）。"""
+    """ウィンドウ版読込後も sherpa 同梱 ORT がピン留めされ、openvino 診断が読める。
+
+    asr-sherpa-lfm では pip ``onnxruntime`` を後から import しない（同名 DLL 先勝ちで
+    sherpa_onnx/lib と衝突するため）。代わりに dll_guard のピンと sherpa_onnx を確認する。
+    """
     import subprocess
 
+    root = Path(__file__).resolve().parents[2]
     probe = (
-        "import whisper_diarization_suite.benchmark.gui\n"
-        "import onnxruntime\n"
-        "from onnxruntime.capi import onnxruntime_pybind11_state\n"
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        f"root = Path(r'{root}')\n"
+        "sys.path[:0] = [str(root/'benchmark'), str(root/'python'), str(root)]\n"
+        "os.environ.setdefault('ASR_SHERPA_LFM_ROOT', str(root))\n"
+        "import whisper_diarization_suite.benchmark.gui  # noqa: F401\n"
+        "from asr_sherpa_lfm.dll_guard import audit_loaded_natives, last_isolation_status\n"
+        "st = last_isolation_status()\n"
+        "assert st.get('ort_pinned'), st\n"
+        "import sherpa_onnx  # noqa: F401\n"
+        "audit = audit_loaded_natives()\n"
+        "orts = audit.get('onnxruntime_paths') or []\n"
+        "assert len(orts) == 1 and 'sherpa_onnx' in orts[0].replace('\\\\','/'), orts\n"
+        "assert not audit.get('providers_openvino'), audit\n"
         "import openvino\n"
         "print(openvino.Core().available_devices)\n"
+        "print('ort_pinned', st.get('ort_pinned'))\n"
     )
-    completed = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=180)
+    completed = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        cwd=str(root),
+    )
     assert completed.returncode == 0, completed.stderr[-2000:]
 
 

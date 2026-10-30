@@ -258,8 +258,15 @@ class SimulateStreamingAsr:
 
     def init(self) -> None:
         try:
+            from .dll_guard import ensure_native_isolation
+
+            ensure_native_isolation()
+        except Exception:  # noqa: BLE001 — never block ASR init
+            pass
+        try:
             from .sherpa_openvino import ensure_sherpa_openvino
 
+            # Opt-in only (SHERPA_ONNX_OPENVINO=1); CPU is default.
             ensure_sherpa_openvino()
         except Exception:  # noqa: BLE001 — optional until OV rebuild
             pass

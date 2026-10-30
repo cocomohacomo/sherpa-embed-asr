@@ -321,7 +321,7 @@ function renderSystem(info) {
     out.push(["ディスクの空き", fmtBytes(bundle.disk_free_bytes)]);
   }
   const audio = info.audio || {};
-  out.push(["マイク", errorOf(audio) || (audio.available ? (audio.devices || []).map((d) => `${d.is_default ? "★" : ""}${d.name} [${d.host_api}]`).join("、") : audio.reason)]);
+  out.push(["マイク", errorOf(audio) || (audio.available ? (audio.devices || []).map((d) => `${d.is_default ? "★" : ""}${d.name}${d.host_api ? ` [${d.host_api}]` : ""}`).join("、") : audio.reason)]);
   rows($("system-table"), out);
   const missing = $("bundle-missing");
   missing.replaceChildren();
@@ -351,7 +351,7 @@ function renderMicDevices(audio) {
   const current = select.value;
   select.replaceChildren(el("option", {value: ""}, "既定のマイク"));
   (audio.devices || []).forEach((d) => {
-    select.append(el("option", {value: String(d.index)}, `${d.index}: ${d.name} [${d.host_api}]${d.is_default ? "（既定）" : ""}`));
+    select.append(el("option", {value: String(d.index)}, `${d.index}: ${d.name}${d.host_api ? ` [${d.host_api}]` : ""}${d.is_default ? "（既定）" : ""}`));
   });
   select.value = current;
   const box = $("mic-unavailable");

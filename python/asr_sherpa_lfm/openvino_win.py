@@ -2,8 +2,13 @@
 
 On accounts whose profile path contains non-ASCII characters (e.g.
 ``C:\\Users\\管理者\\...``), importing ``openvino`` before preloading
-DLLs from an ASCII cache makes ``Core()`` raise an empty
+DLLs from an ASCII path makes ``Core()`` raise an empty
 ``RuntimeError``. Preload **before** ``import openvino``.
+
+When pip's ``openvino/libs`` already lives on an ASCII path (typical
+``C:\\py311\\...`` install), preload from that directory directly — do
+**not** copy ~200MB of plugins into a cache (AV scans of that copy were
+observed to dominate cold bench startup).
 
 Call :func:`ensure_openvino_runtime` at process start (before any
 OpenVINO import).
@@ -22,6 +27,7 @@ from typing import Any, Optional
 
 _BOOTSTRAPPED = False
 _LAST: dict[str, Any] = {"ok": False, "detail": "not_run"}
+_PROBE_CACHE: dict[str, Any] | None = None
 
 _PRELOAD = (
     "tbb12.dll",
@@ -65,26 +71,37 @@ def ensure_openvino_runtime(
                 "installed": False,
             }
             return dict(_LAST)
-        dst = cache_dir or _default_cache_dir()
-        _sync_libs(src, dst)
+
+        src_ascii = str(src).isascii()
+        if src_ascii:
+            # Already ASCII: pin and preload in place (no 200MB mirror).
+            load_dir = src
+            mode = "ascii_source"
+        else:
+            dst = cache_dir or _default_cache_dir()
+            mode = _materialize_ascii_libs(src, dst)
+            load_dir = dst
+
         if hasattr(os, "add_dll_directory"):
-            os.add_dll_directory(str(dst))
-        os.environ["PATH"] = str(dst) + os.pathsep + os.environ.get("PATH", "")
+            os.add_dll_directory(str(load_dir))
+        os.environ["PATH"] = str(load_dir) + os.pathsep + os.environ.get(
+            "PATH", ""
+        )
         loaded: list[str] = []
         for name in _PRELOAD:
-            path = dst / name
+            path = load_dir / name
             if not path.is_file():
                 continue
             ctypes.WinDLL(str(path))
             loaded.append(name)
         _LAST = {
             "ok": True,
-            "detail": "ascii_preload",
+            "detail": mode,
             "installed": True,
-            "cache_dir": str(dst),
+            "cache_dir": str(load_dir),
             "source_libs": str(src),
             "preloaded": loaded,
-            "source_path_ascii": str(src).isascii(),
+            "source_path_ascii": src_ascii,
             "openvino_already_imported": already_imported,
         }
         _BOOTSTRAPPED = True
@@ -98,11 +115,21 @@ def ensure_openvino_runtime(
         return dict(_LAST)
 
 
-def probe_openvino_devices() -> dict[str, Any]:
-    """Bootstrap then list OpenVINO devices (for diagnostics / requirements)."""
+def probe_openvino_devices(*, refresh: bool = False) -> dict[str, Any]:
+    """Bootstrap then list OpenVINO devices (for diagnostics / requirements).
+
+    ``Core().available_devices`` loads GPU/NPU plugins and can take multiple
+    seconds; cache the result for the process unless ``refresh``.
+    """
+    global _PROBE_CACHE
+    if _PROBE_CACHE is not None and not refresh:
+        return dict(_PROBE_CACHE)
+
     boot = ensure_openvino_runtime()
     if boot.get("installed") is False:
-        return {"installed": False, "devices": [], "bootstrap": boot}
+        result = {"installed": False, "devices": [], "bootstrap": boot}
+        _PROBE_CACHE = dict(result)
+        return result
     try:
         # Import only after preload.
         from openvino import Core, get_version
@@ -125,20 +152,82 @@ def probe_openvino_devices() -> dict[str, Any]:
                     continue
                 entry[prop.lower()] = _plain(value)
             devices.append(entry)
-        return {
+        result = {
             "installed": True,
             "version": str(get_version()),
             "devices": devices,
             "bootstrap": boot,
         }
+        _PROBE_CACHE = dict(result)
+        return result
     except Exception as exc:  # noqa: BLE001
         msg = f"{type(exc).__name__}:{exc}".rstrip(":") or "RuntimeError"
-        return {
+        result = {
             "installed": True,
             "devices": [],
             "error": msg,
             "bootstrap": boot,
         }
+        # Do not cache hard failures — allow a later retry after GPU setup.
+        return result
+
+
+def _materialize_ascii_libs(src: Path, dst: Path) -> str:
+    """Expose ``src`` via an ASCII ``dst`` path (junction preferred, else copy)."""
+    dst.mkdir(parents=True, exist_ok=True)
+    # Reuse an existing junction / symlink that already points at src.
+    if dst.is_symlink() or _is_junction(dst):
+        try:
+            if dst.resolve() == src.resolve():
+                return "ascii_junction"
+        except OSError:
+            pass
+    # Prefer a directory junction (no byte copy of ~200MB plugins).
+    if not any(dst.iterdir()):
+        if _try_junction(src, dst):
+            return "ascii_junction"
+    _sync_libs(src, dst)
+    return "ascii_preload_copy"
+
+
+def _is_junction(path: Path) -> bool:
+    """True when ``path`` is a Windows directory junction / mount point."""
+    if not sys.platform.startswith("win") or not path.exists():
+        return False
+    try:
+        attrs = ctypes.windll.kernel32.GetFileAttributesW(str(path))  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        return False
+    if attrs == -1:
+        return False
+    # FILE_ATTRIBUTE_REPARSE_POINT
+    return bool(attrs & 0x400)
+
+
+def _try_junction(src: Path, dst: Path) -> bool:
+    """Create ``dst`` as a junction to ``src``. Returns True on success."""
+    if dst.exists():
+        return False
+    try:
+        # Python 3.8+: symlink to directory; on Windows this needs privilege
+        # or Developer Mode. Junction via cmd works without admin more often.
+        os.symlink(str(src), str(dst), target_is_directory=True)
+        return dst.exists()
+    except OSError:
+        pass
+    try:
+        # mklink /J does not require elevation for local directories.
+        import subprocess
+
+        completed = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(dst), str(src)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        return completed.returncode == 0 and dst.exists()
+    except OSError:
+        return False
 
 
 def _find_openvino_libs_dir() -> Optional[Path]:
@@ -201,7 +290,9 @@ def _default_cache_dir() -> Path:
     )
     for candidate in roots:
         try:
-            resolved = candidate if candidate.is_absolute() else candidate.resolve()
+            resolved = (
+                candidate if candidate.is_absolute() else candidate.resolve()
+            )
         except OSError:
             continue
         if str(resolved).isascii():

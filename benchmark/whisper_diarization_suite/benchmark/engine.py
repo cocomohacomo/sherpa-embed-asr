@@ -372,6 +372,11 @@ class EngineHost:
                 record_dir.mkdir()
             holder: dict[str, _Live] = {}
             stream = None if self._live_stream_factory is None else self._live_stream_factory(device)
+            # Clear file-job StageTimes before the capture thread starts so a
+            # quick stop cannot publish stale RTF>1 from the previous file.
+            prepare = getattr(pipeline, "prepare_live", None)
+            if callable(prepare):
+                prepare()
             transcriber = LiveTranscriber(
                 pipeline,
                 device=device,

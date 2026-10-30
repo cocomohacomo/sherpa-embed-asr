@@ -52,14 +52,18 @@ python -m asr_sherpa_lfm.host_info   # openvino_ep_available should be true
 
 # (B) Product Zipformer on OpenVINO — rebuild sherpa against Intel OV ORT NuGet
 .\scripts\windows\build_sherpa_openvino.ps1
-# → third_party/sherpa_openvino/ready.json ; then restart ベンチマーク起動.cmd
+# → ready.json. OV is opt-in: set SHERPA_ONNX_OPENVINO=1 / call env.bat
+# Default ベンチマーク起動.cmd stays on CPU ORT (no OV provider DLL injection).
+.\scripts\windows\switch_sherpa_ort.ps1 -Mode Cpu      # safe default
+.\scripts\windows\switch_sherpa_ort.ps1 -Mode OpenVino # opt-in only
 ```
 
 詳細: [SHERPA_OPENVINO.md](SHERPA_OPENVINO.md)
 
 - `onnxruntime-openvino` enables **Python** `OpenVINOExecutionProvider` (host_info / suite-adjacent tooling).
-- **pip `sherpa-onnx` is CPU-only** until (B). After rebuild, launchers set `SHERPA_ONNX_OPENVINO=1`.
-- Do not swap sherpa’s DLL with the pip OV ORT DLL (ABI / version mismatch; sherpa often ships ORT 1.28 vs OV EP 1.24).
+- **pip `sherpa-onnx` is CPU-only** by default. OV rebuild is opt-in via `SHERPA_ONNX_OPENVINO=1`.
+- Do not mix pip OpenVINO **2026.x** preload with NuGet OV EP (**ORT 1.24 / OV 2025.4**) — entry-point dialog on `providers_openvino.dll`.
+- DLL isolation (suite lesson): `asr_sherpa_lfm.dll_guard` pins VC++ + `sherpa_onnx/lib/onnxruntime.dll` by full path before other natives, demotes PATH dirs that contain a foreign `onnxruntime.dll` (e.g. stray `Python311\Scripts\onnxruntime.dll`). Do not `import onnxruntime` before sherpa in the bench process (pip ORT 1.31 capi also ships `providers_openvino.dll`). Probe: `python scripts/windows/_probe_loaded_dlls.py`.
 
 ## Native DLL for C# (Phase 5)
 

@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Ready-to-run on the target PC (D:\DX\asr-sherpa-lfm). Collects host_info,
-  runs Zipformer (OpenVINO default), optionally runs suite `wds transcribe`
+  runs Zipformer (CPU default; OpenVINO opt-in), optionally runs suite `wds transcribe`
   on the SAME WAV, and optionally runs Phase-2 CER (JSUT / CV-JA).
 
   Does NOT invent numbers — results are written under -OutDir for this host only.
@@ -18,8 +18,9 @@
   D:\DX\whisper-diarization-suite
 
 .PARAMETER Provider
-  asr-sherpa-lfm provider string. Product default OpenVINO CPU config;
-  use openvino:configs\openvino-gpu.config for UHD GPU EP when ORT has it.
+  asr-sherpa-lfm provider string. Default is cpu. For OV set
+  SHERPA_ONNX_OPENVINO=1 and use openvino:configs\openvino-cpu.config
+  (or openvino-gpu.config) after switch_sherpa_ort -Mode OpenVino.
 
 .PARAMETER SuiteAsrDevice
   Suite --asr-device (UHD baseline: GPU).
@@ -53,7 +54,7 @@ param(
 
     [string]$SuiteRoot = $env:WHISPER_DIARIZATION_SUITE_ROOT,
 
-    [string]$Provider = "openvino:configs\openvino-cpu.config",
+    [string]$Provider = "cpu",
 
     [string]$Config = "configs\asr_default.json",
 
