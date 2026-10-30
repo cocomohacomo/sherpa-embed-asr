@@ -5,7 +5,7 @@ Suite UI（window / console / web）を **whisper-diarization-suite**（MIT）�
 
 ## 起動（Windows / 配布セット）
 
-モデル取得後:
+モデル取得後、**リポジトリ直下の起動ファイルをダブルクリック**するか:
 
 ```powershell
 cd D:\DX\asr-sherpa-lfm   # または dist\asr-sherpa-lfm
@@ -13,18 +13,20 @@ cd D:\DX\asr-sherpa-lfm   # または dist\asr-sherpa-lfm
 python -m pip install -e .\python
 # 任意: wxPython（ウィンドウ版）, sounddevice（マイク）
 python -m pip install sounddevice
-# 配布ルートにコピーされたランチャ、または開発ツリーから:
-.\benchmark\launchers\asr-bench.cmd
-# または
-python .\benchmark\asr_bench.py --console
-python .\benchmark\asr_bench.py --web
+
+.\ベンチマーク起動.cmd          # ブラウザ版（推奨ショートカット）
+.\asr-bench-web.cmd
+.\asr-bench-console.cmd
+.\asr-bench.cmd                 # ウィンドウ（wx 無ければコンソール）
 ```
 
 | ランチャ | モード |
 |----------|--------|
+| `ベンチマーク起動.cmd` | → `asr-bench-web.cmd`（ルート用ショートカット） |
 | `asr-bench.cmd` | ウィンドウ（wx 無ければコンソール） |
 | `asr-bench-console.cmd` | コンソール |
 | `asr-bench-web.cmd` | ブラウザ `127.0.0.1` |
+| `benchmark\launchers\*.cmd` | 同上（配布セットへもコピー） |
 
 ## 構成
 

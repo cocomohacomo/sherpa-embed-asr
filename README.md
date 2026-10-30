@@ -26,7 +26,8 @@ python -m pip install -e ./python
 python -m pip install -e "./python[cer]"
 python -m asr_sherpa_lfm.harness testdata/fixtures/sample_16k.wav --root . --provider cpu
 
-# Suite UI benchmark (Zipformer) — window/console/web
+# Suite UI benchmark (Zipformer) — double-click on Windows:
+#   ベンチマーク起動.cmd  /  asr-bench-web.cmd  /  asr-bench-console.cmd
 python benchmark/asr_bench.py --console
 # Lightweight RTF CLI
 python benchmark/run_benchmark.py --wav testdata/fixtures/sample_16k.wav --root . --provider cpu
