@@ -88,8 +88,15 @@ def _now() -> str:
 
 
 def _stages(times: StageTimes) -> dict[str, float]:
-    data = {key: round(float(value), 3) for key, value in asdict(times).items()}
-    data["rtf"] = round(times.rtf, 3)
+    """Flatten StageTimes for JSON/UI (skip nested dicts like ``extras``)."""
+    data: dict[str, float] = {}
+    for key, value in asdict(times).items():
+        if isinstance(value, bool) or value is None:
+            continue
+        if isinstance(value, (int, float)):
+            data[key] = round(float(value), 3)
+        # Nested bags (e.g. extras: dict) are not stage seconds — omit.
+    data["rtf"] = round(float(times.rtf), 3)
     return data
 
 
