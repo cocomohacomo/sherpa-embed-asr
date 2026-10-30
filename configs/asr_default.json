@@ -8,6 +8,16 @@
   "max_speakers": 0,
   "polish_level": "off",
   "polish_residency": "lazy_unload",
+  "polish": {
+    "family": "lfm3",
+    "model_id": "LiquidAI/LFM3-1.7B",
+    "runtime": "gguf",
+    "gguf_repo": "LiquidAI/LFM3-1.7B-GGUF",
+    "gguf_file": "LFM3-1.7B-Q4_K_M.gguf",
+    "onnx_repo": "LiquidAI/LFM3-1.7B-ONNX",
+    "onnx_variant": "model_q4",
+    "note": "Phase 4: LFM3 only (not LFM2.5). See docs/PHASE4_LFM3_POLISH.md"
+  },
   "max_speech_sec": 20,
   "rtf_warn_threshold": 1.2,
   "vad": {

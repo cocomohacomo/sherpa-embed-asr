@@ -31,17 +31,18 @@ typedef enum AsrEventType {
   ASR_EVENT_PARTIAL = 1,
   ASR_EVENT_FINAL = 2,
   ASR_EVENT_SPEAKER = 3,   /* anonymous spk_N (unbounded online) */
-  ASR_EVENT_POLISHED = 4,  /* Phase 4 stub */
+  ASR_EVENT_POLISHED = 4,  /* Phase 4: LFM3 async polish */
   ASR_EVENT_METRICS = 5,
   ASR_EVENT_ERROR = 6,
   ASR_EVENT_TURN = 7       /* suite TurnEvent: opened|updated|closed */
 } AsrEventType;
 
+/* Backend: LiquidAI LFM3-1.7B (not LFM2.5). See docs/PHASE4_LFM3_POLISH.md */
 typedef enum AsrPolishLevel {
   ASR_POLISH_OFF = 0,
-  ASR_POLISH_A = 1, /* punctuation */
-  ASR_POLISH_B = 2, /* + normalization */
-  ASR_POLISH_C = 3  /* + summary */
+  ASR_POLISH_A = 1, /* light: punct / kana-kanji tidy */
+  ASR_POLISH_B = 2, /* medium: grammar / ASR slip fix */
+  ASR_POLISH_C = 3  /* strong: readability rewrite */
 } AsrPolishLevel;
 
 /**
