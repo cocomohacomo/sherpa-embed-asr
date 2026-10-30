@@ -39,6 +39,14 @@ try:
 except Exception:  # noqa: BLE001 — optional; requirements UI still reports
     pass
 
+# Local sherpa-onnx rebuild against OpenVINO ORT (see build_sherpa_openvino.ps1).
+try:
+    from asr_sherpa_lfm.sherpa_openvino import ensure_sherpa_openvino
+
+    ensure_sherpa_openvino()
+except Exception:  # noqa: BLE001 — optional until rebuild lands
+    pass
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(

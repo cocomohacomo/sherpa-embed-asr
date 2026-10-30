@@ -53,9 +53,13 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 
-# OpenVINO / ORT local installs
+# OpenVINO / ORT local installs + sherpa OV rebuild tree
 third_party/onnxruntime*/
 third_party/openvino*/
+third_party/sherpa-onnx/
+third_party/sherpa_openvino/
+third_party/*.nupkg
+third_party/nuget-tmp/
 
 # Fetched llama.cpp binaries (see scripts/*/fetch_polish_model*)
 tools/llama.cpp/**

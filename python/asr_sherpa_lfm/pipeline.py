@@ -257,6 +257,12 @@ class SimulateStreamingAsr:
             self.on_event(event)
 
     def init(self) -> None:
+        try:
+            from .sherpa_openvino import ensure_sherpa_openvino
+
+            ensure_sherpa_openvino()
+        except Exception:  # noqa: BLE001 — optional until OV rebuild
+            pass
         import sherpa_onnx
 
         cfg = self.config
