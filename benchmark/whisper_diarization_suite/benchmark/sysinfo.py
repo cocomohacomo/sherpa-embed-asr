@@ -342,20 +342,41 @@ def _registry_value(path: str, name: str) -> Any:
 def _openvino_info() -> dict[str, Any]:
     if importlib.util.find_spec("openvino") is None:
         return {"installed": False, "devices": []}
-    from openvino import Core
+    # Windows + non-ASCII profile paths: Core() can throw empty RuntimeError
+    # unless DLLs are preloaded from an ASCII cache (see openvino_win).
+    try:
+        from asr_sherpa_lfm.openvino_win import probe_openvino_devices
 
-    core = Core()
-    devices = []
-    for device in core.available_devices:
-        entry: dict[str, Any] = {"device": device}
-        for prop in _OV_PROPERTIES:
-            try:
-                value = core.get_property(device, prop)
-            except Exception:  # noqa: BLE001 - デバイスに無いプロパティは飛ばす
-                continue
-            entry[prop.lower()] = _plain(value)
-        devices.append(entry)
-    return {"installed": True, "devices": devices}
+        return probe_openvino_devices()
+    except Exception as exc:  # noqa: BLE001 — fall back to direct Core()
+        bootstrap_err = f"{type(exc).__name__}:{exc}"
+
+    try:
+        from openvino import Core
+
+        core = Core()
+        devices = []
+        for device in core.available_devices:
+            entry: dict[str, Any] = {"device": device}
+            for prop in _OV_PROPERTIES:
+                try:
+                    value = core.get_property(device, prop)
+                except Exception:  # noqa: BLE001 - デバイスに無いプロパティは飛ばす
+                    continue
+                entry[prop.lower()] = _plain(value)
+            devices.append(entry)
+        return {
+            "installed": True,
+            "devices": devices,
+            "bootstrap_warning": bootstrap_err,
+        }
+    except Exception as exc:  # noqa: BLE001
+        msg = f"{type(exc).__name__}:{exc}".rstrip(":") or "RuntimeError"
+        return {
+            "installed": True,
+            "devices": [],
+            "error": f"{msg}; bootstrap={bootstrap_err}",
+        }
 
 
 def _plain(value: Any) -> Any:

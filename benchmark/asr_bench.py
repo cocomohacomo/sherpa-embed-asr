@@ -16,14 +16,28 @@ from pathlib import Path
 
 _BENCH = Path(__file__).resolve().parent
 _ROOT = _BENCH.parent
+# Prefer this repo's suite embed over any other whisper_diarization_suite on path.
+sys.path[:] = [
+    p
+    for p in sys.path
+    if "whisper-suite" not in p.replace("\\", "/")
+]
 for _p in (_BENCH, _ROOT / "python", _ROOT):
-    if str(_p) not in sys.path:
-        sys.path.insert(0, str(_p))
+    sys.path.insert(0, str(_p))
 
 # Distro / local root for models + configs
 os.environ.setdefault("ASR_SHERPA_LFM_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 os.environ.setdefault("OPENVINO_DISABLE_TELEMETRY", "1")
+
+# Non-ASCII Windows profile paths break openvino.Core() unless DLLs are
+# preloaded from an ASCII cache **before** import openvino.
+try:
+    from asr_sherpa_lfm.openvino_win import ensure_openvino_runtime
+
+    ensure_openvino_runtime()
+except Exception:  # noqa: BLE001 — optional; requirements UI still reports
+    pass
 
 
 def main(argv: list[str] | None = None) -> int:
