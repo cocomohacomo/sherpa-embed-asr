@@ -85,6 +85,10 @@ struct Engine::Impl {
 };
 
 Engine::~Engine() {
+  if (polish_) {
+    polish_->Shutdown();
+    polish_.reset();
+  }
 #if ASR_SHERPA_LFM_HAS_SHERPA
   if (impl_) {
     if (impl_->vad) {
@@ -100,6 +104,7 @@ Engine::~Engine() {
 }
 
 void Engine::Emit(const AsrEvent& event) {
+  std::lock_guard<std::mutex> lock(emit_mu_);
   if (callback_) {
     callback_(&event, user_data_);
   }
@@ -252,6 +257,13 @@ bool Engine::Init(const AsrConfig& config) {
   stats_.provider_used = impl_->provider_used;
   stats_.fell_back_to_cpu = stats_.fell_back_to_cpu;
 
+  if (config.polish_level != ASR_POLISH_OFF && PolishAssetsAvailable()) {
+    polish_ = std::make_unique<PolishRuntime>();
+    if (!polish_->Init(this)) {
+      polish_.reset();
+    }
+  }
+
   AsrEvent ready{};
   ready.type = ASR_EVENT_METRICS;
   ready.provider_used = impl_->provider_used.c_str();
@@ -263,6 +275,46 @@ bool Engine::Init(const AsrConfig& config) {
   Emit(ready);
   return true;
 #endif
+}
+
+bool Engine::RequestPolish(AsrPolishLevel level,
+                           const char* text,
+                           double t0_sec,
+                           double t1_sec) {
+  if (!text || level == ASR_POLISH_OFF) {
+    return false;
+  }
+  if (!polish_) {
+    if (!PolishAssetsAvailable()) {
+      return false;
+    }
+    polish_ = std::make_unique<PolishRuntime>();
+    if (!polish_->Init(this)) {
+      polish_.reset();
+      return false;
+    }
+  }
+  return polish_->Enqueue(level, text, t0_sec, t1_sec);
+}
+
+void Engine::EmitPolished(AsrPolishLevel level,
+                          const std::string& text,
+                          const std::string& /*original*/,
+                          double t0_sec,
+                          double t1_sec,
+                          const std::string& error) {
+  AsrEvent ev{};
+  std::lock_guard<std::mutex> lock(emit_mu_);
+  last_polish_text_ = error.empty() ? text : text;
+  (void)level;
+  ev.type = ASR_EVENT_POLISHED;
+  ev.text = last_polish_text_.c_str();
+  ev.t0_sec = t0_sec;
+  ev.t1_sec = t1_sec;
+  ev.turn_index = -1;
+  if (callback_) {
+    callback_(&ev, user_data_);
+  }
 }
 
 void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
@@ -375,10 +427,11 @@ void Engine::DecodeBuffer(const std::vector<float>& pcm,
       turn_close.text = "closed";
       Emit(turn_close);
     }
-    /* LFM polish is async (keba/filler/normalize/summarize). Do not emit
-     * ASR_EVENT_POLISHED on the Zipformer hot path. Host/Python enqueues
-     * via asr_polish_request / Lfm3PolishWorker after finals. */
-    (void)impl_->config.polish_level;
+    /* LFM polish is async — enqueue only; finals already emitted above. */
+    if (impl_->config.polish_level != ASR_POLISH_OFF && result &&
+        result->text && result->text[0] != '\0') {
+      RequestPolish(impl_->config.polish_level, result->text, t0, t1);
+    }
   }
 
   SherpaOnnxDestroyOfflineRecognizerResult(result);
@@ -613,6 +666,15 @@ ASR_API int32_t asr_diarization_speaker_count(const AsrEngine* engine) {
     return 0;
   }
   return engine->core.DiarizationSpeakerCount();
+}
+
+ASR_API int asr_polish_request(AsrEngine* engine,
+                               AsrPolishLevel level,
+                               const char* text) {
+  if (!engine || !text || level == ASR_POLISH_OFF) {
+    return -1;
+  }
+  return engine->core.RequestPolish(level, text, 0.0, 0.0) ? 0 : -1;
 }
 
 }  /* extern "C" */

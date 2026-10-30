@@ -71,7 +71,7 @@ typedef struct AsrConfig {
   int32_t num_threads_asr;        /* 1..2 recommended */
   int32_t enable_diarization;     /* MVP: ignored (stub) */
   int32_t max_speakers;           /* 0 = unbounded soft-cap later */
-  AsrPolishLevel polish_level;    /* MVP: ignored (stub) */
+  AsrPolishLevel polish_level;    /* async LFM3; off = disabled */
   float max_speech_sec;           /* VAD max speech, default 20 */
   float rtf_warn_threshold;       /* default 1.2 */
   int32_t debug;
@@ -135,7 +135,7 @@ ASR_API void asr_diarization_set_soft_cap(AsrEngine* engine,
                                           int32_t max_prototypes);
 ASR_API int32_t asr_diarization_speaker_count(const AsrEngine* engine);
 
-/* Phase 4 stub. */
+/* Phase 4: async LFM3 polish (llama-server). Never blocks push_pcm. */
 ASR_API int asr_polish_available(void);
 ASR_API int asr_polish_request(AsrEngine* engine,
                                AsrPolishLevel level,
