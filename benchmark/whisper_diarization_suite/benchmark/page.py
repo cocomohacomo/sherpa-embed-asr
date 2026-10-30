@@ -136,8 +136,8 @@ code { font-size: 12px; word-break: break-all; }
   <section id="tab-file" class="tab">
     <div class="panel">
       <h2>音声ファイルの文字起こし</h2>
-      <div id="drop" class="drop">ここに音声ファイル（WAV / FLAC / OGG）をドロップ、または
-        <input id="file-input" type="file" accept=".wav,.flac,.ogg,.mp3,audio/*"></div>
+      <div id="drop" class="drop">ここに音声ファイル（WAV / FLAC / OGG / MP3 / AIFF など・任意サンプリングレート）をドロップ、または
+        <input id="file-input" type="file" accept=".wav,.flac,.ogg,.oga,.mp3,.aiff,.aif,.caf,.w64,audio/*"></div>
       <div class="row" style="margin-top:10px">
         <button id="file-start" class="primary" disabled>文字起こし</button>
         <span id="file-status" class="muted"></span>
