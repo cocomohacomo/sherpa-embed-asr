@@ -31,18 +31,26 @@ typedef enum AsrEventType {
   ASR_EVENT_PARTIAL = 1,
   ASR_EVENT_FINAL = 2,
   ASR_EVENT_SPEAKER = 3,   /* anonymous spk_N (unbounded online) */
-  ASR_EVENT_POLISHED = 4,  /* Phase 4: LFM3 async polish */
+  ASR_EVENT_POLISHED = 4,  /* Phase 4: LFM3 async (keba/filler/normalize/summary) */
   ASR_EVENT_METRICS = 5,
   ASR_EVENT_ERROR = 6,
   ASR_EVENT_TURN = 7       /* suite TurnEvent: opened|updated|closed */
 } AsrEventType;
 
-/* Backend: LiquidAI LFM3-1.7B (not LFM2.5). See docs/PHASE4_LFM3_POLISH.md */
+/*
+ * Backend: LiquidAI LFM3-1.7B (not LFM2.5). Async only — never blocks ASR
+ * partial/final. See docs/PHASE4_LFM3_POLISH.md.
+ */
 typedef enum AsrPolishLevel {
   ASR_POLISH_OFF = 0,
-  ASR_POLISH_A = 1, /* light: punct / kana-kanji tidy */
-  ASR_POLISH_B = 2, /* medium: grammar / ASR slip fix */
-  ASR_POLISH_C = 3  /* strong: readability rewrite */
+  ASR_POLISH_KEBA = 1,      /* ケバ取り */
+  ASR_POLISH_FILLER = 2,    /* フィラー除去 */
+  ASR_POLISH_NORMALIZE = 3, /* 正文化 */
+  ASR_POLISH_SUMMARIZE = 4, /* 要約（窓） */
+  /* Legacy aliases (same numeric values as keba/filler/normalize). */
+  ASR_POLISH_A = 1,
+  ASR_POLISH_B = 2,
+  ASR_POLISH_C = 3
 } AsrPolishLevel;
 
 /**

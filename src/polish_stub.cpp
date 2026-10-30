@@ -1,7 +1,8 @@
 /**
  * @file polish_stub.cpp
- * @brief Phase 4 hook: LFM3 polish levels a/b/c (async, non-hot-path).
+ * @brief Phase 4 hook: LFM3 async stages (keba/filler/normalize/summarize).
  *
+ * ASR realtime path emits partial/final without waiting here.
  * Backend target: LiquidAI/LFM3-1.7B (GGUF Q4 preferred). See
  * docs/PHASE4_LFM3_POLISH.md — LFM2.5 is not used for new polish work.
  */

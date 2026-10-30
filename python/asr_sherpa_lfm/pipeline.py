@@ -10,7 +10,14 @@ from typing import Callable, Optional
 from .diarization import DiarizationConfig, OnlineSpeakerClusterer
 from .events import SpeakerTurnMerger, TranscriptSegment, TurnOptions
 from .metrics import RtfAccumulator, WallTimer, rss_bytes
-from .polish import Lfm3PolishWorker, PolishConfig, build_polish_worker
+from .polish import (
+    STAGE_SUMMARIZE,
+    Lfm3PolishWorker,
+    PolishConfig,
+    build_polish_worker,
+    polish_wants_worker,
+    resolve_stages,
+)
 
 EventCallback = Callable[[dict], None]
 
@@ -204,6 +211,11 @@ class SimulateStreamingAsr:
     turn_merger: SpeakerTurnMerger = field(
         default_factory=SpeakerTurnMerger, init=False, repr=False
     )
+    # Window for async LFM summarize (does not affect realtime ASR text).
+    _polish_finals: list[str] = field(
+        default_factory=list, init=False, repr=False
+    )
+    _polish_final_count: int = field(default=0, init=False, repr=False)
 
     _vad: object = field(default=None, init=False, repr=False)
     _recognizer: object = field(default=None, init=False, repr=False)
@@ -350,7 +362,10 @@ class SimulateStreamingAsr:
             )
 
         polish_ready = False
-        if self.config.polish_level != "off":
+        polish_stages = resolve_stages(
+            self.config.polish_level, self.config.polish.stages
+        )
+        if polish_wants_worker(self.config.polish_level, self.config.polish):
             self.polish_worker = build_polish_worker(self.config.polish)
             polish_ready = self.polish_worker is not None
             if polish_ready:
@@ -368,7 +383,10 @@ class SimulateStreamingAsr:
                 "max_speakers": self.config.max_speakers,
                 "diarization_soft_cap": self.config.diarization_soft_cap,
                 "polish_level": self.config.polish_level,
+                "polish_stages": polish_stages,
                 "polish_available": polish_ready,
+                "polish_async": True,
+                "asr_realtime": True,
                 "rss_bytes": rss_bytes(),
             }
         )
@@ -432,8 +450,8 @@ class SimulateStreamingAsr:
                 )
                 for turn_ev in self.turn_merger.add(seg):
                     self._emit(turn_ev.to_dict())
-            if self.config.polish_level != "off":
-                self._request_polish(text, t0, t1)
+            # LFM post-process is async; finals already emitted above.
+            self._request_polish(text, t0, t1)
             self._emit(
                 {
                     "type": "metrics",
@@ -547,6 +565,61 @@ class SimulateStreamingAsr:
             self._offset = 0
             self._speech_started = False
 
+    def _request_polish(self, text: str, t0: float, t1: float) -> None:
+        """Enqueue LFM stages without blocking realtime ASR emission."""
+        text = (text or "").strip()
+        if not text or self.polish_worker is None:
+            return
+        stages = resolve_stages(
+            self.config.polish_level, self.config.polish.stages
+        )
+        if stages:
+            self.polish_worker.request(
+                text,
+                self.config.polish_level,
+                stages=stages,
+                t0=t0,
+                t1=t1,
+                on_done=self._emit,
+            )
+        every = int(self.config.polish.summarize_every_finals)
+        level = (self.config.polish_level or "").lower()
+        want_sum = (
+            every > 0
+            or self.config.polish.summarize_on_flush
+            or level in ("summarize", "summary")
+        )
+        if not want_sum:
+            return
+        self._polish_finals.append(text)
+        self._polish_final_count += 1
+        if every > 0 and self._polish_final_count % every == 0:
+            self._request_summarize(t0=t0, t1=t1)
+
+    def _request_summarize(
+        self,
+        *,
+        t0: float = 0.0,
+        t1: float = 0.0,
+        clear: bool = False,
+    ) -> None:
+        if self.polish_worker is None or not self._polish_finals:
+            return
+        blob = "\n".join(self._polish_finals).strip()
+        if not blob:
+            return
+        self.polish_worker.request(
+            blob,
+            STAGE_SUMMARIZE,
+            stages=[STAGE_SUMMARIZE],
+            t0=t0,
+            t1=t1,
+            on_done=self._emit,
+            emit_each_stage=True,
+        )
+        if clear:
+            self._polish_finals.clear()
+
     def flush(self) -> None:
         if self._speech_started and self._buffer:
             sr = float(self.config.sample_rate)
@@ -564,6 +637,15 @@ class SimulateStreamingAsr:
         if self.diarizer is not None:
             for turn_ev in self.turn_merger.close_open():
                 self._emit(turn_ev.to_dict())
+        if self.config.polish.summarize_on_flush or (
+            (self.config.polish_level or "").lower()
+            in ("summarize", "summary")
+        ):
+            self._request_summarize(
+                t0=0.0,
+                t1=self._stream_time,
+                clear=True,
+            )
         self.reset()
 
     def reset(self) -> None:

@@ -6,12 +6,19 @@ import unittest
 from pathlib import Path
 
 from asr_sherpa_lfm.polish import (
+    STAGE_FILLER,
+    STAGE_KEBA,
+    STAGE_NORMALIZE,
+    STAGE_SUMMARIZE,
     PolishConfig,
     _clean_output,
     _parse_cli_stdout,
     build_polish_worker,
     find_llama_cli,
     find_llama_server,
+    normalize_stage,
+    polish_wants_worker,
+    resolve_stages,
 )
 from asr_sherpa_lfm.pipeline import AsrHarnessConfig
 
@@ -58,6 +65,37 @@ class PolishConfigTests(unittest.TestCase):
             self.assertEqual(find_llama_server(root), server.resolve())
         if cli.is_file():
             self.assertEqual(find_llama_cli(root), cli.resolve())
+
+    def test_resolve_stages_presets(self) -> None:
+        self.assertEqual(resolve_stages("off"), [])
+        self.assertEqual(resolve_stages("keba"), [STAGE_KEBA])
+        self.assertEqual(resolve_stages("a"), [STAGE_KEBA])
+        self.assertEqual(resolve_stages("b"), [STAGE_FILLER])
+        self.assertEqual(resolve_stages("c"), [STAGE_NORMALIZE])
+        self.assertEqual(
+            resolve_stages("clean"),
+            [STAGE_KEBA, STAGE_FILLER],
+        )
+        self.assertEqual(
+            resolve_stages("formal"),
+            [STAGE_KEBA, STAGE_FILLER, STAGE_NORMALIZE],
+        )
+        self.assertEqual(resolve_stages("summarize"), [])
+        self.assertEqual(
+            resolve_stages("off", ["keba", "normalize"]),
+            [STAGE_KEBA, STAGE_NORMALIZE],
+        )
+
+    def test_normalize_stage_aliases(self) -> None:
+        self.assertEqual(normalize_stage("seibun"), STAGE_NORMALIZE)
+        self.assertEqual(normalize_stage("summary"), STAGE_SUMMARIZE)
+
+    def test_polish_wants_worker(self) -> None:
+        off = PolishConfig()
+        self.assertFalse(polish_wants_worker("off", off))
+        self.assertTrue(polish_wants_worker("formal", off))
+        sum_cfg = PolishConfig(summarize_on_flush=True)
+        self.assertTrue(polish_wants_worker("off", sum_cfg))
 
 
 if __name__ == "__main__":

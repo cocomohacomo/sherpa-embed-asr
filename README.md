@@ -14,7 +14,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - Phase 2: online CER gate + unbounded diarization + target-PC compare harness
 - **Speaker embedding fetch**: 3D-Speaker eres2net ONNX via `fetch_models` (fingerprint fallback remains)
 - **DER metrics**: suite-mirrored frame DER + region scores; `python -m asr_sherpa_lfm.der_eval`
-- LFM polish: **LFM3-1.7B GGUF** async via `llama-server` ≥b11938 (see [docs/PHASE4_LFM3_POLISH.md](docs/PHASE4_LFM3_POLISH.md); `scripts/windows/fetch_polish_model.ps1`)
+- Realtime: Zipformer `partial`/`final`. LFM3 async: ケバ取り / フィラー除去 / 正文化 / 要約 (`llama-server` ≥b11938; [docs/PHASE4_LFM3_POLISH.md](docs/PHASE4_LFM3_POLISH.md))
 
 ## Quick start
 
@@ -90,6 +90,6 @@ python -m asr_sherpa_lfm.der_eval \
 - OpenVINO: Python `onnxruntime-openvino` EP is installable (`setup_openvino_ort.ps1`);
   **pip sherpa-onnx remains CPU** until rebuilt with OV-enabled ORT (`SHERPA_ONNX_OPENVINO=1`)
 - Phase 3: embedding + DER landed; still need multi-speaker JA fixture + official vs-suite DER on laptop
-- Phase 4: **LFM3-1.7B** polish a→b→c (async `llama-server` GGUF Q4) — not LFM2.5; `docs/PHASE4_LFM3_POLISH.md`
+- Phase 4: ASR realtime + LFM3 async (keba/filler/normalize/summarize) — not LFM2.5; `docs/PHASE4_LFM3_POLISH.md`
 - Phase 5: full C# sample + low_mem + **official** vs-suite numbers from `compare_vs_suite.ps1` on the laptop (cloud/VM figures do not count)
 - Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)

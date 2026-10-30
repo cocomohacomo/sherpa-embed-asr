@@ -1,7 +1,10 @@
-"""Phase 4 async LFM3 text polish (off Zipformer hot path).
+"""Phase 4 async LFM3 post-process (off Zipformer hot path).
 
-Runs LiquidAI/LFM3-1.7B GGUF via official ``llama-server`` (≥b11938;
-arch ``lfm3``), with ``llama-cli`` / ``llama-cpp-python`` fallbacks.
+Realtime UI text comes only from the ASR pipeline (partial/final).
+LFM3 runs asynchronously for: ケバ取り / フィラー除去 / 正文化 / 要約.
+
+Runtime: official ``llama-server`` (≥b11938; arch ``lfm3``), with
+``llama-cli`` / ``llama-cpp-python`` fallbacks.
 See docs/PHASE4_LFM3_POLISH.md.
 """
 
@@ -19,29 +22,114 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 from .metrics import rss_bytes
 
 PolishDone = Callable[[dict[str, Any]], None]
 
-_LEVEL_SYSTEM = {
-    "a": (
-        "あなたは日本語音声認識の軽い校正者です。"
-        "句読点と仮名・漢字の表記を整えるだけにし、意味・語順・固有名詞は変えません。"
-        "校正後の本文だけを出力し、説明は書かないでください。"
+# Product stages (LFM-only). ASR never waits on these.
+STAGE_KEBA = "keba"
+STAGE_FILLER = "filler"
+STAGE_NORMALIZE = "normalize"
+STAGE_SUMMARIZE = "summarize"
+
+_STAGE_SYSTEM = {
+    STAGE_KEBA: (
+        "あなたは日本語音声認識のケバ取り担当です。"
+        "言い直し・言い淀み・重複・途中で止まった断片だけを取り除き、"
+        "意味のある発話内容は残します。"
+        "語順・固有名詞・事実は変えず、ケバ取り後の本文だけを出力し、"
+        "説明は書かないでください。"
     ),
-    "b": (
-        "あなたは日本語音声認識の校正者です。"
-        "文法・敬語・明らかな聞き間違いを直し、意味は保ちます。"
-        "校正後の本文だけを出力し、説明は書かないでください。"
+    STAGE_FILLER: (
+        "あなたは日本語音声認識のフィラー除去担当です。"
+        "「えー」「あー」「あのー」「まぁ」「そのー」など意味を持たない"
+        "フィラー・感嘆のみを取り除きます。"
+        "内容語は残し、フィラー除去後の本文だけを出力し、"
+        "説明は書かないでください。"
     ),
-    "c": (
-        "あなたは日本語音声認識結果のリライト担当です。"
-        "読みやすさのために言い回しを整えてよいが、話者と事実は変えません。"
-        "リライト後の本文だけを出力し、説明は書かないでください。"
+    STAGE_NORMALIZE: (
+        "あなたは日本語音声認識の正文化担当です。"
+        "話し言葉を読みやすい書き言葉に整え、句読点・漢字仮名遣い・"
+        "敬体/常体の揺れを整えます。"
+        "話者の意図と事実・固有名詞は変えず、正文化後の本文だけを出力し、"
+        "説明は書かないでください。"
+    ),
+    STAGE_SUMMARIZE: (
+        "あなたは日本語の会議・発話ログの要約担当です。"
+        "与えられた認識テキストを簡潔に要約し、箇条書きを優先します。"
+        "推測で事実を足さず、要約本文だけを出力し、説明は書かないでください。"
     ),
 }
+
+# Legacy a/b/c → product stages (ABI / CLI compat).
+_STAGE_ALIASES = {
+    "a": STAGE_KEBA,
+    "b": STAGE_FILLER,
+    "c": STAGE_NORMALIZE,
+    "seibun": STAGE_NORMALIZE,
+    "summary": STAGE_SUMMARIZE,
+}
+
+# Named presets expand to per-final stage chains (summarize is separate).
+_PRESET_STAGES: dict[str, tuple[str, ...]] = {
+    "keba": (STAGE_KEBA,),
+    "filler": (STAGE_FILLER,),
+    "normalize": (STAGE_NORMALIZE,),
+    "seibun": (STAGE_NORMALIZE,),
+    "a": (STAGE_KEBA,),
+    "b": (STAGE_FILLER,),
+    "c": (STAGE_NORMALIZE,),
+    # Typical realtime product: clean finals async without waiting ASR.
+    "clean": (STAGE_KEBA, STAGE_FILLER),
+    "formal": (STAGE_KEBA, STAGE_FILLER, STAGE_NORMALIZE),
+}
+
+
+def normalize_stage(name: str) -> str:
+    """Map alias / legacy level to a canonical stage id."""
+    key = (name or "").strip().lower()
+    if key in _STAGE_SYSTEM:
+        return key
+    return _STAGE_ALIASES.get(key, STAGE_KEBA)
+
+
+def resolve_stages(
+    polish_level: str,
+    configured: Sequence[str] | None = None,
+) -> list[str]:
+    """Resolve per-final LFM stages (excludes summarize).
+
+    ``configured`` (JSON ``polish.stages``) wins when non-empty.
+    ``summarize`` alone is not a per-final chain — use summarize hooks.
+    """
+    if configured:
+        out = [
+            normalize_stage(s)
+            for s in configured
+            if str(s).strip()
+            and normalize_stage(s) != STAGE_SUMMARIZE
+        ]
+        return out or [STAGE_KEBA]
+    level = (polish_level or "off").strip().lower()
+    if level in ("off", "", "none", "summarize", "summary"):
+        return []
+    if level in _PRESET_STAGES:
+        return list(_PRESET_STAGES[level])
+    return [normalize_stage(level)]
+
+
+def polish_wants_worker(polish_level: str, cfg: "PolishConfig") -> bool:
+    """True when any LFM post-process (incl. summarize-only) is enabled."""
+    level = (polish_level or "off").strip().lower()
+    if level not in ("off", "", "none"):
+        return True
+    if cfg.stages:
+        return True
+    if cfg.summarize_every_finals > 0 or cfg.summarize_on_flush:
+        return True
+    return False
 
 # Official binary that first shipped LFM3 arch support.
 _MIN_LLAMA_BUILD = 11938
@@ -64,7 +152,7 @@ _BANNER_LINE = re.compile(
 
 @dataclass
 class PolishConfig:
-    """LFM3 polish knobs (JSON ``polish`` object + top-level level)."""
+    """LFM3 async post-process knobs (JSON ``polish`` + top-level level)."""
 
     family: str = "lfm3"
     runtime: str = "gguf"
@@ -77,10 +165,16 @@ class PolishConfig:
     n_threads: int = 2
     n_ctx: int = 2048
     max_tokens: int = 256
+    max_tokens_summarize: int = 512
     idle_unload_sec: float = 45.0
     # Soft RSS ceiling before load; 0 disables. Exceed → skip request.
     max_rss_bytes: int = 0
     temperature: float = 0.2
+    # Explicit per-final chain; empty → derive from polish_level preset.
+    stages: list[str] = field(default_factory=list)
+    # Summarize is windowed (not each final unless every_finals=1).
+    summarize_every_finals: int = 0
+    summarize_on_flush: bool = False
     # Server / CLI timeouts.
     server_ready_sec: float = 120.0
     request_timeout_sec: float = 180.0
@@ -95,6 +189,10 @@ class PolishConfig:
         residency: str = "lazy_unload",
     ) -> "PolishConfig":
         data = data or {}
+        raw_stages = data.get("stages", [])
+        stages: list[str] = []
+        if isinstance(raw_stages, list):
+            stages = [str(s) for s in raw_stages]
         return cls(
             family=str(data.get("family", cls.family)),
             runtime=str(data.get("runtime", cls.runtime)),
@@ -115,11 +213,30 @@ class PolishConfig:
             n_threads=int(data.get("n_threads", cls.n_threads)),
             n_ctx=int(data.get("n_ctx", cls.n_ctx)),
             max_tokens=int(data.get("max_tokens", cls.max_tokens)),
+            max_tokens_summarize=int(
+                data.get(
+                    "max_tokens_summarize",
+                    cls.max_tokens_summarize,
+                )
+            ),
             idle_unload_sec=float(
                 data.get("idle_unload_sec", cls.idle_unload_sec)
             ),
             max_rss_bytes=int(data.get("max_rss_bytes", cls.max_rss_bytes)),
             temperature=float(data.get("temperature", cls.temperature)),
+            stages=stages,
+            summarize_every_finals=int(
+                data.get(
+                    "summarize_every_finals",
+                    cls.summarize_every_finals,
+                )
+            ),
+            summarize_on_flush=bool(
+                data.get(
+                    "summarize_on_flush",
+                    cls.summarize_on_flush,
+                )
+            ),
             server_ready_sec=float(
                 data.get("server_ready_sec", cls.server_ready_sec)
             ),
@@ -161,9 +278,13 @@ class PolishConfig:
             n_threads=self.n_threads,
             n_ctx=self.n_ctx,
             max_tokens=self.max_tokens,
+            max_tokens_summarize=self.max_tokens_summarize,
             idle_unload_sec=self.idle_unload_sec,
             max_rss_bytes=self.max_rss_bytes,
             temperature=self.temperature,
+            stages=list(self.stages),
+            summarize_every_finals=self.summarize_every_finals,
+            summarize_on_flush=self.summarize_on_flush,
             server_ready_sec=self.server_ready_sec,
             request_timeout_sec=self.request_timeout_sec,
             server_host=self.server_host,
@@ -174,11 +295,12 @@ class PolishConfig:
 @dataclass
 class _Job:
     text: str
-    level: str
+    stages: list[str]
     context: str
     t0: float
     t1: float
     on_done: Optional[PolishDone]
+    emit_each_stage: bool = True
 
 
 def _resolve_bin(
@@ -368,17 +490,32 @@ class Lfm3PolishWorker:
     def request(
         self,
         text: str,
-        level: str,
+        level: str = STAGE_KEBA,
         *,
+        stages: Sequence[str] | None = None,
         context: str = "",
         t0: float = 0.0,
         t1: float = 0.0,
         on_done: Optional[PolishDone] = None,
+        emit_each_stage: bool = True,
     ) -> bool:
-        """Enqueue polish. Returns False if unavailable / empty text."""
-        level = (level or "a").lower()
-        if level not in _LEVEL_SYSTEM:
-            level = "a"
+        """Enqueue async LFM stages. Never blocks the ASR hot path.
+
+        ``level`` may be a stage, legacy a/b/c, or preset (clean/formal).
+        Explicit ``stages`` overrides ``level`` expansion.
+        """
+        if stages is not None:
+            chain = [
+                normalize_stage(s)
+                for s in stages
+                if str(s).strip()
+            ]
+        else:
+            chain = resolve_stages(level, None)
+            if not chain and normalize_stage(level) == STAGE_SUMMARIZE:
+                chain = [STAGE_SUMMARIZE]
+        if not chain:
+            return False
         text = (text or "").strip()
         if not text:
             return False
@@ -388,11 +525,12 @@ class Lfm3PolishWorker:
         self._queue.put(
             _Job(
                 text=text,
-                level=level,
+                stages=chain,
                 context=context or "",
                 t0=t0,
                 t1=t1,
                 on_done=on_done,
+                emit_each_stage=emit_each_stage,
             )
         )
         return True
@@ -498,38 +636,75 @@ class Lfm3PolishWorker:
             if job is None:
                 break
             assert isinstance(job, _Job)
-            try:
-                polished = self._generate(job)
-                event = {
-                    "type": "polished",
-                    "level": job.level,
-                    "original": job.text,
-                    "text": polished,
-                    "t0": job.t0,
-                    "t1": job.t1,
-                    "backend": self._backend,
-                    "model_id": self.config.model_id,
-                    "family": self.config.family,
-                }
-            except Exception as exc:  # noqa: BLE001 — fail-open
-                event = {
-                    "type": "polished",
-                    "level": job.level,
-                    "original": job.text,
-                    "text": job.text,
-                    "t0": job.t0,
-                    "t1": job.t1,
-                    "backend": self._backend,
-                    "error": f"{type(exc).__name__}:{exc}",
-                }
-            if job.on_done is not None:
-                try:
-                    job.on_done(event)
-                except Exception:
-                    pass
+            self._run_job(job)
             self._last_used = time.perf_counter()
             self._queue.task_done()
         self.unload()
+
+    def _emit_job_event(
+        self,
+        job: _Job,
+        *,
+        stage: str,
+        original: str,
+        text: str,
+        error: str | None = None,
+        stages_applied: list[str] | None = None,
+    ) -> None:
+        event: dict[str, Any] = {
+            "type": "summary" if stage == STAGE_SUMMARIZE else "polished",
+            "stage": stage,
+            "level": stage,  # compat with older harness filters
+            "original": original,
+            "text": text,
+            "t0": job.t0,
+            "t1": job.t1,
+            "backend": self._backend,
+            "model_id": self.config.model_id,
+            "family": self.config.family,
+            "async": True,
+            "hot_path": False,
+        }
+        if stages_applied is not None:
+            event["stages_applied"] = stages_applied
+        if error:
+            event["error"] = error
+        if job.on_done is not None:
+            try:
+                job.on_done(event)
+            except Exception:
+                pass
+
+    def _run_job(self, job: _Job) -> None:
+        current = job.text
+        applied: list[str] = []
+        for stage in job.stages:
+            try:
+                current = self._generate_stage(
+                    stage,
+                    current,
+                    context=job.context,
+                    fallback=current,
+                )
+                applied.append(stage)
+                if job.emit_each_stage or stage == job.stages[-1]:
+                    self._emit_job_event(
+                        job,
+                        stage=stage,
+                        original=job.text,
+                        text=current,
+                        stages_applied=list(applied),
+                    )
+            except Exception as exc:  # noqa: BLE001 — fail-open
+                self._emit_job_event(
+                    job,
+                    stage=stage,
+                    original=job.text,
+                    text=current,
+                    error=f"{type(exc).__name__}:{exc}",
+                    stages_applied=list(applied),
+                )
+                break
 
     def _maybe_unload_idle(self) -> None:
         if self.config.residency != "lazy_unload":
@@ -543,28 +718,53 @@ class Lfm3PolishWorker:
         if idle:
             self.unload()
 
-    def _generate(self, job: _Job) -> str:
-        system = _LEVEL_SYSTEM[job.level]
-        user = job.text
-        if job.context.strip():
-            user = (
-                f"直前の文脈:\n{job.context.strip()}\n\n"
-                f"認識結果:\n{job.text}"
-            )
+    def _generate_stage(
+        self,
+        stage: str,
+        text: str,
+        *,
+        context: str = "",
+        fallback: str,
+    ) -> str:
+        stage = normalize_stage(stage)
+        system = _STAGE_SYSTEM[stage]
+        user = text
+        if context.strip():
+            if stage == STAGE_SUMMARIZE:
+                user = (
+                    f"これまでの発話:\n{context.strip()}\n\n"
+                    f"直近:\n{text}"
+                )
+            else:
+                user = (
+                    f"直前の文脈:\n{context.strip()}\n\n"
+                    f"認識結果:\n{text}"
+                )
+        max_tokens = (
+            self.config.max_tokens_summarize
+            if stage == STAGE_SUMMARIZE
+            else self.config.max_tokens
+        )
         errors: list[str] = []
         if self._server_bin() is not None:
             try:
-                return self._generate_server(system, user, job.text)
+                return self._generate_server(
+                    system, user, fallback, max_tokens=max_tokens
+                )
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"server:{exc}")
                 self.unload()
         if self._cli_bin() is not None:
             try:
-                return self._generate_cli(system, user, job.text)
+                return self._generate_cli(
+                    system, user, fallback, max_tokens=max_tokens
+                )
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"cli:{exc}")
         if _llama_cpp_importable():
-            return self._generate_llama_cpp(system, user, job.text)
+            return self._generate_llama_cpp(
+                system, user, fallback, max_tokens=max_tokens
+            )
         raise RuntimeError(
             "no LFM3 polish backend succeeded: " + "; ".join(errors)
         )
@@ -574,6 +774,8 @@ class Lfm3PolishWorker:
         system: str,
         user: str,
         fallback: str,
+        *,
+        max_tokens: int | None = None,
     ) -> str:
         port = self._ensure_server()
         body = {
@@ -582,7 +784,11 @@ class Lfm3PolishWorker:
                 {"role": "user", "content": user},
             ],
             "temperature": self.config.temperature,
-            "max_tokens": self.config.max_tokens,
+            "max_tokens": int(
+                max_tokens
+                if max_tokens is not None
+                else self.config.max_tokens
+            ),
         }
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
@@ -612,10 +818,15 @@ class Lfm3PolishWorker:
         system: str,
         user: str,
         fallback: str,
+        *,
+        max_tokens: int | None = None,
     ) -> str:
         cli = self._cli_bin()
         assert cli is not None
         self._check_rss()
+        n_predict = int(
+            max_tokens if max_tokens is not None else self.config.max_tokens
+        )
         cmd = [
             str(cli),
             "-m",
@@ -625,7 +836,7 @@ class Lfm3PolishWorker:
             "-p",
             user,
             "-n",
-            str(self.config.max_tokens),
+            str(n_predict),
             "-c",
             str(self.config.n_ctx),
             "-t",
@@ -665,8 +876,13 @@ class Lfm3PolishWorker:
         system: str,
         user: str,
         fallback: str,
+        *,
+        max_tokens: int | None = None,
     ) -> str:
         llm = self._ensure_llm()
+        n_tok = int(
+            max_tokens if max_tokens is not None else self.config.max_tokens
+        )
         try:
             out = llm.create_chat_completion(
                 messages=[
@@ -674,7 +890,7 @@ class Lfm3PolishWorker:
                     {"role": "user", "content": user},
                 ],
                 temperature=self.config.temperature,
-                max_tokens=self.config.max_tokens,
+                max_tokens=n_tok,
             )
             choice = out["choices"][0]["message"]["content"]
             return _clean_output(str(choice or ""), fallback=fallback)
@@ -686,7 +902,7 @@ class Lfm3PolishWorker:
             )
             out = llm(
                 prompt,
-                max_tokens=self.config.max_tokens,
+                max_tokens=n_tok,
                 temperature=self.config.temperature,
                 stop=["<|im_end|>", "<|im_start|>"],
             )

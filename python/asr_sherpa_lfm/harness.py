@@ -55,8 +55,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--polish",
         default=None,
-        choices=["off", "a", "b", "c"],
-        help="Override polish_level (LFM3 async a/b/c)",
+        choices=[
+            "off",
+            "keba",
+            "filler",
+            "normalize",
+            "clean",
+            "formal",
+            "summarize",
+            "a",
+            "b",
+            "c",
+        ],
+        help="Override polish_level (LFM3 async; ASR stays realtime)",
     )
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args(argv)
@@ -74,7 +85,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.quiet:
             return
         et = ev.get("type")
-        if et in ("partial", "final", "metrics", "speaker", "polished", "turn"):
+        if et in (
+            "partial",
+            "final",
+            "metrics",
+            "speaker",
+            "polished",
+            "summary",
+            "turn",
+        ):
             print(f"[{et}] {json.dumps(ev, ensure_ascii=False)}")
         if et == "final":
             finals.append(ev.get("text") or "")
