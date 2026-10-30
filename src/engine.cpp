@@ -375,15 +375,10 @@ void Engine::DecodeBuffer(const std::vector<float>& pcm,
       turn_close.text = "closed";
       Emit(turn_close);
     }
-    if (impl_->config.polish_level != ASR_POLISH_OFF) {
-      AsrEvent pol{};
-      pol.type = ASR_EVENT_POLISHED;
-      pol.text = (result && result->text) ? result->text : "";
-      pol.t0_sec = t0;
-      pol.t1_sec = t1;
-      pol.turn_index = -1;
-      Emit(pol);
-    }
+    /* LFM polish is async (keba/filler/normalize/summarize). Do not emit
+     * ASR_EVENT_POLISHED on the Zipformer hot path. Host/Python enqueues
+     * via asr_polish_request / Lfm3PolishWorker after finals. */
+    (void)impl_->config.polish_level;
   }
 
   SherpaOnnxDestroyOfflineRecognizerResult(result);
