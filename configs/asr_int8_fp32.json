@@ -10,9 +10,10 @@
   "rtf_warn_threshold": 1.2,
   "vad": {
     "model": "models/silero_vad.int8.onnx",
-    "threshold": 0.5,
-    "min_silence_duration": 0.1,
-    "min_speech_duration": 0.25
+    "threshold": 0.35,
+    "min_silence_duration": 0.25,
+    "min_speech_duration": 0.1,
+    "speech_pad_sec": 0.35
   },
   "asr": {
     "model_dir": "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01",

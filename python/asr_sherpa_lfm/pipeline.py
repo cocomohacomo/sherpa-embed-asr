@@ -22,6 +22,11 @@ class AsrHarnessConfig:
         "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
     )
     vad_model_path: str = "models/silero_vad.int8.onnx"
+    vad_threshold: float = 0.35
+    vad_min_silence_duration: float = 0.25
+    vad_min_speech_duration: float = 0.1
+    # Extra audio around each VAD segment (onset/offset clip guard).
+    vad_speech_pad_sec: float = 0.35
     encoder: str = "encoder-epoch-99-avg-1.int8.onnx"
     decoder: str = "decoder-epoch-99-avg-1.onnx"
     joiner: str = "joiner-epoch-99-avg-1.int8.onnx"
@@ -40,6 +45,8 @@ class AsrHarnessConfig:
     diarization_gap_seconds: float = 1.0
     embedding_model: str = "models/wespeaker_zh_cn_cnceleb_resnet34.onnx"
     polish_level: str = "off"
+    # Intermediate partial Offline decodes (UI); disable for CER RTF gate.
+    emit_partials: bool = True
     debug: bool = False
 
     @classmethod
@@ -55,6 +62,24 @@ class AsrHarnessConfig:
         return cls(
             model_dir=model_dir,
             vad_model_path=vad.get("model", cls.vad_model_path),
+            vad_threshold=float(
+                vad.get("threshold", cls.vad_threshold)
+            ),
+            vad_min_silence_duration=float(
+                vad.get(
+                    "min_silence_duration",
+                    cls.vad_min_silence_duration,
+                )
+            ),
+            vad_min_speech_duration=float(
+                vad.get(
+                    "min_speech_duration",
+                    cls.vad_min_speech_duration,
+                )
+            ),
+            vad_speech_pad_sec=float(
+                vad.get("speech_pad_sec", cls.vad_speech_pad_sec)
+            ),
             encoder=asr.get("encoder", cls.encoder),
             decoder=asr.get("decoder", cls.decoder),
             joiner=asr.get("joiner", cls.joiner),
@@ -102,6 +127,10 @@ class AsrHarnessConfig:
         return AsrHarnessConfig(
             model_dir=model_dir,
             vad_model_path=_p(self.vad_model_path),
+            vad_threshold=self.vad_threshold,
+            vad_min_silence_duration=self.vad_min_silence_duration,
+            vad_min_speech_duration=self.vad_min_speech_duration,
+            vad_speech_pad_sec=self.vad_speech_pad_sec,
             encoder=str(Path(model_dir) / self.encoder)
             if not Path(self.encoder).is_absolute()
             and "/" not in self.encoder.replace("\\", "/")
@@ -131,6 +160,7 @@ class AsrHarnessConfig:
             diarization_gap_seconds=self.diarization_gap_seconds,
             embedding_model=emb_resolved,
             polish_level=self.polish_level,
+            emit_partials=self.emit_partials,
             debug=self.debug,
         )
 
@@ -158,6 +188,10 @@ class SimulateStreamingAsr:
     _speech_started: bool = field(default=False, init=False)
     _stream_time: float = field(default=0.0, init=False)
     _partial_t0: float = field(default=0.0, init=False)
+    # Absolute PCM ring for speech_pad (survives VAD segment pops).
+    _ring: list[float] = field(default_factory=list, init=False)
+    _ring_start_sample: int = field(default=0, init=False)
+    _samples_seen: int = field(default=0, init=False)
 
     WINDOW = 512
 
@@ -203,14 +237,20 @@ class SimulateStreamingAsr:
 
         vad_config = sherpa_onnx.VadModelConfig()
         vad_config.silero_vad.model = cfg.vad_model_path
-        vad_config.silero_vad.threshold = 0.5
-        vad_config.silero_vad.min_silence_duration = 0.1
-        vad_config.silero_vad.min_speech_duration = 0.25
+        vad_config.silero_vad.threshold = float(cfg.vad_threshold)
+        vad_config.silero_vad.min_silence_duration = float(
+            cfg.vad_min_silence_duration
+        )
+        vad_config.silero_vad.min_speech_duration = float(
+            cfg.vad_min_speech_duration
+        )
         vad_config.silero_vad.max_speech_duration = cfg.max_speech_sec
         vad_config.sample_rate = cfg.sample_rate
         vad_config.num_threads = 1
         vad_config.provider = "cpu"
-        self._vad = sherpa_onnx.VoiceActivityDetector(vad_config, buffer_size_in_seconds=20)
+        self._vad = sherpa_onnx.VoiceActivityDetector(
+            vad_config, buffer_size_in_seconds=20
+        )
 
         def _make_recognizer(provider: str):
             return sherpa_onnx.OfflineRecognizer.from_transducer(
@@ -242,9 +282,16 @@ class SimulateStreamingAsr:
                     use = "openvino"
                 self._recognizer = _make_recognizer(use)
                 self.provider_used = use
-                self.fell_back_to_cpu = idx > 0 or use == "cpu" and base == "openvino"
-                # If openvino requested but wheel has no EP, creation may still
-                # succeed on cpu silently; record intent.
+                self.fell_back_to_cpu = idx > 0 or (
+                    use == "cpu" and base == "openvino"
+                )
+                # pip sherpa-onnx wheels ship CPU-only ORT; OpenVINO requests
+                # still construct a session that silently runs on CPU.
+                if base == "openvino" and use == "openvino":
+                    import os
+
+                    if os.environ.get("SHERPA_ONNX_OPENVINO", "") != "1":
+                        self.fell_back_to_cpu = True
                 if base == "openvino" and use == "cpu":
                     self.fell_back_to_cpu = True
                 break
@@ -372,16 +419,65 @@ class SimulateStreamingAsr:
                 }
             )
 
+    def _trim_ring(self) -> None:
+        """Bound absolute PCM ring to max_speech + pads."""
+        sr = float(self.config.sample_rate)
+        max_sec = (
+            float(self.config.max_speech_sec)
+            + 2.0 * float(self.config.vad_speech_pad_sec)
+            + 1.0
+        )
+        max_samples = int(max_sec * sr)
+        if len(self._ring) > max_samples:
+            drop = len(self._ring) - max_samples
+            self._ring = self._ring[drop:]
+            self._ring_start_sample += drop
+
+    def _slice_ring(self, start_sample: int, end_sample: int) -> list[float]:
+        """Slice absolute sample range from the PCM ring."""
+        lo = max(start_sample, self._ring_start_sample)
+        hi = min(end_sample, self._ring_start_sample + len(self._ring))
+        if hi <= lo:
+            return []
+        a = lo - self._ring_start_sample
+        b = hi - self._ring_start_sample
+        return self._ring[a:b]
+
+    def _padded_from_vad_seg(self, seg: object) -> tuple[list[float], float, float]:
+        """Expand a Silero segment with speech_pad using the absolute ring."""
+        sr = float(self.config.sample_rate)
+        pad = int(float(self.config.vad_speech_pad_sec) * sr)
+        raw = (
+            seg.samples.tolist()
+            if hasattr(seg.samples, "tolist")
+            else list(seg.samples)
+        )
+        seg_start = int(getattr(seg, "start", 0))
+        seg_end = seg_start + len(raw)
+        start = max(0, seg_start - pad)
+        end = seg_end + pad
+        padded = self._slice_ring(start, end)
+        if not padded:
+            padded = raw
+            start = seg_start
+            end = seg_end
+        return padded, start / sr, end / sr
+
     def push_pcm(self, samples) -> None:
         import numpy as np
 
         chunk = np.asarray(samples, dtype=np.float32).tolist()
+        self._ring.extend(chunk)
+        self._samples_seen += len(chunk)
+        self._trim_ring()
         self._buffer.extend(chunk)
         self._stream_time += len(chunk) / float(self.config.sample_rate)
         window = self.WINDOW
 
         while self._offset + window <= len(self._buffer):
-            self._vad.accept_waveform(self._buffer[self._offset : self._offset + window])
+            self._vad.accept_waveform(
+                self._buffer[self._offset : self._offset + window]
+            )
             if (not self._speech_started) and self._vad.is_speech_detected():
                 self._speech_started = True
                 self._partial_t0 = self._stream_time - (
@@ -391,26 +487,35 @@ class SimulateStreamingAsr:
             self._offset += window
 
         if not self._speech_started:
-            keep = 10 * window
+            # Keep enough pre-roll for onset; old 10*window (~0.2s) clipped JA.
+            keep = max(
+                10 * window,
+                int(
+                    (
+                        float(self.config.vad_speech_pad_sec) + 0.5
+                    )
+                    * float(self.config.sample_rate)
+                ),
+            )
             if len(self._buffer) > keep:
                 drop = len(self._buffer) - keep
                 self._buffer = self._buffer[drop:]
                 self._offset = max(0, self._offset - drop)
-        else:
+        elif self.config.emit_partials:
             # ~200 ms partial refresh using full buffer (simulate-streaming)
             import time
 
             now = time.perf_counter()
             last = getattr(self, "_last_partial_wall", 0.0)
             if now - last > 0.2:
-                self._decode(self._buffer, self._partial_t0, self._stream_time, False)
+                self._decode(
+                    self._buffer, self._partial_t0, self._stream_time, False
+                )
                 self._last_partial_wall = now
 
         while not self._vad.empty():
             seg = self._vad.front
-            samples_seg = seg.samples.tolist() if hasattr(seg.samples, "tolist") else list(seg.samples)
-            t0 = seg.start / float(self.config.sample_rate)
-            t1 = t0 + len(samples_seg) / float(self.config.sample_rate)
+            samples_seg, t0, t1 = self._padded_from_vad_seg(seg)
             self._vad.pop()
             self._decode(samples_seg, t0, t1, True)
             self._buffer.clear()
@@ -419,7 +524,18 @@ class SimulateStreamingAsr:
 
     def flush(self) -> None:
         if self._speech_started and self._buffer:
-            self._decode(self._buffer, self._partial_t0, self._stream_time, True)
+            sr = float(self.config.sample_rate)
+            pad = int(float(self.config.vad_speech_pad_sec) * sr)
+            # Prefer absolute ring slice so onset before speech_started is kept.
+            end_sample = self._samples_seen
+            start_sample = max(0, end_sample - len(self._buffer) - pad)
+            padded = self._slice_ring(start_sample, end_sample)
+            if not padded:
+                padded = self._buffer
+                t0 = self._partial_t0
+            else:
+                t0 = start_sample / sr
+            self._decode(padded, t0, self._stream_time, True)
         if self.diarizer is not None:
             for turn_ev in self.turn_merger.close_open():
                 self._emit(turn_ev.to_dict())
@@ -429,6 +545,11 @@ class SimulateStreamingAsr:
         self._buffer.clear()
         self._offset = 0
         self._speech_started = False
+        self._ring.clear()
+        self._ring_start_sample = 0
+        self._samples_seen = 0
+        self._stream_time = 0.0
+        self._partial_t0 = 0.0
         if self._vad is not None:
             self._vad.reset()
         # Keep diarization prototypes across flush of one utterance buffer;

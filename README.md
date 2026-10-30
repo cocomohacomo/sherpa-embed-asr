@@ -79,11 +79,11 @@ python -m asr_sherpa_lfm.harness testdata/fixtures/sample_16k.wav --root . --pro
 
 ## Known gaps (next phases)
 
-- Phase 2 gate (target PC, JSUT n=20, CPU): **int8-fp32 wins A/B** (CER 0.174 / RTF 1.20)
-  vs full int8 (CER 0.188 / RTF 1.21). CER &lt; 0.1 still fails — onset drops look
-  VAD-related; next: silence pre-roll / VAD tune, then larger n + OpenVINO EP wheel
+- Phase 2 gate (target PC, JSUT n=20, int8-fp32 + VAD speech_pad): **CER 0.057 / RTF 0.25 — both gates pass**
+  (offline no-VAD oracle CER ≈ 0.055). Keep speech_pad + milder Silero thresholds.
+- OpenVINO: Python `onnxruntime-openvino` EP is installable (`setup_openvino_ort.ps1`);
+  **pip sherpa-onnx remains CPU** until rebuilt with OV-enabled ORT (`SHERPA_ONNX_OPENVINO=1`)
 - Phase 3: WeSpeaker ONNX fetch + richer DER metrics vs suite
 - Phase 4: LFM2.5 polish a→b→c (async)
 - Phase 5: full C# sample + low_mem + **official** vs-suite numbers from `compare_vs_suite.ps1` on the laptop (cloud/VM figures do not count)
 - Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)
-- OpenVINO EP: current pip ORT has CPU/Azure only; install OpenVINO-enabled ORT for product default path
