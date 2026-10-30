@@ -52,12 +52,20 @@ def main(argv: list[str] | None = None) -> int:
         help="Repo / distro root for relative model paths",
     )
     parser.add_argument("--json-out", type=Path, default=None)
+    parser.add_argument(
+        "--polish",
+        default=None,
+        choices=["off", "a", "b", "c"],
+        help="Override polish_level (LFM3 async a/b/c)",
+    )
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args(argv)
 
     cfg = AsrHarnessConfig.from_json(args.config) if args.config.is_file() else AsrHarnessConfig()
     if args.provider:
         cfg.provider = args.provider
+    if args.polish is not None:
+        cfg.polish_level = args.polish
     cfg = cfg.resolve(args.root)
 
     finals: list[str] = []
@@ -75,13 +83,19 @@ def main(argv: list[str] | None = None) -> int:
     engine.init()
     pcm = load_wav_mono_16k(args.wav)
     chunk = 1600
-    for i in range(0, len(pcm), chunk):
-        engine.push_pcm(pcm[i : i + chunk])
-    engine.flush()
+    try:
+        for i in range(0, len(pcm), chunk):
+            engine.push_pcm(pcm[i : i + chunk])
+        engine.flush()
+        if engine.polish_worker is not None:
+            engine.polish_worker.flush(timeout=180.0)
+    finally:
+        engine.close()
 
     summary = engine.metrics.summary()
     summary["transcript"] = "".join(finals)
     summary["wav"] = str(args.wav)
+    summary["polish_level"] = cfg.polish_level
     print("--- RTF summary ---")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if args.json_out:

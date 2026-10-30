@@ -52,3 +52,7 @@ Desktop.ini
 # OpenVINO / ORT local installs
 third_party/onnxruntime*/
 third_party/openvino*/
+
+# Fetched llama.cpp binaries (see scripts/*/fetch_polish_model*)
+tools/llama.cpp/**
+!tools/llama.cpp/.gitkeep
