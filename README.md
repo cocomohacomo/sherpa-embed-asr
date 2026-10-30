@@ -87,8 +87,8 @@ python -m asr_sherpa_lfm.der_eval \
 ## Known gaps (next phases)
 
 - Phase 2 gate (target PC, JSUT n=20, int8-fp32 + VAD speech_pad): **CER 0.057 / RTF 0.25 — both gates pass**
-- OpenVINO: Python `onnxruntime-openvino` EP is installable (`setup_openvino_ort.ps1`);
-  **pip sherpa-onnx remains CPU** until rebuilt with OV-enabled ORT (`SHERPA_ONNX_OPENVINO=1`)
+- OpenVINO: Python EP via `setup_openvino_ort.ps1`; **sherpa Zipformer** via
+  `scripts/windows/build_sherpa_openvino.ps1` ([docs/SHERPA_OPENVINO.md](docs/SHERPA_OPENVINO.md))
 - Phase 3: embedding + DER landed; still need multi-speaker JA fixture + official vs-suite DER on laptop
 - Phase 4: ASR realtime + LFM3 async — landed (`docs/PHASE4_LFM3_POLISH.md`)
 - Phase 5: C# + low_mem landed; keep refreshing **official** vs-suite rows on the laptop when suite checkout is present (`docs/PHASE5_CSHARP_LOW_MEM.md`). Cloud/VM figures do not count

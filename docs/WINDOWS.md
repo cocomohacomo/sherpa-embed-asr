@@ -46,13 +46,20 @@ Eval corpora (JSUT / CV-JA) alone:
 ## OpenVINO ORT (Python) + sherpa-onnx
 
 ```powershell
+# (A) Python ORT EP only — host_info / suite tools (does NOT fix sherpa Zipformer)
 .\scripts\windows\setup_openvino_ort.ps1
 python -m asr_sherpa_lfm.host_info   # openvino_ep_available should be true
+
+# (B) Product Zipformer on OpenVINO — rebuild sherpa against Intel OV ORT NuGet
+.\scripts\windows\build_sherpa_openvino.ps1
+# → third_party/sherpa_openvino/ready.json ; then restart ベンチマーク起動.cmd
 ```
 
+詳細: [SHERPA_OPENVINO.md](SHERPA_OPENVINO.md)
+
 - `onnxruntime-openvino` enables **Python** `OpenVINOExecutionProvider` (host_info / suite-adjacent tooling).
-- **pip `sherpa-onnx` is CPU-only** (bundled `onnxruntime.dll` has no OV EP). Product Zipformer still falls back to CPU until sherpa is rebuilt against an OpenVINO-enabled ORT (see upstream [OPENVINO.md](https://github.com/k2-fsa/sherpa-onnx/blob/master/OPENVINO.md)). Set `SHERPA_ONNX_OPENVINO=1` only after that rebuild so harness metrics do not mark CPU fallback.
-- Do not swap sherpa’s DLL with the pip OV ORT DLL (ABI mismatch).
+- **pip `sherpa-onnx` is CPU-only** until (B). After rebuild, launchers set `SHERPA_ONNX_OPENVINO=1`.
+- Do not swap sherpa’s DLL with the pip OV ORT DLL (ABI / version mismatch; sherpa often ships ORT 1.28 vs OV EP 1.24).
 
 ## Native DLL for C# (Phase 5)
 

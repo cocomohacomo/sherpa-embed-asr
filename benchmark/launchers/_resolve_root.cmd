@@ -31,4 +31,8 @@ if not exist "%ASR_ROOT%benchmark\asr_bench.py" (
   pause
   exit /b 1
 )
+REM Optional: sherpa-onnx rebuilt with OpenVINO ORT
+if exist "%ASR_ROOT%third_party\sherpa_openvino\env.bat" (
+  call "%ASR_ROOT%third_party\sherpa_openvino\env.bat"
+)
 exit /b 0
