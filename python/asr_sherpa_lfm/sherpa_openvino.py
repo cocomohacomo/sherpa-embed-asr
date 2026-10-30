@@ -1,9 +1,14 @@
-"""Activate a locally rebuilt sherpa-onnx + OpenVINO ORT (Windows).
+"""Opt-in activation for sherpa-onnx + OpenVINO ORT (Windows).
 
 pip wheels ship CPU-only ``onnxruntime.dll``. After
-``scripts/windows/build_sherpa_openvino.ps1`` succeeds, ``ready.json`` marks
-the OpenVINO-enabled native tree. Call :func:`ensure_sherpa_openvino` **before**
-importing / constructing sherpa sessions so provider DLLs resolve.
+``scripts/windows/build_sherpa_openvino.ps1``, native OV libs live under
+``third_party/onnxruntime-openvino-win-x64/lib`` and ``ready.json`` marks
+the rebuild.
+
+**Default is CPU.** Set ``SHERPA_ONNX_OPENVINO=1`` (and optionally call
+``third_party/sherpa_openvino/env.bat``) before starting the process.
+Do **not** inject OV provider DLLs into ``site-packages/sherpa_onnx/lib``
+while also preloading pip ``openvino`` (ABI mismatch → entry-point dialog).
 """
 
 from __future__ import annotations
@@ -36,26 +41,45 @@ def is_sherpa_openvino_ready(root: Optional[Path] = None) -> bool:
     return ready_path(root).is_file()
 
 
+def is_openvino_opt_in() -> bool:
+    """True when the process explicitly requested sherpa OpenVINO ORT."""
+    return os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
+
+
 def ensure_sherpa_openvino(
     root: Optional[Path] = None,
     *,
-    force_env: bool = True,
+    force_env: bool = False,
 ) -> dict[str, Any]:
-    """Prepend OpenVINO ORT native libs to the DLL search path.
+    """Prepend NuGet OpenVINO ORT libs to the DLL search path (opt-in).
+
+    Activates only when ``SHERPA_ONNX_OPENVINO=1`` already, or when
+    ``force_env=True`` (explicit callers only — launchers must not force).
 
     Returns a status dict (also stored in module ``_LAST``).
     """
     global _LAST
     root = (root or _repo_root()).resolve()
     marker = ready_path(root)
+    opted = is_openvino_opt_in()
     result: dict[str, Any] = {
         "ok": False,
         "ready": False,
+        "activated": False,
         "root": str(root),
         "marker": str(marker),
         "ort_lib_dir": None,
         "SHERPA_ONNX_OPENVINO": os.environ.get("SHERPA_ONNX_OPENVINO"),
+        "opt_in": opted,
     }
+
+    if not opted and not force_env:
+        result["ok"] = True
+        result["skipped"] = "SHERPA_ONNX_OPENVINO not set (CPU default)"
+        result["ready"] = marker.is_file()
+        _LAST = result
+        return result
+
     if not marker.is_file():
         result["error"] = "ready.json missing — run build_sherpa_openvino.ps1"
         _LAST = result
@@ -68,14 +92,28 @@ def ensure_sherpa_openvino(
         _LAST = result
         return result
 
-    ort_lib = Path(str(meta.get("ort_lib_dir") or ""))
+    # Prefer NuGet tree; never prefer site-packages injection (ABI trap).
+    nuget = root / "third_party" / "onnxruntime-openvino-win-x64" / "lib"
+    ort_lib = nuget if nuget.is_dir() else Path(str(meta.get("ort_lib_dir") or ""))
     if not ort_lib.is_dir():
-        ort_lib = root / "third_party" / "onnxruntime-openvino-win-x64" / "lib"
+        ort_lib = nuget
+    # Reject site-packages paths that mix pip OpenVINO with OV EP.
+    if "site-packages" in str(ort_lib).lower().replace("\\", "/"):
+        if nuget.is_dir():
+            ort_lib = nuget
+        else:
+            result["error"] = (
+                "ort_lib_dir points at site-packages; use "
+                "third_party/onnxruntime-openvino-win-x64/lib"
+            )
+            _LAST = result
+            return result
+
     result["ort_lib_dir"] = str(ort_lib)
     result["ready"] = True
     result["meta"] = {
         k: meta.get(k)
-        for k in ("nuget_version", "sherpa_tag", "wheel")
+        for k in ("nuget_version", "sherpa_tag", "wheel", "mode")
         if k in meta
     }
 
@@ -89,10 +127,16 @@ def ensure_sherpa_openvino(
                 os.add_dll_directory(lib)
             except OSError:
                 pass
+        result["activated"] = True
+    else:
+        result["error"] = f"ORT OV lib missing: {ort_lib}"
+        _LAST = result
+        return result
 
     if force_env:
         os.environ["SHERPA_ONNX_OPENVINO"] = "1"
         result["SHERPA_ONNX_OPENVINO"] = "1"
+        result["opt_in"] = True
 
     install = meta.get("install_dir")
     if install and Path(str(install)).is_dir():

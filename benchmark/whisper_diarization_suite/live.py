@@ -19,6 +19,7 @@ from whisper_diarization_suite.types import TranscriptResult, TranscriptSegment
 @dataclass
 class LiveStatus:
     backlog_seconds: float = 0.0
+    dropped_seconds: float = 0.0
     asr_device: str = "CPU"
     capturing: bool = True
 
@@ -46,12 +47,14 @@ class LiveTranscriber:
         self._on_capture_restored = on_capture_restored
         self._on_capture_end = on_capture_end
         self._external_stream = stream
+        self._active_stream: Any | None = stream
         self._stop = threading.Event()
         self._paused = threading.Event()
         self._thread: threading.Thread | None = None
         self._meter = LevelMeter(16000)
         self._heard = 0.0
         self._paused_seconds = 0.0
+        self._asr_wall = 0.0
         self._segments: list[TranscriptSegment] = []
         self._capturing = False
         self._wav: wave.Wave_write | None = None
@@ -99,18 +102,38 @@ class LiveTranscriber:
         return f"device={self._device!r}"
 
     def status(self) -> LiveStatus:
+        stream = self._active_stream
+        dropped = 0.0
+        if stream is not None:
+            dropped = float(getattr(stream, "dropped_seconds", 0.0) or 0.0)
         return LiveStatus(
-            backlog_seconds=float(getattr(self._pipeline, "realtime_lag_seconds", 0.0)),
+            backlog_seconds=float(
+                getattr(self._pipeline, "realtime_lag_seconds", 0.0)
+            ),
+            dropped_seconds=dropped
+            + float(
+                getattr(self._pipeline, "dropped_audio_seconds", 0.0) or 0.0
+            ),
             asr_device=str(getattr(self._pipeline, "asr_device", "CPU")),
             capturing=self._capturing,
         )
 
+    @property
+    def asr_wall_seconds(self) -> float:
+        """Capture-thread time spent in ``push_pcm`` / ``flush``."""
+        return self._asr_wall
+
     def result(self) -> TranscriptResult:
         text = "".join(s.text for s in self._segments)
+        processing = self._asr_wall
+        if processing <= 0:
+            processing = float(
+                getattr(self._pipeline.stats, "total", 0.0) or 0.0
+            )
         return TranscriptResult(
             segments=list(self._segments),
             audio_seconds=self._heard,
-            processing_seconds=getattr(self._pipeline.stats, "total", 0.0),
+            processing_seconds=processing,
             text=text,
         )
 
@@ -120,13 +143,20 @@ class LiveTranscriber:
         if owns:
             stream = MicrophoneStream(device=self._device)
             stream.__enter__()
+        self._active_stream = stream
         self._capturing = True
         if self._record_path is not None:
             self._wav = wave.open(str(self._record_path), "wb")
             self._wav.setnchannels(1)
             self._wav.setsampwidth(2)
             self._wav.setframerate(16000)
+        # EngineHost may already have called prepare_live; call again so a
+        # direct LiveTranscriber.start() path still resets file-job state.
+        prepare = getattr(self._pipeline, "prepare_live", None)
+        if callable(prepare):
+            prepare()
         engine = getattr(self._pipeline, "streaming_engine", None)
+        note = getattr(self._pipeline, "note_live_audio", None)
         try:
             stop = self._stop
             for frame in stream.frames(stop):
@@ -141,20 +171,39 @@ class LiveTranscriber:
                 self._heard += len(frame) / 16000.0
                 if self._wav is not None:
                     pcm = np.clip(frame, -1, 1)
-                    self._wav.writeframes((pcm * 32767).astype(np.int16).tobytes())
+                    self._wav.writeframes(
+                        (pcm * 32767).astype(np.int16).tobytes()
+                    )
                 if engine is not None:
-                    before = len(getattr(engine, "_finals", []))
+                    t_asr = time.perf_counter()
                     engine.push_pcm(frame)
+                    asr_wall = time.perf_counter() - t_asr
+                    self._asr_wall += asr_wall
+                    if callable(note):
+                        note(len(frame), asr_wall)
                     # Collect new finals via pipeline helper if present
-                    finals = getattr(self._pipeline, "drain_live_finals", lambda: [])()
+                    finals = getattr(
+                        self._pipeline, "drain_live_finals", lambda: []
+                    )()
                     for seg in finals:
                         self._segments.append(seg)
                         if self._on_segment:
                             self._on_segment(seg)
-                _ = before
             if engine is not None:
+                t_asr = time.perf_counter()
                 engine.flush()
-                for seg in getattr(self._pipeline, "drain_live_finals", lambda: [])():
+                asr_wall = time.perf_counter() - t_asr
+                self._asr_wall += asr_wall
+                if callable(note):
+                    note(0, asr_wall)
+                finalize = getattr(
+                    self._pipeline, "finalize_live_stats", None
+                )
+                if callable(finalize):
+                    finalize()
+                for seg in getattr(
+                    self._pipeline, "drain_live_finals", lambda: []
+                )():
                     self._segments.append(seg)
                     if self._on_segment:
                         self._on_segment(seg)

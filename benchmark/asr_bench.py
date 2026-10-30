@@ -30,22 +30,43 @@ os.environ.setdefault("ASR_SHERPA_LFM_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 os.environ.setdefault("OPENVINO_DISABLE_TELEMETRY", "1")
 
-# Non-ASCII Windows profile paths break openvino.Core() unless DLLs are
-# preloaded from an ASCII cache **before** import openvino.
+# Pin VC++ + sherpa_onnx/lib/onnxruntime.dll by full path BEFORE any
+# import onnxruntime / openvino (suite lesson: first same-named DLL wins).
 try:
-    from asr_sherpa_lfm.openvino_win import ensure_openvino_runtime
+    from asr_sherpa_lfm.dll_guard import ensure_native_isolation
 
-    ensure_openvino_runtime()
-except Exception:  # noqa: BLE001 — optional; requirements UI still reports
+    ensure_native_isolation()
+except Exception:  # noqa: BLE001 — never block startup on diagnostics
     pass
 
-# Local sherpa-onnx rebuild against OpenVINO ORT (see build_sherpa_openvino.ps1).
-try:
-    from asr_sherpa_lfm.sherpa_openvino import ensure_sherpa_openvino
+# Sherpa OpenVINO ORT is opt-in (SHERPA_ONNX_OPENVINO=1). Default is CPU ORT.
+# Do not preload pip OpenVINO *before* NuGet OV EP — ABI mismatch shows a
+# Windows "entry point not found" dialog on onnxruntime_providers_openvino.dll.
+_ov_opt_in = os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
+if _ov_opt_in:
+    try:
+        from asr_sherpa_lfm.sherpa_openvino import ensure_sherpa_openvino
 
-    ensure_sherpa_openvino()
-except Exception:  # noqa: BLE001 — optional until rebuild lands
-    pass
+        ensure_sherpa_openvino()
+    except Exception:  # noqa: BLE001 — optional until rebuild lands
+        pass
+else:
+    # Suite diagnostics / host_info: ASCII preload of pip openvino (safe with
+    # CPU-only sherpa ORT pinned above; no OV provider DLL beside ORT).
+    # When openvino/libs is already on an ASCII path this is a cheap WinDLL
+    # pin (no ~200MB cache mirror). Non-ASCII installs junction/copy lazily.
+    try:
+        from asr_sherpa_lfm.openvino_win import ensure_openvino_runtime
+
+        ensure_openvino_runtime()
+    except Exception:  # noqa: BLE001 — optional; requirements UI still reports
+        pass
+    try:
+        from asr_sherpa_lfm.sherpa_openvino import ensure_sherpa_openvino
+
+        ensure_sherpa_openvino()  # no-op unless env set
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def main(argv: list[str] | None = None) -> int:

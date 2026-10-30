@@ -35,7 +35,8 @@ param(
     [string]$SherpaTag = "v1.13.8",
     [string]$VsGenerator = "Visual Studio 17 2022",
     [switch]$SkipInstall,
-    [switch]$SkipClone
+    [switch]$SkipClone,
+    [switch]$SkipCmakeBuild
 )
 
 $ErrorActionPreference = "Stop"
@@ -123,6 +124,16 @@ $ortInc = Join-Path $ortRoot "include"
 if (-not (Test-Path (Join-Path $ortLib "onnxruntime.lib"))) {
     throw "onnxruntime.lib missing under $ortLib"
 }
+# Slim link dir: only onnxruntime.dll+.lib so cmake install GLOB does not
+# embed dozens of OpenVINO DLL paths (Windows '\' escapes break cmake_install).
+$ortLink = Join-Path $ortRoot "link"
+New-Item -ItemType Directory -Force -Path $ortLink | Out-Null
+Copy-Item (Join-Path $ortLib "onnxruntime.dll") $ortLink -Force
+Copy-Item (Join-Path $ortLib "onnxruntime.lib") $ortLink -Force
+# Forward slashes for CMake string literals on Windows.
+$ortIncFs = ($ortInc -replace '\\', '/')
+$ortLinkFs = ($ortLink -replace '\\', '/')
+$ortLibFs = ($ortLib -replace '\\', '/')
 
 # --- Clone sherpa-onnx ---
 if (-not $SkipClone) {
@@ -140,10 +151,7 @@ if (-not $SkipClone) {
 # unless SHERPA_ONNX_ENABLE_GPU (CUDA). Same DLL+LIB layout works for OpenVINO.
 $ortCmake = Join-Path $sherpaSrc "cmake\onnxruntime.cmake"
 if (Test-Path $ortCmake) {
-    $cm = Get-Content -Raw -Encoding UTF8 $ortCmake
-    if ($cm -match 'onnxruntime\.lib\)\s*\n\s*if\(SHERPA_ONNX_ENABLE_DIRECTML\)' `
-        -and $cm -notmatch 'DLL \+ import lib \(shared ORT') {
-        python -c @"
+    python -c @"
 from pathlib import Path
 p = Path(r'''$ortCmake''')
 t = p.read_text(encoding='utf-8')
@@ -162,15 +170,15 @@ new = '''      # DLL + import lib (shared ORT: CPU / OpenVINO / GPU).
       if(SHERPA_ONNX_ENABLE_DIRECTML)
         include(onnxruntime-win-x64-directml)
       endif()'''
-if old not in t:
+if old in t:
+    p.write_text(t.replace(old, new, 1), encoding='utf-8')
+    print('Patched cmake/onnxruntime.cmake for Windows ORT IMPORTED_IMPLIB')
+elif 'location_onnxruntime_lib2' in t and '/onnxruntime.dll' in t:
+    print('onnxruntime.cmake Windows IMPORTED_IMPLIB OK')
+else:
     raise SystemExit('onnxruntime.cmake layout changed; patch manually')
-p.write_text(t.replace(old, new, 1), encoding='utf-8')
-print('Patched cmake/onnxruntime.cmake for Windows ORT IMPORTED_IMPLIB')
 "@
-        if ($LASTEXITCODE -ne 0) { throw "Failed to patch onnxruntime.cmake" }
-    } else {
-        Write-Host "onnxruntime.cmake Windows IMPORTED_IMPLIB OK"
-    }
+    if ($LASTEXITCODE -ne 0) { throw "Failed to patch onnxruntime.cmake" }
 }
 
 # --- CMake C API / shared libs (also feeds Python packaging) ---
@@ -194,24 +202,51 @@ $cmakeCfg = @(
     "-DCMAKE_INSTALL_PREFIX=`"$installDir`""
 ) -join " "
 
-Write-Host "Configuring sherpa-onnx (OpenVINO ORT)..."
-$env:SHERPA_ONNXRUNTIME_INCLUDE_DIR = $ortInc
-$env:SHERPA_ONNXRUNTIME_LIB_DIR = $ortLib
-Invoke-InVsDev "set SHERPA_ONNXRUNTIME_INCLUDE_DIR=$ortInc&& set SHERPA_ONNXRUNTIME_LIB_DIR=$ortLib&& $cmakeCfg"
+$cApiDll = Join-Path $buildDir "bin\Release\sherpa-onnx-c-api.dll"
+if (-not $SkipCmakeBuild) {
+    Write-Host "Configuring sherpa-onnx (OpenVINO ORT)..."
+    $env:SHERPA_ONNXRUNTIME_INCLUDE_DIR = $ortIncFs
+    $env:SHERPA_ONNXRUNTIME_LIB_DIR = $ortLinkFs
+    Invoke-InVsDev "set SHERPA_ONNXRUNTIME_INCLUDE_DIR=$ortIncFs&& set SHERPA_ONNXRUNTIME_LIB_DIR=$ortLinkFs&& $cmakeCfg"
 
-Write-Host "Building sherpa-onnx Release (shared libs; binaries off)..."
-# Avoid MSVC LNK1109 races under heavy /parallel linking on some AV setups.
-Invoke-InVsDev "cmake --build `"$buildDir`" --config Release --parallel 2"
-Invoke-InVsDev "cmake --install `"$buildDir`" --config Release"
+    Write-Host "Building sherpa-onnx Release (shared libs; binaries off)..."
+    # Avoid MSVC LNK1109 races under heavy /parallel linking on some AV setups.
+    Invoke-InVsDev "cmake --build `"$buildDir`" --config Release --parallel 2"
+    Write-Host "Installing sherpa-onnx (cmake --install)..."
+    cmd.exe /c "cmake --install `"$buildDir`" --config Release"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "cmake --install failed (often Windows path escapes). Continuing with manual copy + wheel."
+    }
+} else {
+    Write-Host "SkipCmakeBuild: reusing $cApiDll"
+    if (-not (Test-Path $cApiDll)) {
+        throw "SkipCmakeBuild set but missing $cApiDll — rebuild without -SkipCmakeBuild"
+    }
+}
+
+# Manual install layout for SHERPA_ONNX_ROOT / native consumers
+New-Item -ItemType Directory -Force -Path `
+    (Join-Path $installDir "bin"), `
+    (Join-Path $installDir "lib"), `
+    (Join-Path $installDir "include") | Out-Null
+$binRel = Join-Path $buildDir "bin\Release"
+$libRel = Join-Path $buildDir "lib\Release"
+if (Test-Path $binRel) {
+    Copy-Item "$binRel\*.dll" (Join-Path $installDir "bin") -Force -ErrorAction SilentlyContinue
+}
+if (Test-Path $libRel) {
+    Copy-Item "$libRel\*" (Join-Path $installDir "lib") -Force -ErrorAction SilentlyContinue
+}
+Copy-Item "$ortLib\*" (Join-Path $installDir "bin") -Force -ErrorAction SilentlyContinue
 
 # --- Python wheel via setup.py (binds to same ORT) ---
 Write-Host "Building Python wheel..."
-$env:SHERPA_ONNXRUNTIME_INCLUDE_DIR = $ortInc
-$env:SHERPA_ONNXRUNTIME_LIB_DIR = $ortLib
+$env:SHERPA_ONNXRUNTIME_INCLUDE_DIR = $ortIncFs
+$env:SHERPA_ONNXRUNTIME_LIB_DIR = $ortLinkFs
 $env:SHERPA_ONNX_CMAKE_ARGS = "-DSHERPA_ONNX_ENABLE_TTS=OFF -DSHERPA_ONNX_ENABLE_BINARY=OFF -DSHERPA_ONNX_BUILD_C_API_EXAMPLES=OFF -DSHERPA_ONNX_ENABLE_WEBSOCKET=OFF -DSHERPA_ONNX_USE_PRE_INSTALLED_ONNXRUNTIME_IF_AVAILABLE=ON"
 Invoke-InVsDev @"
-set SHERPA_ONNXRUNTIME_INCLUDE_DIR=$ortInc
-set SHERPA_ONNXRUNTIME_LIB_DIR=$ortLib
+set SHERPA_ONNXRUNTIME_INCLUDE_DIR=$ortIncFs
+set SHERPA_ONNXRUNTIME_LIB_DIR=$ortLinkFs
 set SHERPA_ONNX_CMAKE_ARGS=$($env:SHERPA_ONNX_CMAKE_ARGS)
 cd /d "$sherpaSrc"
 python -m pip install -U pip setuptools wheel
@@ -246,31 +281,14 @@ print(lib)
         # flat layout fallback
         $libDir = (python -c "import pathlib,sherpa_onnx; print(pathlib.Path(sherpa_onnx.__file__).resolve().parent)").Trim()
     }
-    Write-Host "Copying OpenVINO native DLLs → $libDir"
-    New-Item -ItemType Directory -Force -Path $libDir | Out-Null
-    $need = @(
-        "onnxruntime.dll",
-        "onnxruntime_providers_openvino.dll",
-        "onnxruntime_providers_shared.dll",
-        "openvino.dll",
-        "openvino_c.dll",
-        "openvino_intel_cpu_plugin.dll",
-        "openvino_intel_gpu_plugin.dll",
-        "openvino_intel_npu_plugin.dll",
-        "openvino_auto_plugin.dll",
-        "openvino_hetero_plugin.dll",
-        "openvino_ir_frontend.dll",
-        "openvino_onnx_frontend.dll",
-        "tbb12.dll",
-        "tbbmalloc.dll",
-        "tbbbind_2_5.dll"
-    )
-    foreach ($name in $need) {
-        $src = Join-Path $ortLib $name
-        if (Test-Path $src) {
-            Copy-Item $src (Join-Path $libDir $name) -Force
-        }
-    }
+    # Do NOT inject OV provider DLLs into site-packages by default.
+    # Mixing them with pip openvino 2026.x preload causes Windows
+    # "entry point not found" on onnxruntime_providers_openvino.dll.
+    # Keep NuGet libs in $ortLib; opt-in via switch_sherpa_ort.ps1 -Mode OpenVino.
+    Write-Host "Skipping site-packages OV DLL injection (CPU default)."
+    Write-Host "  NuGet libs: $ortLib"
+    Write-Host "  Opt-in: .\scripts\windows\switch_sherpa_ort.ps1 -Mode OpenVino"
+    Write-Host "  + set SHERPA_ONNX_OPENVINO=1 / call third_party\sherpa_openvino\env.bat"
 }
 
 # --- Marker ---
@@ -279,19 +297,23 @@ $ready = [ordered]@{
     nuget_version        = $OrtOvNuGetVersion
     sherpa_tag           = $SherpaTag
     ort_lib_dir          = $ortLib
+    ort_link_dir         = $ortLink
     ort_include_dir      = $ortInc
     sherpa_src           = $sherpaSrc
     install_dir          = $installDir
     wheel                = $wheel
-    SHERPA_ONNX_OPENVINO = "1"
-    note                 = "Launchers set PATH + SHERPA_ONNX_OPENVINO=1 when this file exists."
+    SHERPA_ONNX_OPENVINO = "opt-in"
+    default_runtime      = "cpu"
+    note                 = "OV is opt-in. Set SHERPA_ONNX_OPENVINO=1 and call env.bat; do not auto-inject into site-packages."
 }
 $readyPath = Join-Path $outMeta "ready.json"
 $ready | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 $readyPath
-# PATH helper for cmd launchers
+# PATH helper for cmd launchers (opt-in only; launchers call this when env already set)
 $envLine = "set PATH=$ortLib;%PATH%"
 Set-Content -Encoding ASCII (Join-Path $outMeta "path.bat") $envLine
 Set-Content -Encoding ASCII (Join-Path $outMeta "env.bat") @"
+@echo off
+REM Opt-in only — do not call from default ベンチマーク起動.cmd
 set SHERPA_ONNX_OPENVINO=1
 set PATH=$ortLib;%PATH%
 set SHERPA_ONNX_ROOT=$installDir
@@ -300,8 +322,8 @@ set SHERPA_ONNX_ROOT=$installDir
 Write-Host ""
 Write-Host "=== Done ==="
 Write-Host "Marker: $readyPath"
-Write-Host "Probe:"
+Write-Host "Default bench stays on CPU. OV probe:"
+Write-Host "  .\scripts\windows\switch_sherpa_ort.ps1 -Mode OpenVino"
 Write-Host "  `$env:SHERPA_ONNX_OPENVINO='1'"
-Write-Host "  python -m asr_sherpa_lfm.host_info"
 Write-Host "  python -m asr_sherpa_lfm.harness testdata\fixtures\mic_clip_5s.wav --provider openvino:configs\openvino-cpu.config"
-Write-Host "Restart ベンチマーク起動.cmd afterwards."
+Write-Host "  .\scripts\windows\switch_sherpa_ort.ps1 -Mode Cpu   # restore CPU"

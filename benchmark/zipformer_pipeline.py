@@ -30,8 +30,13 @@ from whisper_diarization_suite.types import TranscriptResult, TranscriptSegment
 
 def _map_device(device: str) -> str:
     d = (device or "AUTO").upper()
-    if d in ("GPU", "AUTO"):
-        # Product default: OpenVINO; AUTO prefers OV CPU config on laptop without NPU.
+    if d == "CPU":
+        return "cpu"
+    # Zipformer OV EP needs SHERPA_ONNX_OPENVINO=1 + matching NuGet runtime.
+    # Default bench path is CPU (pip ORT) to avoid OV ABI entry-point dialogs.
+    if os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1":
+        if d == "GPU":
+            return "openvino:configs/openvino-gpu.config"
         return "openvino:configs/openvino-cpu.config"
     return "cpu"
 
@@ -55,6 +60,9 @@ class ZipformerRealtimePipeline:
         self._live_finals: list[TranscriptSegment] = []
         self._live_lock = threading.Lock()
         self._closed = False
+        self._live_t0: float | None = None
+        self._live_samples = 0
+        self._live_asr_wall = 0.0
 
     def start_warmup(self) -> Future[float]:
         future: Future[float] = Future()
@@ -94,25 +102,11 @@ class ZipformerRealtimePipeline:
                             "scripts/windows/fetch_models.ps1 を実行してください。"
                         )
 
-                finals: list[TranscriptSegment] = []
-
-                def on_event(ev: dict) -> None:
-                    if ev.get("type") != "final":
-                        return
-                    seg = TranscriptSegment(
-                        start=float(ev.get("t0", 0)),
-                        end=float(ev.get("t1", 0)),
-                        text=str(ev.get("text") or ""),
-                        speaker=None,
-                    )
-                    finals.append(seg)
-                    with self._live_lock:
-                        self._live_finals.append(seg)
-
-                engine = SimulateStreamingAsr(config=cfg, on_event=on_event)
+                engine = SimulateStreamingAsr(
+                    config=cfg, on_event=self._on_live_event
+                )
                 engine.init()
                 self.streaming_engine = engine
-                self._finals_box = finals  # type: ignore[attr-defined]
                 self.asr_device = engine.provider_used or self._requested
                 self.warmup_breakdown = {
                     "load": time.monotonic() - t0,
@@ -138,11 +132,122 @@ class ZipformerRealtimePipeline:
         if cb:
             cb(Diagnostic(code=code, message=message, source="zipformer"))
 
+    def _on_live_event(self, ev: dict) -> None:
+        """Stable callback: live path drains via ``drain_live_finals``."""
+        if ev.get("type") != "final":
+            return
+        seg = TranscriptSegment(
+            start=float(ev.get("t0", 0)),
+            end=float(ev.get("t1", 0)),
+            text=str(ev.get("text") or ""),
+            speaker=None,
+        )
+        with self._live_lock:
+            self._live_finals.append(seg)
+
     def drain_live_finals(self) -> list[TranscriptSegment]:
         with self._live_lock:
             out = list(self._live_finals)
             self._live_finals.clear()
             return out
+
+    def prepare_live(self) -> None:
+        """Reset engine and rebind live ``on_event`` before mic capture.
+
+        ``transcribe_file`` temporarily swaps ``on_event``; without rebind,
+        realtime UI would get no segments after any file run.
+
+        Also clears ``stats`` / decode metrics so live RTF is not the
+        leftover file-job RTF (which falsely trips RTF>1 verdicts).
+        """
+        if not self.ready or self.streaming_engine is None:
+            raise RuntimeError("エンジンが準備できていません。")
+        engine = self.streaming_engine
+        engine.on_event = self._on_live_event
+        # Partials re-decode the growing buffer every ~200 ms on the capture
+        # thread; after a file job that work can push live RTF well above 1
+        # even when final-only decode is fine. File path keeps partials.
+        # Idempotent: EngineHost + LiveTranscriber may both call prepare_live.
+        cfg = getattr(engine, "config", None)
+        if not getattr(self, "_live_partials_armed", False):
+            if cfg is not None and hasattr(cfg, "emit_partials"):
+                self._live_saved_emit_partials = bool(cfg.emit_partials)
+                cfg.emit_partials = False
+            else:
+                self._live_saved_emit_partials = None
+            self._live_partials_armed = True
+        engine.reset()
+        metrics = getattr(engine, "metrics", None)
+        samples = getattr(metrics, "samples", None)
+        if isinstance(samples, list):
+            samples.clear()
+        self.drain_live_finals()
+        self.realtime_lag_seconds = 0.0
+        self.shedding_level = 0
+        self.dropped_audio_seconds = 0.0
+        self.stats = StageTimes()
+        self._live_t0 = None
+        self._live_samples = 0
+        self._live_asr_wall = 0.0
+
+    def note_live_audio(self, samples: int, asr_wall: float) -> None:
+        """Accumulate live capture ASR wall time and realtime lag.
+
+        ``asr_wall`` is time spent in ``push_pcm`` / ``flush`` on the capture
+        thread. Lag ≈ wall elapsed since first frame − heard audio seconds.
+        """
+        now = time.perf_counter()
+        if self._live_t0 is None:
+            self._live_t0 = now
+        if samples > 0:
+            self._live_samples += int(samples)
+        if asr_wall > 0:
+            self._live_asr_wall += float(asr_wall)
+        heard = self._live_samples / 16000.0
+        self.realtime_lag_seconds = max(
+            0.0, (now - self._live_t0) - heard
+        )
+        self._publish_live_stats(heard)
+
+    def finalize_live_stats(self) -> None:
+        """Refresh stats after the last ``flush``; restore file partials flag."""
+        heard = self._live_samples / 16000.0
+        self._publish_live_stats(heard)
+        cfg = getattr(self.streaming_engine, "config", None)
+        saved = getattr(self, "_live_saved_emit_partials", None)
+        if (
+            getattr(self, "_live_partials_armed", False)
+            and cfg is not None
+            and saved is not None
+            and hasattr(cfg, "emit_partials")
+        ):
+            cfg.emit_partials = saved
+        self._live_partials_armed = False
+
+    def _publish_live_stats(self, heard: float) -> None:
+        """Publish StageTimes for EngineHost live verdict.
+
+        Prefer final-segment decode metrics when present (matches CER/RTF
+        gate definition). Fall back to capture-thread push/flush wall.
+        """
+        engine = self.streaming_engine
+        metrics = getattr(engine, "metrics", None)
+        metric_audio = float(getattr(metrics, "audio_sec_total", 0.0) or 0.0)
+        metric_wall = float(getattr(metrics, "wall_sec_total", 0.0) or 0.0)
+        if metric_audio > 0.0:
+            wall = metric_wall
+            audio = metric_audio
+        else:
+            wall = self._live_asr_wall
+            audio = heard
+        n_finals = len(getattr(metrics, "samples", []) or [])
+        self.stats = StageTimes(
+            asr=wall,
+            total=wall,
+            audio_seconds=audio,
+            asr_calls=n_finals,
+            slices=n_finals,
+        )
 
     def transcribe_file(self, path: Path | str) -> TranscriptResult:
         if not self.ready or self.streaming_engine is None:
@@ -151,6 +256,7 @@ class ZipformerRealtimePipeline:
         pcm, meta = load_audio_mono_16k(path)
         engine = self.streaming_engine
         engine.reset()
+        self.drain_live_finals()
         box: list[TranscriptSegment] = []
 
         def on_event(ev: dict) -> None:
@@ -163,12 +269,18 @@ class ZipformerRealtimePipeline:
                     )
                 )
 
+        previous = engine.on_event
         engine.on_event = on_event
         t0 = time.monotonic()
-        chunk = 1600
-        for i in range(0, len(pcm), chunk):
-            engine.push_pcm(pcm[i : i + chunk])
-        engine.flush()
+        try:
+            chunk = 1600
+            for i in range(0, len(pcm), chunk):
+                engine.push_pcm(pcm[i : i + chunk])
+            engine.flush()
+        finally:
+            # Always restore live handler (flush() also resets PCM state).
+            engine.on_event = previous or self._on_live_event
+            self.drain_live_finals()
         wall = time.monotonic() - t0
         audio_sec = len(pcm) / 16000.0
         self.stats = StageTimes(

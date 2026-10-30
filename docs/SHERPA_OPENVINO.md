@@ -5,9 +5,17 @@
 - pip の `sherpa-onnx` は **CPU 専用** `onnxruntime.dll` を同梱（例: 1.28.x）
 - `pip install onnxruntime-openvino` は **別ツリー**（例: 1.23/1.24）に EP を入れる
 - DLL の差し替えは **ABI / バージョン不一致**で不可（本リポでも禁止）
+- Windows は同名 DLL をプロセス全体で共有（**先勝ち**）。suite 既知:
+  - 古い `MSVCP140.dll`（セキュリティ製品 / wx 同梱）が先だと ORT 初期化失敗
+  - pip `onnxruntime` / `openvino` を先に import すると sherpa 同梱 ORT・NuGet OV と衝突
+  - pip OpenVINO **2026.x** と NuGet OV EP（**2025.4**）混在 → エントリポイント欠落ダイアログ
 
 そのためベンチに `provider=openvino` を渡しても  
-`OpenVINOExecutionProvider is not available … Fallback to cpu!` になる。
+`OpenVINOExecutionProvider is not available … Fallback to cpu!` になるか、
+混在時は起動ダイアログで落ちる。
+
+隔離: `asr_sherpa_lfm.dll_guard.ensure_native_isolation` が
+`sherpa_onnx/lib/onnxruntime.dll` をフルパス先読みする（`ベンチマーク起動.cmd` 経由）。
 
 ## 解決（推奨）
 
@@ -29,8 +37,24 @@ cd D:\DX\asr-sherpa-lfm
 | マーカー | `third_party/sherpa_openvino/ready.json` |
 | 起動用 env | `third_party/sherpa_openvino/env.bat` |
 
-`ベンチマーク起動.cmd` / harness は `ready.json` があると  
-`SHERPA_ONNX_OPENVINO=1` と PATH を自動設定する。
+**既定は CPU。** `ready.json` があってもランチャーは OV を自動有効化しない  
+（pip OpenVINO 2026.x のプリロードと NuGet OV EP 2025.4 を混在させると  
+`onnxruntime_providers_openvino.dll` で「エントリ ポイントが見つかりません」ダイアログになる）。
+
+OV を使うときだけ:
+
+```powershell
+$env:SHERPA_ONNX_OPENVINO = '1'
+# または: call .\third_party\sherpa_openvino\env.bat
+# site-packages 切替: .\scripts\windows\switch_sherpa_ort.ps1 -Mode OpenVino
+```
+
+CPU に戻す:
+
+```powershell
+.\scripts\windows\switch_sherpa_ort.ps1 -Mode Cpu
+# SHERPA_ONNX_OPENVINO は未設定のまま ベンチマーク起動.cmd
+```
 
 ### 確認
 
@@ -44,6 +68,8 @@ python -m asr_sherpa_lfm.harness .\testdata\fixtures\mic_clip_5s.wav `
 python -m asr_sherpa_lfm.harness .\testdata\fixtures\mic_clip_5s.wav `
   --root . --provider 'openvino:configs\openvino-gpu.config'
 ```
+
+Zipformer の OV コンパイルは encoder の dynamic rank で未解決（EP 選択までは成功する場合あり）。
 
 ## Python だけの OpenVINO EP
 
