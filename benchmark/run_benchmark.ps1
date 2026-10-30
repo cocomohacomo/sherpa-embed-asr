@@ -1,4 +1,6 @@
-# Windows launcher for the 配布セット benchmark app.
+# Windows launcher for the 配布セット benchmark CLI (single WAV compare).
+# For the full target-PC harness (models + CER + suite), prefer:
+#   .\scripts\windows\compare_vs_suite.ps1
 param(
     [Parameter(Mandatory = $true)]
     [string]$Wav,
@@ -6,7 +8,10 @@ param(
     [string]$Provider = "openvino:configs/openvino-cpu.config",
     [switch]$CompareSuite,
     [string]$SuiteRoot = $env:WHISPER_DIARIZATION_SUITE_ROOT,
-    [string]$OutDir = "benchmark_out"
+    [string]$SuiteAsrDevice = "GPU",
+    [string]$SuitePreset = "windows_uhd",
+    [string]$OutDir = "benchmark_out",
+    [string]$Ref = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -20,13 +25,18 @@ $pyArgs = @(
     "--wav", $Wav,
     "--root", $Root,
     "--provider", $Provider,
-    "--out-dir", $OutDir
+    "--out-dir", $OutDir,
+    "--suite-asr-device", $SuiteAsrDevice,
+    "--suite-preset", $SuitePreset
 )
 if ($CompareSuite) {
     $pyArgs += "--compare-suite"
     if ($SuiteRoot) {
         $pyArgs += @("--suite-root", $SuiteRoot)
     }
+}
+if ($Ref) {
+    $pyArgs += @("--ref", $Ref)
 }
 
 Write-Host "asr-sherpa-lfm benchmark (root=$Root)"

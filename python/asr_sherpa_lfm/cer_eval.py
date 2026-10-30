@@ -93,6 +93,13 @@ def fetch_corpus(
             "pip install 'datasets>=2.14' soundfile huggingface_hub"
         ) from exc
 
+    try:
+        import soundfile as sf
+    except ImportError as exc:
+        raise RuntimeError(
+            "Install soundfile: pip install soundfile"
+        ) from exc
+
     hf_id = meta["hf"]
     use_split = split or meta.get("split") or "test"
     print(f"Fetching {hf_id} split={use_split} → {root}", file=sys.stderr)
@@ -112,7 +119,9 @@ def fetch_corpus(
         raise RuntimeError(
             f"No text column in {hf_id}; columns={ds.column_names}"
         )
-    ds = ds.cast_column(audio_col, Audio(sampling_rate=16000))
+    # decode=False + soundfile: datasets≥4 defaults to torchcodec/FFmpeg,
+    # which often fails on Windows without full-shared FFmpeg DLLs.
+    ds = ds.cast_column(audio_col, Audio(decode=False))
     n = len(ds) if limit is None else min(limit, len(ds))
     index: list[dict[str, Any]] = []
     wav_dir = root / "wav"
@@ -121,8 +130,12 @@ def fetch_corpus(
         row = ds[i]
         audio = row[audio_col]
         text = str(row[text_col] or "")
-        arr = np.asarray(audio["array"], dtype=np.float32)
-        sr = int(audio.get("sampling_rate", 16000))
+        arr, sr = _decode_hf_audio_soundfile(audio, sf)
+        if arr.ndim > 1:
+            arr = arr.mean(axis=1).astype(np.float32)
+        if sr != 16000:
+            arr = _resample_linear(arr, sr, 16000)
+            sr = 16000
         utt_id = f"{name}_{i:05d}"
         wav_path = wav_dir / f"{utt_id}.wav"
         _write_wav_f32(wav_path, arr, sr)
@@ -188,6 +201,38 @@ def iter_cached_utterances(
             audio=audio,
             sample_rate=sr,
         )
+
+
+def _decode_hf_audio_soundfile(
+    audio: dict[str, Any],
+    sf: Any,
+) -> tuple[np.ndarray, int]:
+    """Decode HF Audio(decode=False) payload via soundfile (no torchcodec)."""
+    import io
+
+    raw = audio.get("bytes")
+    path = audio.get("path")
+    if raw:
+        arr, sr = sf.read(io.BytesIO(raw), dtype="float32")
+    elif path:
+        arr, sr = sf.read(path, dtype="float32")
+    else:
+        raise ValueError(f"HF audio row missing bytes/path: {audio!r}")
+    return np.asarray(arr, dtype=np.float32), int(sr)
+
+
+def _resample_linear(
+    audio: np.ndarray,
+    src_sr: int,
+    dst_sr: int,
+) -> np.ndarray:
+    """Cheap mono resample for CER cache (eval-only, not product path)."""
+    if src_sr == dst_sr or audio.size == 0:
+        return audio.astype(np.float32, copy=False)
+    n_out = max(1, int(round(audio.size * float(dst_sr) / float(src_sr))))
+    x_old = np.linspace(0.0, 1.0, num=audio.size, endpoint=False)
+    x_new = np.linspace(0.0, 1.0, num=n_out, endpoint=False)
+    return np.interp(x_new, x_old, audio).astype(np.float32)
 
 
 def _write_wav_f32(path: Path, audio: np.ndarray, sample_rate: int) -> None:

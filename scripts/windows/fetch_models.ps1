@@ -1,4 +1,6 @@
 # Download Silero VAD + JA Zipformer INT8 into .\models (D:\DX\asr-sherpa-lfm)
+# Prefer curl.exe (Invoke-WebRequest can hang / write 0B on some Windows hosts).
+# Prefer Python tarfile for .tar.bz2 (Windows tar often lacks bzip2).
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not (Test-Path (Join-Path $Root "CMakeLists.txt"))) {
@@ -11,19 +13,74 @@ Set-Location $Models
 $VadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.int8.onnx"
 $AsrUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01.tar.bz2"
 $AsrDir = "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+$AsrArchive = "$AsrDir.tar.bz2"
+
+function Get-RemoteFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$Uri,
+        [Parameter(Mandatory = $true)][string]$OutFile
+    )
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($curl) {
+        & curl.exe -L --fail --retry 3 --retry-delay 2 -o $OutFile $Uri
+        if ($LASTEXITCODE -ne 0) {
+            throw "curl.exe failed downloading $Uri (exit $LASTEXITCODE)"
+        }
+    } else {
+        Write-Warning "curl.exe not found; falling back to Invoke-WebRequest"
+        Invoke-WebRequest -Uri $Uri -OutFile $OutFile
+    }
+    if (-not (Test-Path $OutFile) -or ((Get-Item $OutFile).Length -le 0)) {
+        throw "Download produced empty file: $OutFile"
+    }
+}
+
+function Expand-Bz2Archive {
+    param(
+        [Parameter(Mandatory = $true)][string]$ArchivePath,
+        [Parameter(Mandatory = $true)][string]$Destination
+    )
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if ($py) {
+        $archiveEsc = $ArchivePath.Replace("'", "''")
+        $destEsc = $Destination.Replace("'", "''")
+        $code = @"
+import tarfile
+tarfile.open(r'$archiveEsc', 'r:bz2').extractall(r'$destEsc')
+print('extracted', r'$archiveEsc')
+"@
+        & python -c $code
+        if ($LASTEXITCODE -ne 0) {
+            throw "Python tarfile extract failed for $ArchivePath"
+        }
+        return
+    }
+    # Fallback: system tar (may fail without bzip2 support)
+    tar -xjf $ArchivePath -C $Destination
+    if ($LASTEXITCODE -ne 0) {
+        throw "tar extract failed for $ArchivePath (install Python or bzip2-capable tar)"
+    }
+}
 
 if (-not (Test-Path "silero_vad.int8.onnx")) {
     Write-Host "Fetching Silero VAD int8..."
-    Invoke-WebRequest -Uri $VadUrl -OutFile "silero_vad.int8.onnx"
+    Get-RemoteFile -Uri $VadUrl -OutFile "silero_vad.int8.onnx"
 } else {
     Write-Host "silero_vad.int8.onnx present"
 }
 
 if (-not (Test-Path $AsrDir)) {
     Write-Host "Fetching JA Zipformer..."
-    Invoke-WebRequest -Uri $AsrUrl -OutFile "$AsrDir.tar.bz2"
-    tar -xjf "$AsrDir.tar.bz2"
-    Remove-Item "$AsrDir.tar.bz2"
+    if (-not (Test-Path $AsrArchive) -or ((Get-Item $AsrArchive).Length -le 0)) {
+        Get-RemoteFile -Uri $AsrUrl -OutFile $AsrArchive
+    } else {
+        Write-Host "Using existing archive $AsrArchive ($((Get-Item $AsrArchive).Length) bytes)"
+    }
+    Expand-Bz2Archive -ArchivePath (Join-Path $Models $AsrArchive) -Destination $Models
+    if (-not (Test-Path $AsrDir)) {
+        throw "Extract finished but $AsrDir is missing"
+    }
+    Remove-Item $AsrArchive -ErrorAction SilentlyContinue
 } else {
     Write-Host "$AsrDir present"
 }
