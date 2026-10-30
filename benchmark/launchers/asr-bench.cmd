@@ -1,14 +1,23 @@
 @echo off
-REM asr-sherpa-lfm 配布セット: ベンチマーク（ウィンドウ版 → 無ければコンソール）
-set "ASR_SHERPA_LFM_ROOT=%~dp0"
-set "WDS_INSTALL_ROOT=%~dp0"
-set "ASR_ZIPFORMER_MODEL_DIR=%~dp0models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
-set "ASR_VAD_MODEL=%~dp0models\silero_vad.int8.onnx"
+REM asr-sherpa-lfm: ベンチマーク起動（ウィンドウ → 無ければコンソール）
+setlocal EnableExtensions
+call "%~dp0_resolve_root.cmd" || exit /b 1
+set "ASR_SHERPA_LFM_ROOT=%ASR_ROOT%"
+set "WDS_INSTALL_ROOT=%ASR_ROOT%"
+set "ASR_ZIPFORMER_MODEL_DIR=%ASR_ROOT%models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+set "ASR_VAD_MODEL=%ASR_ROOT%models\silero_vad.int8.onnx"
 set "OPENVINO_DISABLE_TELEMETRY=1"
-cd /d "%~dp0"
-if exist "%~dp0python\python.exe" (
-  "%~dp0python\python.exe" "%~dp0benchmark\asr_bench.py" %*
+cd /d "%ASR_ROOT%"
+echo asr-sherpa-lfm benchmark  root=%ASR_ROOT%
+if exist "%ASR_ROOT%python\python.exe" (
+  "%ASR_ROOT%python\python.exe" "%ASR_ROOT%benchmark\asr_bench.py" %*
 ) else (
-  python "%~dp0benchmark\asr_bench.py" %*
+  python "%ASR_ROOT%benchmark\asr_bench.py" %*
 )
-if errorlevel 1 pause
+set "EC=%ERRORLEVEL%"
+if not "%EC%"=="0" (
+  echo.
+  echo [error] exit code %EC%
+  pause
+)
+endlocal & exit /b %EC%

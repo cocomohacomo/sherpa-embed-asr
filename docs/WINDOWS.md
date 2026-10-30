@@ -14,6 +14,10 @@ python -m pip install -e .\python
 python -m pip install -e ".\python[cer]"
 .\benchmark\run_benchmark.ps1 -Wav .\testdata\fixtures\sample_16k.wav
 .\scripts\windows\pack_distro.ps1
+
+# Suite UI ベンチ（ダブルクリック可）
+.\ベンチマーク起動.cmd
+# または .\asr-bench-web.cmd / .\asr-bench-console.cmd / .\asr-bench.cmd
 ```
 
 ## Same-machine vs whisper-diarization-suite
