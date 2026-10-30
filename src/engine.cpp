@@ -552,7 +552,7 @@ struct AsrEngine {
 
 extern "C" {
 
-ASR_API const char* asr_version(void) { return "0.2.0-phase2"; }
+ASR_API const char* asr_version(void) { return "0.5.0-phase5"; }
 
 ASR_API void asr_config_init_defaults(AsrConfig* config) {
   if (!config) {
@@ -571,6 +571,19 @@ ASR_API void asr_config_init_defaults(AsrConfig* config) {
   config->max_speech_sec = 20.f;
   config->rtf_warn_threshold = 1.2f;
   config->debug = 0;
+}
+
+ASR_API void asr_config_init_low_mem(AsrConfig* config) {
+  asr_config_init_defaults(config);
+  if (!config) {
+    return;
+  }
+  /* Target: i5-10310U / ~3.8 GB visible RAM. */
+  config->num_threads_asr = 1;
+  config->enable_diarization = 0;
+  config->max_speakers = 0;
+  config->polish_level = ASR_POLISH_OFF;
+  config->max_speech_sec = 15.f;
 }
 
 ASR_API AsrEngine* asr_engine_create(const AsrConfig* config) {

@@ -114,12 +114,13 @@ int main(int argc, char** argv) {
   if (argc < 2) {
     std::cerr << "Usage: " << argv[0]
               << " <wav16mono.wav> [--provider cpu|openvino:...]"
-              << " [--polish keba|filler|normalize]\n";
+              << " [--polish keba|filler|normalize] [--low-mem]\n";
     return 1;
   }
   const std::string wav = argv[1];
   const char* provider = nullptr;
   AsrPolishLevel polish = ASR_POLISH_OFF;
+  bool low_mem = false;
   for (int i = 2; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--provider" && i + 1 < argc) {
@@ -135,6 +136,8 @@ int main(int argc, char** argv) {
       } else if (p == "summarize") {
         polish = ASR_POLISH_SUMMARIZE;
       }
+    } else if (a == "--low-mem") {
+      low_mem = true;
     }
   }
 
@@ -150,14 +153,20 @@ int main(int argc, char** argv) {
   }
 
   AsrConfig cfg;
-  asr_config_init_defaults(&cfg);
+  if (low_mem) {
+    asr_config_init_low_mem(&cfg);
+  } else {
+    asr_config_init_defaults(&cfg);
+  }
   if (provider) {
     cfg.provider = provider;
   }
   cfg.polish_level = polish;
 
   std::cout << "asr-sherpa-lfm " << asr_version() << "\n";
-  std::cout << "polish_available=" << asr_polish_available() << "\n";
+  std::cout << "polish_available=" << asr_polish_available()
+            << " low_mem=" << (low_mem ? 1 : 0)
+            << " threads=" << cfg.num_threads_asr << "\n";
   AsrEngine* engine = asr_engine_create(&cfg);
   asr_engine_set_callback(engine, OnEvent, nullptr);
 

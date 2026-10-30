@@ -5,7 +5,7 @@
 | Layer | Role |
 |-------|------|
 | C++ + C ABI (`include/asr_sherpa_lfm/asr_c_api.h`) | **Product** embed API |
-| C# (`csharp/AsrSherpaLfm`) | Windows DX consumer (Phase 5 stub) |
+| C# (`csharp/AsrSherpaLfm` + `AsrDemo`) | Windows DX consumer (Phase 5) |
 | Python (`python/asr_sherpa_lfm`) | RTF / CER / suite 比較のみ |
 | `benchmark/` | 配布セット同梱ベンチアプリ |
 
@@ -28,6 +28,18 @@ Without sherpa-onnx, CMake still builds an ABI shell; `asr_engine_create` return
 4. On init failure the engine falls back to `cpu` and emits `ASR_EVENT_METRICS` with `fell_back_to_cpu=1`.
 
 Target laptop: Intel i5-10310U / UHD / ~3.8 GB — keep `num_threads_asr` at 1–2.
+Use `configs/asr_low_mem.json` / `asr_config_init_low_mem` / C# `--low-mem` for the
+1-thread profile (see [PHASE5_CSHARP_LOW_MEM.md](PHASE5_CSHARP_LOW_MEM.md)).
+
+### C# (Windows)
+
+```powershell
+dotnet build csharp/AsrSherpaLfm.sln -c Release
+dotnet run --project csharp/AsrDemo -c Release -- `
+  .\testdata\fixtures\sample_16k.wav --provider cpu --low-mem
+```
+
+Native `asr_sherpa_lfm.dll` must be discoverable (same folder as the exe or PATH).
 
 ## Python harness
 
