@@ -22,9 +22,29 @@ from .polish import (
 EventCallback = Callable[[dict], None]
 
 
+def provider_base(provider: str) -> str:
+    """Return the EP name before an optional ``:config`` suffix."""
+    return provider.split(":", 1)[0].strip().lower()
+
+
+def resolve_provider_string(provider: str, root: Path) -> str:
+    """Keep ``openvino:config`` intact; make the config path absolute.
+
+    sherpa-onnx parses ``provider:config-file`` itself (see session.cc
+    ``SplitProviderAndConfig``). Callers must **not** strip the suffix.
+    """
+    base, sep, rest = provider.partition(":")
+    if not sep or base.strip().lower() != "openvino":
+        return provider
+    cfg_path = Path(rest.strip().strip("\"'"))
+    if not cfg_path.is_absolute():
+        cfg_path = (root / cfg_path).resolve()
+    return f"openvino:{cfg_path}"
+
+
 @dataclass
 class AsrHarnessConfig:
-    """Mirrors native AsrConfig defaults (OpenVINO on, CPU fallback)."""
+    """Mirrors native AsrConfig defaults (CPU default; OpenVINO opt-in)."""
 
     model_dir: str = (
         "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
@@ -39,7 +59,7 @@ class AsrHarnessConfig:
     decoder: str = "decoder-epoch-99-avg-1.onnx"
     joiner: str = "joiner-epoch-99-avg-1.int8.onnx"
     tokens: str = "tokens.txt"
-    provider: str = "openvino:configs/openvino-cpu.config"
+    provider: str = "cpu"
     sample_rate: int = 16000
     num_threads_asr: int = 2
     max_speech_sec: float = 20.0
@@ -175,7 +195,7 @@ class AsrHarnessConfig:
             if not Path(self.tokens).is_absolute()
             and "/" not in self.tokens.replace("\\", "/")
             else _p(self.tokens),
-            provider=self.provider,
+            provider=resolve_provider_string(self.provider, root),
             sample_rate=self.sample_rate,
             num_threads_asr=self.num_threads_asr,
             max_speech_sec=self.max_speech_sec,
@@ -304,6 +324,7 @@ class SimulateStreamingAsr:
         )
 
         def _make_recognizer(provider: str):
+            # Pass the full ``openvino:config`` string — sherpa splits it.
             return sherpa_onnx.OfflineRecognizer.from_transducer(
                 encoder=cfg.encoder,
                 decoder=cfg.decoder,
@@ -313,14 +334,12 @@ class SimulateStreamingAsr:
                 sample_rate=cfg.sample_rate,
                 feature_dim=80,
                 decoding_method="greedy_search",
-                provider=provider.split(":", 1)[0]
-                if provider.startswith("openvino:")
-                else provider,
+                provider=provider,
                 debug=cfg.debug,
             )
 
         providers_to_try = [cfg.provider]
-        base = cfg.provider.split(":", 1)[0]
+        base = provider_base(cfg.provider)
         if base == "openvino":
             providers_to_try.append("cpu")
 
@@ -329,21 +348,20 @@ class SimulateStreamingAsr:
             try:
                 # OpenVINO may be unavailable in pip wheels; fall back to cpu.
                 use = provider
-                if provider.startswith("openvino"):
-                    use = "openvino"
                 self._recognizer = _make_recognizer(use)
                 self.provider_used = use
+                used_base = provider_base(use)
                 self.fell_back_to_cpu = idx > 0 or (
-                    use == "cpu" and base == "openvino"
+                    used_base == "cpu" and base == "openvino"
                 )
                 # pip sherpa-onnx wheels ship CPU-only ORT; OpenVINO requests
                 # still construct a session that silently runs on CPU.
-                if base == "openvino" and use == "openvino":
+                if base == "openvino" and used_base == "openvino":
                     import os
 
                     if os.environ.get("SHERPA_ONNX_OPENVINO", "") != "1":
                         self.fell_back_to_cpu = True
-                if base == "openvino" and use == "cpu":
+                if base == "openvino" and used_base == "cpu":
                     self.fell_back_to_cpu = True
                 break
             except Exception as exc:  # noqa: BLE001 — harness must keep trying
@@ -354,18 +372,6 @@ class SimulateStreamingAsr:
             raise RuntimeError(
                 f"Failed to create OfflineRecognizer: {last_err}"
             )
-
-        # Second chance: if openvino was selected but runtime lacks EP,
-        # force cpu explicitly when first provider string was openvino-only.
-        if base == "openvino" and self.provider_used == "openvino":
-            try:
-                # Probe by creating a tiny stream; if provider unsupported,
-                # decode may fail later — keep cpu fallback path ready.
-                pass
-            except Exception:
-                self._recognizer = _make_recognizer("cpu")
-                self.provider_used = "cpu"
-                self.fell_back_to_cpu = True
 
         self.metrics.provider_used = self.provider_used
         self.metrics.fell_back_to_cpu = self.fell_back_to_cpu

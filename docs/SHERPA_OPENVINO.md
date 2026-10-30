@@ -69,7 +69,8 @@ python -m asr_sherpa_lfm.harness .\testdata\fixtures\mic_clip_5s.wav `
   --root . --provider 'openvino:configs\openvino-gpu.config'
 ```
 
-Zipformer の OV コンパイルは encoder の dynamic rank で未解決（EP 選択までは成功する場合あり）。
+Zipformer の OV コンパイルは encoder の dynamic rank が本質課題。
+静的 T encoder + opt-in 手順は [PHASE6_OPENVINO_EP.md](PHASE6_OPENVINO_EP.md)。
 
 ## Python だけの OpenVINO EP
 

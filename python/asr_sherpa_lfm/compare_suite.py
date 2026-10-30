@@ -345,8 +345,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--provider",
-        default="openvino:configs/openvino-cpu.config",
-        help="asr-sherpa-lfm provider (OpenVINO default)",
+        default="cpu",
+        help="asr-sherpa-lfm provider (cpu default; openvino:config opt-in)",
     )
     parser.add_argument(
         "--config",

@@ -1,6 +1,6 @@
 # asr-sherpa-lfm
 
-Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipformer (simulate-streaming), OpenVINO default-on, native-first C ABI → Windows DX / C#.
+Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipformer (simulate-streaming), CPU default (OpenVINO opt-in), native-first C ABI → Windows DX / C#.
 
 | | |
 |--|--|
@@ -14,6 +14,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - Phase 3: speaker embedding + DER (`python -m asr_sherpa_lfm.der_eval`)
 - Phase 4: LFM3 async polish (Python + C ABI `asr_polish_*`; [docs/PHASE4_LFM3_POLISH.md](docs/PHASE4_LFM3_POLISH.md))
 - **Phase 5**: full C# sample (`csharp/AsrSherpaLfm` + `AsrDemo`), `low_mem` (`configs/asr_low_mem.json` / `asr_config_init_low_mem`), official vs-suite via `compare_vs_suite.ps1` ([docs/PHASE5_CSHARP_LOW_MEM.md](docs/PHASE5_CSHARP_LOW_MEM.md))
+- **Phase 6**: Zipformer OpenVINO EP opt-in + static-T encoder spike ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
 
 ## Quick start
 
@@ -56,7 +57,7 @@ src/                      engine + Phase 3/4 stubs
 apps/                     file demo
 python/                   RTF / CER / suite harness
 benchmark/                suite UI + Zipformer factory + offline viewer
-configs/                  OpenVINO default JSON/config
+configs/                  ASR JSON (cpu default; OpenVINO opt-in)
 scripts/                  fetch_models, pack_distro (+ windows/)
 csharp/                   DX P/Invoke + AsrDemo (Phase 5)
 ```
@@ -87,8 +88,9 @@ python -m asr_sherpa_lfm.der_eval \
 ## Known gaps (next phases)
 
 - Phase 2 gate (target PC, JSUT n=20, int8-fp32 + VAD speech_pad): **CER 0.057 / RTF 0.25 — both gates pass**
-- OpenVINO: Python EP via `setup_openvino_ort.ps1`; **sherpa Zipformer** via
-  `scripts/windows/build_sherpa_openvino.ps1` ([docs/SHERPA_OPENVINO.md](docs/SHERPA_OPENVINO.md))
+- OpenVINO: CPU default; opt-in via `build_sherpa_openvino.ps1` +
+  `switch_sherpa_ort.ps1 -Mode OpenVino` ([docs/SHERPA_OPENVINO.md](docs/SHERPA_OPENVINO.md),
+  [docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
 - Phase 3: embedding + DER landed; still need multi-speaker JA fixture + official vs-suite DER on laptop
 - Phase 4: ASR realtime + LFM3 async — landed (`docs/PHASE4_LFM3_POLISH.md`)
 - Phase 5: C# + low_mem landed; keep refreshing **official** vs-suite rows on the laptop when suite checkout is present (`docs/PHASE5_CSHARP_LOW_MEM.md`). Cloud/VM figures do not count
