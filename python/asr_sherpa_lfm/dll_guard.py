@@ -65,26 +65,71 @@ def ensure_native_isolation(*, force: bool = False) -> dict[str, Any]:
         "ort_pinned": None,
         "path_warnings": [],
         "ov_opt_in": os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1",
+        "ort_source": None,
     }
     try:
         result["vc_loaded"] = _preload_vc_runtime()
         sherpa_lib = _find_sherpa_lib()
         result["sherpa_lib"] = str(sherpa_lib) if sherpa_lib else None
-        if sherpa_lib is not None:
-            demoted = _demote_foreign_ort_dirs(sherpa_lib)
+        nuget_lib = _find_nuget_ov_ort_lib()
+        result["nuget_ort_lib"] = str(nuget_lib) if nuget_lib else None
+
+        # OV EP must load from an ASCII path. Non-ASCII profiles
+        # (e.g. C:\\Users\\管理者\\...\\site-packages) raise
+        # "Unicode character mapping" when AppendExecutionProvider_OpenVINO.
+        pin_dir = sherpa_lib
+        if result["ov_opt_in"] and nuget_lib is not None:
+            pin_dir = nuget_lib
+            result["ort_source"] = "nuget_ascii"
+        elif sherpa_lib is not None:
+            result["ort_source"] = "sherpa_lib"
+            if result["ov_opt_in"] and not str(sherpa_lib).isascii():
+                result["path_warnings"].append(
+                    "OV opt-in but sherpa lib path is non-ASCII; "
+                    "prefer third_party/onnxruntime-openvino-win-x64/lib"
+                )
+
+        if pin_dir is not None:
+            if result["ov_opt_in"] and nuget_lib is not None:
+                # Keep NuGet first; demote other foreign ORT dirs only.
+                demoted = _demote_foreign_ort_dirs(
+                    pin_dir, keep_also=[nuget_lib, sherpa_lib]
+                )
+            else:
+                demoted = _demote_foreign_ort_dirs(pin_dir)
             result["path_demoted"] = demoted
-            _prefer_dir(sherpa_lib)
-            ort = sherpa_lib / "onnxruntime.dll"
+            _prefer_dir(pin_dir)
+            if sherpa_lib is not None and sherpa_lib != pin_dir:
+                # pyd still lives under sherpa_lib; keep it searchable.
+                _prefer_dir(sherpa_lib)
+                _prefer_dir(pin_dir)  # NuGet stays first
+            ort = pin_dir / "onnxruntime.dll"
             if ort.is_file():
                 ctypes.WinDLL(str(ort))
                 result["ort_pinned"] = str(ort.resolve())
+            if result["ov_opt_in"]:
+                for name in (
+                    "onnxruntime_providers_shared.dll",
+                    "onnxruntime_providers_openvino.dll",
+                    "openvino.dll",
+                ):
+                    dll = pin_dir / name
+                    if dll.is_file():
+                        try:
+                            ctypes.WinDLL(str(dll))
+                        except OSError as exc:
+                            result["path_warnings"].append(
+                                f"preload failed {dll}: {exc}"
+                            )
             # Refuse OV EP beside CPU ORT unless explicitly opted in.
-            ov_ep = sherpa_lib / "onnxruntime_providers_openvino.dll"
-            if ov_ep.is_file() and not result["ov_opt_in"]:
-                result["path_warnings"].append(
-                    f"OV EP present without SHERPA_ONNX_OPENVINO=1: {ov_ep}"
-                )
-        result["path_warnings"].extend(_scan_path_collisions(sherpa_lib))
+            if sherpa_lib is not None:
+                ov_ep = sherpa_lib / "onnxruntime_providers_openvino.dll"
+                if ov_ep.is_file() and not result["ov_opt_in"]:
+                    result["path_warnings"].append(
+                        "OV EP present without SHERPA_ONNX_OPENVINO=1: "
+                        f"{ov_ep}"
+                    )
+        result["path_warnings"].extend(_scan_path_collisions(pin_dir))
         result["ok"] = result["ort_pinned"] is not None
         result["detail"] = "pinned" if result["ok"] else "sherpa_ort_missing"
         _LAST = result
@@ -194,6 +239,24 @@ def _find_sherpa_lib() -> Optional[Path]:
     return None
 
 
+def _find_nuget_ov_ort_lib() -> Optional[Path]:
+    """Locate ASCII NuGet ORT+OV libs under the repo ``third_party`` tree."""
+    env = os.environ.get("ASR_SHERPA_LFM_ROOT", "").strip()
+    roots: list[Path] = []
+    if env:
+        roots.append(Path(env))
+    # dll_guard lives at python/asr_sherpa_lfm/dll_guard.py → repo root.
+    roots.append(Path(__file__).resolve().parents[2])
+    roots.append(Path.cwd())
+    for root in roots:
+        lib = root / "third_party" / "onnxruntime-openvino-win-x64" / "lib"
+        ort = lib / "onnxruntime.dll"
+        ov_ep = lib / "onnxruntime_providers_openvino.dll"
+        if ort.is_file() and ov_ep.is_file() and str(lib).isascii():
+            return lib.resolve()
+    return None
+
+
 def _prefer_dir(directory: Path) -> None:
     lib = str(directory)
     path = os.environ.get("PATH", "")
@@ -210,13 +273,24 @@ def _prefer_dir(directory: Path) -> None:
             pass
 
 
-def _demote_foreign_ort_dirs(sherpa_lib: Path) -> list[str]:
+def _demote_foreign_ort_dirs(
+    preferred: Path,
+    keep_also: Optional[list[Optional[Path]]] = None,
+) -> list[str]:
     """Move PATH entries that contain a foreign onnxruntime.dll to the end.
 
-    Keeps System32 / Windows dirs untouched. Does not delete files — only
-    reorders this process's PATH so LoadLibrary prefers sherpa's copy.
+    Keeps System32 / Windows dirs and any ``keep_also`` dirs untouched.
+    Does not delete files — only reorders this process's PATH.
     """
-    sherpa_norm = os.path.normcase(str(sherpa_lib.resolve()))
+    preferred_norm = os.path.normcase(str(preferred.resolve()))
+    keep_norms = {preferred_norm}
+    for extra in keep_also or []:
+        if extra is None:
+            continue
+        try:
+            keep_norms.add(os.path.normcase(str(extra.resolve())))
+        except OSError:
+            continue
     parts = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
     keep: list[str] = []
     demoted: list[str] = []
@@ -230,7 +304,7 @@ def _demote_foreign_ort_dirs(sherpa_lib: Path) -> list[str]:
             keep.append(part)
             continue
         norm = os.path.normcase(str(resolved))
-        if norm == sherpa_norm:
+        if norm in keep_norms:
             keep.append(part)
             continue
         if norm.startswith(win):

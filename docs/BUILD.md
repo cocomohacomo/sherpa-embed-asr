@@ -20,12 +20,16 @@ cmake --build build --parallel
 
 Without sherpa-onnx, CMake still builds an ABI shell; `asr_engine_create` returns errors directing you to install sherpa or use the Python harness.
 
-### OpenVINO (product default)
+### OpenVINO (opt-in; CPU is product default)
 
-1. Install OpenVINO + ONNX Runtime **with OpenVINO EP**.
-2. Build sherpa-onnx against that ORT (see upstream `OPENVINO.md`).
-3. Default provider: `openvino:configs/openvino-cpu.config` (`device_type=CPU`).
-4. On init failure the engine falls back to `cpu` and emits `ASR_EVENT_METRICS` with `fell_back_to_cpu=1`.
+1. Default provider: **`cpu`** (`configs/asr_default.json`).
+2. For OpenVINO EP: rebuild sherpa against Intel OV ORT NuGet, then opt in
+   (`SHERPA_ONNX_OPENVINO=1`, `switch_sherpa_ort.ps1 -Mode OpenVino`).
+   See [SHERPA_OPENVINO.md](SHERPA_OPENVINO.md) and
+   [PHASE6_OPENVINO_EP.md](PHASE6_OPENVINO_EP.md).
+3. Zipformer may need a **static-T encoder** to avoid dynamic-rank compile
+   failures; provider string must keep the `openvino:config` suffix.
+4. On init failure the harness falls back to `cpu` and sets `fell_back_to_cpu`.
 
 Target laptop: Intel i5-10310U / UHD / ~3.8 GB — keep `num_threads_asr` at 1–2.
 Use `configs/asr_low_mem.json` / `asr_config_init_low_mem` / C# `--low-mem` for the
