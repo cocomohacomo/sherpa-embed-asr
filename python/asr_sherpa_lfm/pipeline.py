@@ -43,7 +43,9 @@ class AsrHarnessConfig:
     diarization_similarity: float = 0.55
     diarization_speaker_memory: int = 50
     diarization_gap_seconds: float = 1.0
-    embedding_model: str = "models/wespeaker_zh_cn_cnceleb_resnet34.onnx"
+    embedding_model: str = (
+        "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+    )
     polish_level: str = "off"
     # Intermediate partial Offline decodes (UI); disable for CER RTF gate.
     emit_partials: bool = True
