@@ -19,6 +19,11 @@ cer = [
   "soundfile>=0.12",
   "huggingface_hub>=0.20",
 ]
+polish = [
+  # Optional in-process fallback; primary path is tools/llama.cpp (≥b11938).
+  "llama-cpp-python>=0.3.0",
+  "huggingface_hub>=0.20",
+]
 
 [project.scripts]
 asr-lfm-harness = "asr_sherpa_lfm.harness:main"

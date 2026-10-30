@@ -27,11 +27,14 @@ Repo remote name `ASR-sherpa-onnx_LFM2.5` is historical; product path remains `a
 
 ## Runtime choice (Windows DX)
 
-1. **Default:** `llama.cpp` / compatible GGUF runner loading `LFM3-1.7B-Q4_K_M.gguf`  
-   - Lowest RAM; easy lazy load/unload after `asr_polish_request`.
-2. **Alt:** ONNX Runtime + `LiquidAI/LFM3-1.7B-ONNX` `model_q4` / `model_q4f16`  
+1. **Default:** official **`llama-server` ≥ b11938** (LFM3 arch) loading `LFM3-1.7B-Q4_K_M.gguf`  
+   - OpenAI-compatible `/v1/chat/completions`; process killed on `lazy_unload`.  
+   - Fetch via `scripts/windows/fetch_polish_model.ps1` → `tools/llama.cpp/`.  
+   - **Do not** rely on `llama-cpp-python` 0.3.x wheels (often predate `lfm3`).
+2. **Fallback:** `llama-cli` one-shot, then in-process `llama_cpp` if the wheel supports LFM3.
+3. **Alt:** ONNX Runtime + `LiquidAI/LFM3-1.7B-ONNX` `model_q4` / `model_q4f16`  
    - Aligns with OpenVINO-oriented stack, but larger than GGUF Q4 on disk.
-3. **Not for MVP:** full Transformers bf16 / LFM3-Audio end-to-end replacing Zipformer.
+4. **Not for MVP:** full Transformers bf16 / LFM3-Audio end-to-end replacing Zipformer.
 
 ## Levels a / b / c (product semantics)
 
@@ -51,13 +54,13 @@ All emit `ASR_EVENT_POLISHED` asynchronously; hot-path finals remain Zipformer t
 - Family blog: https://www.liquid.ai/blog/lfm3  
 - Docs library: https://docs.liquid.ai/lfm/models/complete-library  
 
-## Implementation checklist (next coding slice)
+## Implementation checklist
 
-- [ ] Config: `polish.family=lfm3`, `polish.model_id`, `polish.runtime=gguf|onnx`, `polish.gguf_file`
-- [ ] `scripts/windows/fetch_polish_model.ps1` (GGUF Q4 default)
-- [ ] Python async polish worker (harness) before native link
+- [x] Config: `polish.family=lfm3`, `polish.model_id`, `polish.runtime=gguf`, `polish.gguf_path`
+- [x] `scripts/windows/fetch_polish_model.ps1` (GGUF Q4 + llama.cpp ≥b11938)
+- [x] Python async polish worker (`llama-server` + harness `--polish`)
 - [ ] Wire `asr_polish_available` / `asr_polish_request` in C ABI
-- [ ] Gate: polish must not push session RSS over soft budget; unload after idle
+- [x] Gate: soft RSS skip + unload after idle (`lazy_unload`)
 
 ## Explicit non-goals
 

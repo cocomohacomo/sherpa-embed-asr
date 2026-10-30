@@ -10,6 +10,7 @@ from typing import Callable, Optional
 from .diarization import DiarizationConfig, OnlineSpeakerClusterer
 from .events import SpeakerTurnMerger, TranscriptSegment, TurnOptions
 from .metrics import RtfAccumulator, WallTimer, rss_bytes
+from .polish import Lfm3PolishWorker, PolishConfig, build_polish_worker
 
 EventCallback = Callable[[dict], None]
 
@@ -47,6 +48,8 @@ class AsrHarnessConfig:
         "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
     )
     polish_level: str = "off"
+    polish_residency: str = "lazy_unload"
+    polish: PolishConfig = field(default_factory=PolishConfig)
     # Intermediate partial Offline decodes (UI); disable for CER RTF gate.
     emit_partials: bool = True
     debug: bool = False
@@ -57,6 +60,15 @@ class AsrHarnessConfig:
         asr = data.get("asr", {})
         vad = data.get("vad", {})
         dia = data.get("diarization", {})
+        polish_obj = data.get("polish", {})
+        residency = str(
+            data.get(
+                "polish_residency",
+                polish_obj.get("residency", cls.polish_residency)
+                if isinstance(polish_obj, dict)
+                else cls.polish_residency,
+            )
+        )
         model_dir = asr.get(
             "model_dir",
             cls.model_dir,
@@ -112,6 +124,11 @@ class AsrHarnessConfig:
                 dia.get("embedding_model", cls.embedding_model)
             ),
             polish_level=str(data.get("polish_level", "off")),
+            polish_residency=residency,
+            polish=PolishConfig.from_json_obj(
+                polish_obj if isinstance(polish_obj, dict) else {},
+                residency=residency,
+            ),
         )
 
     def resolve(self, root: Path | None = None) -> "AsrHarnessConfig":
@@ -162,6 +179,8 @@ class AsrHarnessConfig:
             diarization_gap_seconds=self.diarization_gap_seconds,
             embedding_model=emb_resolved,
             polish_level=self.polish_level,
+            polish_residency=self.polish_residency,
+            polish=self.polish.resolve(root),
             emit_partials=self.emit_partials,
             debug=self.debug,
         )
@@ -177,6 +196,9 @@ class SimulateStreamingAsr:
     provider_used: str = field(default="", init=False)
     fell_back_to_cpu: bool = field(default=False, init=False)
     diarizer: Optional[OnlineSpeakerClusterer] = field(
+        default=None, init=False, repr=False
+    )
+    polish_worker: Optional[Lfm3PolishWorker] = field(
         default=None, init=False, repr=False
     )
     turn_merger: SpeakerTurnMerger = field(
@@ -327,6 +349,14 @@ class SimulateStreamingAsr:
                 self.config.embedding_model
             )
 
+        polish_ready = False
+        if self.config.polish_level != "off":
+            self.polish_worker = build_polish_worker(self.config.polish)
+            polish_ready = self.polish_worker is not None
+            if polish_ready:
+                assert self.polish_worker is not None
+                self.polish_worker.start()
+
         self._emit(
             {
                 "type": "metrics",
@@ -337,6 +367,8 @@ class SimulateStreamingAsr:
                 "diarization_embedding_loaded": emb_loaded,
                 "max_speakers": self.config.max_speakers,
                 "diarization_soft_cap": self.config.diarization_soft_cap,
+                "polish_level": self.config.polish_level,
+                "polish_available": polish_ready,
                 "rss_bytes": rss_bytes(),
             }
         )
@@ -401,16 +433,7 @@ class SimulateStreamingAsr:
                 for turn_ev in self.turn_merger.add(seg):
                     self._emit(turn_ev.to_dict())
             if self.config.polish_level != "off":
-                self._emit(
-                    {
-                        "type": "polished",
-                        "level": self.config.polish_level,
-                        "original": text,
-                        "text": text,
-                        "t0": t0,
-                        "t1": t1,
-                    }
-                )
+                self._request_polish(text, t0, t1)
             self._emit(
                 {
                     "type": "metrics",
