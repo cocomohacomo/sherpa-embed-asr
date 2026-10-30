@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "asr-sherpa-lfm-harness"
-version = "0.2.0"
+version = "0.3.0"
 description = "RTF/CER/suite comparison harness for asr-sherpa-lfm (not the product API)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -24,6 +24,7 @@ cer = [
 asr-lfm-harness = "asr_sherpa_lfm.harness:main"
 asr-lfm-compare-suite = "asr_sherpa_lfm.compare_suite:main"
 asr-lfm-cer = "asr_sherpa_lfm.cer_eval:main"
+asr-lfm-der = "asr_sherpa_lfm.der_eval:main"
 asr-lfm-host-info = "asr_sherpa_lfm.host_info:main"
 
 [tool.setuptools.packages.find]

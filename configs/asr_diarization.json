@@ -1,0 +1,34 @@
+{
+  "language": "ja",
+  "provider": "cpu",
+  "provider_fallback": "cpu",
+  "sample_rate": 16000,
+  "num_threads_asr": 2,
+  "enable_diarization": true,
+  "max_speakers": 0,
+  "polish_level": "off",
+  "rtf_warn_threshold": 1.2,
+  "vad": {
+    "model": "models/silero_vad.int8.onnx",
+    "threshold": 0.35,
+    "min_silence_duration": 0.25,
+    "min_speech_duration": 0.1,
+    "speech_pad_sec": 0.35
+  },
+  "asr": {
+    "model_dir": "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01",
+    "encoder": "encoder-epoch-99-avg-1.int8.onnx",
+    "decoder": "decoder-epoch-99-avg-1.onnx",
+    "joiner": "joiner-epoch-99-avg-1.int8.onnx",
+    "tokens": "tokens.txt"
+  },
+  "diarization": {
+    "enabled": true,
+    "max_speakers": 0,
+    "soft_cap": 32,
+    "similarity_threshold": 0.55,
+    "speaker_memory": 50,
+    "speaker_gap_seconds": 1.0,
+    "embedding_model": "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+  }
+}

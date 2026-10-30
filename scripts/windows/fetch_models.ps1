@@ -85,5 +85,19 @@ if (-not (Test-Path $AsrDir)) {
     Write-Host "$AsrDir present"
 }
 
+# Phase 3 speaker embedding (override with $env:ASR_EMB_URL).
+$EmbUrl = if ($env:ASR_EMB_URL) {
+    $env:ASR_EMB_URL
+} else {
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+}
+$EmbName = Split-Path -Leaf $EmbUrl
+if (-not (Test-Path $EmbName)) {
+    Write-Host "Fetching speaker embedding $EmbName..."
+    Get-RemoteFile -Uri $EmbUrl -OutFile $EmbName
+} else {
+    Write-Host "$EmbName present"
+}
+
 Write-Host "Models ready under $Models"
 Get-ChildItem $Models

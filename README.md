@@ -8,12 +8,12 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 | Targets | RTF ≤ 1.2 · CER < 0.1 · ~3.8 GB laptop (i5-10310U / UHD / OpenVINO) |
 | Baseline compare | [whisper-diarization-suite](https://github.com/cocomohacomo/whisper-diarization-suite) |
 
-## Phase 2 (this tree)
+## Phase 3 (this tree)
 
 - Phase 1 MVP: C ABI + VAD + JA Zipformer simulate-streaming, OpenVINO → CPU fallback
-- **Online CER gate**: suite-mirrored `normalize_for_cer` + EditOps; JSUT / CV-JA fetch; gate CER < 0.1 / RTF ≤ 1.2
-- **Unbounded online diarization**: anonymous `spk_N` + soft_cap (RSS guard); **not** suite hard N=3
-- Turn events (`opened` / `updated` / `closed`) aligned with suite `TurnEvent`
+- Phase 2: online CER gate + unbounded diarization + target-PC compare harness
+- **Speaker embedding fetch**: 3D-Speaker eres2net ONNX via `fetch_models` (fingerprint fallback remains)
+- **DER metrics**: suite-mirrored frame DER + region scores; `python -m asr_sherpa_lfm.der_eval`
 - LFM polish: still stub (Phase 4)
 
 ## Quick start
@@ -70,20 +70,26 @@ python -m asr_sherpa_lfm.cer_eval --corpus jsut_basic5000 --limit 20 --root . --
   --json-out benchmark_out/cer_jsut20.json
 ```
 
-### Diarization (unbounded)
+### Diarization + DER (Phase 3)
 
 ```bash
-# configs/asr_default.json → enable_diarization / diarization.enabled
-python -m asr_sherpa_lfm.harness testdata/fixtures/sample_16k.wav --root . --provider cpu
+# Embedding ONNX is fetched by scripts/fetch_models.sh|.ps1
+python -m asr_sherpa_lfm.harness testdata/fixtures/sample_16k.wav \
+  --root . --provider cpu --config configs/asr_diarization.json
+
+# Score online hyp turns vs reference RTTM
+python -m asr_sherpa_lfm.der_eval \
+  --wav path.wav --rttm path.rttm --root . \
+  --config configs/asr_diarization.json --regions \
+  --json-out benchmark_out/der_sample.json
 ```
 
 ## Known gaps (next phases)
 
 - Phase 2 gate (target PC, JSUT n=20, int8-fp32 + VAD speech_pad): **CER 0.057 / RTF 0.25 — both gates pass**
-  (offline no-VAD oracle CER ≈ 0.055). Keep speech_pad + milder Silero thresholds.
 - OpenVINO: Python `onnxruntime-openvino` EP is installable (`setup_openvino_ort.ps1`);
   **pip sherpa-onnx remains CPU** until rebuilt with OV-enabled ORT (`SHERPA_ONNX_OPENVINO=1`)
-- Phase 3: WeSpeaker ONNX fetch + richer DER metrics vs suite
+- Phase 3: embedding + DER landed; still need multi-speaker JA fixture + official vs-suite DER on laptop
 - Phase 4: LFM2.5 polish a→b→c (async)
 - Phase 5: full C# sample + low_mem + **official** vs-suite numbers from `compare_vs_suite.ps1` on the laptop (cloud/VM figures do not count)
 - Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)

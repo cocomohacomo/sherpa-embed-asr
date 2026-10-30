@@ -26,17 +26,16 @@ else
   echo "$ASR_DIR present"
 fi
 
-# Optional speaker embedding (Phase 3). Band-energy fingerprint is the fallback.
-EMB_URL="${ASR_EMB_URL:-}"
-if [[ -n "$EMB_URL" ]]; then
-  EMB_NAME="$(basename "$EMB_URL")"
-  if [[ ! -f "$EMB_NAME" ]]; then
-    echo "Fetching speaker embedding: $EMB_NAME"
-    curl -L -o "$EMB_NAME" "$EMB_URL"
-  fi
+# Phase 3 speaker embedding (3D-Speaker eres2net; override with ASR_EMB_URL).
+# Band-energy fingerprint remains the fallback when the file is missing.
+EMB_DEFAULT_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+EMB_URL="${ASR_EMB_URL:-$EMB_DEFAULT_URL}"
+EMB_NAME="$(basename "$EMB_URL")"
+if [[ ! -f "$EMB_NAME" ]]; then
+  echo "Fetching speaker embedding: $EMB_NAME"
+  curl -L -o "$EMB_NAME" "$EMB_URL"
 else
-  echo "Speaker embedding skipped (set ASR_EMB_URL to fetch WeSpeaker/3D-Speaker ONNX)."
-  echo "Online diarization still works with band-energy fingerprint fallback."
+  echo "$EMB_NAME present"
 fi
 
 echo "Models ready under $MODELS"
