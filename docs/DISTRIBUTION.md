@@ -28,8 +28,12 @@ See [../benchmark/README.md](../benchmark/README.md).
 - Suite UI (console / wx / web) adapted from whisper-diarization-suite (**MIT**)
 - ASR backend: **Zipformer** via `pipeline_factory` (`benchmark/zipformer_pipeline.py`)
 - Do **not** redistribute suite `samples/` (**CC BY-NC**)
-- Diarization ONNX not required for MVP; if added later → **CC BY 4.0** attribution
+- Diarization / speaker embedding ONNX is **opt-in** (`ASR_FETCH_EMBEDDING=1`);
+  MVP remains ASR-only. See `benchmark/licenses/3dspeaker.NOTICE.txt`
+  (3D-Speaker / Apache-2.0 family). Suite pyannote assets (CC BY 4.0) are not required.
 
 ## Models / eval audio
 
 Not vendored. Operators run `fetch_models` on the target PC (`D:\DX\...`).
+Product default fetch skips embedding unless `ASR_FETCH_EMBEDDING=1`.
+Phase 7: [PHASE7_DIARIZATION.md](PHASE7_DIARIZATION.md).

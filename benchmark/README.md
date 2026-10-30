@@ -44,7 +44,8 @@ python -m pip install sounddevice
 
 - Suite UI / packaging 由来コード: **MIT**（`licenses/SUITE_LICENSE_MIT.txt`）
 - Silero VAD: **MIT**
-- 話者分離 ONNX を同梱する場合のみ **CC BY 4.0**（現状 MVP は Zipformer+VAD のみ。diarization はスタブ）
+- 3D-Speaker embedding（任意・opt-in）: `licenses/3dspeaker.NOTICE.txt`（Apache-2.0 系）
+- suite pyannote 系 ONNX は本製品に不要（使う場合のみ CC BY 4.0）
 - **CC BY-NC の samples/ は同梱しない**
 
 ## ファイル文字起こし（入力音声）
@@ -60,4 +61,10 @@ python -m pip install sounddevice
 | `ASR_SHERPA_LFM_ROOT` / `WDS_INSTALL_ROOT` | 配布ルート |
 | `ASR_ZIPFORMER_MODEL_DIR` | Zipformer モデル dir |
 | `ASR_VAD_MODEL` | Silero VAD onnx |
+| `ASR_CONFIG` | 明示 ASR JSON（例: `configs/asr_diarization.json`） |
+| `ASR_ENABLE_DIARIZATION` | `1` で `asr_diarization.json` を優先（既定 OFF） |
+| `ASR_FETCH_EMBEDDING` | `1` で 3D-Speaker ONNX を fetch（opt-in） |
 | `OPENVINO_DISABLE_TELEMETRY` | `1`（ランチャが設定） |
+
+話者ラベル: `python benchmark/asr_bench.py --diarization`（詳細は [docs/PHASE7_DIARIZATION.md](../docs/PHASE7_DIARIZATION.md)）。
+

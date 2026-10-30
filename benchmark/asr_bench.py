@@ -83,14 +83,36 @@ def main(argv: list[str] | None = None) -> int:
         default="auto",
     )
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument(
+        "--diarization",
+        action="store_true",
+        help="話者ラベル ON（configs/asr_diarization.json / ASR_ENABLE_DIARIZATION）",
+    )
+    parser.add_argument(
+        "--no-diarization",
+        action="store_true",
+        help="話者ラベル強制 OFF（既定プロファイルを維持）",
+    )
     args = parser.parse_args(argv)
 
     device = str(args.asr_device).upper()
     from zipformer_pipeline import zipformer_pipeline_factory
     from whisper_diarization_suite.benchmark.engine import EngineHost
 
+    enable_dia: bool | None = None
+    if args.diarization:
+        enable_dia = True
+        os.environ.setdefault("ASR_ENABLE_DIARIZATION", "1")
+    elif args.no_diarization:
+        enable_dia = False
+
+    def _factory(dev: str):
+        return zipformer_pipeline_factory(
+            dev, enable_diarization=enable_dia
+        )
+
     host = EngineHost(
-        pipeline_factory=zipformer_pipeline_factory,
+        pipeline_factory=_factory,
         idle_stop_seconds=float("inf") if args.console else 60.0,
     )
 
