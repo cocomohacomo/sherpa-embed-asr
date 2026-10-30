@@ -27,6 +27,8 @@ data/
 *.tar.gz
 *.wav
 !testdata/fixtures/*.wav
+!testdata/fixtures/*.rttm
+!testdata/fixtures/README.md
 
 # Python
 __pycache__/

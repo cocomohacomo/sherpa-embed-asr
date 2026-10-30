@@ -26,16 +26,25 @@ else
   echo "$ASR_DIR present"
 fi
 
-# Phase 3 speaker embedding (3D-Speaker eres2net; override with ASR_EMB_URL).
+# Phase 7: speaker embedding is opt-in (ASR_FETCH_EMBEDDING=1).
 # Band-energy fingerprint remains the fallback when the file is missing.
 EMB_DEFAULT_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
 EMB_URL="${ASR_EMB_URL:-$EMB_DEFAULT_URL}"
 EMB_NAME="$(basename "$EMB_URL")"
-if [[ ! -f "$EMB_NAME" ]]; then
-  echo "Fetching speaker embedding: $EMB_NAME"
-  curl -L -o "$EMB_NAME" "$EMB_URL"
+FETCH_EMB="${ASR_FETCH_EMBEDDING:-0}"
+if [[ "$FETCH_EMB" == "1" || "$FETCH_EMB" == "true" || "$FETCH_EMB" == "yes" ]]; then
+  if [[ ! -f "$EMB_NAME" ]]; then
+    echo "Fetching speaker embedding (opt-in): $EMB_NAME"
+    curl -L -o "$EMB_NAME" "$EMB_URL"
+  else
+    echo "$EMB_NAME present"
+  fi
 else
-  echo "$EMB_NAME present"
+  if [[ -f "$EMB_NAME" ]]; then
+    echo "$EMB_NAME present (opt-in; left as-is)"
+  else
+    echo "Skipping speaker embedding (set ASR_FETCH_EMBEDDING=1 to fetch $EMB_NAME)"
+  fi
 fi
 
 echo "Models ready under $MODELS"

@@ -13,8 +13,9 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - Phase 1–2: C ABI + VAD + JA Zipformer + CER gate + target-PC compare harness
 - Phase 3: speaker embedding + DER (`python -m asr_sherpa_lfm.der_eval`)
 - Phase 4: LFM3 async polish (Python + C ABI `asr_polish_*`; [docs/PHASE4_LFM3_POLISH.md](docs/PHASE4_LFM3_POLISH.md))
-- **Phase 5**: full C# sample (`csharp/AsrSherpaLfm` + `AsrDemo`), `low_mem` (`configs/asr_low_mem.json` / `asr_config_init_low_mem`), official vs-suite via `compare_vs_suite.ps1` ([docs/PHASE5_CSHARP_LOW_MEM.md](docs/PHASE5_CSHARP_LOW_MEM.md))
-- **Phase 6**: Zipformer OpenVINO EP opt-in + static-T encoder spike ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
+- Phase 5: full C# sample (`csharp/AsrSherpaLfm` + `AsrDemo`), `low_mem`, vs-suite ([docs/PHASE5_CSHARP_LOW_MEM.md](docs/PHASE5_CSHARP_LOW_MEM.md))
+- Phase 6: Zipformer OpenVINO EP opt-in + static-T encoder spike ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
+- **Phase 7**: Diarization 製品化 — bench 話者ラベル + 多話者 fixture + CPU DER ([docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md))
 
 ## Quick start
 
@@ -71,19 +72,27 @@ python -m asr_sherpa_lfm.cer_eval --corpus jsut_basic5000 --limit 20 --root . --
   --json-out benchmark_out/cer_jsut20.json
 ```
 
-### Diarization + DER (Phase 3)
+### Diarization + DER (Phase 7)
 
 ```bash
-# Embedding ONNX is fetched by scripts/fetch_models.sh|.ps1
-python -m asr_sherpa_lfm.harness testdata/fixtures/sample_16k.wav \
+# Embedding ONNX is opt-in (fingerprint fallback if missing)
+ASR_FETCH_EMBEDDING=1 ./scripts/fetch_models.sh   # or Windows fetch_models.ps1
+
+python -m asr_sherpa_lfm.harness testdata/fixtures/multi_spk_synth_16k.wav \
   --root . --provider cpu --config configs/asr_diarization.json
 
-# Score online hyp turns vs reference RTTM
+# Bench UI with speaker labels
+python benchmark/asr_bench.py --console --diarization
+
+# Score online hyp turns vs reference RTTM (CPU)
 python -m asr_sherpa_lfm.der_eval \
-  --wav path.wav --rttm path.rttm --root . \
-  --config configs/asr_diarization.json --regions \
-  --json-out benchmark_out/der_sample.json
+  --wav testdata/fixtures/multi_spk_synth_16k.wav \
+  --rttm testdata/fixtures/multi_spk_synth_16k.rttm \
+  --root . --provider cpu --config configs/asr_diarization.json --regions \
+  --json-out benchmark_out/der_multi_spk_synth_cpu.json
 ```
+
+Details: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md).
 
 ## Known gaps (next phases)
 
@@ -91,8 +100,6 @@ python -m asr_sherpa_lfm.der_eval \
 - OpenVINO: CPU default; opt-in via `build_sherpa_openvino.ps1` +
   `switch_sherpa_ort.ps1 -Mode OpenVino` ([docs/SHERPA_OPENVINO.md](docs/SHERPA_OPENVINO.md),
   [docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
-- Phase 3: embedding + DER landed; still need multi-speaker JA fixture + official vs-suite DER on laptop
-- Phase 4: ASR realtime + LFM3 async — landed (`docs/PHASE4_LFM3_POLISH.md`)
-- Phase 5: C# + low_mem landed; keep refreshing **official** vs-suite rows on the laptop when suite checkout is present (`docs/PHASE5_CSHARP_LOW_MEM.md`). Cloud/VM figures do not count
-- Phase 3 follow-up: multi-speaker JA fixture + official vs-suite DER on laptop
+- Phase 7: bench 話者ラベル + 合成多話者 fixture + `der_eval` 配線済み。実会議 JA での DER チューニングと suite 公式行の継続更新は残課題
+- Phase 4–6: landed（polish / C# low_mem / OV opt-in ADR）
 - Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)

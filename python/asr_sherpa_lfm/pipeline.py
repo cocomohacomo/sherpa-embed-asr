@@ -430,36 +430,44 @@ class SimulateStreamingAsr:
             text=text,
             is_final=is_final,
         )
-        self._emit(
-            {
-                "type": "final" if is_final else "partial",
-                "text": text,
-                "t0": t0,
-                "t1": t1,
-                "rtf": sample.rtf,
-                "audio_sec": audio_sec,
-                "wall_sec": timer.elapsed,
-                "provider_used": self.provider_used,
-            }
-        )
+        # Assign speaker before final emit so UI/bench see labels on
+        # TranscriptSegment (Phase 7: avoid 「話者なし」 on finals).
+        spk_id: Optional[str] = None
+        if is_final and self.diarizer is not None:
+            try:
+                spk_id = self.diarizer.assign(samples, t0, t1)
+            except Exception as exc:  # noqa: BLE001 — fail-open like suite
+                spk_id = None
+                self._emit(
+                    {
+                        "type": "metrics",
+                        "text": "diarization_failed",
+                        "warning": str(exc),
+                    }
+                )
+
+        final_ev: dict = {
+            "type": "final" if is_final else "partial",
+            "text": text,
+            "t0": t0,
+            "t1": t1,
+            "rtf": sample.rtf,
+            "audio_sec": audio_sec,
+            "wall_sec": timer.elapsed,
+            "provider_used": self.provider_used,
+        }
+        if is_final and self.diarizer is not None:
+            final_ev["speaker"] = spk_id
+            final_ev["spk_id"] = spk_id
+        self._emit(final_ev)
+
         if is_final:
-            spk_id: Optional[str] = None
             if self.diarizer is not None:
-                try:
-                    spk_id = self.diarizer.assign(samples, t0, t1)
-                except Exception as exc:  # noqa: BLE001 — fail-open like suite
-                    spk_id = None
-                    self._emit(
-                        {
-                            "type": "metrics",
-                            "text": "diarization_failed",
-                            "warning": str(exc),
-                        }
-                    )
                 self._emit(
                     {
                         "type": "speaker",
                         "spk_id": spk_id,
+                        "speaker": spk_id,
                         "text": text,
                         "t0": t0,
                         "t1": t1,

@@ -7,6 +7,12 @@
 | whisper-diarization-suite (benchmark + packaging scripts) | MIT | `SUITE_LICENSE_MIT.txt` — keep copyright notice when redistributing |
 | Silero VAD (referenced by suite runtime, not copied as ONNX here) | MIT | `silero_vad.LICENSE.txt` — ONNX lives in suite `data/`, not in this export |
 
+## Optional asr-sherpa-lfm speaker embedding (Phase 7)
+
+| Asset | Provenance | License / policy |
+| --- | --- | --- |
+| `models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx` | 3D-Speaker / sherpa-onnx speaker-recognition release | Apache-2.0 family — **opt-in fetch** (`ASR_FETCH_EMBEDDING=1`); see `3dspeaker.NOTICE.txt`. Not required for ASR-only MVP |
+
 ## Models used by the *suite* distro (not copied into this export)
 
 Do **not** silently rebundle these without notices. Suite `pack_embed.py` writes `THIRD_PARTY_NOTICES.md` into the embed folder:

@@ -41,10 +41,71 @@ def _map_device(device: str) -> str:
     return "cpu"
 
 
+def _env_truthy(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def resolve_harness_config_path(
+    root: Path,
+    *,
+    enable_diarization: bool | None = None,
+) -> Path:
+    """Pick ASR JSON: ``ASR_CONFIG`` → diarization profile → default.
+
+    Product default remains ``asr_default.json`` (diarization OFF).
+    """
+    env_cfg = os.environ.get("ASR_CONFIG", "").strip()
+    if env_cfg:
+        path = Path(env_cfg)
+        return path if path.is_absolute() else (root / path)
+
+    want_dia = (
+        enable_diarization
+        if enable_diarization is not None
+        else _env_truthy("ASR_ENABLE_DIARIZATION")
+    )
+    if want_dia:
+        dia = root / "configs" / "asr_diarization.json"
+        if dia.is_file():
+            return dia
+    default = root / "configs" / "asr_default.json"
+    return default
+
+
+def _speaker_from_event(ev: dict) -> str | None:
+    raw = ev.get("speaker")
+    if raw is None:
+        raw = ev.get("spk_id")
+    if raw is None or raw == "":
+        return None
+    return str(raw)
+
+
+def segment_from_final_event(ev: dict) -> TranscriptSegment:
+    """Map SimulateStreamingAsr ``final`` dict → suite TranscriptSegment."""
+    return TranscriptSegment(
+        start=float(ev.get("t0", 0)),
+        end=float(ev.get("t1", 0)),
+        text=str(ev.get("text") or ""),
+        speaker=_speaker_from_event(ev),
+    )
+
+
 class ZipformerRealtimePipeline:
     """EngineHost-compatible pipeline backed by SimulateStreamingAsr."""
 
-    def __init__(self, device: str = "AUTO", *, root: Path | None = None) -> None:
+    def __init__(
+        self,
+        device: str = "AUTO",
+        *,
+        root: Path | None = None,
+        enable_diarization: bool | None = None,
+    ) -> None:
         self._requested = (device or "AUTO").upper()
         self.asr_device = self._requested
         self.ready = False
@@ -56,6 +117,9 @@ class ZipformerRealtimePipeline:
         self.dropped_audio_seconds = 0.0
         self.stats = StageTimes()
         self._root = root or install_root()
+        # None = follow ASR_CONFIG / ASR_ENABLE_DIARIZATION / asr_default.
+        self.enable_diarization = enable_diarization
+        self.config_path: Path | None = None
         self.streaming_engine = None
         self._live_finals: list[TranscriptSegment] = []
         self._live_lock = threading.Lock()
@@ -73,11 +137,19 @@ class ZipformerRealtimePipeline:
             try:
                 from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
-                cfg_path = self._root / "configs" / "asr_default.json"
+                cfg_path = resolve_harness_config_path(
+                    self._root,
+                    enable_diarization=self.enable_diarization,
+                )
+                self.config_path = cfg_path
                 if cfg_path.is_file():
                     cfg = AsrHarnessConfig.from_json(cfg_path)
                 else:
                     cfg = AsrHarnessConfig()
+                if self.enable_diarization is True:
+                    cfg.enable_diarization = True
+                elif self.enable_diarization is False:
+                    cfg.enable_diarization = False
                 cfg.provider = _map_device(self._requested)
                 # Prefer env model dirs when pack sets them.
                 model_env = os.environ.get("ASR_ZIPFORMER_MODEL_DIR") or os.environ.get(
@@ -111,7 +183,14 @@ class ZipformerRealtimePipeline:
                 self.warmup_breakdown = {
                     "load": time.monotonic() - t0,
                     "provider": 0.0,
+                    "diarization": 1.0 if engine.diarizer is not None else 0.0,
                 }
+                if cfg.enable_diarization:
+                    self._emit(
+                        "diarization",
+                        "話者ラベル ON"
+                        f"（config={cfg_path.name}）",
+                    )
                 if engine.fell_back_to_cpu and self._requested in ("GPU", "AUTO"):
                     self._emit(
                         "ov_fallback",
@@ -136,12 +215,7 @@ class ZipformerRealtimePipeline:
         """Stable callback: live path drains via ``drain_live_finals``."""
         if ev.get("type") != "final":
             return
-        seg = TranscriptSegment(
-            start=float(ev.get("t0", 0)),
-            end=float(ev.get("t1", 0)),
-            text=str(ev.get("text") or ""),
-            speaker=None,
-        )
+        seg = segment_from_final_event(ev)
         with self._live_lock:
             self._live_finals.append(seg)
 
@@ -261,13 +335,7 @@ class ZipformerRealtimePipeline:
 
         def on_event(ev: dict) -> None:
             if ev.get("type") == "final":
-                box.append(
-                    TranscriptSegment(
-                        start=float(ev.get("t0", 0)),
-                        end=float(ev.get("t1", 0)),
-                        text=str(ev.get("text") or ""),
-                    )
-                )
+                box.append(segment_from_final_event(ev))
 
         previous = engine.on_event
         engine.on_event = on_event
@@ -314,9 +382,21 @@ class ZipformerRealtimePipeline:
         self.streaming_engine = None
 
 
-def zipformer_pipeline_factory(device: str) -> ZipformerRealtimePipeline:
-    """Drop-in EngineHost pipeline_factory."""
-    return ZipformerRealtimePipeline(device=device, root=install_root())
+def zipformer_pipeline_factory(
+    device: str,
+    *,
+    enable_diarization: bool | None = None,
+) -> ZipformerRealtimePipeline:
+    """Drop-in EngineHost pipeline_factory.
+
+    ``enable_diarization``: ``True`` / ``False`` force; ``None`` follows
+    ``ASR_CONFIG`` / ``ASR_ENABLE_DIARIZATION`` (default OFF).
+    """
+    return ZipformerRealtimePipeline(
+        device=device,
+        root=install_root(),
+        enable_diarization=enable_diarization,
+    )
 
 
 _TARGET_SR = 16000

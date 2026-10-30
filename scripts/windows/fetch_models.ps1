@@ -85,18 +85,30 @@ if (-not (Test-Path $AsrDir)) {
     Write-Host "$AsrDir present"
 }
 
-# Phase 3 speaker embedding (override with $env:ASR_EMB_URL).
+# Phase 7: speaker embedding is opt-in ($env:ASR_FETCH_EMBEDDING = '1').
+# Override URL with $env:ASR_EMB_URL. Fingerprint fallback if missing.
 $EmbUrl = if ($env:ASR_EMB_URL) {
     $env:ASR_EMB_URL
 } else {
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
 }
 $EmbName = Split-Path -Leaf $EmbUrl
-if (-not (Test-Path $EmbName)) {
-    Write-Host "Fetching speaker embedding $EmbName..."
-    Get-RemoteFile -Uri $EmbUrl -OutFile $EmbName
+$FetchEmb = ($env:ASR_FETCH_EMBEDDING -eq '1') -or
+    ($env:ASR_FETCH_EMBEDDING -eq 'true') -or
+    ($env:ASR_FETCH_EMBEDDING -eq 'yes')
+if ($FetchEmb) {
+    if (-not (Test-Path $EmbName)) {
+        Write-Host "Fetching speaker embedding (opt-in) $EmbName..."
+        Get-RemoteFile -Uri $EmbUrl -OutFile $EmbName
+    } else {
+        Write-Host "$EmbName present"
+    }
 } else {
-    Write-Host "$EmbName present"
+    if (Test-Path $EmbName) {
+        Write-Host "$EmbName present (opt-in; left as-is)"
+    } else {
+        Write-Host "Skipping speaker embedding (set `$env:ASR_FETCH_EMBEDDING='1' to fetch $EmbName)"
+    }
 }
 
 Write-Host "Models ready under $Models"
