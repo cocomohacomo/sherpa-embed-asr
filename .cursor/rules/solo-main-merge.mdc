@@ -1,0 +1,11 @@
+---
+description: Solo developer — merge completed work to main without waiting
+alwaysApply: true
+---
+
+# Solo workflow (asr-sherpa-lfm)
+
+- One developer owns this repo. When a change set is done and verified, **merge to `main` and push** without asking for PR approval.
+- Prefer: feature branch → commit → push → open/merge PR (or fast-forward/`--no-ff` merge locally) → sync local `main`.
+- Do not leave finished work only on a feature branch.
+- Still avoid force-push to `main` unless the user explicitly requests it.
