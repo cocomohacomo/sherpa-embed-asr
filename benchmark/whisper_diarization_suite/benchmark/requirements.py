@@ -236,9 +236,20 @@ def _driver(info: Mapping[str, Any]) -> Check:
 def _openvino_gpu(info: Mapping[str, Any]) -> Check:
     expected = "OpenVINO が GPU を使える（デバイス一覧に GPU）"
     label = "OpenVINO の GPU"
+    raw = info.get("openvino")
     openvino = _part(info, "openvino")
     if openvino is None:
-        return Check("openvino_gpu", label, False, expected, "取得できません", "unknown")
+        err = ""
+        if isinstance(raw, Mapping):
+            err = str(raw.get("error") or "")
+        actual = f"取得できません: {err}" if err else "取得できません"
+        advice = (
+            "OpenVINO の初期化に失敗しています。ユーザー名に非 ASCII が含まれる環境では "
+            "ASCII パスへの DLL プリロード（asr_sherpa_lfm.openvino_win）が必要です。"
+            "それでも GPU が無いときは scripts/windows/enable_openvino_gpu_windows.py で "
+            "OpenCL ICD 登録を確認してください。"
+        )
+        return Check("openvino_gpu", label, False, expected, actual, "unknown", advice)
     if not openvino.get("installed"):
         return Check("openvino_gpu", label, False, expected, "OpenVINO がありません", "fail")
     devices = [str(item.get("device")) for item in openvino.get("devices") or [] if isinstance(item, Mapping)]
@@ -250,7 +261,7 @@ def _openvino_gpu(info: Mapping[str, Any]) -> Check:
     if intel:
         advice = (
             "Intel GPU はあるのに見えていません。ドライバを更新しても見えないときは、OpenCL の登録を"
-            "確かめてください（scripts/enable_openvino_gpu_windows.py）。それまでは CPU で動きます。"
+            "確かめてください（scripts/windows/enable_openvino_gpu_windows.py）。それまでは CPU で動きます。"
         )
     else:
         advice = "CPU で動きます（実時間に追いつくかはファイルとリアルタイムで確かめてください）。"
