@@ -90,6 +90,6 @@ python -m asr_sherpa_lfm.der_eval \
 - OpenVINO: Python `onnxruntime-openvino` EP is installable (`setup_openvino_ort.ps1`);
   **pip sherpa-onnx remains CPU** until rebuilt with OV-enabled ORT (`SHERPA_ONNX_OPENVINO=1`)
 - Phase 3: embedding + DER landed; still need multi-speaker JA fixture + official vs-suite DER on laptop
-- Phase 4: ASR realtime + LFM3 async (keba/filler/normalize/summarize) — not LFM2.5; `docs/PHASE4_LFM3_POLISH.md`
+- Phase 4: ASR realtime + LFM3 async (Python + C ABI `asr_polish_*` / llama-server) — not LFM2.5; `docs/PHASE4_LFM3_POLISH.md`
 - Phase 5: full C# sample + low_mem + **official** vs-suite numbers from `compare_vs_suite.ps1` on the laptop (cloud/VM figures do not count)
 - Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)
