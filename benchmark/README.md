@@ -45,6 +45,12 @@ python .\benchmark\asr_bench.py --web
 - 話者分離 ONNX を同梱する場合のみ **CC BY 4.0**（現状 MVP は Zipformer+VAD のみ。diarization はスタブ）
 - **CC BY-NC の samples/ は同梱しない**
 
+## ファイル文字起こし（入力音声）
+
+- 対応例: **WAV / FLAC / OGG / MP3 / AIFF / CAF**（`soundfile` / libsndfile）
+- サンプリングレートは **任意**（内部で **16 kHz モノラル**へリサンプル・ダウンミックス）
+- 旧実装の「16 kHz WAV のみ」制約は撤廃
+
 ## 環境変数
 
 | 変数 | 意味 |

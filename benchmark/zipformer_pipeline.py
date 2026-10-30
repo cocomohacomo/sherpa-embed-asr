@@ -148,9 +148,7 @@ class ZipformerRealtimePipeline:
         if not self.ready or self.streaming_engine is None:
             raise RuntimeError("エンジンが準備できていません。")
         path = Path(path)
-        pcm, sr = _load_wav_mono(path)
-        if sr != 16000:
-            raise ValueError(f"16 kHz WAV が必要です（got {sr}）")
+        pcm, meta = load_audio_mono_16k(path)
         engine = self.streaming_engine
         engine.reset()
         box: list[TranscriptSegment] = []
@@ -182,12 +180,20 @@ class ZipformerRealtimePipeline:
             slices=len(box),
         )
         text = "".join(s.text for s in box)
+        warnings: list[str] = []
+        if meta.get("resampled"):
+            warnings.append(
+                f"入力 {meta['source_rate']} Hz → 16 kHz にリサンプルしました"
+                f"（{meta.get('format', path.suffix)}）"
+            )
+        if int(meta.get("source_channels", 1)) > 1:
+            warnings.append("ステレオをモノラルに混合しました")
         return TranscriptResult(
             segments=box,
             audio_seconds=audio_sec,
             processing_seconds=wall,
             text=text,
-            warnings=[],
+            warnings=warnings,
         )
 
     def close(self, timeout: float = 30.0) -> None:
@@ -201,15 +207,113 @@ def zipformer_pipeline_factory(device: str) -> ZipformerRealtimePipeline:
     return ZipformerRealtimePipeline(device=device, root=install_root())
 
 
-def _load_wav_mono(path: Path) -> tuple[np.ndarray, int]:
+_TARGET_SR = 16000
+# UI / dialogs; actual decode is via soundfile (+ wave fallback for PCM WAV).
+SUPPORTED_AUDIO_LABEL = "WAV / FLAC / OGG / MP3 / AIFF / CAF"
+SUPPORTED_AUDIO_SUFFIXES = (
+    ".wav",
+    ".flac",
+    ".ogg",
+    ".oga",
+    ".mp3",
+    ".aiff",
+    ".aif",
+    ".caf",
+    ".w64",
+    ".rf64",
+)
+
+
+def load_audio_mono_16k(path: Path | str) -> tuple[np.ndarray, dict[str, Any]]:
+    """Load audio as float32 mono @ 16 kHz (resample / downmix as needed)."""
+    path = Path(path)
+    if not path.is_file():
+        raise FileNotFoundError(str(path))
+    suffix = path.suffix.lower()
+    try:
+        pcm, sr, channels, fmt = _read_with_soundfile(path)
+    except Exception as sf_exc:  # noqa: BLE001
+        if suffix == ".wav":
+            try:
+                pcm, sr, channels = _read_wav_pcm(path)
+                fmt = "WAV"
+            except Exception as wav_exc:  # noqa: BLE001
+                raise ValueError(
+                    f"音声を読めません（{path.name}）: {sf_exc}"
+                ) from wav_exc
+        else:
+            raise ValueError(
+                f"未対応または破損した音声です（{path.name} / {suffix or 'noext'}）。"
+                f"対応: {SUPPORTED_AUDIO_LABEL}。詳細: {sf_exc}"
+            ) from sf_exc
+
+    if pcm.size == 0:
+        raise ValueError(f"無音または空のファイルです: {path.name}")
+    resampled = int(sr) != _TARGET_SR
+    if resampled:
+        pcm = _resample_mono(pcm, int(sr), _TARGET_SR)
+    pcm = np.ascontiguousarray(pcm, dtype=np.float32)
+    return pcm, {
+        "source_rate": int(sr),
+        "source_channels": int(channels),
+        "resampled": resampled,
+        "format": str(fmt or suffix.lstrip(".")).upper(),
+        "path": str(path),
+    }
+
+
+def _read_with_soundfile(
+    path: Path,
+) -> tuple[np.ndarray, int, int, str]:
+    try:
+        import soundfile as sf
+    except ImportError as exc:
+        raise RuntimeError(
+            "soundfile が必要です: pip install soundfile"
+        ) from exc
+    data, sr = sf.read(str(path), always_2d=True, dtype="float32")
+    channels = int(data.shape[1]) if data.ndim == 2 else 1
+    if channels > 1:
+        mono = data.mean(axis=1)
+    else:
+        mono = data[:, 0]
+    info = sf.info(str(path))
+    fmt = getattr(info, "format", None) or path.suffix.lstrip(".")
+    return mono.astype(np.float32, copy=False), int(sr), channels, str(fmt)
+
+
+def _read_wav_pcm(path: Path) -> tuple[np.ndarray, int, int]:
+    """Minimal stdlib fallback for 16-bit PCM WAV."""
     with wave.open(str(path), "rb") as wf:
         sr = wf.getframerate()
         ch = wf.getnchannels()
         sw = wf.getsampwidth()
         raw = wf.readframes(wf.getnframes())
     if sw != 2:
-        raise ValueError("16-bit PCM only")
+        raise ValueError(f"WAV sample width {sw * 8}-bit is unsupported without soundfile")
     pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
     if ch > 1:
         pcm = pcm.reshape(-1, ch).mean(axis=1)
-    return pcm, sr
+    return pcm, int(sr), int(ch)
+
+
+def _resample_mono(pcm: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
+    if src_sr == dst_sr or pcm.size == 0:
+        return pcm.astype(np.float32, copy=False)
+    # Prefer scipy polyphase when available (better anti-alias).
+    try:
+        from scipy.signal import resample_poly  # type: ignore
+
+        from math import gcd
+
+        g = gcd(src_sr, dst_sr)
+        up, down = dst_sr // g, src_sr // g
+        out = resample_poly(pcm.astype(np.float64), up, down)
+        return out.astype(np.float32)
+    except Exception:  # noqa: BLE001 — optional dep
+        pass
+    duration = float(pcm.size) / float(src_sr)
+    n_out = max(1, int(round(duration * dst_sr)))
+    x_old = np.linspace(0.0, duration, num=pcm.size, endpoint=False)
+    x_new = np.linspace(0.0, duration, num=n_out, endpoint=False)
+    return np.interp(x_new, x_old, pcm).astype(np.float32)

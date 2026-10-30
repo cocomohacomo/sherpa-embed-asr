@@ -68,7 +68,11 @@ _COLORS = {
     "unknown": wx.Colour(110, 110, 110),
     "skip": wx.Colour(110, 110, 110),
 }
-_AUDIO_WILDCARD = "音声ファイル (*.wav;*.flac;*.ogg;*.mp3)|*.wav;*.flac;*.ogg;*.mp3|すべてのファイル (*.*)|*.*"
+_AUDIO_WILDCARD = (
+    "音声ファイル (*.wav;*.flac;*.ogg;*.mp3;*.aiff;*.caf)|"
+    "*.wav;*.flac;*.ogg;*.oga;*.mp3;*.aiff;*.aif;*.caf;*.w64|"
+    "すべてのファイル (*.*)|*.*"
+)
 _HANDLED = (SuiteError, BusyError, ValueError, OSError)
 
 
@@ -172,7 +176,10 @@ class BenchmarkFrame(wx.Frame):
         page = wx.Panel(parent)
         choose = wx.Button(page, label="ファイルを選んで文字起こし…")
         choose.Bind(wx.EVT_BUTTON, self._on_choose_file)
-        self.file_status = wx.StaticText(page, label="WAV / FLAC / OGG を選ぶと、RTF（処理時間 ÷ 音声の長さ）を測ります。")
+        self.file_status = wx.StaticText(
+            page,
+            label="WAV / FLAC / OGG / MP3 など（任意 Hz）を選ぶと、16 kHz に変換して RTF を測ります。",
+        )
         head = wx.BoxSizer(wx.HORIZONTAL)
         head.Add(choose, 0, wx.RIGHT, 8)
         head.Add(self.file_status, 1, wx.ALIGN_CENTER_VERTICAL)
