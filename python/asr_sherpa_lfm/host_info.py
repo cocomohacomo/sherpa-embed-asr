@@ -12,7 +12,20 @@ import platform
 import shutil
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
+
+
+def _ensure_openvino_win_libs() -> Optional[str]:
+    """Load OpenVINO DLLs on Windows when onnxruntime-openvino is installed."""
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        import onnxruntime.tools.add_openvino_win_libs as utils  # type: ignore
+
+        utils.add_openvino_libs_to_path()
+        return "add_openvino_win_libs"
+    except Exception as exc:  # noqa: BLE001 — optional
+        return f"skip:{type(exc).__name__}:{exc}"
 
 
 def _ort_providers() -> list[str]:
@@ -20,6 +33,7 @@ def _ort_providers() -> list[str]:
     try:
         import onnxruntime as ort  # type: ignore
 
+        _ensure_openvino_win_libs()
         return list(ort.get_available_providers())
     except Exception as exc:  # noqa: BLE001 — report, do not crash harness
         return [f"unavailable:{type(exc).__name__}:{exc}"]

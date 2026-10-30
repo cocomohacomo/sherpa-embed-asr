@@ -494,6 +494,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.provider:
         cfg.provider = args.provider
+    # CER gate RTF = final decode cost only (partial UI refreshes excluded).
+    cfg.emit_partials = False
     cfg = cfg.resolve(args.root)
 
     engine = SimulateStreamingAsr(config=cfg)
