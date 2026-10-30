@@ -100,6 +100,12 @@ typedef struct AsrEngine AsrEngine;
 /** Fill config with product defaults (OpenVINO on, JA, RTF warn 1.2). */
 ASR_API void asr_config_init_defaults(AsrConfig* config);
 
+/**
+ * ~3.8 GB laptop profile: 1 ASR thread, polish off, diarization off.
+ * Same JA Zipformer INT8 paths as defaults; prefer for low RSS hosts.
+ */
+ASR_API void asr_config_init_low_mem(AsrConfig* config);
+
 ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
 ASR_API void asr_engine_destroy(AsrEngine* engine);
 

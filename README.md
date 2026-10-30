@@ -8,13 +8,12 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 | Targets | RTF ≤ 1.2 · CER < 0.1 · ~3.8 GB laptop (i5-10310U / UHD / OpenVINO) |
 | Baseline compare | [whisper-diarization-suite](https://github.com/cocomohacomo/whisper-diarization-suite) |
 
-## Phase 3 (this tree)
+## Phase 5 (this tree)
 
-- Phase 1 MVP: C ABI + VAD + JA Zipformer simulate-streaming, OpenVINO → CPU fallback
-- Phase 2: online CER gate + unbounded diarization + target-PC compare harness
-- **Speaker embedding fetch**: 3D-Speaker eres2net ONNX via `fetch_models` (fingerprint fallback remains)
-- **DER metrics**: suite-mirrored frame DER + region scores; `python -m asr_sherpa_lfm.der_eval`
-- Realtime: Zipformer `partial`/`final`. LFM3 async: ケバ取り / フィラー除去 / 正文化 / 要約 (`llama-server` ≥b11938; [docs/PHASE4_LFM3_POLISH.md](docs/PHASE4_LFM3_POLISH.md))
+- Phase 1–2: C ABI + VAD + JA Zipformer + CER gate + target-PC compare harness
+- Phase 3: speaker embedding + DER (`python -m asr_sherpa_lfm.der_eval`)
+- Phase 4: LFM3 async polish (Python + C ABI `asr_polish_*`; [docs/PHASE4_LFM3_POLISH.md](docs/PHASE4_LFM3_POLISH.md))
+- **Phase 5**: full C# sample (`csharp/AsrSherpaLfm` + `AsrDemo`), `low_mem` (`configs/asr_low_mem.json` / `asr_config_init_low_mem`), official vs-suite via `compare_vs_suite.ps1` ([docs/PHASE5_CSHARP_LOW_MEM.md](docs/PHASE5_CSHARP_LOW_MEM.md))
 
 ## Quick start
 
@@ -58,7 +57,7 @@ python/                   RTF / CER / suite harness
 benchmark/                suite UI + Zipformer factory + offline viewer
 configs/                  OpenVINO default JSON/config
 scripts/                  fetch_models, pack_distro (+ windows/)
-csharp/                   DX P/Invoke stub
+csharp/                   DX P/Invoke + AsrDemo (Phase 5)
 ```
 
 ### CER gate
@@ -90,6 +89,7 @@ python -m asr_sherpa_lfm.der_eval \
 - OpenVINO: Python `onnxruntime-openvino` EP is installable (`setup_openvino_ort.ps1`);
   **pip sherpa-onnx remains CPU** until rebuilt with OV-enabled ORT (`SHERPA_ONNX_OPENVINO=1`)
 - Phase 3: embedding + DER landed; still need multi-speaker JA fixture + official vs-suite DER on laptop
-- Phase 4: ASR realtime + LFM3 async (Python + C ABI `asr_polish_*` / llama-server) — not LFM2.5; `docs/PHASE4_LFM3_POLISH.md`
-- Phase 5: full C# sample + low_mem + **official** vs-suite numbers from `compare_vs_suite.ps1` on the laptop (cloud/VM figures do not count)
+- Phase 4: ASR realtime + LFM3 async — landed (`docs/PHASE4_LFM3_POLISH.md`)
+- Phase 5: C# + low_mem landed; keep refreshing **official** vs-suite rows on the laptop when suite checkout is present (`docs/PHASE5_CSHARP_LOW_MEM.md`). Cloud/VM figures do not count
+- Phase 3 follow-up: multi-speaker JA fixture + official vs-suite DER on laptop
 - Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)

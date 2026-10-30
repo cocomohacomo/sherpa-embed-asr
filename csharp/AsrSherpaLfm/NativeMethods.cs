@@ -1,0 +1,108 @@
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace AsrSherpaLfm;
+
+/// <summary>Raw P/Invoke surface for <c>asr_sherpa_lfm.dll</c>.</summary>
+internal static class NativeMethods
+{
+    private const string Dll = "asr_sherpa_lfm";
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate void AsrEventCallback(ref AsrEventNative ev, IntPtr userData);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr asr_version();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void asr_config_init_defaults(ref AsrConfigNative config);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void asr_config_init_low_mem(ref AsrConfigNative config);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr asr_engine_create(ref AsrConfigNative config);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void asr_engine_destroy(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void asr_engine_set_callback(
+        IntPtr engine,
+        AsrEventCallback callback,
+        IntPtr userData);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_push_pcm(
+        IntPtr engine,
+        float[] samples,
+        int numSamples);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_flush(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_reset(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr asr_engine_last_error(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr asr_engine_provider_used(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_fell_back_to_cpu(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern double asr_engine_rtf(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern long asr_engine_segment_count(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_diarization_available();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void asr_diarization_set_soft_cap(
+        IntPtr engine,
+        int maxPrototypes);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_diarization_speaker_count(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_polish_available();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_polish_request(
+        IntPtr engine,
+        AsrPolishLevel level,
+        IntPtr utf8Text);
+
+    public static string PtrToUtf8(IntPtr ptr)
+    {
+        if (ptr == IntPtr.Zero)
+        {
+            return "";
+        }
+        // Native strings are UTF-8; Marshal.PtrToStringUTF8 is net5+.
+        return Marshal.PtrToStringUTF8(ptr) ?? "";
+    }
+
+    public static string LibraryVersion()
+    {
+        return PtrToUtf8(asr_version());
+    }
+
+    public static byte[] Utf8Z(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return new byte[] { 0 };
+        }
+        var bytes = Encoding.UTF8.GetBytes(value);
+        var withNul = new byte[bytes.Length + 1];
+        Buffer.BlockCopy(bytes, 0, withNul, 0, bytes.Length);
+        return withNul;
+    }
+}

@@ -136,6 +136,8 @@ class AsrHarnessConfig:
                 polish_obj if isinstance(polish_obj, dict) else {},
                 residency=residency,
             ),
+            emit_partials=bool(data.get("emit_partials", True)),
+            debug=bool(data.get("debug", False)),
         )
 
     def resolve(self, root: Path | None = None) -> "AsrHarnessConfig":
@@ -668,3 +670,9 @@ class SimulateStreamingAsr:
         if self.diarizer is not None:
             self.diarizer.reset()
         self.turn_merger = SpeakerTurnMerger(TurnOptions())
+
+    def close(self) -> None:
+        """Release polish worker / session resources (idempotent)."""
+        if self.polish_worker is not None:
+            self.polish_worker.close()
+            self.polish_worker = None

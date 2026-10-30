@@ -27,6 +27,12 @@
 .PARAMETER CerEval
   Also fetch (if needed) and run asr CER gate on -Corpus / -CerLimit.
 
+.PARAMETER Config
+  ASR harness JSON relative to repo root (default configs\asr_default.json).
+
+.PARAMETER LowMem
+  Use configs\asr_low_mem.json (1 ASR thread, polish off) for ~3.8 GB hosts.
+
 .EXAMPLE
   $env:WHISPER_DIARIZATION_SUITE_ROOT = 'D:\DX\whisper-diarization-suite'
   cd D:\DX\asr-sherpa-lfm
@@ -35,6 +41,9 @@
     -Provider 'openvino:configs\openvino-gpu.config' `
     -SuiteAsrDevice GPU `
     -CerEval -CerLimit 20
+
+.EXAMPLE
+  .\scripts\windows\compare_vs_suite.ps1 -LowMem -SkipSuite -CerEval
 #>
 param(
     [Parameter(Mandatory = $false)]
@@ -45,6 +54,10 @@ param(
     [string]$SuiteRoot = $env:WHISPER_DIARIZATION_SUITE_ROOT,
 
     [string]$Provider = "openvino:configs\openvino-cpu.config",
+
+    [string]$Config = "configs\asr_default.json",
+
+    [switch]$LowMem,
 
     [string]$SuiteAsrDevice = "GPU",
 
@@ -99,9 +112,16 @@ function Resolve-RepoRoot {
 
 $Root = Resolve-RepoRoot -Hint $Root
 Set-Location $Root
+if ($LowMem) {
+    $Config = "configs\asr_low_mem.json"
+    if ($OutDir -eq "benchmark_out\target_pc_compare") {
+        $OutDir = "benchmark_out\target_pc_compare_low_mem"
+    }
+}
 Write-Host "=== asr-sherpa-lfm same-machine compare ==="
 Write-Host "Root      : $Root"
 Write-Host "Provider  : $Provider"
+Write-Host "Config    : $Config"
 Write-Host "SuiteRoot : $(if ($SuiteRoot) { $SuiteRoot } else { '(unset)' })"
 Write-Host "OutDir    : $OutDir"
 
@@ -185,6 +205,7 @@ if ($FetchEvalOnly -or $CerEval) {
         "--corpus", $Corpus,
         "--limit", "$CerLimit",
         "--provider", $Provider,
+        "--config", $Config,
         "--json-out", $cerOut
     )
     if ($FailOnGate) { $cerArgs += "--fail-on-gate" }
@@ -204,6 +225,7 @@ $pyArgs = @(
     $wavPath,
     "--root", $Root,
     "--provider", $Provider,
+    "--config", $Config,
     "--suite-asr-device", $SuiteAsrDevice,
     "--suite-backend", $SuiteBackend,
     "--suite-preset", $SuitePreset,
@@ -243,6 +265,8 @@ $manifest = [ordered]@{
     root            = $Root
     wav             = $wavPath
     provider        = $Provider
+    config          = $Config
+    low_mem         = [bool]$LowMem
     suite_root      = $SuiteRoot
     suite_asr_device = $SuiteAsrDevice
     suite_preset    = $SuitePreset

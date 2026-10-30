@@ -50,11 +50,23 @@ python -m asr_sherpa_lfm.host_info   # openvino_ep_available should be true
 - **pip `sherpa-onnx` is CPU-only** (bundled `onnxruntime.dll` has no OV EP). Product Zipformer still falls back to CPU until sherpa is rebuilt against an OpenVINO-enabled ORT (see upstream [OPENVINO.md](https://github.com/k2-fsa/sherpa-onnx/blob/master/OPENVINO.md)). Set `SHERPA_ONNX_OPENVINO=1` only after that rebuild so harness metrics do not mark CPU fallback.
 - Do not swap sherpa’s DLL with the pip OV ORT DLL (ABI mismatch).
 
-## Native DLL for C#
+## Native DLL for C# (Phase 5)
 
 1. Build sherpa-onnx (OpenVINO EP preferred) and set `SHERPA_ONNX_ROOT`.
 2. `cmake -S . -B build -A x64 && cmake --build build --config Release`
-3. P/Invoke `asr_sherpa_lfm.dll` via `csharp/AsrSherpaLfm` (stub in Phase 1).
+3. `dotnet build csharp/AsrSherpaLfm.sln -c Release`
+4. Run `AsrDemo` with DLL on PATH / beside the exe:
+
+```powershell
+dotnet run --project csharp/AsrDemo -c Release -- `
+  .\testdata\fixtures\sample_16k.wav --provider cpu --low-mem
+```
+
+See [PHASE5_CSHARP_LOW_MEM.md](PHASE5_CSHARP_LOW_MEM.md). Low-mem compare:
+
+```powershell
+.\scripts\windows\compare_vs_suite.ps1 -LowMem -SkipSuite
+```
 
 ## Capture note
 

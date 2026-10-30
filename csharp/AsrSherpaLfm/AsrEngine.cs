@@ -1,15 +1,240 @@
-// Phase 5 stub — P/Invoke sketch for Windows DX.
-using System;
 using System.Runtime.InteropServices;
 
 namespace AsrSherpaLfm;
 
-public static class NativeMethods
+/// <summary>
+/// Managed wrapper around <c>asr_sherpa_lfm</c> C ABI for Windows DX.
+/// </summary>
+public sealed class AsrEngine : IDisposable
 {
-    private const string Dll = "asr_sherpa_lfm";
+    private IntPtr _handle;
+    private NativeMethods.AsrEventCallback? _nativeCallback;
+    private readonly List<GCHandle> _pinned = new();
+    private bool _disposed;
 
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern IntPtr asr_version();
+    public event EventHandler<AsrEventArgs>? EventReceived;
+    public event EventHandler<AsrEventArgs>? Partial;
+    public event EventHandler<AsrEventArgs>? Final;
+    public event EventHandler<AsrEventArgs>? Polished;
+    public event EventHandler<AsrEventArgs>? Metrics;
+    public event EventHandler<AsrEventArgs>? Error;
+    public event EventHandler<AsrEventArgs>? Speaker;
+    public event EventHandler<AsrEventArgs>? Turn;
 
-    // Full AsrConfig / callbacks land in Phase 5.
+    public AsrEngine(AsrEngineOptions? options = null)
+    {
+        options ??= AsrEngineOptions.CreateDefaults();
+        var native = BuildNativeConfig(options);
+        _handle = NativeMethods.asr_engine_create(ref native);
+        if (_handle == IntPtr.Zero)
+        {
+            throw new InvalidOperationException("asr_engine_create returned null");
+        }
+        _nativeCallback = OnNativeEvent;
+        NativeMethods.asr_engine_set_callback(_handle, _nativeCallback, IntPtr.Zero);
+    }
+
+    public static string Version => NativeMethods.LibraryVersion();
+
+    public static bool PolishAvailable => NativeMethods.asr_polish_available() != 0;
+
+    public static bool DiarizationAvailable =>
+        NativeMethods.asr_diarization_available() != 0;
+
+    public string LastError =>
+        NativeMethods.PtrToUtf8(NativeMethods.asr_engine_last_error(_handle));
+
+    public string ProviderUsed =>
+        NativeMethods.PtrToUtf8(NativeMethods.asr_engine_provider_used(_handle));
+
+    public bool FellBackToCpu =>
+        NativeMethods.asr_engine_fell_back_to_cpu(_handle) != 0;
+
+    public double Rtf => NativeMethods.asr_engine_rtf(_handle);
+
+    public long SegmentCount => NativeMethods.asr_engine_segment_count(_handle);
+
+    public int SpeakerCount =>
+        NativeMethods.asr_diarization_speaker_count(_handle);
+
+    public void SetDiarizationSoftCap(int maxPrototypes)
+    {
+        ThrowIfDisposed();
+        NativeMethods.asr_diarization_set_soft_cap(_handle, maxPrototypes);
+    }
+
+    /// <summary>Push mono PCM float samples in [-1, 1] at config sample rate.</summary>
+    public void PushPcm(ReadOnlySpan<float> samples)
+    {
+        ThrowIfDisposed();
+        if (samples.IsEmpty)
+        {
+            return;
+        }
+        var buf = samples.ToArray();
+        var rc = NativeMethods.asr_engine_push_pcm(_handle, buf, buf.Length);
+        if (rc != 0)
+        {
+            throw new InvalidOperationException(
+                $"asr_engine_push_pcm failed: {LastError}");
+        }
+    }
+
+    public void Flush()
+    {
+        ThrowIfDisposed();
+        var rc = NativeMethods.asr_engine_flush(_handle);
+        if (rc != 0)
+        {
+            throw new InvalidOperationException(
+                $"asr_engine_flush failed: {LastError}");
+        }
+    }
+
+    public void Reset()
+    {
+        ThrowIfDisposed();
+        var rc = NativeMethods.asr_engine_reset(_handle);
+        if (rc != 0)
+        {
+            throw new InvalidOperationException(
+                $"asr_engine_reset failed: {LastError}");
+        }
+    }
+
+    /// <summary>Enqueue async LFM3 polish (never blocks PushPcm).</summary>
+    public bool RequestPolish(AsrPolishLevel level, string text)
+    {
+        ThrowIfDisposed();
+        if (level == AsrPolishLevel.Off || string.IsNullOrEmpty(text))
+        {
+            return false;
+        }
+        var utf8 = NativeMethods.Utf8Z(text);
+        var pin = GCHandle.Alloc(utf8, GCHandleType.Pinned);
+        try
+        {
+            return NativeMethods.asr_polish_request(
+                       _handle,
+                       level,
+                       pin.AddrOfPinnedObject()) == 0;
+        }
+        finally
+        {
+            pin.Free();
+        }
+    }
+
+    private void OnNativeEvent(ref AsrEventNative ev, IntPtr userData)
+    {
+        var args = AsrEventArgs.FromNative(ref ev);
+        EventReceived?.Invoke(this, args);
+        switch (args.Type)
+        {
+            case AsrEventType.Partial:
+                Partial?.Invoke(this, args);
+                break;
+            case AsrEventType.Final:
+                Final?.Invoke(this, args);
+                break;
+            case AsrEventType.Polished:
+                Polished?.Invoke(this, args);
+                break;
+            case AsrEventType.Metrics:
+                Metrics?.Invoke(this, args);
+                break;
+            case AsrEventType.Error:
+                Error?.Invoke(this, args);
+                break;
+            case AsrEventType.Speaker:
+                Speaker?.Invoke(this, args);
+                break;
+            case AsrEventType.Turn:
+                Turn?.Invoke(this, args);
+                break;
+        }
+    }
+
+    private AsrConfigNative BuildNativeConfig(AsrEngineOptions options)
+    {
+        // Start from product defaults so unset fields match C ABI.
+        var native = default(AsrConfigNative);
+        NativeMethods.asr_config_init_defaults(ref native);
+
+        native.ModelDir = PinUtf8(options.ModelDir);
+        native.VadModelPath = PinUtf8(options.VadModelPath);
+        native.TokensPath = PinUtf8(options.TokensPath);
+        native.EncoderPath = PinUtf8(options.EncoderPath);
+        native.DecoderPath = PinUtf8(options.DecoderPath);
+        native.JoinerPath = PinUtf8(options.JoinerPath);
+        native.Provider = PinUtf8(options.Provider);
+        native.OpenvinoConfig = PinUtf8(options.OpenvinoConfig);
+
+        if (options.SampleRate > 0)
+        {
+            native.SampleRate = options.SampleRate;
+        }
+        if (options.NumThreadsAsr > 0)
+        {
+            native.NumThreadsAsr = options.NumThreadsAsr;
+        }
+        native.EnableDiarization = options.EnableDiarization ? 1 : 0;
+        native.MaxSpeakers = options.MaxSpeakers;
+        native.PolishLevel = options.PolishLevel;
+        if (options.MaxSpeechSec > 0)
+        {
+            native.MaxSpeechSec = options.MaxSpeechSec;
+        }
+        if (options.RtfWarnThreshold > 0)
+        {
+            native.RtfWarnThreshold = options.RtfWarnThreshold;
+        }
+        native.Debug = options.Debug ? 1 : 0;
+        return native;
+    }
+
+    private IntPtr PinUtf8(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return IntPtr.Zero;
+        }
+        var bytes = NativeMethods.Utf8Z(value);
+        var handle = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+        _pinned.Add(handle);
+        return handle.AddrOfPinnedObject();
+    }
+
+    private void ThrowIfDisposed()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_handle == IntPtr.Zero)
+        {
+            throw new ObjectDisposedException(nameof(AsrEngine));
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+        if (_handle != IntPtr.Zero)
+        {
+            NativeMethods.asr_engine_destroy(_handle);
+            _handle = IntPtr.Zero;
+        }
+        _nativeCallback = null;
+        foreach (var h in _pinned)
+        {
+            if (h.IsAllocated)
+            {
+                h.Free();
+            }
+        }
+        _pinned.Clear();
+        GC.SuppressFinalize(this);
+    }
 }

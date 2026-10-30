@@ -32,12 +32,20 @@ from typing import Any, Optional
 from .cer import character_error_ops
 
 
-def run_zipformer(wav: Path, root: Path, provider: str) -> dict[str, Any]:
+def run_zipformer(
+    wav: Path,
+    root: Path,
+    provider: str,
+    config_path: Path | None = None,
+) -> dict[str, Any]:
     """Run simulate-streaming Zipformer+VAD and return metrics row."""
     from .harness import load_wav_mono_16k
     from .pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
-    cfg_path = root / "configs" / "asr_default.json"
+    cfg_path = config_path or (root / "configs" / "asr_default.json")
+    if not cfg_path.is_absolute():
+        candidate = root / cfg_path
+        cfg_path = candidate if candidate.is_file() else cfg_path
     cfg = (
         AsrHarnessConfig.from_json(cfg_path)
         if cfg_path.is_file()
@@ -68,6 +76,7 @@ def run_zipformer(wav: Path, root: Path, provider: str) -> dict[str, Any]:
             "wall_clock_sec": wall,
             "wav": str(wav),
             "provider_requested": provider,
+            "config": str(cfg_path),
             "text": text,
             "rtf_gate": 1.2,
             "passes_rtf_gate": summary.get("rtf", 0.0) <= 1.2,
@@ -340,6 +349,13 @@ def main(argv: list[str] | None = None) -> int:
         help="asr-sherpa-lfm provider (OpenVINO default)",
     )
     parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="ASR harness JSON (default configs/asr_default.json; "
+        "use configs/asr_low_mem.json for Phase 5 low_mem)",
+    )
+    parser.add_argument(
         "--suite-asr-device",
         default="GPU",
         help="suite --asr-device (UHD target: GPU)",
@@ -375,7 +391,12 @@ def main(argv: list[str] | None = None) -> int:
         ref_text = args.ref.read_text(encoding="utf-8")
 
     rows: list[dict[str, Any]] = []
-    asr_row = run_zipformer(args.wav, args.root, args.provider)
+    asr_row = run_zipformer(
+        args.wav,
+        args.root,
+        args.provider,
+        config_path=args.config,
+    )
     rows.append(maybe_attach_cer(asr_row, ref_text))
 
     if not args.skip_suite:

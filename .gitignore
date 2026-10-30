@@ -39,6 +39,10 @@ venv/
 .mypy_cache/
 dist/
 
+# .NET
+csharp/**/bin/
+csharp/**/obj/
+
 # IDE / OS
 .vs/
 .vscode/
