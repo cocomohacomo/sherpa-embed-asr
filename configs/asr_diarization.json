@@ -25,10 +25,11 @@
   "diarization": {
     "enabled": true,
     "max_speakers": 0,
-    "soft_cap": 32,
-    "similarity_threshold": 0.55,
+    "soft_cap": 12,
+    "similarity_threshold": 0.35,
+    "sticky_similarity": 0.20,
     "speaker_memory": 50,
-    "speaker_gap_seconds": 1.0,
+    "speaker_gap_seconds": 2.5,
     "embedding_model": "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
   }
 }

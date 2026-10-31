@@ -7,6 +7,10 @@ unbounded with an RSS soft-cap (LRU / nearest merge).
 Embedding sources:
   1. Optional WeSpeaker / sherpa speaker embedding ONNX (when present)
   2. Lightweight PCM band-energy fingerprint (always available fallback)
+
+Phase 8: gap sticky (lower bar within ``speaker_gap_seconds``) to curb
+oversegmentation; the previous ``best_i < 0`` guard never fired once any
+prototype existed.
 """
 
 from __future__ import annotations
@@ -27,9 +31,12 @@ class DiarizationConfig:
     # 0 = unbounded; soft_cap is memory guard only (NOT suite hard N=3).
     max_speakers: int = 0
     soft_cap: int = 32
-    similarity_threshold: float = 0.55
+    # Cosine match bar (lower → fewer new speakers). Suite community≈0.2.
+    similarity_threshold: float = 0.35
+    # Within speaker_gap_seconds, reuse last speaker if sim >= this (≤ main).
+    sticky_similarity: float = 0.20
     speaker_memory: int = 50
-    speaker_gap_seconds: float = 1.0
+    speaker_gap_seconds: float = 2.5
     embedding_model: str = ""
     sample_rate: int = 16000
 
@@ -97,29 +104,25 @@ class OnlineSpeakerClusterer:
                 best_i = i
 
         if best_i >= 0 and best_sim >= self.config.similarity_threshold:
-            proto = self._prototypes[best_i]
-            mem = max(1, self.config.speaker_memory)
-            # Weighted running mean capped by speaker_memory (suite-like).
-            w = min(proto.weight, float(mem - 1))
-            proto.centroid = _l2_normalize(
-                (proto.centroid * w + emb) / (w + 1.0)
-            )
-            proto.weight = w + 1.0
-            proto.last_end = t1
-            self._touch += 1
-            proto.touch = self._touch
-            self._last_spk = proto.spk_id
-            self._last_end = t1
-            return proto.spk_id
+            return self._update_proto(best_i, emb, t1)
 
-        # Gap fill: reuse last speaker within speaker_gap_seconds.
+        # Sticky continuation: short pause + near last speaker → reuse.
+        # (Phase 8: replaces dead ``best_i < 0`` gap branch.)
         if (
             self._last_spk is not None
             and (t0 - self._last_end) <= self.config.speaker_gap_seconds
-            and best_sim < self.config.similarity_threshold
-            and best_i < 0
         ):
-            return self._gap_or_new(t0, t1)
+            last_i = self._index_of(self._last_spk)
+            if last_i >= 0:
+                last_sim = float(
+                    np.dot(emb, self._prototypes[last_i].centroid)
+                )
+                sticky = min(
+                    self.config.sticky_similarity,
+                    self.config.similarity_threshold,
+                )
+                if last_sim >= sticky:
+                    return self._update_proto(last_i, emb, t1)
 
         return self._new_speaker(emb, t1)
 
@@ -164,6 +167,33 @@ class OnlineSpeakerClusterer:
             self._embedder = None
             return False
 
+    def _index_of(self, spk_id: str) -> int:
+        for i, proto in enumerate(self._prototypes):
+            if proto.spk_id == spk_id:
+                return i
+        return -1
+
+    def _update_proto(
+        self,
+        index: int,
+        emb: np.ndarray,
+        t1: float,
+    ) -> str:
+        proto = self._prototypes[index]
+        mem = max(1, self.config.speaker_memory)
+        # Weighted running mean capped by speaker_memory (suite-like).
+        w = min(proto.weight, float(mem - 1))
+        proto.centroid = _l2_normalize(
+            (proto.centroid * w + emb) / (w + 1.0)
+        )
+        proto.weight = w + 1.0
+        proto.last_end = t1
+        self._touch += 1
+        proto.touch = self._touch
+        self._last_spk = proto.spk_id
+        self._last_end = t1
+        return proto.spk_id
+
     def _new_speaker(self, emb: np.ndarray, t1: float) -> str:
         spk_id = f"spk_{self._next_id}"
         self._next_id += 1
@@ -203,7 +233,11 @@ class OnlineSpeakerClusterer:
         """
         cap = self.config.soft_cap
         if self.config.max_speakers > 0:
-            cap = min(cap, self.config.max_speakers) if cap > 0 else self.config.max_speakers
+            cap = (
+                min(cap, self.config.max_speakers)
+                if cap > 0
+                else self.config.max_speakers
+            )
         if cap <= 0:
             return
         while len(self._prototypes) > cap:
@@ -223,6 +257,8 @@ class OnlineSpeakerClusterer:
             best.weight = w
             best.last_end = max(best.last_end, victim.last_end)
             self._prototypes = [p for p in self._prototypes if p is not victim]
+            if self._last_spk == victim.spk_id:
+                self._last_spk = best.spk_id
 
 
 def _l2_normalize(vec: np.ndarray) -> np.ndarray:

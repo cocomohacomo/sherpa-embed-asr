@@ -68,9 +68,10 @@ class AsrHarnessConfig:
     # 0 = unbounded (product); never treat as suite hard N=3.
     max_speakers: int = 0
     diarization_soft_cap: int = 32
-    diarization_similarity: float = 0.55
+    diarization_similarity: float = 0.35
+    diarization_sticky_similarity: float = 0.20
     diarization_speaker_memory: int = 50
-    diarization_gap_seconds: float = 1.0
+    diarization_gap_seconds: float = 2.5
     embedding_model: str = (
         "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
     )
@@ -141,11 +142,14 @@ class AsrHarnessConfig:
             ),
             diarization_soft_cap=int(dia.get("soft_cap", 32)),
             diarization_similarity=float(
-                dia.get("similarity_threshold", 0.55)
+                dia.get("similarity_threshold", 0.35)
+            ),
+            diarization_sticky_similarity=float(
+                dia.get("sticky_similarity", 0.20)
             ),
             diarization_speaker_memory=int(dia.get("speaker_memory", 50)),
             diarization_gap_seconds=float(
-                dia.get("speaker_gap_seconds", 1.0)
+                dia.get("speaker_gap_seconds", 2.5)
             ),
             embedding_model=str(
                 dia.get("embedding_model", cls.embedding_model)
@@ -204,6 +208,7 @@ class AsrHarnessConfig:
             max_speakers=self.max_speakers,
             diarization_soft_cap=self.diarization_soft_cap,
             diarization_similarity=self.diarization_similarity,
+            diarization_sticky_similarity=self.diarization_sticky_similarity,
             diarization_speaker_memory=self.diarization_speaker_memory,
             diarization_gap_seconds=self.diarization_gap_seconds,
             embedding_model=emb_resolved,
@@ -265,6 +270,9 @@ class SimulateStreamingAsr:
                     max_speakers=self.config.max_speakers,
                     soft_cap=self.config.diarization_soft_cap,
                     similarity_threshold=self.config.diarization_similarity,
+                    sticky_similarity=(
+                        self.config.diarization_sticky_similarity
+                    ),
                     speaker_memory=self.config.diarization_speaker_memory,
                     speaker_gap_seconds=self.config.diarization_gap_seconds,
                     embedding_model=self.config.embedding_model,

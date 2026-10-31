@@ -37,3 +37,5 @@ See [../benchmark/README.md](../benchmark/README.md).
 Not vendored. Operators run `fetch_models` on the target PC (`D:\DX\...`).
 Product default fetch skips embedding unless `ASR_FETCH_EMBEDDING=1`.
 Phase 7: [PHASE7_DIARIZATION.md](PHASE7_DIARIZATION.md).
+Phase 8 DER: [PHASE8_DER_QUALITY.md](PHASE8_DER_QUALITY.md).
+Phase 8 DER: [PHASE8_DER_QUALITY.md](PHASE8_DER_QUALITY.md).
