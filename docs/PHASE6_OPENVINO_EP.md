@@ -91,11 +91,33 @@ Probe: `C:\py311\python.exe scripts\windows\_probe_loaded_dlls.py`
 | 製品 default | **CPU 維持 + OV opt-in** |
 | 打ち切り | **C1**（ORT OV EP session 失敗）+ **C2**（固定 T / pad） |
 
+### 追試（2026-10-31）— Online / streaming Zipformer × OV
+
+Gemini 提案「チャンク固定の Online なら OV が通る」を短時間スパイク。
+**Phase 6 本体は Offline のみ**で、Online は未検討だった。
+
+| 項目 | 値 |
+|------|-----|
+| モデル | `sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23`（公式最小・中国語） |
+| encoder 入力 | `x: [N, 39, 80]`（**T=39 固定チャンク**）+ cache 状態 |
+| `OnlineRecognizer` + `openvino:configs/openvino-cpu.config` | **INIT_OK**（≈19 s、初回コンパイル込み） |
+| 短尺 decode | TEXT 非空、RTF ≈ 0.31（同モデル `provider=cpu` は INIT≈4 s / RTF≈0.09） |
+| 対照 Offline staticT3000 | 同一環境で従来どおり **INIT_FAIL** — `/encoder/Concat_1_output_0` dynamic rank（OV EP 実ロードの確認） |
+| `Fallback to cpu` | Online 成功ランでは未検出 |
+| スパイク | `scripts/windows/spike_online_zipformer_openvino.py` |
+| モデル置き場 | `models/_spike_online/`（gitignore 済み） |
+
+**含意:** ORT OV EP 自体は Online Zipformer 経路で動く。製品の JA Offline + VAD
+simulate-streaming 既定を Online に切り替える話とは別（言語モデル・API・UX 変更）。
+製品 default は引き続き **CPU + OV opt-in**。
+
 ### 残課題（打ち切り後）
 
 1. ORT OV EP 向けに Zipformer encoder を **境界 rank 固定の ONNX** へ再エクスポート（または IR を sherpa に載せるフォーク）
 2. VAD 可変長と両立する pad / チャンク戦略（固定 T をやめる）
 3. 非 ASCII プロファイルでは OV ネイティブを **常に ASCII `third_party` からピン**（site-packages へ DLL コピーしない運用を正式化）
+4. （任意）公式に **JA Online Zipformer は現状なし**（JA は Offline + VAD simulate-streaming）。
+   製品 Online 移行はモデル有無から別 ADR。OV 高速化だけなら Offline encoder の rank 固定の方が本流
 
 ## Phase 6 で入ったもの（インフラは完了）
 
@@ -106,6 +128,7 @@ Probe: `C:\py311\python.exe scripts\windows\_probe_loaded_dlls.py`
 - `make_zipformer_encoder_static.py` / `spike_zipformer_openvino_static.py`
 - `configs/asr_openvino_static.json`
 - 既定を CPU に揃えた docs / `asr_default.json` / `asr_low_mem.json`
+- （追試）`spike_online_zipformer_openvino.py` — Online×OV INIT 成功ログは上記「追試」節
 
 ## 関連ファイル
 
@@ -114,4 +137,5 @@ Probe: `C:\py311\python.exe scripts\windows\_probe_loaded_dlls.py`
 - `scripts/windows/switch_sherpa_ort.py`
 - `scripts/windows/make_zipformer_encoder_static.py`
 - `scripts/windows/spike_zipformer_openvino_static.py`
+- `scripts/windows/spike_online_zipformer_openvino.py`
 - `configs/asr_openvino_static.json`
