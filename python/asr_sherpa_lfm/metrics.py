@@ -82,12 +82,18 @@ class RtfSample:
 
 @dataclass
 class RtfAccumulator:
-    """Aggregate RTF = sum(wall) / sum(audio); gate target ≤ 1.2."""
+    """Aggregate RTF = sum(wall) / sum(audio); gate target ≤ 1.2.
+
+    ``diarization_wall_sec`` is tracked separately so combined RTF
+    (ASR decode + embedding/cluster) can be reported without mixing
+    init/load time into the hot-path gate.
+    """
 
     warn_threshold: float = 1.2
     samples: list[RtfSample] = field(default_factory=list)
     provider_used: str = ""
     fell_back_to_cpu: bool = False
+    diarization_wall_sec: float = 0.0
 
     def add(
         self,
@@ -106,6 +112,11 @@ class RtfAccumulator:
             self.samples.append(sample)
         return sample
 
+    def add_diarization_wall(self, wall_sec: float) -> None:
+        """Accumulate embedding + clustering wall time (finals only)."""
+        if wall_sec > 0:
+            self.diarization_wall_sec += float(wall_sec)
+
     @property
     def audio_sec_total(self) -> float:
         return sum(s.audio_sec for s in self.samples)
@@ -122,6 +133,14 @@ class RtfAccumulator:
         return self.wall_sec_total / audio
 
     @property
+    def rtf_combined(self) -> float:
+        """ASR decode wall + diarization wall over speech audio seconds."""
+        audio = self.audio_sec_total
+        if audio <= 0:
+            return 0.0
+        return (self.wall_sec_total + self.diarization_wall_sec) / audio
+
+    @property
     def passes_gate(self) -> bool:
         return self.rtf <= self.warn_threshold
 
@@ -130,9 +149,12 @@ class RtfAccumulator:
             "segment_count": len(self.samples),
             "audio_sec": self.audio_sec_total,
             "wall_sec": self.wall_sec_total,
+            "diarization_wall_sec": self.diarization_wall_sec,
             "rtf": self.rtf,
+            "rtf_combined": self.rtf_combined,
             "rtf_warn_threshold": self.warn_threshold,
             "passes_rtf_gate": self.passes_gate,
+            "passes_combined_rtf_lt_1": self.rtf_combined < 1.0,
             "provider_used": self.provider_used,
             "fell_back_to_cpu": self.fell_back_to_cpu,
             "rss_bytes": rss_bytes(),

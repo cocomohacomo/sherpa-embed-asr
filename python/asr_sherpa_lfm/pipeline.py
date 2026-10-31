@@ -435,7 +435,9 @@ class SimulateStreamingAsr:
         spk_id: Optional[str] = None
         if is_final and self.diarizer is not None:
             try:
-                spk_id = self.diarizer.assign(samples, t0, t1)
+                with WallTimer() as dia_timer:
+                    spk_id = self.diarizer.assign(samples, t0, t1)
+                self.metrics.add_diarization_wall(dia_timer.elapsed)
             except Exception as exc:  # noqa: BLE001 — fail-open like suite
                 spk_id = None
                 self._emit(

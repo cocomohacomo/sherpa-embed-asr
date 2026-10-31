@@ -12,6 +12,8 @@ from asr_sherpa_lfm.der import (
     score_regions,
     turns_to_rttm,
 )
+from asr_sherpa_lfm.der_eval import parse_reference_json
+from asr_sherpa_lfm.metrics import RtfAccumulator
 
 
 class DerScoreTests(unittest.TestCase):
@@ -53,6 +55,28 @@ class DerScoreTests(unittest.TestCase):
         self.assertEqual(len(parsed), 2)
         self.assertEqual(parsed[0][2], "A")
 
+    def test_reference_json_and_combined_rtf(self) -> None:
+        payload = {
+            "turns": [
+                {"start": 0.0, "end": 1.0, "speaker": "A"},
+                {"start": 1.0, "end": 2.0, "speaker": "B"},
+            ]
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reference.json"
+            path.write_text(
+                __import__("json").dumps(payload), encoding="utf-8"
+            )
+            turns = parse_reference_json(path)
+        self.assertEqual(len(turns), 2)
+        acc = RtfAccumulator()
+        acc.add(audio_sec=2.0, wall_sec=0.4)
+        acc.add_diarization_wall(0.1)
+        self.assertAlmostEqual(acc.rtf, 0.2, places=5)
+        self.assertAlmostEqual(acc.rtf_combined, 0.25, places=5)
+        self.assertTrue(acc.summary()["passes_combined_rtf_lt_1"])
+
 
 if __name__ == "__main__":
     unittest.main()
+
