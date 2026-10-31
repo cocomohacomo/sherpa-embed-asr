@@ -28,7 +28,11 @@ data/
 *.wav
 !testdata/fixtures/*.wav
 !testdata/fixtures/*.rttm
+!testdata/fixtures/*.reference.json
 !testdata/fixtures/README.md
+# Never track suite CC BY-NC samples (even if copied under testdata/)
+testdata/suite_samples/
+**/dialogue*_180s.wav
 
 # Python
 __pycache__/

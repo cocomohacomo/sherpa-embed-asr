@@ -84,7 +84,7 @@ python -m asr_sherpa_lfm.harness testdata/fixtures/multi_spk_synth_16k.wav \
 # Bench UI with speaker labels
 python benchmark/asr_bench.py --console --diarization
 
-# Score online hyp turns vs reference RTTM (CPU)
+# Score online hyp vs RTTM (CPU) + 合算 RTF (ASR+diarization)
 python -m asr_sherpa_lfm.der_eval \
   --wav testdata/fixtures/multi_spk_synth_16k.wav \
   --rttm testdata/fixtures/multi_spk_synth_16k.rttm \
@@ -92,7 +92,7 @@ python -m asr_sherpa_lfm.der_eval \
   --json-out benchmark_out/der_multi_spk_synth_cpu.json
 ```
 
-Details: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md).
+Details / suite DER 定義 / RTF≥1 別案: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md).
 
 ## Known gaps (next phases)
 
@@ -100,6 +100,6 @@ Details: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md).
 - OpenVINO: CPU default; opt-in via `build_sherpa_openvino.ps1` +
   `switch_sherpa_ort.ps1 -Mode OpenVino` ([docs/SHERPA_OPENVINO.md](docs/SHERPA_OPENVINO.md),
   [docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
-- Phase 7: bench 話者ラベル + 合成多話者 fixture + `der_eval` 配線済み。実会議 JA での DER チューニングと suite 公式行の継続更新は残課題
+- Phase 7: 話者ラベル + 合成 fixture + suite 同式 DER + **合算 RTF 計測**。実会議 JA DER と RTF≥1 別案の製品化は残課題
 - Phase 4–6: landed（polish / C# low_mem / OV opt-in ADR）
 - Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)

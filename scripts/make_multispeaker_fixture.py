@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Build a minimal 2-speaker synthetic fixture + RTTM (Phase 7).
+"""Build a clearer 2-speaker synthetic fixture + RTTM (Phase 7).
 
-Uses ``testdata/fixtures/mic_clip_5s.wav`` (or ``--source``): first half as
-speaker A, pitch-shifted second half as speaker B, with short silence gaps.
-Not a substitute for real meeting audio; good enough for wiring + CPU DER.
+Uses ``testdata/fixtures/mic_clip_5s.wav`` (or ``--source``): speaker A is
+the source (optionally repeated), speaker B is pitch-shifted + gain-scaled,
+with silence gaps long enough for Silero VAD to split turns.
+
+Not a substitute for real meeting audio or suite IngCrowd samples
+(CC BY-NC — do **not** commit those). Good enough for wiring + CPU DER /
+合算 RTF measurement.
 
 Usage:
   C:\\py311\\python.exe scripts/make_multispeaker_fixture.py --root .
+  C:\\py311\\python.exe scripts/make_multispeaker_fixture.py --root . --repeats 2
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import wave
 from pathlib import Path
 
@@ -44,7 +50,7 @@ def _write_wav(path: Path, pcm: np.ndarray, sample_rate: int) -> None:
 
 
 def _pitch_shift(pcm: np.ndarray, ratio: float) -> np.ndarray:
-    """Cheap pitch shift via resample + length restore (no scipy required)."""
+    """Cheap pitch shift via resample + length restore (no scipy)."""
     if pcm.size == 0 or abs(ratio - 1.0) < 1e-6:
         return pcm.astype(np.float32, copy=False)
     n = pcm.size
@@ -62,24 +68,33 @@ def build_fixture(
     out_wav: Path,
     out_rttm: Path,
     *,
-    gap_sec: float = 0.35,
-    pitch_ratio: float = 0.82,
+    gap_sec: float = 0.6,
+    pitch_ratio: float = 0.78,
+    b_gain: float = 0.85,
+    repeats: int = 1,
+    out_json: Path | None = None,
 ) -> dict:
     pcm, sr = _read_wav(source)
-    if pcm.size < sr * 2:
+    if pcm.size < sr * 1.5:
         raise ValueError(f"source too short for 2-speaker synth: {source}")
 
-    half = pcm.size // 2
-    a = pcm[:half].astype(np.float32, copy=False)
-    b = _pitch_shift(pcm[half : half * 2], pitch_ratio)
-    # Trim to equal length for tidy RTTM.
+    repeats = max(1, int(repeats))
+    base = np.tile(pcm, repeats).astype(np.float32)
+    # Keep each turn ≥ ~1.5 s when possible so VAD/ASR can latch.
+    min_turn = int(1.5 * sr)
+    if base.size < min_turn * 2:
+        base = np.tile(base, int(np.ceil((min_turn * 2) / max(1, base.size))))
+
+    half = base.size // 2
+    a = base[:half]
+    b = _pitch_shift(base[half : half * 2], pitch_ratio) * float(b_gain)
     n = min(a.size, b.size)
     a = a[:n]
     b = b[:n]
     gap = np.zeros(int(gap_sec * sr), dtype=np.float32)
 
-    # A — gap — B — gap — A(short reprise)
-    a2 = a[: max(1, n // 3)]
+    # A — gap — B — gap — A(short reprise) — clearer 2-speaker pattern.
+    a2 = a[: max(min_turn, n // 3)]
     parts = [a, gap, b, gap, a2]
     out = np.concatenate(parts)
 
@@ -105,17 +120,42 @@ def build_fixture(
         for t0, t1, spk in turns
     ]
     out_rttm.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return {
+
+    meta = {
         "source": str(source),
         "wav": str(out_wav),
         "rttm": str(out_rttm),
         "sample_rate": sr,
         "duration_sec": float(out.size) / float(sr),
         "n_turns": len(turns),
+        "gap_sec": gap_sec,
+        "pitch_ratio": pitch_ratio,
+        "b_gain": b_gain,
+        "repeats": repeats,
         "turns": [
-            {"t0": t0, "t1": t1, "speaker": spk} for t0, t1, spk in turns
+            {"start": t0, "end": t1, "speaker": spk}
+            for t0, t1, spk in turns
         ],
+        "note": (
+            "Synthetic wiring fixture only. For product DER use real JA "
+            "meeting WAV+RTTM or suite samples locally (CC BY-NC, do not "
+            "redistribute)."
+        ),
     }
+    if out_json is not None:
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        # Suite-compatible turns shape for der_eval --reference-json.
+        out_json.write_text(
+            json.dumps(
+                {"turns": meta["turns"], "meta": meta},
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        meta["reference_json"] = str(out_json)
+    return meta
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -129,6 +169,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--out-wav", type=Path, default=None)
     parser.add_argument("--out-rttm", type=Path, default=None)
+    parser.add_argument(
+        "--out-json",
+        type=Path,
+        default=None,
+        help="Also write suite-style reference.json (turns)",
+    )
+    parser.add_argument("--gap-sec", type=float, default=0.6)
+    parser.add_argument("--pitch-ratio", type=float, default=0.78)
+    parser.add_argument("--b-gain", type=float, default=0.85)
+    parser.add_argument(
+        "--repeats",
+        type=int,
+        default=1,
+        help="Tile source before split (longer turns)",
+    )
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
@@ -140,15 +195,30 @@ def main(argv: list[str] | None = None) -> int:
     fixtures = root / "testdata" / "fixtures"
     out_wav = args.out_wav or (fixtures / "multi_spk_synth_16k.wav")
     out_rttm = args.out_rttm or (fixtures / "multi_spk_synth_16k.rttm")
+    out_json = args.out_json
+    if out_json is None:
+        out_json = fixtures / "multi_spk_synth_16k.reference.json"
     if not out_wav.is_absolute():
         out_wav = root / out_wav
     if not out_rttm.is_absolute():
         out_rttm = root / out_rttm
+    if not out_json.is_absolute():
+        out_json = root / out_json
 
-    meta = build_fixture(source, out_wav, out_rttm)
+    meta = build_fixture(
+        source,
+        out_wav,
+        out_rttm,
+        gap_sec=args.gap_sec,
+        pitch_ratio=args.pitch_ratio,
+        b_gain=args.b_gain,
+        repeats=args.repeats,
+        out_json=out_json,
+    )
     print(
         f"Wrote {meta['wav']} ({meta['duration_sec']:.2f}s, "
-        f"{meta['n_turns']} turns) and {meta['rttm']}"
+        f"{meta['n_turns']} turns), {meta['rttm']}, "
+        f"{meta.get('reference_json')}"
     )
     return 0
 

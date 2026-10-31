@@ -1,0 +1,49 @@
+{
+  "turns": [
+    {
+      "start": 0.0,
+      "end": 5.0,
+      "speaker": "A"
+    },
+    {
+      "start": 5.6,
+      "end": 10.6,
+      "speaker": "B"
+    },
+    {
+      "start": 11.2,
+      "end": 12.866624999999999,
+      "speaker": "A"
+    }
+  ],
+  "meta": {
+    "source": "D:\\DX\\asr-sherpa-lfm\\testdata\\fixtures\\mic_clip_5s.wav",
+    "wav": "D:\\DX\\asr-sherpa-lfm\\testdata\\fixtures\\multi_spk_synth_16k.wav",
+    "rttm": "D:\\DX\\asr-sherpa-lfm\\testdata\\fixtures\\multi_spk_synth_16k.rttm",
+    "sample_rate": 16000,
+    "duration_sec": 12.866625,
+    "n_turns": 3,
+    "gap_sec": 0.6,
+    "pitch_ratio": 0.78,
+    "b_gain": 0.85,
+    "repeats": 2,
+    "turns": [
+      {
+        "start": 0.0,
+        "end": 5.0,
+        "speaker": "A"
+      },
+      {
+        "start": 5.6,
+        "end": 10.6,
+        "speaker": "B"
+      },
+      {
+        "start": 11.2,
+        "end": 12.866624999999999,
+        "speaker": "A"
+      }
+    ],
+    "note": "Synthetic wiring fixture only. For product DER use real JA meeting WAV+RTTM or suite samples locally (CC BY-NC, do not redistribute)."
+  }
+}
