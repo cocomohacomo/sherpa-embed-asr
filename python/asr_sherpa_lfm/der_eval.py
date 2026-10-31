@@ -214,6 +214,17 @@ def main(argv: list[str] | None = None) -> int:
         help="Override diarization.speaker_gap_seconds",
     )
     parser.add_argument(
+        "--change-threshold",
+        type=float,
+        default=None,
+        help="Override diarization.change_threshold (Phase 11)",
+    )
+    parser.add_argument(
+        "--no-change-detection",
+        action="store_true",
+        help="Disable in-segment speaker change split (Phase 8 behaviour)",
+    )
+    parser.add_argument(
         "--soft-cap",
         type=int,
         default=None,
@@ -388,6 +399,10 @@ def main(argv: list[str] | None = None) -> int:
             cfg.diarization_gap_seconds = float(args.gap_sec)
         if args.soft_cap is not None:
             cfg.diarization_soft_cap = int(args.soft_cap)
+        if args.change_threshold is not None:
+            cfg.diarization_change_threshold = float(args.change_threshold)
+        if args.no_change_detection:
+            cfg.diarization_change_detection = False
         if args.community1_model_dir is not None:
             cfg.community1_model_dir = str(args.community1_model_dir)
         cfg.emit_partials = False

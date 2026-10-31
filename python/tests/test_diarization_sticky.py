@@ -68,10 +68,23 @@ class StickyGapTests(unittest.TestCase):
         a[0] = 1.0
         b = np.zeros(8, dtype=np.float32)
         b[1] = 1.0  # orthogonal → sim 0
-        spk_a = self._feed(clusterer, a, 0.0, 0.5)
-        spk_b = self._feed(clusterer, b, 2.0, 2.5)
+        # Phase 11: ≥ min_new_speaker_sec (1.0 s) may open a new speaker.
+        spk_a = self._feed(clusterer, a, 0.0, 1.2)
+        spk_b = self._feed(clusterer, b, 2.0, 3.2)
         self.assertNotEqual(spk_a, spk_b)
         self.assertEqual(clusterer.speaker_count, 2)
+
+    def test_short_dissimilar_piece_goes_to_nearest(self) -> None:
+        """Sub-second blips cannot open a speaker (noisy embedding)."""
+        clusterer = self._clusterer(speaker_gap_seconds=0.3)
+        a = np.zeros(8, dtype=np.float32)
+        a[0] = 1.0
+        b = np.zeros(8, dtype=np.float32)
+        b[1] = 1.0
+        spk_a = self._feed(clusterer, a, 0.0, 1.2)
+        spk_b = self._feed(clusterer, b, 2.0, 2.5)
+        self.assertEqual(spk_a, spk_b)
+        self.assertEqual(clusterer.speaker_count, 1)
 
     def test_config_defaults_phase8(self) -> None:
         cfg = DiarizationConfig()

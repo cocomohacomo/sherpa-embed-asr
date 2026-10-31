@@ -55,7 +55,11 @@ class Community1OnlineLabeler:
     _fallback: OnlineSpeakerClusterer | None = field(
         default=None, init=False, repr=False
     )
-    _pending: list[float] = field(default_factory=list, init=False, repr=False)
+    _pending: np.ndarray = field(
+        default_factory=lambda: np.zeros(0, dtype=np.float32),
+        init=False,
+        repr=False,
+    )
     _pending_t0: float = field(default=0.0, init=False, repr=False)
     _cursor_t: float = field(default=0.0, init=False, repr=False)
     _turns: list[tuple[float, float, str]] = field(
@@ -123,15 +127,15 @@ class Community1OnlineLabeler:
         pcm = np.asarray(samples, dtype=np.float32).reshape(-1)
         if pcm.size == 0:
             return
-        if not self._pending:
+        if self._pending.size == 0:
             self._pending_t0 = (
                 float(absolute_t0)
                 if absolute_t0 is not None
                 else self._cursor_t
             )
-        self._pending.extend(pcm.tolist())
+        self._pending = np.concatenate((self._pending, pcm))
         self._cursor_t = self._pending_t0 + (
-            len(self._pending) / float(self.sample_rate)
+            self._pending.size / float(self.sample_rate)
         )
         self._drain_full_windows()
 
@@ -139,8 +143,8 @@ class Community1OnlineLabeler:
         if self._diarizer is None:
             return
         win = int(self.window_seconds * self.sample_rate)
-        while len(self._pending) >= win:
-            piece = np.asarray(self._pending[:win], dtype=np.float32)
+        while self._pending.size >= win:
+            piece = self._pending[:win]
             origin = self._pending_t0
             self._pending = self._pending[win:]
             self._pending_t0 = origin + self.window_seconds
@@ -152,12 +156,16 @@ class Community1OnlineLabeler:
             return
         self._finalized = True
         self._drain_full_windows()
-        if not self._ready or self._diarizer is None or not self._pending:
+        if (
+            not self._ready
+            or self._diarizer is None
+            or self._pending.size == 0
+        ):
             return
-        piece = np.asarray(self._pending, dtype=np.float32)
+        piece = self._pending
         origin = self._pending_t0
-        pending_sec = len(self._pending) / float(self.sample_rate)
-        self._pending = []
+        pending_sec = piece.size / float(self.sample_rate)
+        self._pending = np.zeros(0, dtype=np.float32)
         self._pending_t0 = origin + pending_sec
         self._diarize_piece(piece, origin)
 
@@ -214,7 +222,7 @@ class Community1OnlineLabeler:
 
     def reset(self) -> None:
         """Clear centroids / turns; keep ONNX sessions when possible."""
-        self._pending.clear()
+        self._pending = np.zeros(0, dtype=np.float32)
         self._pending_t0 = 0.0
         self._cursor_t = 0.0
         self._turns.clear()

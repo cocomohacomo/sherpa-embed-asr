@@ -33,6 +33,11 @@
     "sticky_similarity": 0.20,
     "speaker_memory": 50,
     "speaker_gap_seconds": 2.5,
+    "change_detection": true,
+    "change_threshold": 0.30,
+    "change_window_sec": 1.5,
+    "change_hop_sec": 0.75,
+    "min_piece_sec": 1.0,
     "embedding_model": "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
   }
 }

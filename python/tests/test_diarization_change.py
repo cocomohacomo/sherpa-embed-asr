@@ -1,0 +1,173 @@
+"""Phase 11: in-segment speaker change detection + pipeline wiring."""
+
+from __future__ import annotations
+
+import unittest
+
+import numpy as np
+
+from asr_sherpa_lfm.diarization import (
+    DiarizationConfig,
+    OnlineSpeakerClusterer,
+    _l2_normalize,
+)
+from asr_sherpa_lfm.pipeline import AsrHarnessConfig, PcmRing, SimulateStreamingAsr
+
+SR = 16000
+
+
+def _tone(freq: float, sec: float) -> np.ndarray:
+    t = np.arange(int(sec * SR), dtype=np.float32) / SR
+    return (0.3 * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+
+
+def _freq_embedder(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+    """Toy speaker embedding: one-hot of the dominant 100 Hz bin."""
+    spec = np.abs(np.fft.rfft(audio))
+    freq = np.argmax(spec) * sample_rate / audio.size
+    vec = np.zeros(16, dtype=np.float32)
+    vec[min(15, int(freq // 100))] = 1.0
+    return vec
+
+
+def _clusterer(**kw) -> OnlineSpeakerClusterer:
+    c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, **kw))
+    c._embedder = _freq_embedder
+    return c
+
+
+class ChangeDetectionTests(unittest.TestCase):
+    def test_splits_two_speakers_in_one_segment(self) -> None:
+        pcm = np.concatenate([_tone(250, 3.0), _tone(850, 3.0)])
+        pieces = _clusterer().label_segment(pcm, 10.0, SR)
+        self.assertEqual(len(pieces), 2)
+        self.assertNotEqual(pieces[0].speaker, pieces[1].speaker)
+        # Pieces tile the segment.
+        self.assertEqual(pieces[0].start, 0)
+        self.assertEqual(pieces[0].end, pieces[1].start)
+        self.assertEqual(pieces[-1].end, pcm.size)
+        # Cut lands within one hop of the true change (3.0 s).
+        self.assertLess(abs(pieces[0].end / SR - 3.0), 0.75)
+
+    def test_single_speaker_not_split(self) -> None:
+        pieces = _clusterer().label_segment(_tone(250, 6.0), 0.0, SR)
+        self.assertEqual(len(pieces), 1)
+
+    def test_returning_speaker_reuses_id(self) -> None:
+        c = _clusterer()
+        pcm = np.concatenate(
+            [_tone(250, 3.0), _tone(850, 3.0), _tone(250, 3.0)]
+        )
+        pieces = c.label_segment(pcm, 0.0, SR)
+        self.assertEqual([p.speaker for p in pieces], ["spk_0", "spk_1", "spk_0"])
+        self.assertEqual(c.speaker_count, 2)
+
+    def test_disabled_keeps_whole_segment(self) -> None:
+        pcm = np.concatenate([_tone(250, 3.0), _tone(850, 3.0)])
+        pieces = _clusterer(change_detection=False).label_segment(pcm, 0.0, SR)
+        self.assertEqual(len(pieces), 1)
+
+    def test_edge_silence_trimmed_for_turn_timing(self) -> None:
+        pcm = np.concatenate(
+            [np.zeros(SR // 2, np.float32), _tone(250, 2.0), np.zeros(SR // 2, np.float32)]
+        )
+        (piece,) = _clusterer().label_segment(pcm, 0.0, SR)
+        self.assertEqual((piece.start, piece.end), (0, pcm.size))
+        self.assertGreater(piece.speech_start, int(0.4 * SR))
+        self.assertLess(piece.speech_end, int(2.6 * SR))
+
+
+class RobustnessTests(unittest.TestCase):
+    def test_dim_mismatch_does_not_raise(self) -> None:
+        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True))
+        c._embedder = lambda a, sr: np.ones(512, dtype=np.float32)
+        first = c.assign(_tone(250, 1.5), 0.0, 1.5)
+        # Embedder breaks → 32-d band fingerprint fallback.
+        def _boom(a, sr):  # noqa: ANN001
+            raise RuntimeError("onnx failed")
+
+        c._embedder = _boom
+        second = c.assign(_tone(250, 1.5), 1.6, 3.1)
+        self.assertEqual(first, second)  # gap reuse, no crash
+
+    def test_fail_open_seed_adopts_first_real_embedding(self) -> None:
+        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True))
+        spk = c.assign_embedding(None, 0.0, 1.0)
+        emb = _l2_normalize(np.ones(8, dtype=np.float32))
+        # Within the gap the seed speaker is reused and gets the vector.
+        self.assertEqual(c.assign_embedding(emb, 1.2, 2.5), spk)
+        self.assertEqual(c.assign_embedding(emb, 10.0, 11.5), spk)
+
+
+class PcmRingTests(unittest.TestCase):
+    def test_absolute_slices_survive_compaction(self) -> None:
+        ring = PcmRing(1000)
+        data = np.arange(5000, dtype=np.float32)
+        for i in range(0, data.size, 300):
+            ring.append(data[i : i + 300])
+        self.assertEqual(ring.end, 5000)
+        # Retains at least ``capacity`` (≤ 2x before compaction).
+        self.assertGreaterEqual(len(ring), 1000)
+        self.assertLessEqual(len(ring), 2000)
+        np.testing.assert_array_equal(ring.slice(4500, 4600), data[4500:4600])
+        # Dropped head is clipped, not wrapped.
+        head = ring.start
+        np.testing.assert_array_equal(
+            ring.slice(0, head + 10), data[head : head + 10]
+        )
+        self.assertEqual(ring.slice(6000, 7000).size, 0)
+
+    def test_oversized_chunk(self) -> None:
+        ring = PcmRing(100)
+        ring.append(np.arange(250, dtype=np.float32))
+        self.assertEqual((ring.start, ring.end), (150, 250))
+
+
+class _Stream:
+    def __init__(self) -> None:
+        self.result = type("R", (), {"text": ""})()
+
+    def accept_waveform(self, sr: int, audio: np.ndarray) -> None:
+        self.result.text = f"{audio.size}"
+
+
+class _Recognizer:
+    def create_stream(self) -> _Stream:
+        return _Stream()
+
+    def decode_stream(self, stream: _Stream) -> None:
+        pass
+
+
+class PipelineSplitTests(unittest.TestCase):
+    def test_final_per_speaker_piece(self) -> None:
+        cfg = AsrHarnessConfig(enable_diarization=True, emit_partials=False)
+        events: list[dict] = []
+        eng = SimulateStreamingAsr(config=cfg, on_event=events.append)
+        eng._recognizer = _Recognizer()
+        assert isinstance(eng.diarizer, OnlineSpeakerClusterer)
+        eng.diarizer._embedder = _freq_embedder
+        pcm = np.concatenate([_tone(250, 3.0), _tone(850, 3.0)])
+        pad = 0.35
+        audio = np.concatenate(
+            [np.zeros(int(pad * SR), np.float32), pcm, np.zeros(int(pad * SR), np.float32)]
+        )
+        eng._finalize_audio(audio, 5.0 - pad, 5.0, 11.0)
+        finals = [e for e in events if e["type"] == "final"]
+        speakers = [e for e in events if e["type"] == "speaker"]
+        self.assertEqual(len(finals), 2)
+        self.assertNotEqual(finals[0]["spk_id"], finals[1]["spk_id"])
+        # ASR pieces tile the padded audio …
+        self.assertAlmostEqual(finals[0]["t0"], 5.0 - pad, places=3)
+        self.assertAlmostEqual(finals[1]["t1"], 11.0 + pad, places=3)
+        self.assertAlmostEqual(finals[0]["t1"], finals[1]["t0"], places=6)
+        # … while speaker turns use the unpadded speech span.
+        self.assertGreaterEqual(speakers[0]["t0"], 5.0 - 1e-6)
+        self.assertLessEqual(speakers[-1]["t1"], 11.0 + 1e-6)
+        self.assertEqual(
+            sum(int(e["text"]) for e in finals), audio.size
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

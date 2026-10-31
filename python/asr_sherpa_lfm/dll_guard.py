@@ -52,8 +52,15 @@ def ensure_native_isolation(*, force: bool = False) -> dict[str, Any]:
     global _DONE, _LAST
     if _DONE and not force:
         return dict(_LAST)
+    ov_opt_in = os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
     if not sys.platform.startswith("win"):
-        _LAST = {"ok": True, "detail": "non_windows", "skipped": True}
+        # Same status shape on every OS (CI runs on Linux).
+        _LAST = {
+            "ok": True,
+            "detail": "non_windows",
+            "skipped": True,
+            "ov_opt_in": ov_opt_in,
+        }
         _DONE = True
         return dict(_LAST)
 
@@ -64,7 +71,7 @@ def ensure_native_isolation(*, force: bool = False) -> dict[str, Any]:
         "sherpa_lib": None,
         "ort_pinned": None,
         "path_warnings": [],
-        "ov_opt_in": os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1",
+        "ov_opt_in": ov_opt_in,
         "ort_source": None,
     }
     try:
