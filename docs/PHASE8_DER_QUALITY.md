@@ -115,6 +115,8 @@ C:\py311\python.exe scripts\compare_suite_vs_embedding_diar.py
 
 ## 残課題
 
-- 実会議 JA 多話者での再チューニング（合成 DER は配線確認用のまま高い）
+- ~~実会議 JA 多話者での再チューニング~~ → **Phase 9**
+  （[PHASE9_JA_MEETING_DER.md](PHASE9_JA_MEETING_DER.md); 閾値変更なしで dialogue01 再確認）
 - suite バッチ呼び出しの製品フラグ／UI 配線（現状は `der_eval --backend suite` スパイク）
 - Phase5 硬化 / 配布締め
+- ユーザー実会議 WAV+RTTM 到着後の本番 DER 再記録

@@ -17,6 +17,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - Phase 6: Zipformer OpenVINO EP opt-in + static-T encoder spike ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
 - **Phase 7**: Diarization 製品化 — bench 話者ラベル + 多話者 fixture + CPU DER ([docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md))
 - **Phase 8**: 過分割抑制 + suite vs embedding 比較 / バッチ suite opt-in ([docs/PHASE8_DER_QUALITY.md](docs/PHASE8_DER_QUALITY.md))
+- **Phase 9**: 実会議 JA DER — 合成ミーティング + ローカル suite 同式計測 ([docs/PHASE9_JA_MEETING_DER.md](docs/PHASE9_JA_MEETING_DER.md))
 
 ## Quick start
 
@@ -102,6 +103,7 @@ python -m asr_sherpa_lfm.der_eval --backend suite \
 
 Details / suite DER 定義 / RTF≥1 別案: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md).
 品質・suite 比較: [docs/PHASE8_DER_QUALITY.md](docs/PHASE8_DER_QUALITY.md).
+実会議 JA DER: [docs/PHASE9_JA_MEETING_DER.md](docs/PHASE9_JA_MEETING_DER.md).
 
 ## Known gaps (next phases)
 
@@ -109,6 +111,8 @@ Details / suite DER 定義 / RTF≥1 別案: [docs/PHASE7_DIARIZATION.md](docs/P
 - OpenVINO: CPU default; opt-in via `build_sherpa_openvino.ps1` +
   `switch_sherpa_ort.ps1 -Mode OpenVino` ([docs/SHERPA_OPENVINO.md](docs/SHERPA_OPENVINO.md),
   [docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
-- Phase 7–8: 話者ラベル + suite 同式 DER + 過分割抑制 + **合算 RTF&lt;1** 達成。suite バッチ opt-in スパイク済み。残: 実会議 JA DER、UI 製品フラグ、配布締め
+- Phase 7–9: 話者ラベル + suite 同式 DER + 過分割抑制 + **合算 RTF&lt;1** + JA 多話者
+  （合成ミーティング + ローカル dialogue01）で embedding 妥当性を文書化済み。
+  残: **ユーザー実会議 WAV+RTTM の本番記録**、suite UI 製品フラグ、配布締め
 - Phase 4–6: landed（polish / C# low_mem / OV opt-in ADR）
 - Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)
