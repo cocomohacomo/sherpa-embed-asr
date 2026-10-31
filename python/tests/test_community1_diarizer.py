@@ -74,8 +74,8 @@ class Community1UnitTests(unittest.TestCase):
 
     def test_asr_config_default_backend(self) -> None:
         cfg = AsrHarnessConfig()
-        self.assertEqual(cfg.diarization_backend, "embedding")
-        self.assertAlmostEqual(cfg.diarization_similarity, 0.35)
+        self.assertEqual(cfg.diarization_backend, "community1")
+        self.assertAlmostEqual(cfg.diarization_similarity, 0.2)
 
     def test_asr_diarization_json(self) -> None:
         root = Path(__file__).resolve().parents[2]
@@ -84,7 +84,22 @@ class Community1UnitTests(unittest.TestCase):
             self.skipTest("config missing")
         cfg = AsrHarnessConfig.from_json(path)
         self.assertTrue(cfg.enable_diarization)
-        self.assertEqual(cfg.diarization_backend, "embedding")
+        self.assertEqual(cfg.diarization_backend, "community1")
+
+    def test_env_backend_override(self) -> None:
+        import os
+        from unittest import mock
+
+        cfg = AsrHarnessConfig()
+        with mock.patch.dict(
+            os.environ, {"ASR_DIARIZATION_BACKEND": "embedding"}
+        ):
+            resolved = cfg.resolve(Path("."))
+        self.assertEqual(resolved.diarization_backend, "embedding")
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ASR_DIARIZATION_BACKEND", None)
+            resolved2 = cfg.resolve(Path("."))
+        self.assertEqual(resolved2.diarization_backend, "community1")
 
 
 class Community1ModelIntegration(unittest.TestCase):

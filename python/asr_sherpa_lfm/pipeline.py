@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
@@ -66,17 +67,17 @@ class AsrHarnessConfig:
     max_speech_sec: float = 20.0
     rtf_warn_threshold: float = 1.2
     enable_diarization: bool = False
-    # Product default: Phase8 embedding. community1 is opt-in
-    # (``backend=community1`` + ASR_FETCH_COMMUNITY1); E2E DER not yet better.
-    diarization_backend: str = "embedding"
+    # Product default when diarization on: vendored community-1 (Phase 10).
+    # Embedding fallback if models missing or backend=embedding.
+    diarization_backend: str = "community1"
     community1_model_dir: str = "models/diarization"
     # encoder_mean matches suite batch DER; community1 = masked pooling.
     community1_speaker_embedding: str = "encoder_mean"
     # 0 = unbounded for embedding backend; community1 hard-caps at 3.
     max_speakers: int = 0
     diarization_soft_cap: int = 32
-    # Phase8 embedding default (0.35). community1 opt-in uses 0.2.
-    diarization_similarity: float = 0.35
+    # Suite community-1 default (0.2).
+    diarization_similarity: float = 0.2
     diarization_sticky_similarity: float = 0.20
     diarization_speaker_memory: int = 50
     diarization_gap_seconds: float = 2.5
@@ -199,6 +200,13 @@ class AsrHarnessConfig:
         emb_resolved = _p(emb) if emb else ""
         c1_dir = self.community1_model_dir
         c1_resolved = _p(c1_dir) if c1_dir else ""
+        # Optional override (e.g. ASR_DIARIZATION_BACKEND=embedding).
+        env_backend = os.environ.get(
+            "ASR_DIARIZATION_BACKEND", ""
+        ).strip().lower()
+        dia_backend = (
+            env_backend if env_backend else self.diarization_backend
+        )
         return AsrHarnessConfig(
             model_dir=model_dir,
             vad_model_path=_p(self.vad_model_path),
@@ -228,7 +236,7 @@ class AsrHarnessConfig:
             max_speech_sec=self.max_speech_sec,
             rtf_warn_threshold=self.rtf_warn_threshold,
             enable_diarization=self.enable_diarization,
-            diarization_backend=self.diarization_backend,
+            diarization_backend=dia_backend,
             community1_model_dir=c1_resolved,
             community1_speaker_embedding=self.community1_speaker_embedding,
             max_speakers=self.max_speakers,
@@ -303,14 +311,15 @@ class SimulateStreamingAsr:
                 embedding_model=self.config.embedding_model,
                 sample_rate=self.config.sample_rate,
             )
-            backend = (self.config.diarization_backend or "embedding").lower()
+            backend = (
+                self.config.diarization_backend or "community1"
+            ).lower()
             use_c1 = backend in ("community1", "suite_port", "pyannote")
             c1_dir = self.config.community1_model_dir
             need_proj = (
                 self.config.community1_speaker_embedding == "community1"
             )
             if use_c1 and models_ready(c1_dir, need_projection=need_proj):
-                # Opt-in only: E2E DER still worse than embedding on dialogue01.
                 c1_sim = self.config.diarization_similarity
                 if c1_sim >= 0.3:
                     c1_sim = 0.2  # suite community-1 default

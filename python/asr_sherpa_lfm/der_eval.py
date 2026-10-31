@@ -132,13 +132,16 @@ def collect_hyp_turns(
     _ = sample_rate
 
     dia = engine.diarizer
-    if isinstance(dia, Community1OnlineLabeler) and final_turns:
+    if isinstance(dia, Community1OnlineLabeler):
+        # Score diar turns (suite eval style), not ASR-VAD segment labels.
         dia.finalize()
-        relabeled = [
-            (t0, t1, dia.label_span(t0, t1) or spk)
-            for t0, t1, spk in final_turns
-        ]
-        return relabeled
+        if dia.turns:
+            return list(dia.turns)
+        if final_turns:
+            return [
+                (t0, t1, dia.label_span(t0, t1) or spk)
+                for t0, t1, spk in final_turns
+            ]
     return speaker_turns if speaker_turns else final_turns
 
 
