@@ -165,7 +165,7 @@ class PipelineSplitTests(unittest.TestCase):
         self.assertGreaterEqual(speakers[0]["t0"], 5.0 - 1e-6)
         self.assertLessEqual(speakers[-1]["t1"], 11.0 + 1e-6)
         self.assertEqual(
-            sum(int(e["text"]) for e in finals), audio.size
+            sum(int(e["raw_text"]) for e in finals), audio.size
         )
 
 

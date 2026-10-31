@@ -1,14 +1,22 @@
-"""StreamingSession: non-blocking push, drop-with-silence, shedding."""
+"""StreamingSession / SpillBuffer / recorder / journal (Phase 13 zero-loss)."""
 
 from __future__ import annotations
 
+import json
+import tempfile
 import threading
 import time
 import unittest
+import wave
+from pathlib import Path
 
 import numpy as np
 
+from asr_sherpa_lfm import spill as spill_mod
+from asr_sherpa_lfm.journal import Journal, read_journal, recover_segments
+from asr_sherpa_lfm.recorder import AudioRecorder
 from asr_sherpa_lfm.session import PushResult, StreamingSession, wait_until_idle
+from asr_sherpa_lfm.spill import SpillBuffer
 
 
 class _Cfg:
@@ -22,16 +30,21 @@ class _Engine:
         self.on_event = None
         self.delay = delay
         self.fail_after = fail_after
-        self.samples = 0
+        self.received: list[np.ndarray] = []
         self.calls = 0
         self.flushed = False
         self.shedding_level = 0
         self.levels: list[int] = []
+        self.partials_seen: list[bool] = []
         self.gate = threading.Event()
         self.gate.set()
 
+    @property
+    def samples(self) -> int:
+        return sum(c.size for c in self.received)
+
     def reset(self) -> None:
-        self.samples = 0
+        self.received.clear()
 
     def push_pcm(self, chunk) -> None:  # noqa: ANN001
         self.gate.wait()
@@ -39,13 +52,46 @@ class _Engine:
         if self.calls == self.fail_after:
             raise RuntimeError("decoder exploded")
         time.sleep(self.delay)
-        self.samples += len(chunk)
+        self.received.append(np.asarray(chunk).copy())
         self.levels.append(self.shedding_level)
+        self.partials_seen.append(self.config.emit_partials)
         if self.on_event:
-            self.on_event({"type": "final", "text": str(self.calls)})
+            self.on_event({"type": "final", "text": str(self.calls), "t0": 0.0, "t1": 0.1, "speech_t1": 0.1})
 
     def flush(self) -> None:
         self.flushed = True
+
+
+def _ramp(n: int, start: int) -> np.ndarray:
+    return (np.arange(start, start + n) % 997).astype(np.float32) / 997.0
+
+
+class SpillBufferTests(unittest.TestCase):
+    def test_fifo_across_memory_and_disk(self) -> None:
+        old = spill_mod._PART_SAMPLES
+        spill_mod._PART_SAMPLES = 5000  # force several disk parts
+        try:
+            buf = SpillBuffer(max_memory_seconds=0.2, max_spill_seconds=60)
+            src = [_ramp(1600, i * 1600) for i in range(20)]
+            where = [buf.push(c) for c in src]
+            self.assertIn("memory", where)
+            self.assertIn("spilled", where)
+            buf.close()
+            out = []
+            while (c := buf.pop(timeout=0.01)) is not None:
+                out.append(c)
+            np.testing.assert_array_equal(np.concatenate(out), np.concatenate(src))
+            self.assertEqual(buf.backlog_samples, 0)
+            buf.cleanup()
+        finally:
+            spill_mod._PART_SAMPLES = old
+
+    def test_unwritable_disk_falls_back_to_silence_and_reports(self) -> None:
+        buf = SpillBuffer(max_memory_seconds=0.1, spill_dir="/proc/definitely/not/writable")
+        buf.push(np.ones(1600, np.float32))
+        self.assertEqual(buf.push(np.ones(1600, np.float32)), "lost")
+        self.assertEqual(buf.lost_samples, 1600)
+        self.assertIsNotNone(buf.last_error)
 
 
 class StreamingSessionTests(unittest.TestCase):
@@ -55,41 +101,68 @@ class StreamingSessionTests(unittest.TestCase):
         with StreamingSession(eng, events.append) as live:
             t = time.perf_counter()
             for _ in range(10):
-                self.assertIs(live.push(np.zeros(1600, np.float32)), PushResult.QUEUED)
+                self.assertTrue(live.push(np.zeros(1600, np.float32)))
             self.assertLess(time.perf_counter() - t, 0.05)
         self.assertEqual(eng.samples, 16000)
         self.assertTrue(eng.flushed)
         self.assertEqual(sum(e["type"] == "final" for e in events), 10)
 
-    def test_overflow_drops_but_keeps_timeline(self) -> None:
+    def test_overload_spills_and_loses_nothing(self) -> None:
         eng = _Engine()
-        eng.gate.clear()  # worker stuck → backlog grows
+        eng.gate.clear()  # worker stuck → backlog grows past RAM cap
         live = StreamingSession(eng, max_backlog_seconds=0.5, shed_seconds=0)
         live.start()
-        results = [live.push(np.ones(1600, np.float32)) for _ in range(8)]
-        self.assertIn(PushResult.DROPPED, results)
+        src = [_ramp(1600, i * 1600) for i in range(40)]
+        results = [live.push(c) for c in src]
+        self.assertIn(PushResult.SPILLED, results)
+        self.assertNotIn(PushResult.LOST, results)
+        self.assertTrue(all(results))
         eng.gate.set()
         live.stop()
-        self.assertEqual(eng.samples, 8 * 1600)  # silence substituted
-        self.assertGreater(live.status().dropped_seconds, 0)
+        np.testing.assert_array_equal(np.concatenate(eng.received), np.concatenate(src))
+        self.assertEqual(live.status().lost_seconds, 0.0)
 
-    def test_load_shedding_levels_and_restore(self) -> None:
+    def test_shedding_only_stops_partials(self) -> None:
         eng = _Engine()
         eng.gate.clear()
         events: list[dict] = []
-        live = StreamingSession(eng, events.append, max_backlog_seconds=0, shed_seconds=0.2)
+        live = StreamingSession(eng, events.append, shed_seconds=0.2)
         live.start()
         for _ in range(10):
             live.push(np.zeros(1600, np.float32))  # 1.0 s backlog
         eng.gate.set()
         self.assertTrue(wait_until_idle(live))
         live.stop()
+        self.assertEqual(eng.samples, 16000)  # every chunk transcribed
         self.assertEqual(max(eng.levels), 2)
-        self.assertEqual(eng.shedding_level, 0)  # reset when the session ends
+        self.assertIn(False, eng.partials_seen)  # partials shed …
+        self.assertTrue(eng.config.emit_partials)  # … and restored
         kinds = [e.get("text") for e in events if e["type"] == "metrics"]
         self.assertIn("load_shedding", kinds)
         self.assertIn("load_restored", kinds)
-        self.assertTrue(eng.config.emit_partials)  # restored
+
+    def test_pause_skips_audio_and_recording(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _Engine()
+            wav = Path(tmp) / "rec.wav"
+            with StreamingSession(eng, record_path=wav) as live:
+                live.push(np.zeros(1600, np.float32))
+                live.pause()
+                self.assertIs(live.push(np.zeros(3200, np.float32)), PushResult.PAUSED)
+                live.resume()
+                live.push(np.zeros(1600, np.float32))
+            self.assertEqual(eng.samples, 3200)
+            with wave.open(str(wav)) as wf:
+                self.assertEqual(wf.getnframes(), 3200)
+
+    def test_journal_written_per_final(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "j.jsonl"
+            with StreamingSession(_Engine(), journal_path=path) as live:
+                for _ in range(3):
+                    live.push(np.zeros(160, np.float32))
+            rows = read_journal(path)
+            self.assertEqual([r["text"] for r in rows], ["1", "2", "3"])
 
     def test_worker_error_raised_from_stop(self) -> None:
         eng = _Engine(fail_after=2)
@@ -97,7 +170,7 @@ class StreamingSessionTests(unittest.TestCase):
         live.start()
         live.push(np.zeros(160, np.float32))
         live.push(np.zeros(160, np.float32))
-        time.sleep(0.1)
+        time.sleep(0.3)
         self.assertIs(live.push(np.zeros(160, np.float32)), PushResult.FAILED)
         with self.assertRaises(RuntimeError):
             live.stop()
@@ -114,5 +187,110 @@ class StreamingSessionTests(unittest.TestCase):
         self.assertGreaterEqual(live.status().callback_failures, 1)
 
 
+class RecorderJournalTests(unittest.TestCase):
+    def test_recorder_refuses_overwrite_and_is_valid_wav(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.wav"
+            with AudioRecorder(path, flush_seconds=0) as rec:
+                rec.write(np.full(800, 0.5, np.float32))
+                # Header already valid mid-recording (crash safety).
+                with wave.open(str(path)) as wf:
+                    self.assertEqual(wf.getnframes(), 800)
+            with self.assertRaises(FileExistsError):
+                AudioRecorder(path)
+
+    def test_torn_last_line_is_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "j.jsonl"
+            j = Journal(path)
+            j.write_final({"type": "final", "text": "a", "t1": 1.0})
+            j.close()
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write('{"text": "tor')
+            self.assertEqual([r["text"] for r in read_journal(path)], ["a"])
+
+    def test_recover_transcribes_only_the_tail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "r.wav"
+            with AudioRecorder(wav) as rec:
+                rec.write(np.zeros(16000 * 3, np.float32))
+            jpath = Path(tmp) / "r.jsonl"
+            jpath.write_text(json.dumps({"text": "前半", "t0": 0.0, "t1": 1.0, "speech_t1": 1.0}) + "\n", encoding="utf-8")
+            eng = _Engine()
+            rows = recover_segments(jpath, wav, lambda: eng)
+            self.assertEqual(rows[0]["text"], "前半")
+            self.assertEqual(eng.samples, 16000 * 2)  # only after 1.0 s
+            self.assertTrue(all(r.get("recovered") for r in rows[1:]))
+            self.assertGreaterEqual(rows[1]["t0"], 1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReconnectingCaptureTests(unittest.TestCase):
+    def test_reconnects_and_fills_outage_with_silence(self) -> None:
+        from asr_sherpa_lfm.capture import ReconnectingCapture
+
+        now = [0.0]
+        opens = [0]
+
+        def opener():
+            opens[0] += 1
+            if opens[0] == 1:
+                def gen():
+                    for _ in range(3):
+                        now[0] += 0.1
+                        yield np.ones(1600, np.float32)
+                    raise OSError("USB unplugged")
+                return gen()
+            if opens[0] == 2:
+                now[0] += 2.0  # device absent for a while
+                raise OSError("not yet")
+            if opens[0] == 3:
+                def gen2():
+                    for _ in range(2):
+                        now[0] += 0.1
+                        yield np.ones(1600, np.float32)
+                return gen2()
+            now[0] += 5.0  # gone for good → reconnect window expires
+            raise OSError("gone")
+
+        lost, restored = [], []
+        cap = ReconnectingCapture(
+            opener, reconnect_seconds=10, retry_interval=0,
+            on_lost=lost.append, on_restored=lambda: restored.append(1),
+            clock=lambda: now[0],
+        )
+        chunks = []
+        for c in cap:
+            chunks.append(c)
+            if len(chunks) > 100:
+                break
+        audio = np.concatenate(chunks)
+        voiced = int((audio > 0).sum())
+        self.assertEqual(voiced, 5 * 1600)
+        self.assertAlmostEqual(cap.gap_seconds, 2.0, delta=0.11)
+        self.assertEqual(len(audio) - voiced, int(cap.gap_seconds * 16000))
+        self.assertEqual(len(lost), 2)  # unplug + final stream end
+        self.assertEqual(len(restored), 1)
+
+    def test_no_reconnect_when_disabled(self) -> None:
+        from asr_sherpa_lfm.capture import ReconnectingCapture
+
+        cap = ReconnectingCapture(lambda: iter([np.ones(160, np.float32)]), reconnect_seconds=0, retry_interval=0)
+        chunks = list(cap)
+        self.assertEqual(sum(c.size for c in chunks), 160)
+
+
+class LiveTranscriberTests(unittest.TestCase):
+    def test_capture_to_session_end_to_end(self) -> None:
+        from asr_sherpa_lfm.live import LiveTranscriber
+
+        src = [_ramp(1600, i * 1600) for i in range(12)]
+        eng = _Engine()
+        live = LiveTranscriber(eng, opener=lambda: iter(src), reconnect_seconds=0)
+        live.start()
+        live._thread.join(timeout=5)  # finite fake device
+        live.stop()
+        np.testing.assert_array_equal(np.concatenate(eng.received), np.concatenate(src))

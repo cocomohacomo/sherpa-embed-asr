@@ -115,6 +115,19 @@ class SpeakerPiece(NamedTuple):
 
 
 @dataclass
+class SegmentAnalysis:
+    """Audio-only features of one VAD segment (see ``analyze``)."""
+
+    audio: np.ndarray
+    sample_rate: int
+    spans: list[tuple[int, int]]
+    embeddings: list[Optional[np.ndarray]]
+    window_starts: list[int]
+    window_embeddings: Optional[np.ndarray]
+    seg_classes: Optional[np.ndarray]
+
+
+@dataclass
 class _Prototype:
     spk_id: str
     centroid: np.ndarray
@@ -274,24 +287,57 @@ class OnlineSpeakerClusterer:
         ``t0`` is the absolute start time of ``pcm``. Returned sample
         offsets are relative to ``pcm`` and tile it contiguously.
         """
+        return self.label_analyzed(self.analyze(pcm, sample_rate), t0)
+
+    def analyze(
+        self,
+        pcm: Sequence[float] | np.ndarray,
+        sample_rate: Optional[int] = None,
+    ) -> "SegmentAnalysis":
+        """Stateless half of :meth:`label_segment` (thread-safe).
+
+        Window embeddings, change points, piece embeddings and the
+        segmentation frames depend only on the audio, so they can run on a
+        worker pool; :meth:`label_analyzed` then clusters in stream order.
+        """
         sr = int(sample_rate or self.config.sample_rate)
         audio = np.asarray(pcm, dtype=np.float32).reshape(-1)
         n = int(audio.size)
         if n == 0:
-            return []
+            return SegmentAnalysis(audio, sr, [], [], [], None, None)
         try:
             spans, embs, starts, w_embs = self._plan(audio, sr)
         except Exception:  # noqa: BLE001 — fail-open: whole segment
             spans, embs, starts, w_embs = [(0, n)], [None], [], None
-        out: list[SpeakerPiece] = []
-        for k, ((a, b), emb) in enumerate(zip(spans, embs)):
-            p0 = t0 + a / sr
-            p1 = t0 + b / sr
+        filled: list[Optional[np.ndarray]] = []
+        for (a, b), emb in zip(spans, embs):
             if emb is None:
                 try:
                     emb = self.embed(audio[a:b])
                 except Exception:  # noqa: BLE001
                     emb = None
+            filled.append(emb)
+        seg_cls = None
+        if self._segmenter is not None and n >= int(0.5 * sr):
+            try:
+                seg_cls = np.asarray(self._segmenter.frames(audio))  # type: ignore[union-attr]
+            except Exception:  # noqa: BLE001 — fail-open: no overlap pass
+                seg_cls = None
+        return SegmentAnalysis(audio, sr, spans, filled, starts, w_embs, seg_cls)
+
+    def label_analyzed(
+        self, analysis: "SegmentAnalysis", t0: float
+    ) -> list[SpeakerPiece]:
+        """Stateful half: cluster pieces in stream order (not thread-safe)."""
+        audio, sr = analysis.audio, analysis.sample_rate
+        spans, embs = analysis.spans, analysis.embeddings
+        starts, w_embs = analysis.window_starts, analysis.window_embeddings
+        if audio.size == 0:
+            return []
+        out: list[SpeakerPiece] = []
+        for k, ((a, b), emb) in enumerate(zip(spans, embs)):
+            p0 = t0 + a / sr
+            p1 = t0 + b / sr
             # Pieces after a detected change must not stick to the previous.
             spk, partner = self._assign(emb, p0, p1, allow_sticky=(k == 0))
             ov = ((a, b, partner),) if partner else ()
@@ -299,9 +345,11 @@ class OnlineSpeakerClusterer:
         out = _merge_adjacent(out)
         if w_embs is not None and self.config.overlap_detection:
             out = self._window_overlaps(out, starts, w_embs, sr)
-        if self._segmenter is not None:
+        if analysis.seg_classes is not None:
             try:
-                out = self._apply_segmentation(audio, sr, t0, out)
+                out = self._apply_segmentation(
+                    audio, sr, t0, out, analysis.seg_classes
+                )
             except Exception:  # noqa: BLE001 — fail-open: keep pieces
                 pass
         if self.config.trim_silence_db > 0:
@@ -332,13 +380,11 @@ class OnlineSpeakerClusterer:
         sr: int,
         t0: float,
         pieces: list[SpeakerPiece],
+        cls: np.ndarray,
     ) -> list[SpeakerPiece]:
         from .segmentation import FRAME_SHIFT, POWERSET, frame_to_sample
 
         cfg = self.config
-        if audio.size < int(0.5 * sr):
-            return pieces
-        cls = np.asarray(self._segmenter.frames(audio))  # type: ignore[union-attr]
         n_frames = cls.size
         # Sample span of each frame (centre ± shift/2), clipped.
         f_lo = np.clip(
@@ -587,16 +633,8 @@ class OnlineSpeakerClusterer:
         min_piece = int(cfg.min_piece_sec * sr)
         can_split = cfg.change_detection and n >= max(2 * min_piece, win + hop)
         # Overlap windows only pay off once two partners exist.
-        want_ov = (
-            cfg.overlap_detection
-            and n >= win + hop
-            and sum(
-                1
-                for p in self._prototypes
-                if p.weight >= cfg.overlap_min_speaker_sec
-            )
-            >= 2
-        )
+        # Stateless (thread-safe): do not consult prototypes here.
+        want_ov = cfg.overlap_detection and n >= win + hop
         if self._embedder is None or win <= 0 or not (can_split or want_ov):
             return [(0, n)], [None], [], None
 

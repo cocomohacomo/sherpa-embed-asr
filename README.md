@@ -21,6 +21,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - **Phase 10**: community-1 移植 + 製品 diar 既定化（Suite checkout 不要）([docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DEFAULT.md))
 - **Phase 11**: 構成検証 + 話者分離パイプライン最適化 — VAD 区間内の話者変化分割・numpy リング・VAD ドリフト修正（実音声 DER 0.73→0.20）([docs/PHASE11_DIAR_PIPELINE_OPT.md](docs/PHASE11_DIAR_PIPELINE_OPT.md))
 - **Phase 12**: Suite 上位互換の検証 — 重なり（相手話者付き, NumPy segmentation-3.0）・相槌・`StreamingSession`・単一ネイティブランタイム（DLL 衝突の事前拒否）([docs/PHASE12_SUITE_SUPERSET.md](docs/PHASE12_SUITE_SUPERSET.md))
+- **Phase 13**: 捨てない並列ストリーミング — spill、区間間並列（逐次と出力一致）、録音・ジャーナル/復旧・再接続・一時停止・診断・辞書/句読点 ([docs/PHASE13_ZERO_LOSS_PARALLEL.md](docs/PHASE13_ZERO_LOSS_PARALLEL.md))
 
 ## Quick start
 

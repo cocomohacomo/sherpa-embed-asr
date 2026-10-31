@@ -1,61 +1,79 @@
-"""Non-blocking streaming session (suite ``StreamingSession`` parity).
+"""Non-blocking, zero-loss streaming session (suite ``StreamingSession``+).
 
-``SimulateStreamingAsr.push_pcm`` decodes and diarizes on the caller's
-thread; called from an audio-device callback it would stall capture. This
-wrapper queues PCM (``push`` returns immediately) and runs the engine on a
-worker thread, with the suite's robustness rules adapted to a low-latency
-VAD engine:
+``SimulateStreamingAsr.push_pcm`` decodes on the caller's thread; called
+from an audio-device callback it would stall capture. This session:
 
-* bounded backlog (``max_backlog_seconds``); overflow is **dropped and
-  replaced by silence of equal length** so timestamps stay aligned
-  (suite ``audio_dropped`` semantics);
-* **load shedding** when the backlog grows: level 1 (> ``shed_seconds``)
-  stops partial decodes and segmentation (overlap/aizuchi), level 2
-  (> 2×) also skips speaker assignment; restored below half;
-* callback exceptions never stop transcription (``callback_failed``);
-* a worker exception is re-raised from :meth:`stop` after the finals that
+* ``push()`` returns immediately. Input goes to a :class:`SpillBuffer`
+  (RAM up to ``max_backlog_seconds``, then temp files) — **nothing is
+  dropped** when the engine falls behind (Phase 12 replaced overflow with
+  silence; Phase 13 spills). Silence substitution only happens when the
+  disk is unwritable or ``max_spill_seconds`` is exceeded, and is reported
+  (``audio_lost``).
+* The engine may run its own parallel back-end (``parallel_workers``):
+  VAD stays here, utterances are analysed/decoded on a pool and emitted in
+  order. Pool back-pressure blocks this worker, never the caller.
+* **Load shedding never touches finals or speakers**: under backlog only
+  partial (interim) decodes stop; they return when the backlog drains.
+* ``pause()`` / ``resume()``: paused audio is neither recorded nor
+  transcribed and the timeline closes up (suite semantics).
+* Optional ``record_path`` (crash-safe WAV) and ``journal_path`` (fsync'ed
+  JSONL of finals, see :func:`journal.recover_segments`).
+* Callback exceptions never stop transcription (``callback_failed``); a
+  worker exception is re-raised from :meth:`stop` after the finals that
   were already produced have been delivered.
 """
 
 from __future__ import annotations
 
 import enum
-import queue
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
+
+from .spill import SpillBuffer
 
 EventCallback = Callable[[dict], None]
 
 
 class PushResult(enum.Enum):
-    QUEUED = "queued"
-    DROPPED = "dropped"  # backlog full → silence substituted
+    QUEUED = "queued"  # in RAM
+    SPILLED = "spilled"  # behind: written to the disk spill (kept!)
+    PAUSED = "paused"  # intentionally ignored (session paused)
+    LOST = "lost"  # last resort: disk unusable → silence placeholder
     FAILED = "failed"  # worker stopped on an error / session not running
 
+    # Back-compat with Phase 12 callers that tested for DROPPED.
+    DROPPED = "lost"
+
     def __bool__(self) -> bool:
-        return self is PushResult.QUEUED
+        return self in (PushResult.QUEUED, PushResult.SPILLED, PushResult.PAUSED)
 
 
 @dataclass
 class SessionStatus:
     running: bool
+    paused: bool
     backlog_seconds: float
+    spilled_seconds: float
+    pending_seconds: float
     processed_seconds: float
-    dropped_seconds: float
+    lost_seconds: float
     shedding_level: int
+    realtime_lag_seconds: float
     callback_failures: int
     error: Optional[str]
 
-
-_STOP = object()
+    @property
+    def dropped_seconds(self) -> float:  # Phase 12 name
+        return self.lost_seconds
 
 
 class StreamingSession:
-    """Queue + worker thread around a :class:`SimulateStreamingAsr`."""
+    """Spill-backed queue + worker thread around a ``SimulateStreamingAsr``."""
 
     def __init__(
         self,
@@ -63,24 +81,38 @@ class StreamingSession:
         on_event: Optional[EventCallback] = None,
         *,
         max_backlog_seconds: float = 60.0,
+        max_spill_seconds: float = 4 * 3600.0,
+        spill_dir: Optional[str | Path] = None,
         shed_seconds: float = 8.0,
+        record_path: Optional[str | Path] = None,
+        journal_path: Optional[str | Path] = None,
     ) -> None:
         self.engine = engine
         self.on_event = on_event
-        self.max_backlog_seconds = float(max_backlog_seconds)
         self.shed_seconds = float(shed_seconds)
-        self._sr = float(getattr(engine.config, "sample_rate", 16000))
-        self._q: "queue.Queue[object]" = queue.Queue()
+        self._sr = int(getattr(engine.config, "sample_rate", 16000))
+        self._buf_args = dict(
+            sample_rate=self._sr,
+            max_memory_seconds=float(max_backlog_seconds),
+            max_spill_seconds=float(max_spill_seconds),
+            spill_dir=spill_dir,
+        )
+        self._buf = SpillBuffer(**self._buf_args)
         self._lock = threading.Lock()
-        self._backlog = 0  # samples queued, not yet processed
         self._processed = 0
-        self._dropped = 0
         self._callback_failures = 0
         self._error: Optional[BaseException] = None
         self._thread: Optional[threading.Thread] = None
         self._abort = False
+        self._paused = False
+        self._lost_reported = 0
         self.shedding_level = 0
         self._base_partials = bool(getattr(engine.config, "emit_partials", False))
+        self.record_path = Path(record_path) if record_path else None
+        self.journal_path = Path(journal_path) if journal_path else None
+        self._recorder = None
+        self._journal = None
+        self._t_start = 0.0
 
     # ------------------------------------------------------------------
     def __enter__(self) -> "StreamingSession":
@@ -98,21 +130,33 @@ class StreamingSession:
         return self._thread is not None and self._thread.is_alive()
 
     @property
+    def paused(self) -> bool:
+        return self._paused
+
+    @property
     def backlog_seconds(self) -> float:
-        with self._lock:
-            return self._backlog / self._sr
+        """Input not yet through VAD + finalized-but-not-emitted audio."""
+        pend = float(getattr(self.engine, "pending_seconds", 0.0) or 0.0)
+        return self._buf.backlog_samples / self._sr + pend
 
     def status(self) -> SessionStatus:
+        backlog = self.backlog_seconds
         with self._lock:
-            return SessionStatus(
-                running=self.running,
-                backlog_seconds=self._backlog / self._sr,
-                processed_seconds=self._processed / self._sr,
-                dropped_seconds=self._dropped / self._sr,
-                shedding_level=self.shedding_level,
-                callback_failures=self._callback_failures,
-                error=repr(self._error) if self._error else None,
-            )
+            processed = self._processed / self._sr
+        elapsed = time.monotonic() - self._t_start if self._t_start else 0.0
+        return SessionStatus(
+            running=self.running,
+            paused=self._paused,
+            backlog_seconds=backlog,
+            spilled_seconds=self._buf.disk_samples / self._sr,
+            pending_seconds=float(getattr(self.engine, "pending_seconds", 0.0) or 0.0),
+            processed_seconds=processed,
+            lost_seconds=self._buf.lost_samples / self._sr,
+            shedding_level=self.shedding_level,
+            realtime_lag_seconds=max(0.0, backlog) if elapsed else 0.0,
+            callback_failures=self._callback_failures,
+            error=repr(self._error) if self._error else None,
+        )
 
     # ------------------------------------------------------------------
     def start(self) -> None:
@@ -120,51 +164,73 @@ class StreamingSession:
             raise RuntimeError("StreamingSession already running")
         self._abort = False
         self._error = None
+        self._paused = False
+        if self._buf._closed:  # noqa: SLF001 — restart after stop()
+            self._buf = SpillBuffer(**self._buf_args)
+        if self.record_path is not None:
+            from .recorder import AudioRecorder
+
+            self._recorder = AudioRecorder(self.record_path, sample_rate=self._sr)
+        if self.journal_path is not None:
+            from .journal import Journal
+
+            self._journal = Journal(self.journal_path)
         self.engine.on_event = self._forward
         self.engine.reset()
+        self._t_start = time.monotonic()
         self._thread = threading.Thread(
             target=self._run, name="asr-streaming-session", daemon=True
         )
         self._thread.start()
 
-    def push(self, pcm) -> PushResult:
+    def pause(self) -> None:
+        self._paused = True
+
+    def resume(self) -> None:
+        self._paused = False
+
+    def push(self, pcm) -> PushResult:  # noqa: ANN001
         """Queue PCM (16 kHz mono float32); never blocks on decoding."""
         if self._error is not None or not self.running:
             return PushResult.FAILED
+        if self._paused:
+            return PushResult.PAUSED
         chunk = np.asarray(pcm, dtype=np.float32).reshape(-1)
         if chunk.size == 0:
             return PushResult.QUEUED
-        cap = int(self.max_backlog_seconds * self._sr)
-        with self._lock:
-            if cap > 0 and self._backlog + chunk.size > cap:
-                self._dropped += chunk.size
-                self._backlog += chunk.size
-                self._q.put(chunk.size)  # silence placeholder keeps time
-                dropped = True
-            else:
-                self._backlog += chunk.size
-                self._q.put(chunk)
-                dropped = False
-        if dropped:
-            self._emit_safe(
-                {
-                    "type": "metrics",
-                    "text": "audio_dropped",
-                    "dropped_seconds": chunk.size / self._sr,
-                }
-            )
-            return PushResult.DROPPED
-        return PushResult.QUEUED
+        if self._recorder is not None:
+            try:
+                self._recorder.write(chunk)
+            except OSError as exc:
+                self._recorder = None
+                self._emit_safe(
+                    {"type": "metrics", "text": "record_failed", "warning": str(exc)}
+                )
+        where = self._buf.push(chunk)
+        if where == "memory":
+            return PushResult.QUEUED
+        if where == "spilled":
+            return PushResult.SPILLED
+        self._emit_safe(
+            {
+                "type": "metrics",
+                "text": "audio_lost",
+                "warning": self._buf.last_error or "max_spill_seconds exceeded",
+                "lost_seconds": chunk.size / self._sr,
+            }
+        )
+        return PushResult.LOST
 
     def stop(self, timeout: Optional[float] = None) -> None:
-        """Process everything queued, flush the engine, join the worker."""
+        """Process everything queued (incl. spill), flush, join the worker."""
         if self._thread is None:
             return
-        self._q.put(_STOP)
+        self._buf.close()
         self._thread.join(timeout)
         if self._thread.is_alive():
             raise TimeoutError("StreamingSession worker did not finish")
         self._thread = None
+        self._close_sinks()
         if self._error is not None:
             err, self._error = self._error, None
             raise err
@@ -172,28 +238,35 @@ class StreamingSession:
     def abort(self) -> None:
         """Discard queued audio and stop after the current chunk."""
         self._abort = True
-        self._q.put(_STOP)
+        self._buf.close()
         if self._thread is not None:
             self._thread.join()
             self._thread = None
+        self._buf.cleanup()
+        self._close_sinks()
 
     # ------------------------------------------------------------------
+    def _close_sinks(self) -> None:
+        if self._recorder is not None:
+            self._recorder.close()
+            self._recorder = None
+        if self._journal is not None:
+            self._journal.close()
+            self._journal = None
+
     def _run(self) -> None:
         try:
             while True:
-                item = self._q.get()
-                if item is _STOP:
-                    break
+                chunk = self._buf.pop(timeout=0.1)
+                if chunk is None:
+                    if self._buf._closed and self._buf.backlog_samples == 0:  # noqa: SLF001
+                        break
+                    continue
                 if self._abort:
                     continue
-                if isinstance(item, int):
-                    chunk = np.zeros(item, dtype=np.float32)
-                else:
-                    chunk = item  # type: ignore[assignment]
                 self._update_shedding()
                 self.engine.push_pcm(chunk)
                 with self._lock:
-                    self._backlog -= chunk.size
                     self._processed += chunk.size
             if not self._abort:
                 self.engine.flush()
@@ -208,12 +281,13 @@ class StreamingSession:
             )
         finally:
             self._set_shedding(0)
+            self._buf.cleanup()
 
     def _update_shedding(self) -> None:
-        backlog = self.backlog_seconds
-        level = self.shedding_level
         if self.shed_seconds <= 0:
             return
+        backlog = self.backlog_seconds
+        level = self.shedding_level
         if backlog > 2 * self.shed_seconds:
             level = 2
         elif backlog > self.shed_seconds:
@@ -224,6 +298,7 @@ class StreamingSession:
             self._set_shedding(level)
 
     def _set_shedding(self, level: int) -> None:
+        """Level ≥ 1 stops partial decodes only — finals/speakers never."""
         prev = self.shedding_level
         self.shedding_level = level
         eng = self.engine
@@ -241,6 +316,12 @@ class StreamingSession:
             )
 
     def _forward(self, event: dict) -> None:
+        if self._journal is not None and event.get("type") == "final":
+            self._journal.write_final(event)
+            if self._journal.failed:
+                msg = self._journal.failed
+                self._journal = None
+                self._emit_safe({"type": "metrics", "text": "journal_failed", "warning": msg})
         self._emit_safe(event)
 
     def _emit_safe(self, event: dict) -> None:

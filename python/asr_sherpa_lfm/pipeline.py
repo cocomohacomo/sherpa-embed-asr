@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -13,6 +14,12 @@ import numpy as np
 
 from .community1 import Community1OnlineLabeler, models_ready
 from .diarization import DiarizationConfig, OnlineSpeakerClusterer
+from .errors import (
+    DIAGNOSTIC_CODES,
+    Diagnostic,
+    ModelLoadError,
+    ModelNotReadyError,
+)
 from .events import SpeakerTurnMerger, TranscriptSegment, TurnOptions
 from .metrics import RtfAccumulator, WallTimer, rss_bytes
 from .polish import (
@@ -162,6 +169,13 @@ class AsrHarnessConfig:
     polish: PolishConfig = field(default_factory=PolishConfig)
     # Intermediate partial Offline decodes (UI); disable for CER RTF gate.
     emit_partials: bool = True
+    # Phase 13: utterances decoded on a thread pool sharing one recognizer
+    # (sherpa releases the GIL). 1 = serial; 0 = auto (cores-1, max 4).
+    parallel_workers: int = 1
+    # Text post-processing: "rule" (。/？ at utterance end) or "off".
+    punctuation: str = "rule"
+    # Suite-format term dictionary JSON ([{term, aliases[]}]); "" = none.
+    dictionary_path: str = ""
     debug: bool = False
 
     @classmethod
@@ -303,6 +317,9 @@ class AsrHarnessConfig:
                 residency=residency,
             ),
             emit_partials=bool(data.get("emit_partials", True)),
+            parallel_workers=int(data.get("parallel_workers", cls.parallel_workers)),
+            punctuation=str(data.get("punctuation", cls.punctuation)),
+            dictionary_path=str(data.get("dictionary_path", cls.dictionary_path)),
             debug=bool(data.get("debug", False)),
         )
 
@@ -344,6 +361,7 @@ class AsrHarnessConfig:
             community1_model_dir=_p(self.community1_model_dir),
             embedding_model=_p(self.embedding_model),
             segmentation_model=_p(self.segmentation_model),
+            dictionary_path=_p(self.dictionary_path),
             polish=self.polish.resolve(root),
         )
 
@@ -434,6 +452,176 @@ def build_diarizer(
 
 
 @dataclass
+class _JobPiece:
+    """One speaker piece of an utterance (sample offsets into job.audio)."""
+
+    lo: int
+    hi: int
+    s_lo: int
+    s_hi: int
+    speaker: Optional[str]
+    overlaps: tuple
+    speaker_count: int
+    text: Optional[str] = None
+    wall: float = 0.0
+
+
+@dataclass
+class _UtteranceJob:
+    """A finalized VAD utterance travelling through the job stages."""
+
+    seq: int
+    audio: np.ndarray
+    audio_t0: float
+    c0: int
+    c1: int
+    analysis: object = None
+    pieces: list = field(default_factory=list)
+    dia_wall: float = 0.0
+    warning: Optional[str] = None
+
+
+_SENTINEL = object()
+
+
+class _ParallelFinalizer:
+    """Zero-loss parallel back-end for :class:`SimulateStreamingAsr`.
+
+    Stage B (pool, stateless): ``_analyze_job`` and per-piece ``_run_asr``.
+    Stage C (1 thread, stream order): ``_label_job`` — online clustering.
+    Stage E (1 thread, stream order): ``_emit_job`` — events / metrics.
+
+    sherpa-onnx releases the GIL inside ``decode_stream`` and the speaker
+    extractor, and ORT sessions are safe for concurrent ``Run``; output is
+    therefore identical to the serial path (verified in tests), only the
+    wall clock shrinks. ``max_pending`` bounds RAM: ``submit`` blocks
+    (back-pressure → the session spills input to disk; nothing is dropped).
+    """
+
+    def __init__(self, engine: "SimulateStreamingAsr", workers: int, max_pending: int = 32) -> None:
+        import queue
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.engine = engine
+        self.workers = int(workers)
+        self.pool = ThreadPoolExecutor(self.workers, thread_name_prefix="asr-pool")
+        self._label_q: "queue.Queue[object]" = queue.Queue()
+        self._emit_q: "queue.Queue[object]" = queue.Queue()
+        self._cond = threading.Condition()
+        self._pending = 0
+        self._pending_audio = 0
+        self._partial_inflight = False
+        self.max_pending = int(max_pending)
+        self.error: Optional[BaseException] = None
+        self._threads = [
+            threading.Thread(target=self._label_loop, name="asr-label", daemon=True),
+            threading.Thread(target=self._emit_loop, name="asr-emit", daemon=True),
+        ]
+        for t in self._threads:
+            t.start()
+
+    # -- producer side (engine / session thread) -------------------------
+    @property
+    def pending_jobs(self) -> int:
+        with self._cond:
+            return self._pending
+
+    @property
+    def pending_seconds(self) -> float:
+        with self._cond:
+            return self._pending_audio / float(self.engine.config.sample_rate)
+
+    def _raise_if_failed(self) -> None:
+        if self.error is not None:
+            err, self.error = self.error, None
+            raise err
+
+    def submit(self, job: _UtteranceJob) -> None:
+        self._raise_if_failed()
+        with self._cond:
+            while self._pending >= self.max_pending and self.error is None:
+                self._cond.wait(0.1)
+            self._pending += 1
+            self._pending_audio += job.audio.size
+        job.analysis_future = self.pool.submit(self.engine._analyze_job, job)  # type: ignore[attr-defined]
+        self._label_q.put(job)
+
+    def submit_partial(self, audio: np.ndarray, t0: float, t1: float) -> bool:
+        """Best-effort partial: only when no final work is waiting."""
+        with self._cond:
+            if self._pending or self._partial_inflight:
+                return False
+            self._partial_inflight = True
+        fut = self.pool.submit(self.engine._run_asr, audio)
+        self._emit_q.put(("partial", fut, audio.size, t0, t1))
+        return True
+
+    def drain(self) -> None:
+        """Block until every submitted job has been emitted."""
+        with self._cond:
+            while (self._pending or self._partial_inflight) and self.error is None:
+                self._cond.wait(0.05)
+        self._raise_if_failed()
+
+    def close(self) -> None:
+        self._label_q.put(_SENTINEL)
+        for t in self._threads:
+            t.join(timeout=30)
+        self.pool.shutdown(wait=True)
+
+    # -- ordered stages -------------------------------------------------
+    def _fail(self, exc: BaseException) -> None:
+        with self._cond:
+            self.error = exc
+            self._cond.notify_all()
+
+    def _label_loop(self) -> None:
+        eng = self.engine
+        while True:
+            job = self._label_q.get()
+            if job is _SENTINEL:
+                self._emit_q.put(_SENTINEL)
+                return
+            try:
+                job.analysis_future.result()  # type: ignore[attr-defined]
+                eng._label_job(job)  # type: ignore[arg-type]
+                futs = [
+                    self.pool.submit(eng._run_asr, job.audio[p.lo : p.hi])  # type: ignore[attr-defined]
+                    for p in job.pieces  # type: ignore[attr-defined]
+                ]
+                self._emit_q.put(("final", job, futs))
+            except BaseException as exc:  # noqa: BLE001
+                self._fail(exc)
+
+    def _emit_loop(self) -> None:
+        eng = self.engine
+        while True:
+            item = self._emit_q.get()
+            if item is _SENTINEL:
+                return
+            try:
+                if item[0] == "partial":
+                    _, fut, n, t0, t1 = item
+                    text, wall = fut.result()
+                    eng._emit_partial(text, wall, n, t0, t1)
+                    with self._cond:
+                        self._partial_inflight = False
+                        self._cond.notify_all()
+                    continue
+                _, job, futs = item
+                for piece, fut in zip(job.pieces, futs):
+                    piece.text, piece.wall = fut.result()
+                eng._emit_job(job)
+                with self._cond:
+                    self._pending -= 1
+                    self._pending_audio -= job.audio.size
+                    self._cond.notify_all()
+            except BaseException as exc:  # noqa: BLE001
+                self._fail(exc)
+
+
+@dataclass
 class SimulateStreamingAsr:
     """VAD-gated OfflineRecognizer with partial/final events + RTF."""
 
@@ -451,6 +639,14 @@ class SimulateStreamingAsr:
     # Set by StreamingSession under backlog: 1 = no segmentation pass,
     # 2 = no speaker assignment (suite load-shedding semantics).
     shedding_level: int = field(default=0, init=False)
+    _job_seq: int = field(default=0, init=False, repr=False)
+    diagnostics: list = field(default_factory=list, init=False, repr=False)
+    on_diagnostic: Optional[Callable[["Diagnostic"], None]] = field(
+        default=None, init=False, repr=False
+    )
+    _diag_lock: object = field(default_factory=threading.Lock, init=False, repr=False)
+    _finalizer: Optional[_ParallelFinalizer] = field(default=None, init=False, repr=False)
+    _dictionary: object = field(default=None, init=False, repr=False)
     # Backend fallbacks decided at construction (reported on engine_ready).
     diarization_warnings: list[str] = field(
         default_factory=list, init=False, repr=False
@@ -484,10 +680,32 @@ class SimulateStreamingAsr:
         )
         self.turn_merger = SpeakerTurnMerger(self.config.turn_options())
         self.diarizer = build_diarizer(self.config, self.diarization_warnings)
+        for w in self.diarization_warnings:
+            code, _, msg = w.partition(": ")
+            self._record_diagnostic(Diagnostic(code, msg, "diarization"))
 
     def _emit(self, event: dict) -> None:
+        if event.get("type") == "metrics" and (
+            "warning" in event or event.get("text") in DIAGNOSTIC_CODES
+        ):
+            code = str(event.get("text") or "warning")
+            if code not in ("rtf_ok", "rtf_warn", "engine_ready"):
+                self._record_diagnostic(
+                    Diagnostic(code, str(event.get("warning", "")), "engine")
+                )
         if self.on_event:
             self.on_event(event)
+
+    def _record_diagnostic(self, diag: "Diagnostic") -> None:
+        with self._diag_lock:
+            self.diagnostics.append(diag)
+            if len(self.diagnostics) > 1000:
+                del self.diagnostics[:-1000]
+        if self.on_diagnostic is not None:
+            try:
+                self.on_diagnostic(diag)
+            except Exception:  # noqa: BLE001 — never stop transcription
+                pass
 
     def init(self) -> None:
         try:
@@ -514,7 +732,7 @@ class SimulateStreamingAsr:
             cfg.tokens,
         ):
             if not Path(path).is_file():
-                raise FileNotFoundError(
+                raise ModelNotReadyError(
                     f"Missing model file: {path}. "
                     "Run scripts/fetch_models.sh (or windows/fetch_models.ps1)."
                 )
@@ -533,7 +751,8 @@ class SimulateStreamingAsr:
         vad_config.num_threads = 1
         vad_config.provider = "cpu"
         self._vad = sherpa_onnx.VoiceActivityDetector(
-            vad_config, buffer_size_in_seconds=20
+            vad_config,
+            buffer_size_in_seconds=max(30, int(cfg.max_speech_sec) + 10),
         )
 
         def _make_recognizer(provider: str):
@@ -543,7 +762,9 @@ class SimulateStreamingAsr:
                 decoder=cfg.decoder,
                 joiner=cfg.joiner,
                 tokens=cfg.tokens,
-                num_threads=cfg.num_threads_asr,
+                # Parallel: concurrent Runs on 1 intra-op thread each scale
+                # better than one Run on N threads (measured 1.7x @ 2).
+                num_threads=1 if self._workers() > 1 else cfg.num_threads_asr,
                 sample_rate=cfg.sample_rate,
                 feature_dim=80,
                 decoding_method="greedy_search",
@@ -582,12 +803,16 @@ class SimulateStreamingAsr:
                 self._recognizer = None
                 continue
         if self._recognizer is None:
-            raise RuntimeError(
+            raise ModelLoadError(
                 f"Failed to create OfflineRecognizer: {last_err}"
             )
 
         self.metrics.provider_used = self.provider_used
         self.metrics.fell_back_to_cpu = self.fell_back_to_cpu
+        self._load_dictionary()
+        workers = self._workers()
+        if workers > 1 and self._finalizer is None:
+            self._finalizer = _ParallelFinalizer(self, workers)
 
         emb_loaded = False
         seg_loaded = False
@@ -615,9 +840,15 @@ class SimulateStreamingAsr:
                         self.config.segmentation_model
                     )
                     if not seg_loaded:
-                        self.diarization_warnings.append(
-                            "segmentation_missing: overlap/aizuchi off "
+                        msg = (
+                            "overlap/aizuchi off "
                             f"({self.config.segmentation_model})"
+                        )
+                        self.diarization_warnings.append(
+                            f"segmentation_missing: {msg}"
+                        )
+                        self._record_diagnostic(
+                            Diagnostic("segmentation_missing", msg, "diarization")
                         )
 
         polish_ready = False
@@ -652,6 +883,49 @@ class SimulateStreamingAsr:
                 "rss_bytes": rss_bytes(),
             }
         )
+
+    def _workers(self) -> int:
+        """Effective pool size (community-1 labeler is not thread-safe)."""
+        import os as _os
+
+        n = int(self.config.parallel_workers)
+        if n <= 0:
+            n = max(1, min(4, (_os.cpu_count() or 2) - 1))
+        if isinstance(self.diarizer, Community1OnlineLabeler):
+            return 1
+        return n
+
+    @property
+    def pending_seconds(self) -> float:
+        """Audio finalized by VAD but not yet emitted (parallel back-end)."""
+        return self._finalizer.pending_seconds if self._finalizer else 0.0
+
+    def drain(self) -> None:
+        """Wait until every finalized utterance has been emitted."""
+        if self._finalizer is not None:
+            self._finalizer.drain()
+
+    def _load_dictionary(self) -> None:
+        path = self.config.dictionary_path
+        if not path:
+            return
+        try:
+            from .textpost import TermDictionary
+
+            self._dictionary = TermDictionary.load(path)
+        except Exception as exc:  # noqa: BLE001 — keep raw text
+            self._emit(
+                {"type": "metrics", "text": "dictionary_failed", "warning": str(exc)}
+            )
+
+    def _postprocess_text(self, text: str) -> str:
+        from .textpost import punctuate_rule
+
+        if self._dictionary is not None:
+            text = self._dictionary.apply(text)  # type: ignore[attr-defined]
+        if (self.config.punctuation or "off").lower() == "rule":
+            text = punctuate_rule(text)
+        return text
 
     @property
     def _stream_time(self) -> float:
@@ -707,8 +981,17 @@ class SimulateStreamingAsr:
             # Back-compat entry: the whole range is treated as speech.
             self._finalize_audio(audio, t0, t0, t1)
             return
+        if self._finalizer is not None:
+            # Partials are disposable: skipped while finals are queued.
+            self._finalizer.submit_partial(audio, t0, t1)
+            return
         text, wall = self._run_asr(audio)
-        audio_sec = audio.size / float(self.config.sample_rate)
+        self._emit_partial(text, wall, audio.size, t0, t1)
+
+    def _emit_partial(
+        self, text: str, wall: float, n: int, t0: float, t1: float
+    ) -> None:
+        audio_sec = n / float(self.config.sample_rate)
         sample = self.metrics.add(
             audio_sec=audio_sec, wall_sec=wall, text=text, is_final=False
         )
@@ -764,7 +1047,12 @@ class SimulateStreamingAsr:
         speech_t0: float,
         speech_t1: float,
     ) -> None:
-        """Diarize (split at speaker changes when supported), then ASR."""
+        """Diarize (split at speaker changes when supported), then ASR.
+
+        Serial path runs the stages inline; with ``parallel_workers > 1``
+        the job goes to :class:`_ParallelFinalizer` (stateless stages on a
+        pool, ordered stages on dedicated threads → identical output).
+        """
         if audio.size == 0:
             return
         sr = float(self.config.sample_rate)
@@ -772,25 +1060,53 @@ class SimulateStreamingAsr:
         c1 = min(audio.size, max(c0, int(round((speech_t1 - audio_t0) * sr))))
         if c1 <= c0:
             c0, c1 = 0, audio.size
-        # (asr_lo, asr_hi, speech_lo, speech_hi, speaker, overlaps) in
-        # audio samples; overlaps = ((lo, hi, partner_speaker), ...).
-        pieces: list[tuple] = []
-        dia = self.diarizer if self.shedding_level < 2 else None
-        if dia is not None:
+        self._job_seq += 1
+        job = _UtteranceJob(self._job_seq, audio, audio_t0, c0, c1)
+        if self._finalizer is not None:
+            self._finalizer.submit(job)
+            return
+        self._analyze_job(job)
+        self._label_job(job)
+        for piece in job.pieces:
+            piece.text, piece.wall = self._run_asr(audio[piece.lo : piece.hi])
+        self._emit_job(job)
+
+    # --- job stages ---------------------------------------------------
+    def _analyze_job(self, job: "_UtteranceJob") -> None:
+        """Stateless: embeddings / change points / segmentation frames."""
+        dia = self.diarizer
+        if dia is None or not hasattr(dia, "analyze"):
+            return
+        try:
+            with WallTimer() as timer:
+                job.analysis = dia.analyze(
+                    job.audio[job.c0 : job.c1], int(self.config.sample_rate)
+                )
+            job.dia_wall += timer.elapsed
+        except Exception as exc:  # noqa: BLE001 — fail-open like suite
+            job.warning = f"diarization_failed: {exc}"
+
+    def _label_job(self, job: "_UtteranceJob") -> None:
+        """Ordered: clustering (stateful) → pieces with speaker ids."""
+        sr = float(self.config.sample_rate)
+        audio, c0, c1 = job.audio, job.c0, job.c1
+        dia = self.diarizer
+        pieces: list[_JobPiece] = []
+        if dia is not None and job.warning is None:
             core = audio[c0:c1]
-            t_core = audio_t0 + c0 / sr
-            saved_seg = getattr(dia, "_segmenter", None)
-            if self.shedding_level >= 1 and saved_seg is not None:
-                dia._segmenter = None  # shed overlap/aizuchi pass
+            t_core = job.audio_t0 + c0 / sr
             try:
-                with WallTimer() as dia_timer:
-                    if hasattr(dia, "label_segment"):
+                with WallTimer() as timer:
+                    if job.analysis is not None:
+                        labeled = dia.label_analyzed(job.analysis, t_core)
+                    elif hasattr(dia, "label_segment"):
                         labeled = dia.label_segment(core, t_core, int(sr))
                     else:
                         spk = dia.assign(core, t_core, t_core + core.size / sr)
                         labeled = [(0, core.size, spk)]
-                self.metrics.add_diarization_wall(dia_timer.elapsed)
+                job.dia_wall += timer.elapsed
                 last = len(labeled) - 1
+                count = dia.speaker_count
                 for k, piece in enumerate(labeled):
                     a, b, spk = piece[0], piece[1], piece[2]
                     sa = getattr(piece, "speech_start", -1)
@@ -798,44 +1114,52 @@ class SimulateStreamingAsr:
                     if sa < 0 or sb <= sa:
                         sa, sb = a, b
                     # Outer pieces keep the ASR pad; inner cuts are exact.
-                    lo = 0 if k == 0 else c0 + a
-                    hi = audio.size if k == last else c0 + b
-                    ovs = tuple(
-                        (c0 + o0, c0 + o1, o_spk)
-                        for o0, o1, o_spk in getattr(piece, "overlaps", ())
+                    pieces.append(
+                        _JobPiece(
+                            lo=0 if k == 0 else c0 + a,
+                            hi=audio.size if k == last else c0 + b,
+                            s_lo=c0 + sa,
+                            s_hi=c0 + sb,
+                            speaker=spk,
+                            overlaps=tuple(
+                                (c0 + o0, c0 + o1, o_spk)
+                                for o0, o1, o_spk in getattr(piece, "overlaps", ())
+                            ),
+                            speaker_count=count,
+                        )
                     )
-                    pieces.append((lo, hi, c0 + sa, c0 + sb, spk, ovs))
             except Exception as exc:  # noqa: BLE001 — fail-open like suite
                 pieces = []
-                self._emit(
-                    {
-                        "type": "metrics",
-                        "text": "diarization_failed",
-                        "warning": str(exc),
-                    }
-                )
-            finally:
-                if saved_seg is not None:
-                    dia._segmenter = saved_seg
+                job.warning = f"diarization_failed: {exc}"
         if not pieces:
-            pieces = [(0, audio.size, c0, c1, None, ())]
+            pieces = [_JobPiece(0, audio.size, c0, c1, None, (), 0)]
+        job.pieces = pieces
 
-        for lo, hi, s_lo, s_hi, spk, ovs in pieces:
+    def _emit_job(self, job: "_UtteranceJob") -> None:
+        """Ordered: metrics + events for every piece of one utterance."""
+        if job.warning is not None:
+            code, _, msg = job.warning.partition(": ")
+            self._emit({"type": "metrics", "text": code, "warning": msg})
+        if job.dia_wall > 0:
+            self.metrics.add_diarization_wall(job.dia_wall)
+        sr = float(self.config.sample_rate)
+        t0 = job.audio_t0
+        for p in job.pieces:
+            s_t0, s_t1 = t0 + p.s_lo / sr, t0 + p.s_hi / sr
             self._emit_final(
-                audio[lo:hi],
-                audio_t0 + lo / sr,
-                audio_t0 + hi / sr,
-                audio_t0 + s_lo / sr,
-                audio_t0 + s_hi / sr,
-                spk,
+                job.audio[p.lo : p.hi],
+                t0 + p.lo / sr,
+                t0 + p.hi / sr,
+                s_t0,
+                s_t1,
+                p.speaker,
                 overlaps=[
-                    (
-                        max(audio_t0 + o0 / sr, audio_t0 + s_lo / sr),
-                        min(audio_t0 + o1 / sr, audio_t0 + s_hi / sr),
-                        o_spk,
-                    )
-                    for o0, o1, o_spk in ovs
+                    (max(t0 + o0 / sr, s_t0), min(t0 + o1 / sr, s_t1), o_spk)
+                    for o0, o1, o_spk in p.overlaps
                 ],
+                text=p.text,
+                wall=p.wall,
+                speaker_count=p.speaker_count,
             )
 
     def _emit_final(
@@ -847,9 +1171,16 @@ class SimulateStreamingAsr:
         speech_t1: float,
         spk_id: Optional[str],
         overlaps: Optional[list[tuple[float, float, Optional[str]]]] = None,
+        *,
+        text: Optional[str] = None,
+        wall: float = 0.0,
+        speaker_count: Optional[int] = None,
     ) -> None:
         overlaps = [o for o in (overlaps or []) if o[1] > o[0]]
-        text, wall = self._run_asr(audio)
+        if text is None:
+            text, wall = self._run_asr(audio)
+        raw_text = text
+        text = self._postprocess_text(text)
         audio_sec = audio.size / float(self.config.sample_rate)
         sample = self.metrics.add(
             audio_sec=audio_sec, wall_sec=wall, text=text, is_final=True
@@ -857,6 +1188,7 @@ class SimulateStreamingAsr:
         final_ev: dict = {
             "type": "final",
             "text": text,
+            "raw_text": raw_text,
             "t0": t0,
             "t1": t1,
             # Unpadded VAD speech span (speaker-turn timing).
@@ -889,7 +1221,11 @@ class SimulateStreamingAsr:
                     "text": text,
                     "t0": speech_t0,
                     "t1": speech_t1,
-                    "speaker_count": self.diarizer.speaker_count,
+                    "speaker_count": (
+                        speaker_count
+                        if speaker_count is not None
+                        else self.diarizer.speaker_count
+                    ),
                     "overlapped": bool(overlaps),
                     "backchannel": final_ev["backchannel"],
                 }
@@ -1062,6 +1398,11 @@ class SimulateStreamingAsr:
             self._polish_finals.clear()
 
     def flush(self) -> None:
+        self._flush_tail()
+        self.drain()
+        self._flush_finish()
+
+    def _flush_tail(self) -> None:
         end = self._ring.end
         if self._speech_started and end > self._buffer_start:
             sr = float(self.config.sample_rate)
@@ -1073,6 +1414,8 @@ class SimulateStreamingAsr:
                 max(0, self._buffer_start - pad),
                 end,
             )
+
+    def _flush_finish(self) -> None:
         if self.diarizer is not None:
             if isinstance(self.diarizer, Community1OnlineLabeler):
                 try:
@@ -1093,6 +1436,8 @@ class SimulateStreamingAsr:
         self.reset()
 
     def reset(self) -> None:
+        if self._finalizer is not None:
+            self._finalizer.drain()
         self._ring.clear()
         self._buffer_start = 0
         self._vad_fed = 0
@@ -1113,6 +1458,9 @@ class SimulateStreamingAsr:
 
     def close(self) -> None:
         """Release polish worker / session resources (idempotent)."""
+        if self._finalizer is not None:
+            self._finalizer.close()
+            self._finalizer = None
         if self.polish_worker is not None:
             self.polish_worker.close()
             self.polish_worker = None

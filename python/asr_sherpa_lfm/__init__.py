@@ -13,9 +13,14 @@ from .events import (
 from .metrics import RtfAccumulator, rss_bytes
 from .pipeline import AsrHarnessConfig, PcmRing, SimulateStreamingAsr, build_diarizer
 
+from .errors import AsrLfmError, Diagnostic, ModelNotReadyError
+from .journal import Journal, recover_segments
+from .live import LiveTranscriber
+from .recorder import AudioRecorder
 from .session import PushResult, SessionStatus, StreamingSession
+from .textpost import TermDictionary, punctuate_rule
 
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 
 __all__ = [
     "SimulateStreamingAsr",
@@ -38,6 +43,15 @@ __all__ = [
     "TurnOptions",
     "merge_speaker_turns",
     "StreamingSession",
+    "LiveTranscriber",
+    "AudioRecorder",
+    "Journal",
+    "recover_segments",
+    "AsrLfmError",
+    "ModelNotReadyError",
+    "Diagnostic",
+    "TermDictionary",
+    "punctuate_rule",
     "PushResult",
     "SessionStatus",
     "__version__",

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "asr-sherpa-lfm-harness"
-version = "0.6.0"
+version = "0.7.0"
 description = "RTF/CER/suite comparison harness for asr-sherpa-lfm (not the product API)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -25,6 +25,10 @@ cer = [
 # aizuchi on the default path need NO extra: segmentation runs in NumPy.
 diarization = [
   "onnxruntime>=1.17",
+]
+mic = [
+  # Optional: LiveTranscriber / capture.sounddevice_opener only.
+  "sounddevice>=0.4",
 ]
 polish = [
   # Optional in-process fallback; primary path is tools/llama.cpp (≥b11938).
