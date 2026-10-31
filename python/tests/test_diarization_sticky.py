@@ -1,0 +1,84 @@
+"""Phase 8: sticky gap reuse and threshold wiring."""
+
+from __future__ import annotations
+
+import unittest
+
+import numpy as np
+
+from asr_sherpa_lfm.diarization import (
+    DiarizationConfig,
+    OnlineSpeakerClusterer,
+    _l2_normalize,
+)
+
+
+class StickyGapTests(unittest.TestCase):
+    def _clusterer(self, **kwargs: float | int) -> OnlineSpeakerClusterer:
+        defaults = dict(
+            enabled=True,
+            similarity_threshold=0.55,
+            sticky_similarity=0.35,
+            speaker_gap_seconds=2.0,
+            soft_cap=32,
+        )
+        defaults.update(kwargs)
+        return OnlineSpeakerClusterer(DiarizationConfig(**defaults))  # type: ignore[arg-type]
+
+    def _feed(
+        self,
+        clusterer: OnlineSpeakerClusterer,
+        vec: np.ndarray,
+        t0: float,
+        t1: float,
+    ) -> str:
+        unit = _l2_normalize(np.asarray(vec, dtype=np.float32))
+
+        def _embed(_pcm, _sr=16000):  # noqa: ANN001
+            return unit
+
+        clusterer._embedder = _embed
+        # assign() ignores pcm when embedder is set; pass dummy.
+        return clusterer.assign(np.zeros(1600, dtype=np.float32), t0, t1)
+
+    def test_sticky_reuses_last_within_gap(self) -> None:
+        """Near-match below main threshold still sticks within gap."""
+        clusterer = self._clusterer(
+            similarity_threshold=0.80,
+            sticky_similarity=0.40,
+            speaker_gap_seconds=2.0,
+        )
+        base = np.zeros(8, dtype=np.float32)
+        base[0] = 1.0
+        near = np.zeros(8, dtype=np.float32)
+        near[0] = 0.70
+        near[1] = 0.71  # cosine to base ≈ 0.70 / sqrt(0.7^2+0.71^2) ≈ 0.70
+        spk0 = self._feed(clusterer, base, 0.0, 0.5)
+        spk1 = self._feed(clusterer, near, 0.8, 1.3)
+        self.assertEqual(spk0, spk1)
+        self.assertEqual(clusterer.speaker_count, 1)
+
+    def test_new_speaker_after_gap_when_dissimilar(self) -> None:
+        clusterer = self._clusterer(
+            similarity_threshold=0.55,
+            sticky_similarity=0.40,
+            speaker_gap_seconds=0.3,
+        )
+        a = np.zeros(8, dtype=np.float32)
+        a[0] = 1.0
+        b = np.zeros(8, dtype=np.float32)
+        b[1] = 1.0  # orthogonal → sim 0
+        spk_a = self._feed(clusterer, a, 0.0, 0.5)
+        spk_b = self._feed(clusterer, b, 2.0, 2.5)
+        self.assertNotEqual(spk_a, spk_b)
+        self.assertEqual(clusterer.speaker_count, 2)
+
+    def test_config_defaults_phase8(self) -> None:
+        cfg = DiarizationConfig()
+        self.assertLessEqual(cfg.similarity_threshold, 0.40)
+        self.assertLessEqual(cfg.sticky_similarity, cfg.similarity_threshold)
+        self.assertGreaterEqual(cfg.speaker_gap_seconds, 2.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

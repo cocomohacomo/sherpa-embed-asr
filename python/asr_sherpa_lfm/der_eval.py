@@ -173,6 +173,30 @@ def main(argv: list[str] | None = None) -> int:
         default=1.0,
         help="Pass if rtf_combined < this (default 1.0)",
     )
+    parser.add_argument(
+        "--similarity",
+        type=float,
+        default=None,
+        help="Override diarization.similarity_threshold",
+    )
+    parser.add_argument(
+        "--sticky",
+        type=float,
+        default=None,
+        help="Override diarization.sticky_similarity",
+    )
+    parser.add_argument(
+        "--gap-sec",
+        type=float,
+        default=None,
+        help="Override diarization.speaker_gap_seconds",
+    )
+    parser.add_argument(
+        "--soft-cap",
+        type=int,
+        default=None,
+        help="Override diarization.soft_cap",
+    )
     args = parser.parse_args(argv)
 
     if args.rttm is None and args.reference_json is None:
@@ -214,6 +238,14 @@ def main(argv: list[str] | None = None) -> int:
         cfg.enable_diarization = True
         if args.provider:
             cfg.provider = args.provider
+        if args.similarity is not None:
+            cfg.diarization_similarity = float(args.similarity)
+        if args.sticky is not None:
+            cfg.diarization_sticky_similarity = float(args.sticky)
+        if args.gap_sec is not None:
+            cfg.diarization_gap_seconds = float(args.gap_sec)
+        if args.soft_cap is not None:
+            cfg.diarization_soft_cap = int(args.soft_cap)
         cfg.emit_partials = False
         cfg = cfg.resolve(args.root)
         engine = SimulateStreamingAsr(config=cfg)

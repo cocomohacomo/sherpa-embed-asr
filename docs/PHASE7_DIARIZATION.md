@@ -210,7 +210,8 @@ CC BY-NC 参照のみ（結果 JSON は `benchmark_out/`、WAV は同梱しな�
 
 ## 残課題（意図的）
 
-- 実会議 JA 多話者での DER チューニング（similarity / gap）
+- ~~実会議 JA 多話者での DER チューニング（similarity / gap）~~ → **Phase 8**
+  （[PHASE8_DER_QUALITY.md](PHASE8_DER_QUALITY.md)）
 - suite community-1 / official 行との laptop 実測更新（ローカル samples）
 - C# / native ABI 経路の話者イベント UI 磨き
 - RTF≥1 別案の製品フラグ実装（現状は計測 + docs 提案）
