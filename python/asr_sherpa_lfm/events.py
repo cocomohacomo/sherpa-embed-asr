@@ -22,6 +22,7 @@ class TranscriptSegment:
     text: str
     speaker: Optional[str] = None
     overlapped: bool = False
+    backchannel: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -35,6 +36,8 @@ class MergedTurn:
     end: float
     text: str
     speaker: Optional[str] = None
+    overlapped: bool = False
+    backchannel: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -58,12 +61,18 @@ class TurnEvent:
             "t0": self.turn.start,
             "t1": self.turn.end,
             "text": self.turn.text,
+            "backchannel": self.turn.backchannel,
         }
 
 
 @dataclass
 class TurnOptions:
-    """Suite ``TurnOptions`` defaults (unbounded speakers; no fixed N)."""
+    """Suite ``TurnOptions`` names; product defaults differ on purpose.
+
+    ``absorb_backchannel`` is **on** here (suite default off): a listener's
+    short aizuchi becomes its own closed turn and does *not* close the
+    speaker's open turn, so 「…ですが」「はい」「…という話です」 stays one turn.
+    """
 
     max_gap_seconds: float = 3.0
     max_turn_seconds: float = 60.0
@@ -72,53 +81,108 @@ class TurnOptions:
     absorb_backchannel: bool = True
 
 
+def _join_text(left: str, right: str) -> str:
+    """Suite rule: no space in Japanese; one space between ASCII alnum."""
+    left, right = left.strip(), right.strip()
+    if not left or not right:
+        return left or right
+    if left[-1].isascii() and left[-1].isalnum() and right[0].isascii() and right[0].isalnum():
+        return f"{left} {right}"
+    return left + right
+
+
 @dataclass
 class SpeakerTurnMerger:
-    """Incremental turn merger emitting TurnEvents."""
+    """Incremental turn merger emitting suite-compatible TurnEvents."""
 
     options: TurnOptions = field(default_factory=TurnOptions)
     turns: list[MergedTurn] = field(default_factory=list)
+    open_index: Optional[int] = None
+
+    def _snapshot(self, kind: TurnKind, idx: int) -> TurnEvent:
+        return TurnEvent(kind=kind, index=idx, turn=MergedTurn(**asdict(self.turns[idx])))
+
+    def _is_aizuchi(self, seg: TranscriptSegment, open_turn: MergedTurn) -> bool:
+        opt = self.options
+        if not opt.absorb_backchannel or seg.speaker == open_turn.speaker:
+            return False
+        short = (seg.end - seg.start) <= opt.backchannel_seconds
+        if not (seg.backchannel or short):
+            return False
+        return seg.start - open_turn.end <= opt.max_gap_seconds
+
+    def _joinable(self, seg: TranscriptSegment, turn: MergedTurn) -> bool:
+        opt = self.options
+        same = seg.speaker == turn.speaker and (
+            seg.speaker is not None or opt.merge_unknown
+        )
+        if not same or seg.start - turn.end > opt.max_gap_seconds:
+            return False
+        return opt.max_turn_seconds <= 0 or (
+            max(seg.end, turn.end) - turn.start
+        ) <= opt.max_turn_seconds
 
     def add(self, segment: TranscriptSegment) -> list[TurnEvent]:
         """Append or extend a turn; return lifecycle events."""
         events: list[TurnEvent] = []
-        spk = segment.speaker
-        if (
-            self.turns
-            and self.turns[-1].speaker == spk
-            and segment.start - self.turns[-1].end
-            <= self.options.max_gap_seconds
-            and (segment.end - self.turns[-1].start)
-            <= self.options.max_turn_seconds
-        ):
-            last = self.turns[-1]
-            last.end = segment.end
-            last.text = (last.text + segment.text).strip()
-            idx = len(self.turns) - 1
-            events.append(
-                TurnEvent(kind="updated", index=idx, turn=MergedTurn(**asdict(last)))
+        open_turn = (
+            self.turns[self.open_index] if self.open_index is not None else None
+        )
+        if open_turn is not None and self._is_aizuchi(segment, open_turn):
+            # Aizuchi: own (closed) turn; the speaker's turn stays open.
+            self.turns.append(
+                MergedTurn(
+                    start=segment.start,
+                    end=segment.end,
+                    text=segment.text.strip(),
+                    speaker=segment.speaker,
+                    overlapped=segment.overlapped,
+                    backchannel=True,
+                )
             )
-            return events
+            idx = len(self.turns) - 1
+            return [self._snapshot("opened", idx), self._snapshot("closed", idx)]
 
-        turn = MergedTurn(
-            start=segment.start,
-            end=segment.end,
-            text=segment.text,
-            speaker=spk,
+        if open_turn is not None and self._joinable(segment, open_turn):
+            open_turn.end = max(open_turn.end, segment.end)
+            open_turn.text = _join_text(open_turn.text, segment.text)
+            open_turn.overlapped = open_turn.overlapped or segment.overlapped
+            open_turn.backchannel = False
+            assert self.open_index is not None
+            return [self._snapshot("updated", self.open_index)]
+
+        if self.open_index is not None:
+            events.append(self._snapshot("closed", self.open_index))
+        self.turns.append(
+            MergedTurn(
+                start=segment.start,
+                end=segment.end,
+                text=segment.text.strip(),
+                speaker=segment.speaker,
+                overlapped=segment.overlapped,
+                backchannel=segment.backchannel,
+            )
         )
-        self.turns.append(turn)
-        idx = len(self.turns) - 1
-        events.append(
-            TurnEvent(kind="opened", index=idx, turn=MergedTurn(**asdict(turn)))
-        )
+        self.open_index = len(self.turns) - 1
+        events.append(self._snapshot("opened", self.open_index))
         return events
 
     def close_open(self) -> list[TurnEvent]:
-        """Emit closed for the last turn if any."""
-        if not self.turns:
+        """Emit closed for the open turn if any."""
+        if self.open_index is None:
             return []
-        idx = len(self.turns) - 1
-        turn = self.turns[idx]
-        return [
-            TurnEvent(kind="closed", index=idx, turn=MergedTurn(**asdict(turn)))
-        ]
+        idx = self.open_index
+        self.open_index = None
+        return [self._snapshot("closed", idx)]
+
+
+def merge_speaker_turns(
+    segments: list[TranscriptSegment],
+    options: Optional[TurnOptions] = None,
+) -> list[MergedTurn]:
+    """Batch merge (same result as streaming ``SpeakerTurnMerger``)."""
+    merger = SpeakerTurnMerger(options or TurnOptions())
+    for seg in sorted(segments, key=lambda s: (s.start, s.end)):
+        merger.add(seg)
+    merger.close_open()
+    return merger.turns

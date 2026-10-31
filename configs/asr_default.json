@@ -47,10 +47,10 @@
     "enabled": false,
     "max_speakers": 0,
     "soft_cap": 32,
-    "similarity_threshold": 0.55,
+    "similarity_threshold": 0.45,
     "speaker_memory": 50,
     "speaker_gap_seconds": 1.0,
-    "embedding_model": "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
+    "embedding_model": "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
     "note": "max_speakers=0 means unbounded; soft_cap is RSS guard only (do not copy suite hard N=3)"
   },
   "benchmark": {

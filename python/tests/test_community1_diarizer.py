@@ -75,7 +75,7 @@ class Community1UnitTests(unittest.TestCase):
     def test_asr_config_default_backend(self) -> None:
         cfg = AsrHarnessConfig()
         self.assertEqual(cfg.diarization_backend, "embedding")
-        self.assertAlmostEqual(cfg.diarization_similarity, 0.35)
+        self.assertAlmostEqual(cfg.diarization_similarity, 0.45)
 
     def test_asr_diarization_json(self) -> None:
         root = Path(__file__).resolve().parents[2]

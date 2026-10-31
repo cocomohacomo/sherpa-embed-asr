@@ -28,7 +28,7 @@ fi
 
 # Phase 7: speaker embedding is opt-in (ASR_FETCH_EMBEDDING=1).
 # Band-energy fingerprint remains the fallback when the file is missing.
-EMB_DEFAULT_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+EMB_DEFAULT_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 EMB_URL="${ASR_EMB_URL:-$EMB_DEFAULT_URL}"
 EMB_NAME="$(basename "$EMB_URL")"
 FETCH_EMB="${ASR_FETCH_EMBEDDING:-0}"
@@ -45,6 +45,24 @@ else
   else
     echo "Skipping speaker embedding (set ASR_FETCH_EMBEDDING=1 to fetch $EMB_NAME)"
   fi
+fi
+
+# Phase 12: pyannote segmentation-3.0 (MIT, ~7 MB) → overlap + aizuchi.
+# Runs in pure NumPy (no pip onnxruntime). Fetched with the embedding.
+SEG_DIR="sherpa-onnx-pyannote-segmentation-3-0"
+SEG_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/${SEG_DIR}.tar.bz2"
+FETCH_SEG="${ASR_FETCH_SEGMENTATION:-$FETCH_EMB}"
+if [[ "$FETCH_SEG" == "1" || "$FETCH_SEG" == "true" || "$FETCH_SEG" == "yes" ]]; then
+  if [[ ! -f "$SEG_DIR/model.onnx" ]]; then
+    echo "Fetching pyannote segmentation-3.0 (overlap/aizuchi)..."
+    curl -L -o "${SEG_DIR}.tar.bz2" "$SEG_URL"
+    tar xjf "${SEG_DIR}.tar.bz2" "$SEG_DIR/model.onnx" "$SEG_DIR/LICENSE" "$SEG_DIR/README.md"
+    rm -f "${SEG_DIR}.tar.bz2"
+  else
+    echo "$SEG_DIR present"
+  fi
+else
+  echo "Skipping segmentation (set ASR_FETCH_SEGMENTATION=1; overlap/aizuchi off without it)"
 fi
 
 # Phase 10: community-1 diarization ONNX (opt-in; product default remains embedding).

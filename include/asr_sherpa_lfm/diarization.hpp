@@ -1,32 +1,90 @@
 /**
  * @file diarization.hpp
- * @brief Unbounded online cosine clustering → anonymous spk_N.
+ * @brief Native port of the Python reference diarizer (Phase 11–14).
  *
- * Mirrors suite online centroids but does NOT hard-cap at MAX_SPEAKERS=3.
- * soft_cap is an RSS memory guard (LRU merge into nearest neighbor).
+ * python/asr_sherpa_lfm/diarization.py is the reference implementation;
+ * this class reproduces it on the sherpa-onnx C API (no extra runtime):
+ *
+ *  - speaker embeddings via SherpaOnnxSpeakerEmbeddingExtractor (band
+ *    fingerprint fallback when no model is configured / available);
+ *  - in-segment speaker change detection (1.5 s windows, 0.75 s hop);
+ *  - duration-aware online clustering (short pieces → nearest voice,
+ *    never open a speaker; sticky only within a gap; soft cap merge);
+ *  - edge-silence trimmed speech spans;
+ *  - pyannote segmentation-3.0 (plain C++) for overlap ranges with the
+ *    partner voice and aizuchi pieces.
+ *
+ * Unbounded speakers (soft_cap is an RSS guard, never suite N=3).
  */
 #ifndef ASR_SHERPA_LFM_DIARIZATION_HPP_
 #define ASR_SHERPA_LFM_DIARIZATION_HPP_
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
+
+#include "asr_sherpa_lfm/segmentation.hpp"
 
 namespace asr_sherpa_lfm {
 
 struct DiarizationOptions {
-  float similarity_threshold = 0.55f;
-  int32_t soft_cap = 32;       /* 0 → default 32 */
-  int32_t max_speakers = 0;    /* 0 = unbounded aside from soft_cap */
+  /* Calibrated for CAM++ (see docs/PHASE14; ERes2Net used 0.35 / 0.20). */
+  float similarity_threshold = 0.45f;
+  float sticky_similarity = 0.30f;
+  int32_t soft_cap = 32;
+  int32_t max_speakers = 0;
   int32_t speaker_memory = 50;
-  float speaker_gap_seconds = 1.0f;
+  float speaker_gap_seconds = 2.5f;
   int32_t sample_rate = 16000;
   int32_t n_bands = 32;
+  /* change detection */
+  bool change_detection = true;
+  float change_window_sec = 1.5f;
+  float change_hop_sec = 0.75f;
+  float change_threshold = 0.30f;
+  float min_piece_sec = 1.0f;
+  float min_new_speaker_sec = 0.6f;
+  float min_update_sec = 0.8f;
+  float trim_silence_db = 30.f;
+  /* segmentation-3.0 */
+  bool seg_overlap = true;
+  float seg_min_overlap_sec = 0.2f;
+  bool seg_aizuchi = true;
+  float seg_min_aizuchi_sec = 0.25f;
+  /* models (empty → fallback / feature off) */
+  std::string embedding_model;
+  std::string segmentation_model;
+  int32_t num_threads = 1;
+};
+
+struct OverlapRange {
+  int32_t start = 0;
+  int32_t end = 0;
+  std::string speaker; /* empty = unknown partner */
+};
+
+/** Labeled sub-span of a VAD segment (samples relative to the segment). */
+struct SpeakerPiece {
+  int32_t start = 0;
+  int32_t end = 0;
+  std::string speaker;
+  int32_t speech_start = -1;
+  int32_t speech_end = -1;
+  std::vector<OverlapRange> overlaps;
 };
 
 class OnlineSpeakerClusterer {
  public:
   explicit OnlineSpeakerClusterer(DiarizationOptions opt = {});
+  ~OnlineSpeakerClusterer();
+  OnlineSpeakerClusterer(const OnlineSpeakerClusterer&) = delete;
+  OnlineSpeakerClusterer& operator=(const OnlineSpeakerClusterer&) = delete;
+
+  /** Load embedding / segmentation models named in the options. */
+  bool LoadModels(std::string* warning);
+  bool EmbeddingLoaded() const;
+  bool SegmentationLoaded() const { return segmenter_.Loaded(); }
 
   void Reset();
   void SetSoftCap(int32_t max_prototypes);
@@ -34,13 +92,18 @@ class OnlineSpeakerClusterer {
     return static_cast<int32_t>(prototypes_.size());
   }
 
-  /** Assign spk_N for a PCM segment; fail-open via gap fill / new id. */
-  std::string Assign(const float* samples,
-                     int32_t num_samples,
-                     double t0,
+  /** Whole-segment label (compat with Phase 2 API). */
+  std::string Assign(const float* samples, int32_t num_samples, double t0,
                      double t1);
 
+  /** Split at speaker changes, label pieces, attach overlaps / aizuchi. */
+  std::vector<SpeakerPiece> LabelSegment(const float* samples,
+                                         int32_t num_samples, double t0);
+
   const DiarizationOptions& Options() const { return opt_; }
+
+  /** L2-normalized embedding (model, else band fingerprint). */
+  std::vector<float> Embed(const float* samples, int32_t n) const;
 
  private:
   struct Prototype {
@@ -50,6 +113,7 @@ class OnlineSpeakerClusterer {
     double last_end = 0.0;
     int64_t touch = 0;
   };
+  struct Extractor;
 
   DiarizationOptions opt_;
   std::vector<Prototype> prototypes_;
@@ -57,14 +121,41 @@ class OnlineSpeakerClusterer {
   int64_t touch_ = 0;
   std::string last_spk_;
   double last_end_ = -1e9;
+  size_t dim_ = 0;
+  std::unique_ptr<Extractor> extractor_;
+  PyannoteSegmenter segmenter_;
 
-  std::vector<float> Embed(const float* samples, int32_t n) const;
-  std::string NewSpeaker(const std::vector<float>& emb, double t1);
+  std::string AssignEmbedding(const std::vector<float>& emb, double t0,
+                              double t1, bool allow_sticky);
+  void Plan(const float* audio, int32_t n,
+            std::vector<std::pair<int32_t, int32_t>>* spans,
+            std::vector<std::vector<float>>* embs) const;
+  std::vector<int32_t> ChangePoints(const float* audio, int32_t n,
+                                    const std::vector<int32_t>& starts,
+                                    int32_t win,
+                                    const std::vector<std::vector<float>>& w,
+                                    int32_t min_piece) const;
+  std::vector<SpeakerPiece> ApplySegmentation(
+      const float* audio, int32_t n, double t0,
+      std::vector<SpeakerPiece> pieces);
+  std::string Partner(const std::vector<float>& emb,
+                      const std::string& primary) const;
+  std::vector<float> Similarities(const std::vector<float>& emb) const;
+  int IndexOf(const std::string& id) const;
+  std::string TouchProto(int index, double t1);
+  std::string UpdateProto(int index, const std::vector<float>& emb, double t1,
+                          double dur);
+  std::string NewSpeaker(const std::vector<float>& emb, double t1, double dur);
   std::string GapOrNew(double t0, double t1);
   void EnforceSoftCap();
-  static void L2Normalize(std::vector<float>* v);
-  static float Dot(const std::vector<float>& a, const std::vector<float>& b);
+  std::vector<float> BandFingerprint(const float* samples, int32_t n) const;
 };
+
+/* Exposed for tests / engine. */
+void L2Normalize(std::vector<float>* v);
+float Dot(const std::vector<float>& a, const std::vector<float>& b);
+void TrimPieces(const float* audio, int32_t n, int32_t sr,
+                std::vector<SpeakerPiece>* pieces, float rel_db);
 
 }  // namespace asr_sherpa_lfm
 

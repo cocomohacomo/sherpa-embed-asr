@@ -1,4 +1,4 @@
-"""Unbounded online speaker clustering (anonymous ``spk_N``).
+"""Unbounded online speaker diarization (anonymous ``spk_N``).
 
 Mirrors suite online cosine centroids (``diarization/streaming.py``) but
 **does not** hard-cap at suite ``MAX_SPEAKERS=3``. Product default is
@@ -9,8 +9,23 @@ Embedding sources:
   2. Lightweight PCM band-energy fingerprint (always available fallback)
 
 Phase 8: gap sticky (lower bar within ``speaker_gap_seconds``) to curb
-oversegmentation; the previous ``best_i < 0`` guard never fired once any
-prototype existed.
+oversegmentation.
+
+Phase 11 (pipeline optimisation):
+
+* **Speaker change detection inside a VAD segment.** Silero merges
+  turns separated by short pauses, so one VAD segment frequently holds
+  several speakers (real-voice eval: 31 turns → 6–11 segments). Labeling
+  the whole segment with one id was the dominant DER term.
+  :meth:`OnlineSpeakerClusterer.label_segment` slides ``change_window_sec``
+  windows, splits where left/right context similarity drops below
+  ``change_threshold``, snaps each cut to the quietest frame and labels
+  each piece.
+* **Duration-aware clustering.** Short pieces neither open a new
+  speaker (``min_new_speaker_sec``) nor move centroids
+  (``min_update_sec``); centroid updates are weighted by speech seconds.
+* **Robustness.** Embedding-dimension mismatches (model ↔ fingerprint
+  fallback) no longer raise from :meth:`assign`.
 """
 
 from __future__ import annotations
@@ -18,9 +33,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Callable, NamedTuple, Optional, Sequence
 
 import numpy as np
+
+Embedder = Callable[[np.ndarray, int], np.ndarray]
 
 
 @dataclass
@@ -39,6 +56,75 @@ class DiarizationConfig:
     speaker_gap_seconds: float = 2.5
     embedding_model: str = ""
     sample_rate: int = 16000
+    # --- Phase 11: in-segment speaker change detection -----------------
+    change_detection: bool = True
+    change_window_sec: float = 1.5
+    change_hop_sec: float = 0.75
+    # cos(left context, right context) below this → speaker change.
+    change_threshold: float = 0.30
+    # Pieces shorter than this are never produced by a split.
+    min_piece_sec: float = 1.0
+    # Pieces shorter than this cannot open a new speaker (noisy emb).
+    min_new_speaker_sec: float = 0.6
+    # Pieces shorter than this do not update centroids.
+    min_update_sec: float = 0.8
+    # Short pieces: True = Phase 11 order (sticky to last speaker first),
+    # False = nearest established voice (aizuchi-friendly).
+    short_piece_sticky: bool = False
+    # Edge-silence trim for speaker-turn timing: frames quieter than the
+    # segment's loud level (p90) minus this many dB. 0 disables.
+    trim_silence_db: float = 30.0
+    # --- Phase 12: overlap (cross-talk / overlapped aizuchi) ---------------
+    # A window (or piece) is "two voices" when its 2nd-best established
+    # speaker scores >= overlap_min_sim and is within overlap_margin of
+    # the best. Never opens a phantom speaker from mixed audio.
+    # Embedding-mixture heuristic (Phase 12 experiment: P≈0.1 / R≈0.05 on
+    # real-voice cross-talk → off; the segmentation model replaces it).
+    overlap_detection: bool = False
+    overlap_min_sim: float = 0.18
+    overlap_margin: float = 0.30
+    # Only speakers with this much speech can be an overlap partner.
+    overlap_min_speaker_sec: float = 2.0
+    # Pieces / overlap ranges up to this long are flagged as backchannel.
+    backchannel_seconds: float = 1.0
+    # --- Phase 12: pyannote segmentation-3.0 (pure NumPy, no 2nd ORT) ------
+    segmentation_model: str = ""
+    # Frames with two local speakers → overlap range + partner voice.
+    seg_overlap: bool = True
+    seg_min_overlap_sec: float = 0.2
+    # Exclusive run of another local speaker inside a piece → aizuchi piece.
+    seg_aizuchi: bool = True
+    seg_min_aizuchi_sec: float = 0.25
+
+
+class SpeakerPiece(NamedTuple):
+    """Labeled sub-span of a VAD segment (samples relative to segment).
+
+    ``start``/``end`` tile the segment (ASR cut points). ``speech_start``
+    / ``speech_end`` trim edge silence (VAD hangover, bridged pauses) for
+    speaker-turn timing.
+    """
+
+    start: int
+    end: int
+    speaker: str
+    speech_start: int = -1
+    speech_end: int = -1
+    # Simultaneous second voice: ((start, end, speaker|None), ...) relative.
+    overlaps: tuple[tuple[int, int, Optional[str]], ...] = ()
+
+
+@dataclass
+class SegmentAnalysis:
+    """Audio-only features of one VAD segment (see ``analyze``)."""
+
+    audio: np.ndarray
+    sample_rate: int
+    spans: list[tuple[int, int]]
+    embeddings: list[Optional[np.ndarray]]
+    window_starts: list[int]
+    window_embeddings: Optional[np.ndarray]
+    seg_classes: Optional[np.ndarray]
 
 
 @dataclass
@@ -60,8 +146,13 @@ class OnlineSpeakerClusterer:
     _touch: int = field(default=0, init=False)
     _last_spk: Optional[str] = field(default=None, init=False)
     _last_end: float = field(default=-1e9, init=False)
-    _embedder: Optional[object] = field(default=None, init=False, repr=False)
+    _dim: int = field(default=0, init=False)
+    _embedder: Optional[Embedder] = field(default=None, init=False, repr=False)
+    _segmenter: Optional[object] = field(default=None, init=False, repr=False)
 
+    # ------------------------------------------------------------------
+    # state
+    # ------------------------------------------------------------------
     def reset(self) -> None:
         """Clear prototypes; keep config / embedder."""
         self._prototypes.clear()
@@ -69,6 +160,7 @@ class OnlineSpeakerClusterer:
         self._touch = 0
         self._last_spk = None
         self._last_end = -1e9
+        self._dim = 0
 
     @property
     def speaker_count(self) -> int:
@@ -79,6 +171,9 @@ class OnlineSpeakerClusterer:
         self.config.soft_cap = 32 if max_prototypes <= 0 else int(max_prototypes)
         self._enforce_soft_cap()
 
+    # ------------------------------------------------------------------
+    # public labeling API
+    # ------------------------------------------------------------------
     def assign(
         self,
         pcm: Sequence[float] | np.ndarray,
@@ -88,55 +183,407 @@ class OnlineSpeakerClusterer:
         """Embed segment PCM and return ``spk_N`` (fail-open → gap / new)."""
         try:
             emb = self.embed(pcm)
-        except Exception:
+        except Exception:  # noqa: BLE001 — fail-open like suite
             return self._gap_or_new(t0, t1)
+        return self.assign_embedding(emb, t0, t1)
 
+    def assign_embedding(
+        self,
+        emb: Optional[np.ndarray],
+        t0: float,
+        t1: float,
+        *,
+        allow_sticky: bool = True,
+    ) -> str:
+        """Cluster one pre-computed embedding spanning ``[t0, t1]``."""
+        return self._assign(emb, t0, t1, allow_sticky=allow_sticky)[0]
+
+    def _assign(
+        self,
+        emb: Optional[np.ndarray],
+        t0: float,
+        t1: float,
+        *,
+        allow_sticky: bool = True,
+    ) -> tuple[str, Optional[str]]:
+        """Return ``(speaker, overlap_partner_or_None)``."""
         if emb is None or emb.size == 0:
-            return self._gap_or_new(t0, t1)
-
+            return self._gap_or_new(t0, t1), None
         emb = _l2_normalize(emb)
-        best_i = -1
-        best_sim = -1.0
-        for i, proto in enumerate(self._prototypes):
-            sim = float(np.dot(emb, proto.centroid))
-            if sim > best_sim:
-                best_sim = sim
-                best_i = i
+        if self._dim and emb.size != self._dim:
+            # Model ↔ fingerprint mix (embedder failed mid-session).
+            return self._gap_or_new(t0, t1), None
+        dur = max(0.0, float(t1) - float(t0))
+        cfg = self.config
 
-        if best_i >= 0 and best_sim >= self.config.similarity_threshold:
-            return self._update_proto(best_i, emb, t1)
+        sims = self._similarities(emb)
+        best_i = int(np.argmax(sims)) if sims.size else -1
+        best_sim = float(sims[best_i]) if best_i >= 0 else -1.0
+
+        if best_i >= 0 and best_sim >= cfg.similarity_threshold:
+            return self._update_proto(best_i, emb, t1, dur), None
+
+        # Too short to trust (aizuchi, fragments): nearest established
+        # voice by similarity — *not* sticky, which would hand a listener's
+        # 「はい」 to the speaker who was just talking.
+        short = best_i >= 0 and dur < cfg.min_new_speaker_sec
+        if short and not cfg.short_piece_sticky:
+            return self._touch_proto(best_i, t1), None
+
+        # Two known voices at once → primary + partner, never a new id.
+        pair = self._mixture(sims)
+        if pair is not None:
+            i1, i2 = pair
+            return (
+                self._touch_proto(i1, t1),
+                self._prototypes[i2].spk_id,
+            )
 
         # Sticky continuation: short pause + near last speaker → reuse.
-        # (Phase 8: replaces dead ``best_i < 0`` gap branch.)
         if (
-            self._last_spk is not None
-            and (t0 - self._last_end) <= self.config.speaker_gap_seconds
+            allow_sticky
+            and self._last_spk is not None
+            and (t0 - self._last_end) <= cfg.speaker_gap_seconds
         ):
             last_i = self._index_of(self._last_spk)
             if last_i >= 0:
-                last_sim = float(
-                    np.dot(emb, self._prototypes[last_i].centroid)
-                )
-                sticky = min(
-                    self.config.sticky_similarity,
-                    self.config.similarity_threshold,
-                )
-                if last_sim >= sticky:
-                    return self._update_proto(last_i, emb, t1)
+                sticky = min(cfg.sticky_similarity, cfg.similarity_threshold)
+                # A fail-open seed (zero centroid) adopts its first voice.
+                seed = not np.any(self._prototypes[last_i].centroid)
+                if seed or float(sims[last_i]) >= sticky:
+                    return self._update_proto(last_i, emb, t1, dur), None
 
-        return self._new_speaker(emb, t1)
+        if short:
+            return self._touch_proto(best_i, t1), None
+        return self._new_speaker(emb, t1, dur), None
 
+    def _mixture(self, sims: np.ndarray) -> Optional[tuple[int, int]]:
+        """Indices (best, second) when ``sims`` looks like two voices."""
+        cfg = self.config
+        if not cfg.overlap_detection or sims.size < 2:
+            return None
+        ok = [
+            i
+            for i, p in enumerate(self._prototypes)
+            if p.weight >= cfg.overlap_min_speaker_sec and np.any(p.centroid)
+        ]
+        if len(ok) < 2:
+            return None
+        order = sorted(ok, key=lambda i: float(sims[i]), reverse=True)
+        i1, i2 = order[0], order[1]
+        s1, s2 = float(sims[i1]), float(sims[i2])
+        if s2 >= cfg.overlap_min_sim and (s1 - s2) <= cfg.overlap_margin:
+            return i1, i2
+        return None
+
+    def label_segment(
+        self,
+        pcm: Sequence[float] | np.ndarray,
+        t0: float,
+        sample_rate: Optional[int] = None,
+    ) -> list[SpeakerPiece]:
+        """Split a VAD segment at speaker changes and label each piece.
+
+        ``t0`` is the absolute start time of ``pcm``. Returned sample
+        offsets are relative to ``pcm`` and tile it contiguously.
+        """
+        return self.label_analyzed(self.analyze(pcm, sample_rate), t0)
+
+    def analyze(
+        self,
+        pcm: Sequence[float] | np.ndarray,
+        sample_rate: Optional[int] = None,
+    ) -> "SegmentAnalysis":
+        """Stateless half of :meth:`label_segment` (thread-safe).
+
+        Window embeddings, change points, piece embeddings and the
+        segmentation frames depend only on the audio, so they can run on a
+        worker pool; :meth:`label_analyzed` then clusters in stream order.
+        """
+        sr = int(sample_rate or self.config.sample_rate)
+        audio = np.asarray(pcm, dtype=np.float32).reshape(-1)
+        n = int(audio.size)
+        if n == 0:
+            return SegmentAnalysis(audio, sr, [], [], [], None, None)
+        try:
+            spans, embs, starts, w_embs = self._plan(audio, sr)
+        except Exception:  # noqa: BLE001 — fail-open: whole segment
+            spans, embs, starts, w_embs = [(0, n)], [None], [], None
+        filled: list[Optional[np.ndarray]] = []
+        for (a, b), emb in zip(spans, embs):
+            if emb is None:
+                try:
+                    emb = self.embed(audio[a:b])
+                except Exception:  # noqa: BLE001
+                    emb = None
+            filled.append(emb)
+        seg_cls = None
+        if self._segmenter is not None and n >= int(0.5 * sr):
+            try:
+                seg_cls = np.asarray(self._segmenter.frames(audio))  # type: ignore[union-attr]
+            except Exception:  # noqa: BLE001 — fail-open: no overlap pass
+                seg_cls = None
+        return SegmentAnalysis(audio, sr, spans, filled, starts, w_embs, seg_cls)
+
+    def label_analyzed(
+        self, analysis: "SegmentAnalysis", t0: float
+    ) -> list[SpeakerPiece]:
+        """Stateful half: cluster pieces in stream order (not thread-safe)."""
+        audio, sr = analysis.audio, analysis.sample_rate
+        spans, embs = analysis.spans, analysis.embeddings
+        starts, w_embs = analysis.window_starts, analysis.window_embeddings
+        if audio.size == 0:
+            return []
+        out: list[SpeakerPiece] = []
+        for k, ((a, b), emb) in enumerate(zip(spans, embs)):
+            p0 = t0 + a / sr
+            p1 = t0 + b / sr
+            # Pieces after a detected change must not stick to the previous.
+            spk, partner = self._assign(emb, p0, p1, allow_sticky=(k == 0))
+            ov = ((a, b, partner),) if partner else ()
+            out.append(SpeakerPiece(a, b, spk, overlaps=ov))
+        out = _merge_adjacent(out)
+        if w_embs is not None and self.config.overlap_detection:
+            out = self._window_overlaps(out, starts, w_embs, sr)
+        if analysis.seg_classes is not None:
+            try:
+                out = self._apply_segmentation(
+                    audio, sr, t0, out, analysis.seg_classes
+                )
+            except Exception:  # noqa: BLE001 — fail-open: keep pieces
+                pass
+        if self.config.trim_silence_db > 0:
+            out = _trim_pieces(audio, sr, out, self.config.trim_silence_db)
+        return out
+
+    # ------------------------------------------------------------------
+    # segmentation-3.0 (overlap + aizuchi)
+    # ------------------------------------------------------------------
+    def try_load_segmentation_model(self, path: str | Path) -> bool:
+        """Load pyannote segmentation-3.0 (NumPy forward; no extra deps)."""
+        path = Path(path)
+        if not path.is_file():
+            return False
+        try:
+            from .segmentation import PyannoteSegmenter
+
+            self._segmenter = PyannoteSegmenter(path)
+            self.config.segmentation_model = str(path)
+            return True
+        except Exception:  # noqa: BLE001
+            self._segmenter = None
+            return False
+
+    def _apply_segmentation(
+        self,
+        audio: np.ndarray,
+        sr: int,
+        t0: float,
+        pieces: list[SpeakerPiece],
+        cls: np.ndarray,
+    ) -> list[SpeakerPiece]:
+        from .segmentation import FRAME_SHIFT, POWERSET, frame_to_sample
+
+        cfg = self.config
+        n_frames = cls.size
+        # Sample span of each frame (centre ± shift/2), clipped.
+        f_lo = np.clip(
+            np.array([frame_to_sample(f) - FRAME_SHIFT // 2 for f in range(n_frames)]),
+            0,
+            audio.size,
+        )
+        f_hi = np.clip(f_lo + FRAME_SHIFT, 0, audio.size)
+        out: list[SpeakerPiece] = []
+        for piece in pieces:
+            inside = (f_lo >= piece.start) & (f_hi <= piece.end)
+            idx = np.flatnonzero(inside)
+            if idx.size == 0:
+                out.append(piece)
+                continue
+            # Dominant local speaker = most exclusive frames in the piece.
+            excl = np.zeros(3)
+            for c in cls[idx]:
+                if len(POWERSET[c]) == 1:
+                    excl[POWERSET[c][0]] += 1
+            dom = int(np.argmax(excl)) if excl.any() else -1
+            new_ov = list(piece.overlaps)
+            if cfg.seg_overlap and dom >= 0:
+                new_ov.extend(
+                    self._seg_overlaps(audio, sr, piece, cls, idx, f_lo, f_hi, dom)
+                )
+            piece = piece._replace(overlaps=tuple(new_ov))
+            if cfg.seg_aizuchi and dom >= 0:
+                out.extend(
+                    self._seg_aizuchi(audio, sr, t0, piece, cls, idx, f_lo, f_hi, dom)
+                )
+            else:
+                out.append(piece)
+        return out
+
+    def _runs(
+        self, mask: np.ndarray, idx: np.ndarray, min_frames: int
+    ) -> list[tuple[int, int]]:
+        """Contiguous runs (frame indices into ``idx``) of True."""
+        runs: list[tuple[int, int]] = []
+        start = None
+        for j, ok in enumerate(mask):
+            if ok and start is None:
+                start = j
+            elif not ok and start is not None:
+                if j - start >= min_frames:
+                    runs.append((int(idx[start]), int(idx[j - 1]) + 1))
+                start = None
+        if start is not None and len(mask) - start >= min_frames:
+            runs.append((int(idx[start]), int(idx[-1]) + 1))
+        return runs
+
+    def _partner(
+        self, emb: Optional[np.ndarray], primary: str
+    ) -> Optional[str]:
+        """Most similar *other* known voice for an overlapped / short run."""
+        if emb is None or emb.size == 0 or not self._prototypes:
+            return None
+        sims = self._similarities(_l2_normalize(emb))
+        best, best_sim = None, -1.0
+        for i, p in enumerate(self._prototypes):
+            if p.spk_id == primary or not np.any(p.centroid):
+                continue
+            if float(sims[i]) > best_sim:
+                best, best_sim = p.spk_id, float(sims[i])
+        return best
+
+    def _seg_overlaps(self, audio, sr, piece, cls, idx, f_lo, f_hi, dom):
+        from .segmentation import FRAME_SHIFT, POWERSET
+
+        cfg = self.config
+        min_frames = max(1, int(cfg.seg_min_overlap_sec * sr / FRAME_SHIFT))
+        two = np.array([len(POWERSET[c]) == 2 and dom in POWERSET[c] for c in cls[idx]])
+        found: list[tuple[int, int, str]] = []
+        for a, b in self._runs(two, idx, min_frames):
+            others = {o for c in cls[a:b] for o in POWERSET[c] if o != dom}
+            partner_local = min(others) if others else None
+            # Prefer the partner's exclusive frames in the segment for identity.
+            emb = None
+            if partner_local is not None:
+                excl = np.flatnonzero(
+                    np.array([POWERSET[c] == (partner_local,) for c in cls])
+                )
+                if excl.size * FRAME_SHIFT >= int(0.4 * sr):
+                    clip = np.concatenate([audio[f_lo[f] : f_hi[f]] for f in excl])
+                    emb = self.embed(clip)
+            if emb is None:
+                emb = self.embed(audio[f_lo[a] : f_hi[b - 1]])
+            # Unknown partner (no second known voice yet) still flags the
+            # range — suite parity for ``overlapped`` / ``overlap_ranges``.
+            spk = self._partner(emb, piece.speaker)
+            found.append((int(f_lo[a]), int(f_hi[b - 1]), spk))
+        return found
+
+    def _seg_aizuchi(self, audio, sr, t0, piece, cls, idx, f_lo, f_hi, dom):
+        """Split exclusive runs of another local speaker out of ``piece``."""
+        from .segmentation import FRAME_SHIFT, POWERSET
+
+        cfg = self.config
+        min_frames = max(1, int(cfg.seg_min_aizuchi_sec * sr / FRAME_SHIFT))
+        other = np.array(
+            [len(POWERSET[c]) == 1 and POWERSET[c][0] != dom for c in cls[idx]]
+        )
+        runs = self._runs(other, idx, min_frames)
+        if not runs:
+            return [piece]
+        out: list[SpeakerPiece] = []
+        cursor = piece.start
+        pi = self._index_of(piece.speaker)
+        frag = int(0.2 * sr)  # never leave sub-0.2 s fragments
+        for a, b in runs:
+            lo, hi = int(f_lo[a]), int(f_hi[b - 1])
+            if lo - cursor < frag:
+                lo = cursor
+            if piece.end - hi < frag:
+                hi = piece.end
+            if hi - lo > int(cfg.min_piece_sec * sr) * 2:
+                continue  # long run: change detection's job, not aizuchi
+            emb = self.embed(audio[lo:hi])
+            sims = self._similarities(_l2_normalize(emb)) if emb.size else np.zeros(0)
+            spk = self._partner(emb, piece.speaker)
+            if spk is None or pi < 0:
+                continue
+            si = self._index_of(spk)
+            # Only when the voice really is closer to the partner.
+            if sims.size and float(sims[si]) <= float(sims[pi]):
+                continue
+            if lo > cursor:
+                out.append(piece._replace(start=cursor, end=lo, overlaps=_clip_ov(piece.overlaps, cursor, lo)))
+            out.append(SpeakerPiece(lo, hi, spk))
+            self._touch_proto(si, t0 + hi / sr)
+            cursor = hi
+        if not out:
+            return [piece]
+        if cursor < piece.end:
+            out.append(piece._replace(start=cursor, end=piece.end, overlaps=_clip_ov(piece.overlaps, cursor, piece.end)))
+        if pi >= 0:
+            self._touch_proto(pi, t0 + piece.end / sr)
+        return out
+
+    def _window_overlaps(
+        self,
+        pieces: list[SpeakerPiece],
+        starts: list[int],
+        w_embs: np.ndarray,
+        sr: int,
+    ) -> list[SpeakerPiece]:
+        """Flag windows whose embedding mixes the piece speaker + another."""
+        cfg = self.config
+        win = int(cfg.change_window_sec * sr)
+        hop = max(1, int(cfg.change_hop_sec * sr))
+        idx = {p.spk_id: i for i, p in enumerate(self._prototypes)}
+        found: dict[int, list[tuple[int, int, str]]] = {}
+        for s, emb in zip(starts, w_embs):
+            center = s + win // 2
+            k = next(
+                (j for j, p in enumerate(pieces) if p.start <= center < p.end),
+                -1,
+            )
+            if k < 0 or pieces[k].overlaps:
+                continue
+            primary = idx.get(pieces[k].speaker, -1)
+            pair = self._mixture(self._similarities(_l2_normalize(emb)))
+            if pair is None or primary not in pair:
+                continue
+            other = pair[1] if pair[0] == primary else pair[0]
+            lo = max(pieces[k].start, s + (win - hop) // 2)
+            hi = min(pieces[k].end, s + (win + hop) // 2)
+            if hi > lo:
+                found.setdefault(k, []).append(
+                    (lo, hi, self._prototypes[other].spk_id)
+                )
+        if not found:
+            return pieces
+        out = list(pieces)
+        for k, ranges in found.items():
+            merged: list[tuple[int, int, str]] = []
+            for lo, hi, spk in sorted(ranges):
+                if merged and merged[-1][2] == spk and lo <= merged[-1][1]:
+                    merged[-1] = (merged[-1][0], max(hi, merged[-1][1]), spk)
+                else:
+                    merged.append((lo, hi, spk))
+            out[k] = out[k]._replace(overlaps=tuple(merged))
+        return out
+
+    # ------------------------------------------------------------------
+    # embeddings
+    # ------------------------------------------------------------------
     def embed(self, pcm: Sequence[float] | np.ndarray) -> np.ndarray:
         """Return L2-normalized embedding (model or band fingerprint)."""
         audio = np.asarray(pcm, dtype=np.float32).reshape(-1)
-        if audio.size == 0:
-            return np.zeros(32, dtype=np.float32)
-        if self._embedder is not None:
+        if self._embedder is not None and audio.size:
             try:
                 vec = self._embedder(audio, self.config.sample_rate)
                 return _l2_normalize(np.asarray(vec, dtype=np.float32))
-            except Exception:
+            except Exception:  # noqa: BLE001
                 pass
+        if audio.size == 0:
+            return np.zeros(0, dtype=np.float32)
         return _band_energy_fingerprint(audio, self.config.sample_rate)
 
     def try_load_embedding_model(self, path: str | Path) -> bool:
@@ -163,9 +610,114 @@ class OnlineSpeakerClusterer:
             self._embedder = _run
             self.config.embedding_model = str(path)
             return True
-        except Exception:
+        except Exception:  # noqa: BLE001
             self._embedder = None
             return False
+
+    # ------------------------------------------------------------------
+    # change detection
+    # ------------------------------------------------------------------
+    def _plan(
+        self, audio: np.ndarray, sr: int
+    ) -> tuple[
+        list[tuple[int, int]],
+        list[Optional[np.ndarray]],
+        list[int],
+        Optional[np.ndarray],
+    ]:
+        """Pieces, their embeddings (None → embed later), window grid."""
+        cfg = self.config
+        n = int(audio.size)
+        win = int(cfg.change_window_sec * sr)
+        hop = max(1, int(cfg.change_hop_sec * sr))
+        min_piece = int(cfg.min_piece_sec * sr)
+        can_split = cfg.change_detection and n >= max(2 * min_piece, win + hop)
+        # Overlap windows only pay off once two partners exist.
+        # Stateless (thread-safe): do not consult prototypes here.
+        want_ov = cfg.overlap_detection and n >= win + hop
+        if self._embedder is None or win <= 0 or not (can_split or want_ov):
+            return [(0, n)], [None], [], None
+
+        starts = list(range(0, n - win + 1, hop))
+        if starts[-1] + win < n:
+            starts.append(n - win)  # tail-aligned last window
+        w_embs = np.stack([self.embed(audio[s : s + win]) for s in starts])
+
+        cuts = (
+            self._change_points(audio, sr, starts, win, w_embs, min_piece)
+            if can_split
+            else []
+        )
+        bounds = [0, *cuts, n]
+        spans = [(bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1)]
+        embs: list[Optional[np.ndarray]] = []
+        for a, b in spans:
+            inside = [
+                i for i, s in enumerate(starts) if s >= a and s + win <= b
+            ]
+            embs.append(
+                _l2_normalize(w_embs[inside].mean(axis=0)) if inside else None
+            )
+        return spans, embs, starts, w_embs
+
+    def _change_points(
+        self,
+        audio: np.ndarray,
+        sr: int,
+        starts: list[int],
+        win: int,
+        w_embs: np.ndarray,
+        min_piece: int,
+    ) -> list[int]:
+        """Greedy lowest-similarity cuts between non-overlapping contexts."""
+        cfg = self.config
+        n = int(audio.size)
+        cands: list[tuple[float, int]] = []
+        for i, s in enumerate(starts):
+            b = s + win  # boundary at end of window i
+            if b < min_piece or n - b < min_piece:
+                continue
+            left = [j for j, sj in enumerate(starts) if sj + win <= b][-2:]
+            right = [j for j, sj in enumerate(starts) if sj >= b][:2]
+            if not left or not right:
+                continue
+            lv = _l2_normalize(w_embs[left].mean(axis=0))
+            rv = _l2_normalize(w_embs[right].mean(axis=0))
+            sim = float(np.dot(lv, rv))
+            if sim < cfg.change_threshold:
+                cands.append((sim, b))
+        cuts: list[int] = []
+        for _sim, b in sorted(cands):
+            if all(abs(b - c) >= min_piece for c in cuts):
+                cuts.append(b)
+        # Snap to the quietest 20 ms frame within ±hop/2 of each cut.
+        hop = int(cfg.change_hop_sec * sr)
+        snapped = sorted(
+            _quietest(audio, c, hop // 2, int(0.02 * sr)) for c in cuts
+        )
+        out: list[int] = []
+        prev = 0
+        for c in snapped:
+            if c - prev >= min_piece // 2 and n - c >= min_piece // 2:
+                out.append(c)
+                prev = c
+        return out
+
+    # ------------------------------------------------------------------
+    # prototypes
+    # ------------------------------------------------------------------
+    def _similarities(self, emb: np.ndarray) -> np.ndarray:
+        if not self._prototypes:
+            return np.zeros(0, dtype=np.float32)
+        return np.array(
+            [
+                float(np.dot(p.centroid, emb))
+                if p.centroid.size == emb.size
+                else 0.0  # fail-open seed of unknown dim
+                for p in self._prototypes
+            ],
+            dtype=np.float32,
+        )
 
     def _index_of(self, spk_id: str) -> int:
         for i, proto in enumerate(self._prototypes):
@@ -173,36 +725,48 @@ class OnlineSpeakerClusterer:
                 return i
         return -1
 
+    def _touch_proto(self, index: int, t1: float) -> str:
+        proto = self._prototypes[index]
+        self._touch += 1
+        proto.touch = self._touch
+        proto.last_end = max(proto.last_end, t1)
+        self._last_spk = proto.spk_id
+        self._last_end = t1
+        return proto.spk_id
+
     def _update_proto(
         self,
         index: int,
         emb: np.ndarray,
         t1: float,
+        dur: float = 1.0,
     ) -> str:
         proto = self._prototypes[index]
-        mem = max(1, self.config.speaker_memory)
-        # Weighted running mean capped by speaker_memory (suite-like).
-        w = min(proto.weight, float(mem - 1))
-        proto.centroid = _l2_normalize(
-            (proto.centroid * w + emb) / (w + 1.0)
-        )
-        proto.weight = w + 1.0
-        proto.last_end = t1
-        self._touch += 1
-        proto.touch = self._touch
-        self._last_spk = proto.spk_id
-        self._last_end = t1
-        return proto.spk_id
+        if dur >= self.config.min_update_sec:
+            mem = float(max(1, self.config.speaker_memory))
+            # Duration-weighted running mean capped by speaker_memory.
+            w = min(proto.weight, mem)
+            add = max(dur, 1e-3)
+            if proto.centroid.size != emb.size or not np.any(proto.centroid):
+                proto.centroid = emb.copy()  # fail-open seed → real voice
+            else:
+                proto.centroid = _l2_normalize(
+                    proto.centroid * w + emb * add
+                )
+            proto.weight = w + add
+        return self._touch_proto(index, t1)
 
-    def _new_speaker(self, emb: np.ndarray, t1: float) -> str:
+    def _new_speaker(self, emb: np.ndarray, t1: float, dur: float = 1.0) -> str:
         spk_id = f"spk_{self._next_id}"
         self._next_id += 1
         self._touch += 1
+        if not self._dim and np.any(emb):
+            self._dim = int(emb.size)
         self._prototypes.append(
             _Prototype(
                 spk_id=spk_id,
                 centroid=emb.copy(),
-                weight=1.0,
+                weight=max(dur, 1e-3),
                 last_end=t1,
                 touch=self._touch,
             )
@@ -219,10 +783,10 @@ class OnlineSpeakerClusterer:
         ):
             self._last_end = t1
             return self._last_spk
-        # Unknown → new anonymous id with zero embedding seed.
-        emb = np.zeros(32, dtype=np.float32)
-        emb[0] = 1.0
-        return self._new_speaker(_l2_normalize(emb), t1)
+        # Unknown voice → new id with an all-zero (unmatchable) centroid;
+        # the first real embedding routed to it becomes the seed.
+        dim = self._dim or 1
+        return self._new_speaker(np.zeros(dim, dtype=np.float32), t1, 0.0)
 
     def _enforce_soft_cap(self) -> None:
         """Soft memory guard: merge least-recent into nearest neighbor.
@@ -247,18 +811,93 @@ class OnlineSpeakerClusterer:
                 break
             best = max(
                 others,
-                key=lambda p: float(np.dot(victim.centroid, p.centroid)),
+                key=lambda p: float(np.dot(victim.centroid, p.centroid))
+                if p.centroid.size == victim.centroid.size
+                else -1.0,
             )
-            w = best.weight + victim.weight
-            best.centroid = _l2_normalize(
-                (best.centroid * best.weight + victim.centroid * victim.weight)
-                / w
-            )
-            best.weight = w
+            if best.centroid.size == victim.centroid.size:
+                w = best.weight + victim.weight
+                if w > 0:
+                    best.centroid = _l2_normalize(
+                        best.centroid * best.weight
+                        + victim.centroid * victim.weight
+                    )
+                best.weight = w
             best.last_end = max(best.last_end, victim.last_end)
             self._prototypes = [p for p in self._prototypes if p is not victim]
             if self._last_spk == victim.spk_id:
                 self._last_spk = best.spk_id
+
+
+def _clip_ov(
+    ovs: tuple[tuple[int, int, str], ...], lo: int, hi: int
+) -> tuple[tuple[int, int, str], ...]:
+    return tuple(
+        (max(a, lo), min(b, hi), s) for a, b, s in ovs if min(b, hi) > max(a, lo)
+    )
+
+
+def _trim_pieces(
+    audio: np.ndarray,
+    sr: int,
+    pieces: list[SpeakerPiece],
+    rel_db: float,
+    margin_sec: float = 0.05,
+) -> list[SpeakerPiece]:
+    """Attach edge-trimmed speech spans (never empty, never widened)."""
+    frame = max(1, int(0.02 * sr))
+    nf = audio.size // frame
+    if nf < 3:
+        return pieces
+    rms = np.sqrt(
+        np.mean(audio[: nf * frame].reshape(nf, frame) ** 2, axis=1) + 1e-12
+    )
+    db = 20.0 * np.log10(rms)
+    floor = float(np.percentile(db, 90)) - float(rel_db)
+    voiced = db > floor
+    margin = int(margin_sec * sr)
+    out: list[SpeakerPiece] = []
+    for p in pieces:
+        f0 = p.start // frame
+        f1 = min(nf, -(-p.end // frame))
+        idx = np.flatnonzero(voiced[f0:f1])
+        if idx.size == 0:
+            out.append(p._replace(speech_start=p.start, speech_end=p.end))
+            continue
+        s0 = max(p.start, (f0 + int(idx[0])) * frame - margin)
+        s1 = min(p.end, (f0 + int(idx[-1]) + 1) * frame + margin)
+        if s1 <= s0:
+            s0, s1 = p.start, p.end
+        out.append(p._replace(speech_start=s0, speech_end=s1))
+    return out
+
+
+def _merge_adjacent(pieces: list[SpeakerPiece]) -> list[SpeakerPiece]:
+    """Coalesce consecutive pieces that ended up with the same speaker."""
+    out: list[SpeakerPiece] = []
+    for p in pieces:
+        if out and out[-1].speaker == p.speaker and out[-1].end == p.start:
+            out[-1] = SpeakerPiece(
+                out[-1].start,
+                p.end,
+                p.speaker,
+                overlaps=out[-1].overlaps + p.overlaps,
+            )
+        else:
+            out.append(p)
+    return out
+
+
+def _quietest(audio: np.ndarray, center: int, radius: int, frame: int) -> int:
+    """Sample index of the lowest-energy frame near ``center``."""
+    lo = max(0, center - radius)
+    hi = min(audio.size - frame, center + radius)
+    if frame <= 0 or hi <= lo:
+        return center
+    seg = audio[lo : hi + frame].astype(np.float64) ** 2
+    csum = np.concatenate(([0.0], np.cumsum(seg)))
+    energy = csum[frame:] - csum[:-frame]
+    return lo + int(np.argmin(energy[: hi - lo + 1])) + frame // 2
 
 
 def _l2_normalize(vec: np.ndarray) -> np.ndarray:

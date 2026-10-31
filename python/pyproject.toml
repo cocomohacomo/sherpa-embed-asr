@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "asr-sherpa-lfm-harness"
-version = "0.4.0"
+version = "0.8.0"
 description = "RTF/CER/suite comparison harness for asr-sherpa-lfm (not the product API)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -19,8 +19,16 @@ cer = [
   "soundfile>=0.12",
   "huggingface_hub>=0.20",
 ]
+# community-1 opt-in only. On Windows pip onnxruntime shares the DLL name
+# with sherpa-onnx's bundled ORT: it must not be newer (same major, minor ≤)
+# or community-1 is refused (native_runtime.ort_coexistence). Overlap /
+# aizuchi on the default path need NO extra: segmentation runs in NumPy.
 diarization = [
   "onnxruntime>=1.17",
+]
+mic = [
+  # Optional: LiveTranscriber / capture.sounddevice_opener only.
+  "sounddevice>=0.4",
 ]
 polish = [
   # Optional in-process fallback; primary path is tools/llama.cpp (≥b11938).

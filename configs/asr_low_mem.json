@@ -42,9 +42,9 @@
     "enabled": false,
     "max_speakers": 0,
     "soft_cap": 8,
-    "similarity_threshold": 0.55,
+    "similarity_threshold": 0.45,
     "speaker_memory": 8,
     "speaker_gap_seconds": 1.0,
-    "embedding_model": "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+    "embedding_model": "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
   }
 }

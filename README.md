@@ -8,7 +8,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 | Targets | RTF ≤ 1.2 · CER < 0.1 · ~3.8 GB laptop (i5-10310U / UHD / OpenVINO) |
 | Baseline compare | [whisper-diarization-suite](https://github.com/cocomohacomo/whisper-diarization-suite) |
 
-## Phase 5 (this tree)
+## Phases (this tree)
 
 - Phase 1–2: C ABI + VAD + JA Zipformer + CER gate + target-PC compare harness
 - Phase 3: speaker embedding + DER (`python -m asr_sherpa_lfm.der_eval`)
@@ -19,6 +19,10 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - **Phase 8**: 過分割抑制 + suite vs embedding 比較 / バッチ suite opt-in ([docs/PHASE8_DER_QUALITY.md](docs/PHASE8_DER_QUALITY.md))
 - **Phase 9**: 実会議 JA DER — 合成ミーティング + ローカル suite 同式計測 ([docs/PHASE9_JA_MEETING_DER.md](docs/PHASE9_JA_MEETING_DER.md))
 - **Phase 10**: community-1 移植 + 製品 diar 既定化（Suite checkout 不要）([docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DEFAULT.md))
+- **Phase 11**: 構成検証 + 話者分離パイプライン最適化 — VAD 区間内の話者変化分割・numpy リング・VAD ドリフト修正（実音声 DER 0.73→0.20）([docs/PHASE11_DIAR_PIPELINE_OPT.md](docs/PHASE11_DIAR_PIPELINE_OPT.md))
+- **Phase 12**: Suite 上位互換の検証 — 重なり（相手話者付き, NumPy segmentation-3.0）・相槌・`StreamingSession`・単一ネイティブランタイム（DLL 衝突の事前拒否）([docs/PHASE12_SUITE_SUPERSET.md](docs/PHASE12_SUITE_SUPERSET.md))
+- **Phase 13**: 捨てない並列ストリーミング — spill、区間間並列（逐次と出力一致）、録音・ジャーナル/復旧・再接続・一時停止・診断・辞書/句読点 ([docs/PHASE13_ZERO_LOSS_PARALLEL.md](docs/PHASE13_ZERO_LOSS_PARALLEL.md))
+- **Phase 14**: 長区間の途中確定（遅延 p90 11.5→5.3 s）・C ABI 全移植（Python とイベント完全一致）・CAM++ 埋め込み（実音声 DER 0.128→0.089）・ポーズ考慮句読点モデル ([docs/PHASE14_NATIVE_LATENCY_MODELS.md](docs/PHASE14_NATIVE_LATENCY_MODELS.md))
 
 ## Quick start
 
@@ -79,6 +83,7 @@ python -m asr_sherpa_lfm.cer_eval --corpus jsut_basic5000 --limit 20 --root . --
 
 ```bash
 # Product diar default = embedding (Phase 8). community-1 is opt-in.
+# Embedding + pyannote segmentation-3.0 (overlap/aizuchi; NumPy, no pip ORT)
 ASR_FETCH_EMBEDDING=1 ./scripts/fetch_models.sh
 # Optional vendored community-1 models (batch / experimental E2E):
 # ASR_FETCH_COMMUNITY1=1 ./scripts/fetch_models.sh

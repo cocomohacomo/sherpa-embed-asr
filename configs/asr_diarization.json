@@ -4,9 +4,19 @@
   "provider_fallback": "cpu",
   "sample_rate": 16000,
   "num_threads_asr": 2,
+  "parallel_workers": 0,
+  "punctuation": "model",
+  "punct_model_path": "configs/punct_ja_cv.tsv",
+  "early_commit_sec": 8.0,
+  "early_commit_quiet_db": 35.0,
+  "dictionary_path": "",
   "enable_diarization": true,
   "max_speakers": 0,
   "polish_level": "off",
+  "turns": {
+    "absorb_backchannel": true,
+    "backchannel_seconds": 1.0
+  },
   "rtf_warn_threshold": 1.2,
   "vad": {
     "model": "models/silero_vad.int8.onnx",
@@ -29,10 +39,21 @@
     "speaker_embedding": "encoder_mean",
     "max_speakers": 0,
     "soft_cap": 12,
-    "similarity_threshold": 0.35,
-    "sticky_similarity": 0.20,
+    "similarity_threshold": 0.45,
+    "sticky_similarity": 0.30,
     "speaker_memory": 50,
     "speaker_gap_seconds": 2.5,
-    "embedding_model": "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+    "change_detection": true,
+    "change_threshold": 0.30,
+    "change_window_sec": 1.5,
+    "change_hop_sec": 0.75,
+    "min_piece_sec": 1.0,
+    "overlap_detection": false,
+    "segmentation_model": "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
+    "seg_overlap": true,
+    "seg_aizuchi": true,
+    "overlap_min_sim": 0.18,
+    "overlap_margin": 0.30,
+    "embedding_model": "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
   }
 }

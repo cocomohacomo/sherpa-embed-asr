@@ -8,6 +8,7 @@
 #include "asr_sherpa_lfm/asr_c_api.h"
 #include "asr_sherpa_lfm/diarization.hpp"
 #include "asr_sherpa_lfm/polish.hpp"
+#include "asr_sherpa_lfm/turns.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -16,6 +17,8 @@
 #include <vector>
 
 namespace asr_sherpa_lfm {
+
+struct TurnEventNative;
 
 struct EngineStats {
   double audio_sec_total = 0.0;
@@ -34,7 +37,7 @@ class Engine {
   Engine(const Engine&) = delete;
   Engine& operator=(const Engine&) = delete;
 
-  bool Init(const AsrConfig& config);
+  bool Init(const AsrConfig& config, const char* options = nullptr);
   void SetCallback(AsrEventCallback callback, void* user_data);
   bool PushPcm(const float* samples, int32_t num_samples);
   bool Flush();
@@ -68,14 +71,22 @@ class Engine {
   std::mutex emit_mu_;
   std::unique_ptr<OnlineSpeakerClusterer> diarizer_;
   std::unique_ptr<PolishRuntime> polish_;
-  std::string last_spk_id_;
   std::string last_polish_text_;  /* backing store for async event text */
 
   void Emit(const AsrEvent& event);
-  void DecodeBuffer(const std::vector<float>& pcm,
-                    double t0,
-                    double t1,
-                    bool is_final);
+  void DecodePartial(const std::vector<float>& pcm, double t0, double t1);
+  void FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_start,
+                    int64_t pad_end, const std::vector<float>* fallback);
+  void FinalizeAudio(const std::vector<float>& audio, double audio_t0,
+                     double speech_t0, double speech_t1);
+  void EmitFinal(const float* audio, int32_t n, double t0, double t1,
+                 double speech_t0, double speech_t1, const std::string& spk,
+                 const std::vector<OverlapRange>& overlaps, double base_t0,
+                 int32_t speaker_count);
+  std::string RunAsr(const float* audio, int32_t n, double* wall_sec,
+                     std::vector<float>* char_times = nullptr);
+  void MaybeEarlyCommit(int64_t end);
+  void EmitTurns(const std::vector<TurnEventNative>& evs);
 };
 
 }  // namespace asr_sherpa_lfm

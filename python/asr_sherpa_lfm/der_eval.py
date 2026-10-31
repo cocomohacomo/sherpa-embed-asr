@@ -115,7 +115,10 @@ def collect_hyp_turns(
         et = ev.get("type")
         t0 = float(ev.get("t0") or 0.0)
         t1 = float(ev.get("t1") or 0.0)
-        if et == "speaker":
+        if et == "overlap" and not ev.get("spk_id"):
+            return  # overlap flagged but partner voice unknown
+        if et in ("speaker", "overlap"):
+            # overlap = second simultaneous voice (Phase 12).
             spk = str(ev.get("spk_id") or "spk_0")
             speaker_turns.append((t0, t1, spk))
         elif et == "final":
@@ -212,6 +215,34 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         default=None,
         help="Override diarization.speaker_gap_seconds",
+    )
+    parser.add_argument(
+        "--change-threshold",
+        type=float,
+        default=None,
+        help="Override diarization.change_threshold (Phase 11)",
+    )
+    parser.add_argument(
+        "--no-change-detection",
+        action="store_true",
+        help="Disable in-segment speaker change split (Phase 8 behaviour)",
+    )
+    parser.add_argument(
+        "--early-commit-sec",
+        type=float,
+        default=None,
+        help="Override early_commit_sec (0 disables; Phase 14)",
+    )
+    parser.add_argument(
+        "--parallel-workers",
+        type=int,
+        default=None,
+        help="Override parallel_workers (1 = serial)",
+    )
+    parser.add_argument(
+        "--no-overlap-detection",
+        action="store_true",
+        help="Disable second-voice (overlap) detection (Phase 11 behaviour)",
     )
     parser.add_argument(
         "--soft-cap",
@@ -388,6 +419,16 @@ def main(argv: list[str] | None = None) -> int:
             cfg.diarization_gap_seconds = float(args.gap_sec)
         if args.soft_cap is not None:
             cfg.diarization_soft_cap = int(args.soft_cap)
+        if args.change_threshold is not None:
+            cfg.diarization_change_threshold = float(args.change_threshold)
+        if args.no_change_detection:
+            cfg.diarization_change_detection = False
+        if args.early_commit_sec is not None:
+            cfg.early_commit_sec = float(args.early_commit_sec)
+        if args.parallel_workers is not None:
+            cfg.parallel_workers = int(args.parallel_workers)
+        if args.no_overlap_detection:
+            cfg.diarization_overlap_detection = False
         if args.community1_model_dir is not None:
             cfg.community1_model_dir = str(args.community1_model_dir)
         cfg.emit_partials = False

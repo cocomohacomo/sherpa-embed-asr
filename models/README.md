@@ -8,7 +8,7 @@ Large ONNX / archives are gitignored — never commit them.
 | `silero_vad.int8.onnx` | Silero VAD |
 | `sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/` | JA Zipformer INT8 (+ decoder fp32) |
 | `diarization/` | community-1 segmentation + embedding (**opt-in**; not product default) |
-| `3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx` | Embedding fallback (**opt-in**) |
+| `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` | Embedding fallback (**opt-in**) |
 
 ## Fetch (Windows)
 

@@ -10,7 +10,10 @@
 #define ASR_SHERPA_LFM_HAS_SHERPA 0
 #endif
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -25,9 +28,7 @@ namespace {
 
 constexpr int32_t kSampleRate = 16000;
 constexpr int32_t kVadWindow = 512;
-constexpr const char* kVersion = "0.2.0-phase2";
-constexpr const char* kDefaultProvider =
-    "openvino:configs/openvino-cpu.config";
+constexpr const char* kDefaultProvider = "cpu"; /* OpenVINO is opt-in */
 
 std::string JoinPath(const std::string& dir, const std::string& name) {
   if (dir.empty()) {
@@ -60,28 +61,131 @@ std::string ProviderBase(const std::string& provider) {
 
 }  // namespace
 
+struct EngineOptionsNative {
+  /* Product defaults = configs/asr_diarization.json (relative to cwd). */
+  std::string embedding_model = "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx";
+  std::string segmentation_model = "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx";
+  double early_commit_quiet_db = 35.0;
+  double early_commit_sec = 8.0;
+  double early_commit_guard_sec = 1.0;
+  float vad_threshold = 0.35f;
+  float vad_min_silence = 0.25f;
+  float vad_min_speech = 0.1f;
+  double speech_pad_sec = 0.35;
+  int punctuation = 2; /* 0 off, 1 rule, 2 model (falls back to rule) */
+  std::string punct_model = "configs/punct_ja_cv.tsv";
+  bool emit_partials = true;
+  DiarizationOptions dia;
+  TurnOptionsNative turns;
+};
+
+namespace {
+
+bool ParseBool(const std::string& v) {
+  return v == "1" || v == "true" || v == "yes" || v == "on" || v == "rule";
+}
+
+/* key=value;key=value (also newline separated). Unknown keys → *unknown. */
+void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown) {
+  if (!text) return;
+  std::string s(text);
+  size_t pos = 0;
+  while (pos <= s.size()) {
+    size_t end = s.find_first_of(";\n", pos);
+    if (end == std::string::npos) end = s.size();
+    std::string item = TrimAscii(s.substr(pos, end - pos));
+    pos = end + 1;
+    if (item.empty()) continue;
+    const size_t eq = item.find('=');
+    if (eq == std::string::npos) {
+      *unknown += item + " ";
+      continue;
+    }
+    const std::string k = TrimAscii(item.substr(0, eq));
+    const std::string v = TrimAscii(item.substr(eq + 1));
+    const double d = std::atof(v.c_str());
+    if (k == "embedding_model") o->embedding_model = v;
+    else if (k == "segmentation_model") o->segmentation_model = v;
+    else if (k == "early_commit_sec") o->early_commit_sec = d;
+    else if (k == "early_commit_guard_sec") o->early_commit_guard_sec = d;
+    else if (k == "early_commit_quiet_db") o->early_commit_quiet_db = d;
+    else if (k == "vad_threshold") o->vad_threshold = static_cast<float>(d);
+    else if (k == "vad_min_silence") o->vad_min_silence = static_cast<float>(d);
+    else if (k == "vad_min_speech") o->vad_min_speech = static_cast<float>(d);
+    else if (k == "speech_pad_sec") o->speech_pad_sec = d;
+    else if (k == "punctuation") o->punctuation = v == "model" ? 2 : (v == "off" || v == "0" ? 0 : 1);
+    else if (k == "punct_model") o->punct_model = v;
+    else if (k == "emit_partials") o->emit_partials = ParseBool(v);
+    else if (k == "similarity_threshold") o->dia.similarity_threshold = static_cast<float>(d);
+    else if (k == "sticky_similarity") o->dia.sticky_similarity = static_cast<float>(d);
+    else if (k == "change_threshold") o->dia.change_threshold = static_cast<float>(d);
+    else if (k == "change_detection") o->dia.change_detection = ParseBool(v);
+    else if (k == "seg_overlap") o->dia.seg_overlap = ParseBool(v);
+    else if (k == "seg_aizuchi") o->dia.seg_aizuchi = ParseBool(v);
+    else if (k == "speaker_gap_seconds") o->dia.speaker_gap_seconds = static_cast<float>(d);
+    else if (k == "trim_silence_db") o->dia.trim_silence_db = static_cast<float>(d);
+    else if (k == "absorb_backchannel") o->turns.absorb_backchannel = ParseBool(v);
+    else if (k == "backchannel_seconds") o->turns.backchannel_seconds = d;
+    else if (k == "max_gap_seconds") o->turns.max_gap_seconds = d;
+    else if (k == "max_turn_seconds") o->turns.max_turn_seconds = d;
+    else *unknown += k + " ";
+  }
+}
+
+/* Absolute-index PCM ring (python pipeline.PcmRing). */
+class PcmRingNative {
+ public:
+  void SetCapacity(int64_t cap) { cap_ = std::max<int64_t>(1, cap); }
+  int64_t Start() const { return start_; }
+  int64_t End() const { return start_ + static_cast<int64_t>(buf_.size()); }
+  void Clear() {
+    buf_.clear();
+    start_ = 0;
+  }
+  void Append(const float* x, int32_t n) {
+    buf_.insert(buf_.end(), x, x + n);
+    if (static_cast<int64_t>(buf_.size()) > 2 * cap_) {
+      const int64_t drop = static_cast<int64_t>(buf_.size()) - cap_;
+      buf_.erase(buf_.begin(), buf_.begin() + static_cast<std::ptrdiff_t>(drop));
+      start_ += drop;
+    }
+  }
+  std::vector<float> Slice(int64_t a, int64_t b) const {
+    const int64_t lo = std::max(a, start_) - start_;
+    const int64_t hi = std::min(b, End()) - start_;
+    if (hi <= lo) return {};
+    return std::vector<float>(buf_.begin() + static_cast<std::ptrdiff_t>(lo),
+                              buf_.begin() + static_cast<std::ptrdiff_t>(hi));
+  }
+
+ private:
+  std::vector<float> buf_;
+  int64_t start_ = 0;
+  int64_t cap_ = 16000 * 23;
+};
+
+}  // namespace
+
 struct Engine::Impl {
 #if ASR_SHERPA_LFM_HAS_SHERPA
   const SherpaOnnxVoiceActivityDetector* vad = nullptr;
   const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
 #endif
   AsrConfig config{};
-  std::string model_dir;
-  std::string vad_path;
-  std::string encoder;
-  std::string decoder;
-  std::string joiner;
-  std::string tokens;
-  std::string provider;
-  std::string provider_used;
-
-  std::vector<float> buffer;
-  int32_t offset = 0;
+  EngineOptionsNative opt;
+  std::string model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
+  PcmRingNative ring;
+  int64_t buffer_start = 0;
+  int64_t vad_fed = 0;
+  int64_t committed = 0;
+  int64_t last_commit_try = 0;
+  int64_t early_commits = 0;
   bool speech_started = false;
-  double speech_t0 = 0.0;
-  double stream_time_sec = 0.0;
+  double partial_t0 = 0.0;
   std::chrono::steady_clock::time_point partial_clock{};
   float rtf_warn = 1.2f;
+  SpeakerTurnMergerNative merger;
+  PunctModelNative punct;
 };
 
 Engine::~Engine() {
@@ -91,30 +195,19 @@ Engine::~Engine() {
   }
 #if ASR_SHERPA_LFM_HAS_SHERPA
   if (impl_) {
-    if (impl_->vad) {
-      SherpaOnnxDestroyVoiceActivityDetector(impl_->vad);
-      impl_->vad = nullptr;
-    }
-    if (impl_->recognizer) {
-      SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
-      impl_->recognizer = nullptr;
-    }
+    if (impl_->vad) SherpaOnnxDestroyVoiceActivityDetector(impl_->vad);
+    if (impl_->recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
   }
 #endif
 }
 
 void Engine::Emit(const AsrEvent& event) {
   std::lock_guard<std::mutex> lock(emit_mu_);
-  if (callback_) {
-    callback_(&event, user_data_);
-  }
+  if (callback_) callback_(&event, user_data_);
 }
 
 double Engine::Rtf() const {
-  if (stats_.audio_sec_total <= 0.0) {
-    return 0.0;
-  }
-  return stats_.wall_sec_total / stats_.audio_sec_total;
+  return stats_.audio_sec_total <= 0.0 ? 0.0 : stats_.wall_sec_total / stats_.audio_sec_total;
 }
 
 void Engine::SetCallback(AsrEventCallback callback, void* user_data) {
@@ -122,156 +215,126 @@ void Engine::SetCallback(AsrEventCallback callback, void* user_data) {
   user_data_ = user_data;
 }
 
-bool Engine::Init(const AsrConfig& config) {
+bool Engine::Init(const AsrConfig& config, const char* options) {
   impl_ = std::make_unique<Impl>();
   impl_->config = config;
-
-  impl_->model_dir =
-      config.model_dir ? config.model_dir
-                       : "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01";
-  impl_->vad_path =
-      config.vad_model_path ? config.vad_model_path
-                            : "models/silero_vad.int8.onnx";
-  impl_->encoder =
-      config.encoder_path
-          ? config.encoder_path
-          : JoinPath(impl_->model_dir, "encoder-epoch-99-avg-1.int8.onnx");
-  impl_->decoder =
-      config.decoder_path
-          ? config.decoder_path
-          : JoinPath(impl_->model_dir, "decoder-epoch-99-avg-1.onnx");
-  impl_->joiner =
-      config.joiner_path
-          ? config.joiner_path
-          : JoinPath(impl_->model_dir, "joiner-epoch-99-avg-1.int8.onnx");
-  impl_->tokens =
-      config.tokens_path ? config.tokens_path
-                         : JoinPath(impl_->model_dir, "tokens.txt");
-  impl_->provider =
-      (config.provider && config.provider[0] != '\0') ? config.provider
-                                                      : kDefaultProvider;
-  impl_->rtf_warn =
-      config.rtf_warn_threshold > 0.f ? config.rtf_warn_threshold : 1.2f;
+  std::string unknown;
+  ParseOptions(options, &impl_->opt, &unknown);
+  impl_->model_dir = config.model_dir ? config.model_dir
+                                      : "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01";
+  impl_->vad_path = config.vad_model_path ? config.vad_model_path : "models/silero_vad.int8.onnx";
+  impl_->encoder = config.encoder_path ? config.encoder_path
+                                       : JoinPath(impl_->model_dir, "encoder-epoch-99-avg-1.int8.onnx");
+  impl_->decoder = config.decoder_path ? config.decoder_path
+                                       : JoinPath(impl_->model_dir, "decoder-epoch-99-avg-1.onnx");
+  impl_->joiner = config.joiner_path ? config.joiner_path
+                                     : JoinPath(impl_->model_dir, "joiner-epoch-99-avg-1.int8.onnx");
+  impl_->tokens = config.tokens_path ? config.tokens_path : JoinPath(impl_->model_dir, "tokens.txt");
+  impl_->provider = (config.provider && config.provider[0] != '\0') ? config.provider : kDefaultProvider;
+  impl_->rtf_warn = config.rtf_warn_threshold > 0.f ? config.rtf_warn_threshold : 1.2f;
+  const float max_speech = config.max_speech_sec > 0.f ? config.max_speech_sec : 20.f;
+  impl_->ring.SetCapacity(static_cast<int64_t>(
+      (max_speech + 2.0 * impl_->opt.speech_pad_sec + 2.0) * kSampleRate));
+  impl_->merger = SpeakerTurnMergerNative(impl_->opt.turns);
 
   if (!FileExists(impl_->vad_path)) {
     last_error_ = "VAD model not found: " + impl_->vad_path;
     return false;
   }
-  if (!FileExists(impl_->encoder) || !FileExists(impl_->decoder) ||
-      !FileExists(impl_->joiner) || !FileExists(impl_->tokens)) {
-    last_error_ =
-        "ASR model files missing under " + impl_->model_dir +
-        " (run scripts/fetch_models.sh or scripts/windows/fetch_models.ps1)";
+  if (!FileExists(impl_->encoder) || !FileExists(impl_->decoder) || !FileExists(impl_->joiner) ||
+      !FileExists(impl_->tokens)) {
+    last_error_ = "ASR model files missing under " + impl_->model_dir +
+                  " (run scripts/fetch_models.sh or scripts/windows/fetch_models.ps1)";
     return false;
   }
-
+  std::string warn;
+  if (impl_->opt.punctuation == 2) {
+    std::string perr;
+    if (!impl_->punct.Load(impl_->opt.punct_model, &perr)) warn += "punct_model_missing: " + perr + "; ";
+  }
   if (config.enable_diarization) {
-    DiarizationOptions dopt;
-    dopt.max_speakers = config.max_speakers; /* 0 = unbounded */
+    DiarizationOptions dopt = impl_->opt.dia;
+    dopt.max_speakers = config.max_speakers;
     dopt.sample_rate = kSampleRate;
+    dopt.embedding_model = impl_->opt.embedding_model;
+    dopt.segmentation_model = impl_->opt.segmentation_model;
     diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
+    diarizer_->LoadModels(&warn);
   } else {
     diarizer_.reset();
   }
 
 #if !ASR_SHERPA_LFM_HAS_SHERPA
-  last_error_ =
-      "Built without sherpa-onnx (ASR_SHERPA_LFM_HAS_SHERPA=0). "
-      "Install sherpa-onnx C API and rebuild, or use the Python harness.";
+  last_error_ = "Built without sherpa-onnx (ASR_SHERPA_LFM_HAS_SHERPA=0). "
+                "Install sherpa-onnx C API and rebuild, or use the Python harness.";
   return false;
 #else
-  auto try_create = [&](const std::string& provider,
-                        bool* ok) -> bool {
+  auto try_create = [&](const std::string& provider) -> bool {
     SherpaOnnxVadModelConfig vad_config;
     memset(&vad_config, 0, sizeof(vad_config));
     vad_config.silero_vad.model = impl_->vad_path.c_str();
-    vad_config.silero_vad.threshold = 0.5f;
-    vad_config.silero_vad.min_silence_duration = 0.1f;
-    vad_config.silero_vad.min_speech_duration = 0.25f;
-    vad_config.silero_vad.max_speech_duration =
-        config.max_speech_sec > 0.f ? config.max_speech_sec : 20.f;
+    vad_config.silero_vad.threshold = impl_->opt.vad_threshold;
+    vad_config.silero_vad.min_silence_duration = impl_->opt.vad_min_silence;
+    vad_config.silero_vad.min_speech_duration = impl_->opt.vad_min_speech;
+    vad_config.silero_vad.max_speech_duration = max_speech;
     vad_config.silero_vad.window_size = kVadWindow;
     vad_config.sample_rate = kSampleRate;
     vad_config.num_threads = 1;
     vad_config.debug = config.debug ? 1 : 0;
     vad_config.provider = "cpu";
-
-    if (impl_->vad) {
-      SherpaOnnxDestroyVoiceActivityDetector(impl_->vad);
-      impl_->vad = nullptr;
-    }
-    impl_->vad = SherpaOnnxCreateVoiceActivityDetector(&vad_config, 20.0f);
+    if (impl_->vad) SherpaOnnxDestroyVoiceActivityDetector(impl_->vad);
+    impl_->vad = SherpaOnnxCreateVoiceActivityDetector(
+        &vad_config, std::max(30.f, max_speech + 10.f));
     if (!impl_->vad) {
       last_error_ = "Failed to create Silero VAD";
-      *ok = false;
       return false;
     }
-
     SherpaOnnxOfflineRecognizerConfig asr_config;
     memset(&asr_config, 0, sizeof(asr_config));
     asr_config.model_config.transducer.encoder = impl_->encoder.c_str();
     asr_config.model_config.transducer.decoder = impl_->decoder.c_str();
     asr_config.model_config.transducer.joiner = impl_->joiner.c_str();
     asr_config.model_config.tokens = impl_->tokens.c_str();
-    asr_config.model_config.num_threads =
-        config.num_threads_asr > 0 ? config.num_threads_asr : 2;
+    asr_config.model_config.num_threads = config.num_threads_asr > 0 ? config.num_threads_asr : 2;
     asr_config.model_config.debug = config.debug ? 1 : 0;
     asr_config.model_config.provider = provider.c_str();
     asr_config.decoding_method = "greedy_search";
-
-    if (impl_->recognizer) {
-      SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
-      impl_->recognizer = nullptr;
-    }
+    asr_config.feat_config.sample_rate = kSampleRate;
+    asr_config.feat_config.feature_dim = 80;
+    if (impl_->recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
     impl_->recognizer = SherpaOnnxCreateOfflineRecognizer(&asr_config);
     if (!impl_->recognizer) {
-      last_error_ = "Failed to create OfflineRecognizer with provider=" +
-                    provider;
-      *ok = false;
+      last_error_ = "Failed to create OfflineRecognizer with provider=" + provider;
       return false;
     }
-    *ok = true;
     return true;
   };
-
-  bool ok = false;
   const std::string base = ProviderBase(impl_->provider);
-  if (base == "openvino") {
-    if (!try_create(impl_->provider, &ok) || !ok) {
-      stats_.fell_back_to_cpu = true;
-      if (!try_create("cpu", &ok) || !ok) {
-        return false;
-      }
-      impl_->provider_used = "cpu";
-      last_error_.clear();
-    } else {
-      impl_->provider_used = impl_->provider;
-    }
+  if (!try_create(impl_->provider)) {
+    if (base != "openvino") return false;
+    stats_.fell_back_to_cpu = true;
+    if (!try_create("cpu")) return false;
+    impl_->provider_used = "cpu";
+    last_error_.clear();
   } else {
-    if (!try_create(impl_->provider, &ok) || !ok) {
-      return false;
-    }
     impl_->provider_used = impl_->provider;
   }
-
   stats_.provider_used = impl_->provider_used;
-  stats_.fell_back_to_cpu = stats_.fell_back_to_cpu;
+  if (!unknown.empty()) last_error_ = "unknown options ignored: " + unknown;
+  if (!warn.empty()) last_error_ += (last_error_.empty() ? "" : " | ") + warn;
 
   if (config.polish_level != ASR_POLISH_OFF && PolishAssetsAvailable()) {
     polish_ = std::make_unique<PolishRuntime>();
-    if (!polish_->Init(this)) {
-      polish_.reset();
-    }
+    if (!polish_->Init(this)) polish_.reset();
   }
-
   AsrEvent ready{};
   ready.type = ASR_EVENT_METRICS;
   ready.provider_used = impl_->provider_used.c_str();
   ready.fell_back_to_cpu = stats_.fell_back_to_cpu ? 1 : 0;
   ready.text = "engine_ready";
   ready.turn_index = -1;
-  ready.speaker_count =
-      diarizer_ ? diarizer_->SpeakerCount() : 0;
+  ready.speaker_count = diarizer_ ? diarizer_->SpeakerCount() : 0;
+  ready.raw_text = warn.c_str();
   Emit(ready);
   return true;
 #endif
@@ -326,117 +389,291 @@ void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
   diarizer_->SetSoftCap(max_prototypes);
 }
 
-int32_t Engine::DiarizationSpeakerCount() const {
-  return diarizer_ ? diarizer_->SpeakerCount() : 0;
+int32_t Engine::DiarizationSpeakerCount() const { return diarizer_ ? diarizer_->SpeakerCount() : 0; }
+
+std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
+                           std::vector<float>* char_times) {
+#if !ASR_SHERPA_LFM_HAS_SHERPA
+  (void)audio;
+  (void)n;
+  (void)char_times;
+  *wall_sec = 0.0;
+  return {};
+#else
+  /* Zipformer front-end rejects < ~7 fbank frames: pad with silence. */
+  const int32_t min_len = static_cast<int32_t>(0.3 * kSampleRate);
+  std::vector<float> padded;
+  if (n < min_len) {
+    padded.assign(audio, audio + n);
+    padded.resize(static_cast<size_t>(min_len), 0.f);
+    audio = padded.data();
+    n = min_len;
+  }
+  const auto w0 = std::chrono::steady_clock::now();
+  const SherpaOnnxOfflineStream* stream = SherpaOnnxCreateOfflineStream(impl_->recognizer);
+  SherpaOnnxAcceptWaveformOffline(stream, kSampleRate, audio, n);
+  SherpaOnnxDecodeOfflineStream(impl_->recognizer, stream);
+  const SherpaOnnxOfflineRecognizerResult* r = SherpaOnnxGetOfflineStreamResult(stream);
+  std::string text = (r && r->text) ? r->text : "";
+  if (char_times && r && r->timestamps && r->tokens_arr) {
+    std::vector<std::string> toks;
+    std::vector<float> ts;
+    for (int32_t i = 0; i < r->count; ++i) {
+      toks.emplace_back(r->tokens_arr[i] ? r->tokens_arr[i] : "");
+      ts.push_back(r->timestamps[i]);
+    }
+    *char_times = CharStartTimes(toks, ts);
+  }
+  SherpaOnnxDestroyOfflineRecognizerResult(r);
+  SherpaOnnxDestroyOfflineStream(stream);
+  *wall_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
+  return text;
+#endif
 }
 
-void Engine::DecodeBuffer(const std::vector<float>& pcm,
-                          double t0,
-                          double t1,
-                          bool is_final) {
-  if (pcm.empty()) {
-    return;
-  }
-#if !ASR_SHERPA_LFM_HAS_SHERPA
-  (void)t0;
-  (void)t1;
-  (void)is_final;
-  return;
-#else
-  const auto wall0 = std::chrono::steady_clock::now();
-  const SherpaOnnxOfflineStream* stream =
-      SherpaOnnxCreateOfflineStream(impl_->recognizer);
-  SherpaOnnxAcceptWaveformOffline(stream, kSampleRate, pcm.data(),
-                                  static_cast<int32_t>(pcm.size()));
-  SherpaOnnxDecodeOfflineStream(impl_->recognizer, stream);
-  const SherpaOnnxOfflineRecognizerResult* result =
-      SherpaOnnxGetOfflineStreamResult(stream);
-  const auto wall1 = std::chrono::steady_clock::now();
-
-  const double audio_sec =
-      static_cast<double>(pcm.size()) / static_cast<double>(kSampleRate);
-  const double wall_sec =
-      std::chrono::duration<double>(wall1 - wall0).count();
-  const double rtf = audio_sec > 0.0 ? wall_sec / audio_sec : 0.0;
-
-  stats_.audio_sec_total += audio_sec;
-  stats_.wall_sec_total += wall_sec;
-  stats_.last_rtf = rtf;
-  if (is_final) {
-    ++stats_.segment_count;
-  }
-
+void Engine::DecodePartial(const std::vector<float>& pcm, double t0, double t1) {
+  if (pcm.empty()) return;
+  double wall = 0.0;
+  const std::string text = RunAsr(pcm.data(), static_cast<int32_t>(pcm.size()), &wall);
+  const double audio_sec = static_cast<double>(pcm.size()) / kSampleRate;
   AsrEvent ev{};
-  ev.type = is_final ? ASR_EVENT_FINAL : ASR_EVENT_PARTIAL;
-  ev.text = (result && result->text) ? result->text : "";
+  ev.type = ASR_EVENT_PARTIAL;
+  ev.text = text.c_str();
   ev.t0_sec = t0;
   ev.t1_sec = t1;
-  ev.rtf = rtf;
   ev.audio_sec = audio_sec;
-  ev.wall_sec = wall_sec;
+  ev.wall_sec = wall;
+  ev.rtf = audio_sec > 0 ? wall / audio_sec : 0.0;
+  ev.provider_used = impl_->provider_used.c_str();
+  ev.turn_index = -1;
+  Emit(ev);
+}
+
+void Engine::EmitTurns(const std::vector<TurnEventNative>& evs) {
+  for (const auto& t : evs) {
+    AsrEvent ev{};
+    ev.type = ASR_EVENT_TURN;
+    ev.text = t.kind.c_str();
+    ev.raw_text = t.turn.text.c_str();
+    ev.spk_id = t.turn.speaker.c_str();
+    ev.t0_sec = ev.speech_t0_sec = t.turn.start;
+    ev.t1_sec = ev.speech_t1_sec = t.turn.end;
+    ev.turn_index = t.index;
+    ev.overlapped = t.turn.overlapped ? 1 : 0;
+    ev.backchannel = t.turn.backchannel ? 1 : 0;
+    ev.speaker_count = DiarizationSpeakerCount();
+    Emit(ev);
+  }
+}
+
+void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, double speech_t0,
+                       double speech_t1, const std::string& spk,
+                       const std::vector<OverlapRange>& overlaps, double base_t0,
+                       int32_t speaker_count) {
+  double wall = 0.0;
+  std::vector<float> times;
+  const std::string raw = RunAsr(audio, n, &wall, &times);
+  std::string text;
+  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = impl_->punct.Punctuate(raw, times);
+  else if (impl_->opt.punctuation >= 1) text = PunctuateRule(raw);
+  else text = TrimAscii(raw);
+  const double audio_sec = static_cast<double>(n) / kSampleRate;
+  stats_.audio_sec_total += audio_sec;
+  stats_.wall_sec_total += wall;
+  stats_.last_rtf = audio_sec > 0 ? wall / audio_sec : 0.0;
+  ++stats_.segment_count;
+
+  /* overlap ranges in absolute seconds, clipped to the speech span */
+  std::vector<std::pair<double, double>> ov_t;
+  std::vector<const OverlapRange*> ov_p;
+  for (const auto& o : overlaps) {
+    const double a = std::max(base_t0 + static_cast<double>(o.start) / kSampleRate, speech_t0);
+    const double b = std::min(base_t0 + static_cast<double>(o.end) / kSampleRate, speech_t1);
+    if (b > a) {
+      ov_t.emplace_back(a, b);
+      ov_p.push_back(&o);
+    }
+  }
+  const double bc_sec = impl_->opt.turns.backchannel_seconds;
+  const double sp = speech_t1 - speech_t0;
+  const std::string stripped = TrimAscii(text);
+  const bool bc = diarizer_ && sp <= 2.0 * bc_sec &&
+                  ((!stripped.empty() && IsPureBackchannelText(stripped)) ||
+                   (sp <= bc_sec && Utf8Length(stripped) <= 4));
+
+  AsrEvent ev{};
+  ev.type = ASR_EVENT_FINAL;
+  ev.text = text.c_str();
+  ev.raw_text = raw.c_str();
+  ev.spk_id = diarizer_ ? spk.c_str() : nullptr;
+  ev.t0_sec = t0;
+  ev.t1_sec = t1;
+  ev.speech_t0_sec = speech_t0;
+  ev.speech_t1_sec = speech_t1;
+  ev.rtf = stats_.last_rtf;
+  ev.audio_sec = audio_sec;
+  ev.wall_sec = wall;
   ev.provider_used = impl_->provider_used.c_str();
   ev.fell_back_to_cpu = stats_.fell_back_to_cpu ? 1 : 0;
   ev.turn_index = -1;
-  ev.speaker_count = DiarizationSpeakerCount();
+  ev.speaker_count = speaker_count;
+  ev.overlapped = ov_t.empty() ? 0 : 1;
+  ev.backchannel = bc ? 1 : 0;
   Emit(ev);
 
-  if (is_final) {
-    AsrEvent metrics{};
-    metrics.type = ASR_EVENT_METRICS;
-    metrics.rtf = Rtf();
-    metrics.audio_sec = stats_.audio_sec_total;
-    metrics.wall_sec = stats_.wall_sec_total;
-    metrics.provider_used = impl_->provider_used.c_str();
-    metrics.fell_back_to_cpu = stats_.fell_back_to_cpu ? 1 : 0;
-    metrics.text = rtf > impl_->rtf_warn ? "rtf_warn" : "rtf_ok";
-    metrics.turn_index = -1;
-    metrics.speaker_count = DiarizationSpeakerCount();
-    Emit(metrics);
-
-    /* Unbounded online diarization (anonymous spk_N; soft_cap only). */
-    if (impl_->config.enable_diarization) {
-      if (!diarizer_) {
-        DiarizationOptions dopt;
-        dopt.max_speakers = impl_->config.max_speakers;
-        dopt.sample_rate = kSampleRate;
-        diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
-      }
-      last_spk_id_ = diarizer_->Assign(
-          pcm.data(), static_cast<int32_t>(pcm.size()), t0, t1);
-      AsrEvent spk{};
-      spk.type = ASR_EVENT_SPEAKER;
-      spk.spk_id = last_spk_id_.c_str();
-      spk.t0_sec = t0;
-      spk.t1_sec = t1;
-      spk.text = (result && result->text) ? result->text : "";
-      spk.turn_index = -1;
-      spk.speaker_count = diarizer_->SpeakerCount();
-      Emit(spk);
-
-      /* Suite-compatible turn lifecycle: opened then closed per final. */
-      AsrEvent turn_open{};
-      turn_open.type = ASR_EVENT_TURN;
-      turn_open.text = "opened";
-      turn_open.spk_id = last_spk_id_.c_str();
-      turn_open.t0_sec = t0;
-      turn_open.t1_sec = t1;
-      turn_open.turn_index = static_cast<int32_t>(stats_.segment_count - 1);
-      turn_open.speaker_count = diarizer_->SpeakerCount();
-      Emit(turn_open);
-      AsrEvent turn_close = turn_open;
-      turn_close.text = "closed";
-      Emit(turn_close);
+  if (diarizer_) {
+    AsrEvent se = ev;
+    se.type = ASR_EVENT_SPEAKER;
+    se.t0_sec = speech_t0;
+    se.t1_sec = speech_t1;
+    se.raw_text = nullptr;
+    Emit(se);
+    for (size_t i = 0; i < ov_t.size(); ++i) {
+      AsrEvent oe{};
+      oe.type = ASR_EVENT_OVERLAP;
+      oe.spk_id = ov_p[i]->speaker.c_str();
+      oe.other_spk_id = spk.c_str();
+      oe.t0_sec = oe.speech_t0_sec = ov_t[i].first;
+      oe.t1_sec = oe.speech_t1_sec = ov_t[i].second;
+      oe.backchannel = (ov_t[i].second - ov_t[i].first) <= bc_sec ? 1 : 0;
+      oe.turn_index = -1;
+      oe.speaker_count = speaker_count;
+      Emit(oe);
     }
-    /* LFM polish is async — enqueue only; finals already emitted above. */
-    if (impl_->config.polish_level != ASR_POLISH_OFF && result &&
-        result->text && result->text[0] != '\0') {
-      RequestPolish(impl_->config.polish_level, result->text, t0, t1);
+    SegmentNative seg{speech_t0, speech_t1, text, spk, !ov_t.empty(), bc};
+    EmitTurns(impl_->merger.Add(seg));
+  }
+  if (impl_->config.polish_level != ASR_POLISH_OFF && !raw.empty())
+    RequestPolish(impl_->config.polish_level, text.c_str(), t0, t1);
+
+  AsrEvent m{};
+  m.type = ASR_EVENT_METRICS;
+  m.rtf = Rtf();
+  m.audio_sec = stats_.audio_sec_total;
+  m.wall_sec = stats_.wall_sec_total;
+  m.provider_used = impl_->provider_used.c_str();
+  m.fell_back_to_cpu = stats_.fell_back_to_cpu ? 1 : 0;
+  m.text = Rtf() > impl_->rtf_warn ? "rtf_warn" : "rtf_ok";
+  m.turn_index = -1;
+  m.speaker_count = DiarizationSpeakerCount();
+  Emit(m);
+}
+
+void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, double speech_t0,
+                           double speech_t1) {
+  if (audio.empty()) return;
+  const double sr = kSampleRate;
+  const int32_t n = static_cast<int32_t>(audio.size());
+  int32_t c0 = std::min(n, std::max(0, static_cast<int32_t>(std::lround((speech_t0 - audio_t0) * sr))));
+  int32_t c1 = std::min(n, std::max(c0, static_cast<int32_t>(std::lround((speech_t1 - audio_t0) * sr))));
+  if (c1 <= c0) {
+    c0 = 0;
+    c1 = n;
+  }
+  struct P {
+    int32_t lo, hi, s_lo, s_hi;
+    std::string spk;
+    std::vector<OverlapRange> ovs;
+  };
+  std::vector<P> pieces;
+  int32_t count = 0;
+  if (diarizer_) {
+    const double t_core = audio_t0 + c0 / sr;
+    const auto labeled = diarizer_->LabelSegment(audio.data() + c0, c1 - c0, t_core);
+    count = diarizer_->SpeakerCount();
+    for (size_t k = 0; k < labeled.size(); ++k) {
+      const auto& p = labeled[k];
+      int32_t sa = p.speech_start, sb = p.speech_end;
+      if (sa < 0 || sb <= sa) {
+        sa = p.start;
+        sb = p.end;
+      }
+      P q;
+      q.lo = k == 0 ? 0 : c0 + p.start;
+      q.hi = k + 1 == labeled.size() ? n : c0 + p.end;
+      q.s_lo = c0 + sa;
+      q.s_hi = c0 + sb;
+      q.spk = p.speaker;
+      for (const auto& o : p.overlaps) q.ovs.push_back({c0 + o.start, c0 + o.end, o.speaker});
+      pieces.push_back(std::move(q));
     }
   }
+  if (pieces.empty()) pieces.push_back({0, n, c0, c1, std::string(), {}});
+  for (const auto& p : pieces) {
+    EmitFinal(audio.data() + p.lo, p.hi - p.lo, audio_t0 + p.lo / sr, audio_t0 + p.hi / sr,
+              audio_t0 + p.s_lo / sr, audio_t0 + p.s_hi / sr, p.spk, p.ovs, audio_t0, count);
+  }
+}
 
-  SherpaOnnxDestroyOfflineRecognizerResult(result);
-  SherpaOnnxDestroyOfflineStream(stream);
-#endif
+void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_start,
+                          int64_t pad_end, const std::vector<float>* fallback) {
+  const double sr = kSampleRate;
+  std::vector<float> audio = impl_->ring.Slice(pad_start, pad_end);
+  if ((impl_->ring.Start() > core_start || audio.empty()) && fallback) {
+    audio = *fallback;
+    pad_start = core_start;
+    core_end = core_start + static_cast<int64_t>(audio.size());
+  } else {
+    pad_start = std::max(pad_start, impl_->ring.Start());
+  }
+  FinalizeAudio(audio, pad_start / sr, core_start / sr,
+                std::min(core_end, pad_start + static_cast<int64_t>(audio.size())) / sr);
+}
+
+void Engine::MaybeEarlyCommit(int64_t end) {
+  const double limit = impl_->opt.early_commit_sec;
+  if (limit <= 0) return;
+  const double sr = kSampleRate;
+  const int64_t start = std::max(impl_->buffer_start, impl_->committed);
+  if (end - start < static_cast<int64_t>(limit * sr)) return;
+  if (end - impl_->last_commit_try < static_cast<int64_t>(0.25 * sr)) return;
+  impl_->last_commit_try = end;
+  const int64_t guard = static_cast<int64_t>(impl_->opt.early_commit_guard_sec * sr);
+  const int64_t lo = start + static_cast<int64_t>(2.0 * sr);
+  const int64_t hi = end - guard;
+  if (hi - lo < static_cast<int64_t>(0.2 * sr)) return;
+  const std::vector<float> audio = impl_->ring.Slice(lo, hi);
+  const int32_t frame = static_cast<int32_t>(0.02 * sr);
+  const int32_t nf = static_cast<int32_t>(audio.size()) / frame;
+  if (nf < 8) return;
+  std::vector<double> db(static_cast<size_t>(nf));
+  for (int32_t f = 0; f < nf; ++f) {
+    double s = 0.0;
+    for (int32_t i = 0; i < frame; ++i) {
+      const double x = audio[static_cast<size_t>(f) * frame + i];
+      s += x * x;
+    }
+    db[static_cast<size_t>(f)] = 10.0 * std::log10(s / frame + 1e-10);
+  }
+  /* np.convolve(db, ones(w)/w, "same") */
+  const int32_t w = std::max(1, static_cast<int32_t>(std::lround(0.12 / 0.02)));
+  std::vector<double> sm(static_cast<size_t>(nf), 0.0);
+  /* numpy "same" keeps full-conv indices [(w-1)/2, ...): frame i averages
+   * db[i - (w-1-(w-1)/2) .. i + (w-1)/2]. */
+  const int32_t off = (w - 1) - (w - 1) / 2;
+  for (int32_t i = 0; i < nf; ++i) {
+    double acc = 0.0;
+    for (int32_t k = 0; k < w; ++k) {
+      const int32_t j = i - off + k;
+      if (j >= 0 && j < nf) acc += db[static_cast<size_t>(j)];
+    }
+    sm[static_cast<size_t>(i)] = acc / w;
+  }
+  const int32_t kmin = static_cast<int32_t>(std::min_element(sm.begin(), sm.end()) - sm.begin());
+  std::vector<double> sorted = db;
+  std::sort(sorted.begin(), sorted.end());
+  const double pos = 0.9 * (nf - 1);
+  const size_t pl = static_cast<size_t>(std::floor(pos));
+  const double p90 = sorted[pl] + (sorted[std::min(sorted.size() - 1, pl + 1)] - sorted[pl]) * (pos - pl);
+  const bool quiet = sm[static_cast<size_t>(kmin)] < p90 - impl_->opt.early_commit_quiet_db;
+  const bool forced = end - start >= static_cast<int64_t>(1.5 * limit * sr);
+  if (!quiet && !forced) return;
+  const int64_t cut = lo + static_cast<int64_t>(kmin) * frame + frame / 2;
+  FinalizeSpan(start, cut, start, cut, nullptr);
+  impl_->committed = cut;
+  impl_->buffer_start = cut;
+  impl_->partial_t0 = cut / sr;
+  ++impl_->early_commits;
 }
 
 bool Engine::PushPcm(const float* samples, int32_t num_samples) {
@@ -452,62 +689,49 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     last_error_ = "Engine not initialized";
     return false;
   }
-
-  impl_->buffer.insert(impl_->buffer.end(), samples, samples + num_samples);
-  impl_->stream_time_sec +=
-      static_cast<double>(num_samples) / static_cast<double>(kSampleRate);
-
-  for (; impl_->offset + kVadWindow <=
-         static_cast<int32_t>(impl_->buffer.size());
-       impl_->offset += kVadWindow) {
-    SherpaOnnxVoiceActivityDetectorAcceptWaveform(
-        impl_->vad, impl_->buffer.data() + impl_->offset, kVadWindow);
-    if (!impl_->speech_started &&
-        SherpaOnnxVoiceActivityDetectorDetected(impl_->vad)) {
+  const double sr = kSampleRate;
+  impl_->ring.Append(samples, num_samples);
+  const int64_t end = impl_->ring.End();
+  while (impl_->vad_fed + kVadWindow <= end) {
+    const std::vector<float> win = impl_->ring.Slice(impl_->vad_fed, impl_->vad_fed + kVadWindow);
+    SherpaOnnxVoiceActivityDetectorAcceptWaveform(impl_->vad, win.data(), kVadWindow);
+    if (!impl_->speech_started && SherpaOnnxVoiceActivityDetectorDetected(impl_->vad)) {
       impl_->speech_started = true;
-      impl_->speech_t0 =
-          impl_->stream_time_sec -
-          static_cast<double>(impl_->buffer.size() - impl_->offset) /
-              static_cast<double>(kSampleRate);
-      impl_->partial_clock = std::chrono::steady_clock::now();
+      impl_->partial_t0 = impl_->vad_fed / sr;
+      impl_->partial_clock = std::chrono::steady_clock::time_point{};
     }
+    impl_->vad_fed += kVadWindow;
   }
-
   if (!impl_->speech_started) {
-    const size_t keep = static_cast<size_t>(10 * kVadWindow);
-    if (impl_->buffer.size() > keep) {
-      const size_t drop = impl_->buffer.size() - keep;
-      impl_->buffer.erase(impl_->buffer.begin(),
-                          impl_->buffer.begin() +
-                              static_cast<std::ptrdiff_t>(drop));
-      impl_->offset = static_cast<int32_t>(
-          impl_->offset > static_cast<int32_t>(drop)
-              ? impl_->offset - static_cast<int32_t>(drop)
-              : 0);
-    }
+    const int64_t keep = std::max<int64_t>(10 * kVadWindow,
+                                           static_cast<int64_t>((impl_->opt.speech_pad_sec + 0.5) * sr));
+    impl_->buffer_start = std::max(impl_->buffer_start, end - keep);
   } else {
+    MaybeEarlyCommit(end);
+  }
+  if (impl_->speech_started && impl_->opt.emit_partials) {
     const auto now = std::chrono::steady_clock::now();
-    const double elapsed =
-        std::chrono::duration<double>(now - impl_->partial_clock).count();
-    if (elapsed > 0.2) {
-      DecodeBuffer(impl_->buffer, impl_->speech_t0, impl_->stream_time_sec,
-                   /*is_final=*/false);
+    if (std::chrono::duration<double>(now - impl_->partial_clock).count() > 0.2) {
+      DecodePartial(impl_->ring.Slice(impl_->buffer_start, end), impl_->partial_t0, end / sr);
       impl_->partial_clock = now;
     }
   }
-
+  const int64_t pad = static_cast<int64_t>(impl_->opt.speech_pad_sec * sr);
   while (!SherpaOnnxVoiceActivityDetectorEmpty(impl_->vad)) {
-    const SherpaOnnxSpeechSegment* seg =
-        SherpaOnnxVoiceActivityDetectorFront(impl_->vad);
-    std::vector<float> segment(seg->samples, seg->samples + seg->n);
-    const double t0 =
-        static_cast<double>(seg->start) / static_cast<double>(kSampleRate);
-    const double t1 =
-        t0 + static_cast<double>(seg->n) / static_cast<double>(kSampleRate);
+    const SherpaOnnxSpeechSegment* seg = SherpaOnnxVoiceActivityDetectorFront(impl_->vad);
+    std::vector<float> raw(seg->samples, seg->samples + seg->n);
+    int64_t core_start = seg->start;
+    const int64_t core_end = core_start + seg->n;
+    SherpaOnnxDestroySpeechSegment(seg);
     SherpaOnnxVoiceActivityDetectorPop(impl_->vad);
-    DecodeBuffer(segment, t0, t1, /*is_final=*/true);
-    impl_->buffer.clear();
-    impl_->offset = 0;
+    int64_t pad_start = std::max<int64_t>(0, core_start - pad);
+    if (impl_->committed > core_start) {
+      const int64_t skip = std::min<int64_t>(static_cast<int64_t>(raw.size()), impl_->committed - core_start);
+      raw.erase(raw.begin(), raw.begin() + static_cast<std::ptrdiff_t>(skip));
+      core_start = pad_start = impl_->committed;
+    }
+    if (core_end > core_start) FinalizeSpan(core_start, core_end, pad_start, core_end + pad, &raw);
+    impl_->buffer_start = impl_->ring.End();
     impl_->speech_started = false;
   }
   return true;
@@ -515,27 +739,31 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
 }
 
 bool Engine::Flush() {
-  if (!impl_) {
-    return false;
+  if (!impl_) return false;
+  const double sr = kSampleRate;
+  const int64_t end = impl_->ring.End();
+  if (impl_->speech_started && end > impl_->buffer_start) {
+    const int64_t pad = static_cast<int64_t>(impl_->opt.speech_pad_sec * sr);
+    const int64_t start = impl_->buffer_start;
+    const int64_t pad_start = impl_->committed >= start ? start : std::max<int64_t>(0, start - pad);
+    FinalizeSpan(start, end, std::max(pad_start, impl_->committed), end, nullptr);
   }
-  if (impl_->speech_started && !impl_->buffer.empty()) {
-    DecodeBuffer(impl_->buffer, impl_->speech_t0, impl_->stream_time_sec,
-                 /*is_final=*/true);
-  }
+  if (diarizer_) EmitTurns(impl_->merger.CloseOpen());
   return Reset();
 }
 
 bool Engine::Reset() {
-  if (!impl_) {
-    return false;
-  }
-  impl_->buffer.clear();
-  impl_->offset = 0;
+  if (!impl_) return false;
+  impl_->ring.Clear();
+  impl_->buffer_start = 0;
+  impl_->vad_fed = 0;
+  impl_->committed = 0;
+  impl_->last_commit_try = 0;
   impl_->speech_started = false;
+  impl_->partial_t0 = 0.0;
+  impl_->merger.Clear();
 #if ASR_SHERPA_LFM_HAS_SHERPA
-  if (impl_->vad) {
-    SherpaOnnxVoiceActivityDetectorReset(impl_->vad);
-  }
+  if (impl_->vad) SherpaOnnxVoiceActivityDetectorReset(impl_->vad);
 #endif
   return true;
 }
@@ -552,7 +780,7 @@ struct AsrEngine {
 
 extern "C" {
 
-ASR_API const char* asr_version(void) { return "0.5.0-phase5"; }
+ASR_API const char* asr_version(void) { return "0.8.0-phase14"; }
 
 ASR_API void asr_config_init_defaults(AsrConfig* config) {
   if (!config) {
@@ -562,7 +790,7 @@ ASR_API void asr_config_init_defaults(AsrConfig* config) {
   config->model_dir =
       "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01";
   config->vad_model_path = "models/silero_vad.int8.onnx";
-  config->provider = "openvino:configs/openvino-cpu.config";
+  config->provider = "cpu"; /* OpenVINO opt-in: "openvino:<config>" */
   config->sample_rate = 16000;
   config->num_threads_asr = 2;
   config->enable_diarization = 0;
@@ -586,15 +814,19 @@ ASR_API void asr_config_init_low_mem(AsrConfig* config) {
   config->max_speech_sec = 15.f;
 }
 
-ASR_API AsrEngine* asr_engine_create(const AsrConfig* config) {
+ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config, const char* options) {
   AsrConfig defaults;
   asr_config_init_defaults(&defaults);
   const AsrConfig* use = config ? config : &defaults;
   auto* engine = new AsrEngine();
-  if (!engine->core.Init(*use)) {
+  if (!engine->core.Init(*use, options)) {
     /* Keep object so caller can read last_error; still return non-null. */
   }
   return engine;
+}
+
+ASR_API AsrEngine* asr_engine_create(const AsrConfig* config) {
+  return asr_engine_create_ex(config, nullptr);
 }
 
 ASR_API void asr_engine_destroy(AsrEngine* engine) { delete engine; }

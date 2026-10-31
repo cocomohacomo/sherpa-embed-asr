@@ -34,7 +34,10 @@ typedef enum AsrEventType {
   ASR_EVENT_POLISHED = 4,  /* Phase 4: LFM3 async (keba/filler/normalize/summary) */
   ASR_EVENT_METRICS = 5,
   ASR_EVENT_ERROR = 6,
-  ASR_EVENT_TURN = 7       /* suite TurnEvent: opened|updated|closed */
+  ASR_EVENT_TURN = 7,      /* suite TurnEvent: opened|updated|closed */
+  ASR_EVENT_OVERLAP = 8    /* second simultaneous voice (Phase 12/14):
+                              spk_id = partner (may be NULL/""),
+                              other_spk_id = primary, t0/t1 = range */
 } AsrEventType;
 
 /*
@@ -55,8 +58,8 @@ typedef enum AsrPolishLevel {
 
 /**
  * Engine configuration. Paths are UTF-8. Zero/empty fields use defaults.
- * provider default: "openvino:configs/openvino-cpu.config" (product path).
- * On OpenVINO init failure the engine falls back to "cpu".
+ * provider default: "cpu" (product path). "openvino:<cfg>" is opt-in;
+ * on OpenVINO init failure the engine falls back to "cpu".
  */
 typedef struct AsrConfig {
   const char* model_dir;          /* JA Zipformer directory */
@@ -69,7 +72,7 @@ typedef struct AsrConfig {
   const char* openvino_config;    /* optional OV key=value file */
   int32_t sample_rate;            /* default 16000 */
   int32_t num_threads_asr;        /* 1..2 recommended */
-  int32_t enable_diarization;     /* MVP: ignored (stub) */
+  int32_t enable_diarization;     /* embedding diarizer (see create_ex) */
   int32_t max_speakers;           /* 0 = unbounded soft-cap later */
   AsrPolishLevel polish_level;    /* async LFM3; off = disabled */
   float max_speech_sec;           /* VAD max speech, default 20 */
@@ -91,13 +94,21 @@ typedef struct AsrEvent {
   int32_t fell_back_to_cpu;
   int32_t turn_index;     /* ASR_EVENT_TURN index; else -1 */
   int32_t speaker_count;  /* live prototype count when diarization on */
+  /* ---- Phase 14 (appended; older readers ignore) -------------------- */
+  double speech_t0_sec;   /* FINAL/SPEAKER/TURN: unpadded speech span */
+  double speech_t1_sec;
+  int32_t overlapped;     /* FINAL/SPEAKER/TURN: another voice overlapped */
+  int32_t backchannel;    /* FINAL/SPEAKER/TURN: aizuchi */
+  const char* raw_text;   /* FINAL: text before punctuation / dictionary */
+  const char* other_spk_id; /* OVERLAP: primary speaker */
 } AsrEvent;
 
 typedef void (*AsrEventCallback)(const AsrEvent* event, void* user_data);
 
 typedef struct AsrEngine AsrEngine;
 
-/** Fill config with product defaults (OpenVINO on, JA, RTF warn 1.2). */
+/** Fill config with product defaults (CPU provider, JA, RTF warn 1.2).
+ *  OpenVINO is opt-in: set provider = "openvino:<config file>". */
 ASR_API void asr_config_init_defaults(AsrConfig* config);
 
 /**
@@ -107,6 +118,22 @@ ASR_API void asr_config_init_defaults(AsrConfig* config);
 ASR_API void asr_config_init_low_mem(AsrConfig* config);
 
 ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
+
+/**
+ * Create with extra ``key=value`` options separated by ';' or newlines
+ * (ABI-stable extension point; unknown keys are reported via last_error
+ * but do not fail). Keys (defaults = Python reference):
+ *   embedding_model, segmentation_model      (paths; "" = off/fallback)
+ *   early_commit_sec=8  early_commit_guard_sec=1  early_commit_quiet_db=35
+ *   vad_threshold=0.35 vad_min_silence=0.25 vad_min_speech=0.1
+ *   speech_pad_sec=0.35  punctuation=model|rule|off  punct_model=<tsv>
+ *   similarity_threshold=0.35 sticky_similarity=0.2 change_threshold=0.3
+ *   change_detection=1 seg_overlap=1 seg_aizuchi=1
+ *   absorb_backchannel=1 backchannel_seconds=1 max_gap_seconds=3
+ *   max_turn_seconds=60 emit_partials=1
+ */
+ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config,
+                                        const char* options);
 ASR_API void asr_engine_destroy(AsrEngine* engine);
 
 ASR_API void asr_engine_set_callback(AsrEngine* engine,

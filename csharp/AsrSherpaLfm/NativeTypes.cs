@@ -12,6 +12,8 @@ public enum AsrEventType
     Metrics = 5,
     Error = 6,
     Turn = 7,
+    /// <summary>Second simultaneous voice: SpkId = partner, OtherSpkId = primary.</summary>
+    Overlap = 8,
 }
 
 /// <summary>LFM3 async polish levels (off Zipformer hot path).</summary>
@@ -66,6 +68,13 @@ public struct AsrEventNative
     public int FellBackToCpu;
     public int TurnIndex;
     public int SpeakerCount;
+    // ---- Phase 14 (appended in asr_c_api.h; same order/types) ----
+    public double SpeechT0Sec;
+    public double SpeechT1Sec;
+    public int Overlapped;
+    public int Backchannel;
+    public IntPtr RawText;
+    public IntPtr OtherSpkId;
 }
 
 /// <summary>Managed mirror of a native ASR event.</summary>
@@ -84,6 +93,15 @@ public sealed class AsrEventArgs : EventArgs
     public bool FellBackToCpu { get; init; }
     public int TurnIndex { get; init; } = -1;
     public int SpeakerCount { get; init; }
+    /// <summary>Unpadded speech span (speaker-turn timing).</summary>
+    public double SpeechT0Sec { get; init; }
+    public double SpeechT1Sec { get; init; }
+    public bool Overlapped { get; init; }
+    public bool Backchannel { get; init; }
+    /// <summary>Final: ASR text before punctuation.</summary>
+    public string RawText { get; init; } = "";
+    /// <summary>Overlap: the primary speaker.</summary>
+    public string OtherSpkId { get; init; } = "";
 
     internal static AsrEventArgs FromNative(ref AsrEventNative ev)
     {
@@ -102,6 +120,12 @@ public sealed class AsrEventArgs : EventArgs
             FellBackToCpu = ev.FellBackToCpu != 0,
             TurnIndex = ev.TurnIndex,
             SpeakerCount = ev.SpeakerCount,
+            SpeechT0Sec = ev.SpeechT0Sec,
+            SpeechT1Sec = ev.SpeechT1Sec,
+            Overlapped = ev.Overlapped != 0,
+            Backchannel = ev.Backchannel != 0,
+            RawText = NativeMethods.PtrToUtf8(ev.RawText),
+            OtherSpkId = NativeMethods.PtrToUtf8(ev.OtherSpkId),
         };
     }
 }
@@ -126,7 +150,13 @@ public sealed class AsrEngineOptions
     public float RtfWarnThreshold { get; set; }
     public bool Debug { get; set; }
 
-    /// <summary>Product defaults (OpenVINO on, polish off).</summary>
+    /// <summary>
+    /// Extra native options (<c>asr_engine_create_ex</c>), e.g.
+    /// <c>embedding_model=models/x.onnx;segmentation_model=...;early_commit_sec=8</c>.
+    /// </summary>
+    public string? ExtraOptions { get; set; }
+
+    /// <summary>Product defaults (CPU provider, polish off; OpenVINO opt-in).</summary>
     public static AsrEngineOptions CreateDefaults()
     {
         var native = default(AsrConfigNative);

@@ -24,6 +24,11 @@ internal static class NativeMethods
     public static extern IntPtr asr_engine_create(ref AsrConfigNative config);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr asr_engine_create_ex(
+        ref AsrConfigNative config,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? options);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern void asr_engine_destroy(IntPtr engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

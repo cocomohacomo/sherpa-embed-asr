@@ -1,0 +1,103 @@
+"""Line-per-final JSONL journal + crash recovery (suite parity).
+
+Every ``final`` event is appended as one JSON line and fsync'ed, so a
+crash or power cut loses at most the utterance being decoded. After a
+crash, :func:`recover_segments` keeps the journaled finals and transcribes
+only the part of the recording after the last journaled speech end.
+Speaker ids of the recovered tail start a new session (as in the suite).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from pathlib import Path
+from typing import Callable, Optional
+
+import numpy as np
+
+_FIELDS = (
+    "t0",
+    "t1",
+    "speech_t0",
+    "speech_t1",
+    "text",
+    "raw_text",
+    "spk_id",
+    "overlapped",
+    "overlap_ranges",
+    "overlap_speakers",
+    "backchannel",
+)
+
+
+class Journal:
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._fh = open(self.path, "a", encoding="utf-8")
+        self._lock = threading.Lock()
+        self.failed: Optional[str] = None
+
+    def write_final(self, event: dict) -> None:
+        if self.failed is not None:
+            return
+        row = {k: event.get(k) for k in _FIELDS if k in event}
+        try:
+            with self._lock:
+                self._fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+                self._fh.flush()
+                os.fsync(self._fh.fileno())
+        except (OSError, ValueError) as exc:
+            # Suite ``journal_failed``: stop journaling, keep transcribing.
+            self.failed = f"{type(exc).__name__}: {exc}"
+
+    def close(self) -> None:
+        with self._lock:
+            if not self._fh.closed:
+                self._fh.close()
+
+
+def read_journal(path: str | Path) -> list[dict]:
+    """Parse a journal; a torn last line (crash mid-write) is ignored."""
+    out: list[dict] = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            break
+    return out
+
+
+def recover_segments(
+    journal_path: str | Path,
+    wav_path: str | Path,
+    make_engine: Callable[[], object],
+    *,
+    chunk: int = 1600,
+) -> list[dict]:
+    """Journaled finals + fresh transcription of the unjournaled tail."""
+    from .der_eval import _read_wav_f32
+
+    rows = read_journal(journal_path)
+    resume = max((float(r.get("speech_t1") or r.get("t1") or 0.0) for r in rows), default=0.0)
+    pcm, sr = _read_wav_f32(Path(wav_path))
+    start = int(resume * sr)
+    tail: list[dict] = []
+    if start < pcm.size:
+        engine = make_engine()
+        engine.on_event = lambda ev: tail.append(ev) if ev.get("type") == "final" else None  # type: ignore[attr-defined]
+        audio = pcm[start:].astype(np.float32)
+        for i in range(0, audio.size, chunk):
+            engine.push_pcm(audio[i : i + chunk])  # type: ignore[attr-defined]
+        engine.flush()  # type: ignore[attr-defined]
+        for ev in tail:
+            for key in ("t0", "t1", "speech_t0", "speech_t1"):
+                if key in ev and ev[key] is not None:
+                    ev[key] = float(ev[key]) + resume
+            ev["recovered"] = True
+    return rows + [{k: ev.get(k) for k in (*_FIELDS, "recovered") if k in ev} for ev in tail]

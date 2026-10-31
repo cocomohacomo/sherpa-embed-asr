@@ -45,3 +45,12 @@ Do **not** silently rebundle these without notices. Suite `pack_embed.py` writes
 | Package | Notes |
 | --- | --- |
 | `wxPython>=4.2.1` | `pyproject` extra `gui` — not required for console/web; wheel fetched by `scripts/fetch_wheels.py` for Windows embed |
+
+## Phase 12–14 additions
+
+| Asset | License | Notes |
+|-------|---------|-------|
+| `models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` | Apache-2.0 (3D-Speaker) | Default speaker embedding (Phase 14); fetched, not committed |
+| `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` | MIT (© CNRS) | Overlap / aizuchi; see `pyannote_segmentation3.LICENSE.txt` |
+| `configs/punct_ja_cv.tsv` | CC0-1.0 | Count table derived from Common Voice ja sentences (CC0), evaluation rows excluded |
+

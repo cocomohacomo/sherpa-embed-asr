@@ -1,29 +1,180 @@
 /**
  * @file diarization.cpp
- * @brief Unbounded online clustering implementation (Phase 2/3).
+ * @brief Native port of python/asr_sherpa_lfm/diarization.py (Phase 11–14).
  *
- * Soft-cap is an RSS guard. Product default is unbounded speakers —
- * do NOT clamp to suite MAX_SPEAKERS=3.
+ * Keep this file behaviourally identical to the Python reference; the
+ * equivalence test (python/tests/test_native_abi.py) compares both on the
+ * same audio.
  */
 #include "asr_sherpa_lfm/diarization.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <set>
 #include <sstream>
 
+#ifndef ASR_SHERPA_LFM_HAS_SHERPA
+#define ASR_SHERPA_LFM_HAS_SHERPA 0
+#endif
+#if ASR_SHERPA_LFM_HAS_SHERPA
+#include "sherpa-onnx/c-api/c-api.h"
+#endif
+
 namespace asr_sherpa_lfm {
+
+void L2Normalize(std::vector<float>* v) {
+  double n2 = 0.0;
+  for (float x : *v) n2 += static_cast<double>(x) * x;
+  const double n = std::sqrt(n2);
+  if (n <= 1e-12) {
+    std::fill(v->begin(), v->end(), 0.f);
+    if (!v->empty()) (*v)[0] = 1.f;
+    return;
+  }
+  for (float& x : *v) x = static_cast<float>(x / n);
+}
+
+float Dot(const std::vector<float>& a, const std::vector<float>& b) {
+  if (a.size() != b.size()) return 0.f;
+  double s = 0.0;
+  for (size_t i = 0; i < a.size(); ++i) s += static_cast<double>(a[i]) * b[i];
+  return static_cast<float>(s);
+}
+
 namespace {
 
-constexpr float kEps = 1e-8f;
+bool AnyNonZero(const std::vector<float>& v) {
+  for (float x : v)
+    if (x != 0.f) return true;
+  return false;
+}
+
+/* numpy.percentile (linear interpolation). */
+double Percentile(std::vector<double> v, double q) {
+  if (v.empty()) return 0.0;
+  std::sort(v.begin(), v.end());
+  const double pos = q / 100.0 * static_cast<double>(v.size() - 1);
+  const size_t lo = static_cast<size_t>(std::floor(pos));
+  const size_t hi = std::min(v.size() - 1, lo + 1);
+  return v[lo] + (v[hi] - v[lo]) * (pos - static_cast<double>(lo));
+}
+
+int32_t Quietest(const float* audio, int32_t n, int32_t center, int32_t radius,
+                 int32_t frame) {
+  const int32_t lo = std::max(0, center - radius);
+  const int32_t hi = std::min(n - frame, center + radius);
+  if (frame <= 0 || hi <= lo) return center;
+  std::vector<double> csum(static_cast<size_t>(hi - lo + frame) + 1, 0.0);
+  for (int32_t i = 0; i < hi - lo + frame; ++i) {
+    const double x = audio[lo + i];
+    csum[static_cast<size_t>(i) + 1] = csum[static_cast<size_t>(i)] + x * x;
+  }
+  int32_t best = 0;
+  double best_e = std::numeric_limits<double>::infinity();
+  for (int32_t i = 0; i <= hi - lo; ++i) {
+    const double e = csum[static_cast<size_t>(i + frame)] - csum[static_cast<size_t>(i)];
+    if (e < best_e) {
+      best_e = e;
+      best = i;
+    }
+  }
+  return lo + best + frame / 2;
+}
+
+std::vector<float> MeanNormalized(const std::vector<std::vector<float>>& w,
+                                  const std::vector<int>& idx) {
+  std::vector<float> m(w[static_cast<size_t>(idx[0])].size(), 0.f);
+  for (int i : idx)
+    for (size_t k = 0; k < m.size(); ++k) m[k] += w[static_cast<size_t>(i)][k];
+  for (float& x : m) x /= static_cast<float>(idx.size());
+  L2Normalize(&m);
+  return m;
+}
+
+std::vector<OverlapRange> ClipOv(const std::vector<OverlapRange>& ovs,
+                                 int32_t lo, int32_t hi) {
+  std::vector<OverlapRange> out;
+  for (const auto& o : ovs) {
+    const int32_t a = std::max(o.start, lo), b = std::min(o.end, hi);
+    if (b > a) out.push_back({a, b, o.speaker});
+  }
+  return out;
+}
+
+/* Contiguous runs of mask over frame indices idx (half-open frame ids). */
+std::vector<std::pair<int32_t, int32_t>> Runs(const std::vector<bool>& mask,
+                                              const std::vector<int32_t>& idx,
+                                              int32_t min_frames) {
+  std::vector<std::pair<int32_t, int32_t>> runs;
+  int start = -1;
+  for (size_t j = 0; j < mask.size(); ++j) {
+    if (mask[j] && start < 0) {
+      start = static_cast<int>(j);
+    } else if (!mask[j] && start >= 0) {
+      if (static_cast<int32_t>(j) - start >= min_frames)
+        runs.emplace_back(idx[static_cast<size_t>(start)], idx[j - 1] + 1);
+      start = -1;
+    }
+  }
+  if (start >= 0 && static_cast<int32_t>(mask.size()) - start >= min_frames)
+    runs.emplace_back(idx[static_cast<size_t>(start)], idx.back() + 1);
+  return runs;
+}
 
 }  // namespace
 
-OnlineSpeakerClusterer::OnlineSpeakerClusterer(DiarizationOptions opt)
-    : opt_(opt) {
-  if (opt_.soft_cap <= 0) {
-    opt_.soft_cap = 32;
+/* ------------------------------------------------------------------ */
+struct OnlineSpeakerClusterer::Extractor {
+#if ASR_SHERPA_LFM_HAS_SHERPA
+  const SherpaOnnxSpeakerEmbeddingExtractor* ex = nullptr;
+  ~Extractor() {
+    if (ex) SherpaOnnxDestroySpeakerEmbeddingExtractor(ex);
   }
+#endif
+};
+
+OnlineSpeakerClusterer::OnlineSpeakerClusterer(DiarizationOptions opt)
+    : opt_(std::move(opt)) {
+  if (opt_.soft_cap <= 0) opt_.soft_cap = 32;
+}
+
+OnlineSpeakerClusterer::~OnlineSpeakerClusterer() = default;
+
+bool OnlineSpeakerClusterer::LoadModels(std::string* warning) {
+  bool ok = true;
+#if ASR_SHERPA_LFM_HAS_SHERPA
+  if (!opt_.embedding_model.empty()) {
+    SherpaOnnxSpeakerEmbeddingExtractorConfig c{};
+    c.model = opt_.embedding_model.c_str();
+    c.num_threads = opt_.num_threads > 0 ? opt_.num_threads : 1;
+    c.provider = "cpu";
+    extractor_ = std::make_unique<Extractor>();
+    extractor_->ex = SherpaOnnxCreateSpeakerEmbeddingExtractor(&c);
+    if (!extractor_->ex) {
+      extractor_.reset();
+      ok = false;
+      if (warning) *warning += "embedding_missing: " + opt_.embedding_model + "; ";
+    }
+  }
+#endif
+  if (!opt_.segmentation_model.empty() && (opt_.seg_overlap || opt_.seg_aizuchi)) {
+    std::string err;
+    if (!segmenter_.Load(opt_.segmentation_model, &err)) {
+      ok = false;
+      if (warning) *warning += "segmentation_missing: " + err + "; ";
+    }
+  }
+  return ok;
+}
+
+bool OnlineSpeakerClusterer::EmbeddingLoaded() const {
+#if ASR_SHERPA_LFM_HAS_SHERPA
+  return extractor_ && extractor_->ex;
+#else
+  return false;
+#endif
 }
 
 void OnlineSpeakerClusterer::Reset() {
@@ -32,6 +183,7 @@ void OnlineSpeakerClusterer::Reset() {
   touch_ = 0;
   last_spk_.clear();
   last_end_ = -1e9;
+  dim_ = 0;
 }
 
 void OnlineSpeakerClusterer::SetSoftCap(int32_t max_prototypes) {
@@ -39,211 +191,505 @@ void OnlineSpeakerClusterer::SetSoftCap(int32_t max_prototypes) {
   EnforceSoftCap();
 }
 
-void OnlineSpeakerClusterer::L2Normalize(std::vector<float>* v) {
-  float n2 = 0.f;
-  for (float x : *v) {
-    n2 += x * x;
-  }
-  const float n = std::sqrt(n2);
-  if (n <= 1e-12f) {
-    std::fill(v->begin(), v->end(), 0.f);
-    if (!v->empty()) {
-      (*v)[0] = 1.f;
-    }
-    return;
-  }
-  for (float& x : *v) {
-    x /= n;
-  }
-}
-
-float OnlineSpeakerClusterer::Dot(const std::vector<float>& a,
-                                  const std::vector<float>& b) {
-  const size_t n = std::min(a.size(), b.size());
-  float s = 0.f;
-  for (size_t i = 0; i < n; ++i) {
-    s += a[i] * b[i];
-  }
-  return s;
-}
-
+/* ------------------------------------------------------------------ */
 std::vector<float> OnlineSpeakerClusterer::Embed(const float* samples,
                                                  int32_t n) const {
+#if ASR_SHERPA_LFM_HAS_SHERPA
+  if (extractor_ && extractor_->ex && samples && n > 0) {
+    const SherpaOnnxOnlineStream* s =
+        SherpaOnnxSpeakerEmbeddingExtractorCreateStream(extractor_->ex);
+    SherpaOnnxOnlineStreamAcceptWaveform(s, opt_.sample_rate, samples, n);
+    SherpaOnnxOnlineStreamInputFinished(s);
+    std::vector<float> out;
+    if (SherpaOnnxSpeakerEmbeddingExtractorIsReady(extractor_->ex, s)) {
+      const float* e = SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(extractor_->ex, s);
+      const int32_t dim = SherpaOnnxSpeakerEmbeddingExtractorDim(extractor_->ex);
+      if (e) {
+        out.assign(e, e + dim);
+        SherpaOnnxSpeakerEmbeddingExtractorDestroyEmbedding(e);
+      }
+    }
+    SherpaOnnxDestroyOnlineStream(s);
+    if (!out.empty()) {
+      L2Normalize(&out);
+      return out;
+    }
+  }
+#endif
+  if (!samples || n <= 0) return {};
+  return BandFingerprint(samples, n);
+}
+
+std::vector<float> OnlineSpeakerClusterer::BandFingerprint(const float* samples,
+                                                           int32_t n) const {
   const int bands = std::max(8, opt_.n_bands);
   std::vector<float> out(static_cast<size_t>(bands), 0.f);
-  if (!samples || n <= 0) {
+  const int nfft = std::min(n, 512);
+  if (nfft < 2) {
     out[0] = 1.f;
     return out;
-  }
-  const int nfft = std::min(n, 512);
-  std::vector<float> windowed(static_cast<size_t>(nfft), 0.f);
-  for (int i = 0; i < nfft; ++i) {
-    const float w =
-        0.5f - 0.5f * std::cos(2.f * 3.14159265f * static_cast<float>(i) /
-                               static_cast<float>(nfft - 1));
-    windowed[static_cast<size_t>(i)] = samples[i] * w;
   }
   const int bins = nfft / 2 + 1;
   std::vector<float> mag(static_cast<size_t>(bins), 0.f);
   for (int k = 0; k < bins; ++k) {
-    float re = 0.f;
-    float im = 0.f;
+    double re = 0.0, im = 0.0;
     for (int i = 0; i < nfft; ++i) {
-      const float ang =
-          -2.f * 3.14159265f * static_cast<float>(k) * static_cast<float>(i) /
-          static_cast<float>(nfft);
-      re += windowed[static_cast<size_t>(i)] * std::cos(ang);
-      im += windowed[static_cast<size_t>(i)] * std::sin(ang);
+      const double w = 0.5 - 0.5 * std::cos(2.0 * M_PI * i / (nfft - 1));
+      const double ang = -2.0 * M_PI * k * i / nfft;
+      re += samples[i] * w * std::cos(ang);
+      im += samples[i] * w * std::sin(ang);
     }
-    mag[static_cast<size_t>(k)] = std::sqrt(re * re + im * im) + kEps;
+    mag[static_cast<size_t>(k)] = static_cast<float>(std::sqrt(re * re + im * im) + 1e-8);
   }
   for (int b = 0; b < bands; ++b) {
     const int lo = (b * bins) / bands;
     int hi = ((b + 1) * bins) / bands;
-    if (hi <= lo) {
-      hi = std::min(lo + 1, bins);
-    }
-    float acc = 0.f;
-    for (int k = lo; k < hi; ++k) {
-      acc += mag[static_cast<size_t>(k)];
-    }
-    out[static_cast<size_t>(b)] =
-        std::log(acc / static_cast<float>(hi - lo) + kEps);
+    if (hi <= lo) hi = std::min(lo + 1, bins);
+    double acc = 0.0;
+    for (int k = lo; k < hi; ++k) acc += mag[static_cast<size_t>(k)];
+    out[static_cast<size_t>(b)] = static_cast<float>(std::log(acc / std::max(1, hi - lo) + 1e-8));
   }
   L2Normalize(&out);
   return out;
 }
 
-std::string OnlineSpeakerClusterer::NewSpeaker(const std::vector<float>& emb,
-                                               double t1) {
-  std::ostringstream oss;
-  oss << "spk_" << next_id_++;
-  const std::string id = oss.str();
+/* ------------------------------------------------------------------ */
+std::vector<float> OnlineSpeakerClusterer::Similarities(const std::vector<float>& emb) const {
+  std::vector<float> s;
+  s.reserve(prototypes_.size());
+  for (const auto& p : prototypes_)
+    s.push_back(p.centroid.size() == emb.size() ? Dot(p.centroid, emb) : 0.f);
+  return s;
+}
+
+int OnlineSpeakerClusterer::IndexOf(const std::string& id) const {
+  for (size_t i = 0; i < prototypes_.size(); ++i)
+    if (prototypes_[i].spk_id == id) return static_cast<int>(i);
+  return -1;
+}
+
+std::string OnlineSpeakerClusterer::TouchProto(int index, double t1) {
+  Prototype& p = prototypes_[static_cast<size_t>(index)];
+  p.touch = ++touch_;
+  p.last_end = std::max(p.last_end, t1);
+  last_spk_ = p.spk_id;
+  last_end_ = t1;
+  return p.spk_id;
+}
+
+std::string OnlineSpeakerClusterer::UpdateProto(int index, const std::vector<float>& emb,
+                                                double t1, double dur) {
+  Prototype& p = prototypes_[static_cast<size_t>(index)];
+  if (dur >= opt_.min_update_sec) {
+    const float mem = static_cast<float>(std::max(1, opt_.speaker_memory));
+    const float w = std::min(p.weight, mem);
+    const float add = static_cast<float>(std::max(dur, 1e-3));
+    if (p.centroid.size() != emb.size() || !AnyNonZero(p.centroid)) {
+      p.centroid = emb;
+    } else {
+      for (size_t k = 0; k < emb.size(); ++k) p.centroid[k] = p.centroid[k] * w + emb[k] * add;
+      L2Normalize(&p.centroid);
+    }
+    p.weight = w + add;
+  }
+  return TouchProto(index, t1);
+}
+
+std::string OnlineSpeakerClusterer::NewSpeaker(const std::vector<float>& emb, double t1,
+                                               double dur) {
   Prototype p;
-  p.spk_id = id;
+  p.spk_id = "spk_" + std::to_string(next_id_++);
   p.centroid = emb;
-  p.weight = 1.f;
+  p.weight = static_cast<float>(std::max(dur, 1e-3));
   p.last_end = t1;
   p.touch = ++touch_;
+  if (!dim_ && AnyNonZero(emb)) dim_ = emb.size();
+  const std::string id = p.spk_id;
   prototypes_.push_back(std::move(p));
   EnforceSoftCap();
   last_spk_ = id;
   last_end_ = t1;
-  /* If soft-cap merged the brand-new id away, fall back to nearest kept. */
-  bool found = false;
-  for (const auto& proto : prototypes_) {
-    if (proto.spk_id == id) {
-      found = true;
-      break;
-    }
-  }
-  if (!found && !prototypes_.empty()) {
-    last_spk_ = prototypes_.back().spk_id;
-  }
-  return last_spk_;
+  return id;
 }
 
 std::string OnlineSpeakerClusterer::GapOrNew(double t0, double t1) {
-  if (!last_spk_.empty() &&
-      (t0 - last_end_) <= static_cast<double>(opt_.speaker_gap_seconds)) {
+  if (!last_spk_.empty() && (t0 - last_end_) <= opt_.speaker_gap_seconds) {
     last_end_ = t1;
     return last_spk_;
   }
-  std::vector<float> emb(static_cast<size_t>(std::max(8, opt_.n_bands)), 0.f);
-  emb[0] = 1.f;
-  L2Normalize(&emb);
-  return NewSpeaker(emb, t1);
+  return NewSpeaker(std::vector<float>(dim_ ? dim_ : 1, 0.f), t1, 0.0);
 }
 
 void OnlineSpeakerClusterer::EnforceSoftCap() {
-  int32_t cap = opt_.soft_cap > 0 ? opt_.soft_cap : 32;
-  if (opt_.max_speakers > 0) {
-    cap = std::min(cap, opt_.max_speakers);
-  }
+  int32_t cap = opt_.soft_cap;
+  if (opt_.max_speakers > 0) cap = cap > 0 ? std::min(cap, opt_.max_speakers) : opt_.max_speakers;
+  if (cap <= 0) return;
   while (static_cast<int32_t>(prototypes_.size()) > cap) {
-    auto victim = std::min_element(
-        prototypes_.begin(), prototypes_.end(),
-        [](const Prototype& a, const Prototype& b) {
-          return a.touch < b.touch;
-        });
-    if (victim == prototypes_.end()) {
-      break;
-    }
+    size_t victim = 0;
+    for (size_t i = 1; i < prototypes_.size(); ++i)
+      if (prototypes_[i].touch < prototypes_[victim].touch) victim = i;
     int best = -1;
-    float best_sim = -std::numeric_limits<float>::infinity();
-    for (int i = 0; i < static_cast<int>(prototypes_.size()); ++i) {
-      if (&prototypes_[static_cast<size_t>(i)] == &(*victim)) {
-        continue;
+    float best_sim = -2.f;
+    for (size_t i = 0; i < prototypes_.size(); ++i) {
+      if (i == victim) continue;
+      const float s = prototypes_[i].centroid.size() == prototypes_[victim].centroid.size()
+                          ? Dot(prototypes_[victim].centroid, prototypes_[i].centroid)
+                          : -1.f;
+      if (s > best_sim) {
+        best_sim = s;
+        best = static_cast<int>(i);
       }
-      const float sim =
-          Dot(victim->centroid, prototypes_[static_cast<size_t>(i)].centroid);
-      if (sim > best_sim) {
-        best_sim = sim;
-        best = i;
+    }
+    if (best < 0) break;
+    Prototype& b = prototypes_[static_cast<size_t>(best)];
+    const Prototype& v = prototypes_[victim];
+    if (b.centroid.size() == v.centroid.size()) {
+      const float w = b.weight + v.weight;
+      if (w > 0) {
+        for (size_t k = 0; k < b.centroid.size(); ++k)
+          b.centroid[k] = b.centroid[k] * b.weight + v.centroid[k] * v.weight;
+        L2Normalize(&b.centroid);
       }
+      b.weight = w;
     }
-    if (best < 0) {
-      prototypes_.erase(victim);
-      continue;
-    }
-    auto& keep = prototypes_[static_cast<size_t>(best)];
-    const float w = keep.weight + victim->weight;
-    for (size_t d = 0; d < keep.centroid.size(); ++d) {
-      const float vc =
-          d < victim->centroid.size() ? victim->centroid[d] : 0.f;
-      keep.centroid[d] =
-          (keep.centroid[d] * keep.weight + vc * victim->weight) / w;
-    }
-    L2Normalize(&keep.centroid);
-    keep.weight = w;
-    keep.last_end = std::max(keep.last_end, victim->last_end);
-    prototypes_.erase(victim);
+    b.last_end = std::max(b.last_end, v.last_end);
+    const std::string victim_id = v.spk_id, best_id = b.spk_id;
+    prototypes_.erase(prototypes_.begin() + static_cast<std::ptrdiff_t>(victim));
+    if (last_spk_ == victim_id) last_spk_ = best_id;
   }
 }
 
-std::string OnlineSpeakerClusterer::Assign(const float* samples,
-                                           int32_t num_samples,
-                                           double t0,
-                                           double t1) {
-  if (!samples || num_samples <= 0) {
-    return GapOrNew(t0, t1);
-  }
-  std::vector<float> emb = Embed(samples, num_samples);
+std::string OnlineSpeakerClusterer::AssignEmbedding(const std::vector<float>& in, double t0,
+                                                    double t1, bool allow_sticky) {
+  if (in.empty()) return GapOrNew(t0, t1);
+  std::vector<float> emb = in;
+  L2Normalize(&emb);
+  if (dim_ && emb.size() != dim_) return GapOrNew(t0, t1);
+  const double dur = std::max(0.0, t1 - t0);
+  const std::vector<float> sims = Similarities(emb);
   int best_i = -1;
   float best_sim = -1.f;
-  for (int i = 0; i < static_cast<int>(prototypes_.size()); ++i) {
-    const float sim = Dot(emb, prototypes_[static_cast<size_t>(i)].centroid);
-    if (sim > best_sim) {
-      best_sim = sim;
-      best_i = i;
+  for (size_t i = 0; i < sims.size(); ++i)
+    if (best_i < 0 || sims[i] > best_sim) {
+      best_i = static_cast<int>(i);
+      best_sim = sims[i];
+    }
+  if (best_i >= 0 && best_sim >= opt_.similarity_threshold) return UpdateProto(best_i, emb, t1, dur);
+  const bool short_piece = best_i >= 0 && dur < opt_.min_new_speaker_sec;
+  if (short_piece) return TouchProto(best_i, t1); /* nearest, not sticky */
+  if (allow_sticky && !last_spk_.empty() && (t0 - last_end_) <= opt_.speaker_gap_seconds) {
+    const int li = IndexOf(last_spk_);
+    if (li >= 0) {
+      const float sticky = std::min(opt_.sticky_similarity, opt_.similarity_threshold);
+      const bool seed = !AnyNonZero(prototypes_[static_cast<size_t>(li)].centroid);
+      if (seed || sims[static_cast<size_t>(li)] >= sticky) return UpdateProto(li, emb, t1, dur);
     }
   }
-  if (best_i >= 0 && best_sim >= opt_.similarity_threshold) {
-    auto& proto = prototypes_[static_cast<size_t>(best_i)];
-    const float mem =
-        static_cast<float>(std::max(1, opt_.speaker_memory));
-    const float w = std::min(proto.weight, mem - 1.f);
-    for (size_t d = 0; d < proto.centroid.size(); ++d) {
-      const float e = d < emb.size() ? emb[d] : 0.f;
-      proto.centroid[d] = (proto.centroid[d] * w + e) / (w + 1.f);
-    }
-    L2Normalize(&proto.centroid);
-    proto.weight = w + 1.f;
-    proto.last_end = t1;
-    proto.touch = ++touch_;
-    last_spk_ = proto.spk_id;
-    last_end_ = t1;
-    return proto.spk_id;
+  return NewSpeaker(emb, t1, dur);
+}
+
+std::string OnlineSpeakerClusterer::Assign(const float* samples, int32_t n, double t0,
+                                           double t1) {
+  return AssignEmbedding(Embed(samples, n), t0, t1, true);
+}
+
+/* ------------------------------------------------------------------ */
+void OnlineSpeakerClusterer::Plan(const float* audio, int32_t n,
+                                  std::vector<std::pair<int32_t, int32_t>>* spans,
+                                  std::vector<std::vector<float>>* embs) const {
+  const int32_t sr = opt_.sample_rate;
+  const int32_t win = static_cast<int32_t>(opt_.change_window_sec * sr);
+  const int32_t hop = std::max(1, static_cast<int32_t>(opt_.change_hop_sec * sr));
+  const int32_t min_piece = static_cast<int32_t>(opt_.min_piece_sec * sr);
+  const bool can_split = opt_.change_detection && n >= std::max(2 * min_piece, win + hop);
+  spans->clear();
+  embs->clear();
+  if (!EmbeddingLoaded() || win <= 0 || !can_split) {
+    spans->emplace_back(0, n);
+    embs->push_back({});
+    return;
   }
-  return NewSpeaker(emb, t1);
+  std::vector<int32_t> starts;
+  for (int32_t s = 0; s + win <= n; s += hop) starts.push_back(s);
+  if (starts.back() + win < n) starts.push_back(n - win);
+  std::vector<std::vector<float>> w;
+  w.reserve(starts.size());
+  for (int32_t s : starts) w.push_back(Embed(audio + s, win));
+  const std::vector<int32_t> cuts = ChangePoints(audio, n, starts, win, w, min_piece);
+  std::vector<int32_t> bounds{0};
+  bounds.insert(bounds.end(), cuts.begin(), cuts.end());
+  bounds.push_back(n);
+  for (size_t i = 0; i + 1 < bounds.size(); ++i) {
+    const int32_t a = bounds[i], b = bounds[i + 1];
+    std::vector<int> inside;
+    for (size_t j = 0; j < starts.size(); ++j)
+      if (starts[j] >= a && starts[j] + win <= b) inside.push_back(static_cast<int>(j));
+    spans->emplace_back(a, b);
+    embs->push_back(inside.empty() ? std::vector<float>() : MeanNormalized(w, inside));
+  }
+}
+
+std::vector<int32_t> OnlineSpeakerClusterer::ChangePoints(
+    const float* audio, int32_t n, const std::vector<int32_t>& starts, int32_t win,
+    const std::vector<std::vector<float>>& w, int32_t min_piece) const {
+  const int32_t sr = opt_.sample_rate;
+  std::vector<std::pair<float, int32_t>> cands;
+  for (size_t i = 0; i < starts.size(); ++i) {
+    const int32_t b = starts[i] + win;
+    if (b < min_piece || n - b < min_piece) continue;
+    std::vector<int> left, right;
+    for (size_t j = 0; j < starts.size(); ++j) {
+      if (starts[j] + win <= b) left.push_back(static_cast<int>(j));
+      if (starts[j] >= b) right.push_back(static_cast<int>(j));
+    }
+    if (left.size() > 2) left.erase(left.begin(), left.end() - 2);
+    if (right.size() > 2) right.resize(2);
+    if (left.empty() || right.empty()) continue;
+    const float sim = Dot(MeanNormalized(w, left), MeanNormalized(w, right));
+    if (sim < opt_.change_threshold) cands.emplace_back(sim, b);
+  }
+  std::sort(cands.begin(), cands.end());
+  std::vector<int32_t> cuts;
+  for (const auto& c : cands) {
+    bool ok = true;
+    for (int32_t x : cuts)
+      if (std::abs(c.second - x) < min_piece) ok = false;
+    if (ok) cuts.push_back(c.second);
+  }
+  const int32_t hop = static_cast<int32_t>(opt_.change_hop_sec * sr);
+  std::vector<int32_t> snapped;
+  for (int32_t c : cuts) snapped.push_back(Quietest(audio, n, c, hop / 2, static_cast<int32_t>(0.02 * sr)));
+  std::sort(snapped.begin(), snapped.end());
+  std::vector<int32_t> out;
+  int32_t prev = 0;
+  for (int32_t c : snapped) {
+    if (c - prev >= min_piece / 2 && n - c >= min_piece / 2) {
+      out.push_back(c);
+      prev = c;
+    }
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+std::string OnlineSpeakerClusterer::Partner(const std::vector<float>& emb,
+                                            const std::string& primary) const {
+  if (emb.empty() || prototypes_.empty()) return {};
+  std::vector<float> e = emb;
+  L2Normalize(&e);
+  const std::vector<float> sims = Similarities(e);
+  std::string best;
+  float best_sim = -1.f;
+  for (size_t i = 0; i < prototypes_.size(); ++i) {
+    if (prototypes_[i].spk_id == primary || !AnyNonZero(prototypes_[i].centroid)) continue;
+    if (sims[i] > best_sim) {
+      best = prototypes_[i].spk_id;
+      best_sim = sims[i];
+    }
+  }
+  return best;
+}
+
+std::vector<SpeakerPiece> OnlineSpeakerClusterer::ApplySegmentation(
+    const float* audio, int32_t n, double t0, std::vector<SpeakerPiece> pieces) {
+  const int32_t sr = opt_.sample_rate;
+  const std::vector<int32_t> cls = segmenter_.Frames(audio, n);
+  const int32_t nf = static_cast<int32_t>(cls.size());
+  std::vector<int32_t> f_lo(static_cast<size_t>(nf)), f_hi(static_cast<size_t>(nf));
+  for (int32_t f = 0; f < nf; ++f) {
+    const int32_t c = f * kSegFrameShift + kSegFrameSize / 2;
+    f_lo[static_cast<size_t>(f)] = std::clamp(c - kSegFrameShift / 2, 0, n);
+    f_hi[static_cast<size_t>(f)] = std::clamp(f_lo[static_cast<size_t>(f)] + kSegFrameShift, 0, n);
+  }
+  std::vector<SpeakerPiece> out;
+  for (SpeakerPiece piece : pieces) {
+    std::vector<int32_t> idx;
+    for (int32_t f = 0; f < nf; ++f)
+      if (f_lo[static_cast<size_t>(f)] >= piece.start && f_hi[static_cast<size_t>(f)] <= piece.end) idx.push_back(f);
+    if (idx.empty()) {
+      out.push_back(piece);
+      continue;
+    }
+    int excl[3] = {0, 0, 0};
+    for (int32_t f : idx) {
+      const int32_t s = PowersetSingle(cls[static_cast<size_t>(f)]);
+      if (s >= 0) ++excl[s];
+    }
+    int dom = -1;
+    if (excl[0] || excl[1] || excl[2]) dom = static_cast<int>(std::max_element(excl, excl + 3) - excl);
+    if (opt_.seg_overlap && dom >= 0) {
+      const int32_t min_frames = std::max(1, static_cast<int32_t>(opt_.seg_min_overlap_sec * sr / kSegFrameShift));
+      std::vector<bool> two;
+      for (int32_t f : idx) {
+        const int32_t c = cls[static_cast<size_t>(f)];
+        two.push_back(PowersetSize(c) == 2 && PowersetHas(c, dom));
+      }
+      for (const auto& run : Runs(two, idx, min_frames)) {
+        const int32_t a = run.first, b = run.second;
+        std::set<int> others;
+        for (int32_t f = a; f < b; ++f)
+          for (int s = 0; s < 3; ++s)
+            if (s != dom && PowersetHas(cls[static_cast<size_t>(f)], s)) others.insert(s);
+        std::vector<float> emb;
+        if (!others.empty()) {
+          const int pl = *others.begin();
+          std::vector<float> clip;
+          size_t cnt = 0;
+          for (int32_t f = 0; f < nf; ++f)
+            if (PowersetSingle(cls[static_cast<size_t>(f)]) == pl) ++cnt;
+          if (static_cast<int64_t>(cnt) * kSegFrameShift >= static_cast<int64_t>(0.4 * sr)) {
+            for (int32_t f = 0; f < nf; ++f)
+              if (PowersetSingle(cls[static_cast<size_t>(f)]) == pl)
+                clip.insert(clip.end(), audio + f_lo[static_cast<size_t>(f)], audio + f_hi[static_cast<size_t>(f)]);
+            emb = Embed(clip.data(), static_cast<int32_t>(clip.size()));
+          }
+        }
+        const int32_t lo = f_lo[static_cast<size_t>(a)], hi = f_hi[static_cast<size_t>(b - 1)];
+        if (emb.empty()) emb = Embed(audio + lo, hi - lo);
+        piece.overlaps.push_back({lo, hi, Partner(emb, piece.speaker)});
+      }
+    }
+    if (!(opt_.seg_aizuchi && dom >= 0)) {
+      out.push_back(piece);
+      continue;
+    }
+    /* aizuchi: short exclusive runs of another local speaker */
+    const int32_t min_frames = std::max(1, static_cast<int32_t>(opt_.seg_min_aizuchi_sec * sr / kSegFrameShift));
+    std::vector<bool> other;
+    for (int32_t f : idx) {
+      const int32_t s = PowersetSingle(cls[static_cast<size_t>(f)]);
+      other.push_back(s >= 0 && s != dom);
+    }
+    const auto runs = Runs(other, idx, min_frames);
+    if (runs.empty()) {
+      out.push_back(piece);
+      continue;
+    }
+    std::vector<SpeakerPiece> sub;
+    int32_t cursor = piece.start;
+    const int pi = IndexOf(piece.speaker);
+    const int32_t frag = static_cast<int32_t>(0.2 * sr);
+    for (const auto& run : runs) {
+      int32_t lo = f_lo[static_cast<size_t>(run.first)], hi = f_hi[static_cast<size_t>(run.second - 1)];
+      if (lo - cursor < frag) lo = cursor;
+      if (piece.end - hi < frag) hi = piece.end;
+      if (hi - lo > static_cast<int32_t>(opt_.min_piece_sec * sr) * 2) continue;
+      std::vector<float> emb = Embed(audio + lo, hi - lo);
+      std::vector<float> sims;
+      if (!emb.empty()) {
+        std::vector<float> e = emb;
+        L2Normalize(&e);
+        sims = Similarities(e);
+      }
+      const std::string spk = Partner(emb, piece.speaker);
+      if (spk.empty() || pi < 0) continue;
+      const int si = IndexOf(spk);
+      if (!sims.empty() && sims[static_cast<size_t>(si)] <= sims[static_cast<size_t>(pi)]) continue;
+      if (lo > cursor) {
+        SpeakerPiece head = piece;
+        head.start = cursor;
+        head.end = lo;
+        head.overlaps = ClipOv(piece.overlaps, cursor, lo);
+        sub.push_back(head);
+      }
+      SpeakerPiece a;
+      a.start = lo;
+      a.end = hi;
+      a.speaker = spk;
+      sub.push_back(a);
+      TouchProto(si, t0 + static_cast<double>(hi) / sr);
+      cursor = hi;
+    }
+    if (sub.empty()) {
+      out.push_back(piece);
+      continue;
+    }
+    if (cursor < piece.end) {
+      SpeakerPiece tail = piece;
+      tail.start = cursor;
+      tail.overlaps = ClipOv(piece.overlaps, cursor, piece.end);
+      sub.push_back(tail);
+    }
+    if (pi >= 0) TouchProto(pi, t0 + static_cast<double>(piece.end) / sr);
+    out.insert(out.end(), sub.begin(), sub.end());
+  }
+  return out;
+}
+
+std::vector<SpeakerPiece> OnlineSpeakerClusterer::LabelSegment(const float* audio,
+                                                               int32_t n, double t0) {
+  std::vector<SpeakerPiece> out;
+  if (!audio || n <= 0) return out;
+  const int32_t sr = opt_.sample_rate;
+  std::vector<std::pair<int32_t, int32_t>> spans;
+  std::vector<std::vector<float>> embs;
+  Plan(audio, n, &spans, &embs);
+  for (size_t k = 0; k < spans.size(); ++k) {
+    const int32_t a = spans[k].first, b = spans[k].second;
+    std::vector<float> emb = embs[k];
+    if (emb.empty()) emb = Embed(audio + a, b - a);
+    SpeakerPiece p;
+    p.start = a;
+    p.end = b;
+    p.speaker = AssignEmbedding(emb, t0 + static_cast<double>(a) / sr,
+                                t0 + static_cast<double>(b) / sr, k == 0);
+    out.push_back(p);
+  }
+  /* merge adjacent same-speaker pieces */
+  std::vector<SpeakerPiece> merged;
+  for (auto& p : out) {
+    if (!merged.empty() && merged.back().speaker == p.speaker && merged.back().end == p.start) {
+      merged.back().end = p.end;
+      merged.back().overlaps.insert(merged.back().overlaps.end(), p.overlaps.begin(), p.overlaps.end());
+    } else {
+      merged.push_back(p);
+    }
+  }
+  if (segmenter_.Loaded() && n >= static_cast<int32_t>(0.5 * sr))
+    merged = ApplySegmentation(audio, n, t0, std::move(merged));
+  if (opt_.trim_silence_db > 0) TrimPieces(audio, n, sr, &merged, opt_.trim_silence_db);
+  return merged;
+}
+
+void TrimPieces(const float* audio, int32_t n, int32_t sr, std::vector<SpeakerPiece>* pieces,
+                float rel_db) {
+  const int32_t frame = std::max(1, static_cast<int32_t>(0.02 * sr));
+  const int32_t nf = n / frame;
+  if (nf < 3) return;
+  std::vector<double> db(static_cast<size_t>(nf));
+  for (int32_t f = 0; f < nf; ++f) {
+    double s = 0.0;
+    for (int32_t i = 0; i < frame; ++i) {
+      const double x = audio[static_cast<size_t>(f) * frame + i];
+      s += x * x;
+    }
+    db[static_cast<size_t>(f)] = 20.0 * std::log10(std::sqrt(s / frame + 1e-12));
+  }
+  const double floor_db = Percentile(db, 90.0) - rel_db;
+  const int32_t margin = static_cast<int32_t>(0.05 * sr);
+  for (SpeakerPiece& p : *pieces) {
+    const int32_t f0 = p.start / frame;
+    const int32_t f1 = std::min(nf, (p.end + frame - 1) / frame);
+    int first = -1, last = -1;
+    for (int32_t f = f0; f < f1; ++f)
+      if (db[static_cast<size_t>(f)] > floor_db) {
+        if (first < 0) first = f;
+        last = f;
+      }
+    if (first < 0) {
+      p.speech_start = p.start;
+      p.speech_end = p.end;
+      continue;
+    }
+    int32_t s0 = std::max(p.start, first * frame - margin);
+    int32_t s1 = std::min(p.end, (last + 1) * frame + margin);
+    if (s1 <= s0) {
+      s0 = p.start;
+      s1 = p.end;
+    }
+    p.speech_start = s0;
+    p.speech_end = s1;
+  }
 }
 
 }  // namespace asr_sherpa_lfm
-
-#include "asr_sherpa_lfm/asr_c_api.h"
-
-extern "C" {
-
-ASR_API int asr_diarization_available(void) { return 1; }
-
-}  /* extern "C" */
