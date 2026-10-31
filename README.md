@@ -111,7 +111,7 @@ python -m asr_sherpa_lfm.der_eval --backend suite ...
 Details: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md) ·
 [docs/PHASE8_DER_QUALITY.md](docs/PHASE8_DER_QUALITY.md) ·
 [docs/PHASE9_JA_MEETING_DER.md](docs/PHASE9_JA_MEETING_DER.md) ·
-**既定化**: [docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DEFAULT.md).
+Phase 10 結論: [docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DEFAULT.md).
 
 ## Known gaps (next phases)
 
@@ -119,8 +119,8 @@ Details: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md) ·
 - OpenVINO: CPU default; opt-in via `build_sherpa_openvino.ps1` +
   `switch_sherpa_ort.ps1 -Mode OpenVino` ([docs/SHERPA_OPENVINO.md](docs/SHERPA_OPENVINO.md),
   [docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
-- Phase 10: community-1 製品既定（dialogue01 DER≈0.11 / 合算 RTF≈0.25）。
-  残: ユーザー実会議 WAV+RTTM、配布物への ONNX 同梱手順
+- Phase 10: community-1 **batch / diar_turns** は DER≈0.11 だが、製品
+  **ASR 割当** E2E では embedding≈0.35 と同等〜悪化のため **既定は embedding**。
   残: ライブ割当の改善検討、**ユーザー実会議 WAV+RTTM**、UI フラグ
 - Phase 4–6: landed（polish / C# low_mem / OV opt-in ADR）
 - Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)

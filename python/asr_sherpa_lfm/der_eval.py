@@ -95,16 +95,21 @@ def collect_hyp_turns(
     engine: SimulateStreamingAsr,
     audio: np.ndarray,
     sample_rate: int,
+    hyp_source: str = "asr",
 ) -> list[tuple[float, float, str]]:
-    """Push PCM through simulate-streaming; collect speaker turns.
+    """Push PCM through simulate-streaming; collect hypothesis turns.
 
-    For ``Community1OnlineLabeler``, finals are re-labeled after
-    ``finalize()`` so DER matches batch community-1 (full windows).
+    ``hyp_source``:
+      - ``asr`` (product): ASR/VAD segment times labeled after finalize.
+        This is the transcript speaker-assignment path.
+      - ``diar_turns``: raw community1 diarization turns (suite-style).
+        Not the product transcript path; comparable to batch DER≈0.11.
     """
     from .community1 import Community1OnlineLabeler
 
     speaker_turns: list[tuple[float, float, str]] = []
     final_turns: list[tuple[float, float, str]] = []
+    src = (hyp_source or "asr").strip().lower()
 
     def on_event(ev: dict) -> None:
         et = ev.get("type")
@@ -133,9 +138,8 @@ def collect_hyp_turns(
 
     dia = engine.diarizer
     if isinstance(dia, Community1OnlineLabeler):
-        # Score diar turns (suite eval style), not ASR-VAD segment labels.
         dia.finalize()
-        if dia.turns:
+        if src == "diar_turns" and dia.turns:
             return list(dia.turns)
         if final_turns:
             return [
@@ -243,6 +247,16 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=None,
         help="models/diarization (backend=community1)",
+    )
+    parser.add_argument(
+        "--hyp-source",
+        choices=("asr", "diar_turns"),
+        default="asr",
+        help=(
+            "online/embedding hyp turns: asr=product ASR-segment labels "
+            "(default); diar_turns=raw community1 diar turns (batch-like, "
+            "not transcript assignment)"
+        ),
     )
     args = parser.parse_args(argv)
 
@@ -400,7 +414,9 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
         t0 = time.perf_counter()
-        hyp = collect_hyp_turns(engine, audio, sr)
+        hyp = collect_hyp_turns(
+            engine, audio, sr, hyp_source=args.hyp_source
+        )
         pipeline_wall_sec = time.perf_counter() - t0
         asr_summary = engine.metrics.summary()
         from .community1 import Community1OnlineLabeler
@@ -409,6 +425,7 @@ def main(argv: list[str] | None = None) -> int:
             asr_summary["backend"] = engine.diarizer.backend_name
         else:
             asr_summary["backend"] = "embedding"
+        asr_summary["hyp_source"] = args.hyp_source
         asr_summary["init_wall_sec"] = init_wall
         asr_summary["pipeline_wall_sec"] = pipeline_wall_sec
         asr_summary["audio_duration_sec"] = audio_duration_sec
@@ -425,6 +442,7 @@ def main(argv: list[str] | None = None) -> int:
     out: dict[str, Any] = {
         "mode": mode,
         "backend": args.backend if not args.text_only else "text_only",
+        "hyp_source": getattr(args, "hyp_source", "asr"),
         "wav": str(args.wav),
         "reference": ref_path,
         "reference_format": ref_format,
