@@ -96,7 +96,13 @@ def collect_hyp_turns(
     audio: np.ndarray,
     sample_rate: int,
 ) -> list[tuple[float, float, str]]:
-    """Push PCM through simulate-streaming; collect speaker turns."""
+    """Push PCM through simulate-streaming; collect speaker turns.
+
+    For ``Community1OnlineLabeler``, finals are re-labeled after
+    ``finalize()`` so DER matches batch community-1 (full windows).
+    """
+    from .community1 import Community1OnlineLabeler
+
     speaker_turns: list[tuple[float, float, str]] = []
     final_turns: list[tuple[float, float, str]] = []
 
@@ -124,6 +130,15 @@ def collect_hyp_turns(
     engine.flush()
     engine.on_event = prev
     _ = sample_rate
+
+    dia = engine.diarizer
+    if isinstance(dia, Community1OnlineLabeler) and final_turns:
+        dia.finalize()
+        relabeled = [
+            (t0, t1, dia.label_span(t0, t1) or spk)
+            for t0, t1, spk in final_turns
+        ]
+        return relabeled
     return speaker_turns if speaker_turns else final_turns
 
 
@@ -199,12 +214,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--backend",
-        choices=("embedding", "suite"),
+        choices=("embedding", "community1", "online", "suite"),
         default="embedding",
         help=(
-            "embedding=product online clusterer (default); "
-            "suite=optional batch PyannoteStreamingDiarizer via "
-            "WHISPER_DIARIZATION_SUITE_ROOT (no ASR)"
+            "embedding=E2E Phase8 clusterer (product default); "
+            "community1=vendored batch diar-only (opt-in); "
+            "online=E2E with config backend (set backend=community1 to try); "
+            "suite=external whisper-suite checkout (legacy)"
         ),
     )
     parser.add_argument(
@@ -217,7 +233,13 @@ def main(argv: list[str] | None = None) -> int:
         "--suite-slice-seconds",
         type=float,
         default=0.0,
-        help="suite slice width; 0=whole file, 30≈product windows",
+        help="community1/suite slice width; 0=whole file, 30≈product",
+    )
+    parser.add_argument(
+        "--community1-model-dir",
+        type=Path,
+        default=None,
+        help="models/diarization (backend=community1)",
     )
     args = parser.parse_args(argv)
 
@@ -248,35 +270,64 @@ def main(argv: list[str] | None = None) -> int:
         hyp = parse_rttm(args.hyp_rttm)
         emb_loaded = None
         mode = "text_only"
-    elif args.backend == "suite":
-        from .suite_batch_diarizer import diarize_wav_suite
-
+    elif args.backend in ("suite", "community1"):
         wav = args.wav if args.wav.is_absolute() else args.root / args.wav
-        print(
-            "Suite batch diarization "
-            f"(slice={args.suite_slice_seconds}s)…",
-            file=sys.stderr,
-        )
-        suite_res = diarize_wav_suite(
-            wav,
-            suite_root=args.suite_root,
-            slice_seconds=float(args.suite_slice_seconds),
-            similarity_threshold=args.similarity,
-            max_seconds=None,
-        )
-        hyp = suite_res.turns
+        if args.backend == "community1":
+            from .community1 import diarize_wav_community1
+
+            c1_dir = args.community1_model_dir
+            if c1_dir is None:
+                c1_dir = args.root / "models" / "diarization"
+            print(
+                "community-1 batch diarization "
+                f"(slice={args.suite_slice_seconds}s)…",
+                file=sys.stderr,
+            )
+            batch_res = diarize_wav_community1(
+                wav,
+                model_dir=c1_dir,
+                slice_seconds=float(args.suite_slice_seconds),
+                similarity_threshold=(
+                    float(args.similarity)
+                    if args.similarity is not None
+                    else 0.2
+                ),
+                max_seconds=None,
+            )
+            backend_key = "community1"
+            mode = "community1_batch_diar_only"
+            extra = {"community1": batch_res.to_dict()}
+        else:
+            from .suite_batch_diarizer import diarize_wav_suite
+
+            print(
+                "Suite batch diarization "
+                f"(slice={args.suite_slice_seconds}s)…",
+                file=sys.stderr,
+            )
+            batch_res = diarize_wav_suite(
+                wav,
+                suite_root=args.suite_root,
+                slice_seconds=float(args.suite_slice_seconds),
+                similarity_threshold=args.similarity,
+                max_seconds=None,
+            )
+            backend_key = "suite"
+            mode = "suite_batch_diar_only"
+            extra = {"suite": batch_res.to_dict()}
+        hyp = batch_res.turns
         emb_loaded = None
-        mode = "suite_batch_diar_only"
-        audio_duration_sec = suite_res.audio_sec
-        pipeline_wall_sec = suite_res.elapsed_sec
+        audio_duration_sec = batch_res.audio_sec
+        pipeline_wall_sec = batch_res.elapsed_sec
         asr_summary = {
-            "backend": "suite",
-            "diarization_wall_sec": suite_res.elapsed_sec,
-            "audio_sec": suite_res.audio_sec,
-            "rtf": suite_res.rtf,
-            # No ASR in this path; combined == diar-only.
-            "rtf_combined": suite_res.rtf,
-            "passes_combined_rtf_lt_1": suite_res.rtf < args.combined_rtf_gate,
+            "backend": backend_key,
+            "diarization_wall_sec": batch_res.elapsed_sec,
+            "audio_sec": batch_res.audio_sec,
+            "rtf": batch_res.rtf,
+            "rtf_combined": batch_res.rtf,
+            "passes_combined_rtf_lt_1": (
+                batch_res.rtf < args.combined_rtf_gate
+            ),
             "pipeline_wall_sec": pipeline_wall_sec,
             "audio_duration_sec": audio_duration_sec,
             "rtf_e2e_file": (
@@ -290,7 +341,7 @@ def main(argv: list[str] | None = None) -> int:
                 if audio_duration_sec and audio_duration_sec > 0
                 else None
             ),
-            "suite": suite_res.to_dict(),
+            **extra,
         }
     else:
         cfg_path = (
@@ -304,6 +355,12 @@ def main(argv: list[str] | None = None) -> int:
             else AsrHarnessConfig()
         )
         cfg.enable_diarization = True
+        # embedding → force clusterer; online → honor config (community1).
+        if args.backend == "embedding":
+            cfg.diarization_backend = "embedding"
+        elif args.backend == "online":
+            # Keep config backend (product default embedding).
+            pass
         if args.provider:
             cfg.provider = args.provider
         if args.similarity is not None:
@@ -314,11 +371,14 @@ def main(argv: list[str] | None = None) -> int:
             cfg.diarization_gap_seconds = float(args.gap_sec)
         if args.soft_cap is not None:
             cfg.diarization_soft_cap = int(args.soft_cap)
+        if args.community1_model_dir is not None:
+            cfg.community1_model_dir = str(args.community1_model_dir)
         cfg.emit_partials = False
         cfg = cfg.resolve(args.root)
         engine = SimulateStreamingAsr(config=cfg)
         print(
-            f"Init diarization ASR provider={cfg.provider}…",
+            f"Init diarization ASR provider={cfg.provider} "
+            f"backend={cfg.diarization_backend}…",
             file=sys.stderr,
         )
         t_init0 = time.perf_counter()
@@ -326,7 +386,7 @@ def main(argv: list[str] | None = None) -> int:
         init_wall = time.perf_counter() - t_init0
         emb_loaded = (
             engine.diarizer is not None
-            and engine.diarizer._embedder is not None
+            and getattr(engine.diarizer, "_embedder", None) is not None
         )
         wav = args.wav if args.wav.is_absolute() else args.root / args.wav
         audio, sr = _read_wav_f32(wav)
@@ -340,7 +400,12 @@ def main(argv: list[str] | None = None) -> int:
         hyp = collect_hyp_turns(engine, audio, sr)
         pipeline_wall_sec = time.perf_counter() - t0
         asr_summary = engine.metrics.summary()
-        asr_summary["backend"] = "embedding"
+        from .community1 import Community1OnlineLabeler
+
+        if isinstance(engine.diarizer, Community1OnlineLabeler):
+            asr_summary["backend"] = engine.diarizer.backend_name
+        else:
+            asr_summary["backend"] = "embedding"
         asr_summary["init_wall_sec"] = init_wall
         asr_summary["pipeline_wall_sec"] = pipeline_wall_sec
         asr_summary["audio_duration_sec"] = audio_duration_sec

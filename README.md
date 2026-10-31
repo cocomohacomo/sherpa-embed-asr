@@ -18,6 +18,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - **Phase 7**: Diarization 製品化 — bench 話者ラベル + 多話者 fixture + CPU DER ([docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md))
 - **Phase 8**: 過分割抑制 + suite vs embedding 比較 / バッチ suite opt-in ([docs/PHASE8_DER_QUALITY.md](docs/PHASE8_DER_QUALITY.md))
 - **Phase 9**: 実会議 JA DER — 合成ミーティング + ローカル suite 同式計測 ([docs/PHASE9_JA_MEETING_DER.md](docs/PHASE9_JA_MEETING_DER.md))
+- **Phase 10**: community-1 移植検証 — バッチは良・E2E 既定化見送り（embedding 維持）([docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DEFAULT.md))
 
 ## Quick start
 
@@ -74,11 +75,14 @@ python -m asr_sherpa_lfm.cer_eval --corpus jsut_basic5000 --limit 20 --root . --
   --json-out benchmark_out/cer_jsut20.json
 ```
 
-### Diarization + DER (Phase 7)
+### Diarization + DER (Phase 7–10)
 
 ```bash
-# Embedding ONNX is opt-in (fingerprint fallback if missing)
-ASR_FETCH_EMBEDDING=1 ./scripts/fetch_models.sh   # or Windows fetch_models.ps1
+# Product diar default = embedding (Phase 8). community-1 is opt-in.
+ASR_FETCH_EMBEDDING=1 ./scripts/fetch_models.sh
+# Optional vendored community-1 models (batch / experimental E2E):
+# ASR_FETCH_COMMUNITY1=1 ./scripts/fetch_models.sh
+# pip install -e "./python[diarization]"
 
 python -m asr_sherpa_lfm.harness testdata/fixtures/multi_spk_synth_16k.wav \
   --root . --provider cpu --config configs/asr_diarization.json
@@ -86,24 +90,28 @@ python -m asr_sherpa_lfm.harness testdata/fixtures/multi_spk_synth_16k.wav \
 # Bench UI with speaker labels
 python benchmark/asr_bench.py --console --diarization
 
-# Score online hyp vs RTTM (CPU) + 合算 RTF (ASR+diarization)
-python -m asr_sherpa_lfm.der_eval \
+# Product E2E (embedding)
+python -m asr_sherpa_lfm.der_eval --backend embedding \
   --wav testdata/fixtures/multi_spk_synth_16k.wav \
   --rttm testdata/fixtures/multi_spk_synth_16k.rttm \
   --root . --provider cpu --config configs/asr_diarization.json --regions \
   --json-out benchmark_out/der_multi_spk_synth_cpu.json
 
-# Optional: suite batch diarization only (needs local whisper-suite checkout)
+# Opt-in: vendored community-1 batch (no Suite checkout)
+python -m asr_sherpa_lfm.der_eval --backend community1 \
+  --wav testdata/fixtures/multi_spk_synth_16k.wav \
+  --rttm testdata/fixtures/multi_spk_synth_16k.rttm \
+  --root . --regions
+
+# Legacy: external suite checkout
 # WHISPER_DIARIZATION_SUITE_ROOT=D:/DX/whisper-suite
-python -m asr_sherpa_lfm.der_eval --backend suite \
-  --wav "$WHISPER_DIARIZATION_SUITE_ROOT/samples/multispk/dialogue01_180s.wav" \
-  --reference-json "$WHISPER_DIARIZATION_SUITE_ROOT/samples/multispk/reference.json" \
-  --root . --regions --json-out benchmark_out/cmp_suite_diar_full.json
+python -m asr_sherpa_lfm.der_eval --backend suite ...
 ```
 
-Details / suite DER 定義 / RTF≥1 別案: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md).
-品質・suite 比較: [docs/PHASE8_DER_QUALITY.md](docs/PHASE8_DER_QUALITY.md).
-実会議 JA DER: [docs/PHASE9_JA_MEETING_DER.md](docs/PHASE9_JA_MEETING_DER.md).
+Details: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md) ·
+[docs/PHASE8_DER_QUALITY.md](docs/PHASE8_DER_QUALITY.md) ·
+[docs/PHASE9_JA_MEETING_DER.md](docs/PHASE9_JA_MEETING_DER.md) ·
+Phase 10 結論: [docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DEFAULT.md).
 
 ## Known gaps (next phases)
 
@@ -111,8 +119,7 @@ Details / suite DER 定義 / RTF≥1 別案: [docs/PHASE7_DIARIZATION.md](docs/P
 - OpenVINO: CPU default; opt-in via `build_sherpa_openvino.ps1` +
   `switch_sherpa_ort.ps1 -Mode OpenVino` ([docs/SHERPA_OPENVINO.md](docs/SHERPA_OPENVINO.md),
   [docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
-- Phase 7–9: 話者ラベル + suite 同式 DER + 過分割抑制 + **合算 RTF&lt;1** + JA 多話者
-  （合成ミーティング + ローカル dialogue01）で embedding 妥当性を文書化済み。
-  残: **ユーザー実会議 WAV+RTTM の本番記録**、suite UI 製品フラグ、配布締め
+- Phase 10: community-1 **batch** は DER≈0.11 だが E2E≈0.622 のため **既定は embedding**。
+  残: ライブ割当の改善検討、**ユーザー実会議 WAV+RTTM**、UI フラグ
 - Phase 4–6: landed（polish / C# low_mem / OV opt-in ADR）
 - Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)

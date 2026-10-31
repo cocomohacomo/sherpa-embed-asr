@@ -1,0 +1,27 @@
+community-1 speaker diarization models (ONNX)
+=============================================
+
+This product optionally downloads ONNX weights derived from
+pyannote/speaker-diarization-community-1 for online speaker diarization.
+
+Upstream:
+  https://huggingface.co/pyannote/speaker-diarization-community-1
+  License: CC BY 4.0 (attribution required; commercial use allowed)
+
+ONNX exports used here:
+  - segmentation-community-1.onnx
+      https://huggingface.co/altunenes/speaker-diarization-community-1-onnx
+  - embedding_encoder.onnx / resnet_seg_1_{weight,bias}.npy
+      https://huggingface.co/welcomyou/pyannote-community-1-onnx-split
+      (CC BY 4.0)
+
+Inference code in asr_sherpa_lfm.community1 is ported from
+whisper-diarization-suite (MIT), which itself adapts the community-1
+streaming ONNX pipeline.
+
+Attribution (required by CC BY 4.0):
+  Speaker diarization models: pyannote community-1 (Hervé Bredin et al.)
+  WeSpeaker embedding: Hongji Wang et al.
+  ONNX packaging: altunenes / welcomyou community exports
+
+Do NOT vendor CC BY-NC suite samples/ into this repository.

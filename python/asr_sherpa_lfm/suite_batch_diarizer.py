@@ -1,15 +1,16 @@
 """Optional batch diarization via local whisper-diarization-suite.
 
+Legacy / A-B path. Product default remains embedding
+(``OnlineSpeakerClusterer``). Prefer vendored
+``asr_sherpa_lfm.community1`` (``der_eval --backend community1``)
+when Suite checkout is unavailable.
+
 Does **not** vendor suite models or CC BY-NC samples. Requires:
 
 - ``WHISPER_DIARIZATION_SUITE_ROOT`` (or ``suite_root``) pointing at a
   checkout that already has ``models/diarization/`` ONNX files
 - importable ``whisper_diarization_suite`` (``src`` on ``PYTHONPATH`` or
   editable install)
-
-Product default remains online embedding clustering
-(``OnlineSpeakerClusterer``). This module is for file/batch spikes and
-``der_eval --backend suite``.
 """
 
 from __future__ import annotations

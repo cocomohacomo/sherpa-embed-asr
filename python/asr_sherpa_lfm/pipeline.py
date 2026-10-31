@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
+from .community1 import Community1OnlineLabeler, models_ready
 from .diarization import DiarizationConfig, OnlineSpeakerClusterer
 from .events import SpeakerTurnMerger, TranscriptSegment, TurnOptions
 from .metrics import RtfAccumulator, WallTimer, rss_bytes
@@ -65,9 +66,16 @@ class AsrHarnessConfig:
     max_speech_sec: float = 20.0
     rtf_warn_threshold: float = 1.2
     enable_diarization: bool = False
-    # 0 = unbounded (product); never treat as suite hard N=3.
+    # Product default: Phase8 embedding. community1 is opt-in
+    # (``backend=community1`` + ASR_FETCH_COMMUNITY1); E2E DER not yet better.
+    diarization_backend: str = "embedding"
+    community1_model_dir: str = "models/diarization"
+    # encoder_mean matches suite batch DER; community1 = masked pooling.
+    community1_speaker_embedding: str = "encoder_mean"
+    # 0 = unbounded for embedding backend; community1 hard-caps at 3.
     max_speakers: int = 0
     diarization_soft_cap: int = 32
+    # Phase8 embedding default (0.35). community1 opt-in uses 0.2.
     diarization_similarity: float = 0.35
     diarization_sticky_similarity: float = 0.20
     diarization_speaker_memory: int = 50
@@ -137,12 +145,25 @@ class AsrHarnessConfig:
                     dia.get("enabled", False),
                 )
             ),
+            diarization_backend=str(
+                dia.get("backend", cls.diarization_backend)
+            ).strip().lower()
+            or cls.diarization_backend,
+            community1_model_dir=str(
+                dia.get("community1_model_dir", cls.community1_model_dir)
+            ),
+            community1_speaker_embedding=str(
+                dia.get(
+                    "speaker_embedding",
+                    cls.community1_speaker_embedding,
+                )
+            ),
             max_speakers=int(
                 data.get("max_speakers", dia.get("max_speakers", 0))
             ),
             diarization_soft_cap=int(dia.get("soft_cap", 32)),
             diarization_similarity=float(
-                dia.get("similarity_threshold", 0.35)
+                dia.get("similarity_threshold", cls.diarization_similarity)
             ),
             diarization_sticky_similarity=float(
                 dia.get("sticky_similarity", 0.20)
@@ -176,6 +197,8 @@ class AsrHarnessConfig:
         model_dir = _p(self.model_dir)
         emb = self.embedding_model
         emb_resolved = _p(emb) if emb else ""
+        c1_dir = self.community1_model_dir
+        c1_resolved = _p(c1_dir) if c1_dir else ""
         return AsrHarnessConfig(
             model_dir=model_dir,
             vad_model_path=_p(self.vad_model_path),
@@ -205,6 +228,9 @@ class AsrHarnessConfig:
             max_speech_sec=self.max_speech_sec,
             rtf_warn_threshold=self.rtf_warn_threshold,
             enable_diarization=self.enable_diarization,
+            diarization_backend=self.diarization_backend,
+            community1_model_dir=c1_resolved,
+            community1_speaker_embedding=self.community1_speaker_embedding,
             max_speakers=self.max_speakers,
             diarization_soft_cap=self.diarization_soft_cap,
             diarization_similarity=self.diarization_similarity,
@@ -229,8 +255,8 @@ class SimulateStreamingAsr:
     metrics: RtfAccumulator = field(init=False)
     provider_used: str = field(default="", init=False)
     fell_back_to_cpu: bool = field(default=False, init=False)
-    diarizer: Optional[OnlineSpeakerClusterer] = field(
-        default=None, init=False, repr=False
+    diarizer: Optional[OnlineSpeakerClusterer | Community1OnlineLabeler] = (
+        field(default=None, init=False, repr=False)
     )
     polish_worker: Optional[Lfm3PolishWorker] = field(
         default=None, init=False, repr=False
@@ -264,21 +290,49 @@ class SimulateStreamingAsr:
         )
         self.turn_merger = SpeakerTurnMerger(TurnOptions())
         if self.config.enable_diarization:
-            self.diarizer = OnlineSpeakerClusterer(
-                DiarizationConfig(
-                    enabled=True,
-                    max_speakers=self.config.max_speakers,
-                    soft_cap=self.config.diarization_soft_cap,
-                    similarity_threshold=self.config.diarization_similarity,
-                    sticky_similarity=(
-                        self.config.diarization_sticky_similarity
-                    ),
-                    speaker_memory=self.config.diarization_speaker_memory,
-                    speaker_gap_seconds=self.config.diarization_gap_seconds,
-                    embedding_model=self.config.embedding_model,
-                    sample_rate=self.config.sample_rate,
-                )
+            emb_cfg = DiarizationConfig(
+                enabled=True,
+                max_speakers=self.config.max_speakers,
+                soft_cap=self.config.diarization_soft_cap,
+                similarity_threshold=self.config.diarization_similarity,
+                sticky_similarity=(
+                    self.config.diarization_sticky_similarity
+                ),
+                speaker_memory=self.config.diarization_speaker_memory,
+                speaker_gap_seconds=self.config.diarization_gap_seconds,
+                embedding_model=self.config.embedding_model,
+                sample_rate=self.config.sample_rate,
             )
+            backend = (self.config.diarization_backend or "embedding").lower()
+            use_c1 = backend in ("community1", "suite_port", "pyannote")
+            c1_dir = self.config.community1_model_dir
+            need_proj = (
+                self.config.community1_speaker_embedding == "community1"
+            )
+            if use_c1 and models_ready(c1_dir, need_projection=need_proj):
+                # Opt-in only: E2E DER still worse than embedding on dialogue01.
+                c1_sim = self.config.diarization_similarity
+                if c1_sim >= 0.3:
+                    c1_sim = 0.2  # suite community-1 default
+                self.diarizer = Community1OnlineLabeler(
+                    model_dir=c1_dir,
+                    similarity_threshold=c1_sim,
+                    max_speakers=self.config.max_speakers or 3,
+                    speaker_memory=self.config.diarization_speaker_memory,
+                    speaker_embedding=(
+                        self.config.community1_speaker_embedding
+                    ),
+                    num_threads=self.config.num_threads_asr,
+                    sample_rate=self.config.sample_rate,
+                    fallback_cfg=emb_cfg,
+                )
+            else:
+                if use_c1:
+                    # Requested community1 but models missing → embedding.
+                    emb_cfg.similarity_threshold = max(
+                        emb_cfg.similarity_threshold, 0.35
+                    )
+                self.diarizer = OnlineSpeakerClusterer(emb_cfg)
 
     def _emit(self, event: dict) -> None:
         if self.on_event:
@@ -385,10 +439,21 @@ class SimulateStreamingAsr:
         self.metrics.fell_back_to_cpu = self.fell_back_to_cpu
 
         emb_loaded = False
-        if self.diarizer is not None and self.config.embedding_model:
-            emb_loaded = self.diarizer.try_load_embedding_model(
-                self.config.embedding_model
-            )
+        dia_backend = "off"
+        if self.diarizer is not None:
+            if isinstance(self.diarizer, Community1OnlineLabeler):
+                dia_backend = self.diarizer.backend_name
+                emb_loaded = bool(self.diarizer._ready)
+                if self.config.embedding_model:
+                    self.diarizer.try_load_embedding_model(
+                        self.config.embedding_model
+                    )
+            else:
+                dia_backend = "embedding"
+                if self.config.embedding_model:
+                    emb_loaded = self.diarizer.try_load_embedding_model(
+                        self.config.embedding_model
+                    )
 
         polish_ready = False
         polish_stages = resolve_stages(
@@ -408,6 +473,7 @@ class SimulateStreamingAsr:
                 "provider_used": self.provider_used,
                 "fell_back_to_cpu": self.fell_back_to_cpu,
                 "diarization": self.diarizer is not None,
+                "diarization_backend": dia_backend,
                 "diarization_embedding_loaded": emb_loaded,
                 "max_speakers": self.config.max_speakers,
                 "diarization_soft_cap": self.config.diarization_soft_cap,
@@ -549,11 +615,18 @@ class SimulateStreamingAsr:
         import numpy as np
 
         chunk = np.asarray(samples, dtype=np.float32).tolist()
+        abs_t0 = self._samples_seen / float(self.config.sample_rate)
         self._ring.extend(chunk)
         self._samples_seen += len(chunk)
         self._trim_ring()
         self._buffer.extend(chunk)
         self._stream_time += len(chunk) / float(self.config.sample_rate)
+        # Feed community-1 streaming diarizer with absolute-time PCM.
+        if isinstance(self.diarizer, Community1OnlineLabeler):
+            try:
+                self.diarizer.accept_pcm(chunk, absolute_t0=abs_t0)
+            except Exception:  # noqa: BLE001 — fail-open like assign()
+                pass
         window = self.WINDOW
 
         while self._offset + window <= len(self._buffer):
@@ -674,6 +747,11 @@ class SimulateStreamingAsr:
                 t0 = start_sample / sr
             self._decode(padded, t0, self._stream_time, True)
         if self.diarizer is not None:
+            if isinstance(self.diarizer, Community1OnlineLabeler):
+                try:
+                    self.diarizer.finalize()
+                except Exception:  # noqa: BLE001 — fail-open
+                    pass
             for turn_ev in self.turn_merger.close_open():
                 self._emit(turn_ev.to_dict())
         if self.config.polish.summarize_on_flush or (

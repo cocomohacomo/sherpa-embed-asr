@@ -47,6 +47,24 @@ else
   fi
 fi
 
+# Phase 10: community-1 diarization ONNX (opt-in; product default remains embedding).
+FETCH_C1="${ASR_FETCH_COMMUNITY1:-0}"
+if [[ "$FETCH_C1" == "1" || "$FETCH_C1" == "true" || "$FETCH_C1" == "yes" ]]; then
+  echo "Fetching community-1 diarization models (opt-in)…"
+  PYTHON="${PYTHON:-python}"
+  if [[ -x /c/py311/python.exe ]]; then PYTHON="/c/py311/python.exe"; fi
+  if [[ -x "C:/py311/python.exe" ]]; then PYTHON="C:/py311/python.exe"; fi
+  PYTHONPATH="$ROOT/python${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -c \
+    "from asr_sherpa_lfm.community1 import fetch_community1_models; \
+     print(fetch_community1_models('$MODELS/diarization'))"
+else
+  if [[ -f "$MODELS/diarization/segmentation-community-1.onnx" ]]; then
+    echo "community-1 models present (opt-in; left as-is)"
+  else
+    echo "Skipping community-1 (set ASR_FETCH_COMMUNITY1=1 to fetch models/diarization)"
+  fi
+fi
+
 echo "Models ready under $MODELS"
 ls -la "$MODELS"
 ls -la "$MODELS/$ASR_DIR" | head

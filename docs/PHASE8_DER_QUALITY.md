@@ -91,15 +91,16 @@ JSON: `benchmark_out/der_suite_dialogue01_phase8.json` /
 計測 JSON: `benchmark_out/compare_suite_vs_embedding_diar.json` /
 `cmp_suite_diar_*.json` / `der_suite_dialogue01_phase8_rerun.json`。
 
-### 採用結論
+### 採用結論（Phase 8 → Phase 10）
 
-| 案 | 判定 | 根拠 |
-|----|------|------|
-| **呼び出し統合**（バッチ／ファイル） | **採用（opt-in）** | suite が diar 単独で速い・DER 良。`der_eval --backend suite` + `suite_batch_diarizer`。`WHISPER_DIARIZATION_SUITE_ROOT` 必須。製品既定は embedding のまま |
-| アルゴリズム移植（community-1 ONNX） | **見送り** | モデル配布・依存が重い。distro に community-1 を載せない方針と衝突 |
-| 設定寄せのみ | **不十分** | アーキが違う（segmentation 窓 vs ASR 区間 embedding）。Phase8 閾値では DER 0.35 止まり |
+| 案 | Phase 8 | Phase 10 |
+|----|---------|----------|
+| 呼び出し統合（バッチ） | suite opt-in | `--backend suite` 残置 + **vendored `--backend community1`** |
+| アルゴリズム移植 | 見送り | **コード移植済み・製品既定化は見送り**（E2E DER 悪化） |
+| 設定寄せのみ | 不十分 | embedding が製品既定のまま |
 
-製品方針: **ライブ／既定 = embedding**（合算 RTF&lt;1 維持・suite 非依存）。**バッチ品質が要るときだけ suite 呼び出し**。
+製品方針（現行）: **ライブ／既定 = embedding**。community-1 はバッチ／実験の
+**opt-in**（[PHASE10](PHASE10_COMMUNITY1_DEFAULT.md)）。
 
 確認:
 

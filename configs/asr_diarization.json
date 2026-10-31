@@ -24,6 +24,9 @@
   },
   "diarization": {
     "enabled": true,
+    "backend": "embedding",
+    "community1_model_dir": "models/diarization",
+    "speaker_embedding": "encoder_mean",
     "max_speakers": 0,
     "soft_cap": 12,
     "similarity_threshold": 0.35,
