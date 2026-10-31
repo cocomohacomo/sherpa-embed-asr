@@ -592,6 +592,12 @@ class PyannoteStreamingDiarizer:
             if self._config.model_dir
             else None
         )
+        from ..native_runtime import ort_coexistence
+
+        # Never import a second ORT that would hit the suite DLL clash.
+        compat = ort_coexistence()
+        if not compat["ok"]:
+            raise Community1ModelError(compat["reason"])
         try:
             import onnxruntime as ort
         except ImportError as exc:

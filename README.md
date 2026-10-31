@@ -20,6 +20,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - **Phase 9**: 実会議 JA DER — 合成ミーティング + ローカル suite 同式計測 ([docs/PHASE9_JA_MEETING_DER.md](docs/PHASE9_JA_MEETING_DER.md))
 - **Phase 10**: community-1 移植 + 製品 diar 既定化（Suite checkout 不要）([docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DEFAULT.md))
 - **Phase 11**: 構成検証 + 話者分離パイプライン最適化 — VAD 区間内の話者変化分割・numpy リング・VAD ドリフト修正（実音声 DER 0.73→0.20）([docs/PHASE11_DIAR_PIPELINE_OPT.md](docs/PHASE11_DIAR_PIPELINE_OPT.md))
+- **Phase 12**: Suite 上位互換の検証 — 重なり（相手話者付き, NumPy segmentation-3.0）・相槌・`StreamingSession`・単一ネイティブランタイム（DLL 衝突の事前拒否）([docs/PHASE12_SUITE_SUPERSET.md](docs/PHASE12_SUITE_SUPERSET.md))
 
 ## Quick start
 
@@ -80,6 +81,7 @@ python -m asr_sherpa_lfm.cer_eval --corpus jsut_basic5000 --limit 20 --root . --
 
 ```bash
 # Product diar default = embedding (Phase 8). community-1 is opt-in.
+# Embedding + pyannote segmentation-3.0 (overlap/aizuchi; NumPy, no pip ORT)
 ASR_FETCH_EMBEDDING=1 ./scripts/fetch_models.sh
 # Optional vendored community-1 models (batch / experimental E2E):
 # ASR_FETCH_COMMUNITY1=1 ./scripts/fetch_models.sh

@@ -2,11 +2,20 @@
 
 from .cer import EditOps, character_error_ops, character_error_rate, normalize_for_cer
 from .diarization import DiarizationConfig, OnlineSpeakerClusterer, SpeakerPiece
-from .events import SpeakerTurnMerger, TranscriptSegment, TurnEvent
+from .events import (
+    MergedTurn,
+    SpeakerTurnMerger,
+    TranscriptSegment,
+    TurnEvent,
+    TurnOptions,
+    merge_speaker_turns,
+)
 from .metrics import RtfAccumulator, rss_bytes
 from .pipeline import AsrHarnessConfig, PcmRing, SimulateStreamingAsr, build_diarizer
 
-__version__ = "0.5.0"
+from .session import PushResult, SessionStatus, StreamingSession
+
+__version__ = "0.6.0"
 
 __all__ = [
     "SimulateStreamingAsr",
@@ -25,5 +34,11 @@ __all__ = [
     "TurnEvent",
     "TranscriptSegment",
     "SpeakerTurnMerger",
+    "MergedTurn",
+    "TurnOptions",
+    "merge_speaker_turns",
+    "StreamingSession",
+    "PushResult",
+    "SessionStatus",
     "__version__",
 ]

@@ -111,6 +111,26 @@ if ($FetchEmb) {
     }
 }
 
+# Phase 12: pyannote segmentation-3.0 (MIT, ~7 MB) -> overlap + aizuchi.
+# Runs in pure NumPy (no pip onnxruntime). Fetched with the embedding.
+$SegDir = "sherpa-onnx-pyannote-segmentation-3-0"
+$SegUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/$SegDir.tar.bz2"
+$FetchSeg = if ($env:ASR_FETCH_SEGMENTATION) {
+    ($env:ASR_FETCH_SEGMENTATION -eq '1') -or ($env:ASR_FETCH_SEGMENTATION -eq 'true') -or ($env:ASR_FETCH_SEGMENTATION -eq 'yes')
+} else { $FetchEmb }
+if ($FetchSeg) {
+    if (-not (Test-Path (Join-Path $SegDir "model.onnx"))) {
+        Write-Host "Fetching pyannote segmentation-3.0 (overlap/aizuchi)..."
+        Get-RemoteFile -Uri $SegUrl -OutFile "$SegDir.tar.bz2"
+        Expand-Bz2Archive -ArchivePath (Join-Path $Models "$SegDir.tar.bz2") -Destination $Models
+        Remove-Item "$SegDir.tar.bz2"
+    } else {
+        Write-Host "$SegDir present"
+    }
+} else {
+    Write-Host "Skipping segmentation (set `$env:ASR_FETCH_SEGMENTATION='1'; overlap/aizuchi off without it)"
+}
+
 # Phase 10: community-1 diarization ONNX (opt-in; product default remains embedding).
 $FetchC1 = ($env:ASR_FETCH_COMMUNITY1 -eq '1') -or
     ($env:ASR_FETCH_COMMUNITY1 -eq 'true') -or

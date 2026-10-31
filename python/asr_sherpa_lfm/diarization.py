@@ -68,9 +68,33 @@ class DiarizationConfig:
     min_new_speaker_sec: float = 1.0
     # Pieces shorter than this do not update centroids.
     min_update_sec: float = 0.8
+    # Short pieces: True = Phase 11 order (sticky to last speaker first),
+    # False = nearest established voice (aizuchi-friendly).
+    short_piece_sticky: bool = False
     # Edge-silence trim for speaker-turn timing: frames quieter than the
     # segment's loud level (p90) minus this many dB. 0 disables.
     trim_silence_db: float = 30.0
+    # --- Phase 12: overlap (cross-talk / overlapped aizuchi) ---------------
+    # A window (or piece) is "two voices" when its 2nd-best established
+    # speaker scores >= overlap_min_sim and is within overlap_margin of
+    # the best. Never opens a phantom speaker from mixed audio.
+    # Embedding-mixture heuristic (Phase 12 experiment: P≈0.1 / R≈0.05 on
+    # real-voice cross-talk → off; the segmentation model replaces it).
+    overlap_detection: bool = False
+    overlap_min_sim: float = 0.18
+    overlap_margin: float = 0.30
+    # Only speakers with this much speech can be an overlap partner.
+    overlap_min_speaker_sec: float = 2.0
+    # Pieces / overlap ranges up to this long are flagged as backchannel.
+    backchannel_seconds: float = 1.0
+    # --- Phase 12: pyannote segmentation-3.0 (pure NumPy, no 2nd ORT) ------
+    segmentation_model: str = ""
+    # Frames with two local speakers → overlap range + partner voice.
+    seg_overlap: bool = True
+    seg_min_overlap_sec: float = 0.2
+    # Exclusive run of another local speaker inside a piece → aizuchi piece.
+    seg_aizuchi: bool = True
+    seg_min_aizuchi_sec: float = 0.25
 
 
 class SpeakerPiece(NamedTuple):
@@ -86,6 +110,8 @@ class SpeakerPiece(NamedTuple):
     speaker: str
     speech_start: int = -1
     speech_end: int = -1
+    # Simultaneous second voice: ((start, end, speaker|None), ...) relative.
+    overlaps: tuple[tuple[int, int, Optional[str]], ...] = ()
 
 
 @dataclass
@@ -109,6 +135,7 @@ class OnlineSpeakerClusterer:
     _last_end: float = field(default=-1e9, init=False)
     _dim: int = field(default=0, init=False)
     _embedder: Optional[Embedder] = field(default=None, init=False, repr=False)
+    _segmenter: Optional[object] = field(default=None, init=False, repr=False)
 
     # ------------------------------------------------------------------
     # state
@@ -156,12 +183,23 @@ class OnlineSpeakerClusterer:
         allow_sticky: bool = True,
     ) -> str:
         """Cluster one pre-computed embedding spanning ``[t0, t1]``."""
+        return self._assign(emb, t0, t1, allow_sticky=allow_sticky)[0]
+
+    def _assign(
+        self,
+        emb: Optional[np.ndarray],
+        t0: float,
+        t1: float,
+        *,
+        allow_sticky: bool = True,
+    ) -> tuple[str, Optional[str]]:
+        """Return ``(speaker, overlap_partner_or_None)``."""
         if emb is None or emb.size == 0:
-            return self._gap_or_new(t0, t1)
+            return self._gap_or_new(t0, t1), None
         emb = _l2_normalize(emb)
         if self._dim and emb.size != self._dim:
             # Model ↔ fingerprint mix (embedder failed mid-session).
-            return self._gap_or_new(t0, t1)
+            return self._gap_or_new(t0, t1), None
         dur = max(0.0, float(t1) - float(t0))
         cfg = self.config
 
@@ -170,7 +208,23 @@ class OnlineSpeakerClusterer:
         best_sim = float(sims[best_i]) if best_i >= 0 else -1.0
 
         if best_i >= 0 and best_sim >= cfg.similarity_threshold:
-            return self._update_proto(best_i, emb, t1, dur)
+            return self._update_proto(best_i, emb, t1, dur), None
+
+        # Too short to trust (aizuchi, fragments): nearest established
+        # voice by similarity — *not* sticky, which would hand a listener's
+        # 「はい」 to the speaker who was just talking.
+        short = best_i >= 0 and dur < cfg.min_new_speaker_sec
+        if short and not cfg.short_piece_sticky:
+            return self._touch_proto(best_i, t1), None
+
+        # Two known voices at once → primary + partner, never a new id.
+        pair = self._mixture(sims)
+        if pair is not None:
+            i1, i2 = pair
+            return (
+                self._touch_proto(i1, t1),
+                self._prototypes[i2].spk_id,
+            )
 
         # Sticky continuation: short pause + near last speaker → reuse.
         if (
@@ -184,13 +238,30 @@ class OnlineSpeakerClusterer:
                 # A fail-open seed (zero centroid) adopts its first voice.
                 seed = not np.any(self._prototypes[last_i].centroid)
                 if seed or float(sims[last_i]) >= sticky:
-                    return self._update_proto(last_i, emb, t1, dur)
+                    return self._update_proto(last_i, emb, t1, dur), None
 
-        # Too short to trust as a brand-new voice → nearest existing.
-        if best_i >= 0 and dur < cfg.min_new_speaker_sec:
-            return self._touch_proto(best_i, t1)
+        if short:
+            return self._touch_proto(best_i, t1), None
+        return self._new_speaker(emb, t1, dur), None
 
-        return self._new_speaker(emb, t1, dur)
+    def _mixture(self, sims: np.ndarray) -> Optional[tuple[int, int]]:
+        """Indices (best, second) when ``sims`` looks like two voices."""
+        cfg = self.config
+        if not cfg.overlap_detection or sims.size < 2:
+            return None
+        ok = [
+            i
+            for i, p in enumerate(self._prototypes)
+            if p.weight >= cfg.overlap_min_speaker_sec and np.any(p.centroid)
+        ]
+        if len(ok) < 2:
+            return None
+        order = sorted(ok, key=lambda i: float(sims[i]), reverse=True)
+        i1, i2 = order[0], order[1]
+        s1, s2 = float(sims[i1]), float(sims[i2])
+        if s2 >= cfg.overlap_min_sim and (s1 - s2) <= cfg.overlap_margin:
+            return i1, i2
+        return None
 
     def label_segment(
         self,
@@ -209,9 +280,9 @@ class OnlineSpeakerClusterer:
         if n == 0:
             return []
         try:
-            spans, embs = self._plan(audio, sr)
+            spans, embs, starts, w_embs = self._plan(audio, sr)
         except Exception:  # noqa: BLE001 — fail-open: whole segment
-            spans, embs = [(0, n)], [None]
+            spans, embs, starts, w_embs = [(0, n)], [None], [], None
         out: list[SpeakerPiece] = []
         for k, ((a, b), emb) in enumerate(zip(spans, embs)):
             p0 = t0 + a / sr
@@ -222,11 +293,235 @@ class OnlineSpeakerClusterer:
                 except Exception:  # noqa: BLE001
                     emb = None
             # Pieces after a detected change must not stick to the previous.
-            spk = self.assign_embedding(emb, p0, p1, allow_sticky=(k == 0))
-            out.append(SpeakerPiece(a, b, spk))
+            spk, partner = self._assign(emb, p0, p1, allow_sticky=(k == 0))
+            ov = ((a, b, partner),) if partner else ()
+            out.append(SpeakerPiece(a, b, spk, overlaps=ov))
         out = _merge_adjacent(out)
+        if w_embs is not None and self.config.overlap_detection:
+            out = self._window_overlaps(out, starts, w_embs, sr)
+        if self._segmenter is not None:
+            try:
+                out = self._apply_segmentation(audio, sr, t0, out)
+            except Exception:  # noqa: BLE001 — fail-open: keep pieces
+                pass
         if self.config.trim_silence_db > 0:
             out = _trim_pieces(audio, sr, out, self.config.trim_silence_db)
+        return out
+
+    # ------------------------------------------------------------------
+    # segmentation-3.0 (overlap + aizuchi)
+    # ------------------------------------------------------------------
+    def try_load_segmentation_model(self, path: str | Path) -> bool:
+        """Load pyannote segmentation-3.0 (NumPy forward; no extra deps)."""
+        path = Path(path)
+        if not path.is_file():
+            return False
+        try:
+            from .segmentation import PyannoteSegmenter
+
+            self._segmenter = PyannoteSegmenter(path)
+            self.config.segmentation_model = str(path)
+            return True
+        except Exception:  # noqa: BLE001
+            self._segmenter = None
+            return False
+
+    def _apply_segmentation(
+        self,
+        audio: np.ndarray,
+        sr: int,
+        t0: float,
+        pieces: list[SpeakerPiece],
+    ) -> list[SpeakerPiece]:
+        from .segmentation import FRAME_SHIFT, POWERSET, frame_to_sample
+
+        cfg = self.config
+        if audio.size < int(0.5 * sr):
+            return pieces
+        cls = np.asarray(self._segmenter.frames(audio))  # type: ignore[union-attr]
+        n_frames = cls.size
+        # Sample span of each frame (centre ± shift/2), clipped.
+        f_lo = np.clip(
+            np.array([frame_to_sample(f) - FRAME_SHIFT // 2 for f in range(n_frames)]),
+            0,
+            audio.size,
+        )
+        f_hi = np.clip(f_lo + FRAME_SHIFT, 0, audio.size)
+        out: list[SpeakerPiece] = []
+        for piece in pieces:
+            inside = (f_lo >= piece.start) & (f_hi <= piece.end)
+            idx = np.flatnonzero(inside)
+            if idx.size == 0:
+                out.append(piece)
+                continue
+            # Dominant local speaker = most exclusive frames in the piece.
+            excl = np.zeros(3)
+            for c in cls[idx]:
+                if len(POWERSET[c]) == 1:
+                    excl[POWERSET[c][0]] += 1
+            dom = int(np.argmax(excl)) if excl.any() else -1
+            new_ov = list(piece.overlaps)
+            if cfg.seg_overlap and dom >= 0:
+                new_ov.extend(
+                    self._seg_overlaps(audio, sr, piece, cls, idx, f_lo, f_hi, dom)
+                )
+            piece = piece._replace(overlaps=tuple(new_ov))
+            if cfg.seg_aizuchi and dom >= 0:
+                out.extend(
+                    self._seg_aizuchi(audio, sr, t0, piece, cls, idx, f_lo, f_hi, dom)
+                )
+            else:
+                out.append(piece)
+        return out
+
+    def _runs(
+        self, mask: np.ndarray, idx: np.ndarray, min_frames: int
+    ) -> list[tuple[int, int]]:
+        """Contiguous runs (frame indices into ``idx``) of True."""
+        runs: list[tuple[int, int]] = []
+        start = None
+        for j, ok in enumerate(mask):
+            if ok and start is None:
+                start = j
+            elif not ok and start is not None:
+                if j - start >= min_frames:
+                    runs.append((int(idx[start]), int(idx[j - 1]) + 1))
+                start = None
+        if start is not None and len(mask) - start >= min_frames:
+            runs.append((int(idx[start]), int(idx[-1]) + 1))
+        return runs
+
+    def _partner(
+        self, emb: Optional[np.ndarray], primary: str
+    ) -> Optional[str]:
+        """Most similar *other* known voice for an overlapped / short run."""
+        if emb is None or emb.size == 0 or not self._prototypes:
+            return None
+        sims = self._similarities(_l2_normalize(emb))
+        best, best_sim = None, -1.0
+        for i, p in enumerate(self._prototypes):
+            if p.spk_id == primary or not np.any(p.centroid):
+                continue
+            if float(sims[i]) > best_sim:
+                best, best_sim = p.spk_id, float(sims[i])
+        return best
+
+    def _seg_overlaps(self, audio, sr, piece, cls, idx, f_lo, f_hi, dom):
+        from .segmentation import FRAME_SHIFT, POWERSET
+
+        cfg = self.config
+        min_frames = max(1, int(cfg.seg_min_overlap_sec * sr / FRAME_SHIFT))
+        two = np.array([len(POWERSET[c]) == 2 and dom in POWERSET[c] for c in cls[idx]])
+        found: list[tuple[int, int, str]] = []
+        for a, b in self._runs(two, idx, min_frames):
+            others = {o for c in cls[a:b] for o in POWERSET[c] if o != dom}
+            partner_local = min(others) if others else None
+            # Prefer the partner's exclusive frames in the segment for identity.
+            emb = None
+            if partner_local is not None:
+                excl = np.flatnonzero(
+                    np.array([POWERSET[c] == (partner_local,) for c in cls])
+                )
+                if excl.size * FRAME_SHIFT >= int(0.4 * sr):
+                    clip = np.concatenate([audio[f_lo[f] : f_hi[f]] for f in excl])
+                    emb = self.embed(clip)
+            if emb is None:
+                emb = self.embed(audio[f_lo[a] : f_hi[b - 1]])
+            # Unknown partner (no second known voice yet) still flags the
+            # range — suite parity for ``overlapped`` / ``overlap_ranges``.
+            spk = self._partner(emb, piece.speaker)
+            found.append((int(f_lo[a]), int(f_hi[b - 1]), spk))
+        return found
+
+    def _seg_aizuchi(self, audio, sr, t0, piece, cls, idx, f_lo, f_hi, dom):
+        """Split exclusive runs of another local speaker out of ``piece``."""
+        from .segmentation import FRAME_SHIFT, POWERSET
+
+        cfg = self.config
+        min_frames = max(1, int(cfg.seg_min_aizuchi_sec * sr / FRAME_SHIFT))
+        other = np.array(
+            [len(POWERSET[c]) == 1 and POWERSET[c][0] != dom for c in cls[idx]]
+        )
+        runs = self._runs(other, idx, min_frames)
+        if not runs:
+            return [piece]
+        out: list[SpeakerPiece] = []
+        cursor = piece.start
+        pi = self._index_of(piece.speaker)
+        frag = int(0.2 * sr)  # never leave sub-0.2 s fragments
+        for a, b in runs:
+            lo, hi = int(f_lo[a]), int(f_hi[b - 1])
+            if lo - cursor < frag:
+                lo = cursor
+            if piece.end - hi < frag:
+                hi = piece.end
+            if hi - lo > int(cfg.min_piece_sec * sr) * 2:
+                continue  # long run: change detection's job, not aizuchi
+            emb = self.embed(audio[lo:hi])
+            sims = self._similarities(_l2_normalize(emb)) if emb.size else np.zeros(0)
+            spk = self._partner(emb, piece.speaker)
+            if spk is None or pi < 0:
+                continue
+            si = self._index_of(spk)
+            # Only when the voice really is closer to the partner.
+            if sims.size and float(sims[si]) <= float(sims[pi]):
+                continue
+            if lo > cursor:
+                out.append(piece._replace(start=cursor, end=lo, overlaps=_clip_ov(piece.overlaps, cursor, lo)))
+            out.append(SpeakerPiece(lo, hi, spk))
+            self._touch_proto(si, t0 + hi / sr)
+            cursor = hi
+        if not out:
+            return [piece]
+        if cursor < piece.end:
+            out.append(piece._replace(start=cursor, end=piece.end, overlaps=_clip_ov(piece.overlaps, cursor, piece.end)))
+        if pi >= 0:
+            self._touch_proto(pi, t0 + piece.end / sr)
+        return out
+
+    def _window_overlaps(
+        self,
+        pieces: list[SpeakerPiece],
+        starts: list[int],
+        w_embs: np.ndarray,
+        sr: int,
+    ) -> list[SpeakerPiece]:
+        """Flag windows whose embedding mixes the piece speaker + another."""
+        cfg = self.config
+        win = int(cfg.change_window_sec * sr)
+        hop = max(1, int(cfg.change_hop_sec * sr))
+        idx = {p.spk_id: i for i, p in enumerate(self._prototypes)}
+        found: dict[int, list[tuple[int, int, str]]] = {}
+        for s, emb in zip(starts, w_embs):
+            center = s + win // 2
+            k = next(
+                (j for j, p in enumerate(pieces) if p.start <= center < p.end),
+                -1,
+            )
+            if k < 0 or pieces[k].overlaps:
+                continue
+            primary = idx.get(pieces[k].speaker, -1)
+            pair = self._mixture(self._similarities(_l2_normalize(emb)))
+            if pair is None or primary not in pair:
+                continue
+            other = pair[1] if pair[0] == primary else pair[0]
+            lo = max(pieces[k].start, s + (win - hop) // 2)
+            hi = min(pieces[k].end, s + (win + hop) // 2)
+            if hi > lo:
+                found.setdefault(k, []).append(
+                    (lo, hi, self._prototypes[other].spk_id)
+                )
+        if not found:
+            return pieces
+        out = list(pieces)
+        for k, ranges in found.items():
+            merged: list[tuple[int, int, str]] = []
+            for lo, hi, spk in sorted(ranges):
+                if merged and merged[-1][2] == spk and lo <= merged[-1][1]:
+                    merged[-1] = (merged[-1][0], max(hi, merged[-1][1]), spk)
+                else:
+                    merged.append((lo, hi, spk))
+            out[k] = out[k]._replace(overlaps=tuple(merged))
         return out
 
     # ------------------------------------------------------------------
@@ -278,27 +573,43 @@ class OnlineSpeakerClusterer:
     # ------------------------------------------------------------------
     def _plan(
         self, audio: np.ndarray, sr: int
-    ) -> tuple[list[tuple[int, int]], list[Optional[np.ndarray]]]:
-        """Return contiguous pieces + their embeddings (None → embed later)."""
+    ) -> tuple[
+        list[tuple[int, int]],
+        list[Optional[np.ndarray]],
+        list[int],
+        Optional[np.ndarray],
+    ]:
+        """Pieces, their embeddings (None → embed later), window grid."""
         cfg = self.config
         n = int(audio.size)
         win = int(cfg.change_window_sec * sr)
         hop = max(1, int(cfg.change_hop_sec * sr))
         min_piece = int(cfg.min_piece_sec * sr)
-        if (
-            not cfg.change_detection
-            or self._embedder is None
-            or win <= 0
-            or n < max(2 * min_piece, win + hop)
-        ):
-            return [(0, n)], [None]
+        can_split = cfg.change_detection and n >= max(2 * min_piece, win + hop)
+        # Overlap windows only pay off once two partners exist.
+        want_ov = (
+            cfg.overlap_detection
+            and n >= win + hop
+            and sum(
+                1
+                for p in self._prototypes
+                if p.weight >= cfg.overlap_min_speaker_sec
+            )
+            >= 2
+        )
+        if self._embedder is None or win <= 0 or not (can_split or want_ov):
+            return [(0, n)], [None], [], None
 
         starts = list(range(0, n - win + 1, hop))
         if starts[-1] + win < n:
             starts.append(n - win)  # tail-aligned last window
         w_embs = np.stack([self.embed(audio[s : s + win]) for s in starts])
 
-        cuts = self._change_points(audio, sr, starts, win, w_embs, min_piece)
+        cuts = (
+            self._change_points(audio, sr, starts, win, w_embs, min_piece)
+            if can_split
+            else []
+        )
         bounds = [0, *cuts, n]
         spans = [(bounds[i], bounds[i + 1]) for i in range(len(bounds) - 1)]
         embs: list[Optional[np.ndarray]] = []
@@ -309,7 +620,7 @@ class OnlineSpeakerClusterer:
             embs.append(
                 _l2_normalize(w_embs[inside].mean(axis=0)) if inside else None
             )
-        return spans, embs
+        return spans, embs, starts, w_embs
 
     def _change_points(
         self,
@@ -480,6 +791,14 @@ class OnlineSpeakerClusterer:
                 self._last_spk = best.spk_id
 
 
+def _clip_ov(
+    ovs: tuple[tuple[int, int, str], ...], lo: int, hi: int
+) -> tuple[tuple[int, int, str], ...]:
+    return tuple(
+        (max(a, lo), min(b, hi), s) for a, b, s in ovs if min(b, hi) > max(a, lo)
+    )
+
+
 def _trim_pieces(
     audio: np.ndarray,
     sr: int,
@@ -520,7 +839,12 @@ def _merge_adjacent(pieces: list[SpeakerPiece]) -> list[SpeakerPiece]:
     out: list[SpeakerPiece] = []
     for p in pieces:
         if out and out[-1].speaker == p.speaker and out[-1].end == p.start:
-            out[-1] = SpeakerPiece(out[-1].start, p.end, p.speaker)
+            out[-1] = SpeakerPiece(
+                out[-1].start,
+                p.end,
+                p.speaker,
+                overlaps=out[-1].overlaps + p.overlaps,
+            )
         else:
             out.append(p)
     return out

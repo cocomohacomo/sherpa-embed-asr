@@ -29,7 +29,16 @@ def _ensure_openvino_win_libs() -> Optional[str]:
 
 
 def _ort_providers() -> list[str]:
-    """Return onnxruntime provider names, or empty on import failure."""
+    """Return pip onnxruntime provider names (only when safe to import).
+
+    Importing pip ``onnxruntime`` beside the sherpa-bundled ORT is the
+    suite's Windows DLL clash; skip it unless :func:`ort_coexistence` is ok.
+    """
+    from .native_runtime import ort_coexistence
+
+    compat = ort_coexistence()
+    if not compat["ok"]:
+        return [f"not_imported:{compat['reason'] or 'incompatible'}"]
     try:
         import onnxruntime as ort  # type: ignore
 
@@ -92,6 +101,17 @@ def _memory_bytes() -> dict[str, Any]:
     return out
 
 
+def _native_audit() -> dict[str, Any]:
+    try:
+        from .native_runtime import audit_default_path, ort_coexistence
+
+        out = audit_default_path()
+        out["community1_ort_coexistence"] = ort_coexistence()
+        return out
+    except Exception as exc:  # noqa: BLE001 — report only
+        return {"error": f"{type(exc).__name__}: {exc}"}
+
+
 def collect_host_info(
     *,
     asr_root: Path | None = None,
@@ -110,6 +130,7 @@ def collect_host_info(
         "cpu_count_logical": os.cpu_count(),
         "memory": mem,
         "onnxruntime_providers": providers,
+        "native_runtime": _native_audit(),
         "openvino_ep_available": has_ov,
         "env": {
             "WHISPER_DIARIZATION_SUITE_ROOT": os.environ.get(
@@ -129,7 +150,8 @@ def collect_host_info(
             "rtf_max": 1.2,
             "cer_max": 0.1,
             "language": "ja",
-            "openvino_default": True,
+            # CPU is the product default; OpenVINO EP is opt-in.
+            "openvino_default": False,
         },
         "note": (
             "Values are from this machine only. Do not treat cloud-VM "

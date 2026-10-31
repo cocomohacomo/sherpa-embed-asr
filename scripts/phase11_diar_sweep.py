@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phase 11: fast diarization parameter sweep (VAD + embedding, no ASR).
+"""Phase 11/12: fast diarization parameter sweep (VAD + embedding, no ASR).
 
 Runs Silero VAD once per WAV (same knobs as ``configs/asr_diarization.json``),
 caches speaker-embedding calls, then replays
@@ -52,16 +52,39 @@ def _vad_segments(pcm: np.ndarray, root: Path, cfg: dict) -> list[tuple[int, int
     return out
 
 
+def _short_turn_hit(ref, hyp, mapping, max_sec: float = 1.0) -> float:
+    """Share of reference turns <= max_sec covered >=50% by the right voice."""
+    to_ref = {h: r for h, r in mapping if r}
+    hit = total = 0
+    for t0, t1, spk in ref:
+        if t1 - t0 > max_sec:
+            continue
+        total += 1
+        cov = sum(
+            max(0.0, min(t1, b) - max(t0, a))
+            for a, b, h in hyp
+            if to_ref.get(h) == spk
+        )
+        hit += cov >= 0.5 * (t1 - t0)
+    return hit / total if total else float("nan")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", type=Path, default=Path("."))
     ap.add_argument("--wav-dir", type=Path, required=True)
     ap.add_argument("--config", type=Path, default=Path("configs/asr_diarization.json"))
     ap.add_argument("--grid", default='{"change_threshold":[0.25,0.3]}')
+    ap.add_argument(
+        "--segmentation",
+        type=Path,
+        default=None,
+        help="pyannote segmentation-3.0 model.onnx (NumPy) for overlap/aizuchi",
+    )
     args = ap.parse_args(argv)
     root = args.root.resolve()
     sys.path.insert(0, str(root / "python"))
-    from asr_sherpa_lfm.der import parse_rttm, score_diarization
+    from asr_sherpa_lfm.der import parse_rttm, score_regions
     from asr_sherpa_lfm.der_eval import _read_wav_f32
     from asr_sherpa_lfm.diarization import DiarizationConfig, OnlineSpeakerClusterer
 
@@ -83,6 +106,22 @@ def main(argv: list[str] | None = None) -> int:
             cache[key] = raw(audio, sr)
         return cache[key]
 
+    seg_cached = None
+    if args.segmentation is not None:
+        from asr_sherpa_lfm.segmentation import PyannoteSegmenter
+
+        seg = PyannoteSegmenter(root / args.segmentation if not args.segmentation.is_absolute() else args.segmentation)
+        seg_cache: dict[str, np.ndarray] = {}
+
+        class _CachedSeg:
+            def frames(self, audio: np.ndarray) -> np.ndarray:
+                key = hashlib.md5(audio.tobytes()).hexdigest()
+                if key not in seg_cache:
+                    seg_cache[key] = seg.frames(audio)
+                return seg_cache[key]
+
+        seg_cached = _CachedSeg()
+
     data = []
     for wav in sorted(args.wav_dir.glob("*.wav")):
         rttm = wav.with_suffix(".rttm")
@@ -98,22 +137,38 @@ def main(argv: list[str] | None = None) -> int:
     results = []
     for vals in itertools.product(*(grid[k] for k in keys)):
         kw = dict(zip(keys, vals))
-        per: dict[str, tuple[float, int]] = {}
+        per: dict[str, dict[str, float]] = {}
         for name, pcm, sr, segs, ref in data:
             clus = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, **kw))
             clus._embedder = cached
+            clus._segmenter = seg_cached
             hyp = []
             for a, b in segs:
                 for p in clus.label_segment(pcm[a:b], a / sr, sr):
                     s0 = p.speech_start if p.speech_start >= 0 else p.start
                     s1 = p.speech_end if p.speech_end >= 0 else p.end
                     hyp.append(((a + s0) / sr, (a + s1) / sr, p.speaker))
-            score = score_diarization(ref, hyp)
-            per[name] = (score.der, score.hypothesis_speakers)
-        mean = float(np.mean([v[0] for v in per.values()]))
-        results.append((mean, kw))
-        detail = " ".join(f"{k}={d:.3f}/{n}" for k, (d, n) in per.items())
-        print(f"{mean:.3f} {kw} {detail}", flush=True)
+                    for o0, o1, o_spk in p.overlaps:
+                        o0, o1 = max(o0, s0), min(o1, s1)
+                        if o1 > o0 and o_spk:
+                            hyp.append(((a + o0) / sr, (a + o1) / sr, o_spk))
+            reg = score_regions(ref, hyp)
+            per[name] = {
+                "der": reg.all.der,
+                "spk": reg.all.hypothesis_speakers,
+                "ov_der": reg.overlap.der,
+                "ov_p": reg.detection.precision,
+                "ov_r": reg.detection.recall,
+                "bc": _short_turn_hit(ref, hyp, reg.all.mapping),
+            }
+        mean = {k: float(np.mean([v[k] for v in per.values()])) for k in next(iter(per.values()))}
+        results.append((mean["der"], kw))
+        print(
+            f"DER={mean['der']:.3f} ovDER={mean['ov_der']:.3f} "
+            f"ovP={mean['ov_p']:.2f} ovR={mean['ov_r']:.2f} "
+            f"aizuchi_hit={mean['bc']:.2f} {kw}",
+            flush=True,
+        )
     best = min(results, key=lambda r: r[0])
     print(f"BEST mean DER={best[0]:.3f} {best[1]}")
     return 0

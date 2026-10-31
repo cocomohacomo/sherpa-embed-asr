@@ -95,16 +95,34 @@ def _split(pcm: np.ndarray, sr: int, max_sec: float) -> list[np.ndarray]:
     return _split(pcm[:best], sr, max_sec) + _split(pcm[best:], sr, max_sec)
 
 
+def _rms_norm(pcm: np.ndarray, target: float = 0.06) -> np.ndarray:
+    rms = float(np.sqrt(np.mean(pcm**2))) if pcm.size else 0.0
+    return pcm * (target / rms) if rms > 1e-6 else pcm
+
+
 def build(
     clips: dict[str, list[np.ndarray]],
     sr: int,
     rng: np.random.Generator,
     gap_range: tuple[float, float],
+    overlap_prob: float = 0.0,
+    overlap_range: tuple[float, float] = (0.4, 1.2),
+    backchannel_prob: float = 0.0,
+    backchannel_range: tuple[float, float] = (0.35, 0.8),
 ) -> tuple[np.ndarray, list[tuple[float, float, str]]]:
-    pools = {k: list(v) for k, v in clips.items()}
+    """Lay turns on a timeline; optional cross-talk and backchannels.
+
+    * ``overlap_prob``: next turn starts ``overlap_range`` seconds before
+      the previous one ends (simultaneous speech, mixed at equal RMS).
+    * ``backchannel_prob``: after a turn, a short snippet of another
+      speaker is placed either inside that turn (overlapped aizuchi) or
+      in the following pause.
+    """
+    pools = {k: [_rms_norm(c) for c in v] for k, v in clips.items()}
+    snippets = {k: list(v) for k, v in pools.items()}
     for v in pools.values():
         rng.shuffle(v)
-    out: list[np.ndarray] = []
+    events: list[tuple[int, np.ndarray, str]] = []
     turns: list[tuple[float, float, str]] = []
     cursor = 0
     last: str | None = None
@@ -116,16 +134,38 @@ def build(
         weights = np.array([len(pools[k]) for k in cands], dtype=float)
         spk = cands[int(rng.choice(len(cands), p=weights / weights.sum()))]
         clip = pools[spk].pop()
-        gap = int(rng.uniform(*gap_range) * sr)
-        out.append(np.zeros(gap, dtype=np.float32))
-        cursor += gap
-        start = cursor
-        out.append(clip.astype(np.float32))
-        cursor += clip.size
-        turns.append((start / sr, cursor / sr, spk))
+        if last is not None and rng.random() < overlap_prob:
+            gap = -int(rng.uniform(*overlap_range) * sr)
+        else:
+            gap = int(rng.uniform(*gap_range) * sr)
+        start = max(0, cursor + gap)
+        events.append((start, clip, spk))
+        turns.append((start / sr, (start + clip.size) / sr, spk))
+        end = start + clip.size
+        others = [k for k in snippets if k != spk]
+        if others and rng.random() < backchannel_prob:
+            who = others[int(rng.integers(len(others)))]
+            src = snippets[who][int(rng.integers(len(snippets[who])))]
+            n = min(src.size, int(rng.uniform(*backchannel_range) * sr))
+            off = int(rng.integers(0, max(1, src.size - n)))
+            snip = src[off : off + n]
+            if rng.random() < 0.5 and clip.size > 2 * sr:
+                # Overlapped aizuchi inside the current turn.
+                b0 = start + int(rng.uniform(0.3, 0.8) * clip.size)
+                b0 = min(b0, end - n)
+            else:
+                b0 = end + int(0.25 * sr)
+                end = b0 + n
+            events.append((b0, snip, who))
+            turns.append((b0 / sr, (b0 + n) / sr, who))
+        cursor = max(cursor, end)
         last = spk
-    out.append(np.zeros(int(0.5 * sr), dtype=np.float32))
-    return np.concatenate(out), turns
+    total = max(s0 + c.size for s0, c, _ in events) + int(0.5 * sr)
+    out = np.zeros(total, dtype=np.float32)
+    for s0, c, _ in events:
+        out[s0 : s0 + c.size] += c.astype(np.float32)
+    turns.sort()
+    return out, turns
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -138,6 +178,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--gap-min", type=float, default=0.25)
     ap.add_argument("--gap-max", type=float, default=0.9)
     ap.add_argument("--max-turn-sec", type=float, default=4.5)
+    ap.add_argument("--overlap-prob", type=float, default=0.0)
+    ap.add_argument("--backchannel-prob", type=float, default=0.0)
     ap.add_argument("--speaker-regex", default=DEFAULT_REGEX)
     ap.add_argument("--sample-rate", type=int, default=16000)
     args = ap.parse_args(argv)
@@ -163,7 +205,12 @@ def main(argv: list[str] | None = None) -> int:
         )
     chosen = {k: clips[k] for k in names}
     pcm, turns = build(
-        chosen, args.sample_rate, rng, (args.gap_min, args.gap_max)
+        chosen,
+        args.sample_rate,
+        rng,
+        (args.gap_min, args.gap_max),
+        overlap_prob=args.overlap_prob,
+        backchannel_prob=args.backchannel_prob,
     )
     name = args.name or f"real_voice_{len(names)}spk_s{args.seed}"
     wav_path = args.out_dir / f"{name}.wav"

@@ -7,6 +7,10 @@
   "enable_diarization": true,
   "max_speakers": 0,
   "polish_level": "off",
+  "turns": {
+    "absorb_backchannel": true,
+    "backchannel_seconds": 1.0
+  },
   "rtf_warn_threshold": 1.2,
   "vad": {
     "model": "models/silero_vad.int8.onnx",
@@ -38,6 +42,12 @@
     "change_window_sec": 1.5,
     "change_hop_sec": 0.75,
     "min_piece_sec": 1.0,
+    "overlap_detection": false,
+    "segmentation_model": "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
+    "seg_overlap": true,
+    "seg_aizuchi": true,
+    "overlap_min_sim": 0.18,
+    "overlap_margin": 0.30,
     "embedding_model": "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
   }
 }

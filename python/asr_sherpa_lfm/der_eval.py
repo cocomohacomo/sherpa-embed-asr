@@ -115,7 +115,10 @@ def collect_hyp_turns(
         et = ev.get("type")
         t0 = float(ev.get("t0") or 0.0)
         t1 = float(ev.get("t1") or 0.0)
-        if et == "speaker":
+        if et == "overlap" and not ev.get("spk_id"):
+            return  # overlap flagged but partner voice unknown
+        if et in ("speaker", "overlap"):
+            # overlap = second simultaneous voice (Phase 12).
             spk = str(ev.get("spk_id") or "spk_0")
             speaker_turns.append((t0, t1, spk))
         elif et == "final":
@@ -223,6 +226,11 @@ def main(argv: list[str] | None = None) -> int:
         "--no-change-detection",
         action="store_true",
         help="Disable in-segment speaker change split (Phase 8 behaviour)",
+    )
+    parser.add_argument(
+        "--no-overlap-detection",
+        action="store_true",
+        help="Disable second-voice (overlap) detection (Phase 11 behaviour)",
     )
     parser.add_argument(
         "--soft-cap",
@@ -403,6 +411,8 @@ def main(argv: list[str] | None = None) -> int:
             cfg.diarization_change_threshold = float(args.change_threshold)
         if args.no_change_detection:
             cfg.diarization_change_detection = False
+        if args.no_overlap_detection:
+            cfg.diarization_overlap_detection = False
         if args.community1_model_dir is not None:
             cfg.community1_model_dir = str(args.community1_model_dir)
         cfg.emit_partials = False

@@ -140,9 +140,23 @@ class AsrHarnessConfig:
     diarization_change_window_sec: float = 1.5
     diarization_change_hop_sec: float = 0.75
     diarization_min_piece_sec: float = 1.0
+    # Phase 12: second simultaneous voice (overlap / overlapped aizuchi).
+    diarization_overlap_detection: bool = True
+    diarization_overlap_min_sim: float = 0.18
+    diarization_overlap_margin: float = 0.30
+    # Turn merging: keep the speaker's turn open across aizuchi.
+    turn_absorb_backchannel: bool = True
+    turn_backchannel_seconds: float = 1.0
     embedding_model: str = (
         "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
     )
+    # Phase 12: pyannote segmentation-3.0 (NumPy; MIT) → overlap + aizuchi.
+    # Missing file → feature off (no crash, reported on engine_ready).
+    segmentation_model: str = (
+        "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
+    )
+    diarization_seg_overlap: bool = True
+    diarization_seg_aizuchi: bool = True
     polish_level: str = "off"
     polish_residency: str = "lazy_unload"
     polish: PolishConfig = field(default_factory=PolishConfig)
@@ -249,8 +263,38 @@ class AsrHarnessConfig:
             diarization_min_piece_sec=float(
                 dia.get("min_piece_sec", cls.diarization_min_piece_sec)
             ),
+            diarization_overlap_detection=bool(
+                dia.get(
+                    "overlap_detection", cls.diarization_overlap_detection
+                )
+            ),
+            diarization_overlap_min_sim=float(
+                dia.get("overlap_min_sim", cls.diarization_overlap_min_sim)
+            ),
+            diarization_overlap_margin=float(
+                dia.get("overlap_margin", cls.diarization_overlap_margin)
+            ),
+            turn_absorb_backchannel=bool(
+                data.get("turns", {}).get(
+                    "absorb_backchannel", cls.turn_absorb_backchannel
+                )
+            ),
+            turn_backchannel_seconds=float(
+                data.get("turns", {}).get(
+                    "backchannel_seconds", cls.turn_backchannel_seconds
+                )
+            ),
             embedding_model=str(
                 dia.get("embedding_model", cls.embedding_model)
+            ),
+            segmentation_model=str(
+                dia.get("segmentation_model", cls.segmentation_model)
+            ),
+            diarization_seg_overlap=bool(
+                dia.get("seg_overlap", cls.diarization_seg_overlap)
+            ),
+            diarization_seg_aizuchi=bool(
+                dia.get("seg_aizuchi", cls.diarization_seg_aizuchi)
             ),
             polish_level=str(data.get("polish_level", "off")),
             polish_residency=residency,
@@ -299,6 +343,7 @@ class AsrHarnessConfig:
             diarization_backend=env_backend or self.diarization_backend,
             community1_model_dir=_p(self.community1_model_dir),
             embedding_model=_p(self.embedding_model),
+            segmentation_model=_p(self.segmentation_model),
             polish=self.polish.resolve(root),
         )
 
@@ -319,17 +364,33 @@ class AsrHarnessConfig:
             change_window_sec=self.diarization_change_window_sec,
             change_hop_sec=self.diarization_change_hop_sec,
             min_piece_sec=self.diarization_min_piece_sec,
+            overlap_detection=self.diarization_overlap_detection,
+            overlap_min_sim=self.diarization_overlap_min_sim,
+            overlap_margin=self.diarization_overlap_margin,
+            backchannel_seconds=self.turn_backchannel_seconds,
+            segmentation_model=self.segmentation_model,
+            seg_overlap=self.diarization_seg_overlap,
+            seg_aizuchi=self.diarization_seg_aizuchi,
+        )
+
+    def turn_options(self) -> TurnOptions:
+        return TurnOptions(
+            absorb_backchannel=self.turn_absorb_backchannel,
+            backchannel_seconds=self.turn_backchannel_seconds,
         )
 
 
 def build_diarizer(
     config: AsrHarnessConfig,
+    warnings: Optional[list[str]] = None,
 ) -> Optional[OnlineSpeakerClusterer | Community1OnlineLabeler]:
     """Select the diarization backend for ``config`` (None when off).
 
-    ``embedding`` (default) → :class:`OnlineSpeakerClusterer`;
-    ``community1`` (opt-in) → :class:`Community1OnlineLabeler` when its
-    ONNX files exist, else embedding fallback.
+    ``embedding`` (default) → :class:`OnlineSpeakerClusterer` — sherpa-onnx
+    only, no second native runtime. ``community1`` (opt-in) →
+    :class:`Community1OnlineLabeler` when its ONNX files exist **and** pip
+    ``onnxruntime`` can coexist with sherpa's bundled ORT; otherwise the
+    embedding backend with a warning (never a DLL crash).
     """
     if not config.enable_diarization:
         return None
@@ -338,6 +399,17 @@ def build_diarizer(
     use_c1 = backend in ("community1", "suite_port", "pyannote")
     c1_dir = config.community1_model_dir
     need_proj = config.community1_speaker_embedding == "community1"
+    if use_c1:
+        from .native_runtime import ort_coexistence
+
+        compat = ort_coexistence()
+        if not compat["ok"]:
+            if warnings is not None:
+                warnings.append(f"community1_disabled: {compat['reason']}")
+            use_c1 = False
+            emb_cfg.similarity_threshold = max(
+                emb_cfg.similarity_threshold, 0.35
+            )
     if use_c1 and models_ready(c1_dir, need_projection=need_proj):
         # Opt-in only: ASR-segment E2E DER not better than embedding.
         c1_sim = config.diarization_similarity
@@ -355,6 +427,8 @@ def build_diarizer(
         )
     if use_c1:
         # Requested community1 but models missing → embedding.
+        if warnings is not None:
+            warnings.append(f"community1_models_missing: {c1_dir}")
         emb_cfg.similarity_threshold = max(emb_cfg.similarity_threshold, 0.35)
     return OnlineSpeakerClusterer(emb_cfg)
 
@@ -373,6 +447,13 @@ class SimulateStreamingAsr:
     )
     polish_worker: Optional[Lfm3PolishWorker] = field(
         default=None, init=False, repr=False
+    )
+    # Set by StreamingSession under backlog: 1 = no segmentation pass,
+    # 2 = no speaker assignment (suite load-shedding semantics).
+    shedding_level: int = field(default=0, init=False)
+    # Backend fallbacks decided at construction (reported on engine_ready).
+    diarization_warnings: list[str] = field(
+        default_factory=list, init=False, repr=False
     )
     turn_merger: SpeakerTurnMerger = field(
         default_factory=SpeakerTurnMerger, init=False, repr=False
@@ -401,8 +482,8 @@ class SimulateStreamingAsr:
         self.metrics = RtfAccumulator(
             warn_threshold=self.config.rtf_warn_threshold
         )
-        self.turn_merger = SpeakerTurnMerger(TurnOptions())
-        self.diarizer = build_diarizer(self.config)
+        self.turn_merger = SpeakerTurnMerger(self.config.turn_options())
+        self.diarizer = build_diarizer(self.config, self.diarization_warnings)
 
     def _emit(self, event: dict) -> None:
         if self.on_event:
@@ -509,6 +590,7 @@ class SimulateStreamingAsr:
         self.metrics.fell_back_to_cpu = self.fell_back_to_cpu
 
         emb_loaded = False
+        seg_loaded = False
         dia_backend = "off"
         if self.diarizer is not None:
             if isinstance(self.diarizer, Community1OnlineLabeler):
@@ -524,6 +606,19 @@ class SimulateStreamingAsr:
                     emb_loaded = self.diarizer.try_load_embedding_model(
                         self.config.embedding_model
                     )
+                cfg_d = self.diarizer.config
+                if (
+                    self.config.segmentation_model
+                    and (cfg_d.seg_overlap or cfg_d.seg_aizuchi)
+                ):
+                    seg_loaded = self.diarizer.try_load_segmentation_model(
+                        self.config.segmentation_model
+                    )
+                    if not seg_loaded:
+                        self.diarization_warnings.append(
+                            "segmentation_missing: overlap/aizuchi off "
+                            f"({self.config.segmentation_model})"
+                        )
 
         polish_ready = False
         polish_stages = resolve_stages(
@@ -544,6 +639,8 @@ class SimulateStreamingAsr:
                 "fell_back_to_cpu": self.fell_back_to_cpu,
                 "diarization": self.diarizer is not None,
                 "diarization_backend": dia_backend,
+                "diarization_warnings": list(self.diarization_warnings),
+                "diarization_segmentation_loaded": seg_loaded,
                 "diarization_embedding_loaded": emb_loaded,
                 "max_speakers": self.config.max_speakers,
                 "diarization_soft_cap": self.config.diarization_soft_cap,
@@ -570,12 +667,30 @@ class SimulateStreamingAsr:
         sec = float(self.config.max_speech_sec) + 2.0 * pad + 2.0
         return int(sec * float(self.config.sample_rate))
 
+    # Zipformer's conv front-end rejects < ~7 fbank frames
+    # ("Invalid input shape {1,80}"); pad tiny pieces with silence.
+    MIN_ASR_SEC = 0.3
+
     def _run_asr(self, audio: np.ndarray) -> tuple[str, float]:
-        stream = self._recognizer.create_stream()
+        min_len = int(self.MIN_ASR_SEC * self.config.sample_rate)
+        if audio.size < min_len:
+            audio = np.pad(audio, (0, min_len - audio.size))
         with WallTimer() as timer:
-            stream.accept_waveform(self.config.sample_rate, audio)
-            self._recognizer.decode_stream(stream)
-        return stream.result.text, timer.elapsed
+            try:
+                stream = self._recognizer.create_stream()
+                stream.accept_waveform(self.config.sample_rate, audio)
+                self._recognizer.decode_stream(stream)
+                text = stream.result.text
+            except Exception as exc:  # noqa: BLE001 — never kill streaming
+                text = ""
+                self._emit(
+                    {
+                        "type": "metrics",
+                        "text": "asr_decode_failed",
+                        "warning": f"{type(exc).__name__}: {exc}",
+                    }
+                )
+        return text, timer.elapsed
 
     def _decode(
         self,
@@ -657,12 +772,16 @@ class SimulateStreamingAsr:
         c1 = min(audio.size, max(c0, int(round((speech_t1 - audio_t0) * sr))))
         if c1 <= c0:
             c0, c1 = 0, audio.size
-        # (asr_lo, asr_hi, speech_lo, speech_hi, speaker) in audio samples.
-        pieces: list[tuple[int, int, int, int, Optional[str]]] = []
-        dia = self.diarizer
+        # (asr_lo, asr_hi, speech_lo, speech_hi, speaker, overlaps) in
+        # audio samples; overlaps = ((lo, hi, partner_speaker), ...).
+        pieces: list[tuple] = []
+        dia = self.diarizer if self.shedding_level < 2 else None
         if dia is not None:
             core = audio[c0:c1]
             t_core = audio_t0 + c0 / sr
+            saved_seg = getattr(dia, "_segmenter", None)
+            if self.shedding_level >= 1 and saved_seg is not None:
+                dia._segmenter = None  # shed overlap/aizuchi pass
             try:
                 with WallTimer() as dia_timer:
                     if hasattr(dia, "label_segment"):
@@ -681,7 +800,11 @@ class SimulateStreamingAsr:
                     # Outer pieces keep the ASR pad; inner cuts are exact.
                     lo = 0 if k == 0 else c0 + a
                     hi = audio.size if k == last else c0 + b
-                    pieces.append((lo, hi, c0 + sa, c0 + sb, spk))
+                    ovs = tuple(
+                        (c0 + o0, c0 + o1, o_spk)
+                        for o0, o1, o_spk in getattr(piece, "overlaps", ())
+                    )
+                    pieces.append((lo, hi, c0 + sa, c0 + sb, spk, ovs))
             except Exception as exc:  # noqa: BLE001 — fail-open like suite
                 pieces = []
                 self._emit(
@@ -691,10 +814,13 @@ class SimulateStreamingAsr:
                         "warning": str(exc),
                     }
                 )
+            finally:
+                if saved_seg is not None:
+                    dia._segmenter = saved_seg
         if not pieces:
-            pieces = [(0, audio.size, c0, c1, None)]
+            pieces = [(0, audio.size, c0, c1, None, ())]
 
-        for lo, hi, s_lo, s_hi, spk in pieces:
+        for lo, hi, s_lo, s_hi, spk, ovs in pieces:
             self._emit_final(
                 audio[lo:hi],
                 audio_t0 + lo / sr,
@@ -702,6 +828,14 @@ class SimulateStreamingAsr:
                 audio_t0 + s_lo / sr,
                 audio_t0 + s_hi / sr,
                 spk,
+                overlaps=[
+                    (
+                        max(audio_t0 + o0 / sr, audio_t0 + s_lo / sr),
+                        min(audio_t0 + o1 / sr, audio_t0 + s_hi / sr),
+                        o_spk,
+                    )
+                    for o0, o1, o_spk in ovs
+                ],
             )
 
     def _emit_final(
@@ -712,7 +846,9 @@ class SimulateStreamingAsr:
         speech_t0: float,
         speech_t1: float,
         spk_id: Optional[str],
+        overlaps: Optional[list[tuple[float, float, Optional[str]]]] = None,
     ) -> None:
+        overlaps = [o for o in (overlaps or []) if o[1] > o[0]]
         text, wall = self._run_asr(audio)
         audio_sec = audio.size / float(self.config.sample_rate)
         sample = self.metrics.add(
@@ -734,6 +870,14 @@ class SimulateStreamingAsr:
         if self.diarizer is not None:
             final_ev["speaker"] = spk_id
             final_ev["spk_id"] = spk_id
+            # Suite-compatible overlap fields + the partner voice (Suite
+            # only had times; one speaker per ASR segment).
+            final_ev["overlapped"] = bool(overlaps)
+            final_ev["overlap_ranges"] = [[a, b] for a, b, _ in overlaps]
+            final_ev["overlap_speakers"] = [o for _, _, o in overlaps]
+            final_ev["backchannel"] = self._is_backchannel(
+                text, speech_t1 - speech_t0
+            )
         self._emit(final_ev)
 
         if self.diarizer is not None:
@@ -746,10 +890,31 @@ class SimulateStreamingAsr:
                     "t0": speech_t0,
                     "t1": speech_t1,
                     "speaker_count": self.diarizer.speaker_count,
+                    "overlapped": bool(overlaps),
+                    "backchannel": final_ev["backchannel"],
                 }
             )
+            for o_t0, o_t1, o_spk in overlaps:
+                # Second simultaneous voice (overlapped aizuchi / cross-talk).
+                self._emit(
+                    {
+                        "type": "overlap",
+                        "spk_id": o_spk,
+                        "speaker": o_spk,
+                        "primary": spk_id,
+                        "t0": o_t0,
+                        "t1": o_t1,
+                        "backchannel": (o_t1 - o_t0)
+                        <= self._backchannel_seconds(),
+                    }
+                )
             seg = TranscriptSegment(
-                start=speech_t0, end=speech_t1, text=text, speaker=spk_id
+                start=speech_t0,
+                end=speech_t1,
+                text=text,
+                speaker=spk_id,
+                overlapped=bool(overlaps),
+                backchannel=final_ev["backchannel"],
             )
             for turn_ev in self.turn_merger.add(seg):
                 self._emit(turn_ev.to_dict())
@@ -764,6 +929,20 @@ class SimulateStreamingAsr:
                 **self.metrics.summary(),
             }
         )
+
+    def _backchannel_seconds(self) -> float:
+        return float(self.turn_merger.options.backchannel_seconds)
+
+    def _is_backchannel(self, text: str, speech_sec: float) -> bool:
+        """Short aizuchi: pure backchannel text, or very short speech."""
+        from .cer import is_pure_backchannel_text
+
+        if speech_sec > 2.0 * self._backchannel_seconds():
+            return False
+        stripped = (text or "").strip()
+        if stripped and is_pure_backchannel_text(stripped):
+            return True
+        return speech_sec <= self._backchannel_seconds() and len(stripped) <= 4
 
     def push_pcm(self, samples) -> None:
         chunk = np.asarray(samples, dtype=np.float32).reshape(-1)
@@ -924,13 +1103,13 @@ class SimulateStreamingAsr:
             self._vad.reset()
         # Keep diarization prototypes across flush of one utterance buffer;
         # call reset_diarization() for a fresh speaker space.
-        self.turn_merger = SpeakerTurnMerger(TurnOptions())
+        self.turn_merger = SpeakerTurnMerger(self.config.turn_options())
 
     def reset_diarization(self) -> None:
         """Clear online speaker prototypes (new meeting / session)."""
         if self.diarizer is not None:
             self.diarizer.reset()
-        self.turn_merger = SpeakerTurnMerger(TurnOptions())
+        self.turn_merger = SpeakerTurnMerger(self.config.turn_options())
 
     def close(self) -> None:
         """Release polish worker / session resources (idempotent)."""
