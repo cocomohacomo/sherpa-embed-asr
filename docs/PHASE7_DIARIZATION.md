@@ -208,10 +208,23 @@ CC BY-NC 参照のみ（結果 JSON は `benchmark_out/`、WAV は同梱しな�
 - `benchmark/tests/test_zipformer_live_after_file.py` 等の既存ライブ回帰を壊さないこと
 - `python/tests/test_der.py` が suite ミラー採点を守ること
 
+## suite vs 自前（laptop 実測・dialogue01_180s）
+
+詳細表は [PHASE8_DER_QUALITY.md](PHASE8_DER_QUALITY.md)。要約:
+
+| 系 | DER | diar 寄与時間 | 備考 |
+|----|-----|---------------|------|
+| suite `ours`（community-1 ONNX・分離のみ） | **0.120** | **~13 s**（RTF≈0.07） | 製品窓 30 s 切片でも同程度 |
+| suite `official` pyannote | 0.107 | ~355 s（RTF≈1.97） | 上限参照・製品外 |
+| 本リポ Phase8 embedding E2E | 0.351 | 寄与 ~39 s / 合算 RTF≈0.38 | 合算 RTF&lt;1 は達成 |
+
+**採用**: バッチは suite 呼び出し opt-in（`der_eval --backend suite`）。
+ライブ既定は embedding。アルゴリズム移植・公式 pyannote 同梱は見送り。
+
 ## 残課題（意図的）
 
 - ~~実会議 JA 多話者での DER チューニング（similarity / gap）~~ → **Phase 8**
   （[PHASE8_DER_QUALITY.md](PHASE8_DER_QUALITY.md)）
-- suite community-1 / official 行との laptop 実測更新（ローカル samples）
+- ~~suite community-1 / official 行との laptop 実測更新~~ → Phase8 比較表に記録済み
 - C# / native ABI 経路の話者イベント UI 磨き
-- RTF≥1 別案の製品フラグ実装（現状は計測 + docs 提案）
+- RTF≥1 別案の製品フラグ実装（suite バッチは `der_eval --backend suite` スパイク済み）

@@ -77,8 +77,44 @@ C:\py311\python.exe -m asr_sherpa_lfm.der_eval `
 JSON: `benchmark_out/der_suite_dialogue01_phase8.json` /
 `benchmark_out/der_multi_spk_synth_phase8.json`（gitignore）。
 
+## suite vs embedding（dialogue01_180s・CPU・2026-10-31）
+
+同一音声・同一 suite フレーム DER。WAV はローカル CC BY-NC（同梱しない）。
+
+| 経路 | DER | hyp spk | diar wall | RTF（寄与） | 合算 RTF&lt;1 |
+|------|-----|---------|-----------|-------------|--------------|
+| suite diar-only（全長 1 回） | **0.120** | 2 | **13.4 s** | **0.074** | pass |
+| suite diar-only（30 s 切片） | **0.120** | 2 | **9.9 s** | **0.055** | pass |
+| 本リポ embedding Phase8 E2E | 0.351 | 2 | 39.3 s（寄与） | 合算 **0.378** | pass |
+| suite official pyannote（参照） | 0.107 | 2 | 355 s | 1.97 | **fail** |
+
+計測 JSON: `benchmark_out/compare_suite_vs_embedding_diar.json` /
+`cmp_suite_diar_*.json` / `der_suite_dialogue01_phase8_rerun.json`。
+
+### 採用結論
+
+| 案 | 判定 | 根拠 |
+|----|------|------|
+| **呼び出し統合**（バッチ／ファイル） | **採用（opt-in）** | suite が diar 単独で速い・DER 良。`der_eval --backend suite` + `suite_batch_diarizer`。`WHISPER_DIARIZATION_SUITE_ROOT` 必須。製品既定は embedding のまま |
+| アルゴリズム移植（community-1 ONNX） | **見送り** | モデル配布・依存が重い。distro に community-1 を載せない方針と衝突 |
+| 設定寄せのみ | **不十分** | アーキが違う（segmentation 窓 vs ASR 区間 embedding）。Phase8 閾値では DER 0.35 止まり |
+
+製品方針: **ライブ／既定 = embedding**（合算 RTF&lt;1 維持・suite 非依存）。**バッチ品質が要るときだけ suite 呼び出し**。
+
+確認:
+
+```powershell
+$env:WHISPER_DIARIZATION_SUITE_ROOT = 'D:\DX\whisper-suite'
+C:\py311\python.exe -m asr_sherpa_lfm.der_eval `
+  --wav "$env:WHISPER_DIARIZATION_SUITE_ROOT\samples\multispk\dialogue01_180s.wav" `
+  --reference-json "$env:WHISPER_DIARIZATION_SUITE_ROOT\samples\multispk\reference.json" `
+  --root . --backend suite --regions `
+  --json-out benchmark_out\cmp_suite_diar_full.json
+C:\py311\python.exe scripts\compare_suite_vs_embedding_diar.py
+```
+
 ## 残課題
 
 - 実会議 JA 多話者での再チューニング（合成 DER は配線確認用のまま高い）
-- バッチ後段 diarization（RTF 逼迫時の別案）
+- suite バッチ呼び出しの製品フラグ／UI 配線（現状は `der_eval --backend suite` スパイク）
 - Phase5 硬化 / 配布締め

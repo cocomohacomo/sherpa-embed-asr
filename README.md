@@ -16,6 +16,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - Phase 5: full C# sample (`csharp/AsrSherpaLfm` + `AsrDemo`), `low_mem`, vs-suite ([docs/PHASE5_CSHARP_LOW_MEM.md](docs/PHASE5_CSHARP_LOW_MEM.md))
 - Phase 6: Zipformer OpenVINO EP opt-in + static-T encoder spike ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
 - **Phase 7**: Diarization 製品化 — bench 話者ラベル + 多話者 fixture + CPU DER ([docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md))
+- **Phase 8**: 過分割抑制 + suite vs embedding 比較 / バッチ suite opt-in ([docs/PHASE8_DER_QUALITY.md](docs/PHASE8_DER_QUALITY.md))
 
 ## Quick start
 
@@ -90,9 +91,17 @@ python -m asr_sherpa_lfm.der_eval \
   --rttm testdata/fixtures/multi_spk_synth_16k.rttm \
   --root . --provider cpu --config configs/asr_diarization.json --regions \
   --json-out benchmark_out/der_multi_spk_synth_cpu.json
+
+# Optional: suite batch diarization only (needs local whisper-suite checkout)
+# WHISPER_DIARIZATION_SUITE_ROOT=D:/DX/whisper-suite
+python -m asr_sherpa_lfm.der_eval --backend suite \
+  --wav "$WHISPER_DIARIZATION_SUITE_ROOT/samples/multispk/dialogue01_180s.wav" \
+  --reference-json "$WHISPER_DIARIZATION_SUITE_ROOT/samples/multispk/reference.json" \
+  --root . --regions --json-out benchmark_out/cmp_suite_diar_full.json
 ```
 
 Details / suite DER 定義 / RTF≥1 別案: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md).
+品質・suite 比較: [docs/PHASE8_DER_QUALITY.md](docs/PHASE8_DER_QUALITY.md).
 
 ## Known gaps (next phases)
 
@@ -100,6 +109,6 @@ Details / suite DER 定義 / RTF≥1 別案: [docs/PHASE7_DIARIZATION.md](docs/P
 - OpenVINO: CPU default; opt-in via `build_sherpa_openvino.ps1` +
   `switch_sherpa_ort.ps1 -Mode OpenVino` ([docs/SHERPA_OPENVINO.md](docs/SHERPA_OPENVINO.md),
   [docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
-- Phase 7: 話者ラベル + 合成 fixture + suite 同式 DER + **合算 RTF 計測**。実会議 JA DER と RTF≥1 別案の製品化は残課題
+- Phase 7–8: 話者ラベル + suite 同式 DER + 過分割抑制 + **合算 RTF&lt;1** 達成。suite バッチ opt-in スパイク済み。残: 実会議 JA DER、UI 製品フラグ、配布締め
 - Phase 4–6: landed（polish / C# low_mem / OV opt-in ADR）
 - Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)
