@@ -197,6 +197,28 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Override diarization.soft_cap",
     )
+    parser.add_argument(
+        "--backend",
+        choices=("embedding", "suite"),
+        default="embedding",
+        help=(
+            "embedding=product online clusterer (default); "
+            "suite=optional batch PyannoteStreamingDiarizer via "
+            "WHISPER_DIARIZATION_SUITE_ROOT (no ASR)"
+        ),
+    )
+    parser.add_argument(
+        "--suite-root",
+        type=Path,
+        default=None,
+        help="whisper-diarization-suite checkout (backend=suite)",
+    )
+    parser.add_argument(
+        "--suite-slice-seconds",
+        type=float,
+        default=0.0,
+        help="suite slice width; 0=whole file, 30≈product windows",
+    )
     args = parser.parse_args(argv)
 
     if args.rttm is None and args.reference_json is None:
@@ -218,12 +240,58 @@ def main(argv: list[str] | None = None) -> int:
     asr_summary: dict[str, Any] | None = None
     pipeline_wall_sec: float | None = None
     audio_duration_sec: float | None = None
+    mode = "online_vad_asr_diar"
     if args.text_only:
         if args.hyp_rttm is None:
             print("--text-only requires --hyp-rttm", file=sys.stderr)
             return 2
         hyp = parse_rttm(args.hyp_rttm)
         emb_loaded = None
+        mode = "text_only"
+    elif args.backend == "suite":
+        from .suite_batch_diarizer import diarize_wav_suite
+
+        wav = args.wav if args.wav.is_absolute() else args.root / args.wav
+        print(
+            "Suite batch diarization "
+            f"(slice={args.suite_slice_seconds}s)…",
+            file=sys.stderr,
+        )
+        suite_res = diarize_wav_suite(
+            wav,
+            suite_root=args.suite_root,
+            slice_seconds=float(args.suite_slice_seconds),
+            similarity_threshold=args.similarity,
+            max_seconds=None,
+        )
+        hyp = suite_res.turns
+        emb_loaded = None
+        mode = "suite_batch_diar_only"
+        audio_duration_sec = suite_res.audio_sec
+        pipeline_wall_sec = suite_res.elapsed_sec
+        asr_summary = {
+            "backend": "suite",
+            "diarization_wall_sec": suite_res.elapsed_sec,
+            "audio_sec": suite_res.audio_sec,
+            "rtf": suite_res.rtf,
+            # No ASR in this path; combined == diar-only.
+            "rtf_combined": suite_res.rtf,
+            "passes_combined_rtf_lt_1": suite_res.rtf < args.combined_rtf_gate,
+            "pipeline_wall_sec": pipeline_wall_sec,
+            "audio_duration_sec": audio_duration_sec,
+            "rtf_e2e_file": (
+                pipeline_wall_sec / audio_duration_sec
+                if audio_duration_sec and audio_duration_sec > 0
+                else None
+            ),
+            "passes_e2e_combined_rtf_lt_1": (
+                (pipeline_wall_sec / audio_duration_sec)
+                < args.combined_rtf_gate
+                if audio_duration_sec and audio_duration_sec > 0
+                else None
+            ),
+            "suite": suite_res.to_dict(),
+        }
     else:
         cfg_path = (
             args.config
@@ -272,6 +340,7 @@ def main(argv: list[str] | None = None) -> int:
         hyp = collect_hyp_turns(engine, audio, sr)
         pipeline_wall_sec = time.perf_counter() - t0
         asr_summary = engine.metrics.summary()
+        asr_summary["backend"] = "embedding"
         asr_summary["init_wall_sec"] = init_wall
         asr_summary["pipeline_wall_sec"] = pipeline_wall_sec
         asr_summary["audio_duration_sec"] = audio_duration_sec
@@ -286,7 +355,8 @@ def main(argv: list[str] | None = None) -> int:
 
     score = score_diarization(ref, hyp)
     out: dict[str, Any] = {
-        "mode": "text_only" if args.text_only else "online_vad_asr_diar",
+        "mode": mode,
+        "backend": args.backend if not args.text_only else "text_only",
         "wav": str(args.wav),
         "reference": ref_path,
         "reference_format": ref_format,
