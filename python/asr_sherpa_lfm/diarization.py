@@ -65,7 +65,7 @@ class DiarizationConfig:
     # Pieces shorter than this are never produced by a split.
     min_piece_sec: float = 1.0
     # Pieces shorter than this cannot open a new speaker (noisy emb).
-    min_new_speaker_sec: float = 1.0
+    min_new_speaker_sec: float = 0.6
     # Pieces shorter than this do not update centroids.
     min_update_sec: float = 0.8
     # Short pieces: True = Phase 11 order (sticky to last speaker first),

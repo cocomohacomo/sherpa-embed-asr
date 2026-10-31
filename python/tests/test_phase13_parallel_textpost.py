@@ -116,7 +116,7 @@ class ParallelDeterminismTests(unittest.TestCase):
 
 @unittest.skipUnless(
     (REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt").is_file()
-    and (REPO / "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx").is_file(),
+    and (REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx").is_file(),
     "ASR / embedding models not fetched",
 )
 class RealModelDeterminismTests(unittest.TestCase):

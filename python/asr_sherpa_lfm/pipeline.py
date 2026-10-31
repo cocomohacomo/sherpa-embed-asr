@@ -137,8 +137,9 @@ class AsrHarnessConfig:
     max_speakers: int = 0
     diarization_soft_cap: int = 32
     # Phase8 embedding default (0.35). community1 opt-in uses 0.2.
-    diarization_similarity: float = 0.35
-    diarization_sticky_similarity: float = 0.20
+    # Calibrated for CAM++ (cosine scale differs from ERes2Net: 0.35/0.20).
+    diarization_similarity: float = 0.45
+    diarization_sticky_similarity: float = 0.30
     diarization_speaker_memory: int = 50
     diarization_gap_seconds: float = 2.5
     # Phase 11: split VAD segments at speaker changes (embedding backend).
@@ -154,8 +155,10 @@ class AsrHarnessConfig:
     # Turn merging: keep the speaker's turn open across aizuchi.
     turn_absorb_backchannel: bool = True
     turn_backchannel_seconds: float = 1.0
+    # Phase 14: 3D-Speaker CAM++ (Apache-2.0): EER 0.5 % vs 2.1 % and
+    # 2.3x faster than ERes2Net-base on the real-voice eval (docs/PHASE14).
     embedding_model: str = (
-        "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+        "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
     )
     # Phase 12: pyannote segmentation-3.0 (NumPy; MIT) → overlap + aizuchi.
     # Missing file → feature off (no crash, reported on engine_ready).
@@ -169,11 +172,19 @@ class AsrHarnessConfig:
     polish: PolishConfig = field(default_factory=PolishConfig)
     # Intermediate partial Offline decodes (UI); disable for CER RTF gate.
     emit_partials: bool = True
+    # Phase 14: finalize the head of long utterances at pauses (latency).
+    # 0 disables; Silero still hard-splits at max_speech_sec.
+    early_commit_sec: float = 8.0
+    early_commit_guard_sec: float = 1.0
+    # A cut needs a 0.12 s stretch this many dB below the loud level (p90).
+    early_commit_quiet_db: float = 35.0
     # Phase 13: utterances decoded on a thread pool sharing one recognizer
     # (sherpa releases the GIL). 1 = serial; 0 = auto (cores-1, max 4).
     parallel_workers: int = 1
-    # Text post-processing: "rule" (。/？ at utterance end) or "off".
-    punctuation: str = "rule"
+    # Text post-processing: "model" (pause-aware lexical 、/。, Phase 14),
+    # "rule" (。/？ at utterance end only) or "off".
+    punctuation: str = "model"
+    punct_model_path: str = "configs/punct_ja_cv.tsv"
     # Suite-format term dictionary JSON ([{term, aliases[]}]); "" = none.
     dictionary_path: str = ""
     debug: bool = False
@@ -318,7 +329,15 @@ class AsrHarnessConfig:
             ),
             emit_partials=bool(data.get("emit_partials", True)),
             parallel_workers=int(data.get("parallel_workers", cls.parallel_workers)),
+            early_commit_sec=float(data.get("early_commit_sec", cls.early_commit_sec)),
+            early_commit_guard_sec=float(
+                data.get("early_commit_guard_sec", cls.early_commit_guard_sec)
+            ),
+            early_commit_quiet_db=float(
+                data.get("early_commit_quiet_db", cls.early_commit_quiet_db)
+            ),
             punctuation=str(data.get("punctuation", cls.punctuation)),
+            punct_model_path=str(data.get("punct_model_path", cls.punct_model_path)),
             dictionary_path=str(data.get("dictionary_path", cls.dictionary_path)),
             debug=bool(data.get("debug", False)),
         )
@@ -362,6 +381,7 @@ class AsrHarnessConfig:
             embedding_model=_p(self.embedding_model),
             segmentation_model=_p(self.segmentation_model),
             dictionary_path=_p(self.dictionary_path),
+            punct_model_path=_p(self.punct_model_path),
             polish=self.polish.resolve(root),
         )
 
@@ -464,6 +484,7 @@ class _JobPiece:
     speaker_count: int
     text: Optional[str] = None
     wall: float = 0.0
+    times: Optional[list] = None
 
 
 @dataclass
@@ -587,7 +608,7 @@ class _ParallelFinalizer:
                 job.analysis_future.result()  # type: ignore[attr-defined]
                 eng._label_job(job)  # type: ignore[arg-type]
                 futs = [
-                    self.pool.submit(eng._run_asr, job.audio[p.lo : p.hi])  # type: ignore[attr-defined]
+                    self.pool.submit(eng._run_asr_full, job.audio[p.lo : p.hi])  # type: ignore[attr-defined]
                     for p in job.pieces  # type: ignore[attr-defined]
                 ]
                 self._emit_q.put(("final", job, futs))
@@ -611,7 +632,7 @@ class _ParallelFinalizer:
                     continue
                 _, job, futs = item
                 for piece, fut in zip(job.pieces, futs):
-                    piece.text, piece.wall = fut.result()
+                    piece.text, piece.wall, piece.times = fut.result()
                 eng._emit_job(job)
                 with self._cond:
                     self._pending -= 1
@@ -647,6 +668,7 @@ class SimulateStreamingAsr:
     _diag_lock: object = field(default_factory=threading.Lock, init=False, repr=False)
     _finalizer: Optional[_ParallelFinalizer] = field(default=None, init=False, repr=False)
     _dictionary: object = field(default=None, init=False, repr=False)
+    _punct_model: object = field(default=None, init=False, repr=False)
     # Backend fallbacks decided at construction (reported on engine_ready).
     diarization_warnings: list[str] = field(
         default_factory=list, init=False, repr=False
@@ -670,6 +692,10 @@ class SimulateStreamingAsr:
     _speech_started: bool = field(default=False, init=False)
     _partial_t0: float = field(default=0.0, init=False)
     _last_partial_wall: float = field(default=0.0, init=False, repr=False)
+    # Early commit (Phase 14): samples before this were already finalized.
+    _committed: int = field(default=0, init=False, repr=False)
+    _last_commit_try: int = field(default=0, init=False, repr=False)
+    _early_commits: int = field(default=0, init=False, repr=False)
 
     WINDOW = 512
 
@@ -810,6 +836,7 @@ class SimulateStreamingAsr:
         self.metrics.provider_used = self.provider_used
         self.metrics.fell_back_to_cpu = self.fell_back_to_cpu
         self._load_dictionary()
+        self._load_punct_model()
         workers = self._workers()
         if workers > 1 and self._finalizer is None:
             self._finalizer = _ParallelFinalizer(self, workers)
@@ -918,12 +945,36 @@ class SimulateStreamingAsr:
                 {"type": "metrics", "text": "dictionary_failed", "warning": str(exc)}
             )
 
-    def _postprocess_text(self, text: str) -> str:
+    def _load_punct_model(self) -> None:
+        mode = (self.config.punctuation or "off").lower()
+        if mode != "model":
+            return
+        try:
+            from .punct_model import PunctModel
+
+            self._punct_model = PunctModel.load(self.config.punct_model_path)
+        except Exception as exc:  # noqa: BLE001 — fall back to the rule
+            self._punct_model = None
+            self._emit(
+                {"type": "metrics", "text": "punct_model_missing", "warning": str(exc)}
+            )
+
+    def _postprocess_text(
+        self, text: str, char_times: Optional[list[float]] = None
+    ) -> str:
         from .textpost import punctuate_rule
 
+        mode = (self.config.punctuation or "off").lower()
+        if mode == "model" and self._punct_model is not None:
+            # Punctuate the raw ASR text (char times align with it), then
+            # apply the dictionary.
+            text = self._punct_model.punctuate(text, char_times)  # type: ignore[attr-defined]
+            if self._dictionary is not None:
+                text = self._dictionary.apply(text)  # type: ignore[attr-defined]
+            return text
         if self._dictionary is not None:
             text = self._dictionary.apply(text)  # type: ignore[attr-defined]
-        if (self.config.punctuation or "off").lower() == "rule":
+        if mode in ("rule", "model"):
             text = punctuate_rule(text)
         return text
 
@@ -946,15 +997,30 @@ class SimulateStreamingAsr:
     MIN_ASR_SEC = 0.3
 
     def _run_asr(self, audio: np.ndarray) -> tuple[str, float]:
+        text, wall, _ = self._run_asr_full(audio)
+        return text, wall
+
+    def _run_asr_full(
+        self, audio: np.ndarray
+    ) -> tuple[str, float, Optional[list[float]]]:
+        """Decode → (text, wall, per-character start times or None)."""
         min_len = int(self.MIN_ASR_SEC * self.config.sample_rate)
         if audio.size < min_len:
             audio = np.pad(audio, (0, min_len - audio.size))
+        times: Optional[list[float]] = None
         with WallTimer() as timer:
             try:
                 stream = self._recognizer.create_stream()
                 stream.accept_waveform(self.config.sample_rate, audio)
                 self._recognizer.decode_stream(stream)
-                text = stream.result.text
+                result = stream.result
+                text = result.text
+                try:
+                    from .punct_model import char_start_times
+
+                    times = char_start_times(list(result.tokens), list(result.timestamps))
+                except Exception:  # noqa: BLE001 — model without timestamps
+                    times = None
             except Exception as exc:  # noqa: BLE001 — never kill streaming
                 text = ""
                 self._emit(
@@ -964,7 +1030,7 @@ class SimulateStreamingAsr:
                         "warning": f"{type(exc).__name__}: {exc}",
                     }
                 )
-        return text, timer.elapsed
+        return text, timer.elapsed, times
 
     def _decode(
         self,
@@ -1068,7 +1134,7 @@ class SimulateStreamingAsr:
         self._analyze_job(job)
         self._label_job(job)
         for piece in job.pieces:
-            piece.text, piece.wall = self._run_asr(audio[piece.lo : piece.hi])
+            piece.text, piece.wall, piece.times = self._run_asr_full(audio[piece.lo : piece.hi])
         self._emit_job(job)
 
     # --- job stages ---------------------------------------------------
@@ -1160,6 +1226,7 @@ class SimulateStreamingAsr:
                 text=p.text,
                 wall=p.wall,
                 speaker_count=p.speaker_count,
+                char_times=p.times,
             )
 
     def _emit_final(
@@ -1175,12 +1242,13 @@ class SimulateStreamingAsr:
         text: Optional[str] = None,
         wall: float = 0.0,
         speaker_count: Optional[int] = None,
+        char_times: Optional[list] = None,
     ) -> None:
         overlaps = [o for o in (overlaps or []) if o[1] > o[0]]
         if text is None:
-            text, wall = self._run_asr(audio)
+            text, wall, char_times = self._run_asr_full(audio)
         raw_text = text
-        text = self._postprocess_text(text)
+        text = self._postprocess_text(text, char_times)
         audio_sec = audio.size / float(self.config.sample_rate)
         sample = self.metrics.add(
             audio_sec=audio_sec, wall_sec=wall, text=text, is_final=True
@@ -1313,7 +1381,9 @@ class SimulateStreamingAsr:
                 int((float(self.config.vad_speech_pad_sec) + 0.5) * sr),
             )
             self._buffer_start = max(self._buffer_start, end - keep)
-        elif self.config.emit_partials:
+        else:
+            self._maybe_early_commit(end)
+        if self._speech_started and self.config.emit_partials:
             # ~200 ms partial refresh using full buffer (simulate-streaming)
             now = time.perf_counter()
             if now - self._last_partial_wall > 0.2:
@@ -1332,15 +1402,70 @@ class SimulateStreamingAsr:
             core_start = int(getattr(seg, "start", 0))
             core_end = core_start + raw.size
             self._vad.pop()
-            self._finalize_span(
-                core_start,
-                core_end,
-                max(0, core_start - pad),
-                core_end + pad,
-                fallback=raw,
-            )
+            pad_start = max(0, core_start - pad)
+            if self._committed > core_start:
+                # Head already finalized by early commit: only the rest.
+                raw = raw[min(raw.size, self._committed - core_start) :]
+                core_start = pad_start = self._committed
+            if core_end > core_start:
+                self._finalize_span(
+                    core_start,
+                    core_end,
+                    pad_start,
+                    core_end + pad,
+                    fallback=raw,
+                )
             self._buffer_start = self._ring.end
             self._speech_started = False
+
+    def _maybe_early_commit(self, end: int) -> None:
+        """Finalize the head of a long ongoing utterance at a pause.
+
+        Silero only closes a segment after ``min_silence_duration``;
+        meetings with short pauses produce 10–20 s segments whose pieces
+        would wait for the segment end. Once the open utterance exceeds
+        ``early_commit_sec``, cut at the quietest 0.12 s stretch that is
+        at least ``early_commit_guard_sec`` behind the live edge (a real
+        pause, or forced beyond 1.5x), and finalize everything before it.
+        """
+        cfg = self.config
+        limit = float(cfg.early_commit_sec)
+        if limit <= 0:
+            return
+        sr = float(cfg.sample_rate)
+        start = max(self._buffer_start, self._committed)
+        if end - start < int(limit * sr):
+            return
+        # Throttle by stream position (deterministic for file / live).
+        if end - self._last_commit_try < int(0.25 * sr):
+            return
+        self._last_commit_try = end
+        guard = int(float(cfg.early_commit_guard_sec) * sr)
+        lo = start + int(2.0 * sr)
+        hi = end - guard
+        if hi - lo < int(0.2 * sr):
+            return
+        audio = self._ring.slice(lo, hi)
+        frame = int(0.02 * sr)
+        nf = audio.size // frame
+        if nf < 8:
+            return
+        db = 10.0 * np.log10(
+            np.mean(audio[: nf * frame].reshape(nf, frame) ** 2, axis=1) + 1e-10
+        )
+        win = max(1, int(round(0.12 / 0.02)))
+        smooth = np.convolve(db, np.ones(win) / win, mode="same")
+        k = int(np.argmin(smooth))
+        quiet = smooth[k] < float(np.percentile(db, 90)) - float(cfg.early_commit_quiet_db)
+        forced = end - start >= int(1.5 * limit * sr)
+        if not (quiet or forced):
+            return
+        cut = lo + k * frame + frame // 2
+        self._finalize_span(start, cut, start, cut)
+        self._committed = cut
+        self._buffer_start = cut
+        self._partial_t0 = cut / sr
+        self._early_commits += 1
 
     def _request_polish(self, text: str, t0: float, t1: float) -> None:
         """Enqueue LFM stages without blocking realtime ASR emission."""
@@ -1407,13 +1532,12 @@ class SimulateStreamingAsr:
         if self._speech_started and end > self._buffer_start:
             sr = float(self.config.sample_rate)
             pad = int(float(self.config.vad_speech_pad_sec) * sr)
-            # Absolute ring slice so onset before speech_started is kept.
-            self._finalize_span(
-                self._buffer_start,
-                end,
-                max(0, self._buffer_start - pad),
-                end,
+            start = self._buffer_start
+            pad_start = (
+                start if self._committed >= start else max(0, start - pad)
             )
+            # Absolute ring slice so onset before speech_started is kept.
+            self._finalize_span(start, end, max(pad_start, self._committed), end)
 
     def _flush_finish(self) -> None:
         if self.diarizer is not None:
@@ -1440,6 +1564,8 @@ class SimulateStreamingAsr:
             self._finalizer.drain()
         self._ring.clear()
         self._buffer_start = 0
+        self._committed = 0
+        self._last_commit_try = 0
         self._vad_fed = 0
         self._speech_started = False
         self._partial_t0 = 0.0

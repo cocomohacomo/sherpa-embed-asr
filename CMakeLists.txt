@@ -48,6 +48,8 @@ endif()
 add_library(asr_sherpa_lfm SHARED
   src/engine.cpp
   src/diarization.cpp
+  src/segmentation.cpp
+  src/turns.cpp
   src/polish.cpp
 )
 add_library(asr_sherpa_lfm::asr_sherpa_lfm ALIAS asr_sherpa_lfm)
@@ -74,11 +76,15 @@ if(MSVC)
   endif()
 else()
   target_compile_options(asr_sherpa_lfm PRIVATE -Wall -Wextra -Wpedantic)
+  # Segmentation / embedding loops are hot: optimise even in default builds.
+  target_compile_options(asr_sherpa_lfm PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O3>)
 endif()
 
 if(ASR_SHERPA_LFM_BUILD_APPS)
   add_executable(asr_demo_file apps/asr_demo_file.cpp)
   target_link_libraries(asr_demo_file PRIVATE asr_sherpa_lfm)
+  add_executable(asr_events_jsonl apps/asr_events_jsonl.cpp)
+  target_link_libraries(asr_events_jsonl PRIVATE asr_sherpa_lfm)
   if(MSVC)
     target_compile_options(asr_demo_file PRIVATE /utf-8)
   endif()

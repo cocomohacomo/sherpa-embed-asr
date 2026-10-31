@@ -90,7 +90,7 @@ if (-not (Test-Path $AsrDir)) {
 $EmbUrl = if ($env:ASR_EMB_URL) {
     $env:ASR_EMB_URL
 } else {
-    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 }
 $EmbName = Split-Path -Leaf $EmbUrl
 $FetchEmb = ($env:ASR_FETCH_EMBEDDING -eq '1') -or

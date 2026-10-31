@@ -75,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wav-dir", type=Path, required=True)
     ap.add_argument("--config", type=Path, default=Path("configs/asr_diarization.json"))
     ap.add_argument("--grid", default='{"change_threshold":[0.25,0.3]}')
+    ap.add_argument("--embedding-model", type=Path, default=None, help="override config embedding_model")
     ap.add_argument(
         "--segmentation",
         type=Path,
@@ -93,6 +94,8 @@ def main(argv: list[str] | None = None) -> int:
         "embedding_model",
         "models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx",
     )
+    if args.embedding_model is not None:
+        emb_path = args.embedding_model
     probe = OnlineSpeakerClusterer(DiarizationConfig())
     if not probe.try_load_embedding_model(emb_path):
         raise SystemExit(f"embedding model missing: {emb_path}")
@@ -100,10 +103,18 @@ def main(argv: list[str] | None = None) -> int:
     assert raw is not None
     cache: dict[str, np.ndarray] = {}
 
+    emb_stats = {"calls": 0, "sec": 0.0, "audio": 0.0}
+
     def cached(audio: np.ndarray, sr: int) -> np.ndarray:
         key = hashlib.md5(audio.tobytes()).hexdigest()
         if key not in cache:
+            import time as _t
+
+            t = _t.perf_counter()
             cache[key] = raw(audio, sr)
+            emb_stats["sec"] += _t.perf_counter() - t
+            emb_stats["audio"] += audio.size / sr
+            emb_stats["calls"] += 1
         return cache[key]
 
     seg_cached = None
@@ -169,6 +180,8 @@ def main(argv: list[str] | None = None) -> int:
             f"aizuchi_hit={mean['bc']:.2f} {kw}",
             flush=True,
         )
+    if emb_stats["audio"]:
+        print(f"EMB {emb_path.name}: {emb_stats['calls']} calls, embed RTF {emb_stats['sec'] / emb_stats['audio']:.4f}")
     best = min(results, key=lambda r: r[0])
     print(f"BEST mean DER={best[0]:.3f} {best[1]}")
     return 0

@@ -28,7 +28,7 @@ fi
 
 # Phase 7: speaker embedding is opt-in (ASR_FETCH_EMBEDDING=1).
 # Band-energy fingerprint remains the fallback when the file is missing.
-EMB_DEFAULT_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx"
+EMB_DEFAULT_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 EMB_URL="${ASR_EMB_URL:-$EMB_DEFAULT_URL}"
 EMB_NAME="$(basename "$EMB_URL")"
 FETCH_EMB="${ASR_FETCH_EMBEDDING:-0}"

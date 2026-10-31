@@ -228,6 +228,18 @@ def main(argv: list[str] | None = None) -> int:
         help="Disable in-segment speaker change split (Phase 8 behaviour)",
     )
     parser.add_argument(
+        "--early-commit-sec",
+        type=float,
+        default=None,
+        help="Override early_commit_sec (0 disables; Phase 14)",
+    )
+    parser.add_argument(
+        "--parallel-workers",
+        type=int,
+        default=None,
+        help="Override parallel_workers (1 = serial)",
+    )
+    parser.add_argument(
         "--no-overlap-detection",
         action="store_true",
         help="Disable second-voice (overlap) detection (Phase 11 behaviour)",
@@ -411,6 +423,10 @@ def main(argv: list[str] | None = None) -> int:
             cfg.diarization_change_threshold = float(args.change_threshold)
         if args.no_change_detection:
             cfg.diarization_change_detection = False
+        if args.early_commit_sec is not None:
+            cfg.early_commit_sec = float(args.early_commit_sec)
+        if args.parallel_workers is not None:
+            cfg.parallel_workers = int(args.parallel_workers)
         if args.no_overlap_detection:
             cfg.diarization_overlap_detection = False
         if args.community1_model_dir is not None:
