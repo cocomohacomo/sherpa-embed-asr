@@ -24,6 +24,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - **Phase 13**: 捨てない並列ストリーミング — spill、区間間並列（逐次と出力一致）、録音・ジャーナル/復旧・再接続・一時停止・診断・辞書/句読点 ([docs/PHASE13_ZERO_LOSS_PARALLEL.md](docs/PHASE13_ZERO_LOSS_PARALLEL.md))
 - **Phase 14**: 長区間の途中確定（遅延 p90 11.5→5.3 s）・C ABI 全移植（Python とイベント完全一致）・CAM++ 埋め込み（実音声 DER 0.128→0.089）・ポーズ考慮句読点モデル ([docs/PHASE14_NATIVE_LATENCY_MODELS.md](docs/PHASE14_NATIVE_LATENCY_MODELS.md))
 - **Phase 15**: Reazon ストリーミング CER 改善 — VAD 無音判定 0.25→0.5 s（Reazon test CER 0.119→0.103、削除+置換 0.055→0.046、JSUT 0.083→0.076）([docs/PHASE15_REAZON_STREAMING_CER.md](docs/PHASE15_REAZON_STREAMING_CER.md))
+- **Phase 16**: 配布向け — 外部依存なしの自己完結配布（`scripts/pack_distro.sh`、インストールルート自動解決）・話者分離 sticky 修正（実音声 DER 0.110→0.071）・話者交代での即時確定（会議の確定遅延 中央 3.53→1.97 s / p90 5.76→2.50 s）・用語辞書のデコーダバイアス（CER 0.078→0.071、用語再現率 9→39 %）([docs/PHASE16_DISTRIBUTION_LATENCY_TERMS.md](docs/PHASE16_DISTRIBUTION_LATENCY_TERMS.md))
 
 ## Quick start
 

@@ -977,7 +977,7 @@ struct AsrEngine {
 
 extern "C" {
 
-ASR_API const char* asr_version(void) { return "0.9.0-phase15"; }
+ASR_API const char* asr_version(void) { return "0.10.0-phase16"; }
 
 ASR_API void asr_config_init_defaults(AsrConfig* config) {
   if (!config) {
