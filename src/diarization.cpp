@@ -409,7 +409,8 @@ std::string OnlineSpeakerClusterer::AssignEmbedding(const std::vector<float>& in
   if (best_i >= 0 && best_sim >= opt_.similarity_threshold) return UpdateProto(best_i, emb, t1, dur);
   const bool short_piece = best_i >= 0 && dur < opt_.min_new_speaker_sec;
   if (short_piece) return TouchProto(best_i, t1); /* nearest, not sticky */
-  if (allow_sticky && !last_spk_.empty() && (t0 - last_end_) <= opt_.speaker_gap_seconds) {
+  if (allow_sticky && dur < opt_.sticky_max_sec && !last_spk_.empty() &&
+      (t0 - last_end_) <= opt_.speaker_gap_seconds) {
     const int li = IndexOf(last_spk_);
     if (li >= 0) {
       const float sticky = std::min(opt_.sticky_similarity, opt_.similarity_threshold);

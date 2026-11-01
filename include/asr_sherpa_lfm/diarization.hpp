@@ -36,6 +36,8 @@ struct DiarizationOptions {
   int32_t max_speakers = 0;
   int32_t speaker_memory = 50;
   float speaker_gap_seconds = 2.5f;
+  /* Phase 16: sticky continuation only for pieces shorter than this. */
+  float sticky_max_sec = 2.0f;
   int32_t sample_rate = 16000;
   int32_t n_bands = 32;
   /* change detection */

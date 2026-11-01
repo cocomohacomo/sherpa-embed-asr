@@ -52,6 +52,10 @@ class DiarizationConfig:
     similarity_threshold: float = 0.35
     # Within speaker_gap_seconds, reuse last speaker if sim >= this (≤ main).
     sticky_similarity: float = 0.20
+    # Phase 16: sticky continuation only for pieces shorter than this.
+    # Long pieces (e.g. back-to-back early-commit segments) have reliable
+    # embeddings; stickiness merged similar voices (cos 0.33 ≥ sticky 0.30).
+    sticky_max_sec: float = 2.0
     speaker_memory: int = 50
     speaker_gap_seconds: float = 2.5
     embedding_model: str = ""
@@ -248,6 +252,7 @@ class OnlineSpeakerClusterer:
         # Sticky continuation: short pause + near last speaker → reuse.
         if (
             allow_sticky
+            and dur < cfg.sticky_max_sec
             and self._last_spk is not None
             and (t0 - self._last_end) <= cfg.speaker_gap_seconds
         ):

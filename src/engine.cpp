@@ -129,6 +129,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "seg_overlap") o->dia.seg_overlap = ParseBool(v);
     else if (k == "seg_aizuchi") o->dia.seg_aizuchi = ParseBool(v);
     else if (k == "speaker_gap_seconds") o->dia.speaker_gap_seconds = static_cast<float>(d);
+    else if (k == "sticky_max_sec") o->dia.sticky_max_sec = static_cast<float>(d);
     else if (k == "trim_silence_db") o->dia.trim_silence_db = static_cast<float>(d);
     else if (k == "absorb_backchannel") o->turns.absorb_backchannel = ParseBool(v);
     else if (k == "backchannel_seconds") o->turns.backchannel_seconds = d;

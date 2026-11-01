@@ -144,6 +144,7 @@ class AsrHarnessConfig:
     diarization_sticky_similarity: float = 0.30
     diarization_speaker_memory: int = 50
     diarization_gap_seconds: float = 2.5
+    diarization_sticky_max_sec: float = 2.0
     # Phase 11: split VAD segments at speaker changes (embedding backend).
     diarization_change_detection: bool = True
     diarization_change_threshold: float = 0.35
@@ -275,6 +276,9 @@ class AsrHarnessConfig:
             diarization_speaker_memory=int(dia.get("speaker_memory", 50)),
             diarization_gap_seconds=float(
                 dia.get("speaker_gap_seconds", 2.5)
+            ),
+            diarization_sticky_max_sec=float(
+                dia.get("sticky_max_sec", cls.diarization_sticky_max_sec)
             ),
             diarization_change_detection=bool(
                 dia.get("change_detection", cls.diarization_change_detection)
@@ -409,6 +413,7 @@ class AsrHarnessConfig:
             sticky_similarity=self.diarization_sticky_similarity,
             speaker_memory=self.diarization_speaker_memory,
             speaker_gap_seconds=self.diarization_gap_seconds,
+            sticky_max_sec=self.diarization_sticky_max_sec,
             embedding_model=self.embedding_model,
             sample_rate=self.sample_rate,
             change_detection=self.diarization_change_detection,
