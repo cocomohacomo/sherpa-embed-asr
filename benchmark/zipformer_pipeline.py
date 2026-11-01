@@ -86,6 +86,14 @@ def _speaker_from_event(ev: dict) -> str | None:
     return str(raw)
 
 
+def _stage_sec(seconds: float) -> float:
+    """Suite UI rounds stage seconds to 3 decimals; keep a visible floor."""
+    value = float(seconds or 0.0)
+    if value <= 0.0:
+        return 0.0
+    return max(value, 0.001)
+
+
 def segment_from_final_event(ev: dict) -> TranscriptSegment:
     """Map SimulateStreamingAsr ``final`` dict → suite TranscriptSegment."""
     return TranscriptSegment(
@@ -186,11 +194,42 @@ class ZipformerRealtimePipeline:
                     "diarization": 1.0 if engine.diarizer is not None else 0.0,
                 }
                 if cfg.enable_diarization:
+                    emb_ok = bool(
+                        getattr(engine, "diarizer", None) is not None
+                    )
                     self._emit(
                         "diarization",
                         "話者ラベル ON"
                         f"（config={cfg_path.name}）",
                     )
+                    if not emb_ok:
+                        self._emit(
+                            "diarization",
+                            "話者分離を有効化できませんでした（config を確認してください）。",
+                        )
+                else:
+                    self._emit(
+                        "diarization",
+                        "話者ラベル OFF（--diarization または "
+                        "ASR_ENABLE_DIARIZATION=1 で有効）",
+                    )
+                punct_mode = (cfg.punctuation or "off").lower()
+                if punct_mode != "off":
+                    loaded = getattr(engine, "_punct_model", None) is not None
+                    if punct_mode == "model" and loaded:
+                        self._emit(
+                            "punctuation",
+                            f"句読点モデル ON（{Path(cfg.punct_model_path).name}）",
+                        )
+                    elif punct_mode == "model":
+                        self._emit(
+                            "punctuation",
+                            "句読点モデル未読込 → ルール句読点にフォールバック",
+                        )
+                    else:
+                        self._emit("punctuation", f"句読点モード={punct_mode}")
+                else:
+                    self._emit("punctuation", "句読点 OFF")
                 if engine.fell_back_to_cpu and self._requested in ("GPU", "AUTO"):
                     self._emit(
                         "ov_fallback",
@@ -252,9 +291,13 @@ class ZipformerRealtimePipeline:
             self._live_partials_armed = True
         engine.reset()
         metrics = getattr(engine, "metrics", None)
-        samples = getattr(metrics, "samples", None)
-        if isinstance(samples, list):
-            samples.clear()
+        clear_run = getattr(metrics, "clear_run", None)
+        if callable(clear_run):
+            clear_run()
+        else:
+            samples = getattr(metrics, "samples", None)
+            if isinstance(samples, list):
+                samples.clear()
         self.drain_live_finals()
         self.realtime_lag_seconds = 0.0
         self.shedding_level = 0
@@ -303,11 +346,16 @@ class ZipformerRealtimePipeline:
 
         Prefer final-segment decode metrics when present (matches CER/RTF
         gate definition). Fall back to capture-thread push/flush wall.
+        Diarization / punctuation walls feed the suite UI stage cards.
         """
         engine = self.streaming_engine
         metrics = getattr(engine, "metrics", None)
         metric_audio = float(getattr(metrics, "audio_sec_total", 0.0) or 0.0)
         metric_wall = float(getattr(metrics, "wall_sec_total", 0.0) or 0.0)
+        dia_wall = float(getattr(metrics, "diarization_wall_sec", 0.0) or 0.0)
+        punct_wall = float(
+            getattr(metrics, "punctuation_wall_sec", 0.0) or 0.0
+        )
         if metric_audio > 0.0:
             wall = metric_wall
             audio = metric_audio
@@ -317,7 +365,9 @@ class ZipformerRealtimePipeline:
         n_finals = len(getattr(metrics, "samples", []) or [])
         self.stats = StageTimes(
             asr=wall,
-            total=wall,
+            diarize=_stage_sec(dia_wall),
+            polish=_stage_sec(punct_wall),
+            total=wall + dia_wall,
             audio_seconds=audio,
             asr_calls=n_finals,
             slices=n_finals,
@@ -330,6 +380,10 @@ class ZipformerRealtimePipeline:
         pcm, meta = load_audio_mono_16k(path)
         engine = self.streaming_engine
         engine.reset()
+        metrics = getattr(engine, "metrics", None)
+        clear_run = getattr(metrics, "clear_run", None)
+        if callable(clear_run):
+            clear_run()
         self.drain_live_finals()
         box: list[TranscriptSegment] = []
 
@@ -351,10 +405,19 @@ class ZipformerRealtimePipeline:
             self.drain_live_finals()
         wall = time.monotonic() - t0
         audio_sec = len(pcm) / 16000.0
+        asr_wall = float(getattr(metrics, "wall_sec_total", 0.0) or 0.0)
+        dia_wall = float(getattr(metrics, "diarization_wall_sec", 0.0) or 0.0)
+        punct_wall = float(
+            getattr(metrics, "punctuation_wall_sec", 0.0) or 0.0
+        )
+        if asr_wall <= 0.0:
+            asr_wall = max(0.0, wall - dia_wall)
         self.stats = StageTimes(
-            asr=wall,
+            asr=asr_wall,
+            diarize=_stage_sec(dia_wall),
+            polish=_stage_sec(punct_wall),
             vad=0.0,
-            total=wall,
+            total=max(wall, asr_wall + dia_wall),
             audio_seconds=audio_sec,
             asr_calls=max(1, len(box)),
             slices=len(box),
@@ -390,7 +453,8 @@ def zipformer_pipeline_factory(
     """Drop-in EngineHost pipeline_factory.
 
     ``enable_diarization``: ``True`` / ``False`` force; ``None`` follows
-    ``ASR_CONFIG`` / ``ASR_ENABLE_DIARIZATION`` (default OFF).
+    ``ASR_CONFIG`` / ``ASR_ENABLE_DIARIZATION`` (unset → OFF for library /
+    CER paths; ``asr_bench`` launchers set the env to ON).
     """
     return ZipformerRealtimePipeline(
         device=device,

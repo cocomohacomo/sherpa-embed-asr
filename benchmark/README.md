@@ -62,9 +62,10 @@ python -m pip install sounddevice
 | `ASR_ZIPFORMER_MODEL_DIR` | Zipformer モデル dir |
 | `ASR_VAD_MODEL` | Silero VAD onnx |
 | `ASR_CONFIG` | 明示 ASR JSON（例: `configs/asr_diarization.json`） |
-| `ASR_ENABLE_DIARIZATION` | `1` で `asr_diarization.json` を優先（既定 OFF） |
+| `ASR_ENABLE_DIARIZATION` | ランチャ既定 `1`（`asr_diarization.json`）。`0` / `--no-diarization` で OFF |
 | `ASR_FETCH_EMBEDDING` | `1` で 3D-Speaker ONNX を fetch（opt-in） |
 | `OPENVINO_DISABLE_TELEMETRY` | `1`（ランチャが設定） |
 
-話者ラベル: `python benchmark/asr_bench.py --diarization`（詳細は [docs/PHASE7_DIARIZATION.md](../docs/PHASE7_DIARIZATION.md)）。
+Suite UI の話者ラベルは**既定 ON**（句読点モデルも `asr_diarization.json` / `asr_default.json` で ON）。
+ASR のみ: `python benchmark/asr_bench.py --no-diarization`。詳細は [docs/PHASE7_DIARIZATION.md](../docs/PHASE7_DIARIZATION.md)。
 

@@ -1113,18 +1113,24 @@ class SimulateStreamingAsr:
         from .textpost import punctuate_rule
 
         mode = (self.config.punctuation or "off").lower()
-        if mode == "model" and self._punct_model is not None:
-            # Punctuate the raw ASR text (char times align with it), then
-            # apply the dictionary.
-            text = self._punct_model.punctuate(text, char_times)  # type: ignore[attr-defined]
+        t0 = time.perf_counter()
+        try:
+            if mode == "model" and self._punct_model is not None:
+                # Punctuate the raw ASR text (char times align with it), then
+                # apply the dictionary.
+                text = self._punct_model.punctuate(  # type: ignore[attr-defined]
+                    text, char_times
+                )
+                if self._dictionary is not None:
+                    text = self._dictionary.apply(text)  # type: ignore[attr-defined]
+                return text
             if self._dictionary is not None:
                 text = self._dictionary.apply(text)  # type: ignore[attr-defined]
+            if mode in ("rule", "model"):
+                text = punctuate_rule(text)
             return text
-        if self._dictionary is not None:
-            text = self._dictionary.apply(text)  # type: ignore[attr-defined]
-        if mode in ("rule", "model"):
-            text = punctuate_rule(text)
-        return text
+        finally:
+            self.metrics.add_punctuation_wall(time.perf_counter() - t0)
 
     @property
     def _stream_time(self) -> float:

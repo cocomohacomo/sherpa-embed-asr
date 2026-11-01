@@ -86,12 +86,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--diarization",
         action="store_true",
-        help="話者ラベル ON（configs/asr_diarization.json / ASR_ENABLE_DIARIZATION）",
+        help="話者ラベル ON（既定）。configs/asr_diarization.json を使う",
     )
     parser.add_argument(
         "--no-diarization",
         action="store_true",
-        help="話者ラベル強制 OFF（既定プロファイルを維持）",
+        help="話者ラベル OFF（asr_default.json / CER 比較用）",
     )
     args = parser.parse_args(argv)
 
@@ -99,12 +99,14 @@ def main(argv: list[str] | None = None) -> int:
     from zipformer_pipeline import zipformer_pipeline_factory
     from whisper_diarization_suite.benchmark.engine import EngineHost
 
-    enable_dia: bool | None = None
-    if args.diarization:
+    # Suite UI の既定は話者分離 ON。ライブラリ / CER ゲート用 asr_default は
+    # 引き続き OFF（--no-diarization または ASR 単体 harness）。
+    if args.no_diarization:
+        enable_dia = False
+        os.environ["ASR_ENABLE_DIARIZATION"] = "0"
+    else:
         enable_dia = True
         os.environ.setdefault("ASR_ENABLE_DIARIZATION", "1")
-    elif args.no_diarization:
-        enable_dia = False
 
     def _factory(dev: str):
         return zipformer_pipeline_factory(
