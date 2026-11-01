@@ -160,6 +160,8 @@ class AsrHarnessConfig:
     diarization_speaker_memory: int = 50
     diarization_gap_seconds: float = 2.5
     diarization_sticky_max_sec: float = 2.0
+    diarization_relabel_threshold: float = 0.55
+    diarization_relabel_micro_threshold: float = 0.7
     # Phase 11: split VAD segments at speaker changes (embedding backend).
     diarization_change_detection: bool = True
     diarization_change_threshold: float = 0.35
@@ -211,6 +213,15 @@ class AsrHarnessConfig:
     turn_commit_threshold: float = 0.35
     turn_commit_pause_sec: float = 0.15
     turn_commit_guard_sec: float = 0.25
+    # Phase 17: "segment" = decode each finalized utterance once and split
+    # the text across speaker pieces by character time (ASR keeps the full
+    # context); "piece" = decode every speaker piece separately (<= Phase 16).
+    asr_unit: str = "segment"
+    # Phase 17: emit a speaker_relabel event (offline re-clustering of the
+    # whole session) when the stream is flushed.
+    relabel_on_flush: bool = True
+    # Character start times lead the audio slightly; shift before assigning.
+    asr_split_shift_sec: float = 0.0
     # Phase 16 (off: no gain measured, docs/PHASE16): commit at completed
     # sentences (needs partials + punct model).
     sentence_commit: bool = False
@@ -319,6 +330,12 @@ class AsrHarnessConfig:
             diarization_sticky_max_sec=float(
                 dia.get("sticky_max_sec", cls.diarization_sticky_max_sec)
             ),
+            diarization_relabel_threshold=float(
+                dia.get("relabel_threshold", cls.diarization_relabel_threshold)
+            ),
+            diarization_relabel_micro_threshold=float(
+                dia.get("relabel_micro_threshold", cls.diarization_relabel_micro_threshold)
+            ),
             diarization_change_detection=bool(
                 dia.get("change_detection", cls.diarization_change_detection)
             ),
@@ -381,6 +398,9 @@ class AsrHarnessConfig:
             partial_clock=str(data.get("partial_clock", cls.partial_clock)),
             sentence_commit=bool(data.get("sentence_commit", cls.sentence_commit)),
             turn_commit=bool(data.get("turn_commit", cls.turn_commit)),
+            asr_unit=str(data.get("asr_unit", cls.asr_unit)),
+            relabel_on_flush=bool(data.get("relabel_on_flush", cls.relabel_on_flush)),
+            asr_split_shift_sec=float(data.get("asr_split_shift_sec", cls.asr_split_shift_sec)),
             turn_commit_window_sec=float(data.get("turn_commit_window_sec", cls.turn_commit_window_sec)),
             turn_commit_threshold=float(data.get("turn_commit_threshold", cls.turn_commit_threshold)),
             turn_commit_pause_sec=float(data.get("turn_commit_pause_sec", cls.turn_commit_pause_sec)),
@@ -470,6 +490,8 @@ class AsrHarnessConfig:
             speaker_memory=self.diarization_speaker_memory,
             speaker_gap_seconds=self.diarization_gap_seconds,
             sticky_max_sec=self.diarization_sticky_max_sec,
+            relabel_threshold=self.diarization_relabel_threshold,
+            relabel_micro_threshold=self.diarization_relabel_micro_threshold,
             embedding_model=self.embedding_model,
             sample_rate=self.sample_rate,
             change_detection=self.diarization_change_detection,
@@ -572,6 +594,7 @@ class _UtteranceJob:
     c0: int
     c1: int
     analysis: object = None
+    segment_future: object = None
     pieces: list = field(default_factory=list)
     dia_wall: float = 0.0
     warning: Optional[str] = None
@@ -641,6 +664,13 @@ class _ParallelFinalizer:
             self._pending += 1
             self._pending_audio += job.audio.size
         job.analysis_future = self.pool.submit(self.engine._analyze_job, job)  # type: ignore[attr-defined]
+        # Segment decode does not depend on the speaker pieces: overlap it
+        # with the analysis stage.
+        job.segment_future = (  # type: ignore[attr-defined]
+            self.pool.submit(self.engine._run_asr_full, job.audio)
+            if self.engine.config.asr_unit == "segment"
+            else None
+        )
         self._label_q.put(job)
 
     def submit_partial(
@@ -684,10 +714,14 @@ class _ParallelFinalizer:
             try:
                 job.analysis_future.result()  # type: ignore[attr-defined]
                 eng._label_job(job)  # type: ignore[arg-type]
-                futs = [
-                    self.pool.submit(eng._run_asr_full, job.audio[p.lo : p.hi])  # type: ignore[attr-defined]
-                    for p in job.pieces  # type: ignore[attr-defined]
-                ]
+                seg = job.segment_future  # type: ignore[attr-defined]
+                if seg is not None and (eng._segment_decode(job) or len(job.pieces) == 1):  # type: ignore[arg-type]
+                    futs = [seg]  # one piece spans the whole job audio
+                else:
+                    futs = [
+                        self.pool.submit(eng._run_asr_full, job.audio[p.lo : p.hi])  # type: ignore[attr-defined]
+                        for p in job.pieces  # type: ignore[attr-defined]
+                    ]
                 self._emit_q.put(("final", job, futs))
             except BaseException as exc:  # noqa: BLE001
                 self._fail(exc)
@@ -709,8 +743,15 @@ class _ParallelFinalizer:
                         self._cond.notify_all()
                     continue
                 _, job, futs = item
-                for piece, fut in zip(job.pieces, futs):
-                    piece.text, piece.wall, piece.times = fut.result()
+                if job.segment_future is not None and futs[0] is job.segment_future:
+                    if eng._segment_decode(job):
+                        eng._split_segment(job, *futs[0].result())
+                    else:
+                        p0 = job.pieces[0]
+                        p0.text, p0.wall, p0.times = futs[0].result()
+                else:
+                    for piece, fut in zip(job.pieces, futs):
+                        piece.text, piece.wall, piece.times = fut.result()
                 eng._emit_job(job)
                 with self._cond:
                     self._pending -= 1
@@ -1258,11 +1299,62 @@ class SimulateStreamingAsr:
             return
         self._analyze_job(job)
         self._label_job(job)
-        for piece in job.pieces:
-            piece.text, piece.wall, piece.times = self._run_asr_full(audio[piece.lo : piece.hi])
+        if self._segment_decode(job):
+            self._split_segment(job, *self._run_asr_full(job.audio))
+        else:
+            for piece in job.pieces:
+                piece.text, piece.wall, piece.times = self._run_asr_full(audio[piece.lo : piece.hi])
         self._emit_job(job)
 
     # --- job stages ---------------------------------------------------
+    def _segment_decode(self, job: "_UtteranceJob") -> bool:
+        """Whole-utterance decode applies (segment mode, several pieces)."""
+        return self.config.asr_unit == "segment" and len(job.pieces) > 1
+
+    def _split_segment(
+        self,
+        job: "_UtteranceJob",
+        text: str,
+        wall: float,
+        times: Optional[list[float]],
+    ) -> None:
+        """Distribute one utterance decode over the speaker pieces.
+
+        Each character goes to the piece containing its start time (+
+        ``asr_split_shift_sec``; snapping boundaries to token gaps or
+        shifting gave no gain, docs/PHASE17). Punctuation / spaces follow the previous
+        character. Without timestamps the text falls back to piece decoding.
+        """
+        from .punct_model import _STRIP
+
+        pieces = job.pieces
+        if times is None:
+            for p in pieces:
+                p.text, p.wall, p.times = self._run_asr_full(job.audio[p.lo : p.hi])
+            return
+        sr = float(self.config.sample_rate)
+        shift = float(self.config.asr_split_shift_sec)
+        bounds = [p.hi / sr for p in pieces[:-1]]
+        texts = [""] * len(pieces)
+        ptimes: list[list[float]] = [[] for _ in pieces]
+        k = 0
+        ti = 0
+        for ch in text:
+            if ch in _STRIP or ch.isspace():
+                texts[k] += ch
+                continue
+            t = float(times[ti]) if ti < len(times) else (pieces[-1].hi / sr)
+            ti += 1
+            while k < len(bounds) and t + shift >= bounds[k]:
+                k += 1
+            texts[k] += ch
+            ptimes[k].append(t - pieces[k].lo / sr)
+        total = sum(max(1, p.hi - p.lo) for p in pieces)
+        for p, tx, tm in zip(pieces, texts, ptimes):
+            p.text = tx.strip()
+            p.times = tm
+            p.wall = wall * max(1, p.hi - p.lo) / total
+
     def _analyze_job(self, job: "_UtteranceJob") -> None:
         """Stateless: embeddings / change points / segmentation frames."""
         dia = self.diarizer
@@ -1812,6 +1904,8 @@ class SimulateStreamingAsr:
                     pass
             for turn_ev in self.turn_merger.close_open():
                 self._emit(turn_ev.to_dict())
+            if self.config.relabel_on_flush:
+                self.relabel_speakers()
         if self.config.polish.summarize_on_flush or (
             (self.config.polish_level or "").lower()
             in ("summarize", "summary")
@@ -1844,6 +1938,35 @@ class SimulateStreamingAsr:
         # Keep diarization prototypes across flush of one utterance buffer;
         # call reset_diarization() for a fresh speaker space.
         self.turn_merger = SpeakerTurnMerger(self.config.turn_options())
+
+    def relabel_speakers(self) -> list[dict]:
+        """Session-level speaker re-clustering (Phase 17).
+
+        Emits one ``speaker_relabel`` event listing every labeled piece of
+        the session (since the last :meth:`reset_diarization`) with its live
+        and corrected speaker id; hosts rewrite the stored transcript with
+        it. Live labels and prototypes are unchanged.
+        """
+        dia = self.diarizer
+        if not isinstance(dia, OnlineSpeakerClusterer):
+            return []
+        try:
+            segs = [
+                {"t0": t0, "t1": t1, "from": old, "to": new}
+                for t0, t1, old, new in dia.relabel()
+            ]
+        except Exception as exc:  # noqa: BLE001 — fail-open: keep live labels
+            self._emit({"type": "metrics", "text": "relabel_failed", "warning": str(exc)})
+            return []
+        if segs:
+            self._emit(
+                {
+                    "type": "speaker_relabel",
+                    "segments": segs,
+                    "changed": sum(1 for x in segs if x["from"] != x["to"]),
+                }
+            )
+        return segs
 
     def reset_diarization(self) -> None:
         """Clear online speaker prototypes (new meeting / session)."""

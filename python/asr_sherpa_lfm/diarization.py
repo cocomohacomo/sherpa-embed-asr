@@ -56,6 +56,15 @@ class DiarizationConfig:
     # Long pieces (e.g. back-to-back early-commit segments) have reliable
     # embeddings; stickiness merged similar voices (cos 0.33 ≥ sticky 0.30).
     sticky_max_sec: float = 2.0
+    # Phase 17 session re-labeling (relabel()): pieces >= relabel_min_sec
+    # join streaming micro-clusters (cos >= relabel_micro_threshold), which
+    # average-linkage AHC merges down to relabel_threshold.
+    relabel_micro_threshold: float = 0.7
+    relabel_threshold: float = 0.55
+    relabel_min_sec: float = 1.0
+    relabel_max_items: int = 20000
+    relabel_short_follow: bool = True
+    relabel_min_cluster_sec: float = 15.0
     speaker_memory: int = 50
     speaker_gap_seconds: float = 2.5
     embedding_model: str = ""
@@ -159,6 +168,9 @@ class OnlineSpeakerClusterer:
     _dim: int = field(default=0, init=False)
     _embedder: Optional[Embedder] = field(default=None, init=False, repr=False)
     _segmenter: Optional[object] = field(default=None, init=False, repr=False)
+    # Phase 17: labeled pieces [t0, t1, emb, spk, micro] + micro-cluster sums.
+    _history: list = field(default_factory=list, init=False, repr=False)
+    _micro: list = field(default_factory=list, init=False, repr=False)
 
     # ------------------------------------------------------------------
     # state
@@ -171,6 +183,8 @@ class OnlineSpeakerClusterer:
         self._last_spk = None
         self._last_end = -1e9
         self._dim = 0
+        self._history.clear()
+        self._micro.clear()
 
     @property
     def speaker_count(self) -> int:
@@ -351,6 +365,7 @@ class OnlineSpeakerClusterer:
             p1 = t0 + b / sr
             # Pieces after a detected change must not stick to the previous.
             spk, partner = self._assign(emb, p0, p1, allow_sticky=(k == 0))
+            self._record(emb, p0, p1, spk)
             ov = ((a, b, partner),) if partner else ()
             out.append(SpeakerPiece(a, b, spk, overlaps=ov))
         out = _merge_adjacent(out)
@@ -370,6 +385,134 @@ class OnlineSpeakerClusterer:
     # ------------------------------------------------------------------
     # segmentation-3.0 (overlap + aizuchi)
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # session re-labeling (Phase 17)
+    # ------------------------------------------------------------------
+    def _record(self, emb: Optional[np.ndarray], t0: float, t1: float, spk: str) -> None:
+        """Remember a labeled piece; long ones join a micro-cluster."""
+        cfg = self.config
+        if emb is None or emb.size == 0 or len(self._history) >= cfg.relabel_max_items:
+            return
+        e = _l2_normalize(np.asarray(emb, dtype=np.float32)).astype(np.float64)
+        micro = -1
+        if t1 - t0 >= cfg.relabel_min_sec:
+            best, best_k = -2.0, -1
+            for k, m in enumerate(self._micro):
+                v = float(np.dot(e, m / np.linalg.norm(m)))
+                if v > best:
+                    best, best_k = v, k
+            if best_k >= 0 and best >= cfg.relabel_micro_threshold:
+                self._micro[best_k] = self._micro[best_k] + e
+                micro = best_k
+            else:
+                self._micro.append(e.copy())
+                micro = len(self._micro) - 1
+        self._history.append([float(t0), float(t1), e, spk, micro])
+
+    def relabel(self) -> list[tuple[float, float, str, str]]:
+        """Re-cluster the whole session offline → (t0, t1, old, new) per piece.
+
+        Live labels come from single-pass online clustering, which merges
+        similar voices (same-gender, emotional speech) once a centroid has
+        drifted. Here average-linkage AHC over the streaming micro-clusters
+        sees every piece at once; short pieces then take the nearest
+        cluster. Cluster ids keep the online id with the most shared speech
+        (one-to-one), new clusters get fresh ids. Does not change the live
+        prototypes.
+        """
+        cfg = self.config
+        hist = self._history
+        if not hist:
+            return []
+        groups: list[list[int]] = [[] for _ in self._micro]
+        for i, h in enumerate(hist):
+            if h[4] >= 0:
+                groups[h[4]].append(i)
+        groups = [g for g in groups if g]
+        if not groups:
+            return [(h[0], h[1], h[3], h[3]) for h in hist]
+        X = np.stack([hist[i][2] for g in groups for i in g])
+        sizes = np.array([len(g) for g in groups], dtype=np.float64)
+        offs = np.concatenate(([0], np.cumsum(sizes).astype(int)))
+        S = X @ X.T
+        m = len(groups)
+        B = np.zeros((m, m))
+        for a in range(m):
+            for b in range(m):
+                B[a, b] = S[offs[a] : offs[a + 1], offs[b] : offs[b + 1]].sum()
+        alive = list(range(m))
+        members = {a: [a] for a in range(m)}
+        while len(alive) > 1:
+            best, ba, bb = -9.0, -1, -1
+            for x in range(len(alive)):
+                a = alive[x]
+                for y in range(x + 1, len(alive)):
+                    b = alive[y]
+                    v = B[a, b] / (sizes[a] * sizes[b])
+                    if v > best:
+                        best, ba, bb = v, a, b
+            if best < cfg.relabel_threshold:
+                break
+            B[ba, :] += B[bb, :]
+            B[:, ba] += B[:, bb]
+            sizes[ba] += sizes[bb]
+            members[ba] += members.pop(bb)
+            alive.remove(bb)
+        cluster_of_group = {}
+        for c, a in enumerate(alive):
+            for g in members[a]:
+                cluster_of_group[g] = c
+        # groups follow micro-cluster order with empty ones removed
+        used_micro = sorted({h[4] for h in hist if h[4] >= 0})
+        micro_to_cluster = {k: cluster_of_group[gi] for gi, k in enumerate(used_micro)}
+        n_cl = len(alive)
+        cent = np.zeros((n_cl, X.shape[1]))
+        for gi, g in enumerate(groups):
+            for i in g:
+                cent[cluster_of_group[gi]] += hist[i][2]
+        cent /= np.linalg.norm(cent, axis=1, keepdims=True) + 1e-12
+        # Short pieces (aizuchi, fragments) keep the live rules' decision:
+        # they follow where their live id went (by long-piece duration);
+        # only ids without long pieces fall back to the nearest cluster.
+        follow: dict[str, dict[int, float]] = {}
+        for h in hist:
+            if h[4] >= 0:
+                c = micro_to_cluster[h[4]]
+                follow.setdefault(h[3], {})
+                follow[h[3]][c] = follow[h[3]].get(c, 0.0) + (h[1] - h[0])
+        target = {
+            spk: min(d.items(), key=lambda kv: (-kv[1], kv[0]))[0] for spk, d in follow.items()
+        }
+        assign = []
+        for h in hist:
+            if h[4] >= 0:
+                assign.append(micro_to_cluster[h[4]])
+            elif cfg.relabel_short_follow and h[3] in target:
+                assign.append(target[h[3]])
+            else:
+                assign.append(int(np.argmax(cent @ h[2])))
+        # cluster -> id: keep the online id sharing the most speech
+        share: dict[tuple[int, str], float] = {}
+        for h, c in zip(hist, assign):
+            share[c, h[3]] = share.get((c, h[3]), 0.0) + (h[1] - h[0])
+        names: dict[int, str] = {}
+        used: set[str] = set()
+        for (c, spk), _dur in sorted(share.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1])):
+            if c in names or spk in used:
+                continue
+            names[c] = spk
+            used.add(spk)
+        # A cluster may only introduce a new speaker with enough speech;
+        # smaller unmatched clusters keep their live labels.
+        total: dict[int, float] = {}
+        for h, c in zip(hist, assign):
+            total[c] = total.get(c, 0.0) + (h[1] - h[0])
+        for c in range(n_cl):
+            if c not in names and total.get(c, 0.0) >= cfg.relabel_min_cluster_sec:
+                names[c] = f"spk_{self._next_id}"
+                self._next_id += 1
+        return [(h[0], h[1], h[3], names.get(c, h[3])) for h, c in zip(hist, assign)]
+
     def find_turn_cut(
         self,
         audio: np.ndarray,

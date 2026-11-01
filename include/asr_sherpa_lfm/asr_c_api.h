@@ -35,9 +35,13 @@ typedef enum AsrEventType {
   ASR_EVENT_METRICS = 5,
   ASR_EVENT_ERROR = 6,
   ASR_EVENT_TURN = 7,      /* suite TurnEvent: opened|updated|closed */
-  ASR_EVENT_OVERLAP = 8    /* second simultaneous voice (Phase 12/14):
+  ASR_EVENT_OVERLAP = 8,   /* second simultaneous voice (Phase 12/14):
                               spk_id = partner (may be NULL/""),
                               other_spk_id = primary, t0/t1 = range */
+  ASR_EVENT_RELABEL = 9    /* Phase 17 session re-labeling, one event per
+                              labeled piece: t0/t1 = piece, spk_id = corrected
+                              id, other_spk_id = live id, turn_index = piece
+                              index, speaker_count = pieces in this batch */
 } AsrEventType;
 
 /*
@@ -131,6 +135,8 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   speech_pad_sec=0.35  punctuation=model|rule|off  punct_model=<tsv>
  *   similarity_threshold=0.45 sticky_similarity=0.3 change_threshold=0.35
  *   sticky_max_sec=2
+ *   asr_unit=segment|piece  relabel_on_flush=1  relabel_threshold=0.55
+ *   relabel_micro_threshold=0.7  relabel_min_cluster_sec=15
  *   dictionary=<suite term JSON>  hotwords_score=1.5 (0 = no decoder
  *   biasing)  max_active_paths=4
  *   change_detection=1 seg_overlap=1 seg_aizuchi=1
@@ -171,6 +177,13 @@ ASR_API int asr_engine_push_pcm(AsrEngine* engine,
 
 /** Force-flush any buffered speech as a final segment. */
 ASR_API int asr_engine_flush(AsrEngine* engine);
+/**
+ * Re-cluster every labeled piece of the session offline and emit
+ * ASR_EVENT_RELABEL events (also done by flush unless option
+ * relabel_on_flush=0). Live labels are unchanged. Returns the number of
+ * events, or -1.
+ */
+ASR_API int asr_engine_relabel(AsrEngine* engine);
 
 /** Reset VAD/ASR buffers; keeps loaded models. */
 ASR_API int asr_engine_reset(AsrEngine* engine);

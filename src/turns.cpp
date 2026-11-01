@@ -183,12 +183,15 @@ std::string PunctModelNative::Punctuate(const std::string& text, const std::vect
   return ruled;
 }
 
+bool IsPunctOrSpace(char32_t c) {
+  return IsStrip(c) || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0B || c == 0x0C ||
+         c == 0x3000 || c == 0xA0;
+}
+
 std::u32string PlainChars(const std::string& text) {
   std::u32string out;
   for (char32_t c : ToU32(text))
-    if (!IsStrip(c) && !(c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0B || c == 0x0C ||
-                         c == 0x3000 || c == 0xA0))
-      out.push_back(c);
+    if (!IsPunctOrSpace(c)) out.push_back(c);
   return out;
 }
 

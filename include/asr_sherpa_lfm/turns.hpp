@@ -96,6 +96,8 @@ std::vector<float> CharStartTimes(const std::vector<std::string>& tokens,
 
 /** Characters of @p text without punctuation / whitespace (char_times order). */
 std::u32string PlainChars(const std::string& text);
+/** Punctuation or whitespace (python: ch in _STRIP or ch.isspace()). */
+bool IsPunctOrSpace(char32_t c);
 
 /** Append 。 / ？ to an unpunctuated utterance (python textpost.punctuate_rule). */
 std::string PunctuateRule(const std::string& text);
