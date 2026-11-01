@@ -123,6 +123,7 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  * Create with extra ``key=value`` options separated by ';' or newlines
  * (ABI-stable extension point; unknown keys are reported via last_error
  * but do not fail). Keys (defaults = Python reference):
+ *   root                                     (install root; default: discover)
  *   embedding_model, segmentation_model      (paths; "" = off/fallback)
  *   early_commit_sec=8  early_commit_guard_sec=1  early_commit_quiet_db=35
  *   vad_threshold=0.35 vad_min_silence=0.5 vad_min_speech=0.1
@@ -135,6 +136,15 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  */
 ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config,
                                         const char* options);
+
+/**
+ * Verify a distribution bundle. root = NULL → discover (option "root=",
+ * $ASR_SHERPA_LFM_ROOT, folder of this library or its parent, cwd).
+ * Writes the missing files ('\n'-separated) into `missing` and returns their
+ * count (0 = complete). Relative model paths in AsrConfig / options are
+ * resolved against the same root.
+ */
+ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_len);
 ASR_API void asr_engine_destroy(AsrEngine* engine);
 
 ASR_API void asr_engine_set_callback(AsrEngine* engine,

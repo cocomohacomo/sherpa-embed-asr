@@ -5,6 +5,7 @@
  * OpenVINO is attempted first (product default); falls back to CPU ONNX.
  */
 #include "asr_sherpa_lfm/engine.hpp"
+#include "asr_sherpa_lfm/install_root.hpp"
 
 #ifndef ASR_SHERPA_LFM_HAS_SHERPA
 #define ASR_SHERPA_LFM_HAS_SHERPA 0
@@ -75,6 +76,7 @@ struct EngineOptionsNative {
   double speech_pad_sec = 0.35;
   int punctuation = 2; /* 0 off, 1 rule, 2 model (falls back to rule) */
   std::string punct_model = "configs/punct_ja_cv.tsv";
+  std::string root; /* install root ("" → discover) */
   bool emit_partials = true;
   DiarizationOptions dia;
   TurnOptionsNative turns;
@@ -118,6 +120,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "speech_pad_sec") o->speech_pad_sec = d;
     else if (k == "punctuation") o->punctuation = v == "model" ? 2 : (v == "off" || v == "0" ? 0 : 1);
     else if (k == "punct_model") o->punct_model = v;
+    else if (k == "root") o->root = v;
     else if (k == "emit_partials") o->emit_partials = ParseBool(v);
     else if (k == "similarity_threshold") o->dia.similarity_threshold = static_cast<float>(d);
     else if (k == "sticky_similarity") o->dia.sticky_similarity = static_cast<float>(d);
@@ -176,7 +179,7 @@ struct Engine::Impl {
 #endif
   AsrConfig config{};
   EngineOptionsNative opt;
-  std::string model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
+  std::string root, model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
   PcmRingNative ring;
   int64_t buffer_start = 0;
   int64_t vad_fed = 0;
@@ -223,16 +226,22 @@ bool Engine::Init(const AsrConfig& config, const char* options) {
   impl_->config = config;
   std::string unknown;
   ParseOptions(options, &impl_->opt, &unknown);
-  impl_->model_dir = config.model_dir ? config.model_dir
-                                      : "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01";
-  impl_->vad_path = config.vad_model_path ? config.vad_model_path : "models/silero_vad.int8.onnx";
-  impl_->encoder = config.encoder_path ? config.encoder_path
+  /* Relative paths resolve against the install root, not the host cwd. */
+  impl_->root = DiscoverInstallRoot(impl_->opt.root);
+  auto R = [&](const std::string& p) { return ResolveUnder(impl_->root, p); };
+  impl_->model_dir = R(config.model_dir ? config.model_dir
+                                        : "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01");
+  impl_->vad_path = R(config.vad_model_path ? config.vad_model_path : "models/silero_vad.int8.onnx");
+  impl_->opt.embedding_model = R(impl_->opt.embedding_model);
+  impl_->opt.segmentation_model = R(impl_->opt.segmentation_model);
+  impl_->opt.punct_model = R(impl_->opt.punct_model);
+  impl_->encoder = config.encoder_path ? R(config.encoder_path)
                                        : JoinPath(impl_->model_dir, "encoder-epoch-99-avg-1.int8.onnx");
-  impl_->decoder = config.decoder_path ? config.decoder_path
+  impl_->decoder = config.decoder_path ? R(config.decoder_path)
                                        : JoinPath(impl_->model_dir, "decoder-epoch-99-avg-1.onnx");
-  impl_->joiner = config.joiner_path ? config.joiner_path
+  impl_->joiner = config.joiner_path ? R(config.joiner_path)
                                      : JoinPath(impl_->model_dir, "joiner-epoch-99-avg-1.int8.onnx");
-  impl_->tokens = config.tokens_path ? config.tokens_path : JoinPath(impl_->model_dir, "tokens.txt");
+  impl_->tokens = config.tokens_path ? R(config.tokens_path) : JoinPath(impl_->model_dir, "tokens.txt");
   impl_->provider = (config.provider && config.provider[0] != '\0') ? config.provider : kDefaultProvider;
   impl_->rtf_warn = config.rtf_warn_threshold > 0.f ? config.rtf_warn_threshold : 1.2f;
   const float max_speech = config.max_speech_sec > 0.f ? config.max_speech_sec : 20.f;
@@ -241,7 +250,8 @@ bool Engine::Init(const AsrConfig& config, const char* options) {
   impl_->merger = SpeakerTurnMergerNative(impl_->opt.turns);
 
   if (!FileExists(impl_->vad_path)) {
-    last_error_ = "VAD model not found: " + impl_->vad_path;
+    last_error_ = "VAD model not found: " + impl_->vad_path +
+                  " (install root: " + (impl_->root.empty() ? std::string("cwd") : impl_->root) + ")";
     return false;
   }
   if (!FileExists(impl_->encoder) || !FileExists(impl_->decoder) || !FileExists(impl_->joiner) ||
@@ -827,6 +837,24 @@ ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config, const char* opt
     /* Keep object so caller can read last_error; still return non-null. */
   }
   return engine;
+}
+
+ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_len) {
+  const std::string r = asr_sherpa_lfm::DiscoverInstallRoot(root ? root : "");
+  std::string out;
+  int count = 0;
+  for (const auto& f : asr_sherpa_lfm::BundleRequiredFiles()) {
+    if (!asr_sherpa_lfm::PathExists(asr_sherpa_lfm::ResolveUnder(r, f))) {
+      ++count;
+      out += f + "\n";
+    }
+  }
+  if (missing && missing_len > 0) {
+    const size_t n = std::min(out.size(), static_cast<size_t>(missing_len - 1));
+    std::memcpy(missing, out.data(), n);
+    missing[n] = '\0';
+  }
+  return count;
 }
 
 ASR_API AsrEngine* asr_engine_create(const AsrConfig* config) {

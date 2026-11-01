@@ -351,8 +351,14 @@ class AsrHarnessConfig:
         )
 
     def resolve(self, root: Path | None = None) -> "AsrHarnessConfig":
-        """Absolute paths + env opt-ins; every other field is copied."""
-        root = root or Path.cwd()
+        """Absolute paths + env opt-ins; every other field is copied.
+
+        ``root`` defaults to the install root (``install_root``), not the
+        current directory, so embedded hosts can run from anywhere.
+        """
+        from .install_root import discover_install_root
+
+        root = Path(root) if root else discover_install_root()
 
         def _p(p: str) -> str:
             if not p:

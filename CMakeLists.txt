@@ -12,8 +12,11 @@ option(ASR_SHERPA_LFM_FETCH_SHERPA "Fetch sherpa-onnx via FetchContent" OFF)
 
 # Locate sherpa-onnx C API (preferred: SHERPA_ONNX_ROOT or find_package).
 set(ASR_SHERPA_LFM_HAS_SHERPA 0)
-if(DEFINED ENV{SHERPA_ONNX_ROOT})
-  set(SHERPA_ONNX_ROOT "$ENV{SHERPA_ONNX_ROOT}")
+# Cached so automatic re-configures (CMakeLists edits) keep finding sherpa
+# instead of silently producing an ABI-only shell.
+set(SHERPA_ONNX_ROOT "" CACHE PATH "sherpa-onnx folder with include/ and lib/")
+if(DEFINED ENV{SHERPA_ONNX_ROOT} AND NOT "$ENV{SHERPA_ONNX_ROOT}" STREQUAL "")
+  set(SHERPA_ONNX_ROOT "$ENV{SHERPA_ONNX_ROOT}" CACHE PATH "sherpa-onnx folder with include/ and lib/" FORCE)
 endif()
 
 if(SHERPA_ONNX_ROOT)
@@ -50,6 +53,7 @@ add_library(asr_sherpa_lfm SHARED
   src/diarization.cpp
   src/segmentation.cpp
   src/turns.cpp
+  src/install_root.cpp
   src/polish.cpp
 )
 add_library(asr_sherpa_lfm::asr_sherpa_lfm ALIAS asr_sherpa_lfm)
@@ -85,15 +89,41 @@ if(ASR_SHERPA_LFM_BUILD_APPS)
   target_link_libraries(asr_demo_file PRIVATE asr_sherpa_lfm)
   add_executable(asr_events_jsonl apps/asr_events_jsonl.cpp)
   target_link_libraries(asr_events_jsonl PRIVATE asr_sherpa_lfm)
+  add_executable(asr_bundle_check apps/asr_bundle_check.cpp)
+  target_link_libraries(asr_bundle_check PRIVATE asr_sherpa_lfm)
   if(MSVC)
     target_compile_options(asr_demo_file PRIVATE /utf-8)
   endif()
+endif()
+
+# Self-contained distribution: the library finds its bundled sherpa-onnx /
+# onnxruntime next to itself; apps find the library in ../lib.
+set_target_properties(asr_sherpa_lfm PROPERTIES INSTALL_RPATH "$ORIGIN")
+if(TARGET asr_events_jsonl)
+  set_target_properties(asr_demo_file asr_events_jsonl asr_bundle_check
+                        PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+  install(TARGETS asr_demo_file asr_events_jsonl asr_bundle_check RUNTIME DESTINATION bin)
+endif()
+if(NOT UNIX)
+  target_link_libraries(asr_sherpa_lfm PRIVATE)
+else()
+  target_link_libraries(asr_sherpa_lfm PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 install(TARGETS asr_sherpa_lfm
   RUNTIME DESTINATION bin
   LIBRARY DESTINATION lib
   ARCHIVE DESTINATION lib)
+# Bundle the sherpa-onnx C API runtime (and its onnxruntime) beside us.
+if(ASR_SHERPA_LFM_HAS_SHERPA)
+  get_filename_component(_sherpa_rt_dir "${SHERPA_ONNX_C_API_LIB}" DIRECTORY)
+  file(GLOB _sherpa_rt "${_sherpa_rt_dir}/*sherpa-onnx-c-api*" "${_sherpa_rt_dir}/*onnxruntime*")
+  if(WIN32)
+    install(FILES ${_sherpa_rt} DESTINATION bin)
+  else()
+    install(FILES ${_sherpa_rt} DESTINATION lib)
+  endif()
+endif()
 install(DIRECTORY include/asr_sherpa_lfm DESTINATION include)
 install(DIRECTORY configs/ DESTINATION share/asr_sherpa_lfm/configs)
 

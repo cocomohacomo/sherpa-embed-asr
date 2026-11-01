@@ -102,3 +102,41 @@ class NativeEquivalenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InstallRootTests(unittest.TestCase):
+    def test_discovery_order_and_validation(self) -> None:
+        import tempfile
+
+        from asr_sherpa_lfm.install_root import discover_install_root, validate_bundle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(discover_install_root(tmp), Path(tmp))
+            old = os.environ.get("ASR_SHERPA_LFM_ROOT")
+            os.environ["ASR_SHERPA_LFM_ROOT"] = tmp
+            try:
+                self.assertEqual(discover_install_root(), Path(tmp))
+                self.assertTrue(any(p.startswith("missing:") for p in validate_bundle()))
+            finally:
+                if old is None:
+                    os.environ.pop("ASR_SHERPA_LFM_ROOT")
+                else:
+                    os.environ["ASR_SHERPA_LFM_ROOT"] = old
+        # The dev checkout itself is a valid root when models are fetched.
+        if (REPO / "models/silero_vad.int8.onnx").is_file():
+            self.assertEqual(discover_install_root(), REPO)
+
+
+@unittest.skipUnless((REPO / "dist/asr-sherpa-lfm/bin/asr_bundle_check").is_file(), "distro not packed")
+class DistroTests(unittest.TestCase):
+    def test_packed_distro_runs_in_clean_env_from_any_cwd(self) -> None:
+        dist = REPO / "dist/asr-sherpa-lfm"
+        env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp"}
+        check = subprocess.run([str(dist / "bin/asr_bundle_check")], env=env, cwd="/", capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stdout)
+        out = subprocess.run(
+            [str(dist / "bin/asr_events_jsonl"), str(WAVS[1]), "--diarization", "--options", "emit_partials=0"],
+            env=env, cwd="/", capture_output=True, text=True, check=True,
+        ).stdout
+        finals = [json.loads(x) for x in out.splitlines() if '"final"' in x]
+        self.assertTrue(finals and all(f["spk_id"] for f in finals))
