@@ -131,6 +131,17 @@ code { font-size: 12px; word-break: break-all; }
       <p class="muted">初回は GPU 向けのコンパイルで時間がかかります。2 回目以降（キャッシュあり）と比べると、この PC の速さの目安になります。</p>
       <div class="table-wrap"><table id="loads-table"></table></div>
     </div>
+    <div class="panel">
+      <h2>用語辞書</h2>
+      <p class="muted">固有名詞・専門用語を JSON（<code>[{"term": "クバネティス", "reading": "くばねてぃす", "aliases": ["クーバネティス"]}]</code>）で指定します。別名の置換・カタカナのあいまい補正に加え、用語を認識時に優先します（ホットワード）。適用するとエンジンを読み直します。</p>
+      <div class="row">
+        <input id="dict-file" type="file" accept=".json,application/json">
+        <label class="row">ホットワードの強さ <input id="dict-score" type="number" min="0" max="10" step="0.5" value="1.5" style="width:5em"></label>
+        <button id="dict-apply" class="primary">適用</button>
+        <button id="dict-clear">解除</button>
+      </div>
+      <div id="dict-status" class="muted" style="margin-top:6px">読み込み中…</div>
+    </div>
   </section>
 
   <section id="tab-file" class="tab">
@@ -219,6 +230,7 @@ let fileResult = null, liveSegs = [], liveTurns = [], liveTurnStable = 0;
 // 発話のまとめ方（サーバの設定。変えると、ファイルとリアルタイムの発話を作り直す）。
 let turnOptions = null, turnDefaults = null, turnGeneration = 0;
 let quietSince = null, levelSince = null, selectedFile = null, closed = false;
+let lastDictReady = null;
 
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
@@ -389,6 +401,35 @@ $("quit").addEventListener("click", async () => {
   document.body.replaceChildren(el("main", {}, el("div", {class: "panel"}, "終了しました。このタブは閉じてかまいません。")));
 });
 
+// --- 用語辞書 ---
+function renderDictionary(info) {
+  const box = $("dict-status");
+  if (info.unsupported) { box.textContent = "このエンジンは用語辞書に対応していません。"; return; }
+  if (info.error) { box.className = "notice bad"; box.textContent = "辞書を読めません: " + info.error; return; }
+  box.className = "muted";
+  if (!info.enabled) {
+    box.textContent = info.pending_path ? `次の読み込みで使う辞書: ${info.pending_path}` : "辞書なし（configs/terms.json を置くか、ここで指定してください）";
+    return;
+  }
+  const name = String(info.path).split(/[\\/]/).pop();
+  box.textContent = `使用中: ${name}（用語 ${info.terms}・別名 ${info.aliases}・あいまい補正キー ${info.fuzzy_keys}・ホットワード ${info.hotwords}${info.hotwords_score != null ? "、強さ " + info.hotwords_score : ""}）`;
+}
+async function loadDictionary() {
+  try { renderDictionary(await api("/api/dictionary")); } catch (error) { $("dict-status").textContent = "取得できません: " + error.message; }
+}
+$("dict-apply").addEventListener("click", async () => {
+  const file = $("dict-file").files[0];
+  if (!file) { showError(new Error("辞書の JSON ファイルを選んでください。")); return; }
+  try {
+    await post("/api/dictionary", {content: await file.text(), hotwords_score: $("dict-score").value});
+    $("dict-status").textContent = "エンジンを読み直しています…";
+    refresh();
+  } catch (error) { showError(error); }
+});
+$("dict-clear").addEventListener("click", async () => {
+  try { await post("/api/dictionary", {clear: true}); refresh(); } catch (error) { showError(error); }
+});
+
 // --- 状態の一覧 ---
 function renderEvents(events) {
   const box = $("events");
@@ -430,6 +471,7 @@ async function refresh() {
   renderFile(state);
   updateButtons();
   renderLoadTable(state.loads || []);
+  if (state.engine && state.engine.ready !== lastDictReady) { lastDictReady = state.engine.ready; loadDictionary(); }
 }
 function renderLoadTable(loads) {
   const table = $("loads-table");

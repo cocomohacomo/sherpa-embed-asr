@@ -209,6 +209,47 @@ class EngineHost:
         """アップロードと録音を置く一時フォルダ（終了時に消す）。"""
         return self._temp
 
+    # --- 用語辞書（asr-sherpa-lfm Phase 18） -----------------------------------------
+
+    def dictionary_state(self) -> dict[str, Any]:
+        """読み込み済みエンジンの辞書の状態（パス・件数・エラー）。"""
+        with self._lock:
+            pipeline = self._pipeline
+        info = dict(getattr(pipeline, "dictionary_info", None) or {"enabled": False, "path": None, "error": None})
+        try:
+            from zipformer_pipeline import resolve_dictionary
+            from whisper_diarization_suite.paths import install_root
+
+            pending, score = resolve_dictionary(install_root())
+            info["pending_path"] = str(pending) if pending else None
+            info["hotwords_score"] = score
+        except ImportError:
+            info["unsupported"] = True
+        return info
+
+    def set_dictionary(self, content: str | None, hotwords_score: float | None = None) -> dict[str, Any]:
+        """辞書 JSON を検証して保存し、エンジンを読み直す（content=None で解除）。"""
+        try:
+            from zipformer_pipeline import set_dictionary
+        except ImportError as exc:
+            raise ValueError("このエンジンは用語辞書に対応していません。") from exc
+        path: Path | None = None
+        if content is not None:
+            path = self._temp / "terms.json"
+            path.write_text(content, encoding="utf-8")
+            try:
+                from asr_sherpa_lfm.textpost import TermDictionary
+
+                TermDictionary.load(path)
+            except Exception as exc:  # noqa: BLE001 - 形式の誤りを画面に返す
+                path.unlink(missing_ok=True)
+                raise ValueError(f"辞書の形式が正しくありません: {exc}") from exc
+        if hotwords_score is not None and not (0.0 <= float(hotwords_score) <= 10.0):
+            raise ValueError("ホットワードの強さは 0〜10 です。")
+        set_dictionary(path, hotwords_score)
+        self.load(self._device)
+        return {"ok": True, "path": str(path) if path else None}
+
     # --- エンジンの読み込み ---------------------------------------------------------
 
     def load(self, device: str = "AUTO") -> None:

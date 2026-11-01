@@ -107,6 +107,7 @@ class ConsoleApp:
             "5": ("マイクを選ぶ", self.choose_mic),
             "6": ("ASR デバイスを切り替えて読み直す", self.switch_device),
             "7": ("レポートを保存", self.save_report),
+            "8": ("用語辞書を指定 / 解除", self.choose_dictionary),
         }
         while True:
             self._say("")
@@ -322,6 +323,35 @@ class ConsoleApp:
             return
         self._host.load(raw)  # 読み込みは裏で進む（すぐ戻る）
         self._wait_ready()
+
+    def choose_dictionary(self) -> None:
+        info = self._host.dictionary_state()
+        if info.get("unsupported"):
+            self._say("このエンジンは用語辞書に対応していません。")
+            return
+        if info.get("enabled"):
+            self._say(f"使用中: {info.get('path')}（用語 {info.get('terms')}・ホットワード {info.get('hotwords')}）")
+        raw = self._ask("辞書 JSON のパス（空 Enter で戻る、- で解除）: ").strip().strip('"').strip("'")
+        if not raw:
+            return
+        if raw == "-":
+            content = None
+        else:
+            path = Path(raw)
+            if not path.is_file():
+                self._say(f"ファイルがありません: {path}")
+                return
+            content = path.read_text(encoding="utf-8")
+        score_raw = self._ask("ホットワードの強さ（空 Enter で 1.5、0 で置換のみ）: ").strip()
+        try:
+            score = float(score_raw) if score_raw else None
+            self._host.set_dictionary(content, score)
+        except ValueError as exc:
+            self._say(str(exc))
+            return
+        if self._wait_ready():
+            info = self._host.dictionary_state()
+            self._say("辞書なし" if not info.get("enabled") else f"適用しました（用語 {info.get('terms')}・ホットワード {info.get('hotwords')}）")
 
     def save_report(self) -> None:
         include = self._ask("文字起こしの本文も含めますか？（y / Enter でいいえ）: ").strip().lower() == "y"

@@ -77,7 +77,7 @@ struct EngineOptionsNative {
   float vad_min_speech = 0.1f;
   double speech_pad_sec = 0.35;
   int punctuation = 2; /* 0 off, 1 rule, 2 model (falls back to rule) */
-  std::string punct_model = "configs/punct_ja_cv.tsv";
+  std::string punct_model = "configs/punct_ja_conv.bin"; /* Phase 18 (CC0 alt: punct_ja_cv.tsv) */
   std::string root; /* install root ("" → discover) */
   /* Phase 16: suite-format term dictionary JSON; terms also bias the
    * decoder (hotwords → modified_beam_search) unless hotwords_score <= 0. */
@@ -1052,7 +1052,7 @@ struct AsrEngine {
 
 extern "C" {
 
-ASR_API const char* asr_version(void) { return "0.11.0-phase17"; }
+ASR_API const char* asr_version(void) { return "0.12.0-phase18"; }
 
 ASR_API void asr_config_init_defaults(AsrConfig* config) {
   if (!config) {

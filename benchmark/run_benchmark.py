@@ -58,6 +58,13 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional reference text for CER on both backends",
     )
     parser.add_argument(
+        "--dictionary",
+        type=Path,
+        default=None,
+        help="用語辞書 JSON（suite 形式）。別名置換・カタカナあいまい補正・ホットワード",
+    )
+    parser.add_argument("--hotwords-score", type=float, default=None)
+    parser.add_argument(
         "--out-dir",
         type=Path,
         default=Path("benchmark_out"),
@@ -77,7 +84,13 @@ def main(argv: list[str] | None = None) -> int:
 
     rows = [
         maybe_attach_cer(
-            run_zipformer(args.wav, args.root, args.provider),
+            run_zipformer(
+                args.wav,
+                args.root,
+                args.provider,
+                dictionary=args.dictionary,
+                hotwords_score=args.hotwords_score,
+            ),
             ref_text,
         )
     ]

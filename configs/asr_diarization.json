@@ -6,7 +6,7 @@
   "num_threads_asr": 2,
   "parallel_workers": 0,
   "punctuation": "model",
-  "punct_model_path": "configs/punct_ja_cv.tsv",
+  "punct_model_path": "configs/punct_ja_conv.bin",
   "early_commit_sec": 8.0,
   "early_commit_quiet_db": 35.0,
   "dictionary_path": "",

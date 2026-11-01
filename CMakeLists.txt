@@ -54,6 +54,7 @@ add_library(asr_sherpa_lfm SHARED
   src/segmentation.cpp
   src/turns.cpp
   src/textpost.cpp
+  src/punct_loglinear.cpp
   src/install_root.cpp
   src/polish.cpp
 )
@@ -92,6 +93,9 @@ if(ASR_SHERPA_LFM_BUILD_APPS)
   target_link_libraries(asr_events_jsonl PRIVATE asr_sherpa_lfm)
   add_executable(asr_bundle_check apps/asr_bundle_check.cpp)
   target_link_libraries(asr_bundle_check PRIVATE asr_sherpa_lfm)
+  # Dev tool (not installed): train / apply the punctuation model.
+  add_executable(punct_loglinear_tool apps/punct_loglinear_tool.cpp)
+  target_link_libraries(punct_loglinear_tool PRIVATE asr_sherpa_lfm)
   if(MSVC)
     target_compile_options(asr_demo_file PRIVATE /utf-8)
   endif()

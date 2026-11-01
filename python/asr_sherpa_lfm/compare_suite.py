@@ -37,8 +37,14 @@ def run_zipformer(
     root: Path,
     provider: str,
     config_path: Path | None = None,
+    dictionary: Path | None = None,
+    hotwords_score: float | None = None,
 ) -> dict[str, Any]:
-    """Run simulate-streaming Zipformer+VAD and return metrics row."""
+    """Run simulate-streaming Zipformer+VAD and return metrics row.
+
+    ``dictionary``: suite-format term dictionary JSON (aliases, katakana
+    fuzzy correction and decoder hotwords; ``hotwords_score`` 0 = no bias).
+    """
     from .harness import load_wav_mono_16k
     from .pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
@@ -52,6 +58,10 @@ def run_zipformer(
         else AsrHarnessConfig()
     )
     cfg.provider = provider
+    if dictionary is not None:
+        cfg.dictionary_path = str(dictionary)
+    if hotwords_score is not None:
+        cfg.hotwords_score = float(hotwords_score)
     cfg = cfg.resolve(root)
     engine = SimulateStreamingAsr(config=cfg)
     engine.init()
@@ -77,6 +87,8 @@ def run_zipformer(
             "wav": str(wav),
             "provider_requested": provider,
             "config": str(cfg_path),
+            "dictionary": cfg.dictionary_path or None,
+            "hotwords": len([h for h in getattr(engine, "_hotwords", "").split("\n") if h]),
             "text": text,
             "rtf_gate": 1.2,
             "passes_rtf_gate": summary.get("rtf", 0.0) <= 1.2,

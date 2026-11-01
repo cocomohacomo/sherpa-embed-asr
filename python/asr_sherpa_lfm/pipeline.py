@@ -236,7 +236,8 @@ class AsrHarnessConfig:
     # Text post-processing: "model" (pause-aware lexical 、/。, Phase 14),
     # "rule" (。/？ at utterance end only) or "off".
     punctuation: str = "model"
-    punct_model_path: str = "configs/punct_ja_cv.tsv"
+    # Phase 18 conversational model (CC BY-SA 4.0); punct_ja_cv.tsv = CC0 alt.
+    punct_model_path: str = "configs/punct_ja_conv.bin"
     # Suite-format term dictionary JSON ([{term, aliases[]}]); "" = none.
     dictionary_path: str = ""
     # Phase 16: dictionary terms bias the decoder (hotwords; switches to
@@ -1098,9 +1099,9 @@ class SimulateStreamingAsr:
         if mode != "model":
             return
         try:
-            from .punct_model import PunctModel
+            from .punct_model import load_punct_model
 
-            self._punct_model = PunctModel.load(self.config.punct_model_path)
+            self._punct_model = load_punct_model(self.config.punct_model_path)
         except Exception as exc:  # noqa: BLE001 — fall back to the rule
             self._punct_model = None
             self._emit(

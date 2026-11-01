@@ -77,6 +77,74 @@ def resolve_harness_config_path(
     return default
 
 
+# ---------------------------------------------------------------------------
+# Term dictionary (Phase 18): suite JSON [{term, reading?, aliases[]}]
+# ---------------------------------------------------------------------------
+_DICT_LOCK = threading.Lock()
+# None = not set at runtime → ASR_DICTIONARY env → configs/terms.json.
+_DICT_OVERRIDE: dict[str, Any] = {"path": None, "hotwords_score": None, "cleared": False}
+
+
+def set_dictionary(path: str | Path | None, hotwords_score: float | None = None) -> None:
+    """Runtime dictionary for pipelines created from now on (None = off)."""
+    with _DICT_LOCK:
+        _DICT_OVERRIDE["path"] = str(path) if path else None
+        _DICT_OVERRIDE["hotwords_score"] = hotwords_score
+        _DICT_OVERRIDE["cleared"] = path is None
+
+
+def resolve_dictionary(
+    root: Path, explicit: str | Path | None = None
+) -> tuple[Path | None, float | None]:
+    """Dictionary path + hotword score: argument → runtime → env → default.
+
+    ``ASR_DICTIONARY`` / ``ASR_HOTWORDS_SCORE`` env; the drop-in default is
+    ``<root>/configs/terms.json`` when present.
+    """
+    with _DICT_LOCK:
+        rt = dict(_DICT_OVERRIDE)
+    score_env = os.environ.get("ASR_HOTWORDS_SCORE", "").strip()
+    score = rt["hotwords_score"]
+    if score is None and score_env:
+        score = float(score_env)
+    if explicit:
+        path = Path(explicit)
+    elif rt["path"]:
+        path = Path(rt["path"])
+    elif rt["cleared"]:
+        return None, score
+    elif os.environ.get("ASR_DICTIONARY", "").strip():
+        path = Path(os.environ["ASR_DICTIONARY"].strip())
+    else:
+        default = root / "configs" / "terms.json"
+        return (default if default.is_file() else None), score
+    if not path.is_absolute():
+        path = root / path
+    return path, score
+
+
+def describe_dictionary(path: Path | None, hotwords: str = "", error: str = "") -> dict[str, Any]:
+    """UI / report summary of the dictionary in use."""
+    info: dict[str, Any] = {"enabled": False, "path": str(path) if path else None, "error": error or None}
+    if path is None or error:
+        return info
+    try:
+        from asr_sherpa_lfm.textpost import TermDictionary
+
+        d = TermDictionary.load(path)
+    except Exception as exc:  # noqa: BLE001
+        info["error"] = str(exc)
+        return info
+    info.update(
+        enabled=True,
+        terms=len(d.terms),
+        aliases=len(d.mapping),
+        fuzzy_keys=len(d.fuzzy),
+        hotwords=len([h for h in hotwords.split("\n") if h]),
+    )
+    return info
+
+
 def _speaker_from_event(ev: dict) -> str | None:
     raw = ev.get("speaker")
     if raw is None:
@@ -105,6 +173,8 @@ class ZipformerRealtimePipeline:
         *,
         root: Path | None = None,
         enable_diarization: bool | None = None,
+        dictionary: str | Path | None = None,
+        hotwords_score: float | None = None,
     ) -> None:
         self._requested = (device or "AUTO").upper()
         self.asr_device = self._requested
@@ -119,6 +189,9 @@ class ZipformerRealtimePipeline:
         self._root = root or install_root()
         # None = follow ASR_CONFIG / ASR_ENABLE_DIARIZATION / asr_default.
         self.enable_diarization = enable_diarization
+        self._dictionary_arg = dictionary
+        self._hotwords_arg = hotwords_score
+        self.dictionary_info: dict[str, Any] = {"enabled": False, "path": None, "error": None}
         self.config_path: Path | None = None
         self.streaming_engine = None
         self._live_finals: list[TranscriptSegment] = []
@@ -160,6 +233,13 @@ class ZipformerRealtimePipeline:
                 vad_env = os.environ.get("ASR_VAD_MODEL")
                 if vad_env:
                     cfg.vad_model_path = vad_env
+                dict_path, score = resolve_dictionary(self._root, self._dictionary_arg)
+                if self._hotwords_arg is not None:
+                    score = self._hotwords_arg
+                if dict_path is not None:
+                    cfg.dictionary_path = str(dict_path)
+                if score is not None:
+                    cfg.hotwords_score = float(score)
                 cfg = cfg.resolve(self._root)
                 for path in (
                     cfg.vad_model_path,
@@ -177,7 +257,30 @@ class ZipformerRealtimePipeline:
                 engine = SimulateStreamingAsr(
                     config=cfg, on_event=self._on_live_event
                 )
+                dict_errors: list[str] = []
+                prev_cb = engine.on_event
+
+                def _watch(ev: dict) -> None:
+                    if ev.get("type") == "metrics" and ev.get("text") == "dictionary_failed":
+                        dict_errors.append(str(ev.get("warning", "")))
+                    if prev_cb is not None:
+                        prev_cb(ev)
+
+                engine.on_event = _watch
                 engine.init()
+                engine.on_event = prev_cb
+                self.dictionary_info = describe_dictionary(
+                    dict_path, getattr(engine, "_hotwords", ""), dict_errors[0] if dict_errors else ""
+                )
+                if self.dictionary_info["enabled"]:
+                    i = self.dictionary_info
+                    self._emit(
+                        "dictionary",
+                        f"用語辞書 ON（{Path(i['path']).name}: 用語 {i['terms']}・"
+                        f"別名 {i['aliases']}・ホットワード {i['hotwords']}）",
+                    )
+                elif self.dictionary_info["error"]:
+                    self._emit("dictionary_failed", f"用語辞書を読めません: {self.dictionary_info['error']}")
                 self.streaming_engine = engine
                 self.asr_device = engine.provider_used or self._requested
                 self.warmup_breakdown = {
@@ -386,6 +489,8 @@ def zipformer_pipeline_factory(
     device: str,
     *,
     enable_diarization: bool | None = None,
+    dictionary: str | Path | None = None,
+    hotwords_score: float | None = None,
 ) -> ZipformerRealtimePipeline:
     """Drop-in EngineHost pipeline_factory.
 
@@ -396,6 +501,8 @@ def zipformer_pipeline_factory(
         device=device,
         root=install_root(),
         enable_diarization=enable_diarization,
+        dictionary=dictionary,
+        hotwords_score=hotwords_score,
     )
 
 

@@ -1,0 +1,22 @@
+configs/punct_ja_conv.bin — Japanese punctuation model (Phase 18)
+License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+https://creativecommons.org/licenses/by-sa/4.0/
+
+The file contains weights of a log-linear model trained (scripts/build_punct_corpus.py,
+build/punct_loglinear_tool) on text from the following sources. As an adaptation of
+CC BY-SA material it is distributed under CC BY-SA 4.0; changes: text reduced to
+kana / kanji / alphanumerics and 、。！？, sentences joined, statistics learned.
+
+- RealPersonaChat — Nagoya University Dialogue Lab (nu-dialogue), CC BY-SA 4.0
+  https://github.com/nu-dialogue/real-persona-chat
+- JMultiWOZ: Japanese Multi-Domain Wizard-of-Oz — nu-dialogue, CC BY-SA 4.0
+  https://github.com/nu-dialogue/jmultiwoz
+- Multi-Relational Multi-Party Chat Corpus — nu-dialogue, CC BY-SA 4.0
+  https://github.com/nu-dialogue/multi-relational-multi-party-chat-corpus
+- Wikipedia (Japanese, 2023-11-01 dump via wikimedia/wikipedia), CC BY-SA 4.0
+  https://ja.wikipedia.org/ — contributors of Japanese Wikipedia
+- Common Voice Japanese sentences — Mozilla, CC0 1.0
+
+The model contains no corpus text, only hashed feature weights. The library code is
+unaffected by this license. A CC0-only alternative is configs/punct_ja_cv.tsv
+(set punct_model_path / native option punct_model=configs/punct_ja_cv.tsv).

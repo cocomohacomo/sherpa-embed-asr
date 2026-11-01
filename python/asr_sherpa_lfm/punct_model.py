@@ -219,3 +219,218 @@ def char_start_times(tokens: Sequence[str], timestamps: Sequence[float]) -> list
             if ch not in _STRIP and not ch.isspace():
                 times.append(float(t))
     return times
+
+
+# ---------------------------------------------------------------------------
+# Phase 18: hashed-feature log-linear model (conversation / meetings)
+# ---------------------------------------------------------------------------
+_LL_DROP = set("、。，,．.！!？?「」『』・…　 \t\r\n")
+
+
+def _fnv(feature: str, buckets: int) -> int:
+    h = 2166136261
+    for b in feature.encode("utf-8"):
+        h ^= b
+        h = (h * 16777619) & 0xFFFFFFFF
+    return h & (buckets - 1)
+
+
+def _cls(c: str) -> str:
+    o = ord(c)
+    if c in "^$":
+        return c
+    if 0x3041 <= o <= 0x3096:
+        return "H"
+    if 0x30A1 <= o <= 0x30FA or o == 0x30FC:
+        return "K"
+    if 0x4E00 <= o <= 0x9FFF or c in "々〆ヶ":
+        return "C"
+    if "a" <= c <= "z" or "A" <= c <= "Z" or 0xFF21 <= o <= 0xFF3A or 0xFF41 <= o <= 0xFF5A:
+        return "A"
+    if "0" <= c <= "9" or 0xFF10 <= o <= 0xFF19:
+        return "D"
+    return "O"
+
+
+def _left(s: str, end: int, k: int) -> str:
+    return "^" * max(0, k - end) + s[max(0, end - k) : end]
+
+
+def _right(s: str, start: int, k: int) -> str:
+    r = s[start : start + k]
+    return r + "$" * (k - len(r))
+
+
+def ll_boundaries(text: str) -> tuple[str, list[int]]:
+    """Plain chars + labels (0 none, 1 、, 2 。/！, 3 ？) after each char."""
+    plain: list[str] = []
+    labels: list[int] = []
+    for c in text:
+        if c in _LL_DROP:
+            if labels:
+                if c in "？?":
+                    labels[-1] = 3
+                elif c in "。．.！!":
+                    labels[-1] = 3 if labels[-1] == 3 else max(2, labels[-1])
+                elif c in "、，,":
+                    labels[-1] = max(labels[-1], 1)
+            continue
+        plain.append(c)
+        labels.append(0)
+    return "".join(plain), labels
+
+
+def ll_inner_features(s: str, i: int, buckets: int) -> list[int]:
+    e = i + 1
+    l1, l2, l3, l4 = (_left(s, e, k) for k in (1, 2, 3, 4))
+    r1, r2, r3 = (_right(s, e, k) for k in (1, 2, 3))
+    feats = [
+        "b",
+        "l1=" + l1, "l2=" + l2, "l3=" + l3, "l4=" + l4,
+        "r1=" + r1, "r2=" + r2, "r3=" + r3,
+        f"l1r1={l1}|{r1}", f"l2r1={l2}|{r1}", f"l1r2={l1}|{r2}",
+        f"l2r2={l2}|{r2}", f"l3r1={l3}|{r1}",
+        "t=" + "".join(map(_cls, l3)) + "|" + "".join(map(_cls, r2)),
+        f"p={min(e, 8)}",
+        f"q={min(len(s) - e, 8)}",
+    ]
+    return [_fnv(f, buckets) for f in feats]
+
+
+def ll_end_features(s: str, buckets: int) -> list[int]:
+    n = len(s)
+    feats = ["Eb"] + [f"e{k}=" + _left(s, n, k) for k in range(1, 6)]
+    feats += ["et=" + "".join(map(_cls, _left(s, n, 4))), f"en={min(n, 12)}"]
+    return [_fnv(f, buckets) for f in feats]
+
+
+def _log_softmax(z: list[float]) -> list[float]:
+    m = max(z)
+    ls = m + math.log(sum(math.exp(x - m) for x in z))
+    return [x - ls for x in z]
+
+
+@dataclass
+class LogLinearPunct:
+    """Python reference of src/punct_loglinear.cpp (identical decisions).
+
+    Inner boundary classes {none, 、, 。, ？}; end classes {。, ？, cont}.
+    Same ``punctuate`` / ``_end_prob`` API as :class:`PunctModel`.
+    """
+
+    inner: object = None  # float32 [buckets, 4]
+    end: object = None  # float32 [buckets, 3]
+    buckets: int = 1 << 18
+    # Tuned on the dev splits (dialogue / Wikipedia / CV text + JSUT / CV /
+    # Reazon ASR output with token times); docs/PHASE18.
+    comma_threshold: float = -1.5
+    period_threshold: float = 1.0
+    pause_weight: float = 9.0
+    pause_floor: float = 0.15
+    period_pause_weight: float = 16.0
+    period_pause_floor: float = 0.25
+    question_bias: float = 1.5
+    final_question_threshold: float = 0.5
+    final_cont_threshold: float = 18.0
+    final_comma: bool = True
+    min_gap: int = 2
+
+    @classmethod
+    def load(cls, path: str | Path, **kw) -> "LogLinearPunct":
+        """Dense float16 file: b"PUNCTLL1", uint32 buckets, inner, end."""
+        import numpy as np
+
+        raw = Path(path).read_bytes()
+        if raw[:8] != b"PUNCTLL1":
+            raise ValueError(f"not a loglinear punctuation model: {path}")
+        b = int(np.frombuffer(raw, "<u4", 1, 8)[0])
+        if b == 0 or b & (b - 1):
+            raise ValueError(f"bad bucket count in {path}")
+        inner = np.frombuffer(raw, "<f2", b * 4, 12).astype(np.float32).reshape(b, 4)
+        end = np.frombuffer(raw, "<f2", b * 3, 12 + b * 8).astype(np.float32).reshape(b, 3)
+        return cls(inner=inner, end=end, buckets=b, **kw)
+
+    def _scores(self, table, feats: list[int], k: int) -> list[float]:  # noqa: ANN001
+        import numpy as np
+
+        z = np.zeros(k, dtype=np.float32)
+        for h in feats:  # same accumulation order as the C++ (float32)
+            z += table[h]
+        return _log_softmax([float(x) for x in z])
+
+    def inner_logprobs(self, s: str, i: int) -> list[float]:
+        return self._scores(self.inner, ll_inner_features(s, i, self.buckets), 4)
+
+    def end_logprobs(self, s: str) -> list[float]:
+        return self._scores(self.end, ll_end_features(s, self.buckets), 3)
+
+    def _end_prob(self, left: str) -> tuple[float, int]:
+        """(P(sentence end), evidence) — evidence is not tracked: 1 << 30."""
+        le = self.end_logprobs(left)
+        return math.exp(le[0]) + math.exp(le[1]), 1 << 30
+
+    def end_prob(self, left: str) -> float:
+        return self._end_prob(left)[0]
+
+    def punctuate(
+        self,
+        text: str,
+        char_times: Optional[Sequence[float]] = None,
+        *,
+        final: bool = True,
+    ) -> str:
+        plain, _ = ll_boundaries(text)
+        n = len(plain)
+        if n == 0:
+            return text.strip(" \t\r\n")  # C++ TrimAscii
+        out: list[str] = []
+        last = -10
+        for i, ch in enumerate(plain):
+            out.append(ch)
+            if i >= n - 1:
+                break
+            if i < 1 or n - 1 - i < self.min_gap or i - last < self.min_gap:
+                continue
+            lp = self.inner_logprobs(plain, i)
+            gap = 0.0
+            if char_times is not None and i + 1 < len(char_times):
+                gap = float(_f32(char_times[i + 1])) - float(_f32(char_times[i]))
+            lo_c = lp[1] - lp[0] + self.pause_weight * max(0.0, gap - self.pause_floor)
+            bonus = self.period_pause_weight * max(0.0, gap - self.period_pause_floor)
+            lo_p = lp[2] - lp[0] + bonus
+            lo_q = lp[3] - lp[0] + bonus + self.question_bias
+            if max(lo_p, lo_q) > self.period_threshold:
+                out.append("？" if lo_q > lo_p else "。")
+                last = i
+            elif lo_c > self.comma_threshold:
+                out.append("、")
+                last = i
+        if not final or n == 0:
+            return "".join(out)
+        le = self.end_logprobs(plain)
+        m = max(le[0], le[1])
+        lend = m + math.log(math.exp(le[0] - m) + math.exp(le[1] - m))
+        from .textpost import _QUESTION_TAIL
+
+        if self.final_comma and le[2] - lend > self.final_cont_threshold:
+            out.append("、")
+        elif le[1] - le[0] > self.final_question_threshold or _QUESTION_TAIL.search(plain):
+            out.append("？")  # model, or the suite question-tail rule
+        else:
+            out.append("。")
+        return "".join(out)
+
+
+def load_punct_model(path: str | Path, **kw):  # noqa: ANN201
+    """Count table (Phase 14) or log-linear model (Phase 18), by magic."""
+    with open(path, "rb") as fh:
+        magic = fh.read(8)
+    if magic == b"PUNCTLL1":
+        return LogLinearPunct.load(path, **kw)
+    return PunctModel.load(path, **kw)
+
+
+def _f32(x: float) -> float:
+    import numpy as np
+
+    return float(np.float32(x))

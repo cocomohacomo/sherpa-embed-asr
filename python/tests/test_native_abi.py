@@ -59,7 +59,7 @@ def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
     env["LD_LIBRARY_PATH"] = f"{REPO / 'build'}:{_sherpa_lib()}:" + env.get("LD_LIBRARY_PATH", "")
     opts = (
         f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;"
-        f"punct_model={REPO / 'configs/punct_ja_cv.tsv'}" + extra
+        f"punct_model={REPO / 'configs/punct_ja_conv.bin'}" + extra
     )
     out = subprocess.run(
         [str(BIN), str(wav), "--diarization", "--options", opts,

@@ -83,6 +83,14 @@ std::vector<float> CharStartTimes(const std::vector<std::string>& tokens,
 }
 
 bool PunctModelNative::Load(const std::string& path, std::string* error) {
+  {
+    std::ifstream probe(path, std::ios::binary);
+    char magic[8] = {0};
+    if (probe && probe.read(magic, 8) && std::string(magic, 8) == "PUNCTLL1") {
+      loaded_ = loglinear_.Load(path, error);
+      return loaded_;
+    }
+  }
   std::ifstream ifs(path);
   if (!ifs) {
     if (error) *error = "cannot open " + path;
@@ -128,6 +136,10 @@ void PunctModelNative::Probs(const std::u32string& left, const std::u32string& r
 }
 
 double PunctModelNative::EndProb(const std::u32string& left, int32_t* evidence) const {
+  if (loglinear_.Loaded()) {
+    if (evidence) *evidence = 1 << 30; /* python LogLinearPunct._end_prob */
+    return loglinear_.EndProbability(left);
+  }
   double p = end_prior;
   if (evidence) *evidence = 0;
   const std::pair<const char*, size_t> ctx[3] = {{"E1", 1}, {"E2", 2}, {"E3", 3}};
@@ -143,6 +155,13 @@ double PunctModelNative::EndProb(const std::u32string& left, int32_t* evidence) 
 }
 
 std::string PunctModelNative::Punctuate(const std::string& text, const std::vector<float>& times) const {
+  if (loglinear_.Loaded()) {
+    std::u32string plain;
+    std::vector<int> labels;
+    LogLinearPunct::Boundaries(ToU32(text), &plain, &labels);
+    if (plain.empty()) return TrimAscii(text);
+    return ToU8(loglinear_.Punctuate(plain, times, loglinear_params, true));
+  }
   std::u32string plain;
   for (char32_t c : ToU32(text))
     if (!IsStrip(c)) plain.push_back(c);
