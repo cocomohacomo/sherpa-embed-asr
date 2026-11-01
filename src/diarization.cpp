@@ -93,6 +93,38 @@ std::vector<float> MeanNormalized(const std::vector<std::vector<float>>& w,
   return m;
 }
 
+/* python _pause_mask: frames inside quiet runs of >= min_sec. */
+std::vector<bool> PauseMask(const float* audio, int32_t n, int32_t sr, float min_sec, float rel_db) {
+  const int32_t frame = std::max(1, static_cast<int32_t>(0.02 * sr));
+  const int32_t nf = n / frame;
+  if (nf < 3 || min_sec <= 0) return {};
+  std::vector<double> db(static_cast<size_t>(nf));
+  for (int32_t f = 0; f < nf; ++f) {
+    double s = 0.0;
+    for (int32_t i = 0; i < frame; ++i) {
+      const double x = audio[static_cast<size_t>(f) * frame + i];
+      s += x * x;
+    }
+    db[static_cast<size_t>(f)] = 20.0 * std::log10(std::sqrt(s / frame + 1e-12));
+  }
+  const double floor_db = Percentile(db, 90.0) - rel_db;
+  const int32_t need = std::max(1, static_cast<int32_t>(std::lround(min_sec / 0.02)));
+  std::vector<bool> out(static_cast<size_t>(nf), false);
+  int32_t i = 0;
+  while (i < nf) {
+    if (!(db[static_cast<size_t>(i)] < floor_db)) {
+      ++i;
+      continue;
+    }
+    int32_t j = i;
+    while (j < nf && db[static_cast<size_t>(j)] < floor_db) ++j;
+    if (j - i >= need)
+      for (int32_t k = i; k < j; ++k) out[static_cast<size_t>(k)] = true;
+    i = j;
+  }
+  return out;
+}
+
 std::vector<OverlapRange> ClipOv(const std::vector<OverlapRange>& ovs,
                                  int32_t lo, int32_t hi) {
   std::vector<OverlapRange> out;
@@ -433,6 +465,9 @@ std::vector<int32_t> OnlineSpeakerClusterer::ChangePoints(
     const float* audio, int32_t n, const std::vector<int32_t>& starts, int32_t win,
     const std::vector<std::vector<float>>& w, int32_t min_piece) const {
   const int32_t sr = opt_.sample_rate;
+  const std::vector<bool> paused = PauseMask(audio, n, sr, opt_.pause_min_sec, opt_.pause_db);
+  const int32_t frame = std::max(1, static_cast<int32_t>(0.02 * sr));
+  const int32_t hop_c = static_cast<int32_t>(opt_.change_hop_sec * sr);
   std::vector<std::pair<float, int32_t>> cands;
   for (size_t i = 0; i < starts.size(); ++i) {
     const int32_t b = starts[i] + win;
@@ -446,7 +481,17 @@ std::vector<int32_t> OnlineSpeakerClusterer::ChangePoints(
     if (right.size() > 2) right.resize(2);
     if (left.empty() || right.empty()) continue;
     const float sim = Dot(MeanNormalized(w, left), MeanNormalized(w, right));
-    if (sim < opt_.change_threshold) cands.emplace_back(sim, b);
+    float bar = opt_.change_threshold;
+    if (!paused.empty()) {
+      const int32_t f0 = std::max(0, (b - hop_c / 2) / frame);
+      const int32_t f1 = std::min(static_cast<int32_t>(paused.size()), (b + hop_c / 2) / frame + 1);
+      for (int32_t f = f0; f < f1; ++f)
+        if (paused[static_cast<size_t>(f)]) {
+          bar = std::max(opt_.change_threshold, opt_.pause_change_threshold);
+          break;
+        }
+    }
+    if (sim < bar) cands.emplace_back(sim, b);
   }
   std::sort(cands.begin(), cands.end());
   std::vector<int32_t> cuts;

@@ -61,7 +61,13 @@ class DiarizationConfig:
     change_window_sec: float = 1.5
     change_hop_sec: float = 0.75
     # cos(left context, right context) below this → speaker change.
-    change_threshold: float = 0.30
+    change_threshold: float = 0.35
+    # Phase 15: a candidate cut inside a real pause (>= pause_min_sec of
+    # frames below p90 - pause_db) uses this relaxed bar instead. Longer
+    # VAD segments (min_silence 0.5 s) otherwise hide turn changes.
+    pause_change_threshold: float = 0.0  # tried 0.45–0.65: no gain (PHASE15)
+    pause_min_sec: float = 0.25
+    pause_db: float = 30.0
     # Pieces shorter than this are never produced by a split.
     min_piece_sec: float = 1.0
     # Pieces shorter than this cannot open a new speaker (noisy emb).
@@ -672,6 +678,8 @@ class OnlineSpeakerClusterer:
         """Greedy lowest-similarity cuts between non-overlapping contexts."""
         cfg = self.config
         n = int(audio.size)
+        paused = _pause_mask(audio, sr, cfg.pause_min_sec, cfg.pause_db)
+        frame = max(1, int(0.02 * sr))
         cands: list[tuple[float, int]] = []
         for i, s in enumerate(starts):
             b = s + win  # boundary at end of window i
@@ -684,7 +692,16 @@ class OnlineSpeakerClusterer:
             lv = _l2_normalize(w_embs[left].mean(axis=0))
             rv = _l2_normalize(w_embs[right].mean(axis=0))
             sim = float(np.dot(lv, rv))
-            if sim < cfg.change_threshold:
+            # Relaxed bar when a real pause lies within ±hop/2 of b.
+            hop = int(cfg.change_hop_sec * sr)
+            f0 = max(0, (b - hop // 2) // frame)
+            f1 = min(paused.size, (b + hop // 2) // frame + 1)
+            bar = (
+                max(cfg.change_threshold, cfg.pause_change_threshold)
+                if paused.size and paused[f0:f1].any()
+                else cfg.change_threshold
+            )
+            if sim < bar:
                 cands.append((sim, b))
         cuts: list[int] = []
         for _sim, b in sorted(cands):
@@ -885,6 +902,31 @@ def _merge_adjacent(pieces: list[SpeakerPiece]) -> list[SpeakerPiece]:
             )
         else:
             out.append(p)
+    return out
+
+
+def _pause_mask(audio: np.ndarray, sr: int, min_sec: float, rel_db: float) -> np.ndarray:
+    """Per 20 ms frame: inside a quiet run of at least ``min_sec``."""
+    frame = max(1, int(0.02 * sr))
+    nf = audio.size // frame
+    if nf < 3 or min_sec <= 0:
+        return np.zeros(0, dtype=bool)
+    rms = np.sqrt(np.mean(audio[: nf * frame].reshape(nf, frame) ** 2, axis=1) + 1e-12)
+    db = 20.0 * np.log10(rms)
+    quiet = db < float(np.percentile(db, 90)) - float(rel_db)
+    need = max(1, int(round(min_sec / 0.02)))
+    out = np.zeros(nf, dtype=bool)
+    i = 0
+    while i < nf:
+        if not quiet[i]:
+            i += 1
+            continue
+        j = i
+        while j < nf and quiet[j]:
+            j += 1
+        if j - i >= need:
+            out[i:j] = True
+        i = j
     return out
 
 

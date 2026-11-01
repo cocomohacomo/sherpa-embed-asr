@@ -125,7 +125,8 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  * but do not fail). Keys (defaults = Python reference):
  *   embedding_model, segmentation_model      (paths; "" = off/fallback)
  *   early_commit_sec=8  early_commit_guard_sec=1  early_commit_quiet_db=35
- *   vad_threshold=0.35 vad_min_silence=0.25 vad_min_speech=0.1
+ *   vad_threshold=0.35 vad_min_silence=0.5 vad_min_speech=0.1
+ *   early_commit_force_factor=1.5  pause_change_threshold=0 (off)
  *   speech_pad_sec=0.35  punctuation=model|rule|off  punct_model=<tsv>
  *   similarity_threshold=0.35 sticky_similarity=0.2 change_threshold=0.3
  *   change_detection=1 seg_overlap=1 seg_aizuchi=1

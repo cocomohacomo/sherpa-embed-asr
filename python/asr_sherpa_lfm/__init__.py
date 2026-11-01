@@ -20,7 +20,7 @@ from .recorder import AudioRecorder
 from .session import PushResult, SessionStatus, StreamingSession
 from .textpost import TermDictionary, punctuate_rule
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 
 __all__ = [
     "SimulateStreamingAsr",
