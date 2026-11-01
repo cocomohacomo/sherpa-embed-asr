@@ -36,12 +36,30 @@ def _sherpa_lib() -> str:
     return str(Path(spec.origin).parent / "lib") if spec and spec.origin else ""
 
 
-def _rows_native(wav: Path) -> list[tuple]:
+DICT_ENTRIES = [
+    {"term": "句読点", "aliases": ["くとうてん"]},
+    {"term": "クバネティス", "aliases": []},
+    {"term": "Kubernetes", "reading": "くーべるねてす"},
+    {"term": "YouTube", "aliases": ["ユーチューブ"]},
+    {"term": "ガーデニング", "aliases": []},
+    {"term": "ガーデンニング", "aliases": []},
+    {"term": "高田馬場", "reading": "たかだのばば"},
+]
+
+
+def _write_dict(tmpdir: str) -> str:
+    path = os.path.join(tmpdir, "terms.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(DICT_ENTRIES, fh, ensure_ascii=False)
+    return path
+
+
+def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
     env = dict(os.environ)
     env["LD_LIBRARY_PATH"] = f"{REPO / 'build'}:{_sherpa_lib()}:" + env.get("LD_LIBRARY_PATH", "")
     opts = (
         f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;"
-        f"punct_model={REPO / 'configs/punct_ja_cv.tsv'}"
+        f"punct_model={REPO / 'configs/punct_ja_cv.tsv'}" + extra
     )
     out = subprocess.run(
         [str(BIN), str(wav), "--diarization", "--options", opts,
@@ -61,7 +79,7 @@ def _rows_native(wav: Path) -> list[tuple]:
     return rows
 
 
-def _rows_python(wav: Path) -> list[tuple]:
+def _rows_python(wav: Path, dictionary: str = "") -> list[tuple]:
     from asr_sherpa_lfm.der_eval import _read_wav_f32
     from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
@@ -69,6 +87,7 @@ def _rows_python(wav: Path) -> list[tuple]:
     cfg.emit_partials = False
     cfg.parallel_workers = 1
     cfg.embedding_model = str(EMB)
+    cfg.dictionary_path = dictionary
     events: list[dict] = []
     eng = SimulateStreamingAsr(cfg.resolve(REPO), on_event=events.append)
     eng.init()
@@ -98,6 +117,142 @@ class NativeEquivalenceTests(unittest.TestCase):
         for wav in WAVS:
             with self.subTest(wav=wav.name):
                 self.assertEqual(_rows_native(wav), _rows_python(wav))
+
+    def test_native_dictionary_hotwords_equal_python(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_dict(tmp)
+            wav = WAVS[1]
+            self.assertEqual(_rows_native(wav, f";dictionary={path}"), _rows_python(wav, path))
+
+
+def write_two_voice_wav(path: Path) -> None:
+    """Two ReazonSpeech test voices, 0.2 s apart (< VAD min_silence)."""
+    import wave
+
+    import numpy as np
+
+    from asr_sherpa_lfm.der_eval import _read_wav_f32
+
+    def trim(a):  # noqa: ANN001, ANN202
+        e = np.convolve(a**2, np.ones(160) / 160, "same")
+        i = np.where(e > 1e-4)[0]
+        return a[i[0] : i[-1]]
+
+    clips = [trim(_read_wav_f32(ASR.parent / f"test_wavs/{k}.wav")[0]) for k in (2, 3)]
+    gap = np.zeros(int(0.2 * 16000), np.float32)
+    pcm = np.concatenate([gap, clips[0], gap, clips[1], gap, clips[0], np.zeros(16000, np.float32)])
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes((np.clip(pcm, -1, 1) * 32767).astype("<i2").tobytes())
+
+
+@unittest.skipUnless(
+    BIN.is_file() and EMB.is_file() and SEG.is_file() and (ASR.parent / "test_wavs/3.wav").is_file(),
+    "native build or models missing",
+)
+class TurnCommitTests(unittest.TestCase):
+    def test_turn_commit_finalizes_head_early_and_native_matches(self) -> None:
+        import tempfile
+
+        from asr_sherpa_lfm.der_eval import _read_wav_f32
+        from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "two_voices.wav"
+            write_two_voice_wav(wav)
+            cfg = AsrHarnessConfig.from_json(REPO / "configs/asr_diarization.json")
+            cfg.emit_partials = False
+            cfg.parallel_workers = 1
+            cfg.embedding_model = str(EMB)
+            eng = SimulateStreamingAsr(cfg.resolve(REPO))
+            emitted: list[tuple[float, float]] = []
+            eng.on_event = lambda ev: emitted.append((eng._ring.end / 16000, ev["speech_t1"])) if ev["type"] == "final" else None
+            eng.init()
+            pcm, _ = _read_wav_f32(wav)
+            for i in range(0, pcm.size, 1600):
+                eng.push_pcm(pcm[i : i + 1600])
+            eng.flush()
+            self.assertGreaterEqual(eng._turn_commits, 1)
+            # First voice (ends ~4 s) is final ~2 s later, not at segment end.
+            self.assertLess(emitted[0][0] - emitted[0][1], 2.6)
+            self.assertEqual(_rows_native(wav), _rows_python(wav))
+
+
+LIB = REPO / "build" / "libasr_sherpa_lfm.so"
+
+
+@unittest.skipUnless(LIB.is_file(), "native library not built")
+class DictionaryParityTests(unittest.TestCase):
+    CASES = [
+        "クバネテスとくとうてんとクーベルネテスとテレビとクバネティス",
+        "ユーチューブチャンネルでユーチューブを見る",
+        "ガーデニングとガーデンニングとガーデェニング",
+        "タカダノババ駅とタカダノバハ",
+        "abcくとうてんxyz、ガーデニンゴ。",
+        "",
+        "アイウ",
+    ]
+
+    def test_native_dictionary_equals_python(self) -> None:
+        import ctypes
+        import tempfile
+
+        from asr_sherpa_lfm.textpost import TermDictionary
+
+        lib = ctypes.CDLL(str(LIB))
+        lib.asr_dictionary_apply.restype = ctypes.c_int
+        lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_dict(tmp)
+            py = TermDictionary.load(path)
+            buf = ctypes.create_string_buffer(4096)
+            for text in self.CASES:
+                with self.subTest(text=text):
+                    n = lib.asr_dictionary_apply(path.encode(), text.encode(), buf, len(buf))
+                    self.assertGreaterEqual(n, 0, buf.value.decode())
+                    self.assertEqual(buf.value.decode("utf-8"), py.apply(text))
+
+
+class InstallRootTests(unittest.TestCase):
+    def test_discovery_order_and_validation(self) -> None:
+        import tempfile
+
+        from asr_sherpa_lfm.install_root import discover_install_root, validate_bundle
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(discover_install_root(tmp), Path(tmp))
+            old = os.environ.get("ASR_SHERPA_LFM_ROOT")
+            os.environ["ASR_SHERPA_LFM_ROOT"] = tmp
+            try:
+                self.assertEqual(discover_install_root(), Path(tmp))
+                self.assertTrue(any(p.startswith("missing:") for p in validate_bundle()))
+            finally:
+                if old is None:
+                    os.environ.pop("ASR_SHERPA_LFM_ROOT")
+                else:
+                    os.environ["ASR_SHERPA_LFM_ROOT"] = old
+        # The dev checkout itself is a valid root when models are fetched.
+        if (REPO / "models/silero_vad.int8.onnx").is_file():
+            self.assertEqual(discover_install_root(), REPO)
+
+
+@unittest.skipUnless((REPO / "dist/asr-sherpa-lfm/bin/asr_bundle_check").is_file(), "distro not packed")
+class DistroTests(unittest.TestCase):
+    def test_packed_distro_runs_in_clean_env_from_any_cwd(self) -> None:
+        dist = REPO / "dist/asr-sherpa-lfm"
+        env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp"}
+        check = subprocess.run([str(dist / "bin/asr_bundle_check")], env=env, cwd="/", capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stdout)
+        out = subprocess.run(
+            [str(dist / "bin/asr_events_jsonl"), str(WAVS[1]), "--diarization", "--options", "emit_partials=0"],
+            env=env, cwd="/", capture_output=True, text=True, check=True,
+        ).stdout
+        finals = [json.loads(x) for x in out.splitlines() if '"final"' in x]
+        self.assertTrue(finals and all(f["spk_id"] for f in finals))
 
 
 if __name__ == "__main__":

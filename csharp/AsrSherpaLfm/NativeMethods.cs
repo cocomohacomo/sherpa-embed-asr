@@ -84,6 +84,25 @@ internal static class NativeMethods
         AsrPolishLevel level,
         IntPtr utf8Text);
 
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_bundle_check(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? root,
+        byte[] missing,
+        int missingLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_dictionary_apply(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string dictionaryPath,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string text,
+        byte[] output,
+        int outputLen);
+
+    public static string Utf8ZToString(byte[] buffer)
+    {
+        var n = Array.IndexOf(buffer, (byte)0);
+        return Encoding.UTF8.GetString(buffer, 0, n < 0 ? buffer.Length : n);
+    }
+
     public static string PtrToUtf8(IntPtr ptr)
     {
         if (ptr == IntPtr.Zero)

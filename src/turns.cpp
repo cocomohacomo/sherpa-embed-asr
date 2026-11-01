@@ -183,6 +183,15 @@ std::string PunctModelNative::Punctuate(const std::string& text, const std::vect
   return ruled;
 }
 
+std::u32string PlainChars(const std::string& text) {
+  std::u32string out;
+  for (char32_t c : ToU32(text))
+    if (!IsStrip(c) && !(c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0B || c == 0x0C ||
+                         c == 0x3000 || c == 0xA0))
+      out.push_back(c);
+  return out;
+}
+
 std::string TrimAscii(const std::string& s) {
   size_t a = 0, b = s.size();
   while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\n' || s[a] == '\r')) ++a;

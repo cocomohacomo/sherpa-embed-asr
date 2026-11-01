@@ -15,6 +15,7 @@ from .pipeline import AsrHarnessConfig, PcmRing, SimulateStreamingAsr, build_dia
 
 from .errors import AsrLfmError, Diagnostic, ModelNotReadyError
 from .journal import Journal, recover_segments
+from .install_root import discover_install_root, validate_bundle
 from .live import LiveTranscriber
 from .recorder import AudioRecorder
 from .session import PushResult, SessionStatus, StreamingSession
@@ -44,6 +45,8 @@ __all__ = [
     "merge_speaker_turns",
     "StreamingSession",
     "LiveTranscriber",
+    "discover_install_root",
+    "validate_bundle",
     "AudioRecorder",
     "Journal",
     "recover_segments",

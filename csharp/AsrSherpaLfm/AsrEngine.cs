@@ -1,3 +1,4 @@
+using System.Text;
 using System.Runtime.InteropServices;
 
 namespace AsrSherpaLfm;
@@ -35,6 +36,28 @@ public sealed class AsrEngine : IDisposable
     }
 
     public static string Version => NativeMethods.LibraryVersion();
+
+    /// <summary>Files missing from the install bundle (empty = complete).</summary>
+    public static string[] BundleCheck(string? root = null)
+    {
+        var buf = new byte[8192];
+        var n = NativeMethods.asr_bundle_check(root, buf, buf.Length);
+        return n == 0
+            ? Array.Empty<string>()
+            : NativeMethods.Utf8ZToString(buf).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>Apply a suite-format term dictionary (aliases + katakana fuzzy).</summary>
+    public static string ApplyDictionary(string dictionaryPath, string text)
+    {
+        var buf = new byte[Math.Max(256, Encoding.UTF8.GetByteCount(text) * 4 + 64)];
+        var n = NativeMethods.asr_dictionary_apply(dictionaryPath, text, buf, buf.Length);
+        if (n < 0)
+        {
+            throw new InvalidOperationException(NativeMethods.Utf8ZToString(buf));
+        }
+        return NativeMethods.Utf8ZToString(buf);
+    }
 
     public static bool PolishAvailable => NativeMethods.asr_polish_available() != 0;
 

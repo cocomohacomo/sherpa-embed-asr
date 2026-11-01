@@ -188,6 +188,39 @@ class TextPostTests(unittest.TestCase):
         # Katakana alias does not fire inside a longer katakana word.
         self.assertEqual(d.apply("ユーチューブチャンネル"), "ユーチューブチャンネル")
 
+    def test_dictionary_fuzzy_katakana_and_reading(self) -> None:
+        d = self._dict(
+            [
+                {"term": "クバネティス"},
+                {"term": "高田馬場", "reading": "たかだのばば"},
+                {"term": "ガーデニング"},
+                {"term": "ガーデンニング"},
+                {"term": "テレビ"},  # < 4 chars: exact only
+            ]
+        )
+        self.assertEqual(d.terms[:2], ["クバネティス", "高田馬場"])
+        self.assertEqual(d.apply("クバネテスの設定"), "クバネティスの設定")
+        self.assertEqual(d.apply("タカダノバハ駅"), "高田馬場駅")
+        # Equidistant to two keys → unchanged; short runs never fuzzy.
+        self.assertEqual(d.apply("ガーデェニング"), "ガーデェニング")
+        self.assertEqual(d.apply("テレベ"), "テレベ")
+        # Whole-run only: a longer katakana word is left alone.
+        self.assertEqual(d.apply("クバネテスクラスタ"), "クバネテスクラスタ")
+
+    def test_hotwords_follow_dictionary_and_vocab(self) -> None:
+        from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+
+        tokens = Path(__file__).resolve().parents[2] / (
+            "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
+        )
+        if not tokens.is_file():
+            self.skipTest("ASR tokens missing")
+        eng = SimulateStreamingAsr(AsrHarnessConfig(tokens=str(tokens)))
+        eng._dictionary = self._dict([{"term": "句読点"}, {"term": "kubernetes"}, {"term": "😀絵"}])
+        self.assertEqual(eng._build_hotwords().split("\n"), ["句読点", "kubernetes"])
+        eng.config.hotwords_score = 0.0
+        self.assertEqual(eng._build_hotwords(), "")
+
     def test_dictionary_format_errors(self) -> None:
         with self.assertRaises(DictionaryFormatError):
             self._dict([{"term": "x", "aliases": "notalist"}])

@@ -71,6 +71,8 @@ class PunctModelNative {
   bool Loaded() const { return loaded_; }
   /** text: raw ASR output; char_times: start time per non-punct char. */
   std::string Punctuate(const std::string& text, const std::vector<float>& char_times) const;
+  /** Sentence-end probability after @p left (python PunctModel._end_prob). */
+  double EndProb(const std::u32string& left, int32_t* evidence = nullptr) const;
 
   double comma_threshold = -2.0, pause_weight = 3.0, pause_floor = 0.15;
   double period_threshold = 2.0, period_pause_weight = 10.0, period_pause_floor = 0.25;
@@ -86,12 +88,14 @@ class PunctModelNative {
   std::unordered_map<std::string, std::array<int32_t, 3>> table_; /* "order\tkey" */
   const std::array<int32_t, 3>* Find(const char* order, const std::string& key) const;
   void Probs(const std::u32string& left, const std::u32string& right, double p[3]) const;
-  double EndProb(const std::u32string& left, int32_t* evidence = nullptr) const;
 };
 
 /** Per-character start times from sherpa tokens (python char_start_times). */
 std::vector<float> CharStartTimes(const std::vector<std::string>& tokens,
                                   const std::vector<float>& timestamps);
+
+/** Characters of @p text without punctuation / whitespace (char_times order). */
+std::u32string PlainChars(const std::string& text);
 
 /** Append 。 / ？ to an unpunctuated utterance (python textpost.punctuate_rule). */
 std::string PunctuateRule(const std::string& text);

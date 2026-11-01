@@ -74,7 +74,10 @@ class Engine {
   std::string last_polish_text_;  /* backing store for async event text */
 
   void Emit(const AsrEvent& event);
-  void DecodePartial(const std::vector<float>& pcm, double t0, double t1);
+  void DecodePartial(const std::vector<float>& pcm, double t0, double t1, int64_t origin);
+  void MaybeSentenceCommit(int64_t end);
+  void MaybeTurnCommit(int64_t end);
+  int64_t TakePreroll(int64_t start);
   void FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_start,
                     int64_t pad_end, const std::vector<float>* fallback);
   void FinalizeAudio(const std::vector<float>& audio, double audio_t0,

@@ -43,6 +43,7 @@
     "sticky_similarity": 0.30,
     "speaker_memory": 50,
     "speaker_gap_seconds": 2.5,
+    "sticky_max_sec": 2.0,
     "change_detection": true,
     "change_threshold": 0.35,
     "change_window_sec": 1.5,

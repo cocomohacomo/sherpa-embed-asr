@@ -1,44 +1,86 @@
 #!/usr/bin/env bash
-# Build a Windows/Linux 配布セット layout under dist/asr-sherpa-lfm/
+# Build a self-contained, offline distribution of the C ABI library.
+#
+#   SHERPA_ONNX_ROOT=<sherpa-onnx with include/ + lib/> ./scripts/pack_distro.sh [--no-models] [--out DIR]
+#
+# Layout (no network, no Python, no LD_LIBRARY_PATH needed at run time):
+#   <out>/lib/        libasr_sherpa_lfm + bundled sherpa-onnx C API + onnxruntime ($ORIGIN rpath)
+#   <out>/bin/        asr_bundle_check, asr_events_jsonl, asr_demo_file
+#   <out>/include/    asr_c_api.h (+ internal headers)
+#   <out>/models/     only the files the default configuration loads
+#   <out>/configs/    product configs + punctuation model (punct_ja_cv.tsv)
+#   <out>/csharp/     P/Invoke bindings
+#   <out>/licenses/   third-party notices
+#   <out>/asr_sherpa_lfm_manifest.json   version + sha256 of every file (install-root marker)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/dist/asr-sherpa-lfm"
+WITH_MODELS=1
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --no-models) WITH_MODELS=0 ;;
+    --out) OUT="$2"; shift ;;
+    *) echo "unknown arg $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+if [[ -z "${SHERPA_ONNX_ROOT:-}" ]]; then
+  echo "SHERPA_ONNX_ROOT must point at sherpa-onnx (include/sherpa-onnx/c-api/c-api.h + lib/)" >&2
+  exit 2
+fi
+
+BUILD="$ROOT/build-dist"
+cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
+grep -q "ASR_SHERPA_LFM_HAS_SHERPA:INTERNAL=1\|sherpa-onnx found" "$BUILD/CMakeCache.txt" 2>/dev/null || true
+cmake --build "$BUILD" --parallel >/dev/null
 rm -rf "$OUT"
-mkdir -p "$OUT"/{bin,include,configs,python,benchmark,docs,scripts,models,licenses}
+cmake --install "$BUILD" --prefix "$OUT" >/dev/null
+rm -rf "$OUT/share"
 
-cp -a "$ROOT/include/asr_sherpa_lfm" "$OUT/include/"
-cp -a "$ROOT/configs/." "$OUT/configs/"
-cp -a "$ROOT/python/." "$OUT/python/"
-cp -a "$ROOT/benchmark/." "$OUT/benchmark/"
-cp -a "$ROOT/docs/." "$OUT/docs/"
-cp -a "$ROOT/scripts/." "$OUT/scripts/"
+mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs"
+cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config "$ROOT/configs/punct_ja_cv.tsv" "$OUT/configs/"
+cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
+cp -a "$ROOT/csharp/AsrSherpaLfm" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
-cp "$ROOT/CMakeLists.txt" "$OUT/" 2>/dev/null || true
+cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
 
-# Suite UI licenses + Windows launchers at distro root
-if [[ -d "$ROOT/benchmark/licenses" ]]; then
-  cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
-fi
-if [[ -d "$ROOT/benchmark/launchers" ]]; then
-  cp -a "$ROOT/benchmark/launchers/"*.cmd "$OUT/" 2>/dev/null || true
+if [[ "$WITH_MODELS" == 1 ]]; then
+  M="$ROOT/models"
+  ASR="sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+  SEG="sherpa-onnx-pyannote-segmentation-3-0"
+  mkdir -p "$OUT/models/$ASR" "$OUT/models/$SEG"
+  for f in silero_vad.int8.onnx 3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx; do
+    cp "$M/$f" "$OUT/models/"
+  done
+  for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.onnx joiner-epoch-99-avg-1.int8.onnx tokens.txt README.md; do
+    cp "$M/$ASR/$f" "$OUT/models/$ASR/"
+  done
+  for f in model.onnx LICENSE README.md; do
+    cp "$M/$SEG/$f" "$OUT/models/$SEG/"
+  done
 fi
 
-if [[ -f "$ROOT/models/README.md" ]]; then
-  cp "$ROOT/models/README.md" "$OUT/models/"
-fi
-printf '%s\n' "Run scripts/fetch_models.sh (or windows/fetch_models.ps1) before benchmark." \
-  "Do NOT vendor CC BY-NC suite samples." \
-  > "$OUT/models/FETCH_ME.txt"
-
-if [[ -d "$ROOT/build" ]]; then
-  find "$ROOT/build" -maxdepth 1 \( \
-      -name 'libasr_sherpa_lfm.so*' -o -name 'asr_sherpa_lfm.dll' \
-      -o -name 'asr_demo_file' -o -name 'asr_demo_file.exe' \
-    \) 2>/dev/null | while read -r f; do
-      cp -a "$f" "$OUT/bin/" || true
-    done
-fi
+# Manifest = install-root marker + integrity list.
+VERSION="$(grep -o '"[0-9.]*-phase[0-9]*"' "$ROOT/src/engine.cpp" | head -1 | tr -d '"')"
+python3 - "$OUT" "$VERSION" "$WITH_MODELS" <<'PY'
+import hashlib, json, os, sys
+out, version, with_models = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+files = []
+for dirpath, _, names in os.walk(out):
+    for n in sorted(names):
+        p = os.path.join(dirpath, n)
+        rel = os.path.relpath(p, out)
+        h = hashlib.sha256()
+        with open(p, "rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                h.update(block)
+        files.append({"path": rel, "bytes": os.path.getsize(p), "sha256": h.hexdigest()})
+manifest = {"name": "asr-sherpa-lfm", "version": version, "models_included": with_models,
+            "files": sorted(files, key=lambda f: f["path"])}
+with open(os.path.join(out, "asr_sherpa_lfm_manifest.json"), "w", encoding="utf-8") as fh:
+    json.dump(manifest, fh, indent=1)
+print(f"manifest: {len(files)} files, {sum(f['bytes'] for f in files) / 1e6:.0f} MB")
+PY
 
 echo "Distro staged at $OUT"
-echo "Launch (after fetch_models): python benchmark/asr_bench.py --console"
-find "$OUT" -maxdepth 2 -type f | head -80
+"$OUT/bin/asr_bundle_check" || true
