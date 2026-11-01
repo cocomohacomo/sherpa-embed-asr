@@ -95,8 +95,9 @@ ASR_FETCH_EMBEDDING=1 ./scripts/fetch_models.sh
 python -m asr_sherpa_lfm.harness testdata/fixtures/multi_spk_synth_16k.wav \
   --root . --provider cpu --config configs/asr_diarization.json
 
-# Bench UI with speaker labels
-python benchmark/asr_bench.py --console --diarization
+# Bench UI (speaker labels + punctuation ON by default)
+python benchmark/asr_bench.py --console
+# ASR-only (no diarization): python benchmark/asr_bench.py --console --no-diarization
 
 # Product E2E (embedding)
 python -m asr_sherpa_lfm.der_eval --backend embedding \

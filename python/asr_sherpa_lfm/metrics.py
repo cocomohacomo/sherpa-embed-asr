@@ -94,6 +94,8 @@ class RtfAccumulator:
     provider_used: str = ""
     fell_back_to_cpu: bool = False
     diarization_wall_sec: float = 0.0
+    # Pause-aware / rule punctuation wall (shown as UI "整形（句読点など）").
+    punctuation_wall_sec: float = 0.0
 
     def add(
         self,
@@ -116,6 +118,17 @@ class RtfAccumulator:
         """Accumulate embedding + clustering wall time (finals only)."""
         if wall_sec > 0:
             self.diarization_wall_sec += float(wall_sec)
+
+    def add_punctuation_wall(self, wall_sec: float) -> None:
+        """Accumulate text post-process (句読点) wall time."""
+        if wall_sec > 0:
+            self.punctuation_wall_sec += float(wall_sec)
+
+    def clear_run(self) -> None:
+        """Drop per-run samples / side walls; keep provider flags."""
+        self.samples.clear()
+        self.diarization_wall_sec = 0.0
+        self.punctuation_wall_sec = 0.0
 
     @property
     def audio_sec_total(self) -> float:
@@ -150,6 +163,7 @@ class RtfAccumulator:
             "audio_sec": self.audio_sec_total,
             "wall_sec": self.wall_sec_total,
             "diarization_wall_sec": self.diarization_wall_sec,
+            "punctuation_wall_sec": self.punctuation_wall_sec,
             "rtf": self.rtf,
             "rtf_combined": self.rtf_combined,
             "rtf_warn_threshold": self.warn_threshold,
