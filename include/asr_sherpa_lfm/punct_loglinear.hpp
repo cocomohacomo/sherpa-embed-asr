@@ -1,0 +1,94 @@
+/**
+ * @file punct_loglinear.hpp
+ * @brief Phase 18 conversational punctuation: hashed-feature log-linear model.
+ *
+ * Replaces the Phase 14 count table for meetings / everyday conversation.
+ * Two multinomial logistic models over character features of the
+ * punctuation-free ASR text (python reference: punct_model.LogLinearPunct):
+ *
+ *  - inner (boundary after char i): {none, 、, 。, ？}; features are left
+ *    1–4 / right 1–3 character n-grams, left×right pairs, the character-class
+ *    pattern and position buckets;
+ *  - end (after the last char): {。, ？, continue}; left 1–5 grams + class.
+ *
+ * Feature strings are hashed with FNV-1a (32 bit) into 2^B buckets; the
+ * model file is dense float16 ("PUNCTLL1", little endian: uint32 buckets,
+ * inner[buckets][4], end[buckets][3]). Pause length
+ * between characters (sherpa token times) adds a per-class log-odds bonus.
+ * Dependency-free; the trainer is apps/punct_loglinear_tool.cpp.
+ */
+#ifndef ASR_SHERPA_LFM_PUNCT_LOGLINEAR_HPP_
+#define ASR_SHERPA_LFM_PUNCT_LOGLINEAR_HPP_
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace asr_sherpa_lfm {
+
+/** Decision parameters (tuned on dev splits, docs/PHASE18). */
+struct LogLinearPunctParams {
+  double comma_threshold = -1.5;     /* log P(、)/P(none) + pause bonus > thr */
+  double period_threshold = 1.0;     /* log P(。|？)/P(none) + bonus > thr */
+  double pause_weight = 9.0;         /* comma bonus per second beyond floor */
+  double pause_floor = 0.15;
+  double period_pause_weight = 16.0; /* sentence-end bonus per second */
+  double period_pause_floor = 0.25;
+  double question_bias = 1.5;        /* added to ？ vs 。 when both pass */
+  double final_question_threshold = 0.5; /* log P(？)/P(。) at the end (or か-tail rule) */
+  double final_cont_threshold = 18.0;    /* log P(cont)/P(end) → 「、」 */
+  bool final_comma = true;
+  int32_t min_gap = 2; /* chars between two marks / from either end */
+};
+
+class LogLinearPunct {
+ public:
+  static constexpr uint32_t kDefaultBuckets = 1u << 18;
+  static constexpr int kInner = 4; /* none, 、, 。, ？ */
+  static constexpr int kEnd = 3;   /* 。, ？, cont */
+
+  bool Load(const std::string& path, std::string* error);
+  bool Save(const std::string& path) const;
+  bool Loaded() const { return loaded_; }
+
+  /** Punctuation-free chars + inner labels (0 none 1 、 2 。 3 ？) + final label. */
+  static void Boundaries(const std::u32string& text, std::u32string* plain,
+                         std::vector<int>* labels);
+  void InnerFeatures(const std::u32string& s, size_t i, std::vector<uint32_t>* out) const;
+  void EndFeatures(const std::u32string& s, std::vector<uint32_t>* out) const;
+  /** FNV-1a 32 of the UTF-8 feature string, masked to buckets (power of 2). */
+  static uint32_t Hash(const std::string& feature, uint32_t buckets);
+
+  /** Log-probabilities. */
+  void Inner(const std::u32string& s, size_t i, double lp[kInner]) const;
+  void End(const std::u32string& s, double lp[kEnd]) const;
+
+  /** Insert marks into raw ASR text; times = start time per plain char. */
+  std::u32string Punctuate(const std::u32string& plain, const std::vector<float>& times,
+                           const LogLinearPunctParams& p, bool final_mark) const;
+
+  /** Training (multinomial LR, Adagrad). texts: punctuated UTF-32 lines. */
+  struct TrainOptions {
+    int epochs = 3;
+    double lr = 0.2;
+    double l2 = 1e-7;
+    int min_count = 3;
+    uint64_t seed = 17;
+    uint32_t buckets = kDefaultBuckets;
+  };
+  void Train(const std::vector<std::u32string>& texts, const TrainOptions& opt);
+
+  /** For sentence_commit: P(sentence end after s). */
+  double EndProbability(const std::u32string& s) const;
+
+ private:
+  bool loaded_ = false;
+  uint32_t buckets_ = kDefaultBuckets;
+  std::vector<float> inner_; /* buckets_ * kInner */
+  std::vector<float> end_;   /* buckets_ * kEnd */
+};
+
+}  // namespace asr_sherpa_lfm
+
+#endif  /* ASR_SHERPA_LFM_PUNCT_LOGLINEAR_HPP_ */

@@ -11,6 +11,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "asr_sherpa_lfm/punct_loglinear.hpp"
+
 namespace asr_sherpa_lfm {
 
 struct TurnOptionsNative {
@@ -64,11 +66,14 @@ class SpeakerTurnMergerNative {
   TurnEventNative Snap(const char* kind, int32_t idx) const;
 };
 
-/** Pause-aware lexical punctuation (python punct_model.PunctModel). */
+/** Pause-aware lexical punctuation (python punct_model.PunctModel, or the
+ *  Phase 18 log-linear model when the file starts with "PUNCTLL1"). */
 class PunctModelNative {
  public:
   bool Load(const std::string& tsv_path, std::string* error);
   bool Loaded() const { return loaded_; }
+  bool IsLogLinear() const { return loglinear_.Loaded(); }
+  LogLinearPunctParams loglinear_params;
   /** text: raw ASR output; char_times: start time per non-punct char. */
   std::string Punctuate(const std::string& text, const std::vector<float>& char_times) const;
   /** Sentence-end probability after @p left (python PunctModel._end_prob). */
@@ -84,6 +89,7 @@ class PunctModelNative {
 
  private:
   bool loaded_ = false;
+  LogLinearPunct loglinear_;
   double prior_[3] = {0.9, 0.08, 0.02};
   std::unordered_map<std::string, std::array<int32_t, 3>> table_; /* "order\tkey" */
   const std::array<int32_t, 3>* Find(const char* order, const std::string& key) const;

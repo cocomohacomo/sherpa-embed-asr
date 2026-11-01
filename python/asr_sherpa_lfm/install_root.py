@@ -24,7 +24,7 @@ REQUIRED_FILES = (
     "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt",
     "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
     "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
-    "configs/punct_ja_cv.tsv",
+    "configs/punct_ja_conv.bin",
 )
 
 

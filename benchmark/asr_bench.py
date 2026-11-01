@@ -93,6 +93,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="話者ラベル OFF（asr_default.json / CER 比較用）",
     )
+    parser.add_argument(
+        "--dictionary",
+        metavar="JSON",
+        help="用語辞書（suite 形式 [{term, reading, aliases}]）。既定: ASR_DICTIONARY → configs/terms.json",
+    )
+    parser.add_argument(
+        "--hotwords-score",
+        type=float,
+        default=None,
+        help="辞書の用語をデコーダで優先する強さ（既定 1.5、0 = 置換のみ）",
+    )
     args = parser.parse_args(argv)
 
     device = str(args.asr_device).upper()
@@ -108,10 +119,14 @@ def main(argv: list[str] | None = None) -> int:
         enable_dia = True
         os.environ.setdefault("ASR_ENABLE_DIARIZATION", "1")
 
+    if args.dictionary or args.hotwords_score is not None:
+        from zipformer_pipeline import set_dictionary
+
+        # Runtime setting: the web / console screens can replace it later.
+        set_dictionary(args.dictionary, args.hotwords_score)
+
     def _factory(dev: str):
-        return zipformer_pipeline_factory(
-            dev, enable_diarization=enable_dia
-        )
+        return zipformer_pipeline_factory(dev, enable_diarization=enable_dia)
 
     host = EngineHost(
         pipeline_factory=_factory,

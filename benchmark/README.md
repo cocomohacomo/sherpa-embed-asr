@@ -54,6 +54,30 @@ python -m pip install sounddevice
 - サンプリングレートは **任意**（内部で **16 kHz モノラル**へリサンプル・ダウンミックス）
 - 旧実装の「16 kHz WAV のみ」制約は撤廃
 
+## 用語辞書（Phase 18）
+
+固有名詞・専門用語を suite 形式の JSON で渡すと、別名の置換・カタカナのあいまい補正に加えて、
+用語を認識時に優先します（ホットワード、modified_beam_search）。
+
+```json
+[
+  {"term": "クバネティス", "reading": "くばねてぃす", "aliases": ["クーバネティス"]},
+  {"term": "高田馬場", "reading": "たかだのばば"}
+]
+```
+
+| 方法 | 指定 |
+|------|------|
+| ブラウザ版 | 「動作条件」タブの **用語辞書** パネルで JSON を選んで「適用」（エンジンを読み直す）・「解除」 |
+| コンソール版 | メニュー `8) 用語辞書を指定 / 解除` |
+| 起動オプション（全モード） | `python benchmark/asr_bench.py --web --dictionary terms.json --hotwords-score 1.5` |
+| 環境変数 | `ASR_DICTIONARY=terms.json`、`ASR_HOTWORDS_SCORE=1.5` |
+| 置くだけ | `configs/terms.json` があれば自動で使う |
+| RTF CLI | `python benchmark/run_benchmark.py --wav a.wav --dictionary terms.json`（`compare.json` に辞書と件数を記録） |
+
+優先順位: 画面での指定 → 起動オプション → 環境変数 → `configs/terms.json`。ホットワードの強さは 0〜10
+（既定 1.5、0 は置換・補正のみ）。辞書の形式が誤っていれば画面にエラーを出し、エンジンは辞書なしで動きます。
+
 ## 環境変数
 
 | 変数 | 意味 |
@@ -64,6 +88,7 @@ python -m pip install sounddevice
 | `ASR_CONFIG` | 明示 ASR JSON（例: `configs/asr_diarization.json`） |
 | `ASR_ENABLE_DIARIZATION` | ランチャ既定 `1`（`asr_diarization.json`）。`0` / `--no-diarization` で OFF |
 | `ASR_FETCH_EMBEDDING` | `1` で 3D-Speaker ONNX を fetch（opt-in） |
+| `ASR_DICTIONARY` / `ASR_HOTWORDS_SCORE` | 用語辞書 JSON / ホットワードの強さ（上記） |
 | `OPENVINO_DISABLE_TELEMETRY` | `1`（ランチャが設定） |
 
 Suite UI の話者ラベルは**既定 ON**（句読点モデルも `asr_diarization.json` / `asr_default.json` で ON）。

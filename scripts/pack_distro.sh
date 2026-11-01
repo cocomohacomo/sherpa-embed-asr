@@ -8,7 +8,7 @@
 #   <out>/bin/        asr_bundle_check, asr_events_jsonl, asr_demo_file
 #   <out>/include/    asr_c_api.h (+ internal headers)
 #   <out>/models/     only the files the default configuration loads
-#   <out>/configs/    product configs + punctuation model (punct_ja_cv.tsv)
+#   <out>/configs/    product configs + punctuation models (punct_ja_conv.bin, CC0 alt punct_ja_cv.tsv)
 #   <out>/csharp/     P/Invoke bindings
 #   <out>/licenses/   third-party notices
 #   <out>/asr_sherpa_lfm_manifest.json   version + sha256 of every file (install-root marker)
@@ -38,7 +38,7 @@ cmake --install "$BUILD" --prefix "$OUT" >/dev/null
 rm -rf "$OUT/share"
 
 mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs"
-cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config "$ROOT/configs/punct_ja_cv.tsv" "$OUT/configs/"
+cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" "$OUT/configs/"
 cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
 cp -a "$ROOT/csharp/AsrSherpaLfm" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"

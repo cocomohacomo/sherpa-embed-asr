@@ -97,6 +97,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(host.system(refresh=query.get("refresh") == ["1"]))
             elif url.path == "/api/state":
                 self._json(host.state())
+            elif url.path == "/api/dictionary":
+                self._json(host.dictionary_state())
             elif url.path == "/api/live":
                 self._json(
                     host.live_state(
@@ -132,9 +134,17 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/api/transcribe":
                 self._upload()
                 return
-            body = self._read_json()
+            # Term dictionaries can be large (thousands of entries).
+            body = self._read_json(4 * 1024 * 1024 if path == "/api/dictionary" else 64 * 1024)
             if path == "/api/turns/options":
                 self._json({"ok": True, "turn_options": host.set_turn_options(body)})
+                return
+            if path == "/api/dictionary":
+                score = body.get("hotwords_score")
+                content = None if body.get("clear") else body.get("content")
+                if content is None and not body.get("clear"):
+                    raise ValueError("辞書ファイルの中身がありません。")
+                self._json(host.set_dictionary(content, None if score in (None, "") else float(score)))
                 return
             if path == "/api/engine":
                 host.load(str(body.get("device", "AUTO")))
@@ -213,11 +223,11 @@ class _Handler(BaseHTTPRequestHandler):
         with path.open("rb") as handle:
             shutil.copyfileobj(handle, self.wfile, _CHUNK)
 
-    def _read_json(self) -> dict[str, Any]:
+    def _read_json(self, limit: int = 64 * 1024) -> dict[str, Any]:
         length = _int(self.headers.get("Content-Length", "0"))
         if length <= 0:
             return {}
-        if length > 64 * 1024:
+        if length > limit:
             raise ValueError("要求が大きすぎます。")
         data = json.loads(self.rfile.read(length).decode("utf-8"))
         if not isinstance(data, dict):
