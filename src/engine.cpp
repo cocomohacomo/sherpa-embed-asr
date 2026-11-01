@@ -93,6 +93,7 @@ struct EngineOptionsNative {
   bool turn_commit = true;
   /* Phase 17: asr_unit=segment|piece, asr_split_shift_sec */
   bool segment_decode = true;
+  bool relabel_on_flush = true;
   double asr_split_shift_sec = 0.0;
   double turn_commit_window_sec = 1.5;
   float turn_commit_threshold = 0.35f;
@@ -155,6 +156,10 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "sentence_commit") o->sentence_commit = ParseBool(v);
     else if (k == "turn_commit") o->turn_commit = ParseBool(v);
     else if (k == "asr_unit") o->segment_decode = v != "piece";
+    else if (k == "relabel_on_flush") o->relabel_on_flush = ParseBool(v);
+    else if (k == "relabel_threshold") o->dia.relabel_threshold = static_cast<float>(d);
+    else if (k == "relabel_micro_threshold") o->dia.relabel_micro_threshold = static_cast<float>(d);
+    else if (k == "relabel_min_cluster_sec") o->dia.relabel_min_cluster_sec = static_cast<float>(d);
     else if (k == "asr_split_shift_sec") o->asr_split_shift_sec = d;
     else if (k == "turn_commit_window_sec") o->turn_commit_window_sec = d;
     else if (k == "turn_commit_threshold") o->turn_commit_threshold = static_cast<float>(d);
@@ -989,8 +994,29 @@ bool Engine::Flush() {
     const int64_t pad_start = impl_->committed >= start ? start : std::max<int64_t>(0, start - pad);
     FinalizeSpan(start, end, std::max(pad_start, impl_->committed), end, nullptr);
   }
-  if (diarizer_) EmitTurns(impl_->merger.CloseOpen());
+  if (diarizer_) {
+    EmitTurns(impl_->merger.CloseOpen());
+    if (impl_->opt.relabel_on_flush) Relabel();
+  }
   return Reset();
+}
+
+int32_t Engine::Relabel() {
+  if (!diarizer_) return 0;
+  const std::vector<RelabelSegment> segs = diarizer_->Relabel();
+  for (size_t i = 0; i < segs.size(); ++i) {
+    AsrEvent ev{};
+    ev.type = ASR_EVENT_RELABEL;
+    ev.t0_sec = ev.speech_t0_sec = segs[i].t0;
+    ev.t1_sec = ev.speech_t1_sec = segs[i].t1;
+    ev.spk_id = segs[i].to.c_str();
+    ev.other_spk_id = segs[i].from.c_str();
+    ev.turn_index = static_cast<int32_t>(i);
+    ev.speaker_count = static_cast<int32_t>(segs.size());
+    ev.provider_used = impl_->provider_used.c_str();
+    Emit(ev);
+  }
+  return static_cast<int32_t>(segs.size());
 }
 
 bool Engine::Reset() {
@@ -1026,7 +1052,7 @@ struct AsrEngine {
 
 extern "C" {
 
-ASR_API const char* asr_version(void) { return "0.10.0-phase16"; }
+ASR_API const char* asr_version(void) { return "0.11.0-phase17"; }
 
 ASR_API void asr_config_init_defaults(AsrConfig* config) {
   if (!config) {
@@ -1139,6 +1165,13 @@ ASR_API int asr_engine_flush(AsrEngine* engine) {
     return -1;
   }
   return engine->core.Flush() ? 0 : -1;
+}
+
+ASR_API int asr_engine_relabel(AsrEngine* engine) {
+  if (!engine) {
+    return -1;
+  }
+  return engine->core.Relabel();
 }
 
 ASR_API int asr_engine_reset(AsrEngine* engine) {

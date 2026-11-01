@@ -216,6 +216,8 @@ void OnlineSpeakerClusterer::Reset() {
   last_spk_.clear();
   last_end_ = -1e9;
   dim_ = 0;
+  history_.clear();
+  micro_.clear();
 }
 
 void OnlineSpeakerClusterer::SetSoftCap(int32_t max_prototypes) {
@@ -259,6 +261,185 @@ int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32
     i = j;
   }
   return -1;
+}
+
+void OnlineSpeakerClusterer::Record(const std::vector<float>& emb, double t0, double t1,
+                                    const std::string& spk) {
+  if (emb.empty() || static_cast<int32_t>(history_.size()) >= opt_.relabel_max_items) return;
+  /* python: l2(float32) then float64 */
+  std::vector<float> ef = emb;
+  L2Normalize(&ef);
+  std::vector<double> e(ef.begin(), ef.end());
+  int32_t micro = -1;
+  if (t1 - t0 >= opt_.relabel_min_sec) {
+    double best = -2.0;
+    int32_t best_k = -1;
+    for (size_t k = 0; k < micro_.size(); ++k) {
+      double nn = 0.0, d = 0.0;
+      for (size_t i = 0; i < e.size(); ++i) {
+        nn += micro_[k][i] * micro_[k][i];
+        d += e[i] * micro_[k][i];
+      }
+      const double v = d / std::sqrt(nn);
+      if (v > best) {
+        best = v;
+        best_k = static_cast<int32_t>(k);
+      }
+    }
+    if (best_k >= 0 && best >= opt_.relabel_micro_threshold) {
+      for (size_t i = 0; i < e.size(); ++i) micro_[static_cast<size_t>(best_k)][i] += e[i];
+      micro = best_k;
+    } else {
+      micro_.push_back(e);
+      micro = static_cast<int32_t>(micro_.size()) - 1;
+    }
+  }
+  history_.push_back({t0, t1, std::move(e), spk, micro});
+}
+
+std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
+  std::vector<RelabelSegment> out;
+  if (history_.empty()) return out;
+  /* groups follow micro order (micro clusters are never empty) */
+  const size_t m = micro_.size();
+  std::vector<std::vector<size_t>> groups(m);
+  for (size_t i = 0; i < history_.size(); ++i)
+    if (history_[i].micro >= 0) groups[static_cast<size_t>(history_[i].micro)].push_back(i);
+  if (m == 0) {
+    for (const auto& h : history_) out.push_back({h.t0, h.t1, h.spk, h.spk});
+    return out;
+  }
+  auto dot = [](const std::vector<double>& a, const std::vector<double>& b) {
+    double s = 0.0;
+    for (size_t i = 0; i < a.size(); ++i) s += a[i] * b[i];
+    return s;
+  };
+  std::vector<std::vector<double>> B(m, std::vector<double>(m, 0.0));
+  for (size_t a = 0; a < m; ++a)
+    for (size_t b = 0; b < m; ++b)
+      for (size_t i : groups[a])
+        for (size_t j : groups[b]) B[a][b] += dot(history_[i].emb, history_[j].emb);
+  std::vector<double> sizes(m);
+  for (size_t a = 0; a < m; ++a) sizes[a] = static_cast<double>(groups[a].size());
+  std::vector<size_t> alive(m);
+  for (size_t a = 0; a < m; ++a) alive[a] = a;
+  std::vector<std::vector<size_t>> members(m);
+  for (size_t a = 0; a < m; ++a) members[a] = {a};
+  while (alive.size() > 1) {
+    double best = -9.0;
+    size_t ba = 0, bb = 0;
+    for (size_t x = 0; x < alive.size(); ++x)
+      for (size_t y = x + 1; y < alive.size(); ++y) {
+        const size_t a = alive[x], b = alive[y];
+        const double v = B[a][b] / (sizes[a] * sizes[b]);
+        if (v > best) {
+          best = v;
+          ba = a;
+          bb = b;
+        }
+      }
+    if (best < opt_.relabel_threshold) break;
+    for (size_t k = 0; k < m; ++k) B[ba][k] += B[bb][k];
+    for (size_t k = 0; k < m; ++k) B[k][ba] += B[k][bb];
+    sizes[ba] += sizes[bb];
+    members[ba].insert(members[ba].end(), members[bb].begin(), members[bb].end());
+    members[bb].clear();
+    alive.erase(std::find(alive.begin(), alive.end(), bb));
+  }
+  std::vector<int32_t> cluster_of(m, 0);
+  for (size_t c = 0; c < alive.size(); ++c)
+    for (size_t g : members[alive[c]]) cluster_of[g] = static_cast<int32_t>(c);
+  const size_t n_cl = alive.size();
+  const size_t dim = history_[groups[0][0]].emb.size();
+  std::vector<std::vector<double>> cent(n_cl, std::vector<double>(dim, 0.0));
+  for (size_t g = 0; g < m; ++g)
+    for (size_t i : groups[g])
+      for (size_t d = 0; d < dim; ++d) cent[static_cast<size_t>(cluster_of[g])][d] += history_[i].emb[d];
+  for (auto& c : cent) {
+    double nn = 0.0;
+    for (double x : c) nn += x * x;
+    nn = std::sqrt(nn) + 1e-12;
+    for (double& x : c) x /= nn;
+  }
+  /* short pieces follow where their live id went (by long-piece speech) */
+  std::vector<std::pair<std::string, std::vector<double>>> follow;
+  for (const auto& h : history_) {
+    if (h.micro < 0) continue;
+    const int32_t c = cluster_of[static_cast<size_t>(h.micro)];
+    auto it = std::find_if(follow.begin(), follow.end(), [&](const auto& f) { return f.first == h.spk; });
+    if (it == follow.end()) {
+      follow.push_back({h.spk, std::vector<double>(n_cl, 0.0)});
+      it = follow.end() - 1;
+    }
+    it->second[static_cast<size_t>(c)] += h.t1 - h.t0;
+  }
+  auto target_of = [&](const std::string& spk) -> int32_t {
+    for (const auto& f : follow) {
+      if (f.first != spk) continue;
+      int32_t best = -1;
+      double bv = -1.0;
+      for (size_t c = 0; c < f.second.size(); ++c)
+        if (f.second[c] > 0.0 && f.second[c] > bv) {
+          bv = f.second[c];
+          best = static_cast<int32_t>(c);
+        }
+      return best;
+    }
+    return -1;
+  };
+  std::vector<int32_t> assign(history_.size());
+  for (size_t i = 0; i < history_.size(); ++i) {
+    const auto& h = history_[i];
+    const int32_t tgt = (h.micro < 0 && opt_.relabel_short_follow) ? target_of(h.spk) : -1;
+    if (h.micro >= 0) {
+      assign[i] = cluster_of[static_cast<size_t>(h.micro)];
+    } else if (tgt >= 0) {
+      assign[i] = tgt;
+    } else {
+      int32_t bi = 0;
+      double bv = -1e300;
+      for (size_t c = 0; c < n_cl; ++c) {
+        const double v = h.emb.size() == dim ? dot(cent[c], h.emb) : -1e300;
+        if (v > bv) {
+          bv = v;
+          bi = static_cast<int32_t>(c);
+        }
+      }
+      assign[i] = bi;
+    }
+  }
+  /* cluster -> id: keep the online id sharing the most speech (one-to-one) */
+  std::vector<std::pair<std::pair<int32_t, std::string>, double>> share;
+  for (size_t i = 0; i < history_.size(); ++i) {
+    const std::pair<int32_t, std::string> key{assign[i], history_[i].spk};
+    auto it = std::find_if(share.begin(), share.end(), [&](const auto& s) { return s.first == key; });
+    if (it == share.end()) share.push_back({key, history_[i].t1 - history_[i].t0});
+    else it->second += history_[i].t1 - history_[i].t0;
+  }
+  std::sort(share.begin(), share.end(), [](const auto& a, const auto& b) {
+    if (a.second != b.second) return a.second > b.second;
+    if (a.first.first != b.first.first) return a.first.first < b.first.first;
+    return a.first.second < b.first.second;
+  });
+  std::vector<std::string> names(n_cl);
+  std::vector<std::string> used;
+  for (const auto& s : share) {
+    const size_t c = static_cast<size_t>(s.first.first);
+    if (!names[c].empty() || std::find(used.begin(), used.end(), s.first.second) != used.end()) continue;
+    names[c] = s.first.second;
+    used.push_back(s.first.second);
+  }
+  /* a cluster may only introduce a new speaker with enough speech */
+  std::vector<double> total(n_cl, 0.0);
+  for (size_t i = 0; i < history_.size(); ++i)
+    total[static_cast<size_t>(assign[i])] += history_[i].t1 - history_[i].t0;
+  for (size_t c = 0; c < n_cl; ++c)
+    if (names[c].empty() && total[c] >= opt_.relabel_min_cluster_sec) names[c] = "spk_" + std::to_string(next_id_++);
+  for (size_t i = 0; i < history_.size(); ++i) {
+    const std::string& nm = names[static_cast<size_t>(assign[i])];
+    out.push_back({history_[i].t0, history_[i].t1, history_[i].spk, nm.empty() ? history_[i].spk : nm});
+  }
+  return out;
 }
 
 std::vector<float> OnlineSpeakerClusterer::Embed(const float* samples,
@@ -716,6 +897,7 @@ std::vector<SpeakerPiece> OnlineSpeakerClusterer::LabelSegment(const float* audi
     p.end = b;
     p.speaker = AssignEmbedding(emb, t0 + static_cast<double>(a) / sr,
                                 t0 + static_cast<double>(b) / sr, k == 0);
+    Record(emb, t0 + static_cast<double>(a) / sr, t0 + static_cast<double>(b) / sr, p.speaker);
     out.push_back(p);
   }
   /* merge adjacent same-speaker pieces */

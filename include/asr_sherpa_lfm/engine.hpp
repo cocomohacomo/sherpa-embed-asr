@@ -41,6 +41,8 @@ class Engine {
   void SetCallback(AsrEventCallback callback, void* user_data);
   bool PushPcm(const float* samples, int32_t num_samples);
   bool Flush();
+  /** Emit ASR_EVENT_RELABEL for the session; returns the event count. */
+  int32_t Relabel();
   bool Reset();
 
   void SetDiarizationSoftCap(int32_t max_prototypes);

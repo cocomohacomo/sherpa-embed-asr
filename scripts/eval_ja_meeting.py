@@ -51,14 +51,25 @@ def cp_errors(ref: dict[str, str], hyp: dict[str, str]) -> int:
     return min(sum(cost[r, h] for r, h in zip(rk, perm)) for perm in itertools.permutations(hk))
 
 
+def apply_relabel(t0: float, t1: float, spk: str, segs: list[dict]) -> str:
+    """Corrected id of [t0, t1]: the relabel segment overlapping it most."""
+    best, best_ov = spk, 0.0
+    for x in segs:
+        ov = min(t1, x["t1"]) - max(t0, x["t0"])
+        if ov > best_ov and x["from"] == spk:
+            best, best_ov = x["to"], ov
+    return best
+
+
 def run_file(wav: Path, kw: dict, cfg_path: Path) -> dict:
     cfg = AsrHarnessConfig.from_json(cfg_path)
     cfg.emit_partials = False
     cfg.parallel_workers = 1
     for k, v in kw.items():
-        setattr(cfg, k, v)
+        if not k.startswith("dia."):
+            setattr(cfg, k, v)
     eng = SimulateStreamingAsr(cfg.resolve(REPO))
-    finals, hyp_turns, lat = [], [], []
+    finals, hyp_turns, lat, relabel = [], [], [], []
 
     def on(ev: dict) -> None:
         if ev["type"] == "final":
@@ -66,9 +77,14 @@ def run_file(wav: Path, kw: dict, cfg_path: Path) -> dict:
             lat.append(eng._ring.end / 16000 - ev["speech_t1"])  # noqa: SLF001
         elif ev["type"] in ("speaker", "overlap") and ev.get("spk_id"):
             hyp_turns.append((ev["t0"], ev["t1"], ev["spk_id"]))
+        elif ev["type"] == "speaker_relabel":
+            relabel.extend(ev["segments"])
 
     eng.on_event = on
     eng.init()
+    for k, v in kw.items():  # "dia.<field>": DiarizationConfig override
+        if k.startswith("dia.") and eng.diarizer is not None:
+            setattr(eng.diarizer.config, k[4:], v)
     pcm, _ = _read_wav_f32(wav)
     for i in range(0, pcm.size, 1600):
         eng.push_pcm(pcm[i : i + 1600])
@@ -81,17 +97,29 @@ def run_file(wav: Path, kw: dict, cfg_path: Path) -> dict:
     ref_spk: dict[str, str] = {}
     for t in turns:
         ref_spk[t["spk"]] = ref_spk.get(t["spk"], "") + t["text"]
-    hyp_spk: dict[str, str] = {}
-    for f in finals:
-        s = f.get("spk_id") or "?"
-        hyp_spk[s] = hyp_spk.get(s, "") + f["text"]
+    def per_spk(fn) -> dict[str, str]:  # noqa: ANN001
+        out: dict[str, str] = {}
+        for f in finals:
+            s = fn(f)
+            out[s] = out.get(s, "") + f["text"]
+        return out
+
+    hyp_spk = per_spk(lambda f: f.get("spk_id") or "?")
+    rel_spk = per_spk(
+        lambda f: apply_relabel(f["speech_t0"], f["speech_t1"], f.get("spk_id") or "?", relabel)
+    )
     ref_chars = len(normalize_for_cer(ref_all))
-    der = score_diarization(parse_rttm(wav.with_suffix(".rttm")), hyp_turns).der if hyp_turns else 1.0
+    ref = parse_rttm(wav.with_suffix(".rttm"))
+    der = score_diarization(ref, hyp_turns).der if hyp_turns else 1.0
+    rel_turns = [(a, b, apply_relabel(a, b, k, relabel)) for a, b, k in hyp_turns]
+    der_rel = score_diarization(ref, rel_turns).der if rel_turns else 1.0
     return dict(
         ref_chars=ref_chars,
         err=_errors(ref_all, hyp_all),
         cp_err=cp_errors(ref_spk, hyp_spk) if cfg.enable_diarization else None,
         der=der if cfg.enable_diarization else None,
+        der_rel=der_rel if cfg.enable_diarization else None,
+        cp_err_rel=cp_errors(ref_spk, rel_spk) if cfg.enable_diarization else None,
         lat=lat[:n_live],
         turn_commits=getattr(eng, "_turn_commits", 0),
         finals=len(finals),
@@ -118,6 +146,8 @@ def main() -> int:
     if all(r["cp_err"] is not None for r in rows.values()):
         out["cpcer"] = round(sum(r["cp_err"] for r in rows.values()) / chars, 4)
         out["der"] = round(float(np.mean([r["der"] for r in rows.values()])), 4)
+        out["cpcer_relabel"] = round(sum(r["cp_err_rel"] for r in rows.values()) / chars, 4)
+        out["der_relabel"] = round(float(np.mean([r["der_rel"] for r in rows.values()])), 4)
         out["der_per_file"] = {k: round(r["der"], 3) for k, r in rows.items()}
     print(json.dumps(kw), json.dumps(out, ensure_ascii=False), flush=True)
     return 0

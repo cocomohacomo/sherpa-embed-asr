@@ -47,6 +47,9 @@ internal static class NativeMethods
     public static extern int asr_engine_flush(IntPtr engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_relabel(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_reset(IntPtr engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

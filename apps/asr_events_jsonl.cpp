@@ -104,6 +104,7 @@ const char* TypeName(AsrEventType t) {
     case ASR_EVENT_ERROR: return "error";
     case ASR_EVENT_TURN: return "turn";
     case ASR_EVENT_OVERLAP: return "overlap";
+    case ASR_EVENT_RELABEL: return "relabel";
   }
   return "unknown";
 }

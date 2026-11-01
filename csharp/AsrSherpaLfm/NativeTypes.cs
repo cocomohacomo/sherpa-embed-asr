@@ -14,6 +14,8 @@ public enum AsrEventType
     Turn = 7,
     /// <summary>Second simultaneous voice: SpkId = partner, OtherSpkId = primary.</summary>
     Overlap = 8,
+    /// <summary>Phase 17 session re-labeling: SpkId = corrected, OtherSpkId = live.</summary>
+    Relabel = 9,
 }
 
 /// <summary>LFM3 async polish levels (off Zipformer hot path).</summary>

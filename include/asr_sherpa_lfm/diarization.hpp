@@ -38,6 +38,13 @@ struct DiarizationOptions {
   float speaker_gap_seconds = 2.5f;
   /* Phase 16: sticky continuation only for pieces shorter than this. */
   float sticky_max_sec = 2.0f;
+  /* Phase 17 session re-labeling (python relabel_*). */
+  float relabel_micro_threshold = 0.7f;
+  float relabel_threshold = 0.55f;
+  float relabel_min_sec = 1.0f;
+  bool relabel_short_follow = true;
+  float relabel_min_cluster_sec = 15.0f;
+  int32_t relabel_max_items = 20000;
   int32_t sample_rate = 16000;
   int32_t n_bands = 32;
   /* change detection */
@@ -71,6 +78,14 @@ struct OverlapRange {
 };
 
 /** Labeled sub-span of a VAD segment (samples relative to the segment). */
+/** One labeled piece with its live and re-clustered speaker id. */
+struct RelabelSegment {
+  double t0 = 0.0;
+  double t1 = 0.0;
+  std::string from;
+  std::string to;
+};
+
 struct SpeakerPiece {
   int32_t start = 0;
   int32_t end = 0;
@@ -120,6 +135,9 @@ class OnlineSpeakerClusterer {
                       int32_t after, int32_t* checked, int32_t* pause_lo,
                       int32_t* pause_hi) const;
 
+  /** Offline re-clustering of every labeled piece (python relabel()). */
+  std::vector<RelabelSegment> Relabel();
+
   /** L2-normalized embedding (model, else band fingerprint). */
   std::vector<float> Embed(const float* samples, int32_t n) const;
 
@@ -132,6 +150,15 @@ class OnlineSpeakerClusterer {
     int64_t touch = 0;
   };
   struct Extractor;
+  struct HistoryItem {
+    double t0, t1;
+    std::vector<double> emb;
+    std::string spk;
+    int32_t micro;
+  };
+  std::vector<HistoryItem> history_;
+  std::vector<std::vector<double>> micro_;
+  void Record(const std::vector<float>& emb, double t0, double t1, const std::string& spk);
 
   DiarizationOptions opt_;
   std::vector<Prototype> prototypes_;

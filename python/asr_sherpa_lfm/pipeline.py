@@ -160,6 +160,8 @@ class AsrHarnessConfig:
     diarization_speaker_memory: int = 50
     diarization_gap_seconds: float = 2.5
     diarization_sticky_max_sec: float = 2.0
+    diarization_relabel_threshold: float = 0.55
+    diarization_relabel_micro_threshold: float = 0.7
     # Phase 11: split VAD segments at speaker changes (embedding backend).
     diarization_change_detection: bool = True
     diarization_change_threshold: float = 0.35
@@ -215,6 +217,9 @@ class AsrHarnessConfig:
     # the text across speaker pieces by character time (ASR keeps the full
     # context); "piece" = decode every speaker piece separately (<= Phase 16).
     asr_unit: str = "segment"
+    # Phase 17: emit a speaker_relabel event (offline re-clustering of the
+    # whole session) when the stream is flushed.
+    relabel_on_flush: bool = True
     # Character start times lead the audio slightly; shift before assigning.
     asr_split_shift_sec: float = 0.0
     # Phase 16 (off: no gain measured, docs/PHASE16): commit at completed
@@ -325,6 +330,12 @@ class AsrHarnessConfig:
             diarization_sticky_max_sec=float(
                 dia.get("sticky_max_sec", cls.diarization_sticky_max_sec)
             ),
+            diarization_relabel_threshold=float(
+                dia.get("relabel_threshold", cls.diarization_relabel_threshold)
+            ),
+            diarization_relabel_micro_threshold=float(
+                dia.get("relabel_micro_threshold", cls.diarization_relabel_micro_threshold)
+            ),
             diarization_change_detection=bool(
                 dia.get("change_detection", cls.diarization_change_detection)
             ),
@@ -388,6 +399,7 @@ class AsrHarnessConfig:
             sentence_commit=bool(data.get("sentence_commit", cls.sentence_commit)),
             turn_commit=bool(data.get("turn_commit", cls.turn_commit)),
             asr_unit=str(data.get("asr_unit", cls.asr_unit)),
+            relabel_on_flush=bool(data.get("relabel_on_flush", cls.relabel_on_flush)),
             asr_split_shift_sec=float(data.get("asr_split_shift_sec", cls.asr_split_shift_sec)),
             turn_commit_window_sec=float(data.get("turn_commit_window_sec", cls.turn_commit_window_sec)),
             turn_commit_threshold=float(data.get("turn_commit_threshold", cls.turn_commit_threshold)),
@@ -478,6 +490,8 @@ class AsrHarnessConfig:
             speaker_memory=self.diarization_speaker_memory,
             speaker_gap_seconds=self.diarization_gap_seconds,
             sticky_max_sec=self.diarization_sticky_max_sec,
+            relabel_threshold=self.diarization_relabel_threshold,
+            relabel_micro_threshold=self.diarization_relabel_micro_threshold,
             embedding_model=self.embedding_model,
             sample_rate=self.sample_rate,
             change_detection=self.diarization_change_detection,
@@ -1890,6 +1904,8 @@ class SimulateStreamingAsr:
                     pass
             for turn_ev in self.turn_merger.close_open():
                 self._emit(turn_ev.to_dict())
+            if self.config.relabel_on_flush:
+                self.relabel_speakers()
         if self.config.polish.summarize_on_flush or (
             (self.config.polish_level or "").lower()
             in ("summarize", "summary")
@@ -1922,6 +1938,35 @@ class SimulateStreamingAsr:
         # Keep diarization prototypes across flush of one utterance buffer;
         # call reset_diarization() for a fresh speaker space.
         self.turn_merger = SpeakerTurnMerger(self.config.turn_options())
+
+    def relabel_speakers(self) -> list[dict]:
+        """Session-level speaker re-clustering (Phase 17).
+
+        Emits one ``speaker_relabel`` event listing every labeled piece of
+        the session (since the last :meth:`reset_diarization`) with its live
+        and corrected speaker id; hosts rewrite the stored transcript with
+        it. Live labels and prototypes are unchanged.
+        """
+        dia = self.diarizer
+        if not isinstance(dia, OnlineSpeakerClusterer):
+            return []
+        try:
+            segs = [
+                {"t0": t0, "t1": t1, "from": old, "to": new}
+                for t0, t1, old, new in dia.relabel()
+            ]
+        except Exception as exc:  # noqa: BLE001 — fail-open: keep live labels
+            self._emit({"type": "metrics", "text": "relabel_failed", "warning": str(exc)})
+            return []
+        if segs:
+            self._emit(
+                {
+                    "type": "speaker_relabel",
+                    "segments": segs,
+                    "changed": sum(1 for x in segs if x["from"] != x["to"]),
+                }
+            )
+        return segs
 
     def reset_diarization(self) -> None:
         """Clear online speaker prototypes (new meeting / session)."""

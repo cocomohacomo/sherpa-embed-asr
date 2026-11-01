@@ -55,6 +55,7 @@ DIAGNOSTIC_CODES = {
     "community1_disabled": "community-1 refused (ORT DLL clash) → embedding",
     "community1_models_missing": "community-1 ONNX missing → embedding",
     "dictionary_failed": "term dictionary unreadable; raw text kept",
+    "relabel_failed": "session speaker re-labeling failed; live labels kept",
     "audio_lost": "spill impossible; silence placeholder inserted",
     "load_shedding": "backlog high; partial decodes paused",
     "load_restored": "backlog drained; partial decodes resumed",

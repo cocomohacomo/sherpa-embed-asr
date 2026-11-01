@@ -76,6 +76,8 @@ def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
             rows.append((t, round(ev["t0"], 2), round(ev["t1"], 2), "", ev["spk_id"] or ""))
         elif t == "turn":
             rows.append((t, round(ev["t0"], 2), round(ev["t1"], 2), ev["text"], ev["spk_id"]))
+        elif t == "relabel":
+            rows.append((t, round(ev["t0"], 2), round(ev["t1"], 2), ev["other_spk_id"], ev["spk_id"]))
     return rows
 
 
@@ -105,6 +107,9 @@ def _rows_python(wav: Path, dictionary: str = "") -> list[tuple]:
             rows.append((t, round(ev["t0"], 2), round(ev["t1"], 2), "", ev.get("spk_id") or ""))
         elif t == "turn":
             rows.append((t, round(ev["t0"], 2), round(ev["t1"], 2), ev["kind"], ev.get("spk_id")))
+        elif t == "speaker_relabel":
+            for x in ev["segments"]:
+                rows.append(("relabel", round(x["t0"], 2), round(x["t1"], 2), x["from"], x["to"]))
     return rows
 
 

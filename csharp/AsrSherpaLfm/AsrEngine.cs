@@ -103,6 +103,18 @@ public sealed class AsrEngine : IDisposable
         }
     }
 
+    /// <summary>Emit Relabel events (offline re-clustering of the session).</summary>
+    public int Relabel()
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_relabel(_handle);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_relabel failed: {LastError}");
+        }
+        return n;
+    }
+
     public void Flush()
     {
         ThrowIfDisposed();
