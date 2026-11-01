@@ -42,7 +42,11 @@ struct DiarizationOptions {
   bool change_detection = true;
   float change_window_sec = 1.5f;
   float change_hop_sec = 0.75f;
-  float change_threshold = 0.30f;
+  float change_threshold = 0.35f;
+  /* Phase 15: relaxed bar for candidate cuts inside a real pause. */
+  float pause_change_threshold = 0.0f; /* off: no gain in PHASE15 sweep */
+  float pause_min_sec = 0.25f;
+  float pause_db = 30.f;
   float min_piece_sec = 1.0f;
   float min_new_speaker_sec = 0.6f;
   float min_update_sec = 0.8f;

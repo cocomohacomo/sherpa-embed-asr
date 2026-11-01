@@ -113,7 +113,9 @@ class AsrHarnessConfig:
     )
     vad_model_path: str = "models/silero_vad.int8.onnx"
     vad_threshold: float = 0.35
-    vad_min_silence_duration: float = 0.25
+    # Phase 15: 0.5 s (was 0.25): fewer mid-sentence VAD cuts → lower CER
+    # (ReazonSpeech del+sub 0.055→0.046); early commit bounds latency.
+    vad_min_silence_duration: float = 0.5
     vad_min_speech_duration: float = 0.1
     # Extra audio around each VAD segment (onset/offset clip guard).
     vad_speech_pad_sec: float = 0.35
@@ -144,7 +146,7 @@ class AsrHarnessConfig:
     diarization_gap_seconds: float = 2.5
     # Phase 11: split VAD segments at speaker changes (embedding backend).
     diarization_change_detection: bool = True
-    diarization_change_threshold: float = 0.30
+    diarization_change_threshold: float = 0.35
     diarization_change_window_sec: float = 1.5
     diarization_change_hop_sec: float = 0.75
     diarization_min_piece_sec: float = 1.0
@@ -178,6 +180,9 @@ class AsrHarnessConfig:
     early_commit_guard_sec: float = 1.0
     # A cut needs a 0.12 s stretch this many dB below the loud level (p90).
     early_commit_quiet_db: float = 35.0
+    # Force a cut at the quietest point once the utterance reaches
+    # factor x early_commit_sec even without a real pause (0 = never).
+    early_commit_force_factor: float = 1.5
     # Phase 13: utterances decoded on a thread pool sharing one recognizer
     # (sherpa releases the GIL). 1 = serial; 0 = auto (cores-1, max 4).
     parallel_workers: int = 1
@@ -335,6 +340,9 @@ class AsrHarnessConfig:
             ),
             early_commit_quiet_db=float(
                 data.get("early_commit_quiet_db", cls.early_commit_quiet_db)
+            ),
+            early_commit_force_factor=float(
+                data.get("early_commit_force_factor", cls.early_commit_force_factor)
             ),
             punctuation=str(data.get("punctuation", cls.punctuation)),
             punct_model_path=str(data.get("punct_model_path", cls.punct_model_path)),
@@ -1457,7 +1465,8 @@ class SimulateStreamingAsr:
         smooth = np.convolve(db, np.ones(win) / win, mode="same")
         k = int(np.argmin(smooth))
         quiet = smooth[k] < float(np.percentile(db, 90)) - float(cfg.early_commit_quiet_db)
-        forced = end - start >= int(1.5 * limit * sr)
+        factor = float(cfg.early_commit_force_factor)
+        forced = factor > 0 and end - start >= int(factor * limit * sr)
         if not (quiet or forced):
             return
         cut = lo + k * frame + frame // 2

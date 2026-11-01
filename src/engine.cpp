@@ -69,7 +69,8 @@ struct EngineOptionsNative {
   double early_commit_sec = 8.0;
   double early_commit_guard_sec = 1.0;
   float vad_threshold = 0.35f;
-  float vad_min_silence = 0.25f;
+  float vad_min_silence = 0.5f; /* Phase 15 (was 0.25): fewer mid-sentence cuts */
+  double early_commit_force_factor = 1.5;
   float vad_min_speech = 0.1f;
   double speech_pad_sec = 0.35;
   int punctuation = 2; /* 0 off, 1 rule, 2 model (falls back to rule) */
@@ -109,6 +110,8 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "early_commit_sec") o->early_commit_sec = d;
     else if (k == "early_commit_guard_sec") o->early_commit_guard_sec = d;
     else if (k == "early_commit_quiet_db") o->early_commit_quiet_db = d;
+    else if (k == "early_commit_force_factor") o->early_commit_force_factor = d;
+    else if (k == "pause_change_threshold") o->dia.pause_change_threshold = static_cast<float>(d);
     else if (k == "vad_threshold") o->vad_threshold = static_cast<float>(d);
     else if (k == "vad_min_silence") o->vad_min_silence = static_cast<float>(d);
     else if (k == "vad_min_speech") o->vad_min_speech = static_cast<float>(d);
@@ -666,7 +669,8 @@ void Engine::MaybeEarlyCommit(int64_t end) {
   const size_t pl = static_cast<size_t>(std::floor(pos));
   const double p90 = sorted[pl] + (sorted[std::min(sorted.size() - 1, pl + 1)] - sorted[pl]) * (pos - pl);
   const bool quiet = sm[static_cast<size_t>(kmin)] < p90 - impl_->opt.early_commit_quiet_db;
-  const bool forced = end - start >= static_cast<int64_t>(1.5 * limit * sr);
+  const double factor = impl_->opt.early_commit_force_factor;
+  const bool forced = factor > 0 && end - start >= static_cast<int64_t>(factor * limit * sr);
   if (!quiet && !forced) return;
   const int64_t cut = lo + static_cast<int64_t>(kmin) * frame + frame / 2;
   FinalizeSpan(start, cut, start, cut, nullptr);
@@ -780,7 +784,7 @@ struct AsrEngine {
 
 extern "C" {
 
-ASR_API const char* asr_version(void) { return "0.8.0-phase14"; }
+ASR_API const char* asr_version(void) { return "0.9.0-phase15"; }
 
 ASR_API void asr_config_init_defaults(AsrConfig* config) {
   if (!config) {
