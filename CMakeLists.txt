@@ -53,6 +53,7 @@ add_library(asr_sherpa_lfm SHARED
   src/diarization.cpp
   src/segmentation.cpp
   src/turns.cpp
+  src/textpost.cpp
   src/install_root.cpp
   src/polish.cpp
 )

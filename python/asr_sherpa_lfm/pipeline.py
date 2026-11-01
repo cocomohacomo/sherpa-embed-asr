@@ -84,6 +84,21 @@ class PcmRing:
         return self._buf[lo:hi].copy()
 
 
+def load_token_chars(tokens_path: str) -> set[str]:
+    """Single-character symbols of a cjkchar tokens.txt (hotword filter)."""
+    chars: set[str] = set()
+    try:
+        with open(tokens_path, encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.rstrip("\r\n").rsplit(None, 1)
+                sym = parts[0] if len(parts) == 2 else ""
+                if len(sym) == 1:
+                    chars.add(sym)
+    except OSError:
+        pass
+    return chars
+
+
 def provider_base(provider: str) -> str:
     """Return the EP name before an optional ``:config`` suffix."""
     return provider.split(":", 1)[0].strip().lower()
@@ -184,6 +199,26 @@ class AsrHarnessConfig:
     # Force a cut at the quietest point once the utterance reaches
     # factor x early_commit_sec even without a real pause (0 = never).
     early_commit_force_factor: float = 1.5
+    # Phase 16: partial refresh cadence; "wall" (live) or "stream" (eval).
+    partial_interval_sec: float = 0.2
+    partial_clock: str = "wall"
+    # Phase 16: commit the open utterance at a short pause (>= 0.15 s,
+    # below VAD min_silence) when the voice changes across it (needs the
+    # embedding model; language independent). Meeting turns separated by
+    # < 0.5 s otherwise wait for early_commit_sec.
+    turn_commit: bool = True
+    turn_commit_window_sec: float = 1.5
+    turn_commit_threshold: float = 0.35
+    turn_commit_pause_sec: float = 0.15
+    turn_commit_guard_sec: float = 0.25
+    # Phase 16 (off: no gain measured, docs/PHASE16): commit at completed
+    # sentences (needs partials + punct model).
+    sentence_commit: bool = False
+    sentence_commit_min_sec: float = 2.0
+    sentence_commit_gap_sec: float = 0.40
+    sentence_commit_guard_sec: float = 0.6
+    sentence_commit_logodds: float = 2.0
+    sentence_commit_min_evidence: int = 30
     # Phase 13: utterances decoded on a thread pool sharing one recognizer
     # (sherpa releases the GIL). 1 = serial; 0 = auto (cores-1, max 4).
     parallel_workers: int = 1
@@ -193,6 +228,10 @@ class AsrHarnessConfig:
     punct_model_path: str = "configs/punct_ja_cv.tsv"
     # Suite-format term dictionary JSON ([{term, aliases[]}]); "" = none.
     dictionary_path: str = ""
+    # Phase 16: dictionary terms bias the decoder (hotwords; switches to
+    # modified_beam_search). 0 = off (alias / fuzzy correction only).
+    hotwords_score: float = 1.5
+    max_active_paths: int = 4
     debug: bool = False
 
     @classmethod
@@ -338,6 +377,21 @@ class AsrHarnessConfig:
             ),
             emit_partials=bool(data.get("emit_partials", True)),
             parallel_workers=int(data.get("parallel_workers", cls.parallel_workers)),
+            partial_interval_sec=float(data.get("partial_interval_sec", cls.partial_interval_sec)),
+            partial_clock=str(data.get("partial_clock", cls.partial_clock)),
+            sentence_commit=bool(data.get("sentence_commit", cls.sentence_commit)),
+            turn_commit=bool(data.get("turn_commit", cls.turn_commit)),
+            turn_commit_window_sec=float(data.get("turn_commit_window_sec", cls.turn_commit_window_sec)),
+            turn_commit_threshold=float(data.get("turn_commit_threshold", cls.turn_commit_threshold)),
+            turn_commit_pause_sec=float(data.get("turn_commit_pause_sec", cls.turn_commit_pause_sec)),
+            turn_commit_guard_sec=float(data.get("turn_commit_guard_sec", cls.turn_commit_guard_sec)),
+            sentence_commit_min_sec=float(data.get("sentence_commit_min_sec", cls.sentence_commit_min_sec)),
+            sentence_commit_gap_sec=float(data.get("sentence_commit_gap_sec", cls.sentence_commit_gap_sec)),
+            sentence_commit_guard_sec=float(data.get("sentence_commit_guard_sec", cls.sentence_commit_guard_sec)),
+            sentence_commit_logodds=float(data.get("sentence_commit_logodds", cls.sentence_commit_logodds)),
+            sentence_commit_min_evidence=int(
+                data.get("sentence_commit_min_evidence", cls.sentence_commit_min_evidence)
+            ),
             early_commit_sec=float(data.get("early_commit_sec", cls.early_commit_sec)),
             early_commit_guard_sec=float(
                 data.get("early_commit_guard_sec", cls.early_commit_guard_sec)
@@ -351,6 +405,8 @@ class AsrHarnessConfig:
             punctuation=str(data.get("punctuation", cls.punctuation)),
             punct_model_path=str(data.get("punct_model_path", cls.punct_model_path)),
             dictionary_path=str(data.get("dictionary_path", cls.dictionary_path)),
+            hotwords_score=float(data.get("hotwords_score", cls.hotwords_score)),
+            max_active_paths=int(data.get("max_active_paths", cls.max_active_paths)),
             debug=bool(data.get("debug", False)),
         )
 
@@ -587,14 +643,16 @@ class _ParallelFinalizer:
         job.analysis_future = self.pool.submit(self.engine._analyze_job, job)  # type: ignore[attr-defined]
         self._label_q.put(job)
 
-    def submit_partial(self, audio: np.ndarray, t0: float, t1: float) -> bool:
+    def submit_partial(
+        self, audio: np.ndarray, t0: float, t1: float, start: int = -1
+    ) -> bool:
         """Best-effort partial: only when no final work is waiting."""
         with self._cond:
             if self._pending or self._partial_inflight:
                 return False
             self._partial_inflight = True
-        fut = self.pool.submit(self.engine._run_asr, audio)
-        self._emit_q.put(("partial", fut, audio.size, t0, t1))
+        fut = self.pool.submit(self.engine._run_asr_tokens, audio)
+        self._emit_q.put(("partial", fut, audio.size, t0, t1, start))
         return True
 
     def drain(self) -> None:
@@ -642,8 +700,9 @@ class _ParallelFinalizer:
                 return
             try:
                 if item[0] == "partial":
-                    _, fut, n, t0, t1 = item
-                    text, wall = fut.result()
+                    _, fut, n, t0, t1, start = item
+                    text, wall, toks = fut.result()
+                    eng._set_partial_tokens(start, toks)
                     eng._emit_partial(text, wall, n, t0, t1)
                     with self._cond:
                         self._partial_inflight = False
@@ -687,6 +746,7 @@ class SimulateStreamingAsr:
     _diag_lock: object = field(default_factory=threading.Lock, init=False, repr=False)
     _finalizer: Optional[_ParallelFinalizer] = field(default=None, init=False, repr=False)
     _dictionary: object = field(default=None, init=False, repr=False)
+    _hotwords: str = field(default="", init=False, repr=False)
     _punct_model: object = field(default=None, init=False, repr=False)
     # Backend fallbacks decided at construction (reported on engine_ready).
     diarization_warnings: list[str] = field(
@@ -715,6 +775,13 @@ class SimulateStreamingAsr:
     _committed: int = field(default=0, init=False, repr=False)
     _last_commit_try: int = field(default=0, init=False, repr=False)
     _early_commits: int = field(default=0, init=False, repr=False)
+    _sentence_commits: int = field(default=0, init=False, repr=False)
+    _turn_commits: int = field(default=0, init=False, repr=False)
+    _last_turn_try: int = field(default=0, init=False, repr=False)
+    _turn_checked: int = field(default=0, init=False, repr=False)
+    _preroll_from: int = field(default=-1, init=False, repr=False)
+    _last_partial: object = field(default=None, init=False, repr=False)
+    _last_partial_sample: int = field(default=0, init=False, repr=False)
 
     WINDOW = 512
 
@@ -800,6 +867,9 @@ class SimulateStreamingAsr:
             buffer_size_in_seconds=max(30, int(cfg.max_speech_sec) + 10),
         )
 
+        self._load_dictionary()
+        self._hotwords = self._build_hotwords()
+
         def _make_recognizer(provider: str):
             # Pass the full ``openvino:config`` string — sherpa splits it.
             return sherpa_onnx.OfflineRecognizer.from_transducer(
@@ -812,7 +882,11 @@ class SimulateStreamingAsr:
                 num_threads=1 if self._workers() > 1 else cfg.num_threads_asr,
                 sample_rate=cfg.sample_rate,
                 feature_dim=80,
-                decoding_method="greedy_search",
+                decoding_method=(
+                    "modified_beam_search" if self._hotwords else "greedy_search"
+                ),
+                max_active_paths=max(1, int(cfg.max_active_paths)),
+                hotwords_score=float(cfg.hotwords_score),
                 provider=provider,
                 debug=cfg.debug,
             )
@@ -854,7 +928,6 @@ class SimulateStreamingAsr:
 
         self.metrics.provider_used = self.provider_used
         self.metrics.fell_back_to_cpu = self.fell_back_to_cpu
-        self._load_dictionary()
         self._load_punct_model()
         workers = self._workers()
         if workers > 1 and self._finalizer is None:
@@ -964,6 +1037,21 @@ class SimulateStreamingAsr:
                 {"type": "metrics", "text": "dictionary_failed", "warning": str(exc)}
             )
 
+    def _build_hotwords(self) -> str:
+        """Dictionary terms the recognizer can spell → hotwords text."""
+        d = self._dictionary
+        if d is None or float(self.config.hotwords_score) <= 0:
+            return ""
+        vocab = load_token_chars(self.config.tokens)
+        lines = []
+        for term in d.terms:  # type: ignore[attr-defined]
+            upper = "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c for c in term)
+            for t in (term, upper):
+                if vocab and all(c in vocab for c in t if not c.isspace()):
+                    lines.append(t)
+                    break
+        return "\n".join(lines)
+
     def _load_punct_model(self) -> None:
         mode = (self.config.punctuation or "off").lower()
         if mode != "model":
@@ -1019,6 +1107,20 @@ class SimulateStreamingAsr:
         text, wall, _ = self._run_asr_full(audio)
         return text, wall
 
+    def _run_asr_tokens(
+        self, audio: np.ndarray
+    ) -> tuple[str, float, list[tuple[str, float]]]:
+        """Decode → (text, wall, [(char, start time)]) for sentence commit."""
+        text, wall, times = self._run_asr_full(audio)
+        toks: list[tuple[str, float]] = []
+        if times:
+            from .punct_model import _STRIP
+
+            chars = [c for c in text if c not in _STRIP and not c.isspace()]
+            if len(chars) == len(times):
+                toks = list(zip(chars, times))
+        return text, wall, toks
+
     def _run_asr_full(
         self, audio: np.ndarray
     ) -> tuple[str, float, Optional[list[float]]]:
@@ -1029,7 +1131,11 @@ class SimulateStreamingAsr:
         times: Optional[list[float]] = None
         with WallTimer() as timer:
             try:
-                stream = self._recognizer.create_stream()
+                stream = (
+                    self._recognizer.create_stream(self._hotwords)
+                    if self._hotwords
+                    else self._recognizer.create_stream()
+                )
                 stream.accept_waveform(self.config.sample_rate, audio)
                 self._recognizer.decode_stream(stream)
                 result = stream.result
@@ -1402,17 +1508,23 @@ class SimulateStreamingAsr:
             self._buffer_start = max(self._buffer_start, end - keep)
         else:
             self._maybe_early_commit(end)
+            self._maybe_turn_commit(end)
         if self._speech_started and self.config.emit_partials:
-            # ~200 ms partial refresh using full buffer (simulate-streaming)
+            # Partial refresh of the open utterance (simulate-streaming).
+            # "stream" clock = every partial_interval_sec of audio
+            # (deterministic, used by evaluation); "wall" = real time.
+            interval = float(self.config.partial_interval_sec)
             now = time.perf_counter()
-            if now - self._last_partial_wall > 0.2:
-                self._decode(
-                    self._ring.slice(self._buffer_start, end),
-                    self._partial_t0,
-                    end / sr,
-                    False,
-                )
+            due = (
+                end - self._last_partial_sample >= int(interval * sr)
+                if self.config.partial_clock == "stream"
+                else now - self._last_partial_wall > interval
+            )
+            if due:
+                self._partial_decode(self._buffer_start, end)
                 self._last_partial_wall = now
+                self._last_partial_sample = end
+            self._maybe_sentence_commit(end)
 
         pad = int(float(self.config.vad_speech_pad_sec) * sr)
         while not self._vad.empty():
@@ -1425,7 +1537,9 @@ class SimulateStreamingAsr:
             if self._committed > core_start:
                 # Head already finalized by early commit: only the rest.
                 raw = raw[min(raw.size, self._committed - core_start) :]
-                core_start = pad_start = self._committed
+                core_start = self._committed
+                pad_start = self._take_preroll(core_start)
+            self._preroll_from = -1
             if core_end > core_start:
                 self._finalize_span(
                     core_start,
@@ -1436,6 +1550,136 @@ class SimulateStreamingAsr:
                 )
             self._buffer_start = self._ring.end
             self._speech_started = False
+
+    def _partial_decode(self, start: int, end: int) -> None:
+        """Decode the open utterance; keep its tokens for sentence commit."""
+        sr = float(self.config.sample_rate)
+        audio = self._ring.slice(start, end)
+        if audio.size == 0:
+            return
+        if self._finalizer is not None:
+            self._finalizer.submit_partial(audio, self._partial_t0, end / sr, start)
+            return
+        text, wall, toks = self._run_asr_tokens(audio)
+        self._set_partial_tokens(start, toks)
+        self._emit_partial(text, wall, audio.size, self._partial_t0, end / sr)
+
+    def _set_partial_tokens(self, start: int, toks) -> None:  # noqa: ANN001
+        with self._diag_lock:
+            self._last_partial = (start, toks) if toks else None
+
+    def _maybe_sentence_commit(self, end: int) -> None:
+        """Finalize the open utterance at a completed sentence (latency).
+
+        Uses the latest partial decode (no extra ASR): a pause between two
+        tokens (start-time gap >= sentence_commit_gap_sec) after text that
+        the punctuation model's sentence-end table calls a strong sentence
+        end. The cut snaps to the quietest frame inside that pause, at least
+        sentence_commit_guard_sec behind the live edge. Sentence boundaries
+        carry little acoustic context, so CER is unaffected while the
+        median latency drops (docs/PHASE16).
+        """
+        cfg = self.config
+        model = self._punct_model
+        if not cfg.sentence_commit or model is None:
+            return
+        with self._diag_lock:
+            lp = self._last_partial
+        if lp is None or lp[0] != self._buffer_start:
+            return  # stale (utterance already committed / finalized)
+        sr = float(cfg.sample_rate)
+        start = max(self._buffer_start, self._committed)
+        if end - start < int(float(cfg.sentence_commit_min_sec) * sr):
+            return
+        origin, toks = lp
+        guard = int(float(cfg.sentence_commit_guard_sec) * sr)
+        text = ""
+        best = None
+        for i in range(len(toks) - 1):
+            text += toks[i][0]
+            t_i, t_n = toks[i][1], toks[i + 1][1]
+            if t_n - t_i < float(cfg.sentence_commit_gap_sec) or len(text) < 4:
+                continue
+            lo = origin + int((t_i + 0.10) * sr)
+            hi = origin + int(t_n * sr)
+            if hi > end - guard or lo <= start:
+                continue
+            pe, evidence = model._end_prob(text)  # noqa: SLF001
+            lo_p = np.log(max(pe, 1e-6) / max(1.0 - pe, 1e-6))
+            if evidence >= cfg.sentence_commit_min_evidence and lo_p > cfg.sentence_commit_logodds:
+                best = (lo, hi)
+        if best is None:
+            return
+        lo, hi = best
+        seg = self._ring.slice(lo, hi)
+        frame = int(0.02 * sr)
+        if seg.size >= frame:
+            nf = seg.size // frame
+            e = np.mean(seg[: nf * frame].reshape(nf, frame) ** 2, axis=1)
+            cut = lo + int(np.argmin(e)) * frame + frame // 2
+        else:
+            cut = (lo + hi) // 2
+        self._finalize_span(start, cut, self._take_preroll(start), cut)
+        self._committed = cut
+        self._buffer_start = cut
+        self._partial_t0 = cut / sr
+        self._set_partial_tokens(cut, None)
+        self._sentence_commits += 1
+
+    def _maybe_turn_commit(self, end: int) -> None:
+        """Finalize the head of the open utterance at a speaker change.
+
+        Every 0.25 s of stream: pauses (>= turn_commit_pause_sec, 30 dB
+        under the open audio's p90) whose surrounding windows embed as
+        different voices; the earliest such pause becomes the cut. Turn
+        boundaries are sentence boundaries, so ASR context is not split
+        mid-sentence (docs/PHASE16).
+        """
+        cfg = self.config
+        dia = self.diarizer
+        if not cfg.turn_commit or not isinstance(dia, OnlineSpeakerClusterer):
+            return
+        if dia._embedder is None:  # noqa: SLF001 — fingerprint is too weak
+            return
+        sr = float(cfg.sample_rate)
+        start = max(self._buffer_start, self._committed)
+        win = int(float(cfg.turn_commit_window_sec) * sr)
+        guard = int(float(cfg.turn_commit_guard_sec) * sr)
+        if end - start < 2 * win + guard:
+            return
+        if end - self._last_turn_try < int(0.25 * sr):
+            return
+        self._last_turn_try = end
+        audio = self._ring.slice(start, end)
+        cut, checked, p_lo, p_hi = dia.find_turn_cut(
+            audio,
+            int(sr),
+            win,
+            audio.size - win - guard,
+            win,
+            float(cfg.turn_commit_threshold),
+            float(cfg.turn_commit_pause_sec),
+            float(dia.config.pause_db),
+            self._turn_checked - start,
+        )
+        self._turn_checked = start + checked
+        if cut < 0:
+            return
+        cut += start
+        # Head pads into the pause; the rest gets the pause as pre-roll
+        # (silence only: no word is decoded twice, no onset is clipped).
+        self._finalize_span(start, cut, self._take_preroll(start), max(cut, start + p_hi))
+        self._preroll_from = min(cut, start + p_lo)
+        self._committed = cut
+        self._buffer_start = cut
+        self._partial_t0 = cut / sr
+        self._set_partial_tokens(cut, None)
+        self._turn_commits += 1
+
+    def _take_preroll(self, start: int) -> int:
+        """ASR pad start for a span beginning at the last commit cut."""
+        p, self._preroll_from = self._preroll_from, -1
+        return p if 0 <= p <= start and start == self._committed else start
 
     def _maybe_early_commit(self, end: int) -> None:
         """Finalize the head of a long ongoing utterance at a pause.
@@ -1481,7 +1725,7 @@ class SimulateStreamingAsr:
         if not (quiet or forced):
             return
         cut = lo + k * frame + frame // 2
-        self._finalize_span(start, cut, start, cut)
+        self._finalize_span(start, cut, self._take_preroll(start), cut)
         self._committed = cut
         self._buffer_start = cut
         self._partial_t0 = cut / sr
@@ -1586,6 +1830,11 @@ class SimulateStreamingAsr:
         self._buffer_start = 0
         self._committed = 0
         self._last_commit_try = 0
+        self._last_turn_try = 0
+        self._turn_checked = 0
+        self._preroll_from = -1
+        self._last_partial = None
+        self._last_partial_sample = 0
         self._vad_fed = 0
         self._speech_started = False
         self._partial_t0 = 0.0

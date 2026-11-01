@@ -370,6 +370,55 @@ class OnlineSpeakerClusterer:
     # ------------------------------------------------------------------
     # segmentation-3.0 (overlap + aizuchi)
     # ------------------------------------------------------------------
+    def find_turn_cut(
+        self,
+        audio: np.ndarray,
+        sr: int,
+        lo: int,
+        hi: int,
+        win: int,
+        threshold: float,
+        pause_sec: float,
+        pause_db: float,
+        after: int,
+    ) -> tuple[int, int, int, int]:
+        """Earliest pause with a voice change across it (turn commit).
+
+        Pauses are quiet runs (:func:`_pause_mask`) of the open utterance
+        ``audio``; a pause centred at c in [lo, hi] and later than
+        ``after`` qualifies when the ``win`` samples before and after it
+        embed with cosine < ``threshold``. Stateless (thread-safe).
+        Returns (cut sample or -1, last pause centre examined or ``after``,
+        pause start, pause end).
+        """
+        if self._embedder is None or hi <= lo or win <= 0:
+            return -1, after, -1, -1
+        mask = _pause_mask(audio, sr, pause_sec, pause_db)
+        frame = max(1, int(0.02 * sr))
+        nf = int(mask.size)
+        checked = after
+        i = 0
+        while i < nf:
+            if not mask[i]:
+                i += 1
+                continue
+            j = i
+            while j < nf and mask[j]:
+                j += 1
+            c = ((i + j) // 2) * frame + frame // 2
+            if c > hi:
+                break
+            if c >= lo and c > after and c - win >= 0 and c + win <= audio.size:
+                checked = c
+                left = self.embed(audio[c - win : c])
+                right = self.embed(audio[c : c + win])
+                if float(np.dot(left, right)) < threshold:
+                    radius = (j - i) * frame // 2
+                    cut = _quietest(audio, c, radius, frame)
+                    return cut, checked, i * frame, j * frame
+            i = j
+        return -1, checked, -1, -1
+
     def try_load_segmentation_model(self, path: str | Path) -> bool:
         """Load pyannote segmentation-3.0 (NumPy forward; no extra deps)."""
         path = Path(path)

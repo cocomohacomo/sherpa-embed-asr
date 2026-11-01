@@ -129,7 +129,10 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   vad_threshold=0.35 vad_min_silence=0.5 vad_min_speech=0.1
  *   early_commit_force_factor=1.5  pause_change_threshold=0 (off)
  *   speech_pad_sec=0.35  punctuation=model|rule|off  punct_model=<tsv>
- *   similarity_threshold=0.35 sticky_similarity=0.2 change_threshold=0.3
+ *   similarity_threshold=0.45 sticky_similarity=0.3 change_threshold=0.35
+ *   sticky_max_sec=2
+ *   dictionary=<suite term JSON>  hotwords_score=1.5 (0 = no decoder
+ *   biasing)  max_active_paths=4
  *   change_detection=1 seg_overlap=1 seg_aizuchi=1
  *   absorb_backchannel=1 backchannel_seconds=1 max_gap_seconds=3
  *   max_turn_seconds=60 emit_partials=1
@@ -145,6 +148,13 @@ ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config,
  * resolved against the same root.
  */
 ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_len);
+/**
+ * Apply a suite-format term dictionary (aliases + katakana fuzzy match) to
+ * UTF-8 text, as finals do with option "dictionary=". Returns the result
+ * length in bytes, or -1 (error message written to `out`).
+ */
+ASR_API int asr_dictionary_apply(const char* dictionary_path, const char* text, char* out,
+                                 int32_t out_len);
 ASR_API void asr_engine_destroy(AsrEngine* engine);
 
 ASR_API void asr_engine_set_callback(AsrEngine* engine,

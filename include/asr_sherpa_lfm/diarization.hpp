@@ -108,6 +108,18 @@ class OnlineSpeakerClusterer {
 
   const DiarizationOptions& Options() const { return opt_; }
 
+  /**
+   * Turn commit (python find_turn_cut): earliest pause centre c in
+   * [lo, hi], c > after, whose win-sample neighbours embed with cosine
+   * < threshold → quietest frame of that pause; else -1. *checked = last
+   * pause centre examined (or after); *pause_lo / *pause_hi = the pause.
+   * Stateless; needs the embedding model.
+   */
+  int32_t FindTurnCut(const float* audio, int32_t n, int32_t lo, int32_t hi,
+                      int32_t win, float threshold, float pause_sec,
+                      int32_t after, int32_t* checked, int32_t* pause_lo,
+                      int32_t* pause_hi) const;
+
   /** L2-normalized embedding (model, else band fingerprint). */
   std::vector<float> Embed(const float* samples, int32_t n) const;
 

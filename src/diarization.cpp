@@ -224,6 +224,43 @@ void OnlineSpeakerClusterer::SetSoftCap(int32_t max_prototypes) {
 }
 
 /* ------------------------------------------------------------------ */
+int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32_t lo,
+                                            int32_t hi, int32_t win, float threshold,
+                                            float pause_sec, int32_t after,
+                                            int32_t* checked, int32_t* pause_lo,
+                                            int32_t* pause_hi) const {
+  *checked = after;
+  *pause_lo = *pause_hi = -1;
+  if (!EmbeddingLoaded() || hi <= lo || win <= 0) return -1;
+  const int32_t sr = opt_.sample_rate;
+  const std::vector<bool> mask = PauseMask(audio, n, sr, pause_sec, opt_.pause_db);
+  const int32_t frame = std::max(1, static_cast<int32_t>(0.02 * sr));
+  const int32_t nf = static_cast<int32_t>(mask.size());
+  int32_t i = 0;
+  while (i < nf) {
+    if (!mask[static_cast<size_t>(i)]) {
+      ++i;
+      continue;
+    }
+    int32_t j = i;
+    while (j < nf && mask[static_cast<size_t>(j)]) ++j;
+    const int32_t c = ((i + j) / 2) * frame + frame / 2;
+    if (c > hi) break;
+    if (c >= lo && c > after && c - win >= 0 && c + win <= n) {
+      *checked = c;
+      const std::vector<float> left = Embed(audio + (c - win), win);
+      const std::vector<float> right = Embed(audio + c, win);
+      if (Dot(left, right) < threshold) {
+        *pause_lo = i * frame;
+        *pause_hi = j * frame;
+        return Quietest(audio, n, c, (j - i) * frame / 2, frame);
+      }
+    }
+    i = j;
+  }
+  return -1;
+}
+
 std::vector<float> OnlineSpeakerClusterer::Embed(const float* samples,
                                                  int32_t n) const {
 #if ASR_SHERPA_LFM_HAS_SHERPA

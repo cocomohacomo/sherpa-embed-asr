@@ -6,6 +6,7 @@
  */
 #include "asr_sherpa_lfm/engine.hpp"
 #include "asr_sherpa_lfm/install_root.hpp"
+#include "asr_sherpa_lfm/textpost.hpp"
 
 #ifndef ASR_SHERPA_LFM_HAS_SHERPA
 #define ASR_SHERPA_LFM_HAS_SHERPA 0
@@ -17,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <sstream>
 #include <utility>
 
@@ -77,7 +79,27 @@ struct EngineOptionsNative {
   int punctuation = 2; /* 0 off, 1 rule, 2 model (falls back to rule) */
   std::string punct_model = "configs/punct_ja_cv.tsv";
   std::string root; /* install root ("" → discover) */
+  /* Phase 16: suite-format term dictionary JSON; terms also bias the
+   * decoder (hotwords → modified_beam_search) unless hotwords_score <= 0. */
+  std::string dictionary;
+  float hotwords_score = 1.5f;
+  int32_t max_active_paths = 4;
   bool emit_partials = true;
+  /* Phase 16: partial cadence + sentence-boundary commit (python
+   * AsrHarnessConfig.partial_* / sentence_commit_*). */
+  double partial_interval_sec = 0.2;
+  bool partial_stream_clock = false; /* partial_clock=stream|wall */
+  bool sentence_commit = false; /* no gain measured (docs/PHASE16) */
+  bool turn_commit = true;
+  double turn_commit_window_sec = 1.5;
+  float turn_commit_threshold = 0.35f;
+  float turn_commit_pause_sec = 0.15f;
+  double turn_commit_guard_sec = 0.25;
+  double sentence_commit_min_sec = 2.0;
+  double sentence_commit_gap_sec = 0.40;
+  double sentence_commit_guard_sec = 0.6;
+  double sentence_commit_logodds = 2.0;
+  int32_t sentence_commit_min_evidence = 30;
   DiarizationOptions dia;
   TurnOptionsNative turns;
 };
@@ -121,7 +143,23 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "punctuation") o->punctuation = v == "model" ? 2 : (v == "off" || v == "0" ? 0 : 1);
     else if (k == "punct_model") o->punct_model = v;
     else if (k == "root") o->root = v;
+    else if (k == "dictionary") o->dictionary = v;
+    else if (k == "hotwords_score") o->hotwords_score = static_cast<float>(d);
+    else if (k == "max_active_paths") o->max_active_paths = static_cast<int32_t>(d);
     else if (k == "emit_partials") o->emit_partials = ParseBool(v);
+    else if (k == "partial_interval_sec") o->partial_interval_sec = d;
+    else if (k == "partial_clock") o->partial_stream_clock = v == "stream";
+    else if (k == "sentence_commit") o->sentence_commit = ParseBool(v);
+    else if (k == "turn_commit") o->turn_commit = ParseBool(v);
+    else if (k == "turn_commit_window_sec") o->turn_commit_window_sec = d;
+    else if (k == "turn_commit_threshold") o->turn_commit_threshold = static_cast<float>(d);
+    else if (k == "turn_commit_pause_sec") o->turn_commit_pause_sec = static_cast<float>(d);
+    else if (k == "turn_commit_guard_sec") o->turn_commit_guard_sec = d;
+    else if (k == "sentence_commit_min_sec") o->sentence_commit_min_sec = d;
+    else if (k == "sentence_commit_gap_sec") o->sentence_commit_gap_sec = d;
+    else if (k == "sentence_commit_guard_sec") o->sentence_commit_guard_sec = d;
+    else if (k == "sentence_commit_logodds") o->sentence_commit_logodds = d;
+    else if (k == "sentence_commit_min_evidence") o->sentence_commit_min_evidence = static_cast<int32_t>(d);
     else if (k == "similarity_threshold") o->dia.similarity_threshold = static_cast<float>(d);
     else if (k == "sticky_similarity") o->dia.sticky_similarity = static_cast<float>(d);
     else if (k == "change_threshold") o->dia.change_threshold = static_cast<float>(d);
@@ -187,12 +225,24 @@ struct Engine::Impl {
   int64_t committed = 0;
   int64_t last_commit_try = 0;
   int64_t early_commits = 0;
+  int64_t sentence_commits = 0;
+  int64_t turn_commits = 0;
+  int64_t last_turn_try = 0;
+  int64_t turn_checked = 0;
+  int64_t preroll_from = -1; /* pause start before the last turn cut */
+  int64_t last_partial_sample = 0;
+  /* latest partial decode: origin sample + (char, start sec) */
+  int64_t partial_origin = -1;
+  std::u32string partial_chars;
+  std::vector<float> partial_times;
   bool speech_started = false;
   double partial_t0 = 0.0;
   std::chrono::steady_clock::time_point partial_clock{};
   float rtf_warn = 1.2f;
   SpeakerTurnMergerNative merger;
   PunctModelNative punct;
+  TermDictionaryNative dictionary;
+  std::string hotwords;
 };
 
 Engine::~Engine() {
@@ -266,6 +316,14 @@ bool Engine::Init(const AsrConfig& config, const char* options) {
     std::string perr;
     if (!impl_->punct.Load(impl_->opt.punct_model, &perr)) warn += "punct_model_missing: " + perr + "; ";
   }
+  if (!impl_->opt.dictionary.empty()) {
+    std::string derr;
+    if (!impl_->dictionary.Load(R(impl_->opt.dictionary), &derr)) {
+      warn += "dictionary_failed: " + derr + "; ";
+    } else if (impl_->opt.hotwords_score > 0.f) {
+      impl_->hotwords = impl_->dictionary.Hotwords(LoadTokenChars(impl_->tokens));
+    }
+  }
   if (config.enable_diarization) {
     DiarizationOptions dopt = impl_->opt.dia;
     dopt.max_speakers = config.max_speakers;
@@ -312,7 +370,9 @@ bool Engine::Init(const AsrConfig& config, const char* options) {
     asr_config.model_config.num_threads = config.num_threads_asr > 0 ? config.num_threads_asr : 2;
     asr_config.model_config.debug = config.debug ? 1 : 0;
     asr_config.model_config.provider = provider.c_str();
-    asr_config.decoding_method = "greedy_search";
+    asr_config.decoding_method = impl_->hotwords.empty() ? "greedy_search" : "modified_beam_search";
+    asr_config.max_active_paths = std::max<int32_t>(1, impl_->opt.max_active_paths);
+    asr_config.hotwords_score = impl_->opt.hotwords_score;
     asr_config.feat_config.sample_rate = kSampleRate;
     asr_config.feat_config.feature_dim = 80;
     if (impl_->recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
@@ -424,7 +484,10 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
     n = min_len;
   }
   const auto w0 = std::chrono::steady_clock::now();
-  const SherpaOnnxOfflineStream* stream = SherpaOnnxCreateOfflineStream(impl_->recognizer);
+  const SherpaOnnxOfflineStream* stream =
+      impl_->hotwords.empty()
+          ? SherpaOnnxCreateOfflineStream(impl_->recognizer)
+          : SherpaOnnxCreateOfflineStreamWithHotwords(impl_->recognizer, impl_->hotwords.c_str());
   SherpaOnnxAcceptWaveformOffline(stream, kSampleRate, audio, n);
   SherpaOnnxDecodeOfflineStream(impl_->recognizer, stream);
   const SherpaOnnxOfflineRecognizerResult* r = SherpaOnnxGetOfflineStreamResult(stream);
@@ -445,10 +508,20 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
 #endif
 }
 
-void Engine::DecodePartial(const std::vector<float>& pcm, double t0, double t1) {
+void Engine::DecodePartial(const std::vector<float>& pcm, double t0, double t1, int64_t origin) {
   if (pcm.empty()) return;
   double wall = 0.0;
-  const std::string text = RunAsr(pcm.data(), static_cast<int32_t>(pcm.size()), &wall);
+  std::vector<float> times;
+  const std::string text = RunAsr(pcm.data(), static_cast<int32_t>(pcm.size()), &wall, &times);
+  /* tokens for sentence commit (python _run_asr_tokens / _set_partial_tokens) */
+  std::u32string chars = PlainChars(text);
+  if (!times.empty() && chars.size() == times.size()) {
+    impl_->partial_origin = origin;
+    impl_->partial_chars = std::move(chars);
+    impl_->partial_times = std::move(times);
+  } else {
+    impl_->partial_origin = -1;
+  }
   const double audio_sec = static_cast<double>(pcm.size()) / kSampleRate;
   AsrEvent ev{};
   ev.type = ASR_EVENT_PARTIAL;
@@ -488,9 +561,11 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   std::vector<float> times;
   const std::string raw = RunAsr(audio, n, &wall, &times);
   std::string text;
-  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = impl_->punct.Punctuate(raw, times);
-  else if (impl_->opt.punctuation >= 1) text = PunctuateRule(raw);
-  else text = TrimAscii(raw);
+  /* Same order as python _postprocess_text. */
+  const TermDictionaryNative& dict = impl_->dictionary;
+  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = dict.Apply(impl_->punct.Punctuate(raw, times));
+  else if (impl_->opt.punctuation >= 1) text = PunctuateRule(dict.Apply(raw));
+  else text = dict.Apply(TrimAscii(raw));
   const double audio_sec = static_cast<double>(n) / kSampleRate;
   stats_.audio_sec_total += audio_sec;
   stats_.wall_sec_total += wall;
@@ -684,11 +759,103 @@ void Engine::MaybeEarlyCommit(int64_t end) {
   const bool forced = factor > 0 && end - start >= static_cast<int64_t>(factor * limit * sr);
   if (!quiet && !forced) return;
   const int64_t cut = lo + static_cast<int64_t>(kmin) * frame + frame / 2;
-  FinalizeSpan(start, cut, start, cut, nullptr);
+  FinalizeSpan(start, cut, TakePreroll(start), cut, nullptr);
   impl_->committed = cut;
   impl_->buffer_start = cut;
   impl_->partial_t0 = cut / sr;
   ++impl_->early_commits;
+}
+
+int64_t Engine::TakePreroll(int64_t start) {
+  const int64_t p = impl_->preroll_from;
+  impl_->preroll_from = -1;
+  return (p >= 0 && p <= start && start == impl_->committed) ? p : start;
+}
+
+void Engine::MaybeTurnCommit(int64_t end) {
+  if (!impl_->opt.turn_commit || !diarizer_ || !diarizer_->EmbeddingLoaded()) return;
+  const double sr = kSampleRate;
+  const int64_t start = std::max(impl_->buffer_start, impl_->committed);
+  const int64_t win = static_cast<int64_t>(impl_->opt.turn_commit_window_sec * sr);
+  const int64_t guard = static_cast<int64_t>(impl_->opt.turn_commit_guard_sec * sr);
+  if (end - start < 2 * win + guard) return;
+  if (end - impl_->last_turn_try < static_cast<int64_t>(0.25 * sr)) return;
+  impl_->last_turn_try = end;
+  const std::vector<float> audio = impl_->ring.Slice(start, end);
+  const int32_t n = static_cast<int32_t>(audio.size());
+  int32_t checked = 0, p_lo = -1, p_hi = -1;
+  const int64_t after = impl_->turn_checked - start;
+  const int32_t cut = diarizer_->FindTurnCut(
+      audio.data(), n, static_cast<int32_t>(win), static_cast<int32_t>(n - win - guard),
+      static_cast<int32_t>(win), impl_->opt.turn_commit_threshold, impl_->opt.turn_commit_pause_sec,
+      static_cast<int32_t>(std::max<int64_t>(after, std::numeric_limits<int32_t>::min())), &checked, &p_lo, &p_hi);
+  impl_->turn_checked = start + checked;
+  if (cut < 0) return;
+  const int64_t abs_cut = start + cut;
+  /* Head pads into the pause; the rest gets the pause as pre-roll. */
+  FinalizeSpan(start, abs_cut, TakePreroll(start), std::max(abs_cut, start + p_hi), nullptr);
+  impl_->preroll_from = std::min(abs_cut, start + p_lo);
+  impl_->committed = abs_cut;
+  impl_->buffer_start = abs_cut;
+  impl_->partial_t0 = abs_cut / sr;
+  impl_->partial_origin = -1;
+  ++impl_->turn_commits;
+}
+
+void Engine::MaybeSentenceCommit(int64_t end) {
+  if (!impl_->opt.sentence_commit || !impl_->punct.Loaded() || impl_->opt.punctuation != 2) return;
+  if (impl_->partial_origin < 0 || impl_->partial_origin != impl_->buffer_start) return;
+  const double sr = kSampleRate;
+  const int64_t start = std::max(impl_->buffer_start, impl_->committed);
+  if (end - start < static_cast<int64_t>(impl_->opt.sentence_commit_min_sec * sr)) return;
+  const int64_t origin = impl_->partial_origin;
+  const int64_t guard = static_cast<int64_t>(impl_->opt.sentence_commit_guard_sec * sr);
+  const std::u32string& ch = impl_->partial_chars;
+  const std::vector<float>& ts = impl_->partial_times;
+  std::u32string text;
+  int64_t best_lo = -1, best_hi = -1;
+  for (size_t i = 0; i + 1 < ch.size(); ++i) {
+    text.push_back(ch[i]);
+    const double t_i = ts[i], t_n = ts[i + 1];
+    if (t_n - t_i < impl_->opt.sentence_commit_gap_sec || text.size() < 4) continue;
+    const int64_t lo = origin + static_cast<int64_t>((t_i + 0.10) * sr);
+    const int64_t hi = origin + static_cast<int64_t>(t_n * sr);
+    if (hi > end - guard || lo <= start) continue;
+    int32_t evidence = 0;
+    const double pe = impl_->punct.EndProb(text, &evidence);
+    const double lo_p = std::log(std::max(pe, 1e-6) / std::max(1.0 - pe, 1e-6));
+    if (evidence >= impl_->opt.sentence_commit_min_evidence && lo_p > impl_->opt.sentence_commit_logodds) {
+      best_lo = lo;
+      best_hi = hi;
+    }
+  }
+  if (best_lo < 0) return;
+  const std::vector<float> seg = impl_->ring.Slice(best_lo, best_hi);
+  const int32_t frame = static_cast<int32_t>(0.02 * sr);
+  int64_t cut = (best_lo + best_hi) / 2;
+  if (static_cast<int32_t>(seg.size()) >= frame) {
+    const int32_t nf = static_cast<int32_t>(seg.size()) / frame;
+    int32_t kmin = 0;
+    double emin = 0.0;
+    for (int32_t f = 0; f < nf; ++f) {
+      double s = 0.0;
+      for (int32_t i = 0; i < frame; ++i) {
+        const double x = seg[static_cast<size_t>(f) * frame + i];
+        s += x * x;
+      }
+      if (f == 0 || s < emin) {
+        emin = s;
+        kmin = f;
+      }
+    }
+    cut = best_lo + static_cast<int64_t>(kmin) * frame + frame / 2;
+  }
+  FinalizeSpan(start, cut, TakePreroll(start), cut, nullptr);
+  impl_->committed = cut;
+  impl_->buffer_start = cut;
+  impl_->partial_t0 = cut / sr;
+  impl_->partial_origin = -1;
+  ++impl_->sentence_commits;
 }
 
 bool Engine::PushPcm(const float* samples, int32_t num_samples) {
@@ -723,13 +890,21 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     impl_->buffer_start = std::max(impl_->buffer_start, end - keep);
   } else {
     MaybeEarlyCommit(end);
+    MaybeTurnCommit(end);
   }
   if (impl_->speech_started && impl_->opt.emit_partials) {
     const auto now = std::chrono::steady_clock::now();
-    if (std::chrono::duration<double>(now - impl_->partial_clock).count() > 0.2) {
-      DecodePartial(impl_->ring.Slice(impl_->buffer_start, end), impl_->partial_t0, end / sr);
+    const double interval = impl_->opt.partial_interval_sec;
+    const bool due = impl_->opt.partial_stream_clock
+                         ? end - impl_->last_partial_sample >= static_cast<int64_t>(interval * sr)
+                         : std::chrono::duration<double>(now - impl_->partial_clock).count() > interval;
+    if (due) {
+      DecodePartial(impl_->ring.Slice(impl_->buffer_start, end), impl_->partial_t0, end / sr,
+                    impl_->buffer_start);
       impl_->partial_clock = now;
+      impl_->last_partial_sample = end;
     }
+    MaybeSentenceCommit(end);
   }
   const int64_t pad = static_cast<int64_t>(impl_->opt.speech_pad_sec * sr);
   while (!SherpaOnnxVoiceActivityDetectorEmpty(impl_->vad)) {
@@ -743,8 +918,10 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     if (impl_->committed > core_start) {
       const int64_t skip = std::min<int64_t>(static_cast<int64_t>(raw.size()), impl_->committed - core_start);
       raw.erase(raw.begin(), raw.begin() + static_cast<std::ptrdiff_t>(skip));
-      core_start = pad_start = impl_->committed;
+      core_start = impl_->committed;
+      pad_start = TakePreroll(core_start);
     }
+    impl_->preroll_from = -1;
     if (core_end > core_start) FinalizeSpan(core_start, core_end, pad_start, core_end + pad, &raw);
     impl_->buffer_start = impl_->ring.End();
     impl_->speech_started = false;
@@ -776,6 +953,11 @@ bool Engine::Reset() {
   impl_->last_commit_try = 0;
   impl_->speech_started = false;
   impl_->partial_t0 = 0.0;
+  impl_->last_partial_sample = 0;
+  impl_->partial_origin = -1;
+  impl_->last_turn_try = 0;
+  impl_->turn_checked = 0;
+  impl_->preroll_from = -1;
   impl_->merger.Clear();
 #if ASR_SHERPA_LFM_HAS_SHERPA
   if (impl_->vad) SherpaOnnxVoiceActivityDetectorReset(impl_->vad);
@@ -856,6 +1038,27 @@ ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_le
     missing[n] = '\0';
   }
   return count;
+}
+
+ASR_API int asr_dictionary_apply(const char* dictionary_path, const char* text, char* out,
+                                 int32_t out_len) {
+  asr_sherpa_lfm::TermDictionaryNative dict;
+  std::string err;
+  if (!dictionary_path || !dict.Load(dictionary_path, &err)) {
+    if (out && out_len > 0) {
+      const size_t n = std::min(err.size(), static_cast<size_t>(out_len - 1));
+      std::memcpy(out, err.data(), n);
+      out[n] = '\0';
+    }
+    return -1;
+  }
+  const std::string res = dict.Apply(text ? text : "");
+  if (out && out_len > 0) {
+    const size_t n = std::min(res.size(), static_cast<size_t>(out_len - 1));
+    std::memcpy(out, res.data(), n);
+    out[n] = '\0';
+  }
+  return static_cast<int>(res.size());
 }
 
 ASR_API AsrEngine* asr_engine_create(const AsrConfig* config) {
