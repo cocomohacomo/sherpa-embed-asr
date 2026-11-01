@@ -91,6 +91,9 @@ struct EngineOptionsNative {
   bool partial_stream_clock = false; /* partial_clock=stream|wall */
   bool sentence_commit = false; /* no gain measured (docs/PHASE16) */
   bool turn_commit = true;
+  /* Phase 17: asr_unit=segment|piece, asr_split_shift_sec */
+  bool segment_decode = true;
+  double asr_split_shift_sec = 0.0;
   double turn_commit_window_sec = 1.5;
   float turn_commit_threshold = 0.35f;
   float turn_commit_pause_sec = 0.15f;
@@ -151,6 +154,8 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "partial_clock") o->partial_stream_clock = v == "stream";
     else if (k == "sentence_commit") o->sentence_commit = ParseBool(v);
     else if (k == "turn_commit") o->turn_commit = ParseBool(v);
+    else if (k == "asr_unit") o->segment_decode = v != "piece";
+    else if (k == "asr_split_shift_sec") o->asr_split_shift_sec = d;
     else if (k == "turn_commit_window_sec") o->turn_commit_window_sec = d;
     else if (k == "turn_commit_threshold") o->turn_commit_threshold = static_cast<float>(d);
     else if (k == "turn_commit_pause_sec") o->turn_commit_pause_sec = static_cast<float>(d);
@@ -556,10 +561,17 @@ void Engine::EmitTurns(const std::vector<TurnEventNative>& evs) {
 void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, double speech_t0,
                        double speech_t1, const std::string& spk,
                        const std::vector<OverlapRange>& overlaps, double base_t0,
-                       int32_t speaker_count) {
+                       int32_t speaker_count, const Decoded* pre) {
   double wall = 0.0;
   std::vector<float> times;
-  const std::string raw = RunAsr(audio, n, &wall, &times);
+  std::string raw;
+  if (pre) {
+    raw = pre->text;
+    times = pre->times;
+    wall = pre->wall;
+  } else {
+    raw = RunAsr(audio, n, &wall, &times);
+  }
   std::string text;
   /* Same order as python _postprocess_text. */
   const TermDictionaryNative& dict = impl_->dictionary;
@@ -688,9 +700,46 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
     }
   }
   if (pieces.empty()) pieces.push_back({0, n, c0, c1, std::string(), {}});
-  for (const auto& p : pieces) {
+  /* Phase 17 (python _split_segment): decode the utterance once and give
+   * each piece the characters whose start time falls inside it. */
+  std::vector<Decoded> split;
+  if (impl_->opt.segment_decode && pieces.size() > 1) {
+    Decoded whole;
+    whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times);
+    if (whole.text.empty() || !whole.times.empty()) {
+      split.resize(pieces.size());
+      std::vector<std::u32string> texts(pieces.size());
+      size_t k = 0, ti = 0;
+      for (char32_t ch : Utf8ToU32(whole.text)) {
+        if (IsPunctOrSpace(ch)) {
+          texts[k].push_back(ch);
+          continue;
+        }
+        const double t = ti < whole.times.size() ? static_cast<double>(whole.times[ti]) : pieces.back().hi / sr;
+        ++ti;
+        while (k + 1 < pieces.size() && t + impl_->opt.asr_split_shift_sec >= pieces[k].hi / sr) ++k;
+        texts[k].push_back(ch);
+        split[k].times.push_back(static_cast<float>(t - pieces[k].lo / sr));
+      }
+      double total = 0.0;
+      for (const auto& p : pieces) total += std::max(1, p.hi - p.lo);
+      for (size_t i = 0; i < pieces.size(); ++i) {
+        std::u32string& u = texts[i];
+        size_t a = 0, b = u.size();
+        while (a < b && (u[a] == ' ' || u[a] == '\t' || u[a] == '\n' || u[a] == '\r' || u[a] == 0x3000)) ++a;
+        while (b > a && (u[b - 1] == ' ' || u[b - 1] == '\t' || u[b - 1] == '\n' || u[b - 1] == '\r' ||
+                         u[b - 1] == 0x3000))
+          --b;
+        split[i].text = U32ToUtf8(u.substr(a, b - a));
+        split[i].wall = whole.wall * std::max(1, pieces[i].hi - pieces[i].lo) / total;
+      }
+    }
+  }
+  for (size_t i = 0; i < pieces.size(); ++i) {
+    const auto& p = pieces[i];
     EmitFinal(audio.data() + p.lo, p.hi - p.lo, audio_t0 + p.lo / sr, audio_t0 + p.hi / sr,
-              audio_t0 + p.s_lo / sr, audio_t0 + p.s_hi / sr, p.spk, p.ovs, audio_t0, count);
+              audio_t0 + p.s_lo / sr, audio_t0 + p.s_hi / sr, p.spk, p.ovs, audio_t0, count,
+              split.empty() ? nullptr : &split[i]);
   }
 }
 

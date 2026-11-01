@@ -82,10 +82,15 @@ class Engine {
                     int64_t pad_end, const std::vector<float>* fallback);
   void FinalizeAudio(const std::vector<float>& audio, double audio_t0,
                      double speech_t0, double speech_t1);
+  struct Decoded {
+    std::string text;
+    std::vector<float> times;
+    double wall = 0.0;
+  };
   void EmitFinal(const float* audio, int32_t n, double t0, double t1,
                  double speech_t0, double speech_t1, const std::string& spk,
                  const std::vector<OverlapRange>& overlaps, double base_t0,
-                 int32_t speaker_count);
+                 int32_t speaker_count, const Decoded* pre = nullptr);
   std::string RunAsr(const float* audio, int32_t n, double* wall_sec,
                      std::vector<float>* char_times = nullptr);
   void MaybeEarlyCommit(int64_t end);

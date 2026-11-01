@@ -127,8 +127,8 @@ class NativeEquivalenceTests(unittest.TestCase):
             self.assertEqual(_rows_native(wav, f";dictionary={path}"), _rows_python(wav, path))
 
 
-def write_two_voice_wav(path: Path) -> None:
-    """Two ReazonSpeech test voices, 0.2 s apart (< VAD min_silence)."""
+def write_two_voice_wav(path: Path, gap_sec: float = 0.2) -> None:
+    """Two ReazonSpeech test voices, ``gap_sec`` apart (< VAD min_silence)."""
     import wave
 
     import numpy as np
@@ -141,7 +141,7 @@ def write_two_voice_wav(path: Path) -> None:
         return a[i[0] : i[-1]]
 
     clips = [trim(_read_wav_f32(ASR.parent / f"test_wavs/{k}.wav")[0]) for k in (2, 3)]
-    gap = np.zeros(int(0.2 * 16000), np.float32)
+    gap = np.zeros(int(gap_sec * 16000), np.float32)
     pcm = np.concatenate([gap, clips[0], gap, clips[1], gap, clips[0], np.zeros(16000, np.float32)])
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
@@ -179,6 +179,46 @@ class TurnCommitTests(unittest.TestCase):
             self.assertGreaterEqual(eng._turn_commits, 1)
             # First voice (ends ~4 s) is final ~2 s later, not at segment end.
             self.assertLess(emitted[0][0] - emitted[0][1], 2.6)
+            self.assertEqual(_rows_native(wav), _rows_python(wav))
+
+
+@unittest.skipUnless(
+    BIN.is_file() and EMB.is_file() and SEG.is_file() and (ASR.parent / "test_wavs/3.wav").is_file(),
+    "native build or models missing",
+)
+class SegmentDecodeTests(unittest.TestCase):
+    def test_segment_decode_splits_pieces_and_native_matches(self) -> None:
+        """Voices 0.05 s apart: one VAD segment, several speaker pieces."""
+        import tempfile
+
+        from asr_sherpa_lfm.der_eval import _read_wav_f32
+        from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "two_voices_tight.wav"
+            write_two_voice_wav(wav, gap_sec=0.05)
+            texts = {}
+            for unit in ("segment", "piece"):
+                cfg = AsrHarnessConfig.from_json(REPO / "configs/asr_diarization.json")
+                cfg.emit_partials = False
+                cfg.parallel_workers = 1
+                cfg.embedding_model = str(EMB)
+                cfg.asr_unit = unit
+                eng = SimulateStreamingAsr(cfg.resolve(REPO))
+                finals: list[dict] = []
+                eng.on_event = lambda ev, f=finals: f.append(ev) if ev["type"] == "final" else None
+                eng.init()
+                multi = []
+                orig = eng._label_job
+                eng._label_job = lambda job, o=orig, m=multi: (o(job), m.append(len(job.pieces)))[0]
+                pcm, _ = _read_wav_f32(wav)
+                for i in range(0, pcm.size, 1600):
+                    eng.push_pcm(pcm[i : i + 1600])
+                eng.flush()
+                self.assertGreater(max(multi), 1)
+                self.assertGreaterEqual(len({f["spk_id"] for f in finals}), 2)
+                texts[unit] = "".join(f["raw_text"] for f in finals)
+            self.assertTrue(texts["segment"])
             self.assertEqual(_rows_native(wav), _rows_python(wav))
 
 

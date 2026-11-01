@@ -211,6 +211,12 @@ class AsrHarnessConfig:
     turn_commit_threshold: float = 0.35
     turn_commit_pause_sec: float = 0.15
     turn_commit_guard_sec: float = 0.25
+    # Phase 17: "segment" = decode each finalized utterance once and split
+    # the text across speaker pieces by character time (ASR keeps the full
+    # context); "piece" = decode every speaker piece separately (<= Phase 16).
+    asr_unit: str = "segment"
+    # Character start times lead the audio slightly; shift before assigning.
+    asr_split_shift_sec: float = 0.0
     # Phase 16 (off: no gain measured, docs/PHASE16): commit at completed
     # sentences (needs partials + punct model).
     sentence_commit: bool = False
@@ -381,6 +387,8 @@ class AsrHarnessConfig:
             partial_clock=str(data.get("partial_clock", cls.partial_clock)),
             sentence_commit=bool(data.get("sentence_commit", cls.sentence_commit)),
             turn_commit=bool(data.get("turn_commit", cls.turn_commit)),
+            asr_unit=str(data.get("asr_unit", cls.asr_unit)),
+            asr_split_shift_sec=float(data.get("asr_split_shift_sec", cls.asr_split_shift_sec)),
             turn_commit_window_sec=float(data.get("turn_commit_window_sec", cls.turn_commit_window_sec)),
             turn_commit_threshold=float(data.get("turn_commit_threshold", cls.turn_commit_threshold)),
             turn_commit_pause_sec=float(data.get("turn_commit_pause_sec", cls.turn_commit_pause_sec)),
@@ -572,6 +580,7 @@ class _UtteranceJob:
     c0: int
     c1: int
     analysis: object = None
+    segment_future: object = None
     pieces: list = field(default_factory=list)
     dia_wall: float = 0.0
     warning: Optional[str] = None
@@ -641,6 +650,13 @@ class _ParallelFinalizer:
             self._pending += 1
             self._pending_audio += job.audio.size
         job.analysis_future = self.pool.submit(self.engine._analyze_job, job)  # type: ignore[attr-defined]
+        # Segment decode does not depend on the speaker pieces: overlap it
+        # with the analysis stage.
+        job.segment_future = (  # type: ignore[attr-defined]
+            self.pool.submit(self.engine._run_asr_full, job.audio)
+            if self.engine.config.asr_unit == "segment"
+            else None
+        )
         self._label_q.put(job)
 
     def submit_partial(
@@ -684,10 +700,14 @@ class _ParallelFinalizer:
             try:
                 job.analysis_future.result()  # type: ignore[attr-defined]
                 eng._label_job(job)  # type: ignore[arg-type]
-                futs = [
-                    self.pool.submit(eng._run_asr_full, job.audio[p.lo : p.hi])  # type: ignore[attr-defined]
-                    for p in job.pieces  # type: ignore[attr-defined]
-                ]
+                seg = job.segment_future  # type: ignore[attr-defined]
+                if seg is not None and (eng._segment_decode(job) or len(job.pieces) == 1):  # type: ignore[arg-type]
+                    futs = [seg]  # one piece spans the whole job audio
+                else:
+                    futs = [
+                        self.pool.submit(eng._run_asr_full, job.audio[p.lo : p.hi])  # type: ignore[attr-defined]
+                        for p in job.pieces  # type: ignore[attr-defined]
+                    ]
                 self._emit_q.put(("final", job, futs))
             except BaseException as exc:  # noqa: BLE001
                 self._fail(exc)
@@ -709,8 +729,15 @@ class _ParallelFinalizer:
                         self._cond.notify_all()
                     continue
                 _, job, futs = item
-                for piece, fut in zip(job.pieces, futs):
-                    piece.text, piece.wall, piece.times = fut.result()
+                if job.segment_future is not None and futs[0] is job.segment_future:
+                    if eng._segment_decode(job):
+                        eng._split_segment(job, *futs[0].result())
+                    else:
+                        p0 = job.pieces[0]
+                        p0.text, p0.wall, p0.times = futs[0].result()
+                else:
+                    for piece, fut in zip(job.pieces, futs):
+                        piece.text, piece.wall, piece.times = fut.result()
                 eng._emit_job(job)
                 with self._cond:
                     self._pending -= 1
@@ -1258,11 +1285,62 @@ class SimulateStreamingAsr:
             return
         self._analyze_job(job)
         self._label_job(job)
-        for piece in job.pieces:
-            piece.text, piece.wall, piece.times = self._run_asr_full(audio[piece.lo : piece.hi])
+        if self._segment_decode(job):
+            self._split_segment(job, *self._run_asr_full(job.audio))
+        else:
+            for piece in job.pieces:
+                piece.text, piece.wall, piece.times = self._run_asr_full(audio[piece.lo : piece.hi])
         self._emit_job(job)
 
     # --- job stages ---------------------------------------------------
+    def _segment_decode(self, job: "_UtteranceJob") -> bool:
+        """Whole-utterance decode applies (segment mode, several pieces)."""
+        return self.config.asr_unit == "segment" and len(job.pieces) > 1
+
+    def _split_segment(
+        self,
+        job: "_UtteranceJob",
+        text: str,
+        wall: float,
+        times: Optional[list[float]],
+    ) -> None:
+        """Distribute one utterance decode over the speaker pieces.
+
+        Each character goes to the piece containing its start time (+
+        ``asr_split_shift_sec``; snapping boundaries to token gaps or
+        shifting gave no gain, docs/PHASE17). Punctuation / spaces follow the previous
+        character. Without timestamps the text falls back to piece decoding.
+        """
+        from .punct_model import _STRIP
+
+        pieces = job.pieces
+        if times is None:
+            for p in pieces:
+                p.text, p.wall, p.times = self._run_asr_full(job.audio[p.lo : p.hi])
+            return
+        sr = float(self.config.sample_rate)
+        shift = float(self.config.asr_split_shift_sec)
+        bounds = [p.hi / sr for p in pieces[:-1]]
+        texts = [""] * len(pieces)
+        ptimes: list[list[float]] = [[] for _ in pieces]
+        k = 0
+        ti = 0
+        for ch in text:
+            if ch in _STRIP or ch.isspace():
+                texts[k] += ch
+                continue
+            t = float(times[ti]) if ti < len(times) else (pieces[-1].hi / sr)
+            ti += 1
+            while k < len(bounds) and t + shift >= bounds[k]:
+                k += 1
+            texts[k] += ch
+            ptimes[k].append(t - pieces[k].lo / sr)
+        total = sum(max(1, p.hi - p.lo) for p in pieces)
+        for p, tx, tm in zip(pieces, texts, ptimes):
+            p.text = tx.strip()
+            p.times = tm
+            p.wall = wall * max(1, p.hi - p.lo) / total
+
     def _analyze_job(self, job: "_UtteranceJob") -> None:
         """Stateless: embeddings / change points / segmentation frames."""
         dia = self.diarizer
