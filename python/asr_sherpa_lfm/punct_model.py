@@ -80,6 +80,8 @@ class PunctModel:
     # ... and only with this much evidence (occurrences of the context).
     final_min_evidence: int = 30
     final_comma: bool = True
+    # At a commit cut: end mark only if log P(end)/P(cont) > this.
+    cut_end_threshold: float = -4.0
 
     # -- training / io ------------------------------------------------------
     @classmethod
@@ -167,8 +169,13 @@ class PunctModel:
         char_times: Optional[Sequence[float]] = None,
         *,
         final: bool = True,
+        cut: bool = False,
     ) -> str:
-        """Insert 、/。 inside ``text``; ``char_times`` = start time per char."""
+        """Insert 、/。 inside ``text``; ``char_times`` = start time per char.
+
+        ``cut``: the text stops at a commit cut, not a pause — add the end
+        mark only when the end model favours a sentence end.
+        """
         from .textpost import punctuate_rule
 
         plain = "".join(ch for ch in text if ch not in _STRIP)
@@ -201,6 +208,10 @@ class PunctModel:
         result = "".join(out)
         if not final:
             return result
+        if cut:
+            pe, _ = self._end_prob(plain)
+            lo = math.log(max(pe, 1e-6) / max(1.0 - pe, 1e-6))
+            return punctuate_rule(result) if lo > self.cut_end_threshold else result
         ruled = punctuate_rule(result)
         if not self.final_comma or ruled.endswith("？"):
             return ruled
@@ -334,6 +345,8 @@ class LogLinearPunct:
     final_cont_threshold: float = 18.0
     final_comma: bool = True
     min_gap: int = 2
+    # At a commit cut: end mark only if log P(end)/P(cont) > this.
+    cut_end_threshold: float = -4.0
 
     @classmethod
     def load(cls, path: str | Path, **kw) -> "LogLinearPunct":
@@ -378,6 +391,7 @@ class LogLinearPunct:
         char_times: Optional[Sequence[float]] = None,
         *,
         final: bool = True,
+        cut: bool = False,
     ) -> str:
         plain, _ = ll_boundaries(text)
         n = len(plain)
@@ -412,7 +426,9 @@ class LogLinearPunct:
         lend = m + math.log(math.exp(le[0] - m) + math.exp(le[1] - m))
         from .textpost import _QUESTION_TAIL
 
-        if self.final_comma and le[2] - lend > self.final_cont_threshold:
+        if cut and lend - le[2] <= self.cut_end_threshold:
+            return "".join(out)  # mid-sentence cut: the next final continues
+        if not cut and self.final_comma and le[2] - lend > self.final_cont_threshold:
             out.append("、")
         elif le[1] - le[0] > self.final_question_threshold or _QUESTION_TAIL.search(plain):
             out.append("？")  # model, or the suite question-tail rule

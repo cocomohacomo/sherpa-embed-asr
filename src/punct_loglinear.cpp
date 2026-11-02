@@ -212,7 +212,7 @@ double LogLinearPunct::EndProbability(const std::u32string& s) const {
 }
 
 std::u32string LogLinearPunct::Punctuate(const std::u32string& plain, const std::vector<float>& times,
-                                         const LogLinearPunctParams& p, bool final_mark) const {
+                                         const LogLinearPunctParams& p, bool final_mark, bool cut) const {
   std::u32string out;
   const int n = static_cast<int>(plain.size());
   int last = -10;
@@ -247,7 +247,9 @@ std::u32string LogLinearPunct::Punctuate(const std::u32string& plain, const std:
     return plain.size() >= suf.size() && plain.compare(plain.size() - suf.size(), suf.size(), suf) == 0;
   };
   const bool rule_q = ends(U"か") || ends(U"かな") || ends(U"かしら");
-  if (p.final_comma && le[2] - lend > p.final_cont_threshold) out.push_back(U'、');
+  /* python LogLinearPunct.punctuate(cut=True): mid-sentence commit cut */
+  if (cut && lend - le[2] <= p.cut_end_threshold) return out;
+  if (!cut && p.final_comma && le[2] - lend > p.final_cont_threshold) out.push_back(U'、');
   else if (le[1] - le[0] > p.final_question_threshold || rule_q) out.push_back(U'？');
   else out.push_back(U'。');
   return out;

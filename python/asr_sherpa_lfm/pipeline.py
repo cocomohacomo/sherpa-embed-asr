@@ -217,6 +217,18 @@ class AsrHarnessConfig:
     early_commit_guard_sec: float = 1.0
     # A cut needs a 0.12 s stretch this many dB below the loud level (p90).
     early_commit_quiet_db: float = 35.0
+    # Noise-adaptive pause test: required depth is also capped at this
+    # fraction of the window's dynamic range (p90 - p5). In noise no
+    # stretch is 35 dB down, so cuts were forced mid-sentence at 1.5x and
+    # the multi-sentence final dropped words (docs/EARLY_COMMIT_NOISE.md).
+    # Clean audio keeps the 35 dB rule. 0 = fixed dB only (<= this change).
+    early_commit_quiet_rel: float = 0.5
+    # Kanji numerals in finals / partials: "digits" (十八歳 → 18歳, keeps
+    # idioms such as 十分・一方・万一) or "kanji" (raw ASR output).
+    numerals: str = "digits"
+    # Sentence-end mark at a commit cut only when log P(end)/P(continue)
+    # exceeds this (python/C++ punctuation model).
+    punct_cut_end_threshold: float = -4.0
     # Force a cut at the quietest point once the utterance reaches
     # factor x early_commit_sec even without a real pause (0 = never).
     early_commit_force_factor: float = 1.5
@@ -242,10 +254,12 @@ class AsrHarnessConfig:
     turn_commit_threshold: float = 0.35
     turn_commit_pause_sec: float = 0.15
     turn_commit_guard_sec: float = 0.25
-    # Phase 17: "segment" = decode each finalized utterance once and split
-    # the text across speaker pieces by character time (ASR keeps the full
-    # context); "piece" = decode every speaker piece separately (<= Phase 16).
-    asr_unit: str = "segment"
+    # "piece" = decode every speaker piece separately (default again);
+    # "segment" (Phase 17) = decode the utterance once and split the text by
+    # character time. Sentence-final characters are time-stamped late, so
+    # segment mode handed 「ます」 to the next speaker and, decoding across
+    # speakers, dropped words in noise (docs/SPEAKER_SPLIT_PUNCT.md).
+    asr_unit: str = "piece"
     # Phase 17: emit a speaker_relabel event (offline re-clustering of the
     # whole session) when the stream is flushed.
     relabel_on_flush: bool = True
@@ -454,6 +468,13 @@ class AsrHarnessConfig:
             early_commit_quiet_db=float(
                 data.get("early_commit_quiet_db", cls.early_commit_quiet_db)
             ),
+            early_commit_quiet_rel=float(
+                data.get("early_commit_quiet_rel", cls.early_commit_quiet_rel)
+            ),
+            numerals=str(data.get("numerals", cls.numerals)),
+            punct_cut_end_threshold=float(
+                data.get("punct_cut_end_threshold", cls.punct_cut_end_threshold)
+            ),
             early_commit_force_factor=float(
                 data.get("early_commit_force_factor", cls.early_commit_force_factor)
             ),
@@ -635,6 +656,9 @@ class _UtteranceJob:
     pieces: list = field(default_factory=list)
     dia_wall: float = 0.0
     warning: Optional[str] = None
+    # The utterance ends at a commit cut (speech continues right after),
+    # not at a VAD-closed pause: no forced sentence-end mark.
+    cut_end: bool = False
 
 
 _SENTINEL = object()
@@ -1144,6 +1168,9 @@ class SimulateStreamingAsr:
             from .punct_model import load_punct_model
 
             self._punct_model = load_punct_model(self.config.punct_model_path)
+            self._punct_model.cut_end_threshold = float(  # type: ignore[attr-defined]
+                self.config.punct_cut_end_threshold
+            )
         except Exception as exc:  # noqa: BLE001 — fall back to the rule
             self._punct_model = None
             self._emit(
@@ -1151,9 +1178,20 @@ class SimulateStreamingAsr:
             )
 
     def _postprocess_text(
-        self, text: str, char_times: Optional[list[float]] = None
+        self,
+        text: str,
+        char_times: Optional[list[float]] = None,
+        *,
+        cut_end: bool = False,
     ) -> str:
-        from .textpost import punctuate_rule
+        """Punctuation → term dictionary → numerals (finals).
+
+        ``cut_end``: the final stops at a commit cut / speaker change, not at
+        a pause, so the sentence-end mark is only added when the model says
+        the sentence ended (``punct_cut_end_threshold``); otherwise every
+        cut showed up as 「ありが。とう。」 once finals were concatenated.
+        """
+        from .textpost import convert_numerals, punctuate_rule
 
         mode = (self.config.punctuation or "off").lower()
         t0 = time.perf_counter()
@@ -1162,16 +1200,16 @@ class SimulateStreamingAsr:
                 # Punctuate the raw ASR text (char times align with it), then
                 # apply the dictionary.
                 text = self._punct_model.punctuate(  # type: ignore[attr-defined]
-                    text, char_times
+                    text, char_times, cut=cut_end
                 )
                 if self._dictionary is not None:
                     text = self._dictionary.apply(text)  # type: ignore[attr-defined]
-                return text
-            if self._dictionary is not None:
-                text = self._dictionary.apply(text)  # type: ignore[attr-defined]
-            if mode in ("rule", "model"):
-                text = punctuate_rule(text)
-            return text
+            else:
+                if self._dictionary is not None:
+                    text = self._dictionary.apply(text)  # type: ignore[attr-defined]
+                if mode in ("rule", "model") and not cut_end:
+                    text = punctuate_rule(text)
+            return convert_numerals(text, self.config.numerals)
         finally:
             self.metrics.add_punctuation_wall(time.perf_counter() - t0)
 
@@ -1280,10 +1318,13 @@ class SimulateStreamingAsr:
     def _emit_partial(
         self, text: str, wall: float, n: int, t0: float, t1: float
     ) -> None:
+        from .textpost import convert_numerals
+
         audio_sec = n / float(self.config.sample_rate)
         sample = self.metrics.add(
             audio_sec=audio_sec, wall_sec=wall, text=text, is_final=False
         )
+        text = convert_numerals(text, self.config.numerals)
         self._emit(
             {
                 "type": "partial",
@@ -1304,6 +1345,8 @@ class SimulateStreamingAsr:
         pad_start: int,
         pad_end: int,
         fallback: Optional[np.ndarray] = None,
+        *,
+        cut_end: bool = False,
     ) -> None:
         """Finalize one utterance given absolute sample bounds.
 
@@ -1327,6 +1370,7 @@ class SimulateStreamingAsr:
             pad_start / sr,
             core_start / sr,
             min(core_end, pad_start + audio.size) / sr,
+            cut_end=cut_end,
         )
 
     def _finalize_audio(
@@ -1335,6 +1379,8 @@ class SimulateStreamingAsr:
         audio_t0: float,
         speech_t0: float,
         speech_t1: float,
+        *,
+        cut_end: bool = False,
     ) -> None:
         """Diarize (split at speaker changes when supported), then ASR.
 
@@ -1350,7 +1396,7 @@ class SimulateStreamingAsr:
         if c1 <= c0:
             c0, c1 = 0, audio.size
         self._job_seq += 1
-        job = _UtteranceJob(self._job_seq, audio, audio_t0, c0, c1)
+        job = _UtteranceJob(self._job_seq, audio, audio_t0, c0, c1, cut_end=cut_end)
         if self._finalizer is not None:
             self._finalizer.submit(job)
             return
@@ -1493,7 +1539,8 @@ class SimulateStreamingAsr:
             self.metrics.add_diarization_wall(job.dia_wall)
         sr = float(self.config.sample_rate)
         t0 = job.audio_t0
-        for p in job.pieces:
+        last = len(job.pieces) - 1
+        for k, p in enumerate(job.pieces):
             s_t0, s_t1 = t0 + p.s_lo / sr, t0 + p.s_hi / sr
             self._emit_final(
                 job.audio[p.lo : p.hi],
@@ -1510,6 +1557,7 @@ class SimulateStreamingAsr:
                 wall=p.wall,
                 speaker_count=p.speaker_count,
                 char_times=p.times,
+                cut_end=job.cut_end or k < last,
             )
         if job.relabel:
             self._emit_relabel(job.relabel, final=False)
@@ -1541,12 +1589,13 @@ class SimulateStreamingAsr:
         wall: float = 0.0,
         speaker_count: Optional[int] = None,
         char_times: Optional[list] = None,
+        cut_end: bool = False,
     ) -> None:
         overlaps = [o for o in (overlaps or []) if o[1] > o[0]]
         if text is None:
             text, wall, char_times = self._run_asr_full(audio)
         raw_text = text
-        text = self._postprocess_text(text, char_times)
+        text = self._postprocess_text(text, char_times, cut_end=cut_end)
         audio_sec = audio.size / float(self.config.sample_rate)
         sample = self.metrics.add(
             audio_sec=audio_sec, wall_sec=wall, text=text, is_final=True
@@ -1850,7 +1899,9 @@ class SimulateStreamingAsr:
         cut += start
         # Head pads into the pause; the rest gets the pause as pre-roll
         # (silence only: no word is decoded twice, no onset is clipped).
-        self._finalize_span(start, cut, self._take_preroll(start), max(cut, start + p_hi))
+        self._finalize_span(
+            start, cut, self._take_preroll(start), max(cut, start + p_hi), cut_end=True
+        )
         self._preroll_from = min(cut, start + p_lo)
         self._committed = cut
         self._buffer_start = cut
@@ -1901,13 +1952,18 @@ class SimulateStreamingAsr:
         win = max(1, int(round(0.12 / 0.02)))
         smooth = np.convolve(db, np.ones(win) / win, mode="same")
         k = int(np.argmin(smooth))
-        quiet = smooth[k] < float(np.percentile(db, 90)) - float(cfg.early_commit_quiet_db)
+        p90 = float(np.percentile(db, 90))
+        depth = float(cfg.early_commit_quiet_db)
+        rel = float(cfg.early_commit_quiet_rel)
+        if rel > 0:
+            depth = min(depth, rel * (p90 - float(np.percentile(db, 5))))
+        quiet = smooth[k] < p90 - depth
         factor = float(cfg.early_commit_force_factor)
         forced = factor > 0 and end - start >= int(factor * limit * sr)
         if not (quiet or forced):
             return
         cut = lo + k * frame + frame // 2
-        self._finalize_span(start, cut, self._take_preroll(start), cut)
+        self._finalize_span(start, cut, self._take_preroll(start), cut, cut_end=True)
         self._committed = cut
         self._buffer_start = cut
         self._partial_t0 = cut / sr

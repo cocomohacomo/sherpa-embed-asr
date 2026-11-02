@@ -10,6 +10,9 @@
 #include <cstdint>
 #include <fstream>
 #include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace asr_sherpa_lfm {
 
@@ -450,6 +453,330 @@ std::string TermDictionaryNative::Hotwords(const std::unordered_set<char32_t>& v
       }
     }
   }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Kanji numerals → digits (python textpost.convert_numerals; same tables,
+// generated from the python lists — keep them in sync).
+// ---------------------------------------------------------------------------
+namespace {
+
+const char32_t* const kNumCounters[] = {
+    U"パーセント",
+    U"メートル",
+    U"リットル",
+    U"センチ",
+    U"グラム",
+    U"ユーロ",
+    U"週間",
+    U"時間",
+    U"か月",
+    U"カ月",
+    U"ヶ月",
+    U"ケ月",
+    U"か所",
+    U"カ所",
+    U"ヶ所",
+    U"か国",
+    U"カ国",
+    U"ヶ国",
+    U"キロ",
+    U"ミリ",
+    U"トン",
+    U"ドル",
+    U"種類",
+    U"部屋",
+    U"年",
+    U"月",
+    U"日",
+    U"時",
+    U"分",
+    U"秒",
+    U"歳",
+    U"才",
+    U"人",
+    U"名",
+    U"円",
+    U"個",
+    U"回",
+    U"件",
+    U"本",
+    U"枚",
+    U"台",
+    U"匹",
+    U"頭",
+    U"羽",
+    U"冊",
+    U"杯",
+    U"階",
+    U"位",
+    U"割",
+    U"倍",
+    U"点",
+    U"週",
+    U"%",
+    U"％",
+    U"歩",
+    U"軒",
+    U"社",
+    U"校",
+    U"号",
+    U"巻",
+    U"話",
+    U"曲",
+    U"票",
+    U"席",
+    U"つ",
+    U"段",
+};
+
+const char32_t* const kNumIdioms[] = {
+    U"九死に一生",
+    U"一環として",
+    U"一人一人",
+    U"一つ一つ",
+    U"一時停止",
+    U"千差万別",
+    U"一石二鳥",
+    U"一朝一夕",
+    U"一期一会",
+    U"一長一短",
+    U"一進一退",
+    U"一喜一憂",
+    U"一心同体",
+    U"唯一無二",
+    U"二人三脚",
+    U"三寒四温",
+    U"千載一遇",
+    U"十人十色",
+    U"七転八倒",
+    U"八方美人",
+    U"四六時中",
+    U"三々五々",
+    U"三日坊主",
+    U"一段と",
+    U"一時的",
+    U"一時期",
+    U"一時金",
+    U"一休み",
+    U"万が一",
+    U"万年筆",
+    U"万引き",
+    U"三日月",
+    U"四日市",
+    U"二日市",
+    U"五日市",
+    U"八日市",
+    U"十日町",
+    U"八百屋",
+    U"八百長",
+    U"嘘八百",
+    U"第三者",
+    U"二の次",
+    U"三つ巴",
+    U"五月雨",
+    U"十八番",
+    U"十分",
+    U"一方",
+    U"一緒",
+    U"一般",
+    U"一体",
+    U"一応",
+    U"一生",
+    U"一瞬",
+    U"一切",
+    U"一層",
+    U"一同",
+    U"一言",
+    U"一部",
+    U"一番",
+    U"一度",
+    U"一旦",
+    U"一斉",
+    U"一致",
+    U"一定",
+    U"一流",
+    U"一面",
+    U"一連",
+    U"一環",
+    U"一律",
+    U"一括",
+    U"一向",
+    U"一気",
+    U"一見",
+    U"万一",
+    U"万全",
+    U"万能",
+    U"万歳",
+    U"一石",
+    U"唯一",
+    U"統一",
+    U"同一",
+    U"随一",
+    U"画一",
+    U"均一",
+    U"単一",
+    U"七夕",
+};
+
+int NumDigit(char32_t c) {
+  switch (c) {
+    case U'〇': case U'零': return 0;
+    case U'一': return 1; case U'二': return 2; case U'三': return 3;
+    case U'四': return 4; case U'五': return 5; case U'六': return 6;
+    case U'七': return 7; case U'八': return 8; case U'九': return 9;
+    default: return -1;
+  }
+}
+int NumSmall(char32_t c) { return c == U'十' ? 10 : c == U'百' ? 100 : c == U'千' ? 1000 : 0; }
+bool NumLarge(char32_t c) { return c == U'兆' || c == U'億' || c == U'万'; }
+bool NumChar(char32_t c) { return NumDigit(c) >= 0 || NumSmall(c) > 0 || NumLarge(c); }
+
+bool StartsWith(const std::u32string& s, size_t i, const char32_t* w) {
+  for (size_t k = 0; w[k]; ++k)
+    if (i + k >= s.size() || s[i + k] != w[k]) return false;
+  return true;
+}
+size_t WLen(const char32_t* w) {
+  size_t n = 0;
+  while (w[n]) ++n;
+  return n;
+}
+
+/* python _NUM_GROUP: digits only, or [d]千[d]百[d]十[d] (each optional) */
+bool WellFormedGroup(const std::u32string& g) {
+  bool digits_only = !g.empty();
+  for (char32_t c : g) digits_only = digits_only && NumDigit(c) >= 0;
+  if (digits_only) return true;
+  size_t i = 0;
+  const char32_t units[3] = {U'千', U'百', U'十'};
+  for (char32_t u : units) {
+    size_t j = i;
+    if (j < g.size() && NumDigit(g[j]) >= 1) ++j;
+    if (j < g.size() && g[j] == u) i = j + 1;
+  }
+  if (i < g.size() && NumDigit(g[i]) >= 1) ++i;
+  return i == g.size();
+}
+
+/* python is_kanji_number */
+bool WellFormedNumber(const std::u32string& run) {
+  if (run.empty()) return false;
+  std::u32string rest = run;
+  const char32_t units[3] = {U'兆', U'億', U'万'};
+  for (char32_t u : units) {
+    const size_t p = rest.find(u);
+    if (p == std::u32string::npos) continue;
+    if (rest.find(u, p + 1) != std::u32string::npos) return false;
+    if (p == 0 || !WellFormedGroup(rest.substr(0, p))) return false;
+    rest = rest.substr(p + 1);
+  }
+  return rest.empty() || WellFormedGroup(rest);
+}
+
+long long SmallValue(const std::u32string& s) {
+  long long total = 0, cur = 0;
+  bool seen = false;
+  for (char32_t c : s) {
+    const int d = NumDigit(c);
+    if (d >= 0) {
+      cur = cur * 10 + d;
+      seen = true;
+    } else {
+      total += (seen ? cur : 1) * NumSmall(c);
+      cur = 0;
+      seen = false;
+    }
+  }
+  return total + cur;
+}
+
+std::string KanjiNumber(const std::u32string& run) {
+  bool digits_only = true;
+  for (char32_t c : run) digits_only = digits_only && NumDigit(c) >= 0;
+  std::string out;
+  if (digits_only) {
+    for (char32_t c : run) out.push_back(static_cast<char>('0' + NumDigit(c)));
+    return out;
+  }
+  std::u32string rest = run;
+  const char32_t units[3] = {U'兆', U'億', U'万'};
+  for (char32_t u : units) {
+    const size_t p = rest.find(u);
+    if (p == std::u32string::npos) continue;
+    const std::u32string head = rest.substr(0, p);
+    out += std::to_string(head.empty() ? 1 : SmallValue(head)) + U32ToUtf8(std::u32string(1, u));
+    rest = rest.substr(p + 1);
+  }
+  if (!rest.empty()) out += std::to_string(SmallValue(rest));
+  return out;
+}
+
+}  // namespace
+
+std::string ConvertNumerals(const std::string& text) {
+  const std::u32string s = Utf8ToU32(text);
+  if (s.empty()) return text;
+  std::vector<std::pair<size_t, size_t>> prot;
+  for (size_t i = 0; i < s.size(); ++i) {
+    for (const char32_t* w : kNumIdioms) {
+      if (StartsWith(s, i, w)) {
+        prot.emplace_back(i, i + WLen(w));
+        i += WLen(w) - 1;
+        break;
+      }
+    }
+  }
+  auto is_prot = [&](size_t a, size_t b) {
+    for (const auto& p : prot)
+      if (a < p.second && p.first < b) return true;
+    return false;
+  };
+  auto counter_at = [&](size_t i) {
+    for (const char32_t* w : kNumCounters)
+      if (StartsWith(s, i, w)) return true;
+    return false;
+  };
+  std::string out;
+  size_t pos = 0, i = 0;
+  while (i < s.size()) {
+    if (!NumChar(s[i])) {
+      ++i;
+      continue;
+    }
+    /* run [a, b) plus an optional 点 + run (python _NUM_RUN) */
+    const size_t a = i;
+    size_t b = i;
+    while (b < s.size() && NumChar(s[b])) ++b;
+    size_t dot = std::u32string::npos;
+    if (b + 1 < s.size() && s[b] == U'点' && NumChar(s[b + 1])) {
+      dot = b;
+      b += 1;
+      while (b < s.size() && NumChar(s[b])) ++b;
+    }
+    i = b;
+    const std::u32string run = s.substr(a, b - a);
+    if (is_prot(a, b) || NumLarge(run[0])) continue;
+    std::string value;
+    if (dot != std::u32string::npos) {
+      const std::u32string left = s.substr(a, dot - a), right = s.substr(dot + 1, b - dot - 1);
+      bool ok = true;
+      for (char32_t c : right) ok = ok && NumDigit(c) >= 0;
+      if (!ok || !WellFormedNumber(left)) continue;
+      value = KanjiNumber(left) + "." + KanjiNumber(right);
+    } else {
+      const bool single = run.size() == 1;
+      const bool after_bun_no = a >= 2 && s[a - 2] == U'分' && s[a - 1] == U'の';
+      if (single && !(counter_at(b) || (a > 0 && s[a - 1] == U'第') || after_bun_no)) continue;
+      if (!WellFormedNumber(run)) continue;
+      value = KanjiNumber(run);
+    }
+    out += U32ToUtf8(s.substr(pos, a - pos));
+    out += value;
+    pos = b;
+  }
+  out += U32ToUtf8(s.substr(pos));
   return out;
 }
 

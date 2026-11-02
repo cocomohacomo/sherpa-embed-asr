@@ -86,10 +86,13 @@ class Engine {
   void MaybeSentenceCommit(int64_t end);
   void MaybeTurnCommit(int64_t end);
   int64_t TakePreroll(int64_t start);
+  /* cut_end: the utterance stops at a commit cut (speech continues), not a
+   * pause — no forced sentence-end mark (python _finalize_span cut_end). */
   void FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_start,
-                    int64_t pad_end, const std::vector<float>* fallback);
+                    int64_t pad_end, const std::vector<float>* fallback,
+                    bool cut_end = false);
   void FinalizeAudio(const std::vector<float>& audio, double audio_t0,
-                     double speech_t0, double speech_t1);
+                     double speech_t0, double speech_t1, bool cut_end = false);
   struct Decoded {
     std::string text;
     std::vector<float> times;
@@ -98,7 +101,8 @@ class Engine {
   void EmitFinal(const float* audio, int32_t n, double t0, double t1,
                  double speech_t0, double speech_t1, const std::string& spk,
                  const std::vector<OverlapRange>& overlaps, double base_t0,
-                 int32_t speaker_count, const Decoded* pre = nullptr);
+                 int32_t speaker_count, const Decoded* pre = nullptr,
+                 bool cut_end = false);
   std::string RunAsr(const float* audio, int32_t n, double* wall_sec,
                      std::vector<float>* char_times = nullptr);
   void MaybeEarlyCommit(int64_t end);

@@ -40,6 +40,7 @@ struct LogLinearPunctParams {
   double final_cont_threshold = 18.0;    /* log P(cont)/P(end) → 「、」 */
   bool final_comma = true;
   int32_t min_gap = 2; /* chars between two marks / from either end */
+  double cut_end_threshold = -4.0; /* at a commit cut: end mark only if log P(end)/P(cont) > thr */
 };
 
 class LogLinearPunct {
@@ -66,7 +67,8 @@ class LogLinearPunct {
 
   /** Insert marks into raw ASR text; times = start time per plain char. */
   std::u32string Punctuate(const std::u32string& plain, const std::vector<float>& times,
-                           const LogLinearPunctParams& p, bool final_mark) const;
+                           const LogLinearPunctParams& p, bool final_mark,
+                           bool cut = false) const;
 
   /** Training (multinomial LR, Adagrad). texts: punctuated UTF-32 lines. */
   struct TrainOptions {
