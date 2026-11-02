@@ -39,13 +39,14 @@ from whisper_diarization_suite.types import TranscriptResult, TranscriptSegment
 
 _log = logging.getLogger(__name__)
 
+# API 互換のため AUTO/GPU も受け付ける。既定経路は CPU（OpenVINO EP は opt-in）。
 DEVICES = ("AUTO", "GPU", "CPU")
 # 状態の問い合わせがこの秒数途絶えたら、ブラウザを閉じたとみなしてマイクを止める。
 IDLE_STOP_SECONDS = 60.0
 # リアルタイムの状態を記録する間隔。
 SAMPLE_SECONDS = 1.0
 # 終了時の待ち方。溜まった音声の処理は少しだけ待ち、残りは捨てて止める（パイプラインの
-# close() が中断する）。読み込み中（GPU のコンパイルは止められない）は長く待たない。
+# close() が中断する）。読み込み中は長く待たない。
 _FINISH_GRACE_SECONDS = 10.0
 _FINISH_RECORD_SECONDS = 10.0
 CLOSE_TIMEOUT_SECONDS = 30.0
@@ -783,7 +784,7 @@ class EngineHost:
     def close(self, timeout: float = CLOSE_TIMEOUT_SECONDS) -> bool:
         """マイクを止め、リアルタイムを止め、モデルを解放して一時フォルダを消す。
 
-        戻り値は、モデルを解放できたか。偽なら、読み込み（GPU のコンパイル）や推論が
+        戻り値は、モデルを解放できたか。偽なら、読み込みや推論が
         時間内に終わらなかった。``RealtimePipeline.close()`` の約束どおり、呼び出し側は
         プロセスを終える（``exit_if_not_released()``）。応答しない推論はプロセスの中から
         止められず、読み込みのスレッドは Python の終了処理が待つので、終われなくなる。
@@ -841,7 +842,7 @@ def exit_if_not_released(released: bool) -> None:
     """``EngineHost.close()`` がモデルを解放できなかったら、プロセスを終える。
 
     読み込みや推論のスレッドが残ったままだと、Python の終了処理がそれを待ち続ける
-    （GPU のコンパイルなら数分）。出力を書き出してから、待たずに終える。
+    （モデル読み込み中なら数十秒）。出力を書き出してから、待たずに終える。
     """
     if released:
         return
@@ -869,7 +870,7 @@ def live_verdict(
     if max_lag > LAG_LIMIT_SECONDS:
         reasons.append(f"最大 {max_lag:.0f} 秒遅れた")
     if max_shedding > 0:
-        reasons.append("縮退（再復号や話者分離の省略）が入った")
+        reasons.append("縮退（部分処理や話者分離の省略）が入った")
     if dropped_seconds > 0:
         reasons.append(f"音声を {dropped_seconds:.1f} 秒取りこぼした")
     return {"ok": not reasons, "reasons": reasons}

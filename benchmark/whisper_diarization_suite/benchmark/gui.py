@@ -1,6 +1,6 @@
 """ベンチマークアプリのウィンドウ版（wxPython）。サーバーを立てない。
 
-``wds bench``（配布フォルダでは ``wds-bench.cmd``）で開く。画面と同じプロセスの
+``asr-bench``（配布フォルダでは ``asr-bench.cmd``）で開く。画面と同じプロセスの
 ``EngineHost`` を直接呼ぶので、HTTP もポートも使わない（ブラウザから ``127.0.0.1`` への
 接続が止められた実行機でも動く）。wxPython が無い・開けないときはコンソール版にする。
 
@@ -56,7 +56,7 @@ from whisper_diarization_suite.errors import SuiteError  # noqa: E402
 
 _log = logging.getLogger(__name__)
 
-TITLE = "WDS ベンチマーク"
+TITLE = "asr-sherpa-lfm ベンチマーク"
 POLL_MS = 200
 # 入力レベルのメーターの範囲（dBFS）。
 _METER_FLOOR = -60
@@ -114,13 +114,20 @@ class BenchmarkFrame(wx.Frame):
 
         root = wx.Panel(self)
         self.engine_label = wx.StaticText(root, label="起動中…")
-        self.device_choice = wx.Choice(root, choices=list(DEVICES))
-        self.device_choice.SetStringSelection(device.upper() if device.upper() in DEVICES else "AUTO")
+        # 製品は CPU 既定。OpenVINO EP opt-in 時のみ AUTO/GPU を出す。
+        import os as _os
+
+        _ov = _os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
+        _choices = list(DEVICES) if _ov else ["CPU"]
+        self.device_choice = wx.Choice(root, choices=_choices)
+        _want = device.upper() if device.upper() in _choices else "CPU"
+        self.device_choice.SetStringSelection(_want)
+        self.device_choice.Enable(len(_choices) > 1)
         reload_button = wx.Button(root, label="読み直し")
         reload_button.Bind(wx.EVT_BUTTON, self._on_reload)
         top = wx.BoxSizer(wx.HORIZONTAL)
         top.Add(self.engine_label, 1, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 12)
-        top.Add(wx.StaticText(root, label="ASR デバイス"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        top.Add(wx.StaticText(root, label="ASR 実行"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
         top.Add(self.device_choice, 0, wx.RIGHT, 6)
         top.Add(reload_button, 0)
 

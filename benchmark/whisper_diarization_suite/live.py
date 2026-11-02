@@ -54,6 +54,7 @@ class LiveTranscriber:
         self._meter = LevelMeter(16000)
         self._heard = 0.0
         self._paused_seconds = 0.0
+        self._pause_started: float | None = None
         self._asr_wall = 0.0
         self._segments: list[TranscriptSegment] = []
         self._capturing = False
@@ -62,21 +63,34 @@ class LiveTranscriber:
     def start(self) -> None:
         self._stop.clear()
         self._paused.clear()
+        self._pause_started = None
         self._thread = threading.Thread(target=self._run, name="zipformer-live", daemon=True)
         self._thread.start()
 
     def pause(self) -> None:
+        if not self._paused.is_set():
+            self._pause_started = time.monotonic()
         self._paused.set()
 
     def resume(self) -> None:
+        self._fold_pause()
         self._paused.clear()
 
     def stop(self) -> None:
         self._stop.set()
+        self._fold_pause()
         if self._thread is not None:
             self._thread.join(15.0)
         if self._on_capture_end:
             self._on_capture_end()
+
+    def _fold_pause(self) -> None:
+        """Accumulate wall time spent paused (safe while still paused)."""
+        started = self._pause_started
+        if started is None:
+            return
+        self._paused_seconds += max(0.0, time.monotonic() - started)
+        self._pause_started = None
 
     @property
     def paused(self) -> bool:
@@ -92,7 +106,14 @@ class LiveTranscriber:
 
     @property
     def paused_seconds(self) -> float:
-        return self._paused_seconds
+        # Include an in-progress pause so callers see growth before resume.
+        started = self._pause_started
+        extra = (
+            max(0.0, time.monotonic() - started)
+            if self._paused.is_set() and started is not None
+            else 0.0
+        )
+        return self._paused_seconds + extra
 
     @property
     def input_level(self):
@@ -150,6 +171,9 @@ class LiveTranscriber:
             self._wav.setnchannels(1)
             self._wav.setsampwidth(2)
             self._wav.setframerate(16000)
+        if self._journal_path is not None:
+            self._journal_path.parent.mkdir(parents=True, exist_ok=True)
+            self._journal_path.write_text("", encoding="utf-8")
         # EngineHost may already have called prepare_live; call again so a
         # direct LiveTranscriber.start() path still resets file-job state.
         prepare = getattr(self._pipeline, "prepare_live", None)
@@ -160,14 +184,17 @@ class LiveTranscriber:
         try:
             stop = self._stop
             for frame in stream.frames(stop):
+                # Level updates even while paused. Pause duration is wall-clock
+                # via pause()/paused_seconds (not only after resume).
+                self._meter.update(frame)
                 if self._paused.is_set():
-                    t0 = time.monotonic()
                     while self._paused.is_set() and not stop.is_set():
                         time.sleep(0.05)
-                    self._paused_seconds += time.monotonic() - t0
+                    if stop.is_set():
+                        break
+                    self._meter.update(frame)
                 if stop.is_set():
                     break
-                self._meter.update(frame)
                 self._heard += len(frame) / 16000.0
                 if self._wav is not None:
                     pcm = np.clip(frame, -1, 1)

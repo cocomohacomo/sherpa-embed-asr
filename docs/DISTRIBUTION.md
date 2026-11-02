@@ -14,7 +14,7 @@ dist/asr-sherpa-lfm/
   BENCH_README.md            エンドユーザー向け起動手順
   bin/                       native library + demos (if built)
   include/asr_sherpa_lfm/    C ABI headers
-  configs/                   OpenVINO default + asr_default.json
+  configs/                   asr_default.json（CPU・diarization OFF）+ OV opt-in configs
   models/                    default weights (no CC BY-NC suite samples)
   python/                    Windows: embeddable CPython + bench deps
                              Linux pack: harness wheel (optional)

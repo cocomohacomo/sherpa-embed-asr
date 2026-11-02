@@ -164,11 +164,17 @@ def _stage_sec(seconds: float) -> float:
 
 def segment_from_final_event(ev: dict) -> TranscriptSegment:
     """Map SimulateStreamingAsr ``final`` dict → suite TranscriptSegment."""
+    ranges_raw = ev.get("overlap_ranges") or ()
+    ranges: tuple[tuple[float, float], ...] = tuple(
+        (float(a), float(b)) for a, b in ranges_raw
+    )
     return TranscriptSegment(
         start=float(ev.get("t0", 0)),
         end=float(ev.get("t1", 0)),
         text=str(ev.get("text") or ""),
         speaker=_speaker_from_event(ev),
+        overlapped=bool(ev.get("overlapped", False) or ranges),
+        overlap_ranges=ranges,
     )
 
 
@@ -558,8 +564,8 @@ def zipformer_pipeline_factory(
     """Drop-in EngineHost pipeline_factory.
 
     ``enable_diarization``: ``True`` / ``False`` force; ``None`` follows
-    ``ASR_CONFIG`` / ``ASR_ENABLE_DIARIZATION`` (unset → OFF for library /
-    CER paths; ``asr_bench`` launchers set the env to ON).
+    ``ASR_CONFIG`` / ``ASR_ENABLE_DIARIZATION`` (unset → OFF; library and
+    bench share this default).
     """
     return ZipformerRealtimePipeline(
         device=device,

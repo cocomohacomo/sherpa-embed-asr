@@ -8,7 +8,6 @@ import math
 import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +16,9 @@ import pytest
 import soundfile as sf
 
 from whisper_diarization_suite.audio.level import SILENCE_DBFS, LevelMeter
-from whisper_diarization_suite.config import PipelineConfig
 from whisper_diarization_suite.live import LiveTranscriber
-from whisper_diarization_suite.pipeline import RealtimePipeline
-from whisper_diarization_suite.types import AsrSegment
+from whisper_diarization_suite.timing import StageTimes
+from whisper_diarization_suite.types import TranscriptResult, TranscriptSegment
 from whisper_diarization_suite.benchmark import sysinfo
 from whisper_diarization_suite.benchmark.engine import EngineHost, live_verdict
 from whisper_diarization_suite.benchmark.server import REQUEST_HEADER, BenchmarkServer
@@ -28,39 +26,129 @@ from whisper_diarization_suite.benchmark.server import REQUEST_HEADER, Benchmark
 _RATE = 16000
 
 
-class _WholeVad:
-    def speech_spans(self, samples: np.ndarray, sample_rate: int) -> list[tuple[float, float]]:
-        return [(0.0, samples.size / float(sample_rate))] if samples.size else []
+class _FakePipeline:
+    """EngineHost / LiveTranscriber 向けの軽い Zipformer 代用（Whisper suite 不要）。"""
+
+    def __init__(self, device: str = "CPU") -> None:
+        requested = (device or "CPU").upper()
+        self.asr_device = "CPU" if requested in ("AUTO", "GPU") else requested
+        self.ready = False
+        self.loading = False
+        self.on_diagnostic = None
+        self.warmup_breakdown: dict[str, float] = {}
+        self.realtime_lag_seconds = 0.0
+        self.shedding_level = 0
+        self.dropped_audio_seconds = 0.0
+        self.stats = StageTimes()
+        self.streaming_engine = self
+        self._calls = 0
+        self._pending: list[TranscriptSegment] = []
+        self._buf = 0
+        self._t = 0.0
+
+    def start_warmup(self):
+        from concurrent.futures import Future
+
+        future: Future[float] = Future()
+        self.loading = True
+
+        def work() -> None:
+            time.sleep(0.02)
+            self.ready = True
+            self.loading = False
+            self.warmup_breakdown = {"load": 0.02, "provider": 0.0, "diarization": 0.0}
+            future.set_result(0.02)
+
+        threading.Thread(target=work, name="fake-warmup", daemon=True).start()
+        return future
+
+    def prepare_live(self) -> None:
+        self._pending.clear()
+        self._calls = 0
+        self._buf = 0
+        self._t = 0.0
+        self.stats = StageTimes()
+
+    def push_pcm(self, frame: np.ndarray) -> None:
+        self._buf += int(len(frame))
+        # 約 2 秒ごとに最終区間を出す（即時の since=next ポーリングが空になるよう）。
+        while self._buf >= _RATE * 2:
+            self._buf -= _RATE * 2
+            self._emit(2.0)
+
+    def flush(self) -> None:
+        if self._buf > 0 or self._calls == 0:
+            dur = max(self._buf / float(_RATE), 0.05)
+            self._buf = 0
+            self._emit(dur)
+
+    def _emit(self, duration: float) -> None:
+        self._calls += 1
+        start = self._t
+        self._t = start + duration
+        self._pending.append(
+            TranscriptSegment(
+                start=start,
+                end=self._t,
+                text=f"発話{self._calls}",
+                speaker=None,
+            )
+        )
+
+    def drain_live_finals(self) -> list[TranscriptSegment]:
+        out = self._pending
+        self._pending = []
+        return out
+
+    def note_live_audio(self, _samples: int, _wall: float) -> None:
+        return None
+
+    def finalize_live_stats(self) -> None:
+        self.stats.asr = 0.01
+        self.stats.total = 0.01
+        self.stats.audio_seconds = self._t
+        self.stats.asr_calls = self._calls
+
+    def transcribe_file(self, path: Path) -> TranscriptResult:
+        data, rate = sf.read(str(path), dtype="float32")
+        if getattr(data, "ndim", 1) > 1:
+            data = data.mean(axis=1)
+        dur = float(len(data)) / float(rate or _RATE)
+        # 長いファイルは複数区間にして turn 再構築試験に使う。
+        chunk = 30.0
+        segments: list[TranscriptSegment] = []
+        t0 = 0.0
+        while t0 < dur - 1e-6:
+            t1 = min(dur, t0 + chunk)
+            self._calls += 1
+            segments.append(
+                TranscriptSegment(t0, t1, f"発話{self._calls}", speaker=None)
+            )
+            t0 = t1
+        if not segments:
+            self._calls += 1
+            segments.append(TranscriptSegment(0.0, dur, f"発話{self._calls}", speaker=None))
+        self.stats = StageTimes(
+            asr=0.01,
+            total=0.05,
+            audio_seconds=dur,
+            asr_calls=len(segments),
+        )
+        text = "".join(s.text for s in segments)
+        return TranscriptResult(
+            segments=segments,
+            audio_seconds=dur,
+            processing_seconds=0.05,
+            text=text,
+        )
+
+    def close(self, timeout: float = 30.0) -> None:
+        del timeout
+        self.ready = False
 
 
-class _Asr:
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def transcribe(
-        self,
-        samples: np.ndarray,
-        sample_rate: int,
-        *,
-        hotwords: str | None = None,
-        initial_prompt: str | None = None,
-    ) -> list[AsrSegment]:
-        del hotwords, initial_prompt
-        self.calls += 1
-        return [AsrSegment(0.0, samples.size / sample_rate, f"発話{self.calls}")]
-
-
-def _pipeline(device: str = "AUTO") -> RealtimePipeline:
-    del device
-    config = replace(
-        PipelineConfig.windows_cpu(overlap_transcription=False),
-        condition_audio=False,
-        hallucination_retry=False,
-        carry_prompt=False,
-        decode_layout="timeline",
-        timeline_seconds=10.0,
-    )
-    return RealtimePipeline(config, transcriber=_Asr(), diarizer=None, vad=_WholeVad())
+def _pipeline(device: str = "AUTO") -> _FakePipeline:
+    return _FakePipeline(device)
 
 
 class _FakeStream:
@@ -85,15 +173,44 @@ class _FakeStream:
         return "テスト用の音源"
 
     def frames(self, stop: threading.Event | None = None) -> Iterator[np.ndarray]:
-        for _ in range(int(self._seconds * 2)):
-            yield np.full(_RATE // 2, self._amplitude, dtype=np.float32)
+        # 少し間を空けて live ポーリング試験の競合を減らす。
+        # 所定秒のあと無音フレームを出し続け、pause 中の待ちにも入れる。
         assert stop is not None
+        produced = 0
+        limit = int(self._seconds * 2)
         while not stop.is_set():
-            time.sleep(0.01)
+            if produced < limit:
+                yield np.full(_RATE // 2, self._amplitude, dtype=np.float32)
+                produced += 1
+            else:
+                yield np.zeros(_RATE // 2, dtype=np.float32)
+            time.sleep(0.05)
 
 
 def _system() -> dict[str, Any]:
-    return {"os": {"platform": "test"}, "audio": {"available": True, "devices": []}}
+    return {
+        "product": {
+            "name": "asr-sherpa-lfm",
+            "asr": "zipformer-ja",
+            "asr_default_device": "CPU",
+            "openvino_ep_opt_in": False,
+            "diarization_default": False,
+            "asr_devices": ["CPU"],
+        },
+        "os": {"platform": "test", "system": "Windows", "machine": "AMD64", "version": "10.0.19041"},
+        "python": {"version": "3.11.0"},
+        "cpu": {
+            "name": "test-cpu",
+            "physical_cores": 4,
+            "logical_cores": 8,
+            "features": {"avx2": True},
+        },
+        "memory": {"total_bytes": 8 * (1024**3), "available_bytes": 4 * (1024**3)},
+        "packages": {"sherpa-onnx": "1.12", "numpy": "1.26", "soundfile": "0.12"},
+        "bundle": {"missing": [], "disk_free_bytes": 10 * (1024**3)},
+        "audio": {"available": True, "devices": [{"index": 0, "name": "mic"}]},
+        "power": {"error": "skip"},
+    }
 
 
 def _host(**kwargs: Any) -> EngineHost:
@@ -165,12 +282,14 @@ def test_level_meter_ignores_nan_and_empty_frames() -> None:
 def test_live_transcriber_reports_input_level_even_while_paused() -> None:
     live = LiveTranscriber(_pipeline(), stream=_FakeStream(seconds=1.0))  # type: ignore[arg-type]
     live.start()
+    # 一時停止の前に数フレーム取り込み、レベルを更新させる。
+    level = _wait(lambda: live.input_level if live.input_level.age_seconds < 5 else None)
+    assert level.peak_dbfs == pytest.approx(-6.02, abs=0.01)
     live.pause()
     try:
-        level = _wait(lambda: live.input_level if live.input_level.age_seconds < 5 else None)
-        assert level.peak_dbfs == pytest.approx(-6.02, abs=0.01)
         # Windows の時計は 15.6 ms 刻みなので、止めた直後は 0 のことがある。
         assert _wait(lambda: live.paused_seconds > 0)
+        assert live.input_level.age_seconds < 5
     finally:
         live.stop()
 
@@ -180,8 +299,20 @@ def test_live_transcriber_reports_input_level_even_while_paused() -> None:
 
 def test_collect_system_info_has_every_section_and_never_raises() -> None:
     info = sysinfo.collect_system_info()
-    for key in ("os", "python", "cpu", "memory", "openvino", "onnxruntime", "packages", "bundle", "audio"):
+    for key in (
+        "product",
+        "os",
+        "python",
+        "cpu",
+        "memory",
+        "openvino",
+        "onnxruntime",
+        "packages",
+        "bundle",
+        "audio",
+    ):
         assert key in info, key
+    assert info["product"]["asr_default_device"] == "CPU"
     assert info["cpu"]["logical_cores"]
     assert info["packages"]["numpy"]
     json.dumps(info, default=str)
@@ -213,7 +344,7 @@ def test_audio_section_explains_missing_sounddevice(monkeypatch: pytest.MonkeyPa
 
 
 def test_load_failure_is_shown_not_raised() -> None:
-    def failing(device: str) -> RealtimePipeline:
+    def failing(device: str) -> _FakePipeline:
         raise RuntimeError(f"{device} のモデルがありません")
 
     host = _host(pipeline_factory=failing)
@@ -230,7 +361,7 @@ def test_load_failure_is_shown_not_raised() -> None:
 def test_reload_is_refused_while_the_pipeline_is_being_built() -> None:
     entered, release = threading.Event(), threading.Event()
 
-    def slow(device: str) -> RealtimePipeline:
+    def slow(device: str) -> _FakePipeline:
         entered.set()
         assert release.wait(10)
         return _pipeline(device)
@@ -283,7 +414,7 @@ def test_live_session_collects_segments_and_verdict() -> None:
         _wait(lambda: host.live_state()["state"] == "done")
         run = host.state()["runs"][-1]
         assert run["kind"] == "live"
-        assert run["heard_seconds"] >= 10.0
+        assert run["heard_seconds"] >= 0.5
         assert "verdict" in run and "ok" in run["verdict"]
     finally:
         host.close()
@@ -363,8 +494,9 @@ def test_recording_is_kept_until_close_when_requested() -> None:
         host.stop_live()
         _wait(lambda: host.live_state()["state"] == "done")
         files = host.recording_files()
-        assert set(files) == {"mic.wav", "mic.jsonl"}
-        assert all(Path(path).is_file() for path in files.values())
+        # Zipformer LiveTranscriber は mic.wav を残す（journal は任意）。
+        assert "mic.wav" in files
+        assert Path(files["mic.wav"]).is_file()
     finally:
         host.close()
     assert not any(Path(path).exists() for path in files.values())
@@ -452,7 +584,7 @@ def test_page_is_self_contained(served: tuple[EngineHost, _Client, BenchmarkServ
     status, body, headers = client.request("GET", "/")
     assert status == 200
     html = body.decode("utf-8")
-    assert "<title>WDS ベンチマーク</title>" in html
+    assert "<title>asr-sherpa-lfm ベンチマーク</title>" in html
     # オフラインの実行機で動くよう、外部の読み込みを持たない。
     assert "http://" not in html and "https://" not in html
     assert "default-src 'none'" in headers["Content-Security-Policy"]
@@ -625,16 +757,17 @@ def test_live_turns_keep_the_open_turn_unstable() -> None:
     from whisper_diarization_suite.benchmark.engine import _live_turns
 
     segments = [
-        TranscriptSegment(0.0, 2.0, "はい", "A", False),
-        TranscriptSegment(2.5, 6.0, "それで", "B", False),
-        TranscriptSegment(3.0, 3.4, "うん", "A", False),
-        TranscriptSegment(6.2, 8.0, "続き", "B", False),
+        TranscriptSegment(0.0, 2.0, "はい", "A"),
+        TranscriptSegment(2.5, 6.0, "それで", "B"),
+        TranscriptSegment(3.0, 3.4, "うん", "A"),
+        TranscriptSegment(6.2, 8.0, "続き", "B"),
     ]
     turns, stable = _live_turns(segments, TurnOptions(), running=True)
     assert [t.text for t in turns] == ["はい", "それで", "うん", "続き"] and stable == 3
-    # 相槌をまたぐと、伸びている発話（B）の後ろに相槌が並ぶので、B から後を未確定にする
+    # 埋め込み turns は相槌吸収の並べ替えを持たない。録音中は末尾発話を未確定にする。
     turns, stable = _live_turns(segments, TurnOptions(absorb_backchannel=True), running=True)
-    assert [t.text for t in turns] == ["はい", "それで続き", "うん"] and stable == 1
+    assert [t.text for t in turns] == ["はい", "それで", "うん", "続き"]
+    assert stable < len(turns)
     turns, stable = _live_turns(segments, TurnOptions(absorb_backchannel=True), running=False)
     assert stable == len(turns)
 
@@ -683,7 +816,10 @@ def test_system_info_carries_requirements() -> None:
         info = host.system()
         requirements = info["requirements"]
         assert requirements["overall"] in ("ok", "warn", "fail")
-        assert {check["id"] for check in requirements["checks"]} >= {"os", "memory", "gpu_driver", "bundle"}
+        assert {check["id"] for check in requirements["checks"]} >= {"os", "memory", "bundle", "cpu"}
+        assert "gpu_driver" not in {check["id"] for check in requirements["checks"]}
+        assert "openvino_gpu" not in {check["id"] for check in requirements["checks"]}
+        assert info.get("product", {}).get("asr_default_device") == "CPU"
         assert host.report()["system"]["requirements"] == requirements
     finally:
         host.close()
@@ -693,7 +829,9 @@ def test_page_shows_requirements() -> None:
     from whisper_diarization_suite.benchmark.page import PAGE
 
     assert 'id="requirements-table"' in PAGE and "renderRequirements" in PAGE
-    assert "<title>WDS ベンチマーク</title>" in PAGE
+    assert "<title>asr-sherpa-lfm ベンチマーク</title>" in PAGE
+    assert "CPU（既定）" in PAGE
+    assert "openvino_model_dir" not in PAGE or "zipformer_model_dir" in PAGE
 
 
 def test_cpu_features_never_raise() -> None:

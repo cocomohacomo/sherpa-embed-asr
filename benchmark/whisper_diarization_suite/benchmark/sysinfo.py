@@ -45,6 +45,7 @@ _DISPLAY_CLASS = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bf
 def collect_system_info() -> dict[str, Any]:
     """画面とレポートに出す環境情報の全部。"""
     return {
+        "product": _product_info(),
         "os": _guard(_os_info),
         "python": _guard(_python_info),
         "cpu": _guard(_cpu_info),
@@ -56,6 +57,21 @@ def collect_system_info() -> dict[str, Any]:
         "packages": _guard(_package_versions),
         "bundle": _guard(_bundle_info),
         "audio": _guard(_audio_info),
+    }
+
+
+def _product_info() -> dict[str, Any]:
+    """asr-sherpa-lfm 製品フラグ（Suite Whisper/GPU 前提と区別する）。"""
+    ov_opt_in = os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
+    return {
+        "name": "asr-sherpa-lfm",
+        "asr": "zipformer-ja",
+        "asr_default_device": "CPU",
+        "openvino_ep_opt_in": ov_opt_in,
+        "diarization_default": False,
+        "asr_devices": (
+            ["AUTO", "GPU", "CPU"] if ov_opt_in else ["CPU"]
+        ),
     }
 
 

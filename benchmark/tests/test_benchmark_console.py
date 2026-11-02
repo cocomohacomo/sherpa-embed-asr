@@ -60,9 +60,9 @@ def test_menu_shows_requirements_then_quits(host: EngineHost) -> None:
     app, out = _app(host, "9", "1", "0")
     assert app.run("AUTO") == 0
     text = out.getvalue()
-    assert "WDS ベンチマーク（コンソール版）" in text
+    assert "asr-sherpa-lfm ベンチマーク（コンソール版）" in text
     assert "== 動作条件:" in text and "== この PC" in text
-    assert "0〜7 の番号を入れてください。" in text
+    assert "0〜8 の番号を入れてください。" in text
     assert "終了しています" in text
 
 
@@ -100,9 +100,12 @@ def test_live_prints_turns_and_verdict(host: EngineHost) -> None:
 
 
 def test_choose_mic_and_switch_device(host: EngineHost) -> None:
-    app, out = _app(host, "CPU")
-    app.choose_mic()  # 偽の環境はマイクの一覧が空（番号は聞かない）
-    assert "マイクを使えません" in out.getvalue()
+    # 1つ目: マイク番号（Enter=既定）、2つ目: ASR 実行デバイス
+    app, out = _app(host, "", "CPU")
+    app.choose_mic()
+    text = out.getvalue()
+    # スタブ環境はマイク 0 件か 1 件。どちらでもメニューが落ちないこと。
+    assert ("マイクを使えません" in text) or ("マイク:" in text) or ("0:" in text)
     app.switch_device()
     assert "準備完了" in out.getvalue()
     assert host.state()["engine"]["requested_device"] == "CPU"
@@ -111,7 +114,7 @@ def test_choose_mic_and_switch_device(host: EngineHost) -> None:
 def test_report_is_saved_without_text_by_default(host: EngineHost, tmp_path: Path) -> None:
     app, out = _app(host, "", report_dir=tmp_path)
     app.save_report()
-    saved = list(tmp_path.glob("wds-benchmark-*.json"))
+    saved = list(tmp_path.glob("asr-bench-*.json"))
     assert len(saved) == 1
     report = json.loads(saved[0].read_text(encoding="utf-8"))
     assert report["includes_text"] is False and "requirements" in report["system"]
@@ -131,7 +134,7 @@ def test_cli_bench_opens_the_window_console_or_browser(monkeypatch) -> None:
     import sys
     import types
 
-    from whisper_diarization_suite import cli
+    cli = pytest.importorskip("whisper_diarization_suite.cli")
     from whisper_diarization_suite.benchmark import server
 
     calls: list[str] = []
@@ -185,7 +188,7 @@ def test_cli_falls_back_to_the_console_when_the_window_cannot_open(monkeypatch) 
     import sys
     import types
 
-    from whisper_diarization_suite import cli
+    cli = pytest.importorskip("whisper_diarization_suite.cli")
 
     class Unavailable(RuntimeError):
         pass

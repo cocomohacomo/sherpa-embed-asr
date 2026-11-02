@@ -12,17 +12,27 @@ class TranscriptSegment:
     end: float
     text: str
     speaker: str | None = None
+    overlapped: bool = False
+    overlap_ranges: tuple[tuple[float, float], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        # JSON / UI expect a list for ranges.
+        data["overlap_ranges"] = [list(pair) for pair in self.overlap_ranges]
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "TranscriptSegment":
+        ranges = data.get("overlap_ranges") or ()
         return cls(
             start=float(data.get("start", 0)),
             end=float(data.get("end", 0)),
             text=str(data.get("text", "")),
             speaker=data.get("speaker"),
+            overlapped=bool(data.get("overlapped", False)),
+            overlap_ranges=tuple(
+                (float(a), float(b)) for a, b in ranges
+            ),
         )
 
 

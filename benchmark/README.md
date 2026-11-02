@@ -94,11 +94,14 @@ C:\py311\python.exe -m pip install sounddevice
 | `ASR_ZIPFORMER_MODEL_DIR` | Zipformer モデル dir |
 | `ASR_VAD_MODEL` | Silero VAD onnx |
 | `ASR_CONFIG` | 明示 ASR JSON（例: `configs/asr_diarization.json`） |
-| `ASR_ENABLE_DIARIZATION` | ランチャ既定 `1`（`asr_diarization.json`）。`0` / `--no-diarization` で OFF |
+| `ASR_ENABLE_DIARIZATION` | `1` で話者ラベル ON（`asr_diarization.json`）。**既定 OFF**（ライブラリ仕様） |
 | `ASR_FETCH_EMBEDDING` | `1` で 3D-Speaker ONNX を fetch（opt-in） |
 | `ASR_DICTIONARY` / `ASR_HOTWORDS_SCORE` | 用語辞書 JSON / ホットワードの強さ（上記） |
+| `SHERPA_ONNX_OPENVINO` | `1` で OpenVINO EP（opt-in）。未設定時は CPU |
 | `OPENVINO_DISABLE_TELEMETRY` | `1`（ランチャが設定） |
 
-Suite UI の話者ラベルは**既定 ON**（句読点モデルも `asr_diarization.json` / `asr_default.json` で ON）。
-ASR のみ: `python benchmark/asr_bench.py --no-diarization`。詳細は [docs/PHASE7_DIARIZATION.md](../docs/PHASE7_DIARIZATION.md)。
+話者ラベルは**既定 OFF**（ライブラリ / CER ゲートと同じ）。有効化: `--diarization` または
+`ASR_ENABLE_DIARIZATION=1`。詳細は [docs/PHASE7_DIARIZATION.md](../docs/PHASE7_DIARIZATION.md)。
+
+UI の ASR 実行は **CPU 既定**。GPU/AUTO セレクタは `SHERPA_ONNX_OPENVINO=1` のときのみ表示。
 

@@ -4,10 +4,14 @@
 好きな環境を辞書で渡せる。項目ごとに次のどれかを付ける。
 
 - ``ok``: 条件を満たす。
-- ``fail``: 必須の条件を満たさない（動かない、または GPU が使えない）。
+- ``fail``: 必須の条件を満たさない（動かない）。
 - ``warn``: 推奨の条件を満たさない（動くが、実時間に追いつかないことがある）。
 - ``unknown``: 情報が取れず判定できない。
-- ``skip``: この PC には当てはまらない（例: Intel GPU が無いのでドライバの版は見ない）。
+- ``skip``: この PC には当てはまらない。
+
+製品は **CPU 既定の Zipformer + VAD**。OpenVINO GPU / Intel ドライバは
+製品既定パスでは不要なので動作条件から外す（``SHERPA_ONNX_OPENVINO=1`` の
+opt-in 時のみ環境タブで参考表示）。
 
 ``required`` が真の項目が ``fail`` なら全体も ``fail``。必要な値はこのモジュールの
 定数に集めてあり、画面とレポートにはその文言をそのまま出す。
@@ -20,31 +24,22 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
-# OpenVINO の GPU プラグインが要る Intel Graphics ドライバ（README「開発機で GPU を出させる」）。
-# これより古いと openvino_intel_gpu_plugin.dll が error 127 で読めない。
-MIN_INTEL_DRIVER = (31, 0, 101, 2145)
 # asr-sherpa-lfm 目標機: i5-10310U / ~3.8 GB。OS 可視量で判定。
 MIN_MEMORY_GIB = 3.2
 # 読み込み時に空いていてほしいメモリ（Zipformer INT8 + VAD）。
 MIN_AVAILABLE_GIB = 1.0
 # リアルタイム向け物理コア数（推奨）。
 MIN_PHYSICAL_CORES = 2
-# コンパイルキャッシュと録音のためのディスクの空き。
+# モデルと録音のためのディスクの空き。
 MIN_DISK_FREE_GIB = 2.0
 # Windows 10 の最初のビルド。
 MIN_WINDOWS_BUILD = 10240
 MIN_PYTHON = (3, 10)
-# asr-sherpa-lfm Zipformer path（Whisper openvino-genai は不要）。
-# openvino は推奨（製品既定 EP）だが、CPU ONNX フォールバック可のため必須にしない。
+# asr-sherpa-lfm Zipformer path（Whisper openvino-genai / OpenVINO は不要）。
 MIN_PACKAGES: dict[str, tuple[int, ...]] = {
     "sherpa-onnx": (1, 10),
     "numpy": (),
     "soundfile": (),
-}
-# 推奨パッケージ（不足は warn）。
-RECOMMENDED_PACKAGES: dict[str, tuple[int, ...]] = {
-    "openvino": (),
-    "onnxruntime": (1, 17),
 }
 _GIB = 1024**3
 
@@ -73,9 +68,6 @@ def evaluate_requirements(info: Mapping[str, Any]) -> dict[str, Any]:
         _packages(info),
         _bundle(info),
         _memory(info),
-        _intel_gpu(info),
-        _driver(info),
-        _openvino_gpu(info),
         _cpu_features(info),
         _cores(info),
         _available_memory(info),
@@ -139,7 +131,10 @@ def _python(info: Mapping[str, Any]) -> Check:
     version = str(python["version"])
     actual = version + ("（同梱）" if python.get("embedded") else "")
     if _version(version)[:2] < MIN_PYTHON:
-        return Check("python", "Python", True, expected, actual, "fail", "配布フォルダの wds-bench.cmd から起動してください。")
+        return Check(
+            "python", "Python", True, expected, actual, "fail",
+            "配布フォルダの asr-bench-web.cmd / ベンチマーク起動.cmd から起動してください。",
+        )
     return Check("python", "Python", True, expected, actual, "ok")
 
 
@@ -195,79 +190,6 @@ def _memory(info: Mapping[str, Any]) -> Check:
     return Check("memory", "メモリ", True, expected, actual, "ok")
 
 
-def _intel_gpu(info: Mapping[str, Any]) -> Check:
-    expected = "Intel の内蔵 GPU（Iris Xe / UHD / Arc）"
-    adapters = info.get("display_adapters")
-    if not isinstance(adapters, list):
-        if _is_windows(info):
-            return Check("gpu", "GPU", False, expected, "取得できません", "unknown")
-        return Check("gpu", "GPU", False, expected, "Windows 以外では調べません", "skip")
-    intel = _intel_adapters(adapters)
-    if not intel:
-        names = "、".join(str(item.get("name")) for item in adapters) or "なし"
-        return Check(
-            "gpu", "GPU", False, expected, names, "warn",
-            "CPU で動きますが、実時間に追いつかないことがあります（ファイルの RTF で確かめてください）。",
-        )
-    return Check("gpu", "GPU", False, expected, "、".join(str(item.get("name")) for item in intel), "ok")
-
-
-def _driver(info: Mapping[str, Any]) -> Check:
-    least = ".".join(map(str, MIN_INTEL_DRIVER))
-    expected = f"Intel Graphics ドライバ {least} 以上"
-    label = "GPU ドライバ"
-    adapters = info.get("display_adapters")
-    intel = _intel_adapters(adapters) if isinstance(adapters, list) else []
-    if not intel:
-        return Check("gpu_driver", label, False, expected, "Intel GPU が無いので調べません", "skip")
-    versions = [(str(item.get("driver_version") or ""), str(item.get("driver_date") or "")) for item in intel]
-    actual = "、".join(f"{version or '不明'}（{date or '日付不明'}）" for version, date in versions)
-    known = [_version(version) for version, _ in versions if version]
-    if not known:
-        return Check("gpu_driver", label, False, expected, actual, "unknown")
-    if max(known) < MIN_INTEL_DRIVER:
-        return Check(
-            "gpu_driver", label, False, expected, actual, "warn",
-            "古いドライバでは OpenVINO GPU が使えないことがあります（CPU ONNX フォールバック可）。",
-        )
-    return Check("gpu_driver", label, False, expected, actual, "ok")
-
-
-def _openvino_gpu(info: Mapping[str, Any]) -> Check:
-    expected = "OpenVINO が GPU を使える（デバイス一覧に GPU）"
-    label = "OpenVINO の GPU"
-    raw = info.get("openvino")
-    openvino = _part(info, "openvino")
-    if openvino is None:
-        err = ""
-        if isinstance(raw, Mapping):
-            err = str(raw.get("error") or "")
-        actual = f"取得できません: {err}" if err else "取得できません"
-        advice = (
-            "OpenVINO の初期化に失敗しています。ユーザー名に非 ASCII が含まれる環境では "
-            "ASCII パスへの DLL プリロード（asr_sherpa_lfm.openvino_win）が必要です。"
-            "それでも GPU が無いときは scripts/windows/enable_openvino_gpu_windows.py で "
-            "OpenCL ICD 登録を確認してください。"
-        )
-        return Check("openvino_gpu", label, False, expected, actual, "unknown", advice)
-    if not openvino.get("installed"):
-        return Check("openvino_gpu", label, False, expected, "OpenVINO がありません", "fail")
-    devices = [str(item.get("device")) for item in openvino.get("devices") or [] if isinstance(item, Mapping)]
-    actual = "、".join(devices) or "なし"
-    if any(device.startswith("GPU") for device in devices):
-        return Check("openvino_gpu", label, False, expected, actual, "ok")
-    adapters = info.get("display_adapters")
-    intel = _intel_adapters(adapters) if isinstance(adapters, list) else []
-    if intel:
-        advice = (
-            "Intel GPU はあるのに見えていません。ドライバを更新しても見えないときは、OpenCL の登録を"
-            "確かめてください（scripts/windows/enable_openvino_gpu_windows.py）。それまでは CPU で動きます。"
-        )
-    else:
-        advice = "CPU で動きます（実時間に追いつくかはファイルとリアルタイムで確かめてください）。"
-    return Check("openvino_gpu", label, False, expected, actual, "warn", advice)
-
-
 def _cpu_features(info: Mapping[str, Any]) -> Check:
     cpu = _part(info, "cpu")
     expected = "AVX2 に対応した x64 CPU"
@@ -279,7 +201,7 @@ def _cpu_features(info: Mapping[str, Any]) -> Check:
     if not features.get("avx2"):
         return Check(
             "cpu", "CPU の命令", False, expected, actual, "warn",
-            "AVX2 が無いと CPU での推論（話者分離、GPU が無いときの文字起こし）がかなり遅くなります。",
+            "AVX2 が無いと Zipformer / 話者埋め込みの CPU 推論がかなり遅くなります。",
         )
     return Check("cpu", "CPU の命令", False, expected, actual, "ok")
 
@@ -325,7 +247,7 @@ def _disk(info: Mapping[str, Any]) -> Check:
     if free / _GIB < MIN_DISK_FREE_GIB:
         return Check(
             "disk", "ディスクの空き", False, expected, actual, "warn",
-            "GPU のコンパイルキャッシュを書けず、起動のたびに時間がかかることがあります。",
+            "録音やレポートの保存に必要な空きが足りません。不要なファイルを削除してください。",
         )
     return Check("disk", "ディスクの空き", False, expected, actual, "ok")
 
@@ -357,7 +279,7 @@ def _power(info: Mapping[str, Any]) -> Check:
     if battery or saver:
         return Check(
             "power", "電源", False, expected, actual, "warn",
-            "バッテリーや省電力モードでは GPU と CPU が遅くなり、速さを正しく測れません。",
+            "バッテリーや省電力モードでは CPU が遅くなり、速さを正しく測れません。",
         )
     return Check("power", "電源", False, expected, actual, "ok")
 
@@ -371,25 +293,6 @@ def _part(info: Mapping[str, Any], name: str) -> Mapping[str, Any] | None:
     if not isinstance(value, Mapping) or "error" in value:
         return None
     return value
-
-
-def _is_windows(info: Mapping[str, Any]) -> bool:
-    os_info = _part(info, "os")
-    return os_info is not None and os_info.get("system") == "Windows"
-
-
-def _intel_adapters(adapters: Any) -> list[Mapping[str, Any]]:
-    if not isinstance(adapters, list):
-        return []
-    found = []
-    for item in adapters:
-        if not isinstance(item, Mapping):
-            continue
-        # ディスプレイ アダプターの一覧なので、Intel のものはどれも内蔵 GPU か Arc。
-        text = f"{item.get('name') or ''} {item.get('provider') or ''}"
-        if "intel" in text.lower():
-            found.append(item)
-    return found
 
 
 def _version(text: str) -> tuple[int, ...]:

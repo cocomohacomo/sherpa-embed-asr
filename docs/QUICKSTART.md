@@ -26,7 +26,7 @@ bin/asr_bundle_check          # "bundle: OK" なら同梱物はそろってい�
 
 ## ベンチマークアプリ（Windows 同梱）
 
-システム Python は不要です。フォルダ内の `python\python.exe` で動きます（ASR は **CPU** 既定）。
+システム Python は不要です。フォルダ内の `python\python.exe` で動きます（ASR は **CPU** 既定、話者分離は **既定 OFF**）。
 
 | 起動 | 内容 |
 |------|------|
@@ -34,8 +34,11 @@ bin/asr_bundle_check          # "bundle: OK" なら同梱物はそろってい�
 | `asr-bench-console.cmd` | コンソール版 |
 | `asr-bench.cmd` | ウィンドウ版（wx が無ければコンソール） |
 
+話者分離を試す: `set ASR_ENABLE_DIARIZATION=1` のうえ起動、または `python benchmark\asr_bench.py --web --diarization`。
+OpenVINO EP は default-on しません（`SHERPA_ONNX_OPENVINO=1` の opt-in）。
+
 サンプル音声: `testdata\fixtures\mic_clip_5s.wav`。suite の CC BY-NC `samples/` は入れていません。
-詳細は `BENCH_README.md` / `benchmark/README.md`。
+詳細は `benchmark/README.md`。
 
 ## C から使う
 

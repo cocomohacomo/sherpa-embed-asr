@@ -10,7 +10,7 @@
 
 | # | 条件 | 状態の見方 |
 |---|------|------------|
-| 1 | `configs/asr_diarization.json`（ベンチ UI 既定 ON。`ASR_ENABLE_DIARIZATION=1` / `--diarization`。OFF は `--no-diarization`）で Zipformer ベンチに配線 | file 経路の `TranscriptSegment.speaker` が非空 |
+| 1 | `configs/asr_diarization.json`（**opt-in**: `ASR_ENABLE_DIARIZATION=1` / `--diarization`。ベンチもライブラリ同様 **既定 OFF**）で Zipformer ベンチに配線 | file 経路の `TranscriptSegment.speaker` が非空 |
 | 2 | UI が「話者なし」ではなく `spk_0` 等を表示 | `final` イベントに `speaker` / `spk_id` |
 | 3 | 多話者 fixture + 参照 RTTM が repo にある | `testdata/fixtures/multi_spk_synth_16k.{wav,rttm,reference.json}` |
 | 4 | `der_eval` を CPU で実行し `benchmark_out/` に JSON を残せる | `python -m asr_sherpa_lfm.der_eval …` |
@@ -71,8 +71,8 @@ EngineHost / suite UI          「spk_N」（話者なし解消）
 ### 有効化方法（いずれか）
 
 1. `ASR_CONFIG=configs/asr_diarization.json`
-2. `ASR_ENABLE_DIARIZATION=1`（`asr_diarization.json` を優先ロード；ランチャ既定）
-3. `python benchmark/asr_bench.py …`（Suite UI 既定 ON。OFF は `--no-diarization`）
+2. `ASR_ENABLE_DIARIZATION=1`（`asr_diarization.json` を優先ロード）
+3. `python benchmark/asr_bench.py --diarization …`（ベンチ既定は OFF）
 4. harness / der_eval で `--config configs/asr_diarization.json`
 
 ライブラリ計測用の `asr_default.json` / `asr_low_mem.json` は `enable_diarization=false` のまま。

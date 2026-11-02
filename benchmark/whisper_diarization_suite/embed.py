@@ -12,7 +12,19 @@ def create_pipeline(config) -> Any:
 
 
 def describe_bundle() -> dict:
-    return {"product": "asr-sherpa-lfm", "asr": "zipformer-ja"}
+    """Paths shown on the environment tab (Zipformer, not Whisper IR)."""
+    from whisper_diarization_suite.paths import install_root
+
+    root = install_root()
+    model = root / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+    vad = root / "models" / "silero_vad.int8.onnx"
+    return {
+        "product": "asr-sherpa-lfm",
+        "asr": "zipformer-ja",
+        "install_root": str(root),
+        "zipformer_model_dir": str(model),
+        "vad_model": str(vad),
+    }
 
 
 def validate_embed_bundle(config=None) -> list[str]:

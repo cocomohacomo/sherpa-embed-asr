@@ -89,8 +89,8 @@ def test_diarization_on_reports_diarize_stage_and_speakers() -> None:
     assert pipe.stats.polish > 0.0, pipe.stats
 
 
-def test_asr_bench_defaults_diarization_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Suite entry enables diarization unless --no-diarization."""
+def test_asr_bench_defaults_diarization_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bench matches library: diarization OFF unless --diarization / env=1."""
     import asr_bench
 
     seen: dict[str, object] = {}
@@ -117,6 +117,11 @@ def test_asr_bench_defaults_diarization_on(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(_console_mod, "run_console", _console)
 
     rc = asr_bench.main(["--console"])
+    assert rc == 0
+    assert seen.get("enable") is False
+
+    seen.clear()
+    rc = asr_bench.main(["--console", "--diarization"])
     assert rc == 0
     assert seen.get("enable") is True
     assert os.environ.get("ASR_ENABLE_DIARIZATION") == "1"

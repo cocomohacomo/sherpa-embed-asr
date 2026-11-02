@@ -7,7 +7,7 @@ PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WDS ベンチマーク</title>
+<title>asr-sherpa-lfm ベンチマーク</title>
 <style>
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5f6b7d; --line: #dde2ea;
@@ -96,10 +96,10 @@ code { font-size: 12px; word-break: break-all; }
 </head>
 <body>
 <header>
-  <h1>WDS ベンチマーク</h1>
+  <h1>asr-sherpa-lfm ベンチマーク</h1>
   <span id="engine-badge" class="badge">起動中…</span>
-  <label class="row muted">ASR デバイス
-    <select id="engine-device"><option>AUTO</option><option>GPU</option><option>CPU</option></select>
+  <label class="row muted">ASR 実行
+    <select id="engine-device"><option value="CPU">CPU（既定）</option></select>
   </label>
   <button id="engine-reload">読み直し</button>
   <span class="spacer"></span>
@@ -119,7 +119,7 @@ code { font-size: 12px; word-break: break-all; }
       <div class="row"><h2>動作条件</h2><span class="spacer"></span><button id="system-refresh">再取得</button></div>
       <div id="requirements-summary"></div>
       <div class="table-wrap"><table id="requirements-table"></table></div>
-      <p class="muted">「必須」を満たさないと動かないか、GPU を使えません。「推奨」を満たさなくても動きますが、実時間に追いつかないことがあります。実際の速さはファイルとリアルタイムで測ってください。</p>
+      <p class="muted">「必須」を満たさないと動きません。「推奨」を満たさなくても動きますが、実時間に追いつかないことがあります。本製品の ASR は <strong>CPU 既定</strong>（Zipformer + VAD）です。速さはファイルとリアルタイムで測ってください。</p>
     </div>
     <div class="panel">
       <h2>この PC</h2>
@@ -128,7 +128,7 @@ code { font-size: 12px; word-break: break-all; }
     </div>
     <div class="panel">
       <h2>エンジンの読み込み</h2>
-      <p class="muted">初回は GPU 向けのコンパイルで時間がかかります。2 回目以降（キャッシュあり）と比べると、この PC の速さの目安になります。</p>
+      <p class="muted">Zipformer モデルの読み込み時間です（CPU 既定。OpenVINO EP は <code>SHERPA_ONNX_OPENVINO=1</code> の opt-in 時のみ）。</p>
       <div class="table-wrap"><table id="loads-table"></table></div>
     </div>
     <div class="panel">
@@ -302,25 +302,29 @@ function renderSystem(info) {
       + (power.battery_percent !== null && power.battery_percent !== undefined ? `（残量 ${power.battery_percent}%）` : "")
       + (power.battery_saver ? "・省電力モード" : "")]);
   }
+  const product = info.product || {};
+  out.push(["製品", `${product.name || "asr-sherpa-lfm"}（${product.asr || "zipformer-ja"}、ASR ${product.asr_default_device || "CPU"} 既定）`]);
+  out.push(["話者分離", product.diarization_default === false ? "既定 OFF（--diarization / ASR_ENABLE_DIARIZATION=1 で ON）" : "–"]);
   const adapters = info.display_adapters;
   if (Array.isArray(adapters)) {
     adapters.forEach((a, i) => out.push([`ディスプレイ ${i + 1}`, `${a.name}（ドライバ ${a.driver_version || "–"}、${a.driver_date || "–"}）`]));
   } else if (adapters && adapters.error) out.push(["ディスプレイ", errorOf(adapters)]);
+  // OpenVINO は製品 default-on ではない。opt-in 時だけ詳細、それ以外は 1 行。
   const ov = info.openvino || {};
-  if (ov.error) out.push(["OpenVINO", errorOf(ov)]);
-  else if (!ov.installed) out.push(["OpenVINO", "インストールされていません"]);
-  else {
-    const hasGpu = (ov.devices || []).some((d) => String(d.device).startsWith("GPU"));
-    if (!hasGpu) out.push(["OpenVINO GPU", el("span", {class: "badge warn"}, "GPU が見えません（CPU で動きます。ドライバの版を確認）")]);
-    (ov.devices || []).forEach((d) => {
+  if (product.openvino_ep_opt_in) {
+    if (ov.error) out.push(["OpenVINO EP（opt-in）", errorOf(ov)]);
+    else if (!ov.installed) out.push(["OpenVINO EP（opt-in）", "パッケージなし"]);
+    else (ov.devices || []).forEach((d) => {
       const extra = [];
       if (d.gpu_device_total_mem_size) extra.push("メモリ " + fmtBytes(d.gpu_device_total_mem_size));
       if (d.gpu_execution_units_count) extra.push("EU " + d.gpu_execution_units_count);
       out.push([`OpenVINO ${d.device}`, `${d.full_device_name || ""}${extra.length ? "（" + extra.join("、") + "）" : ""}`]);
     });
+  } else {
+    out.push(["OpenVINO EP", "未有効（CPU 既定。有効化は SHERPA_ONNX_OPENVINO=1）"]);
   }
   const ort = info.onnxruntime || {};
-  out.push(["ONNX Runtime", errorOf(ort) || (ort.installed ? (ort.providers || []).join(", ") : "インストールされていません")]);
+  out.push(["ONNX Runtime", errorOf(ort) || (ort.installed ? (ort.providers || []).join(", ") : "（sherpa 同梱 ORT を使用）")]);
   out.push(["Python", errorOf(py) || `${py.version}${py.embedded ? "（同梱）" : ""}`]);
   const pk = info.packages || {};
   if (!pk.error) out.push(["パッケージ", Object.entries(pk).map(([k, v]) => `${k} ${v || "なし"}`).join("、")]);
@@ -328,10 +332,13 @@ function renderSystem(info) {
   if (!bundle.error) {
     const paths = bundle.paths || {};
     out.push(["配布フォルダ", paths.install_root]);
-    out.push(["ASR モデル", paths.openvino_model_dir]);
-    out.push(["コンパイルキャッシュ", (bundle.compile_caches || []).map((c) => `${c.path}（${c.files} 件）`).join("、")]);
+    out.push(["Zipformer モデル", paths.zipformer_model_dir || paths.openvino_model_dir || "–"]);
+    if (paths.vad_model) out.push(["VAD モデル", paths.vad_model]);
+    const caches = bundle.compile_caches || [];
+    if (caches.length) out.push(["コンパイルキャッシュ", caches.map((c) => `${c.path}（${c.files} 件）`).join("、")]);
     out.push(["ディスクの空き", fmtBytes(bundle.disk_free_bytes)]);
   }
+  fillAsrDevices(product);
   const audio = info.audio || {};
   out.push(["マイク", errorOf(audio) || (audio.available ? (audio.devices || []).map((d) => `${d.is_default ? "★" : ""}${d.name}${d.host_api ? ` [${d.host_api}]` : ""}`).join("、") : audio.reason)]);
   rows($("system-table"), out);
@@ -378,18 +385,35 @@ async function loadSystem(refresh) {
 $("system-refresh").addEventListener("click", () => loadSystem(true));
 
 // --- エンジン ---
+function fillAsrDevices(product) {
+  const select = $("engine-device");
+  if (!select) return;
+  const devices = (product && product.asr_devices) || ["CPU"];
+  const current = select.value;
+  select.replaceChildren(...devices.map((d) => {
+    const label = d === "CPU" ? "CPU（既定）" : d;
+    return el("option", {value: d}, label);
+  }));
+  select.value = devices.includes(current) ? current : (devices.includes("CPU") ? "CPU" : devices[0]);
+  select.disabled = devices.length <= 1;
+}
 function renderEngine(engine) {
   const badge = $("engine-badge");
   if (engine.error) { badge.className = "badge bad"; badge.textContent = "エラー: " + engine.error; }
   else if (engine.loading) { badge.className = "badge warn"; badge.textContent = `読み込み中… ${fmtSec(engine.load_elapsed)}`; }
   else if (engine.ready) {
-    const gpuVisible = ((system && system.openvino && system.openvino.devices) || []).some((d) => String(d.device).startsWith("GPU"));
-    const fallback = ((state && state.events) || []).some((e) => e.code === "asr_device_fallback");
-    const fell = engine.asr_device === "CPU" && (fallback || engine.requested_device === "GPU" || (engine.requested_device === "AUTO" && gpuVisible));
+    // CPU 既定なので「GPU を使えず CPU」は警告にしない（製品の正常経路）。
+    const ovOptIn = !!(system && system.product && system.product.openvino_ep_opt_in);
+    const fallback = ((state && state.events) || []).some((e) => e.code === "asr_device_fallback" || e.code === "ov_fallback");
+    const fell = ovOptIn && engine.asr_device === "CPU" && (fallback || engine.requested_device === "GPU");
     badge.className = "badge " + (fell ? "warn" : "ok");
-    badge.textContent = `準備完了（ASR: ${engine.asr_device}${fell ? "・GPU を使えず CPU" : ""}、読み込み ${fmtSec(engine.load_seconds)}）`;
+    badge.textContent = `準備完了（ASR: ${engine.asr_device || "CPU"}${fell ? "・OpenVINO から CPU へフォールバック" : ""}、読み込み ${fmtSec(engine.load_seconds)}）`;
   } else { badge.className = "badge"; badge.textContent = "準備中…"; }
-  if (document.activeElement !== $("engine-device")) $("engine-device").value = engine.requested_device;
+  const select = $("engine-device");
+  if (document.activeElement !== select) {
+    const want = engine.requested_device || "CPU";
+    if ([...select.options].some((o) => o.value === want)) select.value = want;
+  }
 }
 $("engine-reload").addEventListener("click", async () => {
   try { await post("/api/engine", {device: $("engine-device").value}); refresh(); } catch (error) { showError(error); }
@@ -755,7 +779,7 @@ function renderLive(live) {
     card("経過", clock(live.elapsed_seconds)), card("受け取った音声", clock(live.heard_seconds)),
     card("遅れ（最大）", `${fmtSec(lag)}（${fmtSec(live.max_lag_seconds)}）`, lag > 30 ? "warn" : ""),
     card("未処理", fmtSec(st.backlog_seconds)), card("取りこぼし", fmtSec(st.dropped_seconds)),
-    card("縮退", ["なし", "再復号を省略", "話者分離も省略"][live.shedding_level || 0] || "–"),
+    card("縮退", ["なし", "部分処理を省略", "話者分離も省略"][live.shedding_level || 0] || "–"),
     card("ASR デバイス", st.asr_device || "–"));
   if ((live.state === "done" || live.state === "failed") && !liveFinal) {
     liveFinal = true;

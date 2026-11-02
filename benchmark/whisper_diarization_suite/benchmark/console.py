@@ -1,6 +1,6 @@
 """ベンチマークアプリのコンソール版（HTTP もブラウザも使わない）。
 
-``wds bench``（配布フォルダでは ``wds-bench.cmd``）で起動する。実行機によっては
+``asr-bench``（配布フォルダでは ``asr-bench-console.cmd``）で起動する。実行機によっては
 ブラウザから ``127.0.0.1`` へのアクセスが止められているので、同じ
 ``EngineHost`` をコマンド プロンプトの中のメニューから操作する。
 
@@ -30,7 +30,7 @@ _log = logging.getLogger(__name__)
 
 STATUS_LABELS = {"ok": "満たす", "fail": "不足", "warn": "推奨未満", "unknown": "不明", "skip": "対象外"}
 STATUS_ORDER = {"fail": 0, "warn": 1, "unknown": 2, "ok": 3, "skip": 4}
-_SHEDDING = ("なし", "再復号を省略", "話者分離も省略")
+_SHEDDING = ("なし", "部分処理を省略", "話者分離も省略")
 # 工程ごとの時間の名前（ブラウザ版と同じ。秒でない項目は単位を付けない）。
 STAGE_LABELS = {
     "asr": "ASR", "diarize": "話者分離", "diarize_wait": "話者分離の待ち", "vad": "VAD",
@@ -95,7 +95,7 @@ class ConsoleApp:
     # --- 入口 ---------------------------------------------------------------------
 
     def run(self, device: str = "AUTO") -> int:
-        self._say("WDS ベンチマーク（コンソール版）")
+        self._say("asr-sherpa-lfm ベンチマーク（コンソール版）")
         self._say("エンジンを読み込みながら、この PC の動作条件を調べます…")
         self._host.load(device)  # 読み込みは裏で進む（すぐ戻る）
         self.show_requirements(brief=True)
@@ -105,7 +105,7 @@ class ConsoleApp:
             "3": ("マイクテスト（入力レベル）", self.mic_test),
             "4": ("リアルタイム文字起こし", self.live),
             "5": ("マイクを選ぶ", self.choose_mic),
-            "6": ("ASR デバイスを切り替えて読み直す", self.switch_device),
+            "6": ("ASR 実行デバイスを切り替えて読み直す", self.switch_device),
             "7": ("レポートを保存", self.save_report),
             "8": ("用語辞書を指定 / 解除", self.choose_dictionary),
         }
@@ -124,7 +124,7 @@ class ConsoleApp:
                 return 0
             action = actions.get(choice)
             if action is None:
-                self._say("0〜7 の番号を入れてください。")
+                self._say("0〜8 の番号を入れてください。")
                 continue
             try:
                 action[1]()
@@ -317,9 +317,16 @@ class ConsoleApp:
     # --- エンジン・レポート -------------------------------------------------------------
 
     def switch_device(self) -> None:
-        raw = self._ask("ASR デバイス（AUTO / GPU / CPU）: ").strip().upper()
-        if raw not in ("AUTO", "GPU", "CPU"):
-            self._say("AUTO・GPU・CPU のどれかを入れてください。")
+        import os
+
+        ov = os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
+        choices = ("AUTO", "GPU", "CPU") if ov else ("CPU",)
+        prompt = "ASR 実行（" + " / ".join(choices) + "）: "
+        if not ov:
+            self._say("製品既定は CPU。GPU/AUTO は SHERPA_ONNX_OPENVINO=1 のときのみ有効です。")
+        raw = self._ask(prompt).strip().upper() or "CPU"
+        if raw not in choices:
+            self._say("、".join(choices) + " のどれかを入れてください。")
             return
         self._host.load(raw)  # 読み込みは裏で進む（すぐ戻る）
         self._wait_ready()
@@ -375,7 +382,7 @@ class ConsoleApp:
                 self._end_status()
                 self._say(f"エンジン: {self.engine_line()}（6 で読み込み直せます）")
                 return False
-            self._status(f"エンジン: {self.engine_line()}（初回は GPU のコンパイルで数分かかります。Ctrl+C で戻る）")
+            self._status(f"エンジン: {self.engine_line()}（Zipformer 読み込み中。Ctrl+C で戻る）")
             self._sleep(self._interval)
 
     def _mic_name(self) -> str:
@@ -417,9 +424,25 @@ def describe_system(info: dict[str, Any]) -> list[tuple[str, str]]:
     for index, adapter in enumerate(info.get("display_adapters") or [], start=1):
         if isinstance(adapter, dict):
             rows.append((f"ディスプレイ {index}", f"{adapter.get('name')}（ドライバ {adapter.get('driver_version') or '-'}、{adapter.get('driver_date') or '-'}）"))
+    product = info.get("product") or {}
+    if product:
+        rows.append((
+            "製品",
+            f"{product.get('name') or 'asr-sherpa-lfm'}（{product.get('asr') or 'zipformer-ja'}、"
+            f"ASR {product.get('asr_default_device') or 'CPU'} 既定）",
+        ))
+        rows.append((
+            "話者分離",
+            "既定 OFF（--diarization で ON）"
+            if product.get("diarization_default") is False
+            else "-",
+        ))
     openvino = info.get("openvino") or {}
-    for device in openvino.get("devices") or []:
-        rows.append((f"OpenVINO {device.get('device')}", str(device.get("full_device_name") or "")))
+    if product.get("openvino_ep_opt_in"):
+        for device in openvino.get("devices") or []:
+            rows.append((f"OpenVINO {device.get('device')}", str(device.get("full_device_name") or "")))
+    else:
+        rows.append(("OpenVINO EP", "未有効（CPU 既定）"))
     onnxruntime = info.get("onnxruntime") or {}
     if onnxruntime.get("installed"):
         rows.append(("ONNX Runtime", ", ".join(onnxruntime.get("providers") or [])))
@@ -429,6 +452,10 @@ def describe_system(info: dict[str, Any]) -> list[tuple[str, str]]:
     paths = bundle.get("paths") or {}
     if paths.get("install_root"):
         rows.append(("配布フォルダ", str(paths["install_root"])))
+    if paths.get("zipformer_model_dir"):
+        rows.append(("Zipformer モデル", str(paths["zipformer_model_dir"])))
+    if paths.get("vad_model"):
+        rows.append(("VAD モデル", str(paths["vad_model"])))
     audio = info.get("audio") or {}
     rows.append(("マイク", f"{len(audio.get('devices') or [])} 個" if audio.get("available") else str(audio.get("reason") or "-")))
     return rows
@@ -453,7 +480,7 @@ def stage_summary(stages: dict[str, Any]) -> str:
 
 
 def save_report(host: EngineHost, folder: Path, *, include_text: bool = False, path: Path | None = None) -> Path:
-    """レポートを ``folder/wds-benchmark-<PC 名>-<日時>.json``（または ``path``）に保存する。"""
+    """レポートを ``folder/asr-bench-<PC 名>-<日時>.json``（または ``path``）に保存する。"""
     report = host.report(include_text=include_text)
     if path is None:
         path = folder / default_report_name(report)
@@ -464,7 +491,7 @@ def save_report(host: EngineHost, folder: Path, *, include_text: bool = False, p
 
 def default_report_name(report: dict[str, Any]) -> str:
     host = str(((report.get("system") or {}).get("os") or {}).get("hostname") or "pc")
-    return f"wds-benchmark-{_safe(host)}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
+    return f"asr-bench-{_safe(host)}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.json"
 
 
 def turn_line(turn: dict[str, Any]) -> str:
@@ -550,7 +577,7 @@ def default_report_dir() -> Path:
 
 
 def run_console(device: str = "AUTO", host: EngineHost | None = None) -> int:
-    """コンソール版を動かす（``wds bench``）。終わったらモデルを解放する。"""
+    """コンソール版を動かす（``asr-bench --console``）。終わったらモデルを解放する。"""
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
