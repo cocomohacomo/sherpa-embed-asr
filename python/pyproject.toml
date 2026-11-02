@@ -48,3 +48,9 @@ sherpa-embed-asr-host-info = "sherpa_embed_asr.host_info:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["sherpa_embed_asr*"]
+
+# Non-Python files read at run time must ship in the wheel (the distro
+# bench failed to load the engine: config_schema.json was missing).
+# python/tests/test_packaging.py fails when a new data file is not listed.
+[tool.setuptools.package-data]
+sherpa_embed_asr = ["config_schema.json"]
