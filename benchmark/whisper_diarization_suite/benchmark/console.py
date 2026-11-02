@@ -34,9 +34,9 @@ _SHEDDING = ("なし", "部分処理を省略", "話者分離も省略")
 # 工程ごとの時間の名前（ブラウザ版と同じ。秒でない項目は単位を付けない）。
 STAGE_LABELS = {
     "asr": "ASR", "diarize": "話者分離", "diarize_wait": "話者分離の待ち", "vad": "VAD",
-    "condition": "前処理", "polish": "整形", "segment": "切り出し", "total": "合計",
+    "condition": "前処理", "polish": "整形", "segment": "切り出し", "partial": "途中表示", "total": "合計",
 }
-COUNT_LABELS = {"asr_calls": "ASR の回数", "slices": "切片の数"}
+COUNT_LABELS = {"asr_calls": "ASR の回数", "slices": "切片の数", "partial_calls": "途中表示の回数"}
 # メーターの幅（文字）と、表示する範囲（dBFS）。
 _METER_WIDTH = 30
 _METER_FLOOR = -60.0

@@ -96,6 +96,9 @@ class RtfAccumulator:
     diarization_wall_sec: float = 0.0
     # Pause-aware / rule punctuation wall (shown as UI "整形（句読点など）").
     punctuation_wall_sec: float = 0.0
+    # Interim (partial) decodes: not in the RTF gate, but real CPU time.
+    partial_wall_sec: float = 0.0
+    partial_calls: int = 0
 
     def add(
         self,
@@ -112,6 +115,9 @@ class RtfAccumulator:
         )
         if is_final:
             self.samples.append(sample)
+        else:
+            self.partial_wall_sec += float(wall_sec)
+            self.partial_calls += 1
         return sample
 
     def add_diarization_wall(self, wall_sec: float) -> None:
@@ -129,6 +135,8 @@ class RtfAccumulator:
         self.samples.clear()
         self.diarization_wall_sec = 0.0
         self.punctuation_wall_sec = 0.0
+        self.partial_wall_sec = 0.0
+        self.partial_calls = 0
 
     @property
     def audio_sec_total(self) -> float:

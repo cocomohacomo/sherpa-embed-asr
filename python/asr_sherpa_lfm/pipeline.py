@@ -223,6 +223,11 @@ class AsrHarnessConfig:
     # Phase 16: partial refresh cadence; "wall" (live) or "stream" (eval).
     partial_interval_sec: float = 0.2
     partial_clock: str = "wall"
+    # Each partial re-decodes the whole open utterance, so a fixed cadence
+    # costs O(length^2). > 0: the next partial also waits until the open
+    # utterance is (1 + growth) x as long as at the previous partial, which
+    # bounds partial work to ~(1 + 1/growth) x the final decode. 0 = off.
+    partial_growth: float = 0.0
     # Phase 16: commit the open utterance at a short pause (>= 0.15 s,
     # below VAD min_silence) when the voice changes across it (needs the
     # embedding model; language independent). Meeting turns separated by
@@ -419,6 +424,7 @@ class AsrHarnessConfig:
             parallel_workers=int(data.get("parallel_workers", cls.parallel_workers)),
             partial_interval_sec=float(data.get("partial_interval_sec", cls.partial_interval_sec)),
             partial_clock=str(data.get("partial_clock", cls.partial_clock)),
+            partial_growth=float(data.get("partial_growth", cls.partial_growth)),
             sentence_commit=bool(data.get("sentence_commit", cls.sentence_commit)),
             turn_commit=bool(data.get("turn_commit", cls.turn_commit)),
             asr_unit=str(data.get("asr_unit", cls.asr_unit)),
@@ -850,6 +856,8 @@ class SimulateStreamingAsr:
     _preroll_from: int = field(default=-1, init=False, repr=False)
     _last_partial: object = field(default=None, init=False, repr=False)
     _last_partial_sample: int = field(default=0, init=False, repr=False)
+    _last_partial_start: int = field(default=-1, init=False, repr=False)
+    _last_partial_len: int = field(default=0, init=False, repr=False)
 
     WINDOW = 512
 
@@ -1674,10 +1682,16 @@ class SimulateStreamingAsr:
                 if self.config.partial_clock == "stream"
                 else now - self._last_partial_wall > interval
             )
+            growth = float(self.config.partial_growth)
+            if due and growth > 0.0 and self._last_partial_start == self._buffer_start:
+                # Same open utterance: wait for geometric growth.
+                due = end - self._buffer_start >= (1.0 + growth) * self._last_partial_len
             if due:
                 self._partial_decode(self._buffer_start, end)
                 self._last_partial_wall = now
                 self._last_partial_sample = end
+                self._last_partial_start = self._buffer_start
+                self._last_partial_len = end - self._buffer_start
             self._maybe_sentence_commit(end)
 
         pad = int(float(self.config.vad_speech_pad_sec) * sr)
@@ -1991,6 +2005,8 @@ class SimulateStreamingAsr:
         self._preroll_from = -1
         self._last_partial = None
         self._last_partial_sample = 0
+        self._last_partial_start = -1
+        self._last_partial_len = 0
         self._vad_fed = 0
         self._speech_started = False
         self._partial_t0 = 0.0

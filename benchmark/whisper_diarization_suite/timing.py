@@ -14,6 +14,9 @@ class StageTimes:
     condition: float = 0.0
     polish: float = 0.0
     segment: float = 0.0
+    # Interim (partial) decodes for the UI preview; included in ``total``.
+    partial: float = 0.0
+    partial_calls: int = 0
     total: float = 0.0
     asr_calls: int = 0
     slices: int = 0
