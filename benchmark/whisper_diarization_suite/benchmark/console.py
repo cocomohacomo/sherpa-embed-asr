@@ -384,7 +384,7 @@ class ConsoleApp:
                 return
             content = path.read_text(encoding="utf-8-sig")
             fmt = {".json": "json", ".csv": "csv", ".tsv": "tsv"}.get(path.suffix.lower(), "auto")
-        score_raw = self._ask("ホットワードの強さ（空 Enter で 1.5、0 で置換のみ）: ").strip()
+        score_raw = self._ask("ホットワードの強さ（空 Enter で 4、0 で置換のみ）: ").strip()
         try:
             score = float(score_raw) if score_raw else None
             self._host.set_dictionary(content, score, fmt)

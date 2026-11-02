@@ -145,8 +145,10 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   asr_unit=segment|piece  relabel_on_flush=1  relabel_threshold=0.55
  *   relabel_micro_threshold=0.7  relabel_min_cluster_sec=15
  *   live_relabel_sec=30 (0 = off)
- *   dictionary=<suite term JSON>  hotwords_score=1.5 (0 = no decoder
- *   biasing)  max_active_paths=4
+ *   dictionary=<terms .json/.csv/.tsv>  hotwords_score=4 (per-term score =
+ *   boost, else score x length factor; 0 = no decoder biasing)
+ *   max_active_paths=8  numerals=digits|kanji  punct_cut_end_threshold=-4
+ *   early_commit_quiet_rel=0.5  asr_lead_pad_sec=0.3
  *   change_detection=1 seg_overlap=1 seg_aizuchi=1
  *   absorb_backchannel=1 backchannel_seconds=1 max_gap_seconds=3
  *   max_turn_seconds=60 emit_partials=1

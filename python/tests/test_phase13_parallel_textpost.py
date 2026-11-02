@@ -217,13 +217,17 @@ class TextPostTests(unittest.TestCase):
             self.skipTest("ASR tokens missing")
         eng = SimulateStreamingAsr(AsrHarnessConfig(tokens=str(tokens)))
         eng._dictionary = self._dict([{"term": "句読点"}, {"term": "kubernetes"}, {"term": "😀絵"}])
-        self.assertEqual(eng._build_hotwords().split("\n"), ["句読点", "kubernetes"])
+        # "term :score" (score = hotwords_score x length factor; >= 3 chars = x1).
+        base = eng.config.hotwords_score
+        self.assertEqual(eng._build_hotwords().split("\n"), [f"句読点 :{base:.3g}", f"kubernetes :{base:.3g}"])
         eng.config.hotwords_score = 0.0
         self.assertEqual(eng._build_hotwords(), "")
 
     def test_dictionary_format_errors(self) -> None:
         with self.assertRaises(DictionaryFormatError):
-            self._dict([{"term": "x", "aliases": "notalist"}])
+            self._dict([{"term": "x", "aliases": 3}])
+        with self.assertRaises(DictionaryFormatError):
+            self._dict([{"term": "x", "boost": "strong"}])
         with self.assertRaises(DictionaryFormatError):
             self._dict({"term": "x"})
 

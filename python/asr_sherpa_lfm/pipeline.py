@@ -285,8 +285,11 @@ class AsrHarnessConfig:
     dictionary_path: str = ""
     # Phase 16: dictionary terms bias the decoder (hotwords; switches to
     # modified_beam_search). 0 = off (alias / fuzzy correction only).
-    hotwords_score: float = 1.5
-    max_active_paths: int = 4
+    # Per-term score = boost, else this x length factor (0.3 / 0.6 / 1.0 for
+    # 1 / 2 / >= 3 chars); beam 8 (16: +1 term hit, +17% ASR time).
+    # docs/DICTIONARY.md. 1.5 / 4 before: 8 of 27 JSUT term hits.
+    hotwords_score: float = 4.0
+    max_active_paths: int = 8
     debug: bool = False
 
     @classmethod

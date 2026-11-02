@@ -173,6 +173,9 @@ def parse_dictionary(text: str, fmt: str = "auto", source: str = "dictionary") -
 # many ordinary words); katakana readings need a whole katakana run.
 READING_MIN_LEN = 3
 _HIRAGANA = re.compile(r"^[ぁ-ゖー]+$")
+# A hiragana reading may follow one of these particles (と へび → と 蛇),
+# but not other hiragana (こ ひなた stays).
+READING_PARTICLES = "はがをにのとでもへやかねよなば"
 
 
 @dataclass
@@ -185,7 +188,8 @@ class TermDictionary:
     * ``readings``: kana spelling of a term → term. The ASR often writes a
       registered term in kana (日向 → ひなた, 狼 → オオカミ): a hiragana
       reading (>= ``READING_MIN_LEN``) is replaced where it starts a
-      hiragana stretch; a katakana reading only as a whole katakana run.
+      hiragana stretch or follows a particle (``READING_PARTICLES``); a
+      katakana reading only as a whole katakana run.
     * ``fuzzy``: katakana key → term. A whole katakana run of the output
       within :func:`fuzzy_limit` edits of exactly one key is replaced
       (``クバネテス`` → ``クバネティス``). Keys come from katakana terms and
@@ -257,7 +261,7 @@ class TermDictionary:
                     continue
                 rparts.append(rf"(?<![゠-ヿー]){esc}(?![゠-ヿー])")
             elif len(key) >= READING_MIN_LEN:
-                rparts.append(rf"(?<![ぁ-ゖー]){esc}")
+                rparts.append(rf"(?:(?<![ぁ-ゖー])|(?<=[{READING_PARTICLES}])){esc}")
         self._reading_regex = re.compile("|".join(rparts)) if rparts else None
         self._targets = set(self.mapping.values()) | set(self.terms)
 

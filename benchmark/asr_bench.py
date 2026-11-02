@@ -103,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
         "--hotwords-score",
         type=float,
         default=None,
-        help="辞書の用語をデコーダで優先する強さ（既定 1.5、0 = 置換のみ）",
+        help="辞書の用語をデコーダで優先する強さ（既定 4。用語の長さで自動調整、0 = 置換のみ）",
     )
     args = parser.parse_args(argv)
 

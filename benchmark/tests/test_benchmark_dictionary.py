@@ -180,3 +180,52 @@ def test_page_has_the_dictionary_panel() -> None:
 
     for needle in ('id="dict-file"', 'id="dict-apply"', 'id="dict-clear"', "/api/dictionary"):
         assert needle in PAGE
+
+
+def test_web_api_accepts_csv_text_and_returns_it_for_the_editor() -> None:
+    from whisper_diarization_suite.benchmark.engine import EngineHost
+    from whisper_diarization_suite.benchmark.server import BenchmarkServer
+
+    host = EngineHost(pipeline_factory=_FakePipeline, idle_stop_seconds=float("inf"))
+    host.load("CPU")
+    server = BenchmarkServer(("127.0.0.1", 0), host, max_upload_bytes=1_000_000)
+    t = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    t.start()
+    port = server.server_address[1]
+    csv_text = "用語,読み,別名\n# コメント\n日向,ひなた\nクバネティス,くばねてぃす,クーベ|kube\n高田馬場\n"
+
+    def wait_ready() -> dict:
+        for _ in range(100):
+            st, info = _client_request(port, "GET", "/api/dictionary")
+            if host.state()["engine"]["ready"] and info.get("enabled"):
+                return info
+            time.sleep(0.05)
+        raise AssertionError("engine not ready")
+
+    try:
+        st, res = _client_request(port, "POST", "/api/dictionary", {"content": csv_text, "format": "auto"})
+        assert st == 200 and res["ok"] and res["entries"] == 3
+        assert res["path"].endswith("terms.csv")
+        info = wait_ready()
+        assert info["terms"] == 3 and info["aliases"] == 2 and info["reading_keys"] >= 2
+        assert info["content"] == csv_text and info["format"] == "csv"
+        # Plain one-term-per-line text is CSV with one column.
+        st, res = _client_request(port, "POST", "/api/dictionary", {"content": "占星学\n新決議案\n"})
+        assert st == 200 and res["entries"] == 2
+        # A bad boost points at the row.
+        st, res = _client_request(port, "POST", "/api/dictionary", {"content": "日向,ひなた,,strong", "format": "csv"})
+        assert st == 400 and "boost" in res["error"]
+        st, res = _client_request(port, "POST", "/api/dictionary", {"content": "# only a comment\n"})
+        assert st == 400 and "用語がありません" in res["error"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        host.close()
+        zp.set_dictionary(None)
+
+
+def test_page_has_the_dictionary_text_editor() -> None:
+    from whisper_diarization_suite.benchmark.page import PAGE
+
+    for needle in ('id="dict-text"', 'id="dict-format"', "format: $(\"dict-format\").value", ".csv"):
+        assert needle in PAGE

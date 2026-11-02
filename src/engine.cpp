@@ -89,8 +89,9 @@ struct EngineOptionsNative {
   /* Phase 16: suite-format term dictionary JSON; terms also bias the
    * decoder (hotwords → modified_beam_search) unless hotwords_score <= 0. */
   std::string dictionary;
-  float hotwords_score = 1.5f;
-  int32_t max_active_paths = 4;
+  /* docs/DICTIONARY.md: 4.0 for >= 3-char terms (scaled by length), beam 8 */
+  float hotwords_score = 4.0f;
+  int32_t max_active_paths = 8;
   bool emit_partials = true;
   /* Phase 16: partial cadence + sentence-boundary commit (python
    * AsrHarnessConfig.partial_* / sentence_commit_*). */

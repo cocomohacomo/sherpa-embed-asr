@@ -300,6 +300,8 @@ namespace {
 constexpr size_t kReadingMinLen = 3; /* python READING_MIN_LEN */
 
 bool IsHiraganaReadingChar(char32_t c) { return (c >= 0x3041 && c <= 0x3096) || c == 0x30FC; }
+/* python READING_PARTICLES */
+bool IsReadingParticle(char32_t c) { return std::u32string(U"はがをにのとでもへやかねよなば").find(c) != std::u32string::npos; }
 
 std::vector<std::u32string> SplitAliases(const std::u32string& s) {
   std::vector<std::u32string> out;
@@ -652,7 +654,7 @@ std::string TermDictionaryNative::Apply(const std::string& text) const {
         if (kata) {
           const char32_t next = i + key.size() < out.size() ? out[i + key.size()] : 0;
           if ((prev && IsKatakanaBlock(prev)) || (next && IsKatakanaBlock(next))) continue;
-        } else if (prev && IsHiraganaReadingChar(prev)) {
+        } else if (prev && IsHiraganaReadingChar(prev) && !IsReadingParticle(prev)) {
           continue;
         }
         res += r.second;
