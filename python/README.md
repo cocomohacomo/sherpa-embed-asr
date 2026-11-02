@@ -5,18 +5,19 @@ Not the product API. Install:
 ```bash
 pip install -e .
 pip install -e ".[cer]"   # online JSUT / CV-JA fetch
-python -m sherpa_embed_asr.harness ../testdata/fixtures/sample_16k.wav --root ..
-python -m sherpa_embed_asr.compare_suite ../testdata/fixtures/sample_16k.wav --root .. --skip-suite
+# Every evaluation: python -m sherpa_embed_asr.eval <command> (docs/EVAL.md)
+python -m sherpa_embed_asr.eval rtf ../testdata/fixtures/sample_16k.wav --root ..
+python -m sherpa_embed_asr.eval compare-suite ../testdata/fixtures/sample_16k.wav --root .. --skip-suite
 python -m sherpa_embed_asr.host_info --asr-root ..
 
 # Same WAV vs suite (set WHISPER_DIARIZATION_SUITE_ROOT or --suite-root)
-python -m sherpa_embed_asr.compare_suite ../testdata/fixtures/sample_16k.wav \
+python -m sherpa_embed_asr.eval compare-suite ../testdata/fixtures/sample_16k.wav \
   --root .. --provider openvino:configs/openvino-cpu.config \
   --suite-root "$WHISPER_DIARIZATION_SUITE_ROOT" --suite-asr-device GPU
 
 # CER gate (suite normalize_for_cer; product CER < 0.1 / RTF ≤ 1.2)
-python -m sherpa_embed_asr.cer_eval --list-corpora
-python -m sherpa_embed_asr.cer_eval --corpus jsut_basic5000 --limit 20 --root .. --provider cpu
+python -m sherpa_embed_asr.eval cer --list-corpora
+python -m sherpa_embed_asr.eval cer --corpus jsut_basic5000 --limit 20 --root .. --provider cpu
 ```
 
 Windows one-shot: `..\scripts\windows\compare_vs_suite.ps1`.

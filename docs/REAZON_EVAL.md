@@ -1,6 +1,6 @@
 # 実音声評価（ReazonSpeech テスト分割）
 
-`python -m sherpa_embed_asr.corpus_eval` で、実際の日本語音声を会議のようにつないだセッションを
+`python -m sherpa_embed_asr.eval corpus`（旧 `python -m sherpa_embed_asr.corpus_eval`）で、実際の日本語音声を会議のようにつないだセッションを
 製品パイプラインに流し、文字 CER・句読点・断片・発話外の確定・RTF をまとめて測る。
 
 ## データ
@@ -10,8 +10,8 @@
 - 既定: 全体から 20 発話ずつ 20 か所 = 400 発話（38.4 分）。番組・話者が偏らない。
 
 ```
-python -m sherpa_embed_asr.corpus_eval fetch --count 400 --cache .cache/reazon_test
-python -m sherpa_embed_asr.corpus_eval run --cache .cache/reazon_test --snr none,20,10 \
+python -m sherpa_embed_asr.eval corpus fetch --count 400 --cache .cache/reazon_test
+python -m sherpa_embed_asr.eval corpus run --cache .cache/reazon_test --snr none,20,10 \
     --set num_threads_asr=1 --out reazon_report.json [--dump finals/] [--set KEY=VALUE] [--punct-set KEY=VALUE]
 ```
 

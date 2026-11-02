@@ -141,6 +141,6 @@ offline は全体を見た平均連結法 AHC（上限の目安）。
 ```bash
 python scripts/fetch_jvnv_manifest.py --out /tmp/jvnv --per-speaker 40
 python scripts/make_ja_meeting_jvnv.py --manifest /tmp/jvnv/manifest.json --out-dir /tmp/ja_meet --files 10
-python scripts/eval_ja_meeting.py --dir /tmp/ja_meet '{}'
+python -m sherpa_embed_asr.eval meeting --dir /tmp/ja_meet   # = scripts/eval_ja_meeting.py
 python scripts/eval_ja_meeting.py --dir /tmp/ja_meet '{"asr_unit": "piece", "dia.relabel_threshold": 0.5}'
 ```
