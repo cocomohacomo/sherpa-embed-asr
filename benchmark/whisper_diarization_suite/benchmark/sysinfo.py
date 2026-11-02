@@ -102,7 +102,7 @@ def _python_info() -> dict[str, Any]:
         "implementation": platform.python_implementation(),
         "executable": sys.executable,
         # 配布フォルダに同梱した embeddable Python か（``._pth`` が隣にある）。
-        "embedded": any(Path(sys.executable).parent.glob("python*._pth")),
+        "embedded": _is_embedded_python(),
     }
 
 
@@ -357,7 +357,14 @@ def _registry_value(path: str, name: str) -> Any:
 
 def _openvino_info() -> dict[str, Any]:
     if importlib.util.find_spec("openvino") is None:
-        return {"installed": False, "devices": []}
+        # 製品 ASR は CPU 既定。未インストールは不足ではなく「この Python に無し」。
+        reason = (
+            "同梱 Python に openvino パッケージなし"
+            "（システム pip にあっても別環境。ASR は CPU 既定で動作）"
+            if _is_embedded_python()
+            else "openvino パッケージなし（ASR は CPU 既定で動作）"
+        )
+        return {"installed": False, "devices": [], "reason": reason}
     # Windows + non-ASCII profile paths: Core() can throw empty RuntimeError
     # unless DLLs are preloaded from an ASCII cache (see openvino_win).
     try:
@@ -443,9 +450,35 @@ def _bundle_info() -> dict[str, Any]:
     }
 
 
+def _is_embedded_python() -> bool:
+    """True when ``sys.executable`` is the distro embeddable CPython."""
+    return any(Path(sys.executable).parent.glob("python*._pth"))
+
+
+def _missing_sounddevice_reason() -> str:
+    """Explain missing sounddevice with the running interpreter (embed mismatch)."""
+    exe = sys.executable
+    if _is_embedded_python():
+        return (
+            "sounddevice が同梱 Python に入っていません"
+            f"（起動中: {exe}）。"
+            "システム Python の pip にあっても別環境です。"
+            "配布を作り直すか、この python.exe へ "
+            "pip install sounddevice してください。"
+        )
+    return (
+        "sounddevice がインストールされていません"
+        f"（起動中: {exe}）。pip install sounddevice してください。"
+    )
+
+
 def _audio_info() -> dict[str, Any]:
     if importlib.util.find_spec("sounddevice") is None:
-        return {"available": False, "reason": "sounddevice がインストールされていません。", "devices": []}
+        return {
+            "available": False,
+            "reason": _missing_sounddevice_reason(),
+            "devices": [],
+        }
     from whisper_diarization_suite.audio.capture import list_input_devices
 
     try:

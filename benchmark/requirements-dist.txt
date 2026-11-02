@@ -3,3 +3,5 @@
 numpy>=1.24,<2.3
 soundfile>=0.12
 sherpa-onnx>=1.10.0,<3
+# Microphone enumeration / live capture (required for リアルタイム tab).
+sounddevice>=0.4

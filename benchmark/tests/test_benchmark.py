@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import math
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -338,6 +339,36 @@ def test_audio_section_explains_missing_sounddevice(monkeypatch: pytest.MonkeyPa
     audio = sysinfo._audio_info()
     assert audio["available"] is False
     assert "sounddevice" in audio["reason"]
+    assert sys.executable in audio["reason"]
+
+
+def test_audio_section_mentions_embed_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = sysinfo.importlib.util.find_spec
+    monkeypatch.setattr(
+        sysinfo.importlib.util,
+        "find_spec",
+        lambda name, *args: None if name == "sounddevice" else real(name, *args),
+    )
+    monkeypatch.setattr(sysinfo, "_is_embedded_python", lambda: True)
+    audio = sysinfo._audio_info()
+    assert audio["available"] is False
+    assert "同梱 Python" in audio["reason"]
+    assert "別環境" in audio["reason"]
+
+
+def test_openvino_missing_is_not_a_hard_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = sysinfo.importlib.util.find_spec
+    monkeypatch.setattr(
+        sysinfo.importlib.util,
+        "find_spec",
+        lambda name, *args: None if name == "openvino" else real(name, *args),
+    )
+    monkeypatch.setattr(sysinfo, "_is_embedded_python", lambda: True)
+    ov = sysinfo._openvino_info()
+    assert ov["installed"] is False
+    assert ov["devices"] == []
+    assert "同梱 Python" in ov["reason"]
+    assert "CPU 既定" in ov["reason"]
 
 
 # --- エンジンの状態 -------------------------------------------------------------------

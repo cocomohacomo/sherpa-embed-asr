@@ -105,7 +105,8 @@ New-Item -ItemType Directory -Force -Path $wheelhouse | Out-Null
 Write-Host "Fetching bench wheels with $hostPy → $wheelhouse"
 & $hostPy -m pip download -d $wheelhouse --only-binary=:all: `
     --python-version 311 --platform win_amd64 `
-    "numpy>=1.24,<2.3" "soundfile>=0.12" "sherpa-onnx>=1.10.0,<3" "cffi" "pycparser" "typing_extensions"
+    "numpy>=1.24,<2.3" "soundfile>=0.12" "sherpa-onnx>=1.10.0,<3" `
+    "sounddevice>=0.4" "cffi" "pycparser" "typing_extensions"
 if ($LASTEXITCODE -ne 0) { throw "pip download bench deps failed (exit $LASTEXITCODE)" }
 & $hostPy -m pip wheel --no-deps -q (Join-Path $Root "python") -w $wheelhouse
 if ($LASTEXITCODE -ne 0) { throw "pip wheel harness failed (exit $LASTEXITCODE)" }
@@ -147,7 +148,7 @@ foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "ms
 }
 
 # Quick import smoke (no model load).
-& $py -c "import numpy, soundfile, sherpa_onnx, asr_sherpa_lfm; print('bench-runtime: OK')"
+& $py -c "import numpy, soundfile, sherpa_onnx, sounddevice, asr_sherpa_lfm; print('bench-runtime: OK')"
 if ($LASTEXITCODE -ne 0) { throw "embed import smoke failed" }
 
 $pyHome = Join-Path $Out "python"

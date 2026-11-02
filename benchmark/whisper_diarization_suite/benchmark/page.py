@@ -309,19 +309,29 @@ function renderSystem(info) {
   if (Array.isArray(adapters)) {
     adapters.forEach((a, i) => out.push([`ディスプレイ ${i + 1}`, `${a.name}（ドライバ ${a.driver_version || "–"}、${a.driver_date || "–"}）`]));
   } else if (adapters && adapters.error) out.push(["ディスプレイ", errorOf(adapters)]);
-  // OpenVINO は製品 default-on ではない。opt-in 時だけ詳細、それ以外は 1 行。
+  // OpenVINO: あるならデバイスを出す。動作条件の必須にはしない（CPU 既定）。
   const ov = info.openvino || {};
-  if (product.openvino_ep_opt_in) {
-    if (ov.error) out.push(["OpenVINO EP（opt-in）", errorOf(ov)]);
-    else if (!ov.installed) out.push(["OpenVINO EP（opt-in）", "パッケージなし"]);
-    else (ov.devices || []).forEach((d) => {
-      const extra = [];
-      if (d.gpu_device_total_mem_size) extra.push("メモリ " + fmtBytes(d.gpu_device_total_mem_size));
-      if (d.gpu_execution_units_count) extra.push("EU " + d.gpu_execution_units_count);
-      out.push([`OpenVINO ${d.device}`, `${d.full_device_name || ""}${extra.length ? "（" + extra.join("、") + "）" : ""}`]);
-    });
+  if (ov.error) {
+    out.push(["OpenVINO", errorOf(ov)]);
+  } else if (!ov.installed) {
+    out.push(["OpenVINO", ov.reason || "なし（CPU 既定）"]);
   } else {
-    out.push(["OpenVINO EP", "未有効（CPU 既定。有効化は SHERPA_ONNX_OPENVINO=1）"]);
+    const devices = ov.devices || [];
+    if (!devices.length) {
+      out.push(["OpenVINO", `あり${ov.version ? " " + ov.version : ""}（デバイスなし）`]);
+    } else {
+      devices.forEach((d) => {
+        const extra = [];
+        if (d.gpu_device_total_mem_size) extra.push("メモリ " + fmtBytes(d.gpu_device_total_mem_size));
+        if (d.gpu_execution_units_count) extra.push("EU " + d.gpu_execution_units_count);
+        out.push([`OpenVINO ${d.device}`, `${d.full_device_name || "あり"}${extra.length ? "（" + extra.join("、") + "）" : ""}`]);
+      });
+    }
+    if (!product.openvino_ep_opt_in) {
+      out.push(["OpenVINO EP", "未有効（CPU 既定。有効化は SHERPA_ONNX_OPENVINO=1）"]);
+    } else {
+      out.push(["OpenVINO EP", "opt-in 有効（SHERPA_ONNX_OPENVINO=1）"]);
+    }
   }
   const ort = info.onnxruntime || {};
   out.push(["ONNX Runtime", errorOf(ort) || (ort.installed ? (ort.providers || []).join(", ") : "（sherpa 同梱 ORT を使用）")]);

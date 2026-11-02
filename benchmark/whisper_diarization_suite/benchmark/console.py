@@ -438,11 +438,27 @@ def describe_system(info: dict[str, Any]) -> list[tuple[str, str]]:
             else "-",
         ))
     openvino = info.get("openvino") or {}
-    if product.get("openvino_ep_opt_in"):
-        for device in openvino.get("devices") or []:
-            rows.append((f"OpenVINO {device.get('device')}", str(device.get("full_device_name") or "")))
+    if openvino.get("error"):
+        rows.append(("OpenVINO", str(openvino.get("error"))))
+    elif not openvino.get("installed"):
+        rows.append(("OpenVINO", str(openvino.get("reason") or "なし（CPU 既定）")))
     else:
-        rows.append(("OpenVINO EP", "未有効（CPU 既定）"))
+        devices = openvino.get("devices") or []
+        if not devices:
+            version = openvino.get("version") or ""
+            rows.append(("OpenVINO", f"あり{(' ' + version) if version else ''}（デバイスなし）"))
+        else:
+            for device in devices:
+                rows.append(
+                    (
+                        f"OpenVINO {device.get('device')}",
+                        str(device.get("full_device_name") or "あり"),
+                    )
+                )
+        if product.get("openvino_ep_opt_in"):
+            rows.append(("OpenVINO EP", "opt-in 有効（SHERPA_ONNX_OPENVINO=1）"))
+        else:
+            rows.append(("OpenVINO EP", "未有効（CPU 既定）"))
     onnxruntime = info.get("onnxruntime") or {}
     if onnxruntime.get("installed"):
         rows.append(("ONNX Runtime", ", ".join(onnxruntime.get("providers") or [])))

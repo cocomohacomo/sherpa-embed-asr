@@ -22,8 +22,9 @@ cd dist\asr-sherpa-lfm
 cd D:\DX\asr-sherpa-lfm
 .\scripts\windows\fetch_models.ps1
 C:\py311\python.exe -m pip install -e .\python
-# 任意: wxPython（ウィンドウ版）, sounddevice（マイク）
+# マイク（リアルタイム）には sounddevice が必要。配布 zip の同梱 Python には入済み。
 C:\py311\python.exe -m pip install sounddevice
+# 任意: wxPython（ウィンドウ版）
 
 .\ベンチマーク起動.cmd
 ```
