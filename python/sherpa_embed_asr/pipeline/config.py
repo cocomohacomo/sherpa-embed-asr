@@ -79,7 +79,12 @@ class AsrHarnessConfig:
     diarization_relabel_micro_threshold: float = 0.7
     diarization_live_relabel_sec: float = 30.0
     # Phase 11: split VAD segments at speaker changes (embedding backend).
-    diarization_change_detection: bool = True
+    # Off by default since the speaker-split review (docs/DIAR_CHANGE_SPLIT.md):
+    # turn / early commits already cut at speaker changes, and the extra cuts
+    # (snapped to the quietest 20 ms, often inside a word) doubled or garbled
+    # text, left empty pieces and phantom speakers. Off: ReazonSpeech CER with
+    # diarization 15.0 -> 13.0 %, JA meeting DER 0.342 -> 0.289 (relabeled).
+    diarization_change_detection: bool = False
     diarization_change_threshold: float = 0.35
     diarization_change_window_sec: float = 1.5
     diarization_change_hop_sec: float = 0.75

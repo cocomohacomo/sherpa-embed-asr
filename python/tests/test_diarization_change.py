@@ -140,9 +140,23 @@ class _Recognizer:
 
 
 class PipelineSplitTests(unittest.TestCase):
+    def test_product_default_does_not_split_inside_a_segment(self) -> None:
+        """docs/DIAR_CHANGE_SPLIT.md: the split is opt-in for the product."""
+        import json
+        from pathlib import Path
+
+        self.assertFalse(AsrHarnessConfig().diarization_change_detection)
+        self.assertFalse(AsrHarnessConfig(enable_diarization=True).diarization_config().change_detection)
+        cfg_path = Path(__file__).resolve().parents[2] / "configs/asr_diarization.json"
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        self.assertIs(data["diarization"]["change_detection"], False)
+        self.assertFalse(AsrHarnessConfig.from_json(cfg_path).diarization_change_detection)
+
     def test_final_per_speaker_piece(self) -> None:
         cfg = AsrHarnessConfig(
             enable_diarization=True, emit_partials=False,
+            # Opt-in since docs/DIAR_CHANGE_SPLIT.md (product default off).
+            diarization_change_detection=True,
             # raw_text counts samples fed to ASR: keep the tiling exact.
             asr_lead_pad_sec=0.0,
         )

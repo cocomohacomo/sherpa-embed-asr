@@ -9,7 +9,7 @@
 | 実音声 DER（E2E, `--hyp-source asr`） | **0.733 → 0.195**（平均, 6 ファイル） |
 | 合算 RTF（CPU 4 core） | 0.11–0.19 → **0.12–0.17**（ゲート < 1.0 維持） |
 | 製品 diar 既定 | **embedding 維持**（Phase 8 系を拡張）。community-1 は引き続き opt-in |
-| 無効化 | `diarization.change_detection=false` / `der_eval --no-change-detection` |
+| 無効化 | `diarization.change_detection=false` / `der_eval --no-change-detection`（**現在は既定 OFF**: 話者交代での確定・早期確定と重なり、単語の途中で切って二重認識・文字ゼロ区間を生んでいたため。[DIAR_CHANGE_SPLIT.md](DIAR_CHANGE_SPLIT.md)） |
 
 ## 評価データ（ローカルのみ・非コミット）
 

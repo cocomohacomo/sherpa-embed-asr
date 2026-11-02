@@ -278,6 +278,8 @@ class SegmentDecodeTests(unittest.TestCase):
                 # The noise-adaptive early commit already cuts at the 0.05 s
                 # gap; the fixed 35 dB test keeps one segment with two voices.
                 cfg.early_commit_quiet_rel = 0.0
+                # Pieces inside one segment need the (opt-in) change split.
+                cfg.diarization_change_detection = True
                 eng = SimulateStreamingAsr(cfg.resolve(REPO))
                 finals: list[dict] = []
                 eng.on_event = lambda ev, f=finals: f.append(ev) if ev["type"] == "final" else None
@@ -293,8 +295,10 @@ class SegmentDecodeTests(unittest.TestCase):
                 self.assertGreaterEqual(len({f["spk_id"] for f in finals}), 2)
                 texts[unit] = "".join(f["raw_text"] for f in finals)
             self.assertTrue(texts["segment"])
-            fixed = {"early_commit_quiet_rel": 0.0}
-            self.assertEqual(_rows_native(wav, ";early_commit_quiet_rel=0"), _rows_python(wav, overrides=fixed))
+            fixed = {"early_commit_quiet_rel": 0.0, "diarization_change_detection": True}
+            self.assertEqual(
+                _rows_native(wav, ";early_commit_quiet_rel=0;change_detection=1"), _rows_python(wav, overrides=fixed)
+            )
 
 
 LIB = REPO / "build" / "libsherpa_embed_asr.so"
