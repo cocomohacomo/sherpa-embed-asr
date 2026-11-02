@@ -81,7 +81,11 @@ Phase 17 の再ラベリングは flush の時に 1 回だけで、会議中の�
 | `QUICKSTART.md`、`csharp/`、`docs/`、`licenses/`、`models/`、`configs/`、マニフェスト（sha256） | |
 
 - **アーカイブ**: `dist/asr-sherpa-lfm-<版>-linux-x86_64.tar.gz` と `.sha256`。ファイル順を固定し、所有者情報を入れない
-- **Windows**: `scripts/windows/pack_distro.ps1` は zip と sha256 を作るように更新した。Windows 環境が無いため未実行
+- **Windows**: `scripts/windows/pack_distro.ps1`（MSVC・実機）に加え、Linux から
+  `scripts/pack_distro_windows_cross.sh`（MinGW）で
+  `asr-sherpa-lfm-0.13.0-phase19-windows-x64.zip` を作成可能。Wine で
+  `asr_bundle_check.exe` → `bundle: OK` を確認済み。PC 側は VC++ 2015–2022 x64
+  再頒布可能パッケージが必要（クロス版は CRT DLL を同梱しない）
 - **試験**: `ReleaseArchiveTests`（`python/tests/test_native_abi.py`）
   - チェックサムを確認し、アーカイブを一時フォルダに展開する
   - CMake の `find_package` でビルドし、空の環境・`/` から実行して SRT と文字ごとの時刻を確認する
