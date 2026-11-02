@@ -74,6 +74,15 @@ target_compile_definitions(asr_sherpa_lfm PRIVATE ASR_SHERPA_LFM_BUILD
 
 if(ASR_SHERPA_LFM_HAS_SHERPA)
   target_compile_definitions(asr_sherpa_lfm PRIVATE ASR_SHERPA_LFM_HAS_SHERPA=1)
+  # Token log-probs (short low-confidence filter) exist only in newer C APIs.
+  include(CheckStructHasMember)
+  set(CMAKE_REQUIRED_INCLUDES "${_sherpa_inc}")
+  check_struct_has_member("SherpaOnnxOfflineRecognizerResult" ys_log_probs
+    "sherpa-onnx/c-api/c-api.h" ASR_SHERPA_LFM_HAS_YS_LOG_PROBS LANGUAGE CXX)
+  unset(CMAKE_REQUIRED_INCLUDES)
+  if(ASR_SHERPA_LFM_HAS_YS_LOG_PROBS)
+    target_compile_definitions(asr_sherpa_lfm PRIVATE ASR_SHERPA_LFM_HAS_YS_LOG_PROBS=1)
+  endif()
   target_include_directories(asr_sherpa_lfm PRIVATE "${_sherpa_inc}")
   target_link_libraries(asr_sherpa_lfm PRIVATE ${SHERPA_ONNX_C_API_LIB})
 else()

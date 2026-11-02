@@ -335,10 +335,12 @@ class LogLinearPunct:
     # Tuned on the dev splits (dialogue / Wikipedia / CV text + JSUT / CV /
     # Reazon ASR output with token times); docs/PHASE18.
     comma_threshold: float = -1.5
-    period_threshold: float = 1.0
+    # ReazonSpeech sessions (docs/REAZON_EVAL.md): 1.0 / 16 put 「。」 at
+    # mid-sentence pauses (precision 55 %); 5.0 / 8 → 77 %, recall kept.
+    period_threshold: float = 5.0
     pause_weight: float = 9.0
     pause_floor: float = 0.15
-    period_pause_weight: float = 16.0
+    period_pause_weight: float = 8.0
     period_pause_floor: float = 0.25
     question_bias: float = 1.5
     final_question_threshold: float = 0.5
