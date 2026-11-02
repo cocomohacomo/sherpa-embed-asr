@@ -1,0 +1,7 @@
+{
+  "_comment": "Nightly CI quality gate (python -m sherpa_embed_asr.corpus_eval gate). ReazonSpeech held-out test, 60 utterances (fetch --count 60 --block 20), 3 sessions of 20 (--per-session 20). Baseline 2026-11-02: clean CER 20.86 % / 「。」 F1 76.7 %, SNR 10 dB CER 19.58 % / F1 71.3 %, no phantom finals. Limits = baseline + 1 pt CER, - 3 pt F1. Raise the baseline here when a change improves it.",
+  "by_snr": {
+    "none": {"cer_max": 0.2186, "period_f1_min": 0.737, "phantom_max": 2},
+    "10": {"cer_max": 0.2058, "period_f1_min": 0.683, "phantom_max": 2}
+  }
+}

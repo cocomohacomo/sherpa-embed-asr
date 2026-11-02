@@ -343,6 +343,26 @@ def evaluate(
     return out
 
 
+def gate(report: list[dict[str, Any]], limits: dict[str, Any]) -> list[str]:
+    """Failures of ``report`` (``run --out``) against ``limits`` (by SNR)."""
+    failures: list[str] = []
+    for snr_key, lim in limits.get("by_snr", {}).items():
+        want = None if snr_key in ("none", "clean") else float(snr_key)
+        rows = [r for r in report if r.get("snr_db") == want]
+        if not rows:
+            failures.append(f"SNR {snr_key}: no result in the report")
+            continue
+        r = rows[-1]
+        f1 = r["marks"]["period"]["f1"]
+        if "cer_max" in lim and r["cer"] > lim["cer_max"]:
+            failures.append(f"SNR {snr_key}: CER {r['cer'] * 100:.2f}% > {lim['cer_max'] * 100:.2f}%")
+        if "period_f1_min" in lim and f1 < lim["period_f1_min"]:
+            failures.append(f"SNR {snr_key}: 「。」 F1 {f1 * 100:.1f}% < {lim['period_f1_min'] * 100:.1f}%")
+        if "phantom_max" in lim and r["phantom_finals"] > lim["phantom_max"]:
+            failures.append(f"SNR {snr_key}: phantom finals {r['phantom_finals']} > {lim['phantom_max']}")
+    return failures
+
+
 def _parse_value(v: str) -> Any:
     for cast in (int, float):
         try:
@@ -374,7 +394,23 @@ def main(argv: Optional[list[str]] = None) -> int:
     r.add_argument("--label", default="")
     r.add_argument("--out", type=Path, default=None, help="append results to this JSON file")
     r.add_argument("--dump", type=Path, default=None, help="write finals per session (JSON) under this folder")
+    g = sub.add_parser("gate", help="fail (exit 1) when a report is worse than the limits")
+    g.add_argument("--report", type=Path, required=True)
+    g.add_argument("--limits", type=Path, default=Path("configs/ci_quality_gate.json"))
     args = ap.parse_args(argv)
+
+    if args.cmd == "gate":
+        report = json.loads(args.report.read_text(encoding="utf-8"))
+        limits = json.loads(args.limits.read_text(encoding="utf-8"))
+        for r in report:
+            snr = "none" if r.get("snr_db") is None else r["snr_db"]
+            print(f"SNR {snr}: CER {r['cer'] * 100:.2f}%  「。」 F1 {r['marks']['period']['f1'] * 100:.1f}%  "
+                  f"phantom {r['phantom_finals']}  RTF {r['rtf']:.3f}")
+        failures = gate(report, limits)
+        for f in failures:
+            print("FAIL", f)
+        print("quality gate:", "FAILED" if failures else "passed")
+        return 1 if failures else 0
 
     if args.cmd == "fetch":
         m = fetch(args.cache, dataset=args.dataset, split=args.split, count=args.count, block=args.block)

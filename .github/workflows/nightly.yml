@@ -1,0 +1,77 @@
+name: nightly-models
+# Real models: C++ built against the pip sherpa-onnx C API, every Python and
+# benchmark test (incl. Python/C++ parity), and a ReazonSpeech quality gate.
+# docs/CI.md
+on:
+  schedule:
+    - cron: "23 17 * * *"   # 02:23 JST
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+concurrency:
+  group: nightly-models-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: python
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python dependencies
+        run: python -m pip install -q "numpy>=1.24,<2.3" soundfile scipy av pytest "sherpa-onnx==2.0.1"
+
+      - name: Cache models
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: models-${{ hashFiles('scripts/fetch_models.sh') }}-v1
+
+      - name: Fetch models (Zipformer, Silero VAD, speaker embedding, segmentation)
+        run: ASR_FETCH_EMBEDDING=1 bash scripts/fetch_models.sh
+
+      - name: Build with sherpa-onnx (C API from the pip wheel)
+        run: |
+          SHERPA_ROOT="$(python -c 'import os, sherpa_onnx; print(os.path.dirname(sherpa_onnx.__file__))')"
+          test -f "$SHERPA_ROOT/include/sherpa-onnx/c-api/c-api.h"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSHERPA_ONNX_ROOT="$SHERPA_ROOT"
+          cmake --build build --parallel
+
+      - name: Python tests (incl. Python/C++ parity on real models)
+        run: python -m unittest discover -s python/tests -v
+
+      - name: Benchmark app tests
+        working-directory: benchmark/tests
+        run: PYTHONPATH=. python -m pytest -q .
+
+      - name: Cache ReazonSpeech sample
+        uses: actions/cache@v4
+        with:
+          path: .cache/reazon_ci
+          key: reazon-ci-60-v1
+
+      - name: ReazonSpeech quality eval (60 utterances, clean + SNR 10 dB)
+        run: |
+          python -m sherpa_embed_asr.corpus_eval fetch --count 60 --block 20 --cache .cache/reazon_ci
+          python -m sherpa_embed_asr.corpus_eval run --cache .cache/reazon_ci --snr none,10 \
+            --per-session 20 --set num_threads_asr=1 --out reazon_ci_report.json
+
+      - name: Quality gate (configs/ci_quality_gate.json)
+        run: python -m sherpa_embed_asr.corpus_eval gate --report reazon_ci_report.json --limits configs/ci_quality_gate.json
+
+      - name: Upload eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reazon-ci-report
+          path: reazon_ci_report.json
+          if-no-files-found: ignore

@@ -129,3 +129,22 @@ class CorpusEvalTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QualityGateTests(unittest.TestCase):
+    def test_gate_flags_regressions_per_snr(self) -> None:
+        from sherpa_embed_asr.corpus_eval import gate
+
+        row = {"snr_db": None, "cer": 0.20, "phantom_finals": 0, "marks": {"period": {"f1": 0.78}}}
+        noisy = {**row, "snr_db": 10.0, "cer": 0.25, "marks": {"period": {"f1": 0.60}}}
+        limits = {"by_snr": {"none": {"cer_max": 0.22, "period_f1_min": 0.74, "phantom_max": 2},
+                             "10": {"cer_max": 0.21, "period_f1_min": 0.68}}}
+        self.assertEqual(gate([row], {"by_snr": {"none": limits["by_snr"]["none"]}}), [])
+        fails = gate([row, noisy], limits)
+        self.assertEqual(len(fails), 2)
+        self.assertTrue(all(f.startswith("SNR 10") for f in fails))
+        self.assertIn("no result", gate([row], limits)[0])
+
+    def test_repo_gate_file_is_valid(self) -> None:
+        limits = json.loads((Path(__file__).resolve().parents[2] / "configs" / "ci_quality_gate.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(limits["by_snr"]), {"none", "10"})
