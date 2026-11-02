@@ -89,8 +89,9 @@ struct EngineOptionsNative {
   /* Phase 16: suite-format term dictionary JSON; terms also bias the
    * decoder (hotwords → modified_beam_search) unless hotwords_score <= 0. */
   std::string dictionary;
-  float hotwords_score = 1.5f;
-  int32_t max_active_paths = 4;
+  /* docs/DICTIONARY.md: 4.0 for >= 3-char terms (scaled by length), beam 8 */
+  float hotwords_score = 4.0f;
+  int32_t max_active_paths = 8;
   bool emit_partials = true;
   /* Phase 16: partial cadence + sentence-boundary commit (python
    * AsrHarnessConfig.partial_* / sentence_commit_*). */
@@ -350,7 +351,7 @@ bool Engine::Init(const AsrConfig& config, const char* options) {
     if (!impl_->dictionary.Load(R(impl_->opt.dictionary), &derr)) {
       warn += "dictionary_failed: " + derr + "; ";
     } else if (impl_->opt.hotwords_score > 0.f) {
-      impl_->hotwords = impl_->dictionary.Hotwords(LoadTokenChars(impl_->tokens));
+      impl_->hotwords = impl_->dictionary.Hotwords(LoadTokenChars(impl_->tokens), impl_->opt.hotwords_score);
     }
   }
   if (config.enable_diarization) {

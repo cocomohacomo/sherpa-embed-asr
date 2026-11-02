@@ -262,6 +262,65 @@ class DictionaryParityTests(unittest.TestCase):
                     self.assertEqual(buf.value.decode("utf-8"), py.apply(text))
 
 
+    # CSV / TSV / JSON-strings dictionaries with readings (kana → term).
+    CSV_DICT = (
+        "用語,読み,別名,重み\n"
+        "# comment\n"
+        "日向,ひなた,,\n"
+        "狼,おおかみ\n"
+        "瓢箪,ひょうたん,ヒョータン|ひょーたん,6\n"
+        "クバネティス,くばねてぃす,\"kube|クーベ\"\n"
+        "\"蛇\",へび\n"
+    )
+    READING_CASES = [
+        "ひなたに座っているのにオオカミとおおかみ",
+        "こひなたさんとヒナタとひなたぼっこ",
+        "ひょうたんから駒、ヒョータンとひょーたん",
+        "kubeとクーベとクバネテス",
+        "ヘビとへびとヘビー級",
+        "",
+    ]
+
+    def _native_apply(self, lib, path: str, text: str) -> str:  # noqa: ANN001
+        import ctypes
+
+        buf = ctypes.create_string_buffer(4096)
+        n = lib.asr_dictionary_apply(path.encode(), text.encode(), buf, len(buf))
+        self.assertGreaterEqual(n, 0, buf.value.decode())
+        return buf.value.decode("utf-8")
+
+    def test_native_csv_and_readings_equal_python(self) -> None:
+        import ctypes
+        import tempfile
+
+        from asr_sherpa_lfm.textpost import TermDictionary
+
+        lib = ctypes.CDLL(str(LIB))
+        lib.asr_dictionary_apply.restype = ctypes.c_int
+        lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
+        with tempfile.TemporaryDirectory() as tmp:
+            files = {
+                "terms.csv": self.CSV_DICT,
+                "terms.tsv": self.CSV_DICT.replace(",", "\t").replace("\"kube|クーベ\"", "kube|クーベ"),
+                "terms.json": json.dumps(
+                    ["日向", {"term": "狼", "reading": "おおかみ"},
+                     {"term": "瓢箪", "reading": "ひょうたん", "aliases": "ヒョータン|ひょーたん", "boost": 6},
+                     {"term": "クバネティス", "reading": "くばねてぃす", "aliases": ["kube", "クーベ"]},
+                     {"term": "蛇", "reading": "へび"}], ensure_ascii=False),
+            }
+            for name, body in files.items():
+                path = os.path.join(tmp, name)
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(body)
+                py = TermDictionary.load(path)
+                for text in self.READING_CASES:
+                    with self.subTest(file=name, text=text):
+                        self.assertEqual(self._native_apply(lib, path, text), py.apply(text))
+            csv_py = TermDictionary.load(os.path.join(tmp, "terms.csv"))
+            self.assertEqual(csv_py.apply("ひなたにオオカミ"), "日向に狼")
+            self.assertEqual(csv_py.boosts, {"瓢箪": 6.0})
+
+
 class InstallRootTests(unittest.TestCase):
     def test_discovery_order_and_validation(self) -> None:
         import tempfile

@@ -124,17 +124,19 @@ void OnEvent(const AsrEvent* e, void*) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::cerr << "usage: asr_events_jsonl <wav> [--diarization] [--options k=v;..] [--chunk N] [--export-dir DIR]\n";
+    std::cerr << "usage: asr_events_jsonl <wav> [--diarization] [--options k=v;..] [--chunk N] [--threads N] [--export-dir DIR]\n";
     return 2;
   }
   std::string options, model_dir, vad, export_dir;
   bool dia = false;
   int chunk = 1600;
+  int threads = 0; /* 0 = library default (num_threads_asr) */
   for (int i = 2; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--diarization") dia = true;
     else if (a == "--options" && i + 1 < argc) options = argv[++i];
     else if (a == "--chunk" && i + 1 < argc) chunk = std::atoi(argv[++i]);
+    else if (a == "--threads" && i + 1 < argc) threads = std::atoi(argv[++i]);
     else if (a == "--model-dir" && i + 1 < argc) model_dir = argv[++i];
     else if (a == "--vad" && i + 1 < argc) vad = argv[++i];
     else if (a == "--export-dir" && i + 1 < argc) export_dir = argv[++i];
@@ -142,6 +144,7 @@ int main(int argc, char** argv) {
   AsrConfig cfg;
   asr_config_init_defaults(&cfg);
   cfg.enable_diarization = dia ? 1 : 0;
+  if (threads > 0) cfg.num_threads_asr = threads;
   if (!model_dir.empty()) cfg.model_dir = model_dir.c_str();
   if (!vad.empty()) cfg.vad_model_path = vad.c_str();
   std::vector<float> pcm;

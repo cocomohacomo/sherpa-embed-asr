@@ -133,10 +133,22 @@ code { font-size: 12px; word-break: break-all; }
     </div>
     <div class="panel">
       <h2>用語辞書</h2>
-      <p class="muted">固有名詞・専門用語を JSON（<code>[{"term": "クバネティス", "reading": "くばねてぃす", "aliases": ["クーバネティス"]}]</code>）で指定します。別名の置換・カタカナのあいまい補正に加え、用語を認識時に優先します（ホットワード）。適用するとエンジンを読み直します。</p>
-      <div class="row">
-        <input id="dict-file" type="file" accept=".json,application/json">
-        <label class="row">ホットワードの強さ <input id="dict-score" type="number" min="0" max="10" step="0.5" value="1.5" style="width:5em"></label>
+      <p class="muted">固有名詞・専門用語を下の欄に書くか、ファイル（JSON / CSV / TSV）を読み込んで編集し、「適用」します。
+        用語を認識時に優先し（ホットワード）、読みがかなで出たとき・別名・カタカナの書き間違いを用語に直します。適用するとエンジンを読み直します。</p>
+      <details class="muted"><summary>書き方</summary>
+        <div>CSV（1 行に 1 語）: <code>用語,読み,別名1|別名2,重み</code>。読み・別名・重みは省略できます。1 行目に <code>用語,読み,別名,重み</code> の見出しを付けても構いません。<code>#</code> で始まる行は無視します。</div>
+        <pre>占星学,せんせいがく
+日向,ひなた
+クバネティス,くばねてぃす,クーバネティス|kube
+新決議案,しんけつぎあん,,5</pre>
+        <div>JSON: <code>[{"term": "クバネティス", "reading": "くばねてぃす", "aliases": ["クーバネティス"], "boost": 4}]</code>（用語だけの <code>["占星学", "大洋"]</code> も可）</div>
+        <div>読み（ひらがな）を付けると、認識結果がかなで出たときに用語へ直します（3 文字以上）。重みはホットワードの強さを用語ごとに上書きします（既定は用語の長さで自動）。</div>
+      </details>
+      <textarea id="dict-text" rows="8" spellcheck="false" style="width:100%;box-sizing:border-box;font-family:monospace;margin-top:6px" placeholder="占星学,せんせいがく&#10;日向,ひなた&#10;クバネティス,くばねてぃす,クーバネティス|kube"></textarea>
+      <div class="row" style="margin-top:6px">
+        <input id="dict-file" type="file" accept=".json,.csv,.tsv,.txt,application/json,text/csv,text/plain">
+        <label class="row">形式 <select id="dict-format"><option value="auto">自動判別</option><option value="csv">CSV</option><option value="tsv">TSV</option><option value="json">JSON</option></select></label>
+        <label class="row">ホットワードの強さ <input id="dict-score" type="number" min="0" max="10" step="0.5" placeholder="既定" style="width:5em"></label>
         <button id="dict-apply" class="primary">適用</button>
         <button id="dict-clear">解除</button>
       </div>
@@ -148,7 +160,7 @@ code { font-size: 12px; word-break: break-all; }
     <div class="panel">
       <h2>音声ファイルの文字起こし</h2>
       <div id="drop" class="drop">ここに音声ファイル（WAV / FLAC / OGG / MP3 / AIFF など・任意サンプリングレート）をドロップ、または
-        <input id="file-input" type="file" accept=".wav,.flac,.ogg,.oga,.mp3,.aiff,.aif,.caf,.w64,audio/*"></div>
+        <input id="file-input" type="file" accept=".wav,.flac,.ogg,.oga,.opus,.mp3,.m4a,.mp4,.aac,.aiff,.aif,.caf,.w64,audio/*"></div>
       <div class="row" style="margin-top:10px">
         <button id="file-start" class="primary" disabled>文字起こし</button>
         <span id="file-status" class="muted"></span>
@@ -446,22 +458,41 @@ function renderDictionary(info) {
     return;
   }
   const name = String(info.path).split(/[\\/]/).pop();
-  box.textContent = `使用中: ${name}（用語 ${info.terms}・別名 ${info.aliases}・あいまい補正キー ${info.fuzzy_keys}・ホットワード ${info.hotwords}${info.hotwords_score != null ? "、強さ " + info.hotwords_score : ""}）`;
+  box.textContent = `使用中: ${name}（用語 ${info.terms}・別名 ${info.aliases}・読み ${info.reading_keys ?? 0}・あいまい補正キー ${info.fuzzy_keys}・ホットワード ${info.hotwords}${info.hotwords_score != null ? "、強さ " + info.hotwords_score : ""}）`;
 }
+let dictEdited = false;
+function fillDictionaryEditor(info) {
+  /* Show the dictionary in use until the user starts editing. */
+  if (dictEdited || info.content == null) return;
+  $("dict-text").value = info.content;
+  const fmt = {json: "json", csv: "csv", tsv: "tsv"}[info.format] || "auto";
+  $("dict-format").value = fmt;
+}
+$("dict-text").addEventListener("input", () => { dictEdited = true; });
+$("dict-file").addEventListener("change", async () => {
+  const file = $("dict-file").files[0];
+  if (!file) return;
+  $("dict-text").value = (await file.text()).replace(/^\ufeff/, "");
+  const ext = file.name.split(".").pop().toLowerCase();
+  $("dict-format").value = {json: "json", csv: "csv", tsv: "tsv"}[ext] || "auto";
+  dictEdited = true;
+});
 async function loadDictionary() {
-  try { renderDictionary(await api("/api/dictionary")); } catch (error) { $("dict-status").textContent = "取得できません: " + error.message; }
+  try { const info = await api("/api/dictionary"); renderDictionary(info); fillDictionaryEditor(info); } catch (error) { $("dict-status").textContent = "取得できません: " + error.message; }
 }
 $("dict-apply").addEventListener("click", async () => {
-  const file = $("dict-file").files[0];
-  if (!file) { showError(new Error("辞書の JSON ファイルを選んでください。")); return; }
+  const content = $("dict-text").value;
+  if (!content.trim()) { showError(new Error("辞書が空です。用語を 1 行に 1 語書くか、ファイルを読み込んでください。")); return; }
   try {
-    await post("/api/dictionary", {content: await file.text(), hotwords_score: $("dict-score").value});
-    $("dict-status").textContent = "エンジンを読み直しています…";
+    const r = await post("/api/dictionary", {content, format: $("dict-format").value, hotwords_score: $("dict-score").value});
+    dictEdited = false;
+    $("dict-status").className = "muted";
+    $("dict-status").textContent = `${r.entries} 語を登録しました。エンジンを読み直しています…`;
     refresh();
   } catch (error) { showError(error); }
 });
 $("dict-clear").addEventListener("click", async () => {
-  try { await post("/api/dictionary", {clear: true}); refresh(); } catch (error) { showError(error); }
+  try { await post("/api/dictionary", {clear: true}); $("dict-text").value = ""; dictEdited = false; refresh(); } catch (error) { showError(error); }
 });
 
 // --- 状態の一覧 ---

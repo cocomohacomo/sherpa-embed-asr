@@ -7,6 +7,8 @@
 #include "asr_sherpa_lfm/textpost.hpp"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdint>
 #include <fstream>
 #include <sstream>
@@ -249,6 +251,7 @@ class JsonReader {
                                   s_[pos_] == '+' || s_[pos_] == '.' || s_[pos_] == 'e' || s_[pos_] == 'E'))
         ++pos_;
       v->kind = JsonValue::kNumber;
+      v->str = s_.substr(p0, pos_ - p0);
       ok = pos_ > p0;
     }
     --depth_;
@@ -292,77 +295,296 @@ std::unordered_set<char32_t> LoadTokenChars(const std::string& tokens_path) {
   return out;
 }
 
-bool TermDictionaryNative::Load(const std::string& json_path, std::string* error) {
-  std::ifstream in(json_path, std::ios::binary);
+namespace {
+
+constexpr size_t kReadingMinLen = 3; /* python READING_MIN_LEN */
+
+bool IsHiraganaReadingChar(char32_t c) { return (c >= 0x3041 && c <= 0x3096) || c == 0x30FC; }
+/* python READING_PARTICLES */
+bool IsReadingParticle(char32_t c) { return std::u32string(U"はがをにのとでもへやかねよなば").find(c) != std::u32string::npos; }
+
+std::vector<std::u32string> SplitAliases(const std::u32string& s) {
+  std::vector<std::u32string> out;
+  std::u32string cur;
+  for (char32_t c : s) {
+    if (c == U'|' || c == U'｜' || c == U';' || c == U'；') {
+      out.push_back(Strip(cur));
+      cur.clear();
+    } else {
+      cur.push_back(c);
+    }
+  }
+  out.push_back(Strip(cur));
+  return out;
+}
+
+std::string LowerAscii(std::string s) {
+  for (char& c : s)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  return s;
+}
+
+/* python _CSV_HEADER */
+std::string HeaderName(const std::string& cell) {
+  static const std::pair<const char*, const char*> kMap[] = {
+      {"term", "term"},       {"用語", "term"},       {"語", "term"},          {"word", "term"},
+      {"表記", "term"},       {"reading", "reading"}, {"読み", "reading"},     {"よみ", "reading"},
+      {"yomi", "reading"},    {"aliases", "aliases"}, {"alias", "aliases"},    {"別名", "aliases"},
+      {"誤記", "aliases"},    {"boost", "boost"},     {"weight", "boost"},     {"score", "boost"},
+      {"重み", "boost"}};
+  const std::string c = LowerAscii(cell);
+  for (const auto& m : kMap)
+    if (c == m.first) return m.second;
+  return std::string();
+}
+
+/* RFC 4180-ish row split (python csv.reader defaults). */
+std::vector<std::string> CsvRow(const std::string& line, char delim) {
+  std::vector<std::string> out;
+  std::string cur;
+  bool quoted = false;
+  for (size_t i = 0; i < line.size(); ++i) {
+    const char c = line[i];
+    if (quoted) {
+      if (c == '"' && i + 1 < line.size() && line[i + 1] == '"') {
+        cur.push_back('"');
+        ++i;
+      } else if (c == '"') {
+        quoted = false;
+      } else {
+        cur.push_back(c);
+      }
+    } else if (c == '"' && cur.empty()) {
+      quoted = true;
+    } else if (c == delim) {
+      out.push_back(cur);
+      cur.clear();
+    } else {
+      cur.push_back(c);
+    }
+  }
+  out.push_back(cur);
+  return out;
+}
+
+std::string TrimAsciiStr(const std::string& s) {
+  size_t a = 0, b = s.size();
+  while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
+  while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
+  return s.substr(a, b - a);
+}
+
+bool ParseDouble(const std::string& s, double* out) {
+  if (s.empty()) return false;
+  char* end = nullptr;
+  *out = std::strtod(s.c_str(), &end);
+  return end && *end == '\0';
+}
+
+}  // namespace
+
+double HotwordLengthFactor(size_t n) {
+  static const double kFactors[3] = {0.3, 0.6, 1.0}; /* python HOTWORD_LENGTH_FACTORS */
+  return kFactors[std::min<size_t>(std::max<size_t>(n, 1), 3) - 1];
+}
+
+bool TermDictionaryNative::Load(const std::string& path, std::string* error) {
+  std::ifstream in(path, std::ios::binary);
   if (!in) {
-    *error = json_path + ": cannot open";
+    *error = path + ": cannot open";
     return false;
   }
   std::stringstream ss;
   ss << in.rdbuf();
   std::string body = ss.str();
-  if (body.size() >= 3 && static_cast<unsigned char>(body[0]) == 0xEF) body = body.substr(3); /* BOM */
-  if (!LoadFromString(body, error)) {
-    *error = json_path + ": " + *error;
+  std::string fmt = "auto";
+  const size_t dot = path.find_last_of('.');
+  if (dot != std::string::npos) {
+    const std::string ext = LowerAscii(path.substr(dot + 1));
+    if (ext == "json" || ext == "csv" || ext == "tsv") fmt = ext;
+  }
+  if (!LoadFromString(body, error, fmt)) {
+    *error = path + ": " + *error;
     return false;
   }
   return true;
 }
 
-bool TermDictionaryNative::LoadFromString(const std::string& json, std::string* error) {
+bool TermDictionaryNative::LoadFromString(const std::string& text_in, std::string* error,
+                                          const std::string& fmt_in) {
   loaded_ = false;
+  std::string text = text_in;
+  if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
+      static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF)
+    text = text.substr(3); /* BOM */
+  std::string fmt = fmt_in.empty() ? "auto" : LowerAscii(fmt_in);
+  if (fmt == "auto") {
+    size_t k = 0;
+    while (k < text.size() && (text[k] == ' ' || text[k] == '\t' || text[k] == '\r' || text[k] == '\n')) ++k;
+    fmt = (k < text.size() && (text[k] == '[' || text[k] == '{')) ? "json" : "csv";
+  }
+  std::vector<Entry> entries;
+  if (fmt == "json") {
+    JsonValue root;
+    if (!JsonReader(text).Parse(&root, error)) return false;
+    const JsonValue* list = &root;
+    if (root.kind == JsonValue::kObject) {
+      const JsonValue* t = root.Get("terms");
+      if (t && t->kind == JsonValue::kArray) list = t;
+    }
+    if (list->kind != JsonValue::kArray) {
+      *error = "top level must be a list";
+      return false;
+    }
+    for (size_t i = 0; i < list->items.size(); ++i) {
+      const JsonValue& e = list->items[i];
+      const std::string where = "[" + std::to_string(i) + "]";
+      Entry en;
+      if (e.kind == JsonValue::kString) {
+        en.term = Strip(Utf8ToU32(e.str));
+        if (!en.term.empty()) entries.push_back(en);
+        continue;
+      }
+      const JsonValue* term_v = e.kind == JsonValue::kObject ? e.Get("term") : nullptr;
+      if (!term_v || term_v->kind != JsonValue::kString) {
+        *error = where + ": needs a string 'term'";
+        return false;
+      }
+      const JsonValue* al = e.Get("aliases");
+      if (al && al->kind != JsonValue::kArray && al->kind != JsonValue::kString) {
+        *error = where + ": 'aliases' must be a list";
+        return false;
+      }
+      const JsonValue* rd = e.Get("reading");
+      if (rd && rd->kind != JsonValue::kString && rd->kind != JsonValue::kNull) {
+        *error = where + ": 'reading' must be a string";
+        return false;
+      }
+      const JsonValue* bo = e.Get("boost");
+      if (!bo) bo = e.Get("weight");
+      if (bo && bo->kind != JsonValue::kNull) {
+        double v = 0.0;
+        if (!((bo->kind == JsonValue::kNumber || bo->kind == JsonValue::kString) && ParseDouble(TrimAsciiStr(bo->str), &v))) {
+          *error = where + ": 'boost' must be a number";
+          return false;
+        }
+        en.has_boost = true;
+        en.boost = v;
+      }
+      en.term = Strip(Utf8ToU32(term_v->str));
+      if (rd && rd->kind == JsonValue::kString) en.reading = Strip(Utf8ToU32(rd->str));
+      if (al && al->kind == JsonValue::kString) {
+        for (const auto& a : SplitAliases(Utf8ToU32(al->str)))
+          if (!a.empty()) en.aliases.push_back(a);
+      } else if (al) {
+        for (const auto& a : al->items)
+          if (a.kind == JsonValue::kString && !Strip(Utf8ToU32(a.str)).empty())
+            en.aliases.push_back(Strip(Utf8ToU32(a.str)));
+      }
+      if (!en.term.empty()) entries.push_back(en);
+    }
+  } else {
+    /* python parse_dictionary CSV branch */
+    std::vector<std::string> lines;
+    std::stringstream ls(text);
+    std::string line;
+    while (std::getline(ls, line)) {
+      if (!line.empty() && line.back() == '\r') line.pop_back();
+      const std::string t = TrimAsciiStr(line);
+      if (t.empty() || t[0] == '#') continue;
+      lines.push_back(line);
+    }
+    if (!lines.empty()) {
+      const char delim = (fmt == "tsv" || (lines[0].find('\t') != std::string::npos &&
+                                           lines[0].find(',') == std::string::npos))
+                             ? '\t'
+                             : ',';
+      std::vector<std::string> cols = {"term", "reading", "aliases", "boost"};
+      size_t start = 0;
+      const std::vector<std::string> first = CsvRow(lines[0], delim);
+      bool header = !first.empty() && !HeaderName(TrimAsciiStr(first[0])).empty();
+      for (const auto& c : first)
+        if (!TrimAsciiStr(c).empty() && HeaderName(TrimAsciiStr(c)).empty()) header = false;
+      if (header) {
+        cols.clear();
+        for (const auto& c : first) cols.push_back(HeaderName(TrimAsciiStr(c)));
+        start = 1;
+      }
+      for (size_t n = start; n < lines.size(); ++n) {
+        const std::vector<std::string> row = CsvRow(lines[n], delim);
+        Entry en;
+        bool has_term = false;
+        for (size_t k = 0; k < row.size(); ++k) {
+          const std::string name = k < cols.size() ? cols[k] : "aliases";
+          const std::string cell = TrimAsciiStr(row[k]);
+          if (cell.empty() || name.empty()) continue;
+          if (name == "aliases") {
+            for (const auto& a : SplitAliases(Utf8ToU32(cell)))
+              if (!a.empty()) en.aliases.push_back(a);
+          } else if (name == "boost") {
+            double v = 0.0;
+            if (!ParseDouble(cell, &v)) {
+              *error = "line " + std::to_string(n - start + 1) + ": 'boost' must be a number";
+              return false;
+            }
+            en.has_boost = true;
+            en.boost = v;
+          } else if (name == "reading") {
+            en.reading = Strip(Utf8ToU32(cell));
+          } else if (name == "term") {
+            en.term = Strip(Utf8ToU32(cell));
+            has_term = true;
+          }
+        }
+        if (has_term && !en.term.empty()) entries.push_back(en);
+      }
+    }
+  }
+  return Build(entries);
+}
+
+bool TermDictionaryNative::Build(const std::vector<Entry>& entries) {
   terms_.clear();
   aliases_.clear();
   fuzzy_.clear();
+  readings_.clear();
+  boosts_.clear();
   targets_.clear();
-  JsonValue root;
-  if (!JsonReader(json).Parse(&root, error)) return false;
-  if (root.kind != JsonValue::kArray) {
-    *error = "top level must be a list";
-    return false;
-  }
   std::vector<std::pair<std::u32string, std::u32string>> mapping; /* insertion order, last wins */
-  for (size_t i = 0; i < root.items.size(); ++i) {
-    const JsonValue& e = root.items[i];
-    const JsonValue* term_v = e.kind == JsonValue::kObject ? e.Get("term") : nullptr;
-    if (!term_v || term_v->kind != JsonValue::kString) {
-      *error = "[" + std::to_string(i) + "]: needs a string 'term'";
-      return false;
-    }
-    const JsonValue* al = e.Get("aliases");
-    if (al && al->kind != JsonValue::kArray) {
-      *error = "[" + std::to_string(i) + "]: 'aliases' must be a list";
-      return false;
-    }
-    const JsonValue* rd = e.Get("reading");
-    if (rd && rd->kind != JsonValue::kString && rd->kind != JsonValue::kNull) {
-      *error = "[" + std::to_string(i) + "]: 'reading' must be a string";
-      return false;
-    }
-    const std::u32string term = Strip(Utf8ToU32(term_v->str));
-    if (term.empty()) continue;
+  for (const Entry& e : entries) {
+    const std::u32string& term = e.term;
     if (std::find(terms_.begin(), terms_.end(), term) == terms_.end()) terms_.push_back(term);
-    if (al) {
-      for (const auto& a : al->items) {
-        if (a.kind != JsonValue::kString || a.str.empty()) continue;
-        const std::u32string alias = Utf8ToU32(a.str);
-        if (alias == term) continue;
-        auto it = std::find_if(mapping.begin(), mapping.end(),
-                               [&](const auto& m) { return m.first == alias; });
-        if (it == mapping.end()) mapping.emplace_back(alias, term);
-        else it->second = term;
-      }
+    if (e.has_boost) {
+      auto it = std::find_if(boosts_.begin(), boosts_.end(), [&](const auto& b) { return b.first == term; });
+      if (it == boosts_.end()) boosts_.emplace_back(term, e.boost);
+      else it->second = e.boost;
     }
-    const std::u32string reading =
-        ToKatakana(rd && rd->kind == JsonValue::kString ? Utf8ToU32(rd->str) : std::u32string());
-    for (const std::u32string* key : {&term, &reading}) {
+    for (const auto& alias : e.aliases) {
+      if (alias == term) continue;
+      auto it = std::find_if(mapping.begin(), mapping.end(), [&](const auto& m) { return m.first == alias; });
+      if (it == mapping.end()) mapping.emplace_back(alias, term);
+      else it->second = term;
+    }
+    const std::u32string kata = ToKatakana(e.reading);
+    for (const std::u32string* key : {&term, &kata}) {
       if (key->size() < kFuzzyMinLen || !AllOf(*key, IsKatakanaBlock)) continue;
       auto it = std::find_if(fuzzy_.begin(), fuzzy_.end(), [&](const auto& f) { return f.first == *key; });
       if (it == fuzzy_.end()) fuzzy_.emplace_back(*key, term);
     }
+    if (!e.reading.empty() && AllOf(e.reading, IsHiraganaReadingChar)) {
+      for (const std::u32string& key : {e.reading, kata}) {
+        if (key == term) continue;
+        if (std::find_if(mapping.begin(), mapping.end(), [&](const auto& m) { return m.first == key; }) != mapping.end())
+          continue;
+        if (std::find_if(readings_.begin(), readings_.end(), [&](const auto& r) { return r.first == key; }) == readings_.end())
+          readings_.emplace_back(key, term);
+      }
+    }
   }
   aliases_ = mapping;
   std::stable_sort(aliases_.begin(), aliases_.end(),
+                   [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
+  std::stable_sort(readings_.begin(), readings_.end(),
                    [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
   targets_ = terms_;
   for (const auto& m : mapping) targets_.push_back(m.second);
@@ -417,6 +639,33 @@ std::string TermDictionaryNative::Apply(const std::string& text) const {
       if (!hit) out.push_back(in[i++]);
     }
   }
+  if (!readings_.empty()) {
+    /* python _reading_regex: longest first; katakana keys as whole runs,
+     * hiragana keys (>= kReadingMinLen) not preceded by hiragana / ー. */
+    std::u32string res;
+    for (size_t i = 0; i < out.size();) {
+      bool hit = false;
+      const char32_t prev = i > 0 ? out[i - 1] : 0;
+      for (const auto& r : readings_) {
+        const std::u32string& key = r.first;
+        const bool kata = AllOf(key, IsKatakanaBlock);
+        if (kata ? key.size() < 2 : key.size() < kReadingMinLen) continue;
+        if (out.compare(i, key.size(), key) != 0) continue;
+        if (kata) {
+          const char32_t next = i + key.size() < out.size() ? out[i + key.size()] : 0;
+          if ((prev && IsKatakanaBlock(prev)) || (next && IsKatakanaBlock(next))) continue;
+        } else if (prev && IsHiraganaReadingChar(prev) && !IsReadingParticle(prev)) {
+          continue;
+        }
+        res += r.second;
+        i += key.size();
+        hit = true;
+        break;
+      }
+      if (!hit) res.push_back(out[i++]);
+    }
+    out.swap(res);
+  }
   if (!fuzzy_.empty()) {
     std::u32string res;
     for (size_t i = 0; i < out.size();) {
@@ -434,7 +683,8 @@ std::string TermDictionaryNative::Apply(const std::string& text) const {
   return U32ToUtf8(out);
 }
 
-std::string TermDictionaryNative::Hotwords(const std::unordered_set<char32_t>& vocab) const {
+std::string TermDictionaryNative::Hotwords(const std::unordered_set<char32_t>& vocab,
+                                           double base_score) const {
   std::string out;
   if (vocab.empty()) return out;
   for (const auto& term : terms_) {
@@ -446,11 +696,15 @@ std::string TermDictionaryNative::Hotwords(const std::unordered_set<char32_t>& v
       bool ok = true;
       for (char32_t c : *t)
         if (!IsSpace(c) && !vocab.count(c)) { ok = false; break; }
-      if (ok) {
-        if (!out.empty()) out += "\n";
-        out += U32ToUtf8(*t);
-        break;
-      }
+      if (!ok) continue;
+      double score = base_score * HotwordLengthFactor(term.size());
+      for (const auto& b : boosts_)
+        if (b.first == term) score = b.second;
+      char buf[32];
+      std::snprintf(buf, sizeof(buf), " :%.3g", score);
+      if (!out.empty()) out += "\n";
+      out += U32ToUtf8(*t) + buf;
+      break;
     }
   }
   return out;

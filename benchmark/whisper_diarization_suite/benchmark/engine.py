@@ -230,32 +230,55 @@ class EngineHost:
             pending, score = resolve_dictionary(install_root())
             info["pending_path"] = str(pending) if pending else None
             info["hotwords_score"] = score
+            # Text shown in the dictionary editor (in use, else the pending one).
+            shown = info.get("path") or info["pending_path"]
+            info["content"] = None
+            if shown and Path(shown).is_file() and Path(shown).stat().st_size <= 1024 * 1024:
+                info["content"] = Path(shown).read_text(encoding="utf-8-sig")
+                info["format"] = Path(shown).suffix.lstrip(".").lower() or "auto"
         except ImportError:
             info["unsupported"] = True
         return info
 
-    def set_dictionary(self, content: str | None, hotwords_score: float | None = None) -> dict[str, Any]:
-        """辞書 JSON を検証して保存し、エンジンを読み直す（content=None で解除）。"""
+    def set_dictionary(
+        self,
+        content: str | None,
+        hotwords_score: float | None = None,
+        fmt: str = "auto",
+    ) -> dict[str, Any]:
+        """辞書（JSON / CSV / TSV の本文）を検証して保存し、エンジンを読み直す。
+
+        ``content=None`` で解除。``fmt`` は auto / json / csv / tsv。
+        """
         try:
             from zipformer_pipeline import set_dictionary
         except ImportError as exc:
             raise ValueError("このエンジンは用語辞書に対応していません。") from exc
         path: Path | None = None
+        entries = 0
         if content is not None:
-            path = self._temp / "terms.json"
-            path.write_text(content, encoding="utf-8")
             try:
-                from asr_sherpa_lfm.textpost import TermDictionary
+                from asr_sherpa_lfm.textpost import TermDictionary, parse_dictionary
 
-                TermDictionary.load(path)
+                fmt = (fmt or "auto").lower()
+                if fmt == "auto":
+                    fmt = "json" if content.lstrip("\ufeff").lstrip()[:1] in ("[", "{") else "csv"
+                parsed = parse_dictionary(content, fmt, "辞書")
+                TermDictionary.from_entries(parsed)
             except Exception as exc:  # noqa: BLE001 - 形式の誤りを画面に返す
-                path.unlink(missing_ok=True)
                 raise ValueError(f"辞書の形式が正しくありません: {exc}") from exc
+            if not parsed:
+                raise ValueError("辞書に用語がありません（1 行に 1 語、または JSON / CSV で指定してください）。")
+            entries = len(parsed)
+            for old in self._temp.glob("terms.*"):
+                old.unlink(missing_ok=True)
+            path = self._temp / f"terms.{fmt}"
+            path.write_text(content, encoding="utf-8")
         if hotwords_score is not None and not (0.0 <= float(hotwords_score) <= 10.0):
             raise ValueError("ホットワードの強さは 0〜10 です。")
         set_dictionary(path, hotwords_score)
         self.load(self._device)
-        return {"ok": True, "path": str(path) if path else None}
+        return {"ok": True, "path": str(path) if path else None, "entries": entries}
 
     # --- エンジンの読み込み ---------------------------------------------------------
 

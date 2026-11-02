@@ -59,7 +59,7 @@ C:\py311\python.exe -m pip install sounddevice
 
 ## ファイル文字起こし（入力音声）
 
-- 対応例: **WAV / FLAC / OGG / MP3 / AIFF / CAF**（`soundfile` / libsndfile）
+- 対応例: **WAV / FLAC / OGG / MP3 / M4A / AAC / AIFF / CAF**（`soundfile` / libsndfile、M4A・AAC・MP4 は PyAV（`av`、FFmpeg 同梱）。無ければ PATH の `ffmpeg`）
 - サンプリングレートは **任意**（内部で **16 kHz モノラル**へリサンプル・ダウンミックス）
 - 旧実装の「16 kHz WAV のみ」制約は撤廃
 - 処理中は **途中テキスト（partial）と確定区間（final）** を `/api/state`・Web/コンソール/ウィンドウへ逐次表示（完了後の最終結果は従来どおり）
@@ -70,8 +70,15 @@ C:\py311\python.exe -m pip install sounddevice
 
 ## 用語辞書（Phase 18）
 
-固有名詞・専門用語を suite 形式の JSON で渡すと、別名の置換・カタカナのあいまい補正に加えて、
-用語を認識時に優先します（ホットワード、modified_beam_search）。
+固有名詞・専門用語を CSV（1 行に 1 語）か suite 形式の JSON で渡すと、用語を認識時に優先し（ホットワード、
+modified_beam_search）、読みがかなで出たとき・別名・カタカナの書き間違いを用語に直します。
+
+```
+用語,読み,別名,重み
+クバネティス,くばねてぃす,クーバネティス|kube
+高田馬場,たかだのばば
+占星学
+```
 
 ```json
 [
@@ -82,15 +89,16 @@ C:\py311\python.exe -m pip install sounddevice
 
 | 方法 | 指定 |
 |------|------|
-| ブラウザ版 | 「動作条件」タブの **用語辞書** パネルで JSON を選んで「適用」（エンジンを読み直す）・「解除」 |
-| コンソール版 | メニュー `8) 用語辞書を指定 / 解除` |
-| 起動オプション（全モード） | `python benchmark/asr_bench.py --web --dictionary terms.json --hotwords-score 1.5` |
-| 環境変数 | `ASR_DICTIONARY=terms.json`、`ASR_HOTWORDS_SCORE=1.5` |
-| 置くだけ | `configs/terms.json` があれば自動で使う |
+| ブラウザ版 | **用語辞書** パネルの入力欄に CSV / JSON を書くか貼り付けて「適用」（ファイルを読み込んで編集も可。エンジンを読み直す）・「解除」 |
+| ウィンドウ版 | **用語辞書** タブ（入力欄・ファイルを開く・適用・解除） |
+| コンソール版 | メニュー `8) 用語辞書を指定 / 解除`（.json / .csv / .tsv のパス、`+` で直接入力） |
+| 起動オプション（全モード） | `python benchmark/asr_bench.py --web --dictionary terms.json --hotwords-score 4` |
+| 環境変数 | `ASR_DICTIONARY=terms.json`、`ASR_HOTWORDS_SCORE=4` |
+| 置くだけ | `configs/terms.json`（または `terms.csv` / `terms.tsv`）があれば自動で使う |
 | RTF CLI | `python benchmark/run_benchmark.py --wav a.wav --dictionary terms.json`（`compare.json` に辞書と件数を記録） |
 
 優先順位: 画面での指定 → 起動オプション → 環境変数 → `configs/terms.json`。ホットワードの強さは 0〜10
-（既定 1.5、0 は置換・補正のみ）。辞書の形式が誤っていれば画面にエラーを出し、エンジンは辞書なしで動きます。
+（既定 4。用語ごとの重みは長さで自動調整、CSV の 4 列目・JSON の `boost` で上書き。0 は置換・補正のみ）。書き方と評価は `docs/DICTIONARY.md`。辞書の形式が誤っていれば画面にエラーを出し、エンジンは辞書なしで動きます。
 
 ## 環境変数
 

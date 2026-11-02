@@ -285,8 +285,11 @@ class AsrHarnessConfig:
     dictionary_path: str = ""
     # Phase 16: dictionary terms bias the decoder (hotwords; switches to
     # modified_beam_search). 0 = off (alias / fuzzy correction only).
-    hotwords_score: float = 1.5
-    max_active_paths: int = 4
+    # Per-term score = boost, else this x length factor (0.3 / 0.6 / 1.0 for
+    # 1 / 2 / >= 3 chars); beam 8 (16: +1 term hit, +17% ASR time).
+    # docs/DICTIONARY.md. 1.5 / 4 before: 8 of 27 JSUT term hits.
+    hotwords_score: float = 4.0
+    max_active_paths: int = 8
     debug: bool = False
 
     @classmethod
@@ -1146,9 +1149,14 @@ class SimulateStreamingAsr:
             )
 
     def _build_hotwords(self) -> str:
-        """Dictionary terms the recognizer can spell → hotwords text."""
+        """Dictionary terms the recognizer can spell → ``term :score`` lines.
+
+        The score is the entry's ``boost`` or ``hotwords_score`` scaled by
+        term length (short terms collide with everyday words).
+        """
         d = self._dictionary
-        if d is None or float(self.config.hotwords_score) <= 0:
+        base = float(self.config.hotwords_score)
+        if d is None or base <= 0:
             return ""
         vocab = load_token_chars(self.config.tokens)
         lines = []
@@ -1156,7 +1164,8 @@ class SimulateStreamingAsr:
             upper = "".join(chr(ord(c) - 32) if "a" <= c <= "z" else c for c in term)
             for t in (term, upper):
                 if vocab and all(c in vocab for c in t if not c.isspace()):
-                    lines.append(t)
+                    score = d.hotword_score(term, base)  # type: ignore[attr-defined]
+                    lines.append(f"{t} :{score:.3g}")
                     break
         return "\n".join(lines)
 

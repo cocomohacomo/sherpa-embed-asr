@@ -148,7 +148,13 @@ class _Handler(BaseHTTPRequestHandler):
                 content = None if body.get("clear") else body.get("content")
                 if content is None and not body.get("clear"):
                     raise ValueError("辞書ファイルの中身がありません。")
-                self._json(host.set_dictionary(content, None if score in (None, "") else float(score)))
+                self._json(
+                    host.set_dictionary(
+                        content,
+                        None if score in (None, "") else float(score),
+                        str(body.get("format") or "auto"),
+                    )
+                )
                 return
             if path == "/api/engine":
                 host.load(str(body.get("device", "AUTO")))
