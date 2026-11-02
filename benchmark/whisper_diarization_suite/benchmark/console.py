@@ -184,11 +184,31 @@ class ConsoleApp:
         self._host.start_file(path, path.name, remove=False)
         started = time.monotonic()
         job: dict[str, Any] = {}
+        printed = 0
+        last_partial = ""
+        self._say("== 途中結果（確定区間は随時、…は暫定）")
         while True:
             job = self._host.state()["file"] or {}
+            segs = job.get("segments") or []
+            for seg in segs[printed:]:
+                self._end_status()
+                self._say("  " + segment_line(seg))
+            printed = len(segs)
+            partial = str(job.get("partial_text") or "")
             if job.get("state") != "running":
                 break
-            self._status(f"{path.name} を処理中… {time.monotonic() - started:.1f} 秒（Ctrl+C で画面だけ戻る）")
+            if partial and partial != last_partial:
+                last_partial = partial
+                preview = partial if len(partial) <= 40 else partial[:37] + "…"
+                self._status(
+                    f"{path.name} 処理中… {time.monotonic() - started:.1f} 秒"
+                    f" / …{preview}（Ctrl+C で画面だけ戻る）"
+                )
+            else:
+                self._status(
+                    f"{path.name} を処理中… {time.monotonic() - started:.1f} 秒"
+                    f"（Ctrl+C で画面だけ戻る）"
+                )
             self._sleep(self._interval)
         self._end_status()
         if job.get("state") == "failed":

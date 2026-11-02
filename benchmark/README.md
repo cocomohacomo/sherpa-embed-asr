@@ -62,6 +62,7 @@ C:\py311\python.exe -m pip install sounddevice
 - 対応例: **WAV / FLAC / OGG / MP3 / AIFF / CAF**（`soundfile` / libsndfile）
 - サンプリングレートは **任意**（内部で **16 kHz モノラル**へリサンプル・ダウンミックス）
 - 旧実装の「16 kHz WAV のみ」制約は撤廃
+- 処理中は **途中テキスト（partial）と確定区間（final）** を `/api/state`・Web/コンソール/ウィンドウへ逐次表示（完了後の最終結果は従来どおり）
 
 ## 用語辞書（Phase 18）
 

@@ -144,8 +144,13 @@ class _FakePipe:
         self._finals.clear()
         return out
 
-    def transcribe_file(self, path: Path | str) -> TranscriptResult:
-        del path
+    def transcribe_file(
+        self,
+        path: Path | str,
+        *,
+        on_progress: object | None = None,
+    ) -> TranscriptResult:
+        del path, on_progress
         self.stats = StageTimes(asr=2.0, total=2.0, audio_seconds=1.0)
         return TranscriptResult(
             segments=[],
