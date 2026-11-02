@@ -206,7 +206,12 @@ class StreamingSession:
                 self._emit_safe(
                     {"type": "metrics", "text": "record_failed", "warning": str(exc)}
                 )
-        where = self._buf.push(chunk)
+        try:
+            where = self._buf.push(chunk)
+        except RuntimeError:
+            # stop()/abort() closed the buffer while the worker is still
+            # draining: called from an audio callback, never raise.
+            return PushResult.FAILED
         if where == "memory":
             return PushResult.QUEUED
         if where == "spilled":

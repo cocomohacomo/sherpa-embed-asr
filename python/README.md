@@ -25,3 +25,9 @@ Windows one-shot: `..\scripts\windows\compare_vs_suite.ps1`.
 CER normalizer and EditOps mirror
 [whisper-diarization-suite `text/cer.py`](https://github.com/cocomohacomo/whisper-diarization-suite).
 Diarization is **unbounded** `spk_N` with soft_cap (do not copy suite hard N=3).
+
+Engine layout (`sherpa_embed_asr/pipeline/`, imported as `sherpa_embed_asr.pipeline`):
+`config` (AsrHarnessConfig, diarizer choice) · `engine` (SimulateStreamingAsr: VAD,
+partials, flush) · `decode` (recognizer calls) · `stages` (diarize → decode → emit) ·
+`jobs` (parallel finalizer) · `commit` (early / turn / sentence commits) · `text`
+(dictionary, hotwords, punctuation) · `ring` (PCM ring).

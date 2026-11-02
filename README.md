@@ -69,7 +69,7 @@ Windows: [docs/WINDOWS.md](docs/WINDOWS.md). Distro: [docs/DISTRIBUTION.md](docs
 include/sherpa_embed_asr/   C ABI
 src/                      engine + Phase 3/4 stubs
 apps/                     file demo
-python/                   Python engine + eval commands (docs/EVAL.md)
+python/                   Python engine (sherpa_embed_asr/pipeline/) + eval commands (docs/EVAL.md)
 benchmark/                suite UI + Zipformer factory + offline viewer
 configs/                  ASR JSON (cpu default; OpenVINO opt-in)
 scripts/                  fetch_models, pack_distro (+ windows/)

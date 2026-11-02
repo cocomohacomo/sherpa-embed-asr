@@ -98,5 +98,38 @@ class PolishConfigTests(unittest.TestCase):
         self.assertTrue(polish_wants_worker("off", sum_cfg))
 
 
+
+class PolishWorkerRobustnessTests(unittest.TestCase):
+    def test_raising_callback_does_not_kill_the_worker_and_flush_waits(self) -> None:
+        import time
+
+        from sherpa_embed_asr.polish import LlmPolishWorker, PolishConfig
+
+        worker = LlmPolishWorker(PolishConfig())
+        worker.available = lambda: True  # type: ignore[method-assign]
+
+        def slow_stage(stage, text, *, context="", fallback=""):  # noqa: ANN001, ANN202
+            time.sleep(0.05)
+            return text + "!"
+
+        worker._generate_stage = slow_stage  # type: ignore[method-assign]
+        done: list[str] = []
+
+        def on_done(ev: dict) -> None:
+            if not done:
+                done.append("boom")
+                raise RuntimeError("host callback failed")
+            done.append(ev.get("text", ""))
+
+        try:
+            self.assertTrue(worker.request("一", "keba", on_done=on_done))
+            self.assertTrue(worker.request("二", "keba", on_done=on_done))
+            worker.flush(timeout=5.0)
+            # flush() returned only after the second job finished.
+            self.assertEqual(done, ["boom", "二!"])
+        finally:
+            worker.close()
+
+
 if __name__ == "__main__":
     unittest.main()
