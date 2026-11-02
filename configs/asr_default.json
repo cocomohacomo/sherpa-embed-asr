@@ -30,6 +30,7 @@
     "note": "Phase 4: LFM3 only (not LFM2.5). See docs/PHASE4_LFM3_POLISH.md"
   },
   "max_speech_sec": 20,
+  "asr_lead_pad_sec": 0.3,
   "rtf_warn_threshold": 1.2,
   "vad": {
     "model": "models/silero_vad.int8.onnx",

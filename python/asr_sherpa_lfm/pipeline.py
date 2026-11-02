@@ -228,6 +228,11 @@ class AsrHarnessConfig:
     # utterance is (1 + growth) x as long as at the previous partial, which
     # bounds partial work to ~(1 + 1/growth) x the final decode. 0 = off.
     partial_growth: float = 0.0
+    # Zeros prepended to every ASR input (seconds). The JA Zipformer often
+    # drops the first phrase of a VAD segment that starts right at speech;
+    # 0.2-1.0 s cut deletions ~5x on JSUT (docs/ASR_LEAD_PAD.md). Character
+    # times are shifted back, so diarization / punctuation are unaffected.
+    asr_lead_pad_sec: float = 0.3
     # Phase 16: commit the open utterance at a short pause (>= 0.15 s,
     # below VAD min_silence) when the voice changes across it (needs the
     # embedding model; language independent). Meeting turns separated by
@@ -425,6 +430,7 @@ class AsrHarnessConfig:
             partial_interval_sec=float(data.get("partial_interval_sec", cls.partial_interval_sec)),
             partial_clock=str(data.get("partial_clock", cls.partial_clock)),
             partial_growth=float(data.get("partial_growth", cls.partial_growth)),
+            asr_lead_pad_sec=float(data.get("asr_lead_pad_sec", cls.asr_lead_pad_sec)),
             sentence_commit=bool(data.get("sentence_commit", cls.sentence_commit)),
             turn_commit=bool(data.get("turn_commit", cls.turn_commit)),
             asr_unit=str(data.get("asr_unit", cls.asr_unit)),
@@ -1212,6 +1218,11 @@ class SimulateStreamingAsr:
         min_len = int(self.MIN_ASR_SEC * self.config.sample_rate)
         if audio.size < min_len:
             audio = np.pad(audio, (0, min_len - audio.size))
+        sr = float(self.config.sample_rate)
+        lead_n = int(round(max(0.0, float(self.config.asr_lead_pad_sec)) * sr))
+        lead = lead_n / sr
+        if lead_n > 0:
+            audio = np.concatenate([np.zeros(lead_n, dtype=np.float32), audio])
         times: Optional[list[float]] = None
         with WallTimer() as timer:
             try:
@@ -1228,6 +1239,9 @@ class SimulateStreamingAsr:
                     from .punct_model import char_start_times
 
                     times = char_start_times(list(result.tokens), list(result.timestamps))
+                    if times is not None and lead > 0.0:
+                        # Back to the caller's audio clock (pad removed).
+                        times = [max(0.0, t - lead) for t in times]
                 except Exception:  # noqa: BLE001 — model without timestamps
                     times = None
             except Exception as exc:  # noqa: BLE001 — never kill streaming
