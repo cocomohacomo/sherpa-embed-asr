@@ -38,7 +38,8 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 # Python measurement
 python -m pip install -e ./python
 python -m pip install -e "./python[cer]"
-python -m sherpa_embed_asr.harness testdata/fixtures/sample_16k.wav --root . --provider cpu
+python -m sherpa_embed_asr.eval rtf testdata/fixtures/sample_16k.wav --root . --provider cpu
+# All evaluations: python -m sherpa_embed_asr.eval {rtf,cer,der,corpus,meeting,compare-suite} (docs/EVAL.md)
 
 # Suite UI benchmark (Zipformer) — double-click on Windows:
 #   ベンチマーク起動.cmd  /  asr-bench-web.cmd  /  asr-bench-console.cmd
@@ -68,8 +69,8 @@ Windows: [docs/WINDOWS.md](docs/WINDOWS.md). Distro: [docs/DISTRIBUTION.md](docs
 include/sherpa_embed_asr/   C ABI
 src/                      engine + Phase 3/4 stubs
 apps/                     file demo
-python/                   RTF / CER / suite harness
-benchmark/                suite UI + Zipformer factory + offline viewer
+python/                   Python engine (sherpa_embed_asr/pipeline/) + eval commands (docs/EVAL.md)
+benchmark/                bench app (suite UI + Zipformer pipeline), run_benchmark.py, offline viewer
 configs/                  ASR JSON (cpu default; OpenVINO opt-in)
 scripts/                  fetch_models, pack_distro (+ windows/)
 csharp/                   DX P/Invoke + AsrDemo (Phase 5)
@@ -80,7 +81,7 @@ csharp/                   DX P/Invoke + AsrDemo (Phase 5)
 ```bash
 ./scripts/fetch_eval_data.sh 20 jsut_basic5000
 python -m pip install -e "./python[cer]"
-python -m sherpa_embed_asr.cer_eval --corpus jsut_basic5000 --limit 20 --root . --provider cpu \
+python -m sherpa_embed_asr.eval cer --corpus jsut_basic5000 --limit 20 --root . --provider cpu \
   --json-out benchmark_out/cer_jsut20.json
 ```
 
@@ -94,7 +95,7 @@ ASR_FETCH_EMBEDDING=1 ./scripts/fetch_models.sh
 # ASR_FETCH_COMMUNITY1=1 ./scripts/fetch_models.sh
 # pip install -e "./python[diarization]"
 
-python -m sherpa_embed_asr.harness testdata/fixtures/multi_spk_synth_16k.wav \
+python -m sherpa_embed_asr.eval rtf testdata/fixtures/multi_spk_synth_16k.wav \
   --root . --provider cpu --config configs/asr_diarization.json
 
 # Bench UI (speaker labels + punctuation ON by default)
@@ -102,21 +103,21 @@ python benchmark/asr_bench.py --console
 # ASR-only (no diarization): python benchmark/asr_bench.py --console --no-diarization
 
 # Product E2E (embedding)
-python -m sherpa_embed_asr.der_eval --backend embedding \
+python -m sherpa_embed_asr.eval der --backend embedding \
   --wav testdata/fixtures/multi_spk_synth_16k.wav \
   --rttm testdata/fixtures/multi_spk_synth_16k.rttm \
   --root . --provider cpu --config configs/asr_diarization.json --regions \
   --json-out benchmark_out/der_multi_spk_synth_cpu.json
 
 # Opt-in: vendored community-1 batch (no Suite checkout)
-python -m sherpa_embed_asr.der_eval --backend community1 \
+python -m sherpa_embed_asr.eval der --backend community1 \
   --wav testdata/fixtures/multi_spk_synth_16k.wav \
   --rttm testdata/fixtures/multi_spk_synth_16k.rttm \
   --root . --regions
 
 # Legacy: external suite checkout
 # WHISPER_DIARIZATION_SUITE_ROOT=D:/DX/whisper-suite
-python -m sherpa_embed_asr.der_eval --backend suite ...
+python -m sherpa_embed_asr.eval der --backend suite ...
 ```
 
 Details: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md) ·

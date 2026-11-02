@@ -132,7 +132,7 @@ simulate-streaming 既定を Online に切り替える話とは別（言語モ�
 
 ## 関連ファイル
 
-- `python/sherpa_embed_asr/pipeline.py`
+- `python/sherpa_embed_asr/pipeline/`（旧 `pipeline.py`）
 - `python/sherpa_embed_asr/dll_guard.py` / `sherpa_openvino.py`
 - `scripts/windows/switch_sherpa_ort.py`
 - `scripts/windows/make_zipformer_encoder_static.py`

@@ -10,7 +10,7 @@
 2. `scripts/fetch_models.sh`（`ASR_FETCH_EMBEDDING=1`）で Zipformer・Silero VAD・話者埋め込み・pyannote segmentation を取得（キャッシュ）。
 3. `python/tests` 全件（実モデルでの Python / C++ の一致テストを含む: `test_native_abi`・`test_native_text_parity`・`test_config_parity`）。
 4. `benchmark/tests` 全件（wxPython・PortAudio が無いテストはスキップ）。
-5. ReazonSpeech テスト分割 60 発話（`corpus_eval fetch --count 60 --block 20`、キャッシュ）を雑音なし・SNR 10 dB で評価し、
+5. ReazonSpeech テスト分割 60 発話（`eval corpus fetch --count 60 --block 20`、キャッシュ）を雑音なし・SNR 10 dB で評価し、
    `configs/ci_quality_gate.json` の基準（CER 上限・「。」 F1 下限・発話外の確定の上限）を下回ったら失敗。結果は artifact `reazon-ci-report`。
 
 ## 基準の更新
@@ -24,7 +24,7 @@ SHERPA_ROOT="$(python -c 'import os, sherpa_onnx; print(os.path.dirname(sherpa_o
 cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" && cmake --build build --parallel
 PYTHONPATH=python python -m unittest discover -s python/tests
 (cd benchmark/tests && PYTHONPATH=. python -m pytest -q .)
-PYTHONPATH=python python -m sherpa_embed_asr.corpus_eval fetch --count 60 --block 20 --cache .cache/reazon_ci
-PYTHONPATH=python python -m sherpa_embed_asr.corpus_eval run --cache .cache/reazon_ci --snr none,10 --per-session 20 --set num_threads_asr=1 --out r.json
-PYTHONPATH=python python -m sherpa_embed_asr.corpus_eval gate --report r.json
+PYTHONPATH=python python -m sherpa_embed_asr.eval corpus fetch --count 60 --block 20 --cache .cache/reazon_ci
+PYTHONPATH=python python -m sherpa_embed_asr.eval corpus run --cache .cache/reazon_ci --snr none,10 --per-session 20 --set num_threads_asr=1 --out r.json
+PYTHONPATH=python python -m sherpa_embed_asr.eval corpus gate --report r.json
 ```
