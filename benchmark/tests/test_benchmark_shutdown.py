@@ -126,3 +126,23 @@ def test_exit_only_when_models_were_not_released(monkeypatch, capsys) -> None:
     exit_if_not_released(False)
     assert exits == [0]
     assert "待たずに終了します" in capsys.readouterr().err
+
+
+def test_zipformer_pipeline_close_releases_the_engine() -> None:
+    """close() must close SimulateStreamingAsr (finalizer threads, LLM worker)."""
+    from zipformer_pipeline import ZipformerRealtimePipeline
+
+    class _Engine:
+        closed = 0
+
+        def close(self) -> None:
+            self.closed += 1
+
+    pipe = ZipformerRealtimePipeline("CPU")
+    eng = _Engine()
+    pipe.streaming_engine = eng
+    pipe.ready = True
+    pipe.close()
+    pipe.close()  # idempotent
+    assert eng.closed == 1
+    assert pipe.streaming_engine is None and not pipe.ready

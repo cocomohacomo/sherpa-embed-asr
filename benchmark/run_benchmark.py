@@ -40,7 +40,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=_ROOT)
     parser.add_argument(
         "--provider",
-        default="openvino:configs/openvino-cpu.config",
+        default="cpu",
+        help="cpu (default) or openvino:configs/openvino-cpu.config (opt-in)",
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="engine JSON config (default configs/asr_default.json)",
     )
     parser.add_argument("--compare-suite", action="store_true")
     parser.add_argument("--suite-root", type=Path, default=None)
@@ -76,7 +83,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     # Validate early for clearer errors.
-    _ = load_wav_mono_16k(args.wav)
+    try:
+        load_wav_mono_16k(args.wav)
+    except (OSError, EOFError, ValueError) as exc:
+        print(f"cannot read {args.wav}: {exc}", file=sys.stderr)
+        return 2
+    # Path("") is ".", so an unset variable must not become a suite root.
+    env_suite = os.environ.get("WHISPER_DIARIZATION_SUITE_ROOT", "").strip()
+    suite_root = args.suite_root or (Path(env_suite) if env_suite else None)
 
     ref_text = None
     if args.ref is not None:
@@ -88,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.wav,
                 args.root,
                 args.provider,
+                config_path=args.config,
                 dictionary=args.dictionary,
                 hotwords_score=args.hotwords_score,
             ),
@@ -95,10 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     ]
     if args.compare_suite:
-        suite_root = args.suite_root or Path(
-            os.environ.get("WHISPER_DIARIZATION_SUITE_ROOT", "")
-        )
-        if not str(suite_root):
+        if suite_root is None:
             rows.append(
                 {
                     "backend": "whisper-diarization-suite",
@@ -137,13 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     write_table(rows, json_path)
     write_table(rows, csv_path)
     write_html_report(rows, html_path, source_wav=str(args.wav))
-    suite_for_info = None
-    if args.compare_suite:
-        suite_for_info = args.suite_root or Path(
-            os.environ.get("WHISPER_DIARIZATION_SUITE_ROOT", "")
-        )
-        if not str(suite_for_info):
-            suite_for_info = None
+    suite_for_info = suite_root if args.compare_suite else None
     host_path.write_text(
         json.dumps(
             collect_host_info(
