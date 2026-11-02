@@ -76,6 +76,10 @@ struct EngineOptionsNative {
   double early_commit_force_factor = 1.5;
   float vad_min_speech = 0.1f;
   double speech_pad_sec = 0.35;
+  /* Zeros prepended to every ASR input: the JA Zipformer drops the first
+   * phrase of segments that start right at speech (python asr_lead_pad_sec,
+   * docs/ASR_LEAD_PAD.md). Char times are shifted back. 0 = off. */
+  double asr_lead_pad_sec = 0.3;
   int punctuation = 2; /* 0 off, 1 rule, 2 model (falls back to rule) */
   std::string punct_model = "configs/punct_ja_conv.bin"; /* Phase 18 (CC0 alt: punct_ja_cv.tsv) */
   std::string root; /* install root ("" → discover) */
@@ -144,6 +148,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "vad_min_silence") o->vad_min_silence = static_cast<float>(d);
     else if (k == "vad_min_speech") o->vad_min_speech = static_cast<float>(d);
     else if (k == "speech_pad_sec") o->speech_pad_sec = d;
+    else if (k == "asr_lead_pad_sec") o->asr_lead_pad_sec = d < 0.0 ? 0.0 : d;
     else if (k == "punctuation") o->punctuation = v == "model" ? 2 : (v == "off" || v == "0" ? 0 : 1);
     else if (k == "punct_model") o->punct_model = v;
     else if (k == "root") o->root = v;
@@ -494,6 +499,16 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
     audio = padded.data();
     n = min_len;
   }
+  const int32_t lead_n =
+      static_cast<int32_t>(impl_->opt.asr_lead_pad_sec * kSampleRate + 0.5);
+  const float lead_sec = static_cast<float>(lead_n) / static_cast<float>(kSampleRate);
+  std::vector<float> lead_padded;
+  if (lead_n > 0) {
+    lead_padded.assign(static_cast<size_t>(lead_n), 0.f);
+    lead_padded.insert(lead_padded.end(), audio, audio + n);
+    audio = lead_padded.data();
+    n += lead_n;
+  }
   const auto w0 = std::chrono::steady_clock::now();
   const SherpaOnnxOfflineStream* stream =
       impl_->hotwords.empty()
@@ -508,7 +523,7 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
     std::vector<float> ts;
     for (int32_t i = 0; i < r->count; ++i) {
       toks.emplace_back(r->tokens_arr[i] ? r->tokens_arr[i] : "");
-      ts.push_back(r->timestamps[i]);
+      ts.push_back(std::max(0.f, r->timestamps[i] - lead_sec));
     }
     *char_times = CharStartTimes(toks, ts);
   }

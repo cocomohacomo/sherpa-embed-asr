@@ -141,7 +141,11 @@ class _Recognizer:
 
 class PipelineSplitTests(unittest.TestCase):
     def test_final_per_speaker_piece(self) -> None:
-        cfg = AsrHarnessConfig(enable_diarization=True, emit_partials=False)
+        cfg = AsrHarnessConfig(
+            enable_diarization=True, emit_partials=False,
+            # raw_text counts samples fed to ASR: keep the tiling exact.
+            asr_lead_pad_sec=0.0,
+        )
         events: list[dict] = []
         eng = SimulateStreamingAsr(config=cfg, on_event=events.append)
         eng._recognizer = _Recognizer()
