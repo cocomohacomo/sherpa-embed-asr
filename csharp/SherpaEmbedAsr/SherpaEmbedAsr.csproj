@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>SherpaEmbedAsr</RootNamespace>
+    <AssemblyName>SherpaEmbedAsr</AssemblyName>
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <Description>P/Invoke wrapper for sherpa_embed_asr.dll (Windows DX).</Description>
+  </PropertyGroup>
+</Project>

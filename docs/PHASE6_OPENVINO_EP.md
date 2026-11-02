@@ -42,7 +42,7 @@ Zipformer（JA ReazonSpeech）が **ORT OpenVINO Execution Provider** で実走�
 ## 公式手順（opt-in・実験用）
 
 ```powershell
-cd D:\DX\asr-sherpa-lfm
+cd D:\DX\sherpa-embed-asr
 
 # 1) 一度だけ: sherpa を OV ORT にリンク
 .\scripts\windows\build_sherpa_openvino.ps1
@@ -56,7 +56,7 @@ C:\py311\python.exe scripts\windows\make_zipformer_encoder_static.py --simplify
 
 # 4) プロセス開始前（pip openvino を import しない）
 $env:SHERPA_ONNX_OPENVINO = '1'
-$env:ASR_SHERPA_LFM_ROOT = 'D:\DX\asr-sherpa-lfm'
+$env:SHERPA_EMBED_ASR_ROOT = 'D:\DX\sherpa-embed-asr'
 call .\third_party\sherpa_openvino\env.bat
 
 # 5) スパイク（2026-10-31 時点では INIT_FAIL = C1）
@@ -132,8 +132,8 @@ simulate-streaming 既定を Online に切り替える話とは別（言語モ�
 
 ## 関連ファイル
 
-- `python/asr_sherpa_lfm/pipeline.py`
-- `python/asr_sherpa_lfm/dll_guard.py` / `sherpa_openvino.py`
+- `python/sherpa_embed_asr/pipeline.py`
+- `python/sherpa_embed_asr/dll_guard.py` / `sherpa_openvino.py`
 - `scripts/windows/switch_sherpa_ort.py`
 - `scripts/windows/make_zipformer_encoder_static.py`
 - `scripts/windows/spike_zipformer_openvino_static.py`

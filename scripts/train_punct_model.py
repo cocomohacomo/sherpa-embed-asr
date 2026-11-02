@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, default=Path("configs/punct_ja_cv.tsv"))
     args = ap.parse_args(argv)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-    from asr_sherpa_lfm.punct_model import PunctModel
+    from sherpa_embed_asr.punct_model import PunctModel
 
     rows = fetch(args.dataset, args.total)
     skip = set()

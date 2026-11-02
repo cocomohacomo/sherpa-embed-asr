@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""asr-sherpa-lfm benchmark entry (suite UI + Zipformer pipeline_factory).
+"""sherpa-embed-asr benchmark entry (suite UI + Zipformer pipeline_factory).
 
 Surfaces (same as whisper-diarization-suite):
   default     window (wxPython) → falls back to console
@@ -26,14 +26,14 @@ for _p in (_BENCH, _ROOT / "python", _ROOT):
     sys.path.insert(0, str(_p))
 
 # Distro / local root for models + configs
-os.environ.setdefault("ASR_SHERPA_LFM_ROOT", str(_ROOT))
+os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 os.environ.setdefault("OPENVINO_DISABLE_TELEMETRY", "1")
 
 # Pin VC++ + sherpa_onnx/lib/onnxruntime.dll by full path BEFORE any
 # import onnxruntime / openvino (suite lesson: first same-named DLL wins).
 try:
-    from asr_sherpa_lfm.dll_guard import ensure_native_isolation
+    from sherpa_embed_asr.dll_guard import ensure_native_isolation
 
     ensure_native_isolation()
 except Exception:  # noqa: BLE001 — never block startup on diagnostics
@@ -45,7 +45,7 @@ except Exception:  # noqa: BLE001 — never block startup on diagnostics
 _ov_opt_in = os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
 if _ov_opt_in:
     try:
-        from asr_sherpa_lfm.sherpa_openvino import ensure_sherpa_openvino
+        from sherpa_embed_asr.sherpa_openvino import ensure_sherpa_openvino
 
         ensure_sherpa_openvino()
     except Exception:  # noqa: BLE001 — optional until rebuild lands
@@ -56,13 +56,13 @@ else:
     # When openvino/libs is already on an ASCII path this is a cheap WinDLL
     # pin (no ~200MB cache mirror). Non-ASCII installs junction/copy lazily.
     try:
-        from asr_sherpa_lfm.openvino_win import ensure_openvino_runtime
+        from sherpa_embed_asr.openvino_win import ensure_openvino_runtime
 
         ensure_openvino_runtime()
     except Exception:  # noqa: BLE001 — optional; requirements UI still reports
         pass
     try:
-        from asr_sherpa_lfm.sherpa_openvino import ensure_sherpa_openvino
+        from sherpa_embed_asr.sherpa_openvino import ensure_sherpa_openvino
 
         ensure_sherpa_openvino()  # no-op unless env set
     except Exception:  # noqa: BLE001
@@ -72,7 +72,7 @@ else:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="asr-bench",
-        description="asr-sherpa-lfm benchmark (suite UI, Zipformer ASR)",
+        description="sherpa-embed-asr benchmark (suite UI, Zipformer ASR)",
     )
     parser.add_argument("--console", action="store_true", help="コンソール版")
     parser.add_argument("--web", action="store_true", help="ブラウザ版 (127.0.0.1)")

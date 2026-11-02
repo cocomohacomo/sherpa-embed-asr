@@ -88,7 +88,7 @@ DER 0.294 / 重なり区間 DER 0.431 / 重なり P 0.81 R 0.57 / 相槌ヒッ�
 | マイク再接続 | `capture.ReconnectingCapture`, `sounddevice_opener` | 例外・終了・3 s 無音で再オープン、途切れた時間は無音で埋めて時刻維持。sounddevice は任意 |
 | 一括 | `live.LiveTranscriber` | 取り込みスレッド → セッション（spill・録音・ジャーナル・一時停止） |
 | 一時停止 | `StreamingSession.pause/resume` | 停止中は録音にも文字起こしにも入れない（時刻は詰める） |
-| 例外・診断 | `errors` | `AsrLfmError`（`retryable`）、`ModelNotReadyError`(⊂FileNotFoundError) 等。警告は `Diagnostic(code,message,source)` として `engine.diagnostics` / `on_diagnostic` |
+| 例外・診断 | `errors` | `SherpaEmbedAsrError`（`retryable`）、`ModelNotReadyError`(⊂FileNotFoundError) 等。警告は `Diagnostic(code,message,source)` として `engine.diagnostics` / `on_diagnostic` |
 | 用語辞書 | `textpost.TermDictionary` | Suite JSON 形式、1 回の正規表現で置換（連鎖なし）、同一文字種の語中には当てない |
 | 句読点 | `textpost.punctuate_rule` | 文末に「。」/「？」（依存なし）。`raw_text` に元テキスト |
 

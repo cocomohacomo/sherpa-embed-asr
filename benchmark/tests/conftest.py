@@ -2,7 +2,7 @@
 
 ``D:\\DX\\whisper-suite\\src`` is often on the developer PYTHONPATH / .pth.
 Without isolation, ``import whisper_diarization_suite`` resolves to Suite's
-Whisper UI (WDS branding, OpenVINO GPU checks) instead of asr-sherpa-lfm.
+Whisper UI (WDS branding, OpenVINO GPU checks) instead of sherpa-embed-asr.
 """
 
 from __future__ import annotations
@@ -33,5 +33,5 @@ for _name in list(sys.modules):
         if "whisper-suite" in _origin.replace("\\", "/"):
             del sys.modules[_name]
 
-os.environ.setdefault("ASR_SHERPA_LFM_ROOT", str(_ROOT))
+os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))

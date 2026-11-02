@@ -97,8 +97,8 @@ def main() -> int:
     with cf.ThreadPoolExecutor(8) as ex:
         paths = list(ex.map(fetch, sel))
 
-    from asr_sherpa_lfm.cer import character_error_rate
-    from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+    from sherpa_embed_asr.cer import character_error_rate
+    from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
     eng = SimulateStreamingAsr(AsrHarnessConfig.from_json(REPO / "configs/asr_default.json").resolve(REPO))
     eng.init()

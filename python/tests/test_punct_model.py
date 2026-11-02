@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from asr_sherpa_lfm.punct_model import PunctModel, _boundaries, char_start_times
+from sherpa_embed_asr.punct_model import PunctModel, _boundaries, char_start_times
 
 REPO = Path(__file__).resolve().parents[2]
 TRAIN = ["今日は、雨です。", "明日は、晴れます。", "私は、学生です。", "彼は、先生です。"] * 5 + [

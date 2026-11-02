@@ -1,5 +1,5 @@
 using System.Buffers.Binary;
-using AsrSherpaLfm;
+using SherpaEmbedAsr;
 
 namespace AsrDemo;
 
@@ -59,7 +59,7 @@ internal static class Program
         }
         options.PolishLevel = polish;
 
-        Console.WriteLine($"asr-sherpa-lfm {AsrEngine.Version}");
+        Console.WriteLine($"sherpa-embed-asr {AsrEngine.Version}");
         Console.WriteLine($"polish_available={AsrEngine.PolishAvailable}");
         Console.WriteLine($"low_mem={lowMem} threads={options.NumThreadsAsr}");
 

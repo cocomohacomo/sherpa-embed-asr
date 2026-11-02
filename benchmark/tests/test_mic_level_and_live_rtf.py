@@ -33,7 +33,7 @@ for _name in list(sys.modules):
         if "whisper-suite" in _origin.replace("\\", "/"):
             del sys.modules[_name]
 
-os.environ.setdefault("ASR_SHERPA_LFM_ROOT", str(_ROOT))
+os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
 import numpy as np

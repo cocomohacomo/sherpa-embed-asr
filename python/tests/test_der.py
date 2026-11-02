@@ -6,14 +6,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from asr_sherpa_lfm.der import (
+from sherpa_embed_asr.der import (
     parse_rttm,
     score_diarization,
     score_regions,
     turns_to_rttm,
 )
-from asr_sherpa_lfm.der_eval import parse_reference_json
-from asr_sherpa_lfm.metrics import RtfAccumulator
+from sherpa_embed_asr.der_eval import parse_reference_json
+from sherpa_embed_asr.metrics import RtfAccumulator
 
 
 class DerScoreTests(unittest.TestCase):

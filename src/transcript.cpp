@@ -1,14 +1,14 @@
 /**
  * @file transcript.cpp
- * @brief Transcript export (mirrors python/asr_sherpa_lfm/transcript.py).
+ * @brief Transcript export (mirrors python/sherpa_embed_asr/transcript.py).
  */
-#include "asr_sherpa_lfm/transcript.hpp"
+#include "sherpa_embed_asr/transcript.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 
-namespace asr_sherpa_lfm {
+namespace sherpa_embed_asr {
 namespace {
 
 std::string Esc(const std::string& s) {
@@ -167,4 +167,4 @@ bool TranscriptNative::Export(const std::string& fmt, std::string* out) const {
   return true;
 }
 
-}  // namespace asr_sherpa_lfm
+}  // namespace sherpa_embed_asr

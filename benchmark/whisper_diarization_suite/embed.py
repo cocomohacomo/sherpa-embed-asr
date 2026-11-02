@@ -19,7 +19,7 @@ def describe_bundle() -> dict:
     model = root / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
     vad = root / "models" / "silero_vad.int8.onnx"
     return {
-        "product": "asr-sherpa-lfm",
+        "product": "sherpa-embed-asr",
         "asr": "zipformer-ja",
         "install_root": str(root),
         "zipformer_model_dir": str(model),

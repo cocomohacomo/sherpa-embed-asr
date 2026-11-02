@@ -7,7 +7,7 @@
  *   asr_events_jsonl <wav16k.wav> [--diarization] [--options "k=v;k=v"]
  *                    [--chunk 1600] [--model-dir DIR] [--vad PATH]
  */
-#include "asr_sherpa_lfm/asr_c_api.h"
+#include "sherpa_embed_asr/asr_c_api.h"
 
 #include <algorithm>
 #include <cstdint>

@@ -24,7 +24,7 @@ for _p in (_BENCH, _PY, _ROOT):
         sys.path.remove(text)
     sys.path.insert(0, text)
 
-os.environ.setdefault("ASR_SHERPA_LFM_ROOT", str(_ROOT))
+os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
 _WAV = _ROOT / "testdata" / "fixtures" / "mic_clip_5s.wav"
@@ -34,7 +34,7 @@ _WAV = _ROOT / "testdata" / "fixtures" / "mic_clip_5s.wav"
 def test_live_works_after_file_transcription() -> None:
     """``transcribe_file`` used to leave a local on_event; live then got 0 segs."""
     try:
-        from asr_sherpa_lfm.dll_guard import ensure_native_isolation
+        from sherpa_embed_asr.dll_guard import ensure_native_isolation
 
         ensure_native_isolation()
     except Exception:  # noqa: BLE001

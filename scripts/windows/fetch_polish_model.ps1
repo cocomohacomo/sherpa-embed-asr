@@ -1,20 +1,20 @@
 ﻿<#
 .SYNOPSIS
-  Download LFM3-1.7B GGUF (Q4) + llama.cpp binary for Phase 4 polish.
+  Download a GGUF model of your choice + llama.cpp binary for Phase 4 LLM polish.
 
 .DESCRIPTION
-  Fetches LiquidAI/LFM3-1.7B-GGUF Q4_K_M into models\polish\ (gitignored)
-  and ggml-org/llama.cpp Windows CPU zip (≥b11938, LFM3 arch) into
+  Fetches -Repo / -File (a llama.cpp GGUF; no model is preselected) into
+  models\polish\polish.gguf (gitignored) and ggml-org/llama.cpp Windows CPU zip (≥b11938) into
   tools\llama.cpp\. Override with -Repo / -File / -LlamaTag or env vars.
 
 .EXAMPLE
-  cd D:\DX\asr-sherpa-lfm
+  cd D:\DX\sherpa-embed-asr
   .\scripts\windows\fetch_polish_model.ps1
 #>
 param(
     [string]$Root = "",
-    [string]$Repo = "LiquidAI/LFM3-1.7B-GGUF",
-    [string]$File = "LFM3-1.7B-Q4_K_M.gguf",
+    [string]$Repo = $env:ASR_POLISH_GGUF_REPO,
+    [string]$File = $env:ASR_POLISH_GGUF_FILE,
     [string]$LlamaTag = "b11998",
     [string]$LlamaZip = "",
     [switch]$SkipLlama,
@@ -32,7 +32,7 @@ function Resolve-RepoRoot {
     if (Test-Path (Join-Path $candidate "CMakeLists.txt")) {
         return $candidate
     }
-    throw "Cannot locate asr-sherpa-lfm repo root"
+    throw "Cannot locate sherpa-embed-asr repo root"
 }
 
 function Get-CurlFile {
@@ -50,7 +50,10 @@ function Get-CurlFile {
 $Root = Resolve-RepoRoot -Hint $Root
 $OutDir = Join-Path $Root "models\polish"
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-$OutFile = Join-Path $OutDir $File
+if (-not $env:ASR_POLISH_GGUF_URL -and (-not $Repo -or -not $File)) {
+    throw "Specify -Repo and -File (or ASR_POLISH_GGUF_URL); no model is preselected."
+}
+$OutFile = Join-Path $OutDir "polish.gguf"
 
 if ((Test-Path $OutFile) -and -not $Force -and ((Get-Item $OutFile).Length -gt 0)) {
     Write-Host "Present: $OutFile ($((Get-Item $OutFile).Length) bytes)"

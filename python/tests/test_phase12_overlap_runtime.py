@@ -11,15 +11,15 @@ from unittest import mock
 
 import numpy as np
 
-from asr_sherpa_lfm import native_runtime
-from asr_sherpa_lfm.diarization import DiarizationConfig, OnlineSpeakerClusterer
-from asr_sherpa_lfm.events import (
+from sherpa_embed_asr import native_runtime
+from sherpa_embed_asr.diarization import DiarizationConfig, OnlineSpeakerClusterer
+from sherpa_embed_asr.events import (
     SpeakerTurnMerger,
     TranscriptSegment,
     TurnOptions,
     merge_speaker_turns,
 )
-from asr_sherpa_lfm.pipeline import AsrHarnessConfig, build_diarizer
+from sherpa_embed_asr.pipeline import AsrHarnessConfig, build_diarizer
 
 PYTHON_DIR = Path(__file__).resolve().parents[1]
 
@@ -65,8 +65,8 @@ class OrtCoexistenceTests(unittest.TestCase):
             f"""
             import sys
             sys.path.insert(0, {str(PYTHON_DIR)!r})
-            from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
-            from asr_sherpa_lfm.native_runtime import OPTIONAL_NATIVE_MODULES
+            from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+            from sherpa_embed_asr.native_runtime import OPTIONAL_NATIVE_MODULES
             eng = SimulateStreamingAsr(AsrHarnessConfig(enable_diarization=True))
             bad = [m for m in OPTIONAL_NATIVE_MODULES if m in sys.modules]
             print(",".join(bad))
@@ -166,7 +166,7 @@ if __name__ == "__main__":
 # ----------------------------------------------------------------------
 # segmentation-3.0 (NumPy) + segmentation-driven overlap / aizuchi
 # ----------------------------------------------------------------------
-from asr_sherpa_lfm import segmentation as segmod  # noqa: E402
+from sherpa_embed_asr import segmentation as segmod  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 SEG_MODEL = REPO / segmod.DEFAULT_MODEL
@@ -282,7 +282,7 @@ class SegmentationDrivenTests(unittest.TestCase):
 
 class AsrGuardTests(unittest.TestCase):
     def test_tiny_piece_is_padded_and_errors_never_raise(self) -> None:
-        from asr_sherpa_lfm.pipeline import SimulateStreamingAsr
+        from sherpa_embed_asr.pipeline import SimulateStreamingAsr
 
         seen: list[int] = []
 

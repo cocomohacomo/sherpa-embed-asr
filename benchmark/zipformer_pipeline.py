@@ -132,7 +132,7 @@ def describe_dictionary(path: Path | None, hotwords: str = "", error: str = "") 
     if path is None or error:
         return info
     try:
-        from asr_sherpa_lfm.textpost import TermDictionary
+        from sherpa_embed_asr.textpost import TermDictionary
 
         d = TermDictionary.load(path)
     except Exception as exc:  # noqa: BLE001
@@ -227,7 +227,7 @@ class ZipformerRealtimePipeline:
             self.loading = True
             t0 = time.monotonic()
             try:
-                from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+                from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
                 cfg_path = resolve_harness_config_path(
                     self._root,

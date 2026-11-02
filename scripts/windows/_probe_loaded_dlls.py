@@ -13,7 +13,7 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(_ROOT / "python"), str(_ROOT), str(_ROOT / "benchmark")]
-os.environ.setdefault("ASR_SHERPA_LFM_ROOT", str(_ROOT))
+os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.pop("SHERPA_ONNX_OPENVINO", None)
 
 
@@ -29,12 +29,12 @@ def _path_hits(name: str, limit: int = 5) -> list[str]:
 
 
 def main() -> int:
-    from asr_sherpa_lfm.dll_guard import (
+    from sherpa_embed_asr.dll_guard import (
         audit_loaded_natives,
         ensure_native_isolation,
     )
-    from asr_sherpa_lfm.openvino_win import ensure_openvino_runtime
-    from asr_sherpa_lfm.sherpa_openvino import ensure_sherpa_openvino
+    from sherpa_embed_asr.openvino_win import ensure_openvino_runtime
+    from sherpa_embed_asr.sherpa_openvino import ensure_sherpa_openvino
 
     iso = ensure_native_isolation()
     print("isolation", iso)

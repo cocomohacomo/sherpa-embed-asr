@@ -13,7 +13,7 @@ _ROOT = Path(__file__).resolve().parents[2]
 for _p in (_ROOT / "benchmark", _ROOT / "python", _ROOT):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
-os.environ.setdefault("ASR_SHERPA_LFM_ROOT", str(_ROOT))
+os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
 av = pytest.importorskip("av")

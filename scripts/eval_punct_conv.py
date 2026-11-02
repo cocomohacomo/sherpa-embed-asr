@@ -21,7 +21,7 @@ sys.path.insert(0,str(_R/'python')); sys.path.insert(0,str(_R/'scripts'))
 DATA=Path('/tmp/pdata'); ASR=Path('/tmp/asr_ja.json')
 from collections import defaultdict
 from eval_punctuation import align
-from asr_sherpa_lfm.punct_model import ll_boundaries, char_start_times, load_punct_model
+from sherpa_embed_asr.punct_model import ll_boundaries, char_start_times, load_punct_model
 def score(rows, predict):
     st=defaultdict(lambda: defaultdict(float))
     for r in rows:

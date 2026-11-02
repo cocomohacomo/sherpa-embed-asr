@@ -13,9 +13,9 @@
 
 ## 1. 外部依存の排除（配布）
 
-- **インストールルートの解決**（`src/install_root.cpp` / `python/asr_sherpa_lfm/install_root.py`）:
-  明示指定（オプション `root=`）→ `$ASR_SHERPA_LFM_ROOT` → ライブラリ自身のフォルダかその親
-  （マーカー `asr_sherpa_lfm_manifest.json` か `models/silero_vad.int8.onnx` がある方）→ cwd。
+- **インストールルートの解決**（`src/install_root.cpp` / `python/sherpa_embed_asr/install_root.py`）:
+  明示指定（オプション `root=`）→ `$SHERPA_EMBED_ASR_ROOT` → ライブラリ自身のフォルダかその親
+  （マーカー `sherpa_embed_asr_manifest.json` か `models/silero_vad.int8.onnx` がある方）→ cwd。
   相対パスのモデル・設定はすべてここから解決するので、ホストアプリの cwd に依存しない
 - **同梱ランタイム**: `cmake --install` が sherpa-onnx C API と onnxruntime を `lib/`（Windows は `bin/`）に
   コピー。RPATH は `$ORIGIN`（ライブラリ）/ `$ORIGIN/../lib`（アプリ）なので、システムの別版 onnxruntime と

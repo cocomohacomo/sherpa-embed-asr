@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
-# Download LFM3-1.7B GGUF Q4 + llama.cpp (≥b11938) for Phase 4 polish.
+# Download a GGUF model of your choice + llama.cpp (≥b11938) for Phase 4 LLM polish.
+# Usage: ASR_POLISH_GGUF_REPO=<hf org/repo> ASR_POLISH_GGUF_FILE=<file.gguf> scripts/fetch_polish_model.sh
+#        (or ASR_POLISH_GGUF_URL=<url>). Saved as models/polish/polish.gguf.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="$ROOT/models/polish"
-REPO="${ASR_POLISH_GGUF_REPO:-LiquidAI/LFM3-1.7B-GGUF}"
-FILE="${ASR_POLISH_GGUF_FILE:-LFM3-1.7B-Q4_K_M.gguf}"
+REPO="${ASR_POLISH_GGUF_REPO:-}"
+FILE="${ASR_POLISH_GGUF_FILE:-}"
+if [[ -z "${ASR_POLISH_GGUF_URL:-}" && ( -z "$REPO" || -z "$FILE" ) ]]; then
+  echo "Set ASR_POLISH_GGUF_REPO and ASR_POLISH_GGUF_FILE (or ASR_POLISH_GGUF_URL); no model is preselected." >&2
+  exit 2
+fi
 URL="${ASR_POLISH_GGUF_URL:-https://huggingface.co/${REPO}/resolve/main/${FILE}}"
 LLAMA_TAG="${ASR_LLAMA_TAG:-b11998}"
 SKIP_LLAMA="${ASR_SKIP_LLAMA:-0}"
 mkdir -p "$OUT_DIR"
-OUT="$OUT_DIR/$FILE"
+OUT="$OUT_DIR/polish.gguf"
 if [[ -f "$OUT" && -s "$OUT" ]]; then
   echo "Present: $OUT ($(wc -c < "$OUT") bytes)"
 else

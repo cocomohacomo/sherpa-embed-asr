@@ -2,9 +2,9 @@
  * @file textpost.cpp
  * @brief Term dictionary: alias pass, katakana fuzzy correction, hotwords.
  *
- * Mirrors python/asr_sherpa_lfm/textpost.py exactly (tests compare them).
+ * Mirrors python/sherpa_embed_asr/textpost.py exactly (tests compare them).
  */
-#include "asr_sherpa_lfm/textpost.hpp"
+#include "sherpa_embed_asr/textpost.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-namespace asr_sherpa_lfm {
+namespace sherpa_embed_asr {
 
 std::u32string Utf8ToU32(const std::string& s) {
   std::u32string out;
@@ -1034,4 +1034,4 @@ std::string ConvertNumerals(const std::string& text) {
   return out;
 }
 
-}  // namespace asr_sherpa_lfm
+}  // namespace sherpa_embed_asr

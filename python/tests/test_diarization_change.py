@@ -6,12 +6,12 @@ import unittest
 
 import numpy as np
 
-from asr_sherpa_lfm.diarization import (
+from sherpa_embed_asr.diarization import (
     DiarizationConfig,
     OnlineSpeakerClusterer,
     _l2_normalize,
 )
-from asr_sherpa_lfm.pipeline import AsrHarnessConfig, PcmRing, SimulateStreamingAsr
+from sherpa_embed_asr.pipeline import AsrHarnessConfig, PcmRing, SimulateStreamingAsr
 
 SR = 16000
 

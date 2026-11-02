@@ -1,6 +1,6 @@
 ﻿# Stage the double-clickable benchmark app into a distro folder.
 #
-#   .\scripts\windows\pack_bench_runtime.ps1 -Out dist\asr-sherpa-lfm
+#   .\scripts\windows\pack_bench_runtime.ps1 -Out dist\sherpa-embed-asr
 #
 # Layout added under -Out:
 #   python\                 embeddable CPython 3.11 + site-packages
@@ -148,7 +148,7 @@ foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "ms
 }
 
 # Quick import smoke (no model load).
-& $py -c "import numpy, soundfile, sherpa_onnx, sounddevice, av, asr_sherpa_lfm; print('bench-runtime: OK')"
+& $py -c "import numpy, soundfile, sherpa_onnx, sounddevice, av, sherpa_embed_asr; print('bench-runtime: OK')"
 if ($LASTEXITCODE -ne 0) { throw "embed import smoke failed" }
 
 $pyHome = Join-Path $Out "python"

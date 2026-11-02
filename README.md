@@ -1,19 +1,19 @@
-# asr-sherpa-lfm
+# sherpa-embed-asr
 
 Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipformer (simulate-streaming), CPU default (OpenVINO opt-in), native-first C ABI → Windows DX / C#.
 
 | | |
 |--|--|
-| Product path | `D:\DX\asr-sherpa-lfm` ↔ GitHub repo currently **`ASR-sherpa-onnx_LFM2.5`** (product rename target still `asr-sherpa-lfm`) |
+| Product path | `D:\DX\sherpa-embed-asr` ↔ GitHub repo currently **`sherpa-embed-asr`** (product rename target still `sherpa-embed-asr`) |
 | Targets | RTF ≤ 1.2 · CER < 0.1 · ~3.8 GB laptop (i5-10310U / UHD / OpenVINO) |
 | Baseline compare | [whisper-diarization-suite](https://github.com/cocomohacomo/whisper-diarization-suite) |
 
 ## Phases (this tree)
 
 - Phase 1–2: C ABI + VAD + JA Zipformer + CER gate + target-PC compare harness
-- Phase 3: speaker embedding + DER (`python -m asr_sherpa_lfm.der_eval`)
-- Phase 4: LFM3 async polish (Python + C ABI `asr_polish_*`; [docs/PHASE4_LFM3_POLISH.md](docs/PHASE4_LFM3_POLISH.md))
-- Phase 5: full C# sample (`csharp/AsrSherpaLfm` + `AsrDemo`), `low_mem`, vs-suite ([docs/PHASE5_CSHARP_LOW_MEM.md](docs/PHASE5_CSHARP_LOW_MEM.md))
+- Phase 3: speaker embedding + DER (`python -m sherpa_embed_asr.der_eval`)
+- Phase 4: optional async LLM polish (Python + C ABI `asr_polish_*`; [docs/PHASE4_LLM_POLISH.md](docs/PHASE4_LLM_POLISH.md))
+- Phase 5: full C# sample (`csharp/SherpaEmbedAsr` + `AsrDemo`), `low_mem`, vs-suite ([docs/PHASE5_CSHARP_LOW_MEM.md](docs/PHASE5_CSHARP_LOW_MEM.md))
 - Phase 6: Zipformer OpenVINO EP opt-in + static-T encoder spike ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
 - **Phase 7**: Diarization 製品化 — bench 話者ラベル + 多話者 fixture + CPU DER ([docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md))
 - **Phase 8**: 過分割抑制 + suite vs embedding 比較 / バッチ suite opt-in ([docs/PHASE8_DER_QUALITY.md](docs/PHASE8_DER_QUALITY.md))
@@ -38,7 +38,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 # Python measurement
 python -m pip install -e ./python
 python -m pip install -e "./python[cer]"
-python -m asr_sherpa_lfm.harness testdata/fixtures/sample_16k.wav --root . --provider cpu
+python -m sherpa_embed_asr.harness testdata/fixtures/sample_16k.wav --root . --provider cpu
 
 # Suite UI benchmark (Zipformer) — double-click on Windows:
 #   ベンチマーク起動.cmd  /  asr-bench-web.cmd  /  asr-bench-console.cmd
@@ -53,7 +53,7 @@ cmake -S . -B build && cmake --build build --parallel
 ./scripts/pack_distro.sh
 ```
 
-**Windows target PC** (`D:\DX\asr-sherpa-lfm`) same-machine vs suite:
+**Windows target PC** (`D:\DX\sherpa-embed-asr`) same-machine vs suite:
 
 ```powershell
 $env:WHISPER_DIARIZATION_SUITE_ROOT = 'D:\DX\whisper-diarization-suite'
@@ -65,7 +65,7 @@ Windows: [docs/WINDOWS.md](docs/WINDOWS.md). Distro: [docs/DISTRIBUTION.md](docs
 ## Layout
 
 ```text
-include/asr_sherpa_lfm/   C ABI
+include/sherpa_embed_asr/   C ABI
 src/                      engine + Phase 3/4 stubs
 apps/                     file demo
 python/                   RTF / CER / suite harness
@@ -80,7 +80,7 @@ csharp/                   DX P/Invoke + AsrDemo (Phase 5)
 ```bash
 ./scripts/fetch_eval_data.sh 20 jsut_basic5000
 python -m pip install -e "./python[cer]"
-python -m asr_sherpa_lfm.cer_eval --corpus jsut_basic5000 --limit 20 --root . --provider cpu \
+python -m sherpa_embed_asr.cer_eval --corpus jsut_basic5000 --limit 20 --root . --provider cpu \
   --json-out benchmark_out/cer_jsut20.json
 ```
 
@@ -94,7 +94,7 @@ ASR_FETCH_EMBEDDING=1 ./scripts/fetch_models.sh
 # ASR_FETCH_COMMUNITY1=1 ./scripts/fetch_models.sh
 # pip install -e "./python[diarization]"
 
-python -m asr_sherpa_lfm.harness testdata/fixtures/multi_spk_synth_16k.wav \
+python -m sherpa_embed_asr.harness testdata/fixtures/multi_spk_synth_16k.wav \
   --root . --provider cpu --config configs/asr_diarization.json
 
 # Bench UI (speaker labels + punctuation ON by default)
@@ -102,21 +102,21 @@ python benchmark/asr_bench.py --console
 # ASR-only (no diarization): python benchmark/asr_bench.py --console --no-diarization
 
 # Product E2E (embedding)
-python -m asr_sherpa_lfm.der_eval --backend embedding \
+python -m sherpa_embed_asr.der_eval --backend embedding \
   --wav testdata/fixtures/multi_spk_synth_16k.wav \
   --rttm testdata/fixtures/multi_spk_synth_16k.rttm \
   --root . --provider cpu --config configs/asr_diarization.json --regions \
   --json-out benchmark_out/der_multi_spk_synth_cpu.json
 
 # Opt-in: vendored community-1 batch (no Suite checkout)
-python -m asr_sherpa_lfm.der_eval --backend community1 \
+python -m sherpa_embed_asr.der_eval --backend community1 \
   --wav testdata/fixtures/multi_spk_synth_16k.wav \
   --rttm testdata/fixtures/multi_spk_synth_16k.rttm \
   --root . --regions
 
 # Legacy: external suite checkout
 # WHISPER_DIARIZATION_SUITE_ROOT=D:/DX/whisper-suite
-python -m asr_sherpa_lfm.der_eval --backend suite ...
+python -m sherpa_embed_asr.der_eval --backend suite ...
 ```
 
 Details: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md) ·
@@ -134,4 +134,4 @@ Phase 10 結論: [docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DE
   **ASR 割当** E2E では embedding≈0.35 と同等〜悪化のため **既定は embedding**。
   残: ライブ割当の改善検討、**ユーザー実会議 WAV+RTTM**、UI フラグ
 - Phase 4–6: landed（polish / C# low_mem / OV opt-in ADR）
-- Further GitHub rename to product name `asr-sherpa-lfm` (ops follow-up; repo is already `ASR-sherpa-onnx_LFM2.5`)
+- Further GitHub rename to product name `sherpa-embed-asr` (ops follow-up; repo is already `sherpa-embed-asr`)

@@ -6,8 +6,8 @@ import unittest
 
 import numpy as np
 
-from asr_sherpa_lfm.diarization import DiarizationConfig, OnlineSpeakerClusterer
-from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr, _JobPiece, _UtteranceJob
+from sherpa_embed_asr.diarization import DiarizationConfig, OnlineSpeakerClusterer
+from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr, _JobPiece, _UtteranceJob
 
 
 def _voice(rng: np.random.Generator, base: np.ndarray) -> np.ndarray:

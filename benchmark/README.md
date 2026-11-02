@@ -1,7 +1,7 @@
 # Benchmark app（配布セット同梱）
 
 Suite UI（window / console / web）を **whisper-diarization-suite**（MIT）から移植し、
-`pipeline_factory` で **asr-sherpa-lfm Zipformer** を駆動します。
+`pipeline_factory` で **sherpa-embed-asr Zipformer** を駆動します。
 
 ## 起動（Windows / 配布セット）
 
@@ -9,7 +9,7 @@ Suite UI（window / console / web）を **whisper-diarization-suite**（MIT）�
 依存（`requirements-dist.txt`）が入っています。展開したらそのまま:
 
 ```powershell
-cd dist\asr-sherpa-lfm
+cd dist\sherpa-embed-asr
 .\ベンチマーク起動.cmd          # ブラウザ版（推奨）
 .\asr-bench-web.cmd
 .\asr-bench-console.cmd
@@ -19,7 +19,7 @@ cd dist\asr-sherpa-lfm
 開発ツリーから動かす場合:
 
 ```powershell
-cd D:\DX\asr-sherpa-lfm
+cd D:\DX\sherpa-embed-asr
 .\scripts\windows\fetch_models.ps1
 C:\py311\python.exe -m pip install -e .\python
 # マイク（リアルタイム）には sounddevice が必要。配布 zip の同梱 Python には入済み。
@@ -104,7 +104,7 @@ modified_beam_search）、読みがかなで出たとき・別名・カタカナ
 
 | 変数 | 意味 |
 |------|------|
-| `ASR_SHERPA_LFM_ROOT` / `WDS_INSTALL_ROOT` | 配布ルート |
+| `SHERPA_EMBED_ASR_ROOT` / `WDS_INSTALL_ROOT` | 配布ルート |
 | `ASR_ZIPFORMER_MODEL_DIR` | Zipformer モデル dir |
 | `ASR_VAD_MODEL` | Silero VAD onnx |
 | `ASR_CONFIG` | 明示 ASR JSON（例: `configs/asr_diarization.json`） |

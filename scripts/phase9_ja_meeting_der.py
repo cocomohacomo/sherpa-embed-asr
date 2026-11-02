@@ -47,7 +47,7 @@ def _run_der_eval(
     cmd = [
         str(py),
         "-m",
-        "asr_sherpa_lfm.der_eval",
+        "sherpa_embed_asr.der_eval",
         "--wav",
         str(wav),
         "--root",

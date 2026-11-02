@@ -27,7 +27,7 @@
 | マイク取り込み / 再接続 | `LiveTranscriber`、`ReconnectingStream` | bench 側のみ（vendored） | × ライブラリ API なし |
 | 録音 WAV / ジャーナル / recover | あり | なし | × |
 | 一時停止 / 入力レベル | あり | bench のみ | × |
-| 句読点 / 用語辞書 / 正規化 | CRF・MeCab・辞書補正 | なし（LFM 非同期 polish は opt-in） | × |
+| 句読点 / 用語辞書 / 正規化 | CRF・MeCab・辞書補正 | なし（LLM 非同期 polish は opt-in） | × |
 | 幻覚対策（再復号・定型句・反復） | あり | — | —（Zipformer は Whisper 型幻覚が少ない） |
 | エラー型 / 警告コード | `SuiteError` 階層、`Diagnostic` | `metrics` イベント + 警告文字列 | △ |
 | 評価（CER / DER / 領域別 DER） | あり | 同式 + 相槌ヒット率 + 実音声生成器 | ◎ |

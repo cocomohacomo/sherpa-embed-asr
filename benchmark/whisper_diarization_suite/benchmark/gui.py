@@ -56,7 +56,7 @@ from whisper_diarization_suite.errors import SuiteError  # noqa: E402
 
 _log = logging.getLogger(__name__)
 
-TITLE = "asr-sherpa-lfm ベンチマーク"
+TITLE = "sherpa-embed-asr ベンチマーク"
 POLL_MS = 200
 # 入力レベルのメーターの範囲（dBFS）。
 _METER_FLOOR = -60

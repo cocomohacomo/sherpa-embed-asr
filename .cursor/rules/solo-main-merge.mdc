@@ -3,7 +3,7 @@ description: Solo developer — merge completed work to main without waiting
 alwaysApply: true
 ---
 
-# Solo workflow (asr-sherpa-lfm)
+# Solo workflow (sherpa-embed-asr)
 
 - One developer owns this repo. When a change set is done and verified, **merge to `main` and push** without asking for PR approval.
 - Prefer: feature branch → commit → push → open/merge PR (or fast-forward/`--no-ff` merge locally) → sync local `main`.

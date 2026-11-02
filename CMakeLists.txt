@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(asr_sherpa_lfm VERSION 0.13.0 LANGUAGES CXX)
+project(sherpa_embed_asr VERSION 0.13.0 LANGUAGES CXX)
 
 # Prefer g++ on mixed clang/g++ hosts (e.g. some cloud images).
 # Override with -DCMAKE_CXX_COMPILER=...
@@ -7,11 +7,11 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-option(ASR_SHERPA_LFM_BUILD_APPS "Build demo apps" ON)
-option(ASR_SHERPA_LFM_FETCH_SHERPA "Fetch sherpa-onnx via FetchContent" OFF)
+option(SHERPA_EMBED_ASR_BUILD_APPS "Build demo apps" ON)
+option(SHERPA_EMBED_ASR_FETCH_SHERPA "Fetch sherpa-onnx via FetchContent" OFF)
 
 # Locate sherpa-onnx C API (preferred: SHERPA_ONNX_ROOT or find_package).
-set(ASR_SHERPA_LFM_HAS_SHERPA 0)
+set(SHERPA_EMBED_ASR_HAS_SHERPA 0)
 # Cached so automatic re-configures (CMakeLists edits) keep finding sherpa
 # instead of silently producing an ABI-only shell.
 set(SHERPA_ONNX_ROOT "" CACHE PATH "sherpa-onnx folder with include/ and lib/")
@@ -30,28 +30,28 @@ if(SHERPA_ONNX_ROOT)
     NO_DEFAULT_PATH
     NO_CMAKE_FIND_ROOT_PATH)
   if(SHERPA_ONNX_C_API_LIB AND EXISTS "${_sherpa_inc}/sherpa-onnx/c-api/c-api.h")
-    set(ASR_SHERPA_LFM_HAS_SHERPA 1)
+    set(SHERPA_EMBED_ASR_HAS_SHERPA 1)
     message(STATUS "sherpa-onnx found at ${SHERPA_ONNX_ROOT}")
   endif()
 endif()
 
-if(NOT ASR_SHERPA_LFM_HAS_SHERPA)
+if(NOT SHERPA_EMBED_ASR_HAS_SHERPA)
   find_path(SHERPA_ONNX_INCLUDE_DIR sherpa-onnx/c-api/c-api.h)
   find_library(SHERPA_ONNX_C_API_LIB NAMES sherpa-onnx-c-api sherpa_onnx_c_api)
   if(SHERPA_ONNX_INCLUDE_DIR AND SHERPA_ONNX_C_API_LIB)
-    set(ASR_SHERPA_LFM_HAS_SHERPA 1)
+    set(SHERPA_EMBED_ASR_HAS_SHERPA 1)
     set(_sherpa_inc "${SHERPA_ONNX_INCLUDE_DIR}")
     message(STATUS "sherpa-onnx via find_*: ${SHERPA_ONNX_C_API_LIB}")
   endif()
 endif()
 
-if(NOT ASR_SHERPA_LFM_HAS_SHERPA)
+if(NOT SHERPA_EMBED_ASR_HAS_SHERPA)
   message(WARNING
     "sherpa-onnx C API not found. Building ABI shell without ASR runtime. "
     "Set SHERPA_ONNX_ROOT or install sherpa-onnx. Python harness still works.")
 endif()
 
-add_library(asr_sherpa_lfm SHARED
+add_library(sherpa_embed_asr SHARED
   src/engine.cpp
   src/diarization.cpp
   src/segmentation.cpp
@@ -62,57 +62,57 @@ add_library(asr_sherpa_lfm SHARED
   src/install_root.cpp
   src/polish.cpp
 )
-add_library(asr_sherpa_lfm::asr_sherpa_lfm ALIAS asr_sherpa_lfm)
+add_library(sherpa_embed_asr::sherpa_embed_asr ALIAS sherpa_embed_asr)
 
-target_include_directories(asr_sherpa_lfm
+target_include_directories(sherpa_embed_asr
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
-target_compile_definitions(asr_sherpa_lfm PRIVATE ASR_SHERPA_LFM_BUILD
-  ASR_SHERPA_LFM_VERSION_STRING="${PROJECT_VERSION}-phase19")
+target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_BUILD
+  SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}-phase19")
 
-if(ASR_SHERPA_LFM_HAS_SHERPA)
-  target_compile_definitions(asr_sherpa_lfm PRIVATE ASR_SHERPA_LFM_HAS_SHERPA=1)
+if(SHERPA_EMBED_ASR_HAS_SHERPA)
+  target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_SHERPA=1)
   # Token log-probs (short low-confidence filter) exist only in newer C APIs.
   include(CheckStructHasMember)
   set(CMAKE_REQUIRED_INCLUDES "${_sherpa_inc}")
   check_struct_has_member("SherpaOnnxOfflineRecognizerResult" ys_log_probs
-    "sherpa-onnx/c-api/c-api.h" ASR_SHERPA_LFM_HAS_YS_LOG_PROBS LANGUAGE CXX)
+    "sherpa-onnx/c-api/c-api.h" SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS LANGUAGE CXX)
   unset(CMAKE_REQUIRED_INCLUDES)
-  if(ASR_SHERPA_LFM_HAS_YS_LOG_PROBS)
-    target_compile_definitions(asr_sherpa_lfm PRIVATE ASR_SHERPA_LFM_HAS_YS_LOG_PROBS=1)
+  if(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
+    target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS=1)
   endif()
-  target_include_directories(asr_sherpa_lfm PRIVATE "${_sherpa_inc}")
-  target_link_libraries(asr_sherpa_lfm PRIVATE ${SHERPA_ONNX_C_API_LIB})
+  target_include_directories(sherpa_embed_asr PRIVATE "${_sherpa_inc}")
+  target_link_libraries(sherpa_embed_asr PRIVATE ${SHERPA_ONNX_C_API_LIB})
 else()
-  target_compile_definitions(asr_sherpa_lfm PRIVATE ASR_SHERPA_LFM_HAS_SHERPA=0)
+  target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_SHERPA=0)
 endif()
 
 if(MSVC)
-  target_compile_options(asr_sherpa_lfm PRIVATE /W4 /utf-8)
+  target_compile_options(sherpa_embed_asr PRIVATE /W4 /utf-8)
   if(TARGET asr_demo_file)
     # asr_demo_file added below; utf-8 applied after target exists
   endif()
 else()
-  target_compile_options(asr_sherpa_lfm PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options(sherpa_embed_asr PRIVATE -Wall -Wextra -Wpedantic)
   # Segmentation / embedding loops are hot: optimise even in default builds.
-  target_compile_options(asr_sherpa_lfm PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O3>)
+  target_compile_options(sherpa_embed_asr PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O3>)
 endif()
 
-if(ASR_SHERPA_LFM_BUILD_APPS)
+if(SHERPA_EMBED_ASR_BUILD_APPS)
   add_executable(asr_demo_file apps/asr_demo_file.cpp)
-  target_link_libraries(asr_demo_file PRIVATE asr_sherpa_lfm)
+  target_link_libraries(asr_demo_file PRIVATE sherpa_embed_asr)
   add_executable(asr_events_jsonl apps/asr_events_jsonl.cpp)
-  target_link_libraries(asr_events_jsonl PRIVATE asr_sherpa_lfm)
+  target_link_libraries(asr_events_jsonl PRIVATE sherpa_embed_asr)
   add_executable(asr_bundle_check apps/asr_bundle_check.cpp)
-  target_link_libraries(asr_bundle_check PRIVATE asr_sherpa_lfm)
+  target_link_libraries(asr_bundle_check PRIVATE sherpa_embed_asr)
   # Dev tool (not installed): train / apply the punctuation model.
   # Windows DLLs only export the C ABI (ASR_API); C++ LogLinearPunct
   # symbols are not visible to a separate EXE — keep this tool Unix-only.
   if(NOT WIN32)
     add_executable(punct_loglinear_tool apps/punct_loglinear_tool.cpp)
-    target_link_libraries(punct_loglinear_tool PRIVATE asr_sherpa_lfm)
+    target_link_libraries(punct_loglinear_tool PRIVATE sherpa_embed_asr)
   endif()
   if(MSVC)
     target_compile_options(asr_demo_file PRIVATE /utf-8)
@@ -121,7 +121,7 @@ endif()
 
 # Self-contained distribution: the library finds its bundled sherpa-onnx /
 # onnxruntime next to itself; apps find the library in ../lib.
-set_target_properties(asr_sherpa_lfm PROPERTIES INSTALL_RPATH "$ORIGIN")
+set_target_properties(sherpa_embed_asr PROPERTIES INSTALL_RPATH "$ORIGIN")
 if(TARGET asr_events_jsonl)
   set_target_properties(asr_demo_file asr_events_jsonl asr_bundle_check
                         PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
@@ -130,56 +130,56 @@ endif()
 if(WIN32)
   # MinGW ignores MSVC `#pragma comment(lib, ...)`; link WinHTTP / Winsock
   # explicitly for polish.cpp (llama-server HTTP client).
-  target_link_libraries(asr_sherpa_lfm PRIVATE winhttp ws2_32)
+  target_link_libraries(sherpa_embed_asr PRIVATE winhttp ws2_32)
   if(MINGW)
     # Append after objects so -Bstatic wins over the earlier -Bdynamic from
     # toolchain INIT flags; avoids a runtime dep on libwinpthread-1.dll.
-    target_link_libraries(asr_sherpa_lfm PRIVATE
+    target_link_libraries(sherpa_embed_asr PRIVATE
       -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
   endif()
 elseif(UNIX)
-  target_link_libraries(asr_sherpa_lfm PRIVATE ${CMAKE_DL_LIBS})
+  target_link_libraries(sherpa_embed_asr PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
-install(TARGETS asr_sherpa_lfm EXPORT asr_sherpa_lfmTargets
+install(TARGETS sherpa_embed_asr EXPORT sherpa_embed_asrTargets
   RUNTIME DESTINATION bin
   LIBRARY DESTINATION lib
   ARCHIVE DESTINATION lib
   INCLUDES DESTINATION include)
-set_target_properties(asr_sherpa_lfm PROPERTIES
+set_target_properties(sherpa_embed_asr PROPERTIES
   VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR})
 if(WIN32)
-  # Match C# P/Invoke name asr_sherpa_lfm.dll (MinGW would otherwise emit
-  # libasr_sherpa_lfm.dll).
-  set_target_properties(asr_sherpa_lfm PROPERTIES PREFIX "" OUTPUT_NAME
-                        "asr_sherpa_lfm")
+  # Match C# P/Invoke name sherpa_embed_asr.dll (MinGW would otherwise emit
+  # libsherpa_embed_asr.dll).
+  set_target_properties(sherpa_embed_asr PROPERTIES PREFIX "" OUTPUT_NAME
+                        "sherpa_embed_asr")
 endif()
 
-# CMake package + pkg-config (Phase 19): find_package(asr_sherpa_lfm) or
-# `pkg-config --cflags --libs asr-sherpa-lfm` against the unpacked bundle.
+# CMake package + pkg-config (Phase 19): find_package(sherpa_embed_asr) or
+# `pkg-config --cflags --libs sherpa-embed-asr` against the unpacked bundle.
 include(CMakePackageConfigHelpers)
 if(WIN32)
   set(ASR_RUNTIME_DIR bin)
 else()
   set(ASR_RUNTIME_DIR lib)
 endif()
-install(EXPORT asr_sherpa_lfmTargets NAMESPACE asr_sherpa_lfm::
-        DESTINATION lib/cmake/asr_sherpa_lfm)
-configure_package_config_file(cmake/asr_sherpa_lfmConfig.cmake.in
-  "${CMAKE_CURRENT_BINARY_DIR}/asr_sherpa_lfmConfig.cmake"
-  INSTALL_DESTINATION lib/cmake/asr_sherpa_lfm)
-write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/asr_sherpa_lfmConfigVersion.cmake"
+install(EXPORT sherpa_embed_asrTargets NAMESPACE sherpa_embed_asr::
+        DESTINATION lib/cmake/sherpa_embed_asr)
+configure_package_config_file(cmake/sherpa_embed_asrConfig.cmake.in
+  "${CMAKE_CURRENT_BINARY_DIR}/sherpa_embed_asrConfig.cmake"
+  INSTALL_DESTINATION lib/cmake/sherpa_embed_asr)
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/sherpa_embed_asrConfigVersion.cmake"
   VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/asr_sherpa_lfmConfig.cmake"
-              "${CMAKE_CURRENT_BINARY_DIR}/asr_sherpa_lfmConfigVersion.cmake"
-        DESTINATION lib/cmake/asr_sherpa_lfm)
-configure_file(cmake/asr-sherpa-lfm.pc.in "${CMAKE_CURRENT_BINARY_DIR}/asr-sherpa-lfm.pc" @ONLY)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/asr-sherpa-lfm.pc" DESTINATION lib/pkgconfig)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sherpa_embed_asrConfig.cmake"
+              "${CMAKE_CURRENT_BINARY_DIR}/sherpa_embed_asrConfigVersion.cmake"
+        DESTINATION lib/cmake/sherpa_embed_asr)
+configure_file(cmake/sherpa-embed-asr.pc.in "${CMAKE_CURRENT_BINARY_DIR}/sherpa-embed-asr.pc" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sherpa-embed-asr.pc" DESTINATION lib/pkgconfig)
 install(DIRECTORY examples/ DESTINATION examples)
 # Bundle the sherpa-onnx C API runtime (and its onnxruntime) beside us.
 # Official win-x64-shared keeps DLLs in lib/; some local installs (e.g.
 # install-openvino) put import libs in lib/ and DLLs in bin/.
-if(ASR_SHERPA_LFM_HAS_SHERPA)
+if(SHERPA_EMBED_ASR_HAS_SHERPA)
   get_filename_component(_sherpa_rt_dir "${SHERPA_ONNX_C_API_LIB}" DIRECTORY)
   set(_sherpa_rt_dirs "${_sherpa_rt_dir}")
   if(WIN32 AND EXISTS "${SHERPA_ONNX_ROOT}/bin")
@@ -204,7 +204,7 @@ if(ASR_SHERPA_LFM_HAS_SHERPA)
     endif()
   endif()
 endif()
-install(DIRECTORY include/asr_sherpa_lfm DESTINATION include)
+install(DIRECTORY include/sherpa_embed_asr DESTINATION include)
 # configs/ and models/ are staged by scripts/pack_distro.sh (bundle root).
 
-# Windows DX note: produce asr_sherpa_lfm.dll + asr_c_api.h for C# P/Invoke.
+# Windows DX note: produce sherpa_embed_asr.dll + asr_c_api.h for C# P/Invoke.

@@ -7,10 +7,10 @@
   "polish_level": "clean",
   "polish_residency": "lazy_unload",
   "polish": {
-    "family": "lfm3",
-    "model_id": "LiquidAI/LFM3-1.7B",
+    "family": "llm",
+    "model_id": "",
     "runtime": "gguf",
-    "gguf_path": "models/polish/LFM3-1.7B-Q4_K_M.gguf",
+    "gguf_path": "models/polish/polish.gguf",
     "llama_server_path": "tools/llama.cpp/llama-server.exe",
     "llama_cli_path": "tools/llama.cpp/llama-cli.exe",
     "stages": ["keba", "filler"],

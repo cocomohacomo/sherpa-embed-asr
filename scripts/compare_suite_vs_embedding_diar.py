@@ -36,12 +36,12 @@ def _run_der_eval(
     suite_slice: float = 0.0,
     config: str = "configs/asr_diarization.json",
 ) -> dict[str, Any]:
-    """Invoke ``python -m asr_sherpa_lfm.der_eval`` and load JSON."""
+    """Invoke ``python -m sherpa_embed_asr.der_eval`` and load JSON."""
     py = Path(os.environ.get("PYTHON", r"C:\py311\python.exe"))
     cmd = [
         str(py),
         "-m",
-        "asr_sherpa_lfm.der_eval",
+        "sherpa_embed_asr.der_eval",
         "--wav",
         str(wav),
         "--reference-json",

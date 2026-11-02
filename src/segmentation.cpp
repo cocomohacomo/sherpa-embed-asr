@@ -2,7 +2,7 @@
  * @file segmentation.cpp
  * @brief NumPy-equivalent pyannote segmentation-3.0 forward pass.
  */
-#include "asr_sherpa_lfm/segmentation.hpp"
+#include "sherpa_embed_asr/segmentation.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +10,7 @@
 #include <fstream>
 #include <iterator>
 
-namespace asr_sherpa_lfm {
+namespace sherpa_embed_asr {
 namespace {
 
 constexpr float kLeaky = 0.01f;
@@ -433,4 +433,4 @@ std::vector<int32_t> PyannoteSegmenter::Frames(const float* audio, int32_t n) co
   return cls;
 }
 
-}  // namespace asr_sherpa_lfm
+}  // namespace sherpa_embed_asr

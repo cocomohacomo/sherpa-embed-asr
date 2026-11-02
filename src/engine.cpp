@@ -4,12 +4,12 @@
  *
  * OpenVINO is attempted first (product default); falls back to CPU ONNX.
  */
-#include "asr_sherpa_lfm/engine.hpp"
-#include "asr_sherpa_lfm/install_root.hpp"
-#include "asr_sherpa_lfm/textpost.hpp"
+#include "sherpa_embed_asr/engine.hpp"
+#include "sherpa_embed_asr/install_root.hpp"
+#include "sherpa_embed_asr/textpost.hpp"
 
-#ifndef ASR_SHERPA_LFM_HAS_SHERPA
-#define ASR_SHERPA_LFM_HAS_SHERPA 0
+#ifndef SHERPA_EMBED_ASR_HAS_SHERPA
+#define SHERPA_EMBED_ASR_HAS_SHERPA 0
 #endif
 
 #include <algorithm>
@@ -22,11 +22,11 @@
 #include <sstream>
 #include <utility>
 
-#if ASR_SHERPA_LFM_HAS_SHERPA
+#if SHERPA_EMBED_ASR_HAS_SHERPA
 #include "sherpa-onnx/c-api/c-api.h"
 #endif
 
-namespace asr_sherpa_lfm {
+namespace sherpa_embed_asr {
 namespace {
 
 constexpr int32_t kSampleRate = 16000;
@@ -52,7 +52,7 @@ bool FileExists(const std::string& path) {
   return ifs.good();
 }
 
-#if ASR_SHERPA_LFM_HAS_SHERPA
+#if SHERPA_EMBED_ASR_HAS_SHERPA
 std::string ProviderBase(const std::string& provider) {
   const auto pos = provider.find(':');
   if (pos == std::string::npos) {
@@ -251,7 +251,7 @@ class PcmRingNative {
 }  // namespace
 
 struct Engine::Impl {
-#if ASR_SHERPA_LFM_HAS_SHERPA
+#if SHERPA_EMBED_ASR_HAS_SHERPA
   const SherpaOnnxVoiceActivityDetector* vad = nullptr;
   const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
 #endif
@@ -290,7 +290,7 @@ Engine::~Engine() {
     polish_->Shutdown();
     polish_.reset();
   }
-#if ASR_SHERPA_LFM_HAS_SHERPA
+#if SHERPA_EMBED_ASR_HAS_SHERPA
   if (impl_) {
     if (impl_->vad) SherpaOnnxDestroyVoiceActivityDetector(impl_->vad);
     if (impl_->recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
@@ -378,8 +378,8 @@ bool Engine::Init(const AsrConfig& config, const char* options) {
     diarizer_.reset();
   }
 
-#if !ASR_SHERPA_LFM_HAS_SHERPA
-  last_error_ = "Built without sherpa-onnx (ASR_SHERPA_LFM_HAS_SHERPA=0). "
+#if !SHERPA_EMBED_ASR_HAS_SHERPA
+  last_error_ = "Built without sherpa-onnx (SHERPA_EMBED_ASR_HAS_SHERPA=0). "
                 "Install sherpa-onnx C API and rebuild, or use the Python harness.";
   return false;
 #else
@@ -509,7 +509,7 @@ int32_t Engine::DiarizationSpeakerCount() const { return diarizer_ ? diarizer_->
 
 std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
                            std::vector<float>* char_times) {
-#if !ASR_SHERPA_LFM_HAS_SHERPA
+#if !SHERPA_EMBED_ASR_HAS_SHERPA
   (void)audio;
   (void)n;
   (void)char_times;
@@ -545,7 +545,7 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
   const SherpaOnnxOfflineRecognizerResult* r = SherpaOnnxGetOfflineStreamResult(stream);
   std::string text = (r && r->text) ? r->text : "";
   bool dropped = false;
-#if defined(ASR_SHERPA_LFM_HAS_YS_LOG_PROBS)
+#if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
   if (r && r->ys_log_probs && r->count > 0 && impl_->opt.short_text_min_logprob < 0.0 &&
       static_cast<int32_t>(PlainChars(text).size()) <= impl_->opt.short_text_max_chars &&
       !PlainChars(text).empty()) {
@@ -1011,7 +1011,7 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     last_error_ = "PushPcm: invalid state or empty input";
     return false;
   }
-#if !ASR_SHERPA_LFM_HAS_SHERPA
+#if !SHERPA_EMBED_ASR_HAS_SHERPA
   last_error_ = "Built without sherpa-onnx";
   return false;
 #else
@@ -1145,17 +1145,17 @@ bool Engine::Reset() {
   impl_->turn_checked = 0;
   impl_->preroll_from = -1;
   impl_->merger.Clear();
-#if ASR_SHERPA_LFM_HAS_SHERPA
+#if SHERPA_EMBED_ASR_HAS_SHERPA
   if (impl_->vad) SherpaOnnxVoiceActivityDetectorReset(impl_->vad);
 #endif
   return true;
 }
 
-}  // namespace asr_sherpa_lfm
+}  // namespace sherpa_embed_asr
 
 /* ---- C ABI ------------------------------------------------------------- */
 
-using asr_sherpa_lfm::Engine;
+using sherpa_embed_asr::Engine;
 
 struct AsrEngine {
   Engine core;
@@ -1163,11 +1163,11 @@ struct AsrEngine {
 
 extern "C" {
 
-#ifndef ASR_SHERPA_LFM_VERSION_STRING
-#define ASR_SHERPA_LFM_VERSION_STRING "0.13.0-phase19"
+#ifndef SHERPA_EMBED_ASR_VERSION_STRING
+#define SHERPA_EMBED_ASR_VERSION_STRING "0.13.0-phase19"
 #endif
 /* Single source: CMake project(VERSION) → asr_version(), package config, .pc */
-ASR_API const char* asr_version(void) { return ASR_SHERPA_LFM_VERSION_STRING; }
+ASR_API const char* asr_version(void) { return SHERPA_EMBED_ASR_VERSION_STRING; }
 
 ASR_API void asr_config_init_defaults(AsrConfig* config) {
   if (!config) {
@@ -1213,11 +1213,11 @@ ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config, const char* opt
 }
 
 ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_len) {
-  const std::string r = asr_sherpa_lfm::DiscoverInstallRoot(root ? root : "");
+  const std::string r = sherpa_embed_asr::DiscoverInstallRoot(root ? root : "");
   std::string out;
   int count = 0;
-  for (const auto& f : asr_sherpa_lfm::BundleRequiredFiles()) {
-    if (!asr_sherpa_lfm::PathExists(asr_sherpa_lfm::ResolveUnder(r, f))) {
+  for (const auto& f : sherpa_embed_asr::BundleRequiredFiles()) {
+    if (!sherpa_embed_asr::PathExists(sherpa_embed_asr::ResolveUnder(r, f))) {
       ++count;
       out += f + "\n";
     }
@@ -1232,7 +1232,7 @@ ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_le
 
 ASR_API int asr_dictionary_apply(const char* dictionary_path, const char* text, char* out,
                                  int32_t out_len) {
-  asr_sherpa_lfm::TermDictionaryNative dict;
+  sherpa_embed_asr::TermDictionaryNative dict;
   std::string err;
   if (!dictionary_path || !dict.Load(dictionary_path, &err)) {
     if (out && out_len > 0) {

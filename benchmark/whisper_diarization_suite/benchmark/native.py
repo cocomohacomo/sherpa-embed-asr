@@ -6,7 +6,7 @@ Windows では、同じ名前の DLL（``msvcp140.dll`` / ``onnxruntime.dll`` �
 後から読む onnxruntime の DLL の初期化が失敗する
 （``DLL load failed ... DLL initialization routine failed``）。
 
-asr-sherpa-lfm では pip の ``onnxruntime`` を先に import すると、
+sherpa-embed-asr では pip の ``onnxruntime`` を先に import すると、
 ``sherpa_onnx/lib/onnxruntime.dll`` と名前衝突する。そのため:
 
 1. ``dll_guard.ensure_native_isolation`` で同梱 ORT をフルパス先読み
@@ -33,7 +33,7 @@ def preload_engine_libraries() -> list[str]:
     """読み込めたものの名前を返す。入っていないものは飛ばす。"""
     loaded: list[str] = []
     # Repo python/ on path for dll_guard (bench embed may already have it).
-    root = os.environ.get("ASR_SHERPA_LFM_ROOT") or os.environ.get(
+    root = os.environ.get("SHERPA_EMBED_ASR_ROOT") or os.environ.get(
         "WDS_INSTALL_ROOT"
     )
     if root:
@@ -41,7 +41,7 @@ def preload_engine_libraries() -> list[str]:
         if py not in sys.path:
             sys.path.insert(0, py)
     try:
-        from asr_sherpa_lfm.dll_guard import ensure_native_isolation
+        from sherpa_embed_asr.dll_guard import ensure_native_isolation
 
         status = ensure_native_isolation()
         if status.get("ort_pinned"):
@@ -59,7 +59,7 @@ def preload_engine_libraries() -> list[str]:
         if name == "openvino":
             # Non-ASCII profile: Core() needs ASCII preload before import.
             try:
-                from asr_sherpa_lfm.openvino_win import ensure_openvino_runtime
+                from sherpa_embed_asr.openvino_win import ensure_openvino_runtime
 
                 ensure_openvino_runtime()
             except Exception as exc:  # noqa: BLE001

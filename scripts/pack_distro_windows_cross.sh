@@ -3,15 +3,15 @@
 #
 #   ./scripts/pack_distro_windows_cross.sh [--no-models] [--out DIR]
 #
-# Downloads sherpa-onnx win-x64 shared (if missing), builds asr_sherpa_lfm.dll,
+# Downloads sherpa-onnx win-x64 shared (if missing), builds sherpa_embed_asr.dll,
 # stages the same layout as scripts/windows/pack_distro.ps1, and writes:
-#   dist/asr-sherpa-lfm-<version>-windows-x64.zip (+ .sha256)
+#   dist/sherpa-embed-asr-<version>-windows-x64.zip (+ .sha256)
 #
 # Requires: cmake, curl, g++-mingw-w64-x86-64, mingw-w64-tools (gendef/dlltool).
 # Optional: cabextract / 7z to embed VC++ runtime DLLs beside bin\.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$ROOT/dist/asr-sherpa-lfm-windows"
+OUT="$ROOT/dist/sherpa-embed-asr-windows"
 WITH_MODELS=1
 SHERPA_VER="${SHERPA_ONNX_WIN_VERSION:-1.12.23}"
 while [[ $# -gt 0 ]]; do
@@ -74,7 +74,7 @@ rm -rf "$OUT/share"
 
 # Windows layout: runtime DLLs live in bin\ (see CMakeLists WIN32 install).
 mkdir -p "$OUT/bin"
-# Ensure ORT / sherpa C API / providers sit next to asr_sherpa_lfm.dll.
+# Ensure ORT / sherpa C API / providers sit next to sherpa_embed_asr.dll.
 for f in sherpa-onnx-c-api.dll onnxruntime.dll onnxruntime_providers_shared.dll; do
   if [[ -f "$SROOT/lib/$f" ]]; then
     cp -f "$SROOT/lib/$f" "$OUT/bin/"
@@ -85,9 +85,9 @@ done
 # Drop MinGW/MSVC import scaffolding that cmake install may have copied.
 rm -f "$OUT/bin"/*.a "$OUT/bin"/*.def "$OUT/bin"/*.lib \
   "$OUT/bin"/libsherpa-onnx-c-api.dll 2>/dev/null || true
-# Canonical DLL name for C# P/Invoke (MinGW PREFIX "" emits asr_sherpa_lfm.dll).
-if [[ -f "$OUT/bin/libasr_sherpa_lfm.dll" && ! -f "$OUT/bin/asr_sherpa_lfm.dll" ]]; then
-  mv "$OUT/bin/libasr_sherpa_lfm.dll" "$OUT/bin/asr_sherpa_lfm.dll"
+# Canonical DLL name for C# P/Invoke (MinGW PREFIX "" emits sherpa_embed_asr.dll).
+if [[ -f "$OUT/bin/libsherpa_embed_asr.dll" && ! -f "$OUT/bin/sherpa_embed_asr.dll" ]]; then
+  mv "$OUT/bin/libsherpa_embed_asr.dll" "$OUT/bin/sherpa_embed_asr.dll"
 fi
 # MinGW pthread (posix threads toolchain). Prefer static link; always ship
 # the DLL as a safety net so bin\ is self-contained on a stock Windows PC.
@@ -112,7 +112,7 @@ mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs" "$OUT/benchmar
 cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config \
   "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" "$OUT/configs/"
 cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
-cp -a "$ROOT/csharp/AsrSherpaLfm" "$OUT/csharp/"
+cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$ROOT/docs/QUICKSTART.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
 # Benchmark sources + launchers (embed CPython is Windows-native pack only).
@@ -152,8 +152,8 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   done
 fi
 
-PV="$(sed -n 's/^project(asr_sherpa_lfm VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
-SUF="$(sed -n 's/.*ASR_SHERPA_LFM_VERSION_STRING="${PROJECT_VERSION}\(-[a-z0-9]*\)".*/\1/p' "$ROOT/CMakeLists.txt")"
+PV="$(sed -n 's/^project(sherpa_embed_asr VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
+SUF="$(sed -n 's/.*SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}\(-[a-z0-9]*\)".*/\1/p' "$ROOT/CMakeLists.txt")"
 VERSION="$PV$SUF"
 
 python3 - "$OUT" "$VERSION" "$WITH_MODELS" <<'PY'
@@ -170,25 +170,25 @@ for dirpath, _, names in os.walk(out):
                 h.update(block)
         files.append({"path": rel, "bytes": os.path.getsize(p), "sha256": h.hexdigest()})
 manifest = {
-    "name": "asr-sherpa-lfm",
+    "name": "sherpa-embed-asr",
     "version": version,
     "platform": "windows-x64",
     "models_included": with_models,
     "files": sorted(files, key=lambda f: f["path"]),
 }
-with open(os.path.join(out, "asr_sherpa_lfm_manifest.json"), "w", encoding="utf-8") as fh:
+with open(os.path.join(out, "sherpa_embed_asr_manifest.json"), "w", encoding="utf-8") as fh:
     json.dump(manifest, fh, indent=1)
 print(f"manifest: {len(files)} files, {sum(f['bytes'] for f in files) / 1e6:.0f} MB")
 PY
 
 # Zip uses a stable top-level folder name matching the native Windows packer.
 STAGE_PARENT="$(dirname "$OUT")"
-STAGE_NAME="asr-sherpa-lfm"
+STAGE_NAME="sherpa-embed-asr"
 STAGE_LINK="$STAGE_PARENT/$STAGE_NAME"
 rm -rf "$STAGE_LINK"
 # Prefer hardlink/copy tree under the canonical name for the archive root.
 cp -a "$OUT" "$STAGE_LINK"
-ZIP="$STAGE_PARENT/asr-sherpa-lfm-$VERSION-windows-x64.zip"
+ZIP="$STAGE_PARENT/sherpa-embed-asr-$VERSION-windows-x64.zip"
 rm -f "$ZIP"
 (
   cd "$STAGE_PARENT"

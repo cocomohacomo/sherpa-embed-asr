@@ -1,4 +1,4 @@
-# Download Silero VAD + JA Zipformer INT8 into .\models (D:\DX\asr-sherpa-lfm)
+# Download Silero VAD + JA Zipformer INT8 into .\models (D:\DX\sherpa-embed-asr)
 # Prefer curl.exe (Invoke-WebRequest can hang / write 0B on some Windows hosts).
 # Prefer Python tarfile for .tar.bz2 (Windows tar often lacks bzip2).
 $ErrorActionPreference = "Stop"
@@ -142,7 +142,7 @@ if ($FetchC1) {
     $Py = if ($env:PYTHON) { $env:PYTHON } else { "C:\py311\python.exe" }
     $env:PYTHONPATH = (Join-Path $Root "python") +
         $(if ($env:PYTHONPATH) { ";" + $env:PYTHONPATH } else { "" })
-    & $Py -c "from asr_sherpa_lfm.community1 import fetch_community1_models; print(fetch_community1_models(r'$C1Dir'))"
+    & $Py -c "from sherpa_embed_asr.community1 import fetch_community1_models; print(fetch_community1_models(r'$C1Dir'))"
     if ($LASTEXITCODE -ne 0) { throw "community-1 fetch failed" }
 } else {
     if (Test-Path $C1Seg) {

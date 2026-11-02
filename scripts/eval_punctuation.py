@@ -48,7 +48,7 @@ def align(a: str, b: str) -> dict[int, int]:
 
 def score(rows, predict) -> dict[str, dict[str, float]]:  # noqa: ANN001
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-    from asr_sherpa_lfm.punct_model import _boundaries
+    from sherpa_embed_asr.punct_model import _boundaries
 
     stats: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for r in rows:
@@ -88,8 +88,8 @@ def main(argv=None) -> int:  # noqa: ANN001
     ap.add_argument("--model", type=Path, default=None)
     args = ap.parse_args(argv)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-    from asr_sherpa_lfm.punct_model import PunctModel, char_start_times
-    from asr_sherpa_lfm.textpost import punctuate_rule
+    from sherpa_embed_asr.punct_model import PunctModel, char_start_times
+    from sherpa_embed_asr.textpost import punctuate_rule
 
     rows = json.loads(args.asr.read_text(encoding="utf-8"))
     systems = {"rule(end only)": lambda r: punctuate_rule(r["hyp"])}

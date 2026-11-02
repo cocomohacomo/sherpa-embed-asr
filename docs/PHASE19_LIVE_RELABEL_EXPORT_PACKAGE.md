@@ -8,9 +8,9 @@
 | 会議後の最終修正 | 長い会議 0.249 → **0.222**、短い 10 本 0.301 → 0.292（話者別 CER 0.356 → 0.332） |
 | 書き起こしの書き出し | JSON（文字ごとの時刻つき）・SRT・WebVTT・テキスト。修正後の話者で出す。Python（`engine.transcript`）と C ABI（`asr_engine_export`）でバイト単位まで同一 |
 | 文字ごとの時刻 | final イベントで公開。Python は `chars`、C は `char_times` / `char_count`、C# は `CharTimes` |
-| 配布パッケージ | `scripts/pack_distro.sh` で配布フォルダと `asr-sherpa-lfm-0.13.0-phase19-linux-x86_64.tar.gz`（174 MB、sha256 つき）を作る。CMake パッケージ・pkg-config・C の利用例・Python wheel・クイックスタートを同梱 |
+| 配布パッケージ | `scripts/pack_distro.sh` で配布フォルダと `sherpa-embed-asr-0.13.0-phase19-linux-x86_64.tar.gz`（174 MB、sha256 つき）を作る。CMake パッケージ・pkg-config・C の利用例・Python wheel・クイックスタートを同梱 |
 | 検証 | 配布アーカイブを別の場所に展開し、CMake と pkg-config の両方で利用例をビルドした。環境変数なし・`/` から実行して SRT / JSON / テキストを確認 |
-| 版 | `0.13.0-phase19`。CMake の `project(VERSION)` を唯一の元にした。共有ライブラリは `libasr_sherpa_lfm.so.0`（SOVERSION 0） |
+| 版 | `0.13.0-phase19`。CMake の `project(VERSION)` を唯一の元にした。共有ライブラリは `libsherpa_embed_asr.so.0`（SOVERSION 0） |
 
 ## 1. 会議中の話者自動修正
 
@@ -50,7 +50,7 @@ Phase 17 の再ラベリングは flush の時に 1 回だけで、会議中の�
   - Python は `ev["chars"] = [{"c": "あ", "t": 12.34}, …]`
   - C は `AsrEvent.char_times`（`const double*`）と `char_count`（構造体の末尾に追加したので、古い利用側はそのまま動く）
   - C# は `AsrEventArgs.CharTimes`
-- **書き起こしの保持**: `TranscriptStore`（`python/asr_sherpa_lfm/transcript.py`）と、ネイティブの `TranscriptNative`（`src/transcript.cpp`）が、
+- **書き起こしの保持**: `TranscriptStore`（`python/sherpa_embed_asr/transcript.py`）と、ネイティブの `TranscriptNative`（`src/transcript.cpp`）が、
   final と最新の relabel を保持する。各区間の話者は、ライブ ID が同じで時間が最も重なる relabel 区間の修正後 ID にする
   - Python: `engine.transcript.export("srt")` / `.save("meeting.json")`。`reset_diarization()` で消去
   - C: `asr_engine_export(engine, "json"|"srt"|"vtt"|"txt", buf, len)`（必要なバイト数を返す）、`asr_engine_transcript_clear`
@@ -72,18 +72,18 @@ Phase 17 の再ラベリングは flush の時に 1 回だけで、会議中の�
 
 | 中身 | 用途 |
 |------|------|
-| `lib/libasr_sherpa_lfm.so.0.13.0`（+ `.so.0` / `.so`）、同梱の sherpa-onnx C API・onnxruntime | 実行時ライブラリ（RPATH `$ORIGIN`） |
-| `include/asr_sherpa_lfm/asr_c_api.h` | C99 / C++ のヘッダ |
-| `lib/cmake/asr_sherpa_lfm/` | `find_package(asr_sherpa_lfm 0.13)` で `asr_sherpa_lfm::asr_sherpa_lfm` を使う |
-| `lib/pkgconfig/asr-sherpa-lfm.pc` | 展開先に依存しない（`${pcfiledir}` 基準）。rpath つき |
+| `lib/libsherpa_embed_asr.so.0.13.0`（+ `.so.0` / `.so`）、同梱の sherpa-onnx C API・onnxruntime | 実行時ライブラリ（RPATH `$ORIGIN`） |
+| `include/sherpa_embed_asr/asr_c_api.h` | C99 / C++ のヘッダ |
+| `lib/cmake/sherpa_embed_asr/` | `find_package(sherpa_embed_asr 0.13)` で `sherpa_embed_asr::sherpa_embed_asr` を使う |
+| `lib/pkgconfig/sherpa-embed-asr.pc` | 展開先に依存しない（`${pcfiledir}` 基準）。rpath つき |
 | `examples/c/`（`transcribe.c` と CMakeLists） | WAV → SRT / JSON / テキストの最小例 |
-| `python/asr_sherpa_lfm_harness-0.13.0-py3-none-any.whl` | Python 参照実装 |
+| `python/sherpa_embed_asr_harness-0.13.0-py3-none-any.whl` | Python 参照実装 |
 | `QUICKSTART.md`、`csharp/`、`docs/`、`licenses/`、`models/`、`configs/`、マニフェスト（sha256） | |
 
-- **アーカイブ**: `dist/asr-sherpa-lfm-<版>-linux-x86_64.tar.gz` と `.sha256`。ファイル順を固定し、所有者情報を入れない
+- **アーカイブ**: `dist/sherpa-embed-asr-<版>-linux-x86_64.tar.gz` と `.sha256`。ファイル順を固定し、所有者情報を入れない
 - **Windows**: `scripts/windows/pack_distro.ps1`（MSVC・実機）に加え、Linux から
   `scripts/pack_distro_windows_cross.sh`（MinGW）で
-  `asr-sherpa-lfm-0.13.0-phase19-windows-x64.zip` を作成可能。Wine で
+  `sherpa-embed-asr-0.13.0-phase19-windows-x64.zip` を作成可能。Wine で
   `asr_bundle_check.exe` → `bundle: OK` を確認済み。PC 側は VC++ 2015–2022 x64
   再頒布可能パッケージが必要（クロス版は CRT DLL を同梱しない）
 - **試験**: `ReleaseArchiveTests`（`python/tests/test_native_abi.py`）

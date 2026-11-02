@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
 SR = 16000
 
@@ -101,7 +101,7 @@ class CorpusEvalTests(unittest.TestCase):
     def test_sessions_and_scores(self) -> None:
         import soundfile as sf
 
-        from asr_sherpa_lfm import corpus_eval as ce
+        from sherpa_embed_asr import corpus_eval as ce
 
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp)

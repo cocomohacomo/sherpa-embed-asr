@@ -1,12 +1,12 @@
 /**
  * @file diarization.cpp
- * @brief Native port of python/asr_sherpa_lfm/diarization.py (Phase 11–14).
+ * @brief Native port of python/sherpa_embed_asr/diarization.py (Phase 11–14).
  *
  * Keep this file behaviourally identical to the Python reference; the
  * equivalence test (python/tests/test_native_abi.py) compares both on the
  * same audio.
  */
-#include "asr_sherpa_lfm/diarization.hpp"
+#include "sherpa_embed_asr/diarization.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,14 +15,14 @@
 #include <set>
 #include <sstream>
 
-#ifndef ASR_SHERPA_LFM_HAS_SHERPA
-#define ASR_SHERPA_LFM_HAS_SHERPA 0
+#ifndef SHERPA_EMBED_ASR_HAS_SHERPA
+#define SHERPA_EMBED_ASR_HAS_SHERPA 0
 #endif
-#if ASR_SHERPA_LFM_HAS_SHERPA
+#if SHERPA_EMBED_ASR_HAS_SHERPA
 #include "sherpa-onnx/c-api/c-api.h"
 #endif
 
-namespace asr_sherpa_lfm {
+namespace sherpa_embed_asr {
 
 void L2Normalize(std::vector<float>* v) {
   double n2 = 0.0;
@@ -159,7 +159,7 @@ std::vector<std::pair<int32_t, int32_t>> Runs(const std::vector<bool>& mask,
 
 /* ------------------------------------------------------------------ */
 struct OnlineSpeakerClusterer::Extractor {
-#if ASR_SHERPA_LFM_HAS_SHERPA
+#if SHERPA_EMBED_ASR_HAS_SHERPA
   const SherpaOnnxSpeakerEmbeddingExtractor* ex = nullptr;
   ~Extractor() {
     if (ex) SherpaOnnxDestroySpeakerEmbeddingExtractor(ex);
@@ -176,7 +176,7 @@ OnlineSpeakerClusterer::~OnlineSpeakerClusterer() = default;
 
 bool OnlineSpeakerClusterer::LoadModels(std::string* warning) {
   bool ok = true;
-#if ASR_SHERPA_LFM_HAS_SHERPA
+#if SHERPA_EMBED_ASR_HAS_SHERPA
   if (!opt_.embedding_model.empty()) {
     SherpaOnnxSpeakerEmbeddingExtractorConfig c{};
     c.model = opt_.embedding_model.c_str();
@@ -202,7 +202,7 @@ bool OnlineSpeakerClusterer::LoadModels(std::string* warning) {
 }
 
 bool OnlineSpeakerClusterer::EmbeddingLoaded() const {
-#if ASR_SHERPA_LFM_HAS_SHERPA
+#if SHERPA_EMBED_ASR_HAS_SHERPA
   return extractor_ && extractor_->ex;
 #else
   return false;
@@ -508,7 +508,7 @@ void OnlineSpeakerClusterer::ApplyRelabel(const std::vector<RelabelSegment>& seg
 
 std::vector<float> OnlineSpeakerClusterer::Embed(const float* samples,
                                                  int32_t n) const {
-#if ASR_SHERPA_LFM_HAS_SHERPA
+#if SHERPA_EMBED_ASR_HAS_SHERPA
   if (extractor_ && extractor_->ex && samples && n > 0) {
     const SherpaOnnxOnlineStream* s =
         SherpaOnnxSpeakerEmbeddingExtractorCreateStream(extractor_->ex);
@@ -1023,4 +1023,4 @@ void TrimPieces(const float* audio, int32_t n, int32_t sr, std::vector<SpeakerPi
   }
 }
 
-}  // namespace asr_sherpa_lfm
+}  // namespace sherpa_embed_asr

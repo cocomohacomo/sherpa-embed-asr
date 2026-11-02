@@ -5,7 +5,7 @@
  * Feature strings, hashing and decoding are mirrored byte-for-byte by the
  * python reference; python/tests/test_phase18_punct.py checks parity.
  */
-#include "asr_sherpa_lfm/punct_loglinear.hpp"
+#include "sherpa_embed_asr/punct_loglinear.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,9 +15,9 @@
 #include <random>
 #include <sstream>
 
-#include "asr_sherpa_lfm/textpost.hpp"
+#include "sherpa_embed_asr/textpost.hpp"
 
-namespace asr_sherpa_lfm {
+namespace sherpa_embed_asr {
 namespace {
 
 bool IsComma(char32_t c) { return c == U'、' || c == U'，' || c == U','; }
@@ -379,4 +379,4 @@ void LogLinearPunct::Train(const std::vector<std::u32string>& texts, const Train
   loaded_ = true;
 }
 
-}  // namespace asr_sherpa_lfm
+}  // namespace sherpa_embed_asr

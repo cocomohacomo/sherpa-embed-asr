@@ -17,9 +17,9 @@
     }
   ],
   "meta": {
-    "source": "D:\\DX\\asr-sherpa-lfm\\testdata\\fixtures\\mic_clip_5s.wav",
-    "wav": "D:\\DX\\asr-sherpa-lfm\\testdata\\fixtures\\multi_spk_synth_16k.wav",
-    "rttm": "D:\\DX\\asr-sherpa-lfm\\testdata\\fixtures\\multi_spk_synth_16k.rttm",
+    "source": "D:\\DX\\sherpa-embed-asr\\testdata\\fixtures\\mic_clip_5s.wav",
+    "wav": "D:\\DX\\sherpa-embed-asr\\testdata\\fixtures\\multi_spk_synth_16k.wav",
+    "rttm": "D:\\DX\\sherpa-embed-asr\\testdata\\fixtures\\multi_spk_synth_16k.rttm",
     "sample_rate": 16000,
     "duration_sec": 12.866625,
     "n_turns": 3,

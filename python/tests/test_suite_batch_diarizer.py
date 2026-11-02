@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from asr_sherpa_lfm.suite_batch_diarizer import (
+from sherpa_embed_asr.suite_batch_diarizer import (
     SuiteBatchResult,
     resolve_suite_root,
 )

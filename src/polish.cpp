@@ -1,13 +1,13 @@
 /**
  * @file polish.cpp
- * @brief Async LFM3 polish via official llama-server (Windows primary).
+ * @brief Async LLM polish via official llama-server (Windows primary).
  *
  * Discovers tools/llama.cpp/llama-server(.exe) + models/polish/*.gguf,
  * starts the server lazily, POSTs /v1/chat/completions, emits
  * ASR_EVENT_POLISHED without blocking Zipformer finals.
  */
-#include "asr_sherpa_lfm/polish.hpp"
-#include "asr_sherpa_lfm/engine.hpp"
+#include "sherpa_embed_asr/polish.hpp"
+#include "sherpa_embed_asr/engine.hpp"
 
 #include <chrono>
 #include <cstring>
@@ -30,7 +30,7 @@
 #  pragma comment(lib, "ws2_32.lib")
 #endif
 
-namespace asr_sherpa_lfm {
+namespace sherpa_embed_asr {
 namespace {
 
 bool FileExists(const std::string& path) {
@@ -60,7 +60,7 @@ std::string EnvOrEmpty(const char* key) {
 }
 
 std::string DetectInstallRoot() {
-  std::string root = EnvOrEmpty("ASR_SHERPA_LFM_ROOT");
+  std::string root = EnvOrEmpty("SHERPA_EMBED_ASR_ROOT");
   if (!root.empty()) {
     return root;
   }
@@ -96,7 +96,7 @@ std::string DetectGguf(const std::string& root) {
   }
   const std::string def = JoinPath(
       JoinPath(root, "models/polish"),
-      "LFM3-1.7B-Q4_K_M.gguf");
+      "polish.gguf");
   if (FileExists(def)) {
     return def;
   }
@@ -203,7 +203,7 @@ std::string WinHttpPostJson(const std::wstring& host,
                             const std::wstring& path,
                             const std::string& body,
                             int timeout_ms) {
-  HINTERNET session = WinHttpOpen(L"asr-sherpa-lfm-polish/0.1",
+  HINTERNET session = WinHttpOpen(L"sherpa-embed-asr-polish/0.1",
                                   WINHTTP_ACCESS_TYPE_NO_PROXY,
                                   WINHTTP_NO_PROXY_NAME,
                                   WINHTTP_NO_PROXY_BYPASS, 0);
@@ -449,7 +449,7 @@ bool PolishRuntime::WaitServerReady(int port, int timeout_ms) {
     if (stop_) {
       return false;
     }
-    HINTERNET session = WinHttpOpen(L"asr-sherpa-lfm-polish/0.1",
+    HINTERNET session = WinHttpOpen(L"sherpa-embed-asr-polish/0.1",
                                     WINHTTP_ACCESS_TYPE_NO_PROXY,
                                     WINHTTP_NO_PROXY_NAME,
                                     WINHTTP_NO_PROXY_BYPASS, 0);
@@ -529,14 +529,14 @@ std::string PolishRuntime::ChatComplete(int, const std::string&,
 }
 #endif
 
-}  // namespace asr_sherpa_lfm
+}  // namespace sherpa_embed_asr
 
 /* ---- C ABI (available) — request lives in engine.cpp with AsrEngine ---- */
 
 extern "C" {
 
 ASR_API int asr_polish_available(void) {
-  return asr_sherpa_lfm::PolishAssetsAvailable() ? 1 : 0;
+  return sherpa_embed_asr::PolishAssetsAvailable() ? 1 : 0;
 }
 
 }  /* extern "C" */

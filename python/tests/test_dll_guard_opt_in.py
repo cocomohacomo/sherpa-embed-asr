@@ -6,7 +6,7 @@ import os
 import unittest
 from unittest import mock
 
-from asr_sherpa_lfm import dll_guard, sherpa_openvino
+from sherpa_embed_asr import dll_guard, sherpa_openvino
 
 
 class DllGuardOptInTests(unittest.TestCase):

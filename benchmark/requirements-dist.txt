@@ -1,5 +1,5 @@
 # Minimal deps for the shipped benchmark app (CPU Zipformer via sherpa-onnx).
-# Installed into dist/asr-sherpa-lfm/python/ by scripts/windows/pack_bench_runtime.ps1.
+# Installed into dist/sherpa-embed-asr/python/ by scripts/windows/pack_bench_runtime.ps1.
 numpy>=1.24,<2.3
 soundfile>=0.12
 sherpa-onnx>=1.10.0,<3
