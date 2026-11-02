@@ -37,6 +37,8 @@ polish = [
 ]
 
 [project.scripts]
+# One entry for every evaluation (rtf / cer / der / corpus / meeting / compare-suite).
+sherpa-embed-asr-eval = "sherpa_embed_asr.eval:main"
 sherpa-embed-asr-harness = "sherpa_embed_asr.harness:main"
 sherpa-embed-asr-compare-suite = "sherpa_embed_asr.compare_suite:main"
 sherpa-embed-asr-cer = "sherpa_embed_asr.cer_eval:main"
