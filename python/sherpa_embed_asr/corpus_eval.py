@@ -26,7 +26,6 @@ import difflib
 import io
 import json
 import os
-import random
 import sys
 import time
 import urllib.error
@@ -39,6 +38,7 @@ from typing import Any, Optional
 import numpy as np
 
 from .cer import character_error_ops, normalize_for_cer
+from .eval_common import parse_value
 
 DEFAULT_DATASET = "japanese-asr/ja_asr.reazonspeech_test"
 ROWS_API = "https://datasets-server.huggingface.co/rows"
@@ -371,13 +371,7 @@ def gate(report: list[dict[str, Any]], limits: dict[str, Any]) -> list[str]:
     return failures
 
 
-def _parse_value(v: str) -> Any:
-    for cast in (int, float):
-        try:
-            return cast(v)
-        except ValueError:
-            pass
-    return {"true": True, "false": False, "none": None, "null": None}.get(v.lower(), v)
+_parse_value = parse_value  # back-compat name
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -427,23 +421,23 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"{len(rows)} utterances, {sec / 60:.1f} min → {m}")
         return 0
 
+    from .eval_common import apply_overrides, config_path
     from .install_root import discover_install_root
     from .pipeline import AsrHarnessConfig
 
     root = Path(args.root) if args.root else discover_install_root()
-    cfg_path = Path(args.config)
-    if not cfg_path.is_absolute():
-        cfg_path = root / cfg_path
+    cfg_path = config_path(args.config, root)
+    if not cfg_path.is_file():
+        ap.error(f"config not found: {cfg_path}")
     results = []
     for snr_raw in args.snr.split(","):
         snr = None if snr_raw.strip().lower() in ("none", "clean", "") else float(snr_raw)
         cfg = AsrHarnessConfig.from_json(cfg_path)
         cfg.emit_partials = False
-        for kv in args.set:
-            k, _, v = kv.partition("=")
-            if not hasattr(cfg, k):
-                ap.error(f"unknown config field: {k}")
-            setattr(cfg, k, _parse_value(v))
+        try:
+            apply_overrides(cfg, args.set)
+        except ValueError as exc:
+            ap.error(str(exc))
         cfg = cfg.resolve(root)
         dump = None if args.dump is None else args.dump / f"{args.label or 'run'}_snr{snr_raw.strip()}"
         punct = {k: _parse_value(v) for k, _, v in (kv.partition("=") for kv in args.punct_set)}

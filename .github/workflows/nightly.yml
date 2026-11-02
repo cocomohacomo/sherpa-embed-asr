@@ -61,12 +61,12 @@ jobs:
 
       - name: ReazonSpeech quality eval (60 utterances, clean + SNR 10 dB)
         run: |
-          python -m sherpa_embed_asr.corpus_eval fetch --count 60 --block 20 --cache .cache/reazon_ci
-          python -m sherpa_embed_asr.corpus_eval run --cache .cache/reazon_ci --snr none,10 \
+          python -m sherpa_embed_asr.eval corpus fetch --count 60 --block 20 --cache .cache/reazon_ci
+          python -m sherpa_embed_asr.eval corpus run --cache .cache/reazon_ci --snr none,10 \
             --per-session 20 --set num_threads_asr=1 --out reazon_ci_report.json
 
       - name: Quality gate (configs/ci_quality_gate.json)
-        run: python -m sherpa_embed_asr.corpus_eval gate --report reazon_ci_report.json --limits configs/ci_quality_gate.json
+        run: python -m sherpa_embed_asr.eval corpus gate --report reazon_ci_report.json --limits configs/ci_quality_gate.json
 
       - name: Upload eval report
         if: always()

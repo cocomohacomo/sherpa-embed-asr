@@ -15,16 +15,17 @@ import argparse
 import json
 import sys
 import time
-import wave
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
 import numpy as np
 
+from .audio_io import read_wav, write_wav
 from .cer import EditOps, character_error_ops, normalize_for_cer
 from .metrics import rss_bytes
-from .pipeline import AsrHarnessConfig, SimulateStreamingAsr
+from .eval_common import add_config_args, load_harness_config, write_json
+from .pipeline import SimulateStreamingAsr
 
 CORPORA = {
     "jsut_basic5000": {
@@ -235,28 +236,9 @@ def _resample_linear(
     return np.interp(x_new, x_old, audio).astype(np.float32)
 
 
-def _write_wav_f32(path: Path, audio: np.ndarray, sample_rate: int) -> None:
-    pcm = np.clip(audio, -1.0, 1.0)
-    ints = (pcm * 32767.0).astype(np.int16)
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(ints.tobytes())
-
-
-def _read_wav_f32(path: Path) -> tuple[np.ndarray, int]:
-    with wave.open(str(path), "rb") as wf:
-        sr = wf.getframerate()
-        ch = wf.getnchannels()
-        raw = wf.readframes(wf.getnframes())
-        sw = wf.getsampwidth()
-    if sw != 2:
-        raise ValueError(f"{path}: expected 16-bit PCM")
-    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-    if ch > 1:
-        pcm = pcm.reshape(-1, ch).mean(axis=1)
-    return pcm, sr
+# Back-compat names (scripts / tests import them from here).
+_write_wav_f32 = write_wav
+_read_wav_f32 = read_wav
 
 
 def transcribe_utt(
@@ -382,13 +364,7 @@ def main(argv: list[str] | None = None) -> int:
         default=20,
         help="Max utterances (default 20; use 0 for all cached)",
     )
-    parser.add_argument("--root", type=Path, default=Path.cwd())
-    parser.add_argument(
-        "--config",
-        type=Path,
-        default=Path("configs/asr_default.json"),
-    )
-    parser.add_argument("--provider", default=None)
+    add_config_args(parser)
     parser.add_argument("--json-out", type=Path, default=None)
     parser.add_argument(
         "--cer-gate",
@@ -441,11 +417,7 @@ def main(argv: list[str] | None = None) -> int:
             "cer_gate": args.cer_gate,
         }
         print(json.dumps(out, ensure_ascii=False, indent=2))
-        if args.json_out:
-            args.json_out.write_text(
-                json.dumps(out, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+        write_json(args.json_out, out)
         if args.fail_on_gate and not out["passes_cer_gate"]:
             return 1
         return 0
@@ -484,19 +456,17 @@ def main(argv: list[str] | None = None) -> int:
         print("No utterances in cache", file=sys.stderr)
         return 2
 
-    cfg_path = (
-        args.config if args.config.is_absolute() else args.root / args.config
-    )
-    cfg = (
-        AsrHarnessConfig.from_json(cfg_path)
-        if cfg_path.is_file()
-        else AsrHarnessConfig()
-    )
-    if args.provider:
-        cfg.provider = args.provider
-    # CER gate RTF = final decode cost only (partial UI refreshes excluded).
-    cfg.emit_partials = False
-    cfg = cfg.resolve(args.root)
+    try:
+        # CER gate RTF = final decode cost only (partial UI refreshes excluded).
+        cfg = load_harness_config(
+            args.config,
+            args.root,
+            provider=args.provider,
+            overrides=args.overrides,
+            emit_partials=False,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        parser.error(str(exc))
 
     engine = SimulateStreamingAsr(config=cfg)
     print(
@@ -516,13 +486,7 @@ def main(argv: list[str] | None = None) -> int:
     # Compact stdout; full rows in --json-out.
     summary = {k: v for k, v in result.items() if k != "rows"}
     print(json.dumps(summary, ensure_ascii=False, indent=2))
-    if args.json_out:
-        args.json_out.parent.mkdir(parents=True, exist_ok=True)
-        args.json_out.write_text(
-            json.dumps(result, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        print(f"Wrote {args.json_out}", file=sys.stderr)
+    write_json(args.json_out, result)
 
     if not result["passes_cer_gate"]:
         print(

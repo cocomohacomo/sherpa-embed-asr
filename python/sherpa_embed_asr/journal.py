@@ -81,11 +81,11 @@ def recover_segments(
     chunk: int = 1600,
 ) -> list[dict]:
     """Journaled finals + fresh transcription of the unjournaled tail."""
-    from .der_eval import _read_wav_f32
+    from .audio_io import read_wav
 
     rows = read_journal(journal_path)
     resume = max((float(r.get("speech_t1") or r.get("t1") or 0.0) for r in rows), default=0.0)
-    pcm, sr = _read_wav_f32(Path(wav_path))
+    pcm, sr = read_wav(wav_path)
     start = int(resume * sr)
     tail: list[dict] = []
     if start < pcm.size:
