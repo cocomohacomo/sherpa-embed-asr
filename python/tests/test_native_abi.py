@@ -57,9 +57,10 @@ def _write_dict(tmpdir: str) -> str:
 def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
     env = dict(os.environ)
     env["LD_LIBRARY_PATH"] = f"{REPO / 'build'}:{_sherpa_lib()}:" + env.get("LD_LIBRARY_PATH", "")
+    # Same settings file as the Python side (shared schema, docs/CONFIG.md).
     opts = (
-        f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;"
-        f"punct_model={REPO / 'configs/punct_ja_conv.bin'}" + extra
+        f"config={REPO / 'configs/asr_diarization.json'};root={REPO};"
+        f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;" + extra
     )
     out = subprocess.run(
         [str(BIN), str(wav), "--diarization", "--options", opts,
@@ -81,7 +82,7 @@ def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
     return rows
 
 
-def _rows_python(wav: Path, dictionary: str = "") -> list[tuple]:
+def _rows_python(wav: Path, dictionary: str = "", overrides: dict | None = None) -> list[tuple]:
     from sherpa_embed_asr.der_eval import _read_wav_f32
     from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
@@ -90,6 +91,8 @@ def _rows_python(wav: Path, dictionary: str = "") -> list[tuple]:
     cfg.parallel_workers = 1
     cfg.embedding_model = str(EMB)
     cfg.dictionary_path = dictionary
+    for k, v in (overrides or {}).items():
+        setattr(cfg, k, v)
     events: list[dict] = []
     eng = SimulateStreamingAsr(cfg.resolve(REPO), on_event=events.append)
     eng.init()
@@ -155,6 +158,55 @@ def write_two_voice_wav(path: Path, gap_sec: float = 0.2) -> None:
         w.writeframes((np.clip(pcm, -1, 1) * 32767).astype("<i2").tobytes())
 
 
+def write_noisy_session_wav(path: Path, snr_db: float = 10.0) -> None:
+    """ReazonSpeech test clips back to back (0.25 s gaps), twice, in brown
+    noise: exercises noise-adaptive early commit, cut punctuation, the short
+    low-confidence filter and numerals on real audio."""
+    import wave
+
+    import numpy as np
+
+    from sherpa_embed_asr.der_eval import _read_wav_f32
+
+    clips = [_read_wav_f32(ASR.parent / f"test_wavs/{k}.wav")[0] for k in (1, 2, 3, 4, 5)]
+    gap = np.zeros(4000, np.float32)
+    pcm = np.concatenate([np.concatenate([c, gap]) for c in clips * 2])
+    rng = np.random.default_rng(0)
+    white = rng.standard_normal(pcm.size)
+    brown = np.empty_like(white)
+    acc = 0.0
+    for i, w in enumerate(white):  # y[n] = 0.97 y[n-1] + x[n]
+        acc = 0.97 * acc + w
+        brown[i] = acc
+    brown /= np.sqrt(np.mean(brown**2))
+    level = np.sqrt(np.mean(pcm[np.abs(pcm) > 0.01] ** 2))
+    pcm = pcm + brown * level / (10 ** (snr_db / 20))
+    pcm /= max(1.0, float(np.abs(pcm).max()))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes((np.clip(pcm, -1, 1) * 32767).astype("<i2").tobytes())
+
+
+@unittest.skipUnless(
+    BIN.is_file() and EMB.is_file() and SEG.is_file() and (ASR.parent / "test_wavs/5.wav").is_file(),
+    "native build or models missing",
+)
+class NoisySessionParityTests(unittest.TestCase):
+    def test_noisy_session_native_equals_python(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "noisy.wav"
+            write_noisy_session_wav(wav)
+            native, python = _rows_native(wav), _rows_python(wav)
+            finals = [r for r in python if r[0] == "final"]
+            self.assertGreater(len(finals), 10)
+            self.assertTrue(any(any(ch.isdigit() for ch in r[3]) for r in finals))  # numerals ran
+            self.assertEqual(native, python)
+
+
 @unittest.skipUnless(
     BIN.is_file() and EMB.is_file() and SEG.is_file() and (ASR.parent / "test_wavs/3.wav").is_file(),
     "native build or models missing",
@@ -209,6 +261,9 @@ class SegmentDecodeTests(unittest.TestCase):
                 cfg.parallel_workers = 1
                 cfg.embedding_model = str(EMB)
                 cfg.asr_unit = unit
+                # The noise-adaptive early commit already cuts at the 0.05 s
+                # gap; the fixed 35 dB test keeps one segment with two voices.
+                cfg.early_commit_quiet_rel = 0.0
                 eng = SimulateStreamingAsr(cfg.resolve(REPO))
                 finals: list[dict] = []
                 eng.on_event = lambda ev, f=finals: f.append(ev) if ev["type"] == "final" else None
@@ -224,7 +279,8 @@ class SegmentDecodeTests(unittest.TestCase):
                 self.assertGreaterEqual(len({f["spk_id"] for f in finals}), 2)
                 texts[unit] = "".join(f["raw_text"] for f in finals)
             self.assertTrue(texts["segment"])
-            self.assertEqual(_rows_native(wav), _rows_python(wav))
+            fixed = {"early_commit_quiet_rel": 0.0}
+            self.assertEqual(_rows_native(wav, ";early_commit_quiet_rel=0"), _rows_python(wav, overrides=fixed))
 
 
 LIB = REPO / "build" / "libsherpa_embed_asr.so"

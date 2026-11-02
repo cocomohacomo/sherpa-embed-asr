@@ -1,0 +1,86 @@
+/**
+ * Dev tool (not installed): run the C++ text stages on stdin lines so the
+ * Python tests can compare them with the Python implementation.
+ *
+ * One request per line, tab-separated; one result line each ("\n" in a
+ * result is written as "\\n"):
+ *   numerals<TAB>text
+ *   punct<TAB>model<TAB>cut(0|1)<TAB>text<TAB>times (comma list, "-" = none)
+ *   hotwords<TAB>dictionary<TAB>tokens.txt<TAB>base_score
+ *   dict<TAB>dictionary<TAB>text
+ */
+#include <cstdlib>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "sherpa_embed_asr/textpost.hpp"
+#include "sherpa_embed_asr/turns.hpp"
+
+using namespace sherpa_embed_asr;
+
+namespace {
+
+std::vector<std::string> Split(const std::string& s, char sep) {
+  std::vector<std::string> out;
+  std::stringstream ss(s);
+  std::string x;
+  while (std::getline(ss, x, sep)) out.push_back(x);
+  return out;
+}
+
+std::string Escape(const std::string& s) {
+  std::string out;
+  for (char c : s) {
+    if (c == '\n') out += "\\n";
+    else out.push_back(c);
+  }
+  return out;
+}
+
+}  // namespace
+
+int main() {
+  std::map<std::string, std::unique_ptr<PunctModelNative>> punct;
+  std::map<std::string, std::unique_ptr<TermDictionaryNative>> dicts;
+  auto dict = [&](const std::string& path) -> TermDictionaryNative* {
+    auto& d = dicts[path];
+    if (!d) {
+      d = std::make_unique<TermDictionaryNative>();
+      std::string err;
+      if (!d->Load(path, &err)) std::cerr << err << "\n";
+    }
+    return d.get();
+  };
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const std::vector<std::string> f = Split(line, '\t');
+    std::string out;
+    if (!f.empty() && f[0] == "numerals" && f.size() >= 2) {
+      out = ConvertNumerals(f[1]);
+    } else if (!f.empty() && f[0] == "punct" && f.size() >= 4) {
+      auto& m = punct[f[1]];
+      if (!m) {
+        m = std::make_unique<PunctModelNative>();
+        std::string err;
+        if (!m->Load(f[1], &err)) std::cerr << err << "\n";
+      }
+      std::vector<float> times;
+      if (f.size() >= 5 && f[4] != "-" && !f[4].empty())
+        for (const auto& t : Split(f[4], ',')) times.push_back(static_cast<float>(std::atof(t.c_str())));
+      out = m->Punctuate(f[3], times, f[2] == "1");
+    } else if (!f.empty() && f[0] == "hotwords" && f.size() >= 4) {
+      out = dict(f[1])->Hotwords(LoadTokenChars(f[2]), std::atof(f[3].c_str()));
+    } else if (!f.empty() && f[0] == "dict" && f.size() >= 3) {
+      out = dict(f[1])->Apply(f[2]);
+    } else {
+      out = "?";
+    }
+    std::cout << Escape(out) << "\n";
+  }
+  return 0;
+}

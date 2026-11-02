@@ -69,6 +69,8 @@ def test_list_input_devices_exposes_host_api_not_null() -> None:
         import sounddevice  # noqa: F401
     except ImportError:
         pytest.skip("sounddevice なし")
+    except OSError:  # sounddevice present, PortAudio library missing (CI / containers)
+        pytest.skip("PortAudio なし")
     devices = list_input_devices()
     if not devices:
         pytest.skip("入力デバイスなし")
