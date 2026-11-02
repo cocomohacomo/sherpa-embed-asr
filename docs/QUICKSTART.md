@@ -1,0 +1,98 @@
+# asr-sherpa-lfm クイックスタート（配布バンドル）
+
+CPU だけで動く、日本語のストリーミング音声認識ライブラリです。話者分離（重なり発話・相槌つき）、句読点付与、
+用語辞書に対応し、書き起こしを JSON / SRT / WebVTT / テキストで書き出せます。
+Python・ネットワーク・環境変数は不要で、このフォルダを丸ごとコピーすれば動きます。
+
+## 中身
+
+| パス | 内容 |
+|------|------|
+| `lib/` | `libasr_sherpa_lfm.so`。sherpa-onnx の C API と onnxruntime を同梱しているので、OS 側の別の版とは衝突しない |
+| `include/asr_sherpa_lfm/asr_c_api.h` | C ABI（C99 / C++ から使える） |
+| `lib/cmake/asr_sherpa_lfm/`、`lib/pkgconfig/asr-sherpa-lfm.pc` | `find_package(asr_sherpa_lfm)` / `pkg-config` 用 |
+| `models/`、`configs/` | 既定構成で読むモデル（VAD・Zipformer 日本語・CAM++・segmentation-3.0）と句読点モデル |
+| `bin/` | `asr_bundle_check`（同梱物の検査）、`asr_events_jsonl`（イベントを JSONL で出す）、`asr_demo_file` |
+| `examples/c/` | 最小の C の利用例（WAV → SRT / JSON / テキスト） |
+| `csharp/AsrSherpaLfm/` | C# P/Invoke バインディング |
+| `python/` | Python 参照実装の wheel（任意。`sherpa-onnx` と `numpy` が必要） |
+| `licenses/`、`asr_sherpa_lfm_manifest.json` | 第三者ライセンス、全ファイルの sha256 |
+
+```bash
+bin/asr_bundle_check          # "bundle: OK" なら同梱物はそろっている
+```
+
+## C から使う
+
+```bash
+cmake -S examples/c -B /tmp/ex -DCMAKE_PREFIX_PATH="$PWD"
+cmake --build /tmp/ex
+/tmp/ex/transcribe meeting.wav srt > meeting.srt        # 16 kHz・モノラル・16 bit の WAV
+```
+
+または pkg-config で:
+
+```bash
+export PKG_CONFIG_PATH="$PWD/lib/pkgconfig"
+cc app.c $(pkg-config --cflags --libs asr-sherpa-lfm) -o app
+```
+
+最小の流れ（`examples/c/transcribe.c` 参照）:
+
+```c
+AsrConfig cfg; asr_config_init_defaults(&cfg); cfg.enable_diarization = 1;
+AsrEngine* e = asr_engine_create_ex(&cfg, "emit_partials=0;dictionary=configs/terms.json");
+asr_engine_set_callback(e, on_event, NULL);       /* FINAL / SPEAKER / OVERLAP / TURN / RELABEL … */
+asr_engine_push_pcm(e, pcm, n);                   /* 16 kHz float、何回でも */
+asr_engine_flush(e);                              /* 会議の終わり: 区間を確定し、話者を全体で見直す */
+int len = asr_engine_export(e, "srt", NULL, 0);   /* 大きさを聞いてから */
+asr_engine_export(e, "srt", buf, len + 1);
+asr_engine_destroy(e);
+```
+
+- **モデルの場所**: ライブラリの場所から自動で見つかる（`root=` オプション → `ASR_SHERPA_LFM_ROOT` → ライブラリのフォルダかその親 → カレント）
+- **final イベント**: `char_times` / `char_count` に、`raw_text` の各文字（句読点を除く）の開始時刻（秒）が入る
+- **話者の見直し**:
+  - 会議中は 30 秒ごと（`live_relabel_sec`）に話者全体を分類し直し、以後の判定に反映する。その都度 `ASR_EVENT_RELABEL`（`text="live"`）を出す
+  - flush 時に最終の見直し（`text="final"`）を出す。`asr_engine_export` はこの結果を反映した話者で書き出す
+- **書き出し形式**: `json`（文字ごとの時刻つき）、`srt`、`vtt`、`txt`（話者ごとの段落）。`asr_engine_transcript_clear` で次の会議を始める
+- **主なオプション**（`key=value;…`。全項目は `asr_c_api.h`）:
+  - `dictionary=<用語 JSON>`、`hotwords_score=1.5`
+  - `punct_model=configs/punct_ja_conv.bin`
+  - `live_relabel_sec=30`
+  - `asr_unit=segment`
+  - `turn_commit=1`
+  - `emit_partials=1`
+
+## C# から使う
+
+`csharp/AsrSherpaLfm/` をプロジェクトに追加し、`lib/` の中身を実行ファイルの横に置く。
+
+```csharp
+using var asr = new AsrEngine(new AsrEngineOptions { EnableDiarization = true });
+asr.Final += (_, e) => Console.WriteLine($"{e.SpkId}: {e.Text}  ({e.CharTimes.Length} chars timed)");
+asr.PushPcm(samples); asr.Flush();
+File.WriteAllText("meeting.srt", asr.Export("srt"));
+```
+
+## Python から使う（参照実装）
+
+```bash
+pip install python/asr_sherpa_lfm_harness-*.whl
+```
+
+```python
+from pathlib import Path
+from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+cfg = AsrHarnessConfig.from_json("configs/asr_diarization.json").resolve(Path("."))
+eng = SimulateStreamingAsr(cfg); eng.init()
+for chunk in chunks: eng.push_pcm(chunk)
+eng.flush()
+eng.transcript.save("meeting.srt")      # .json / .vtt / .txt も
+```
+
+## ライセンス
+
+- **ライブラリのコード**: リポジトリのライセンスに従う
+- **同梱モデル・データ**: `licenses/` を参照
+- **句読点モデル**: `configs/punct_ja_conv.bin` は **CC BY-SA 4.0**。CC0 で構成したい場合は `punct_model=configs/punct_ja_cv.tsv` を指定する

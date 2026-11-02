@@ -115,6 +115,27 @@ public sealed class AsrEngine : IDisposable
         return n;
     }
 
+    /// <summary>Session transcript: "json" (with char times), "srt", "vtt" or "txt".</summary>
+    public string Export(string format = "json")
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_export(_handle, format, null, 0);
+        if (n < 0)
+        {
+            throw new ArgumentException($"unknown transcript format: {format}", nameof(format));
+        }
+        var buf = new byte[n + 1];
+        NativeMethods.asr_engine_export(_handle, format, buf, buf.Length);
+        return Encoding.UTF8.GetString(buf, 0, n);
+    }
+
+    /// <summary>Forget the collected transcript (new meeting).</summary>
+    public void ClearTranscript()
+    {
+        ThrowIfDisposed();
+        NativeMethods.asr_engine_transcript_clear(_handle);
+    }
+
     public void Flush()
     {
         ThrowIfDisposed();

@@ -33,7 +33,7 @@ New-Item -ItemType Directory -Force -Path @("$Out\configs", "$Out\licenses", "$O
 Copy-Item "$Root\configs\*.json", "$Root\configs\*.config", "$Root\configs\punct_ja_cv.tsv", "$Root\configs\punct_ja_conv.bin" "$Out\configs\"
 Copy-Item -Recurse "$Root\benchmark\licenses\*" "$Out\licenses\"
 Copy-Item -Recurse "$Root\csharp\AsrSherpaLfm" "$Out\csharp\"
-Copy-Item "$Root\README.md" "$Out\"
+Copy-Item "$Root\README.md", "$Root\docs\QUICKSTART.md" "$Out\"
 Get-ChildItem "$Root\docs\PHASE1[2-9]*.md" -ErrorAction SilentlyContinue | Copy-Item -Destination "$Out\docs\"
 
 if (-not $NoModels) {
@@ -49,7 +49,9 @@ if (-not $NoModels) {
 }
 
 # Manifest = install-root marker + integrity list.
-$version = (Select-String -Path "$Root\src\engine.cpp" -Pattern '"([0-9.]+-phase[0-9]+)"').Matches[0].Groups[1].Value
+$pv = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'project\(asr_sherpa_lfm VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+$suf = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'VERSION_STRING="\$\{PROJECT_VERSION\}(-[a-z0-9]+)"').Matches[0].Groups[1].Value
+$version = "$pv$suf"
 $files = Get-ChildItem -Recurse -File $Out | ForEach-Object {
     [ordered]@{
         path   = $_.FullName.Substring($Out.Length + 1).Replace('\', '/')
@@ -62,3 +64,8 @@ $files = Get-ChildItem -Recurse -File $Out | ForEach-Object {
 
 Write-Host "Distro staged at $Out"
 & "$Out\bin\asr_bundle_check.exe"
+$zip = Join-Path (Split-Path -Parent $Out) "asr-sherpa-lfm-$version-windows-x64.zip"
+if (Test-Path $zip) { Remove-Item $zip }
+Compress-Archive -Path $Out -DestinationPath $zip
+(Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower() + "  " + (Split-Path -Leaf $zip) | Set-Content -Encoding ASCII "$zip.sha256"
+Write-Host "Archive: $zip"

@@ -300,5 +300,50 @@ class DistroTests(unittest.TestCase):
         self.assertTrue(finals and all(f["spk_id"] for f in finals))
 
 
+def _release_archive() -> Path | None:
+    found = sorted((REPO / "dist").glob("asr-sherpa-lfm-*-linux-*.tar.gz"))
+    return found[-1] if found else None
+
+
+@unittest.skipUnless(_release_archive() is not None, "release archive not packed")
+class ReleaseArchiveTests(unittest.TestCase):
+    """Unpack the release tarball elsewhere and build / run a C consumer."""
+
+    def test_unpacked_archive_builds_and_runs_the_c_example(self) -> None:
+        import hashlib
+        import shutil
+        import tarfile
+        import tempfile
+
+        archive = _release_archive()
+        assert archive is not None
+        digest = (archive.parent / (archive.name + ".sha256")).read_text().split()[0]
+        self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), digest)
+        with tempfile.TemporaryDirectory() as tmp:
+            with tarfile.open(archive) as tf:
+                tf.extractall(tmp, filter="data")
+            root = Path(tmp) / "asr-sherpa-lfm"
+            env = {"PATH": "/usr/bin:/bin", "HOME": tmp}
+            # CMake package
+            subprocess.run(["cmake", "-S", str(root / "examples/c"), "-B", f"{tmp}/b", f"-DCMAKE_PREFIX_PATH={root}"],
+                           check=True, capture_output=True, env=env)
+            subprocess.run(["cmake", "--build", f"{tmp}/b"], check=True, capture_output=True, env=env)
+            run = subprocess.run([f"{tmp}/b/transcribe", str(WAVS[1]), "srt"], cwd="/", env=env,
+                                 capture_output=True, text=True, check=True)
+            self.assertIn("-->", run.stdout)
+            self.assertIn("0.13.0", run.stderr)
+            js = subprocess.run([f"{tmp}/b/transcribe", str(WAVS[1]), "json"], cwd="/", env=env,
+                                capture_output=True, text=True, check=True).stdout
+            self.assertTrue(json.loads(js)["segments"][0]["chars"])
+            # pkg-config
+            if shutil.which("pkg-config"):
+                flags = subprocess.run(["pkg-config", "--cflags", "--libs", "asr-sherpa-lfm"], check=True, text=True,
+                                       capture_output=True, env={**env, "PKG_CONFIG_PATH": str(root / "lib/pkgconfig")}).stdout.split()
+                subprocess.run(["cc", str(root / "examples/c/transcribe.c"), *flags, "-o", f"{tmp}/t2"], check=True, env=env)
+                out = subprocess.run([f"{tmp}/t2", str(WAVS[1]), "txt", "--no-diarization"], cwd="/", env=env,
+                                     capture_output=True, text=True, check=True).stdout
+                self.assertTrue(out.startswith("[00:00:"))
+
+
 if __name__ == "__main__":
     unittest.main()

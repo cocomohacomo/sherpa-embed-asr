@@ -1,0 +1,8 @@
+# asr-sherpa-lfm CMake package (find_package(asr_sherpa_lfm)).
+# Imported target: asr_sherpa_lfm::asr_sherpa_lfm (C ABI, asr_c_api.h).
+@PACKAGE_INIT@
+include("${CMAKE_CURRENT_LIST_DIR}/asr_sherpa_lfmTargets.cmake")
+# Bundle root (models/, configs/) and the folder holding the runtime libs.
+set_and_check(asr_sherpa_lfm_ROOT "${PACKAGE_PREFIX_DIR}")
+set(asr_sherpa_lfm_LIBRARY_DIR "${PACKAGE_PREFIX_DIR}/@ASR_RUNTIME_DIR@")
+check_required_components(asr_sherpa_lfm)

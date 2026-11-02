@@ -65,6 +65,10 @@ class DiarizationConfig:
     relabel_max_items: int = 20000
     relabel_short_follow: bool = True
     relabel_min_cluster_sec: float = 15.0
+    # Phase 19: every live_relabel_sec of stream, re-cluster the session and
+    # rebuild the live prototypes from the corrected clusters (0 = off).
+    live_relabel_sec: float = 30.0
+    live_relabel_min_pieces: int = 6
     speaker_memory: int = 50
     speaker_gap_seconds: float = 2.5
     embedding_model: str = ""
@@ -171,6 +175,7 @@ class OnlineSpeakerClusterer:
     # Phase 17: labeled pieces [t0, t1, emb, spk, micro] + micro-cluster sums.
     _history: list = field(default_factory=list, init=False, repr=False)
     _micro: list = field(default_factory=list, init=False, repr=False)
+    _last_live_relabel: float = field(default=0.0, init=False, repr=False)
 
     # ------------------------------------------------------------------
     # state
@@ -185,6 +190,7 @@ class OnlineSpeakerClusterer:
         self._dim = 0
         self._history.clear()
         self._micro.clear()
+        self._last_live_relabel = 0.0
 
     @property
     def speaker_count(self) -> int:
@@ -407,7 +413,8 @@ class OnlineSpeakerClusterer:
             else:
                 self._micro.append(e.copy())
                 micro = len(self._micro) - 1
-        self._history.append([float(t0), float(t1), e, spk, micro])
+        # [t0, t1, emb, emitted id, micro-cluster, current (corrected) id]
+        self._history.append([float(t0), float(t1), e, spk, micro, spk])
 
     def relabel(self) -> list[tuple[float, float, str, str]]:
         """Re-cluster the whole session offline → (t0, t1, old, new) per piece.
@@ -430,16 +437,15 @@ class OnlineSpeakerClusterer:
                 groups[h[4]].append(i)
         groups = [g for g in groups if g]
         if not groups:
-            return [(h[0], h[1], h[3], h[3]) for h in hist]
+            return [(h[0], h[1], h[3], h[5]) for h in hist]
         X = np.stack([hist[i][2] for g in groups for i in g])
         sizes = np.array([len(g) for g in groups], dtype=np.float64)
-        offs = np.concatenate(([0], np.cumsum(sizes).astype(int)))
-        S = X @ X.T
+        # Average linkage from the micro-cluster sums: mean member dot
+        # product = dot(sum_a, sum_b) / (n_a n_b) → O(m^2 d), not O(n^2 d).
+        used = sorted({h[4] for h in hist if h[4] >= 0})
+        M = np.stack([np.asarray(self._micro[k], dtype=np.float64) for k in used])
+        B = M @ M.T
         m = len(groups)
-        B = np.zeros((m, m))
-        for a in range(m):
-            for b in range(m):
-                B[a, b] = S[offs[a] : offs[a + 1], offs[b] : offs[b + 1]].sum()
         alive = list(range(m))
         members = {a: [a] for a in range(m)}
         while len(alive) > 1:
@@ -478,8 +484,8 @@ class OnlineSpeakerClusterer:
         for h in hist:
             if h[4] >= 0:
                 c = micro_to_cluster[h[4]]
-                follow.setdefault(h[3], {})
-                follow[h[3]][c] = follow[h[3]].get(c, 0.0) + (h[1] - h[0])
+                follow.setdefault(h[5], {})
+                follow[h[5]][c] = follow[h[5]].get(c, 0.0) + (h[1] - h[0])
         target = {
             spk: min(d.items(), key=lambda kv: (-kv[1], kv[0]))[0] for spk, d in follow.items()
         }
@@ -487,14 +493,14 @@ class OnlineSpeakerClusterer:
         for h in hist:
             if h[4] >= 0:
                 assign.append(micro_to_cluster[h[4]])
-            elif cfg.relabel_short_follow and h[3] in target:
-                assign.append(target[h[3]])
+            elif cfg.relabel_short_follow and h[5] in target:
+                assign.append(target[h[5]])
             else:
                 assign.append(int(np.argmax(cent @ h[2])))
         # cluster -> id: keep the online id sharing the most speech
         share: dict[tuple[int, str], float] = {}
         for h, c in zip(hist, assign):
-            share[c, h[3]] = share.get((c, h[3]), 0.0) + (h[1] - h[0])
+            share[c, h[5]] = share.get((c, h[5]), 0.0) + (h[1] - h[0])
         names: dict[int, str] = {}
         used: set[str] = set()
         for (c, spk), _dur in sorted(share.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1])):
@@ -511,7 +517,60 @@ class OnlineSpeakerClusterer:
             if c not in names and total.get(c, 0.0) >= cfg.relabel_min_cluster_sec:
                 names[c] = f"spk_{self._next_id}"
                 self._next_id += 1
-        return [(h[0], h[1], h[3], names.get(c, h[3])) for h, c in zip(hist, assign)]
+        return [(h[0], h[1], h[3], names.get(c, h[5])) for h, c in zip(hist, assign)]
+
+    def maybe_live_relabel(self, t_now: float) -> Optional[list[tuple[float, float, str, str]]]:
+        """Periodic session re-clustering fed back into the live prototypes.
+
+        Every ``live_relabel_sec`` of stream time (once enough long pieces
+        exist): :meth:`relabel`, then each corrected speaker's prototype is
+        rebuilt from its long pieces (normalized mean, duration weight) and
+        the history's current ids follow the correction, so later live
+        labels use clean per-speaker centroids instead of drifted merges.
+        Returns the relabel segments (emitted id → corrected id), else None.
+        """
+        cfg = self.config
+        if cfg.live_relabel_sec <= 0 or t_now - self._last_live_relabel < cfg.live_relabel_sec:
+            return None
+        if sum(1 for h in self._history if h[4] >= 0) < cfg.live_relabel_min_pieces:
+            return None
+        self._last_live_relabel = t_now
+        segs = self.relabel()
+        self._apply_relabel(segs)
+        return segs
+
+    def _apply_relabel(self, segs: list[tuple[float, float, str, str]]) -> None:
+        """Rebuild prototypes of corrected ids; other prototypes stay."""
+        sums: dict[str, np.ndarray] = {}
+        dur: dict[str, float] = {}
+        last: dict[str, float] = {}
+        order: list[str] = []
+        for h, (_t0, _t1, _old, new) in zip(self._history, segs):
+            h[5] = new
+            if new not in last:
+                order.append(new)
+            last[new] = max(last.get(new, -1e9), h[1])
+            if h[4] >= 0:
+                sums[new] = sums.get(new, 0.0) + h[2]
+                dur[new] = dur.get(new, 0.0) + (h[1] - h[0])
+        mem = float(max(1, self.config.speaker_memory))
+        by_id = {p.spk_id: p for p in self._prototypes}
+        for spk in order:
+            if spk not in sums:
+                continue
+            cent = _l2_normalize(np.asarray(sums[spk], dtype=np.float32))
+            p = by_id.get(spk)
+            if p is None:
+                self._touch += 1
+                p = _Prototype(spk_id=spk, centroid=cent, weight=1.0, last_end=last[spk], touch=self._touch)
+                self._prototypes.append(p)
+                by_id[spk] = p
+            p.centroid = cent
+            p.weight = min(dur[spk], mem)
+            p.last_end = max(p.last_end, last[spk])
+        if self._history:
+            self._last_spk = self._history[-1][5]
+        self._enforce_soft_cap()
 
     def find_turn_cut(
         self,

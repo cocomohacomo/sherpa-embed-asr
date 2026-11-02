@@ -124,10 +124,10 @@ void OnEvent(const AsrEvent* e, void*) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::cerr << "usage: asr_events_jsonl <wav> [--diarization] [--options k=v;..] [--chunk N]\n";
+    std::cerr << "usage: asr_events_jsonl <wav> [--diarization] [--options k=v;..] [--chunk N] [--export-dir DIR]\n";
     return 2;
   }
-  std::string options, model_dir, vad;
+  std::string options, model_dir, vad, export_dir;
   bool dia = false;
   int chunk = 1600;
   for (int i = 2; i < argc; ++i) {
@@ -137,6 +137,7 @@ int main(int argc, char** argv) {
     else if (a == "--chunk" && i + 1 < argc) chunk = std::atoi(argv[++i]);
     else if (a == "--model-dir" && i + 1 < argc) model_dir = argv[++i];
     else if (a == "--vad" && i + 1 < argc) vad = argv[++i];
+    else if (a == "--export-dir" && i + 1 < argc) export_dir = argv[++i];
   }
   AsrConfig cfg;
   asr_config_init_defaults(&cfg);
@@ -161,6 +162,15 @@ int main(int argc, char** argv) {
     }
   }
   asr_engine_flush(eng);
+  if (!export_dir.empty()) {
+    for (const char* fmt : {"json", "srt", "vtt", "txt"}) {
+      const int n = asr_engine_export(eng, fmt, nullptr, 0);
+      std::string buf(static_cast<size_t>(n) + 1, '\0');
+      asr_engine_export(eng, fmt, &buf[0], n + 1);
+      buf.resize(static_cast<size_t>(n));
+      std::ofstream(export_dir + "/transcript." + fmt, std::ios::binary) << buf;
+    }
+  }
   std::fprintf(stderr, "segments=%lld rtf=%.4f\n", static_cast<long long>(asr_engine_segment_count(eng)), asr_engine_rtf(eng));
   asr_engine_destroy(eng);
   return 0;

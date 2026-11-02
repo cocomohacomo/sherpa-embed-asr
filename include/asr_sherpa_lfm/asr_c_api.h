@@ -41,7 +41,8 @@ typedef enum AsrEventType {
   ASR_EVENT_RELABEL = 9    /* Phase 17 session re-labeling, one event per
                               labeled piece: t0/t1 = piece, spk_id = corrected
                               id, other_spk_id = live id, turn_index = piece
-                              index, speaker_count = pieces in this batch */
+                              index, speaker_count = pieces in this batch,
+                              text = "live" (periodic, Phase 19) or "final" */
 } AsrEventType;
 
 /*
@@ -105,6 +106,12 @@ typedef struct AsrEvent {
   int32_t backchannel;    /* FINAL/SPEAKER/TURN: aizuchi */
   const char* raw_text;   /* FINAL: text before punctuation / dictionary */
   const char* other_spk_id; /* OVERLAP: primary speaker */
+  /* ---- Phase 19 (appended; older readers ignore) -------------------- */
+  const double* char_times; /* FINAL: absolute start time (s) of each code
+                               point of raw_text that is not punctuation or
+                               whitespace; NULL / 0 when unavailable. Valid
+                               only during the callback. */
+  int32_t char_count;
 } AsrEvent;
 
 typedef void (*AsrEventCallback)(const AsrEvent* event, void* user_data);
@@ -137,6 +144,7 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   sticky_max_sec=2
  *   asr_unit=segment|piece  relabel_on_flush=1  relabel_threshold=0.55
  *   relabel_micro_threshold=0.7  relabel_min_cluster_sec=15
+ *   live_relabel_sec=30 (0 = off)
  *   dictionary=<suite term JSON>  hotwords_score=1.5 (0 = no decoder
  *   biasing)  max_active_paths=4
  *   change_detection=1 seg_overlap=1 seg_aizuchi=1
@@ -184,6 +192,17 @@ ASR_API int asr_engine_flush(AsrEngine* engine);
  * events, or -1.
  */
 ASR_API int asr_engine_relabel(AsrEngine* engine);
+
+/**
+ * Phase 19: export the session transcript (finals since the last
+ * asr_engine_transcript_clear, with corrected speakers from the latest
+ * relabel batch). format: "json" (with per-character times), "srt", "vtt"
+ * or "txt". Writes up to out_len-1 bytes + NUL and returns the full length
+ * in bytes (call with out=NULL to size the buffer), or -1 for a bad format.
+ */
+ASR_API int asr_engine_export(AsrEngine* engine, const char* format, char* out, int32_t out_len);
+/** Forget the collected transcript (new meeting). */
+ASR_API void asr_engine_transcript_clear(AsrEngine* engine);
 
 /** Reset VAD/ASR buffers; keeps loaded models. */
 ASR_API int asr_engine_reset(AsrEngine* engine);

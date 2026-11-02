@@ -99,6 +99,24 @@ def load_token_chars(tokens_path: str) -> set[str]:
     return chars
 
 
+def _new_transcript():  # noqa: ANN202
+    from .transcript import TranscriptStore
+
+    return TranscriptStore()
+
+
+def _char_stamps(raw_text: str, char_times, t0: float) -> list[dict]:  # noqa: ANN001
+    """[{"c": char, "t": absolute start}] for raw_text minus punctuation."""
+    if not char_times:
+        return []
+    from .punct_model import _STRIP
+
+    chars = [c for c in raw_text if c not in _STRIP and not c.isspace()]
+    if len(chars) != len(char_times):
+        return []
+    return [{"c": c, "t": t0 + float(t)} for c, t in zip(chars, char_times)]
+
+
 def provider_base(provider: str) -> str:
     """Return the EP name before an optional ``:config`` suffix."""
     return provider.split(":", 1)[0].strip().lower()
@@ -162,6 +180,7 @@ class AsrHarnessConfig:
     diarization_sticky_max_sec: float = 2.0
     diarization_relabel_threshold: float = 0.55
     diarization_relabel_micro_threshold: float = 0.7
+    diarization_live_relabel_sec: float = 30.0
     # Phase 11: split VAD segments at speaker changes (embedding backend).
     diarization_change_detection: bool = True
     diarization_change_threshold: float = 0.35
@@ -337,6 +356,9 @@ class AsrHarnessConfig:
             diarization_relabel_micro_threshold=float(
                 dia.get("relabel_micro_threshold", cls.diarization_relabel_micro_threshold)
             ),
+            diarization_live_relabel_sec=float(
+                dia.get("live_relabel_sec", cls.diarization_live_relabel_sec)
+            ),
             diarization_change_detection=bool(
                 dia.get("change_detection", cls.diarization_change_detection)
             ),
@@ -493,6 +515,7 @@ class AsrHarnessConfig:
             sticky_max_sec=self.diarization_sticky_max_sec,
             relabel_threshold=self.diarization_relabel_threshold,
             relabel_micro_threshold=self.diarization_relabel_micro_threshold,
+            live_relabel_sec=self.diarization_live_relabel_sec,
             embedding_model=self.embedding_model,
             sample_rate=self.sample_rate,
             change_detection=self.diarization_change_detection,
@@ -596,6 +619,7 @@ class _UtteranceJob:
     c1: int
     analysis: object = None
     segment_future: object = None
+    relabel: object = None
     pieces: list = field(default_factory=list)
     dia_wall: float = 0.0
     warning: Optional[str] = None
@@ -789,6 +813,8 @@ class SimulateStreamingAsr:
     _finalizer: Optional[_ParallelFinalizer] = field(default=None, init=False, repr=False)
     _dictionary: object = field(default=None, init=False, repr=False)
     _hotwords: str = field(default="", init=False, repr=False)
+    # Phase 19: session transcript (finals + latest relabel) for export.
+    transcript: "TranscriptStore" = field(default_factory=lambda: _new_transcript(), init=False, repr=False)
     _punct_model: object = field(default=None, init=False, repr=False)
     # Backend fallbacks decided at construction (reported on engine_ready).
     diarization_warnings: list[str] = field(
@@ -847,6 +873,8 @@ class SimulateStreamingAsr:
                 self._record_diagnostic(
                     Diagnostic(code, str(event.get("warning", "")), "engine")
                 )
+        if event.get("type") in ("final", "speaker_relabel"):
+            self.transcript.add_event(event)
         if self.on_event:
             self.on_event(event)
 
@@ -1355,7 +1383,8 @@ class SimulateStreamingAsr:
             while k < len(bounds) and t + shift >= bounds[k]:
                 k += 1
             texts[k] += ch
-            ptimes[k].append(t - pieces[k].lo / sr)
+            # float32 like the native split (identical exported times)
+            ptimes[k].append(float(np.float32(t - pieces[k].lo / sr)))
         total = sum(max(1, p.hi - p.lo) for p in pieces)
         for p, tx, tm in zip(pieces, texts, ptimes):
             p.text = tx.strip()
@@ -1424,6 +1453,14 @@ class SimulateStreamingAsr:
         if not pieces:
             pieces = [_JobPiece(0, audio.size, c0, c1, None, (), 0)]
         job.pieces = pieces
+        # Phase 19: periodic session re-clustering → live prototypes.
+        if isinstance(dia, OnlineSpeakerClusterer) and job.warning is None:
+            try:
+                segs = dia.maybe_live_relabel(job.audio_t0 + c1 / sr)
+            except Exception as exc:  # noqa: BLE001 — keep live labels
+                segs = None
+                job.warning = f"relabel_failed: {exc}"
+            job.relabel = segs
 
     def _emit_job(self, job: "_UtteranceJob") -> None:
         """Ordered: metrics + events for every piece of one utterance."""
@@ -1452,6 +1489,21 @@ class SimulateStreamingAsr:
                 speaker_count=p.speaker_count,
                 char_times=p.times,
             )
+        if job.relabel:
+            self._emit_relabel(job.relabel, final=False)
+
+    def _emit_relabel(self, segs: list, *, final: bool) -> list[dict]:
+        rows = [{"t0": t0, "t1": t1, "from": old, "to": new} for t0, t1, old, new in segs]
+        if rows:
+            self._emit(
+                {
+                    "type": "speaker_relabel",
+                    "segments": rows,
+                    "changed": sum(1 for x in rows if x["from"] != x["to"]),
+                    "final": final,
+                }
+            )
+        return rows
 
     def _emit_final(
         self,
@@ -1490,6 +1542,9 @@ class SimulateStreamingAsr:
             "audio_sec": audio_sec,
             "wall_sec": wall,
             "provider_used": self.provider_used,
+            # Phase 19: absolute start time of every non-punctuation char
+            # of raw_text (empty when the decoder gave no timestamps).
+            "chars": _char_stamps(raw_text, char_times, t0),
         }
         if self.diarizer is not None:
             final_ev["speaker"] = spk_id
@@ -1958,25 +2013,15 @@ class SimulateStreamingAsr:
         if not isinstance(dia, OnlineSpeakerClusterer):
             return []
         try:
-            segs = [
-                {"t0": t0, "t1": t1, "from": old, "to": new}
-                for t0, t1, old, new in dia.relabel()
-            ]
+            segs = dia.relabel()
         except Exception as exc:  # noqa: BLE001 — fail-open: keep live labels
             self._emit({"type": "metrics", "text": "relabel_failed", "warning": str(exc)})
             return []
-        if segs:
-            self._emit(
-                {
-                    "type": "speaker_relabel",
-                    "segments": segs,
-                    "changed": sum(1 for x in segs if x["from"] != x["to"]),
-                }
-            )
-        return segs
+        return self._emit_relabel(segs, final=True)
 
     def reset_diarization(self) -> None:
-        """Clear online speaker prototypes (new meeting / session)."""
+        """Clear online speaker prototypes and the transcript (new meeting)."""
+        self.transcript.clear()
         if self.diarizer is not None:
             self.diarizer.reset()
         self.turn_merger = SpeakerTurnMerger(self.config.turn_options())

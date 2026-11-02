@@ -160,6 +160,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "relabel_threshold") o->dia.relabel_threshold = static_cast<float>(d);
     else if (k == "relabel_micro_threshold") o->dia.relabel_micro_threshold = static_cast<float>(d);
     else if (k == "relabel_min_cluster_sec") o->dia.relabel_min_cluster_sec = static_cast<float>(d);
+    else if (k == "live_relabel_sec") o->dia.live_relabel_sec = static_cast<float>(d);
     else if (k == "asr_split_shift_sec") o->asr_split_shift_sec = d;
     else if (k == "turn_commit_window_sec") o->turn_commit_window_sec = d;
     else if (k == "turn_commit_threshold") o->turn_commit_threshold = static_cast<float>(d);
@@ -625,6 +626,28 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   ev.speaker_count = speaker_count;
   ev.overlapped = ov_t.empty() ? 0 : 1;
   ev.backchannel = bc ? 1 : 0;
+  /* Phase 19: absolute char times (python _char_stamps) */
+  std::vector<double> abs_times;
+  TranscriptSegmentNative tseg;
+  {
+    const std::u32string plain = PlainChars(raw);
+    if (!times.empty() && plain.size() == times.size()) {
+      abs_times.reserve(times.size());
+      for (size_t i = 0; i < times.size(); ++i) {
+        abs_times.push_back(t0 + static_cast<double>(times[i]));
+        tseg.chars.emplace_back(U32ToUtf8(plain.substr(i, 1)), abs_times.back());
+      }
+    }
+  }
+  ev.char_times = abs_times.empty() ? nullptr : abs_times.data();
+  ev.char_count = static_cast<int32_t>(abs_times.size());
+  tseg.start = speech_t0;
+  tseg.end = speech_t1;
+  tseg.text = text;
+  tseg.speaker_live = diarizer_ ? spk : std::string();
+  tseg.overlapped = !ov_t.empty();
+  tseg.backchannel = bc;
+  transcript_.AddFinal(std::move(tseg));
   Emit(ev);
 
   if (diarizer_) {
@@ -740,12 +763,16 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
       }
     }
   }
+  /* Phase 19 (python _label_job): periodic re-clustering → live prototypes */
+  std::vector<RelabelSegment> live;
+  const bool relabeled = diarizer_ && diarizer_->MaybeLiveRelabel(audio_t0 + c1 / sr, &live);
   for (size_t i = 0; i < pieces.size(); ++i) {
     const auto& p = pieces[i];
     EmitFinal(audio.data() + p.lo, p.hi - p.lo, audio_t0 + p.lo / sr, audio_t0 + p.hi / sr,
               audio_t0 + p.s_lo / sr, audio_t0 + p.s_hi / sr, p.spk, p.ovs, audio_t0, count,
               split.empty() ? nullptr : &split[i]);
   }
+  if (relabeled) EmitRelabel(live, false);
 }
 
 void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_start,
@@ -1004,6 +1031,18 @@ bool Engine::Flush() {
 int32_t Engine::Relabel() {
   if (!diarizer_) return 0;
   const std::vector<RelabelSegment> segs = diarizer_->Relabel();
+  EmitRelabel(segs, true);
+  return static_cast<int32_t>(segs.size());
+}
+
+bool Engine::ExportTranscript(const std::string& fmt, std::string* out) const {
+  return transcript_.Export(fmt, out);
+}
+
+void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch) {
+  if (segs.empty()) return;
+  transcript_.SetRelabel(segs);
+  const char* kind = final_batch ? "final" : "live";
   for (size_t i = 0; i < segs.size(); ++i) {
     AsrEvent ev{};
     ev.type = ASR_EVENT_RELABEL;
@@ -1014,9 +1053,9 @@ int32_t Engine::Relabel() {
     ev.turn_index = static_cast<int32_t>(i);
     ev.speaker_count = static_cast<int32_t>(segs.size());
     ev.provider_used = impl_->provider_used.c_str();
+    ev.text = kind;
     Emit(ev);
   }
-  return static_cast<int32_t>(segs.size());
 }
 
 bool Engine::Reset() {
@@ -1052,7 +1091,11 @@ struct AsrEngine {
 
 extern "C" {
 
-ASR_API const char* asr_version(void) { return "0.12.0-phase18"; }
+#ifndef ASR_SHERPA_LFM_VERSION_STRING
+#define ASR_SHERPA_LFM_VERSION_STRING "0.13.0-phase19"
+#endif
+/* Single source: CMake project(VERSION) → asr_version(), package config, .pc */
+ASR_API const char* asr_version(void) { return ASR_SHERPA_LFM_VERSION_STRING; }
 
 ASR_API void asr_config_init_defaults(AsrConfig* config) {
   if (!config) {
@@ -1172,6 +1215,22 @@ ASR_API int asr_engine_relabel(AsrEngine* engine) {
     return -1;
   }
   return engine->core.Relabel();
+}
+
+ASR_API int asr_engine_export(AsrEngine* engine, const char* format, char* out, int32_t out_len) {
+  if (!engine || !format) return -1;
+  std::string text;
+  if (!engine->core.ExportTranscript(format, &text)) return -1;
+  if (out && out_len > 0) {
+    const size_t n = std::min(text.size(), static_cast<size_t>(out_len - 1));
+    std::memcpy(out, text.data(), n);
+    out[n] = '\0';
+  }
+  return static_cast<int>(text.size());
+}
+
+ASR_API void asr_engine_transcript_clear(AsrEngine* engine) {
+  if (engine) engine->core.ClearTranscript();
 }
 
 ASR_API int asr_engine_reset(AsrEngine* engine) {

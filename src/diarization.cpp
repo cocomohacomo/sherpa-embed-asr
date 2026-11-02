@@ -218,6 +218,7 @@ void OnlineSpeakerClusterer::Reset() {
   dim_ = 0;
   history_.clear();
   micro_.clear();
+  last_live_relabel_ = 0.0;
 }
 
 void OnlineSpeakerClusterer::SetSoftCap(int32_t max_prototypes) {
@@ -294,7 +295,7 @@ void OnlineSpeakerClusterer::Record(const std::vector<float>& emb, double t0, do
       micro = static_cast<int32_t>(micro_.size()) - 1;
     }
   }
-  history_.push_back({t0, t1, std::move(e), spk, micro});
+  history_.push_back({t0, t1, std::move(e), spk, micro, spk});
 }
 
 std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
@@ -306,7 +307,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
   for (size_t i = 0; i < history_.size(); ++i)
     if (history_[i].micro >= 0) groups[static_cast<size_t>(history_[i].micro)].push_back(i);
   if (m == 0) {
-    for (const auto& h : history_) out.push_back({h.t0, h.t1, h.spk, h.spk});
+    for (const auto& h : history_) out.push_back({h.t0, h.t1, h.spk, h.current});
     return out;
   }
   auto dot = [](const std::vector<double>& a, const std::vector<double>& b) {
@@ -314,11 +315,10 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
     for (size_t i = 0; i < a.size(); ++i) s += a[i] * b[i];
     return s;
   };
+  /* average linkage from micro-cluster sums (python: M @ M.T) */
   std::vector<std::vector<double>> B(m, std::vector<double>(m, 0.0));
   for (size_t a = 0; a < m; ++a)
-    for (size_t b = 0; b < m; ++b)
-      for (size_t i : groups[a])
-        for (size_t j : groups[b]) B[a][b] += dot(history_[i].emb, history_[j].emb);
+    for (size_t b = 0; b < m; ++b) B[a][b] = dot(micro_[a], micro_[b]);
   std::vector<double> sizes(m);
   for (size_t a = 0; a < m; ++a) sizes[a] = static_cast<double>(groups[a].size());
   std::vector<size_t> alive(m);
@@ -366,9 +366,9 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
   for (const auto& h : history_) {
     if (h.micro < 0) continue;
     const int32_t c = cluster_of[static_cast<size_t>(h.micro)];
-    auto it = std::find_if(follow.begin(), follow.end(), [&](const auto& f) { return f.first == h.spk; });
+    auto it = std::find_if(follow.begin(), follow.end(), [&](const auto& f) { return f.first == h.current; });
     if (it == follow.end()) {
-      follow.push_back({h.spk, std::vector<double>(n_cl, 0.0)});
+      follow.push_back({h.current, std::vector<double>(n_cl, 0.0)});
       it = follow.end() - 1;
     }
     it->second[static_cast<size_t>(c)] += h.t1 - h.t0;
@@ -390,7 +390,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
   std::vector<int32_t> assign(history_.size());
   for (size_t i = 0; i < history_.size(); ++i) {
     const auto& h = history_[i];
-    const int32_t tgt = (h.micro < 0 && opt_.relabel_short_follow) ? target_of(h.spk) : -1;
+    const int32_t tgt = (h.micro < 0 && opt_.relabel_short_follow) ? target_of(h.current) : -1;
     if (h.micro >= 0) {
       assign[i] = cluster_of[static_cast<size_t>(h.micro)];
     } else if (tgt >= 0) {
@@ -411,7 +411,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
   /* cluster -> id: keep the online id sharing the most speech (one-to-one) */
   std::vector<std::pair<std::pair<int32_t, std::string>, double>> share;
   for (size_t i = 0; i < history_.size(); ++i) {
-    const std::pair<int32_t, std::string> key{assign[i], history_[i].spk};
+    const std::pair<int32_t, std::string> key{assign[i], history_[i].current};
     auto it = std::find_if(share.begin(), share.end(), [&](const auto& s) { return s.first == key; });
     if (it == share.end()) share.push_back({key, history_[i].t1 - history_[i].t0});
     else it->second += history_[i].t1 - history_[i].t0;
@@ -437,9 +437,73 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
     if (names[c].empty() && total[c] >= opt_.relabel_min_cluster_sec) names[c] = "spk_" + std::to_string(next_id_++);
   for (size_t i = 0; i < history_.size(); ++i) {
     const std::string& nm = names[static_cast<size_t>(assign[i])];
-    out.push_back({history_[i].t0, history_[i].t1, history_[i].spk, nm.empty() ? history_[i].spk : nm});
+    out.push_back({history_[i].t0, history_[i].t1, history_[i].spk, nm.empty() ? history_[i].current : nm});
   }
   return out;
+}
+
+bool OnlineSpeakerClusterer::MaybeLiveRelabel(double t_now, std::vector<RelabelSegment>* out) {
+  if (opt_.live_relabel_sec <= 0 || t_now - last_live_relabel_ < opt_.live_relabel_sec) return false;
+  int32_t long_pieces = 0;
+  for (const auto& h : history_) long_pieces += h.micro >= 0 ? 1 : 0;
+  if (long_pieces < opt_.live_relabel_min_pieces) return false;
+  last_live_relabel_ = t_now;
+  *out = Relabel();
+  ApplyRelabel(*out);
+  return true;
+}
+
+void OnlineSpeakerClusterer::ApplyRelabel(const std::vector<RelabelSegment>& segs) {
+  std::vector<std::string> order;
+  std::vector<std::vector<double>> sums;
+  std::vector<double> dur, last;
+  std::vector<bool> has_sum;
+  auto idx = [&](const std::string& id) -> size_t {
+    for (size_t i = 0; i < order.size(); ++i)
+      if (order[i] == id) return i;
+    order.push_back(id);
+    sums.emplace_back();
+    dur.push_back(0.0);
+    last.push_back(-1e9);
+    has_sum.push_back(false);
+    return order.size() - 1;
+  };
+  for (size_t i = 0; i < history_.size() && i < segs.size(); ++i) {
+    HistoryItem& h = history_[i];
+    h.current = segs[i].to;
+    const size_t k = idx(h.current);
+    last[k] = std::max(last[k], h.t1);
+    if (h.micro >= 0) {
+      if (!has_sum[k]) {
+        sums[k].assign(h.emb.size(), 0.0);
+        has_sum[k] = true;
+      }
+      for (size_t d = 0; d < h.emb.size(); ++d) sums[k][d] += h.emb[d];
+      dur[k] += h.t1 - h.t0;
+    }
+  }
+  const float mem = static_cast<float>(std::max(1, opt_.speaker_memory));
+  for (size_t k = 0; k < order.size(); ++k) {
+    if (!has_sum[k]) continue;
+    std::vector<float> cent(sums[k].begin(), sums[k].end());
+    L2Normalize(&cent);
+    const int i = IndexOf(order[k]);
+    if (i < 0) {
+      Prototype p;
+      p.spk_id = order[k];
+      p.centroid = cent;
+      p.weight = 1.f;
+      p.last_end = last[k];
+      p.touch = ++touch_;
+      prototypes_.push_back(std::move(p));
+    }
+    Prototype& p = prototypes_[static_cast<size_t>(i < 0 ? static_cast<int>(prototypes_.size()) - 1 : i)];
+    p.centroid = cent;
+    p.weight = std::min(static_cast<float>(dur[k]), mem);
+    p.last_end = std::max(p.last_end, last[k]);
+  }
+  if (!history_.empty()) last_spk_ = history_.back().current;
+  EnforceSoftCap();
 }
 
 std::vector<float> OnlineSpeakerClusterer::Embed(const float* samples,
