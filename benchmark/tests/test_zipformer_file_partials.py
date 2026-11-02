@@ -68,3 +68,55 @@ def test_transcribe_file_emits_partial_and_final_progress() -> None:
         if ev.get("type") == "partial":
             assert isinstance(ev.get("partial_text"), str)
             assert ev.get("partial_text")
+
+
+def test_file_partial_overrides_bounded_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Partials are UI-only and must not use the wall clock on file runs."""
+    from zipformer_pipeline import _file_partial_overrides
+
+    monkeypatch.delenv("ASR_BENCH_FILE_PARTIALS", raising=False)
+    assert _file_partial_overrides(False) == {"emit_partials": False}
+    ui = _file_partial_overrides(True)
+    assert ui["emit_partials"] is True
+    assert ui["partial_clock"] == "stream"
+    assert ui["partial_growth"] > 0
+    monkeypatch.setenv("ASR_BENCH_FILE_PARTIALS", "0")
+    assert _file_partial_overrides(True) == {"emit_partials": False}
+
+
+_TEST_WAVS = _MODEL.parent / "test_wavs"
+
+
+@pytest.mark.skipif(not _MODEL.is_file(), reason="zipformer model missing")
+@pytest.mark.skipif(not (_TEST_WAVS / "1.wav").is_file(), reason="model test_wavs missing")
+def test_file_partials_do_not_redecode_every_chunk(tmp_path: Path) -> None:
+    """Regression: wall-clock partials made file RTF O(utterance^2).
+
+    Continuous speech (no pauses) → long open utterances. Partials must
+    follow the geometric schedule (a few per final), not one per chunk,
+    and a run without a UI listener must not decode partials at all.
+    """
+    import numpy as np
+    import soundfile as sf
+
+    from zipformer_pipeline import ZipformerRealtimePipeline
+
+    clips = [sf.read(str(_TEST_WAVS / f"{i}.wav"), dtype="float32")[0] for i in range(1, 6)]
+    wav = tmp_path / "continuous.wav"
+    sf.write(str(wav), np.concatenate(clips), 16000)
+
+    pipe = ZipformerRealtimePipeline(device="CPU", root=_ROOT, enable_diarization=False)
+    pipe.start_warmup().result(timeout=180)
+
+    pipe.transcribe_file(wav)
+    assert pipe.stats.partial_calls == 0
+
+    events: list[dict] = []
+    result = pipe.transcribe_file(wav, on_progress=events.append)
+    finals = max(1, len(result.segments))
+    assert pipe.stats.partial_calls >= sum(1 for e in events if e["type"] == "partial")
+    # Wall-clock cadence produced ~5+ partials per final here.
+    assert pipe.stats.partial_calls <= 3 * finals
+    # Engine config is restored for the live path.
+    assert pipe.streaming_engine.config.partial_clock == "wall"
+    assert pipe.streaming_engine.config.partial_growth == 0.0

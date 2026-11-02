@@ -514,12 +514,15 @@ class ZipformerRealtimePipeline:
             clear_run()
         self.drain_live_finals()
         box: list[TranscriptSegment] = []
-        # Ensure file path emits interim Offline refreshes for the UI.
+        # Interim refreshes only when a UI listens, on a bounded schedule
+        # (see ``_file_partial_overrides``); saved values restored below.
         cfg = getattr(engine, "config", None)
-        saved_partials: bool | None = None
-        if cfg is not None and hasattr(cfg, "emit_partials"):
-            saved_partials = bool(cfg.emit_partials)
-            cfg.emit_partials = True
+        saved_cfg: dict[str, Any] = {}
+        if cfg is not None:
+            for key, value in _file_partial_overrides(on_progress is not None).items():
+                if hasattr(cfg, key):
+                    saved_cfg[key] = getattr(cfg, key)
+                    setattr(cfg, key, value)
 
         def _notify(kind: str, text: str, t0: float, t1: float) -> None:
             if on_progress is None:
@@ -563,8 +566,8 @@ class ZipformerRealtimePipeline:
         finally:
             # Always restore live handler (flush() also resets PCM state).
             engine.on_event = previous or self._on_live_event
-            if cfg is not None and saved_partials is not None:
-                cfg.emit_partials = saved_partials
+            for key, value in saved_cfg.items():
+                setattr(cfg, key, value)
             self.drain_live_finals()
         wall = time.monotonic() - t0
         audio_sec = len(pcm) / 16000.0
@@ -580,6 +583,8 @@ class ZipformerRealtimePipeline:
             diarize=_stage_sec(dia_wall),
             polish=_stage_sec(punct_wall),
             vad=0.0,
+            partial=float(getattr(metrics, "partial_wall_sec", 0.0) or 0.0),
+            partial_calls=int(getattr(metrics, "partial_calls", 0) or 0),
             total=max(wall, asr_wall + dia_wall),
             audio_seconds=audio_sec,
             asr_calls=max(1, len(box)),
@@ -606,6 +611,32 @@ class ZipformerRealtimePipeline:
         self._closed = True
         self.ready = False
         self.streaming_engine = None
+
+
+# File runs feed PCM much faster than real time, so the engine's default
+# wall-clock cadence (one partial per 0.2 s of *wall*) re-decodes the whole
+# open utterance after almost every chunk: O(length^2) work that dominated
+# file RTF on slow CPUs (measured 7x the final decode). Use the audio clock
+# with geometric growth instead: partial work stays <= ~1x the final decode.
+_FILE_PARTIAL_INTERVAL_SEC = 3.0
+_FILE_PARTIAL_GROWTH = 1.0
+
+
+def _file_partial_overrides(ui_listening: bool) -> dict[str, Any]:
+    """Engine config for a file run.
+
+    No listener → no partials (they are UI-only). ``ASR_BENCH_FILE_PARTIALS=0``
+    turns them off even with a UI (pure final-decode RTF).
+    """
+    env = os.environ.get("ASR_BENCH_FILE_PARTIALS", "").strip().lower()
+    if not ui_listening or env in ("0", "false", "no", "off"):
+        return {"emit_partials": False}
+    return {
+        "emit_partials": True,
+        "partial_clock": "stream",
+        "partial_interval_sec": _FILE_PARTIAL_INTERVAL_SEC,
+        "partial_growth": _FILE_PARTIAL_GROWTH,
+    }
 
 
 def zipformer_pipeline_factory(

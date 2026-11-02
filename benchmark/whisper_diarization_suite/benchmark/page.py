@@ -657,7 +657,8 @@ function stagesTable(table, stages) {
   if (!stages) { table.replaceChildren(); return; }
   const names = {audio: "処理した音声", total: "処理の合計", asr: "ASR（文字起こし）", asr_calls: "ASR の回数",
     diarize: "話者分離", diarize_wait: "話者分離の待ち", vad: "VAD", condition: "前処理", polish: "整形（句読点など）",
-    segment: "切り出し", slices: "切片の数", rtf: "RTF（処理 / 音声）"};
+    segment: "切り出し", slices: "切片の数", partial: "途中表示（partial）", partial_calls: "途中表示の回数",
+    rtf: "RTF（処理 / 音声）"};
   table.replaceChildren(...Object.entries(names).filter(([k]) => k in stages).map(([k, label]) =>
     el("tr", {}, el("th", {}, label), el("td", {class: "num"}, String(stages[k])))));
 }
