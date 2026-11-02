@@ -69,6 +69,9 @@ struct EngineOptionsNative {
   std::string embedding_model = "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx";
   std::string segmentation_model = "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx";
   double early_commit_quiet_db = 35.0;
+  /* Noise-adaptive pause depth: min(quiet_db, rel * (p90 - p5)); 0 = fixed
+   * dB only (python early_commit_quiet_rel, docs/EARLY_COMMIT_NOISE.md). */
+  double early_commit_quiet_rel = 0.5;
   double early_commit_sec = 8.0;
   double early_commit_guard_sec = 1.0;
   float vad_threshold = 0.35f;
@@ -142,6 +145,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "early_commit_sec") o->early_commit_sec = d;
     else if (k == "early_commit_guard_sec") o->early_commit_guard_sec = d;
     else if (k == "early_commit_quiet_db") o->early_commit_quiet_db = d;
+    else if (k == "early_commit_quiet_rel") o->early_commit_quiet_rel = d;
     else if (k == "early_commit_force_factor") o->early_commit_force_factor = d;
     else if (k == "pause_change_threshold") o->dia.pause_change_threshold = static_cast<float>(d);
     else if (k == "vad_threshold") o->vad_threshold = static_cast<float>(d);
@@ -847,10 +851,18 @@ void Engine::MaybeEarlyCommit(int64_t end) {
   const int32_t kmin = static_cast<int32_t>(std::min_element(sm.begin(), sm.end()) - sm.begin());
   std::vector<double> sorted = db;
   std::sort(sorted.begin(), sorted.end());
-  const double pos = 0.9 * (nf - 1);
-  const size_t pl = static_cast<size_t>(std::floor(pos));
-  const double p90 = sorted[pl] + (sorted[std::min(sorted.size() - 1, pl + 1)] - sorted[pl]) * (pos - pl);
-  const bool quiet = sm[static_cast<size_t>(kmin)] < p90 - impl_->opt.early_commit_quiet_db;
+  /* numpy.percentile (linear interpolation) */
+  auto pct = [&](double q) {
+    const double ps = q * (nf - 1);
+    const size_t i0 = static_cast<size_t>(std::floor(ps));
+    const size_t i1 = std::min(sorted.size() - 1, i0 + 1);
+    return sorted[i0] + (sorted[i1] - sorted[i0]) * (ps - static_cast<double>(i0));
+  };
+  const double p90 = pct(0.9);
+  double depth = impl_->opt.early_commit_quiet_db;
+  if (impl_->opt.early_commit_quiet_rel > 0)
+    depth = std::min(depth, impl_->opt.early_commit_quiet_rel * (p90 - pct(0.05)));
+  const bool quiet = sm[static_cast<size_t>(kmin)] < p90 - depth;
   const double factor = impl_->opt.early_commit_force_factor;
   const bool forced = factor > 0 && end - start >= static_cast<int64_t>(factor * limit * sr);
   if (!quiet && !forced) return;

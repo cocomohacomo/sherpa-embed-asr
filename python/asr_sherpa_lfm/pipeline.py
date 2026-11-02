@@ -217,6 +217,12 @@ class AsrHarnessConfig:
     early_commit_guard_sec: float = 1.0
     # A cut needs a 0.12 s stretch this many dB below the loud level (p90).
     early_commit_quiet_db: float = 35.0
+    # Noise-adaptive pause test: required depth is also capped at this
+    # fraction of the window's dynamic range (p90 - p5). In noise no
+    # stretch is 35 dB down, so cuts were forced mid-sentence at 1.5x and
+    # the multi-sentence final dropped words (docs/EARLY_COMMIT_NOISE.md).
+    # Clean audio keeps the 35 dB rule. 0 = fixed dB only (<= this change).
+    early_commit_quiet_rel: float = 0.5
     # Force a cut at the quietest point once the utterance reaches
     # factor x early_commit_sec even without a real pause (0 = never).
     early_commit_force_factor: float = 1.5
@@ -453,6 +459,9 @@ class AsrHarnessConfig:
             ),
             early_commit_quiet_db=float(
                 data.get("early_commit_quiet_db", cls.early_commit_quiet_db)
+            ),
+            early_commit_quiet_rel=float(
+                data.get("early_commit_quiet_rel", cls.early_commit_quiet_rel)
             ),
             early_commit_force_factor=float(
                 data.get("early_commit_force_factor", cls.early_commit_force_factor)
@@ -1901,7 +1910,12 @@ class SimulateStreamingAsr:
         win = max(1, int(round(0.12 / 0.02)))
         smooth = np.convolve(db, np.ones(win) / win, mode="same")
         k = int(np.argmin(smooth))
-        quiet = smooth[k] < float(np.percentile(db, 90)) - float(cfg.early_commit_quiet_db)
+        p90 = float(np.percentile(db, 90))
+        depth = float(cfg.early_commit_quiet_db)
+        rel = float(cfg.early_commit_quiet_rel)
+        if rel > 0:
+            depth = min(depth, rel * (p90 - float(np.percentile(db, 5))))
+        quiet = smooth[k] < p90 - depth
         factor = float(cfg.early_commit_force_factor)
         forced = factor > 0 and end - start >= int(factor * limit * sr)
         if not (quiet or forced):
