@@ -31,6 +31,20 @@ WAVS = [
 ]
 
 
+def _native_has_sherpa() -> bool:
+    """build/ was configured with the sherpa-onnx C API (not the ABI shell)."""
+    cache = REPO / "build" / "CMakeCache.txt"
+    if not cache.is_file():
+        return False
+    for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("SHERPA_ONNX_C_API_LIB:"):
+            return not line.rstrip().endswith("NOTFOUND")
+    return False
+
+
+NATIVE_ASR = BIN.is_file() and _native_has_sherpa()
+
+
 def _sherpa_lib() -> str:
     spec = importlib.util.find_spec("sherpa_onnx")
     return str(Path(spec.origin).parent / "lib") if spec and spec.origin else ""
@@ -117,7 +131,7 @@ def _rows_python(wav: Path, dictionary: str = "", overrides: dict | None = None)
 
 
 @unittest.skipUnless(
-    BIN.is_file() and EMB.is_file() and SEG.is_file() and ASR.is_file(),
+    NATIVE_ASR and EMB.is_file() and SEG.is_file() and ASR.is_file(),
     "native build or models missing",
 )
 class NativeEquivalenceTests(unittest.TestCase):
@@ -190,7 +204,7 @@ def write_noisy_session_wav(path: Path, snr_db: float = 10.0) -> None:
 
 
 @unittest.skipUnless(
-    BIN.is_file() and EMB.is_file() and SEG.is_file() and (ASR.parent / "test_wavs/5.wav").is_file(),
+    NATIVE_ASR and EMB.is_file() and SEG.is_file() and (ASR.parent / "test_wavs/5.wav").is_file(),
     "native build or models missing",
 )
 class NoisySessionParityTests(unittest.TestCase):
@@ -208,7 +222,7 @@ class NoisySessionParityTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    BIN.is_file() and EMB.is_file() and SEG.is_file() and (ASR.parent / "test_wavs/3.wav").is_file(),
+    NATIVE_ASR and EMB.is_file() and SEG.is_file() and (ASR.parent / "test_wavs/3.wav").is_file(),
     "native build or models missing",
 )
 class TurnCommitTests(unittest.TestCase):
@@ -240,7 +254,7 @@ class TurnCommitTests(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    BIN.is_file() and EMB.is_file() and SEG.is_file() and (ASR.parent / "test_wavs/3.wav").is_file(),
+    NATIVE_ASR and EMB.is_file() and SEG.is_file() and (ASR.parent / "test_wavs/3.wav").is_file(),
     "native build or models missing",
 )
 class SegmentDecodeTests(unittest.TestCase):
