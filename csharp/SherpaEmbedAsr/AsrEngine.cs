@@ -50,13 +50,21 @@ public sealed class AsrEngine : IDisposable
     /// <summary>Apply a suite-format term dictionary (aliases + katakana fuzzy).</summary>
     public static string ApplyDictionary(string dictionaryPath, string text)
     {
-        var buf = new byte[Math.Max(256, Encoding.UTF8.GetByteCount(text) * 4 + 64)];
-        var n = NativeMethods.asr_dictionary_apply(dictionaryPath, text, buf, buf.Length);
-        if (n < 0)
+        var size = Math.Max(256, Encoding.UTF8.GetByteCount(text) * 4 + 64);
+        while (true)
         {
-            throw new InvalidOperationException(NativeMethods.Utf8ZToString(buf));
+            var buf = new byte[size];
+            var n = NativeMethods.asr_dictionary_apply(dictionaryPath, text, buf, buf.Length);
+            if (n < 0)
+            {
+                throw new InvalidOperationException(NativeMethods.Utf8ZToString(buf));
+            }
+            if (n < buf.Length)
+            {
+                return Encoding.UTF8.GetString(buf, 0, n);
+            }
+            size = n + 1; // result longer than the guess (long terms): retry
         }
-        return NativeMethods.Utf8ZToString(buf);
     }
 
     public static bool PolishAvailable => NativeMethods.asr_polish_available() != 0;
@@ -124,9 +132,22 @@ public sealed class AsrEngine : IDisposable
         {
             throw new ArgumentException($"unknown transcript format: {format}", nameof(format));
         }
-        var buf = new byte[n + 1];
-        NativeMethods.asr_engine_export(_handle, format, buf, buf.Length);
-        return Encoding.UTF8.GetString(buf, 0, n);
+        // A final can arrive between the size query and the copy: retry
+        // until the whole transcript fitted (never return a cut-off one).
+        while (true)
+        {
+            var buf = new byte[n + 1];
+            var m = NativeMethods.asr_engine_export(_handle, format, buf, buf.Length);
+            if (m < 0)
+            {
+                throw new ArgumentException($"unknown transcript format: {format}", nameof(format));
+            }
+            if (m < buf.Length)
+            {
+                return Encoding.UTF8.GetString(buf, 0, m);
+            }
+            n = m;
+        }
     }
 
     /// <summary>Forget the collected transcript (new meeting).</summary>

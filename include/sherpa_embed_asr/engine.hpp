@@ -64,6 +64,8 @@ class Engine {
                     const std::string& error);
 
   const char* LastError() const { return last_error_.c_str(); }
+  /** C ABI guard: record a native exception for asr_engine_last_error(). */
+  void SetLastError(std::string message) { last_error_ = std::move(message); }
   const EngineStats& Stats() const { return stats_; }
   double Rtf() const;
 

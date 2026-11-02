@@ -45,7 +45,7 @@ C:\py311\python.exe -m pip install sounddevice
 | `zipformer_pipeline.py` | `EngineHost` 向け RealtimePipeline（`SimulateStreamingAsr` を駆動） |
 | `whisper_diarization_suite/benchmark/` | suite UI（engine/gui/console/server） |
 | `whisper_diarization_suite/*.py` | suite 依存の薄いシム |
-| `launchers/*.cmd` | 配布ルート用 |
+| `launchers/*.cmd` | 配布ルート用。共通の環境設定（モデルパス・同梱 Python）は `_resolve_root.cmd` |
 | `run_benchmark.py` / `.ps1` | 軽量 RTF CLI（`compare.json` / `.csv` / `report.html`。既定 CPU） |
 | `ui/static/index.html` | `compare.json` のオフラインビューア |
 | `licenses/` | MIT / Silero / 第三者注意 |
