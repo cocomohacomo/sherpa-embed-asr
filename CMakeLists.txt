@@ -22,10 +22,13 @@ endif()
 if(SHERPA_ONNX_ROOT)
   set(_sherpa_inc "${SHERPA_ONNX_ROOT}/include")
   set(_sherpa_lib_dir "${SHERPA_ONNX_ROOT}/lib")
+  # NO_CMAKE_FIND_ROOT_PATH: absolute SHERPA_ONNX_ROOT must not be re-rooted
+  # under the MinGW sysroot when cross-compiling Windows from Linux.
   find_library(SHERPA_ONNX_C_API_LIB
     NAMES sherpa-onnx-c-api sherpa_onnx_c_api
     PATHS "${_sherpa_lib_dir}"
-    NO_DEFAULT_PATH)
+    NO_DEFAULT_PATH
+    NO_CMAKE_FIND_ROOT_PATH)
   if(SHERPA_ONNX_C_API_LIB AND EXISTS "${_sherpa_inc}/sherpa-onnx/c-api/c-api.h")
     set(ASR_SHERPA_LFM_HAS_SHERPA 1)
     message(STATUS "sherpa-onnx found at ${SHERPA_ONNX_ROOT}")
@@ -96,8 +99,12 @@ if(ASR_SHERPA_LFM_BUILD_APPS)
   add_executable(asr_bundle_check apps/asr_bundle_check.cpp)
   target_link_libraries(asr_bundle_check PRIVATE asr_sherpa_lfm)
   # Dev tool (not installed): train / apply the punctuation model.
-  add_executable(punct_loglinear_tool apps/punct_loglinear_tool.cpp)
-  target_link_libraries(punct_loglinear_tool PRIVATE asr_sherpa_lfm)
+  # Windows DLLs only export the C ABI (ASR_API); C++ LogLinearPunct
+  # symbols are not visible to a separate EXE — keep this tool Unix-only.
+  if(NOT WIN32)
+    add_executable(punct_loglinear_tool apps/punct_loglinear_tool.cpp)
+    target_link_libraries(punct_loglinear_tool PRIVATE asr_sherpa_lfm)
+  endif()
   if(MSVC)
     target_compile_options(asr_demo_file PRIVATE /utf-8)
   endif()
@@ -111,9 +118,17 @@ if(TARGET asr_events_jsonl)
                         PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
   install(TARGETS asr_demo_file asr_events_jsonl asr_bundle_check RUNTIME DESTINATION bin)
 endif()
-if(NOT UNIX)
-  target_link_libraries(asr_sherpa_lfm PRIVATE)
-else()
+if(WIN32)
+  # MinGW ignores MSVC `#pragma comment(lib, ...)`; link WinHTTP / Winsock
+  # explicitly for polish.cpp (llama-server HTTP client).
+  target_link_libraries(asr_sherpa_lfm PRIVATE winhttp ws2_32)
+  if(MINGW)
+    # Append after objects so -Bstatic wins over the earlier -Bdynamic from
+    # toolchain INIT flags; avoids a runtime dep on libwinpthread-1.dll.
+    target_link_libraries(asr_sherpa_lfm PRIVATE
+      -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic)
+  endif()
+elseif(UNIX)
   target_link_libraries(asr_sherpa_lfm PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
@@ -124,6 +139,12 @@ install(TARGETS asr_sherpa_lfm EXPORT asr_sherpa_lfmTargets
   INCLUDES DESTINATION include)
 set_target_properties(asr_sherpa_lfm PROPERTIES
   VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR})
+if(WIN32)
+  # Match C# P/Invoke name asr_sherpa_lfm.dll (MinGW would otherwise emit
+  # libasr_sherpa_lfm.dll).
+  set_target_properties(asr_sherpa_lfm PROPERTIES PREFIX "" OUTPUT_NAME
+                        "asr_sherpa_lfm")
+endif()
 
 # CMake package + pkg-config (Phase 19): find_package(asr_sherpa_lfm) or
 # `pkg-config --cflags --libs asr-sherpa-lfm` against the unpacked bundle.

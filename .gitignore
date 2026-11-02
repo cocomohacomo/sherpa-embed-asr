@@ -63,7 +63,10 @@ Desktop.ini
 third_party/onnxruntime*/
 third_party/openvino*/
 third_party/sherpa-onnx/
+third_party/sherpa-onnx-v*/
 third_party/sherpa_openvino/
+third_party/vc_redist*
+third_party/wine-vc/
 third_party/*.nupkg
 third_party/nuget-tmp/
 

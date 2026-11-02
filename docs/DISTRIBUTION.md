@@ -2,7 +2,8 @@
 
 ## What ships
 
-`scripts/pack_distro.sh` / `scripts/windows/pack_distro.ps1` stage:
+`scripts/pack_distro.sh` / `scripts/windows/pack_distro.ps1` /
+`scripts/pack_distro_windows_cross.sh` (Linux → Windows x64 MinGW) stage:
 
 ```text
 dist/asr-sherpa-lfm/

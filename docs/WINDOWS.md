@@ -20,6 +20,17 @@ python -m pip install -e ".\python[cer]"
 # または .\asr-bench-web.cmd / .\asr-bench-console.cmd / .\asr-bench.cmd
 ```
 
+## Prebuilt Windows zip (from Linux CI / cloud)
+
+On a Linux host with MinGW-w64:
+
+```bash
+./scripts/pack_distro_windows_cross.sh
+# → dist/asr-sherpa-lfm-0.13.0-phase19-windows-x64.zip
+```
+
+Unpack on the PC, then run `bin\asr_bundle_check.exe`. Requires **VC++ 2015–2022 x64** redistributable (`https://aka.ms/vs/17/release/vc_redist.x64.exe`) for `onnxruntime.dll`. Native `pack_distro.ps1` embeds those CRT DLLs when packing on Windows.
+
 ## Same-machine vs whisper-diarization-suite
 
 Set the suite checkout (often nearby under `D:\DX\`):

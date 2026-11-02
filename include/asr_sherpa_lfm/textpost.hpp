@@ -14,6 +14,7 @@
 #ifndef ASR_SHERPA_LFM_TEXTPOST_HPP_
 #define ASR_SHERPA_LFM_TEXTPOST_HPP_
 
+#include <cstdint>
 #include <string>
 #include <unordered_set>
 #include <utility>
