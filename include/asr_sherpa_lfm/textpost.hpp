@@ -46,6 +46,8 @@ std::unordered_set<char32_t> LoadTokenChars(const std::string& tokens_path);
 int32_t EditDistance(const std::u32string& a, const std::u32string& b, int32_t limit);
 std::u32string Utf8ToU32(const std::string& s);
 std::string U32ToUtf8(const std::u32string& u);
+/** Kanji numerals → digits (python textpost.convert_numerals, numerals=digits). */
+std::string ConvertNumerals(const std::string& text);
 
 }  // namespace asr_sherpa_lfm
 

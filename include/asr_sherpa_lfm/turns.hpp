@@ -75,7 +75,10 @@ class PunctModelNative {
   bool IsLogLinear() const { return loglinear_.Loaded(); }
   LogLinearPunctParams loglinear_params;
   /** text: raw ASR output; char_times: start time per non-punct char. */
-  std::string Punctuate(const std::string& text, const std::vector<float>& char_times) const;
+  /** cut: the text stops at a commit cut — end mark only if the end model
+   *  favours a sentence end (python punctuate(cut=True)). */
+  std::string Punctuate(const std::string& text, const std::vector<float>& char_times,
+                        bool cut = false) const;
   /** Sentence-end probability after @p left (python PunctModel._end_prob). */
   double EndProb(const std::u32string& left, int32_t* evidence = nullptr) const;
 
@@ -86,6 +89,7 @@ class PunctModelNative {
   int32_t final_min_evidence = 30;
   bool final_comma = true;
   int32_t min_count = 2;
+  double cut_end_threshold = -4.0;
 
  private:
   bool loaded_ = false;

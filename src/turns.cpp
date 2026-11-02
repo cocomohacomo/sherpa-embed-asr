@@ -154,13 +154,14 @@ double PunctModelNative::EndProb(const std::u32string& left, int32_t* evidence) 
   return p;
 }
 
-std::string PunctModelNative::Punctuate(const std::string& text, const std::vector<float>& times) const {
+std::string PunctModelNative::Punctuate(const std::string& text, const std::vector<float>& times,
+                                        bool cut) const {
   if (loglinear_.Loaded()) {
     std::u32string plain;
     std::vector<int> labels;
     LogLinearPunct::Boundaries(ToU32(text), &plain, &labels);
     if (plain.empty()) return TrimAscii(text);
-    return ToU8(loglinear_.Punctuate(plain, times, loglinear_params, true));
+    return ToU8(loglinear_.Punctuate(plain, times, loglinear_params, true, cut));
   }
   std::u32string plain;
   for (char32_t c : ToU32(text))
@@ -193,6 +194,11 @@ std::string PunctModelNative::Punctuate(const std::string& text, const std::vect
     }
   }
   const std::string result = ToU8(out);
+  if (cut) {
+    const double pe = EndProb(plain);
+    const double lo = std::log(std::max(pe, 1e-6) / std::max(1.0 - pe, 1e-6));
+    return lo > cut_end_threshold ? PunctuateRule(result) : result;
+  }
   const std::string ruled = PunctuateRule(result);
   if (!final_comma || (ruled.size() >= 3 && ruled.compare(ruled.size() - 3, 3, "？") == 0)) return ruled;
   int32_t ev = 0;

@@ -99,7 +99,12 @@ struct EngineOptionsNative {
   bool sentence_commit = false; /* no gain measured (docs/PHASE16) */
   bool turn_commit = true;
   /* Phase 17: asr_unit=segment|piece, asr_split_shift_sec */
-  bool segment_decode = true;
+  /* asr_unit=piece (default): decode every speaker piece; segment = one
+   * decode split by char time (late sentence-final stamps moved 「ます」 to
+   * the next speaker; docs/SPEAKER_SPLIT_PUNCT.md). */
+  bool segment_decode = false;
+  bool numerals_digits = true; /* numerals=digits|kanji (python convert_numerals) */
+  double punct_cut_end_threshold = -4.0;
   bool relabel_on_flush = true;
   double asr_split_shift_sec = 0.0;
   double turn_commit_window_sec = 1.5;
@@ -164,7 +169,9 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "partial_clock") o->partial_stream_clock = v == "stream";
     else if (k == "sentence_commit") o->sentence_commit = ParseBool(v);
     else if (k == "turn_commit") o->turn_commit = ParseBool(v);
-    else if (k == "asr_unit") o->segment_decode = v != "piece";
+    else if (k == "asr_unit") o->segment_decode = v == "segment";
+    else if (k == "numerals") o->numerals_digits = v != "kanji";
+    else if (k == "punct_cut_end_threshold") o->punct_cut_end_threshold = d;
     else if (k == "relabel_on_flush") o->relabel_on_flush = ParseBool(v);
     else if (k == "relabel_threshold") o->dia.relabel_threshold = static_cast<float>(d);
     else if (k == "relabel_micro_threshold") o->dia.relabel_micro_threshold = static_cast<float>(d);
@@ -335,6 +342,8 @@ bool Engine::Init(const AsrConfig& config, const char* options) {
   if (impl_->opt.punctuation == 2) {
     std::string perr;
     if (!impl_->punct.Load(impl_->opt.punct_model, &perr)) warn += "punct_model_missing: " + perr + "; ";
+    impl_->punct.cut_end_threshold = impl_->opt.punct_cut_end_threshold;
+    impl_->punct.loglinear_params.cut_end_threshold = impl_->opt.punct_cut_end_threshold;
   }
   if (!impl_->opt.dictionary.empty()) {
     std::string derr;
@@ -553,9 +562,10 @@ void Engine::DecodePartial(const std::vector<float>& pcm, double t0, double t1, 
     impl_->partial_origin = -1;
   }
   const double audio_sec = static_cast<double>(pcm.size()) / kSampleRate;
+  const std::string shown = impl_->opt.numerals_digits ? ConvertNumerals(text) : text;
   AsrEvent ev{};
   ev.type = ASR_EVENT_PARTIAL;
-  ev.text = text.c_str();
+  ev.text = shown.c_str();
   ev.t0_sec = t0;
   ev.t1_sec = t1;
   ev.audio_sec = audio_sec;
@@ -586,7 +596,7 @@ void Engine::EmitTurns(const std::vector<TurnEventNative>& evs) {
 void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, double speech_t0,
                        double speech_t1, const std::string& spk,
                        const std::vector<OverlapRange>& overlaps, double base_t0,
-                       int32_t speaker_count, const Decoded* pre) {
+                       int32_t speaker_count, const Decoded* pre, bool cut_end) {
   double wall = 0.0;
   std::vector<float> times;
   std::string raw;
@@ -600,9 +610,10 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   std::string text;
   /* Same order as python _postprocess_text. */
   const TermDictionaryNative& dict = impl_->dictionary;
-  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = dict.Apply(impl_->punct.Punctuate(raw, times));
-  else if (impl_->opt.punctuation >= 1) text = PunctuateRule(dict.Apply(raw));
+  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end));
+  else if (impl_->opt.punctuation >= 1 && !cut_end) text = PunctuateRule(dict.Apply(raw));
   else text = dict.Apply(TrimAscii(raw));
+  if (impl_->opt.numerals_digits) text = ConvertNumerals(text);
   const double audio_sec = static_cast<double>(n) / kSampleRate;
   stats_.audio_sec_total += audio_sec;
   stats_.wall_sec_total += wall;
@@ -708,7 +719,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
 }
 
 void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, double speech_t0,
-                           double speech_t1) {
+                           double speech_t1, bool cut_end) {
   if (audio.empty()) return;
   const double sr = kSampleRate;
   const int32_t n = static_cast<int32_t>(audio.size());
@@ -789,13 +800,13 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
     const auto& p = pieces[i];
     EmitFinal(audio.data() + p.lo, p.hi - p.lo, audio_t0 + p.lo / sr, audio_t0 + p.hi / sr,
               audio_t0 + p.s_lo / sr, audio_t0 + p.s_hi / sr, p.spk, p.ovs, audio_t0, count,
-              split.empty() ? nullptr : &split[i]);
+              split.empty() ? nullptr : &split[i], cut_end || i + 1 < pieces.size());
   }
   if (relabeled) EmitRelabel(live, false);
 }
 
 void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_start,
-                          int64_t pad_end, const std::vector<float>* fallback) {
+                          int64_t pad_end, const std::vector<float>* fallback, bool cut_end) {
   const double sr = kSampleRate;
   std::vector<float> audio = impl_->ring.Slice(pad_start, pad_end);
   if ((impl_->ring.Start() > core_start || audio.empty()) && fallback) {
@@ -806,7 +817,7 @@ void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_star
     pad_start = std::max(pad_start, impl_->ring.Start());
   }
   FinalizeAudio(audio, pad_start / sr, core_start / sr,
-                std::min(core_end, pad_start + static_cast<int64_t>(audio.size())) / sr);
+                std::min(core_end, pad_start + static_cast<int64_t>(audio.size())) / sr, cut_end);
 }
 
 void Engine::MaybeEarlyCommit(int64_t end) {
@@ -867,7 +878,7 @@ void Engine::MaybeEarlyCommit(int64_t end) {
   const bool forced = factor > 0 && end - start >= static_cast<int64_t>(factor * limit * sr);
   if (!quiet && !forced) return;
   const int64_t cut = lo + static_cast<int64_t>(kmin) * frame + frame / 2;
-  FinalizeSpan(start, cut, TakePreroll(start), cut, nullptr);
+  FinalizeSpan(start, cut, TakePreroll(start), cut, nullptr, true);
   impl_->committed = cut;
   impl_->buffer_start = cut;
   impl_->partial_t0 = cut / sr;
@@ -901,7 +912,7 @@ void Engine::MaybeTurnCommit(int64_t end) {
   if (cut < 0) return;
   const int64_t abs_cut = start + cut;
   /* Head pads into the pause; the rest gets the pause as pre-roll. */
-  FinalizeSpan(start, abs_cut, TakePreroll(start), std::max(abs_cut, start + p_hi), nullptr);
+  FinalizeSpan(start, abs_cut, TakePreroll(start), std::max(abs_cut, start + p_hi), nullptr, true);
   impl_->preroll_from = std::min(abs_cut, start + p_lo);
   impl_->committed = abs_cut;
   impl_->buffer_start = abs_cut;
