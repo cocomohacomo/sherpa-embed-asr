@@ -539,6 +539,16 @@ class EngineHost:
             live.transcriber.stop()
         except Exception as exc:  # noqa: BLE001 - 途中までの区間と記録は残す
             error = f"{type(exc).__name__}: {exc}"
+        # Safety net: EngineHost.prepare_live may run before the capture
+        # thread; if that thread dies before LiveTranscriber.finalize, restore
+        # file-path emit_partials here so the next file job still streams UI.
+        if pipeline is not None:
+            finalize = getattr(pipeline, "finalize_live_stats", None)
+            if callable(finalize):
+                try:
+                    finalize()
+                except Exception:  # noqa: BLE001 - 結果確定を優先
+                    pass
         result: TranscriptResult | None
         try:
             result = live.transcriber.result()
