@@ -249,8 +249,8 @@ class AsrHarnessConfig:
     # Noise heard as a word (「うん」「あっ」 in a pause): an ASR result of at
     # most ``short_text_max_chars`` characters whose mean token log-prob is
     # below this is dropped (real short speech is ~ -0.1; noise ~ -1).
-    # None = off. docs/PHANTOM_FINALS.md.
-    short_text_min_logprob: Optional[float] = None
+    # None = off. docs/REAZON_EVAL.md (ReazonSpeech: fragments 39 → 19).
+    short_text_min_logprob: Optional[float] = -0.5
     short_text_max_chars: int = 3
     # Zeros prepended to every ASR input (seconds). The JA Zipformer often
     # drops the first phrase of a VAD segment that starts right at speech;
@@ -463,7 +463,7 @@ class AsrHarnessConfig:
             short_text_min_logprob=(
                 None
                 if data.get("short_text_min_logprob", cls.short_text_min_logprob) is None
-                else float(data.get("short_text_min_logprob"))
+                else float(data.get("short_text_min_logprob", cls.short_text_min_logprob))
             ),
             short_text_max_chars=int(data.get("short_text_max_chars", cls.short_text_max_chars)),
             asr_lead_pad_sec=float(data.get("asr_lead_pad_sec", cls.asr_lead_pad_sec)),

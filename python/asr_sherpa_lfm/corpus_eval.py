@@ -221,7 +221,7 @@ def _boundary_stats(ref: str, hyp: str) -> dict[str, dict[str, int]]:
     st = {"comma": [0, 0, 0], "period": [0, 0, 0]}  # tp fp fn
     sm = difflib.SequenceMatcher(None, rp, hp, autojunk=False)
     for a, b, n in sm.get_matching_blocks():
-        for k in range(n - 1):
+        for k in range(n):  # the mark after a matched char (run end included)
             for name, pred in (("comma", lambda x: x == 1), ("period", lambda x: x >= 2)):
                 r, h = pred(rl[a + k]), pred(hl[b + k])
                 st[name][0] += r and h
@@ -230,13 +230,19 @@ def _boundary_stats(ref: str, hyp: str) -> dict[str, dict[str, int]]:
     return {k: {"tp": v[0], "fp": v[1], "fn": v[2]} for k, v in st.items()}
 
 
-def run_session(session: Session, cfg: Any) -> dict[str, Any]:
-    """Stream one session through the pipeline; return finals + timing."""
+def run_session(session: Session, cfg: Any, punct: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """Stream one session through the pipeline; return finals + timing.
+
+    ``punct``: attribute overrides for the loaded punctuation model.
+    """
     from .pipeline import SimulateStreamingAsr
 
     finals: list[dict[str, Any]] = []
     eng = SimulateStreamingAsr(config=cfg, on_event=lambda e: e.get("type") == "final" and finals.append(e))
     eng.init()
+    for k, v in (punct or {}).items():
+        if eng._punct_model is not None:  # noqa: SLF001
+            setattr(eng._punct_model, k, v)  # noqa: SLF001
     t0 = time.perf_counter()
     for i in range(0, session.audio.size, 1600):
         eng.push_pcm(session.audio[i : i + 1600])
@@ -306,14 +312,27 @@ def evaluate(
     snr_db: Optional[float] = None,
     per_session: int = 40,
     seed: int = 0,
+    dump: Optional[Path] = None,
+    punct: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     sessions = build_sessions(cache, per_session=per_session, snr_db=snr_db, seed=seed)
+    if dump is not None:
+        dump.mkdir(parents=True, exist_ok=True)
     scores, audio, wall, asr = [], 0.0, 0.0, 0.0
     examples: list[str] = []
     for s in sessions:
-        r = run_session(s, cfg)
+        r = run_session(s, cfg, punct)
         sc = score_session(s, r["finals"])
         scores.append(sc)
+        if dump is not None:
+            keep = ("text", "raw_text", "t0", "t1", "speech_t0", "speech_t1", "chars", "spk_id")
+            (dump / f"{s.name}.json").write_text(
+                json.dumps(
+                    {"spans": s.spans, "finals": [{k: e.get(k) for k in keep} for e in r["finals"]]},
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
         examples += sc["phantom_examples"]
         audio += s.audio.size / SR
         wall += r["wall_sec"]
@@ -330,7 +349,7 @@ def _parse_value(v: str) -> Any:
             return cast(v)
         except ValueError:
             pass
-    return {"true": True, "false": False}.get(v.lower(), v)
+    return {"true": True, "false": False, "none": None, "null": None}.get(v.lower(), v)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -350,8 +369,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     r.add_argument("--per-session", type=int, default=40)
     r.add_argument("--seed", type=int, default=0)
     r.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="override a config field")
+    r.add_argument("--punct-set", action="append", default=[], metavar="KEY=VALUE",
+                   help="override a punctuation-model parameter (e.g. period_threshold=1)")
     r.add_argument("--label", default="")
     r.add_argument("--out", type=Path, default=None, help="append results to this JSON file")
+    r.add_argument("--dump", type=Path, default=None, help="write finals per session (JSON) under this folder")
     args = ap.parse_args(argv)
 
     if args.cmd == "fetch":
@@ -379,7 +401,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                 ap.error(f"unknown config field: {k}")
             setattr(cfg, k, _parse_value(v))
         cfg = cfg.resolve(root)
-        res = evaluate(args.cache, cfg, snr_db=snr, per_session=args.per_session, seed=args.seed)
+        dump = None if args.dump is None else args.dump / f"{args.label or 'run'}_snr{snr_raw.strip()}"
+        punct = {k: _parse_value(v) for k, _, v in (kv.partition("=") for kv in args.punct_set)}
+        res = evaluate(
+            args.cache, cfg, snr_db=snr, per_session=args.per_session, seed=args.seed, dump=dump, punct=punct
+        )
         res.update(label=args.label, config=cfg_path.name, overrides=args.set, snr_db=snr)
         results.append(res)
         p, c = res["marks"]["period"], res["marks"]["comma"]

@@ -30,10 +30,10 @@ namespace asr_sherpa_lfm {
 /** Decision parameters (tuned on dev splits, docs/PHASE18). */
 struct LogLinearPunctParams {
   double comma_threshold = -1.5;     /* log P(、)/P(none) + pause bonus > thr */
-  double period_threshold = 1.0;     /* log P(。|？)/P(none) + bonus > thr */
+  double period_threshold = 5.0;     /* log P(。|？)/P(none) + bonus > thr (docs/REAZON_EVAL.md) */
   double pause_weight = 9.0;         /* comma bonus per second beyond floor */
   double pause_floor = 0.15;
-  double period_pause_weight = 16.0; /* sentence-end bonus per second */
+  double period_pause_weight = 8.0;  /* sentence-end bonus per second */
   double period_pause_floor = 0.25;
   double question_bias = 1.5;        /* added to ？ vs 。 when both pass */
   double final_question_threshold = 0.5; /* log P(？)/P(。) at the end (or か-tail rule) */
