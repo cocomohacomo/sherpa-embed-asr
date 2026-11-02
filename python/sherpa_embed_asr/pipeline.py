@@ -306,207 +306,37 @@ class AsrHarnessConfig:
 
     @classmethod
     def from_json(cls, path: str | Path) -> "AsrHarnessConfig":
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-        asr = data.get("asr", {})
-        vad = data.get("vad", {})
-        dia = data.get("diarization", {})
-        polish_obj = data.get("polish", {})
-        residency = str(
-            data.get(
-                "polish_residency",
-                polish_obj.get("residency", cls.polish_residency)
-                if isinstance(polish_obj, dict)
-                else cls.polish_residency,
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "AsrHarnessConfig":
+        """Build from a ``configs/*.json`` object via ``config_schema.json``.
+
+        Missing keys keep the dataclass default (the C++ engine reads the
+        same file through the same schema; see ``config_schema``).
+        """
+        import typing
+
+        from .config_schema import MISSING, lookup, python_entries
+
+        hints = typing.get_type_hints(cls)
+        kw: dict = {}
+        for entry in python_entries():
+            key = entry["key"]
+            value = lookup(data, entry["json"])
+            if value is MISSING:
+                continue
+            kw[key] = _coerce(value, hints[key], key)
+        if "diarization_backend" in kw:
+            kw["diarization_backend"] = (
+                str(kw["diarization_backend"]).strip().lower() or cls.diarization_backend
             )
+        residency = kw.get("polish_residency", cls.polish_residency)
+        polish_obj = data.get("polish", {})
+        kw["polish"] = PolishConfig.from_json_obj(
+            polish_obj if isinstance(polish_obj, dict) else {}, residency=residency
         )
-        model_dir = asr.get(
-            "model_dir",
-            cls.model_dir,
-        )
-        return cls(
-            model_dir=model_dir,
-            vad_model_path=vad.get("model", cls.vad_model_path),
-            vad_threshold=float(
-                vad.get("threshold", cls.vad_threshold)
-            ),
-            vad_min_silence_duration=float(
-                vad.get(
-                    "min_silence_duration",
-                    cls.vad_min_silence_duration,
-                )
-            ),
-            vad_min_speech_duration=float(
-                vad.get(
-                    "min_speech_duration",
-                    cls.vad_min_speech_duration,
-                )
-            ),
-            vad_speech_pad_sec=float(
-                vad.get("speech_pad_sec", cls.vad_speech_pad_sec)
-            ),
-            encoder=asr.get("encoder", cls.encoder),
-            decoder=asr.get("decoder", cls.decoder),
-            joiner=asr.get("joiner", cls.joiner),
-            tokens=asr.get("tokens", cls.tokens),
-            provider=data.get("provider", cls.provider),
-            sample_rate=int(data.get("sample_rate", 16000)),
-            num_threads_asr=int(data.get("num_threads_asr", 2)),
-            max_speech_sec=float(data.get("max_speech_sec", 20)),
-            rtf_warn_threshold=float(data.get("rtf_warn_threshold", 1.2)),
-            enable_diarization=bool(
-                data.get(
-                    "enable_diarization",
-                    dia.get("enabled", False),
-                )
-            ),
-            diarization_backend=str(
-                dia.get("backend", cls.diarization_backend)
-            ).strip().lower()
-            or cls.diarization_backend,
-            community1_model_dir=str(
-                dia.get("community1_model_dir", cls.community1_model_dir)
-            ),
-            community1_speaker_embedding=str(
-                dia.get(
-                    "speaker_embedding",
-                    cls.community1_speaker_embedding,
-                )
-            ),
-            max_speakers=int(
-                data.get("max_speakers", dia.get("max_speakers", 0))
-            ),
-            diarization_soft_cap=int(dia.get("soft_cap", 32)),
-            diarization_similarity=float(
-                dia.get("similarity_threshold", cls.diarization_similarity)
-            ),
-            diarization_sticky_similarity=float(
-                dia.get("sticky_similarity", 0.20)
-            ),
-            diarization_speaker_memory=int(dia.get("speaker_memory", 50)),
-            diarization_gap_seconds=float(
-                dia.get("speaker_gap_seconds", 2.5)
-            ),
-            diarization_sticky_max_sec=float(
-                dia.get("sticky_max_sec", cls.diarization_sticky_max_sec)
-            ),
-            diarization_relabel_threshold=float(
-                dia.get("relabel_threshold", cls.diarization_relabel_threshold)
-            ),
-            diarization_relabel_micro_threshold=float(
-                dia.get("relabel_micro_threshold", cls.diarization_relabel_micro_threshold)
-            ),
-            diarization_live_relabel_sec=float(
-                dia.get("live_relabel_sec", cls.diarization_live_relabel_sec)
-            ),
-            diarization_change_detection=bool(
-                dia.get("change_detection", cls.diarization_change_detection)
-            ),
-            diarization_change_threshold=float(
-                dia.get("change_threshold", cls.diarization_change_threshold)
-            ),
-            diarization_change_window_sec=float(
-                dia.get(
-                    "change_window_sec", cls.diarization_change_window_sec
-                )
-            ),
-            diarization_change_hop_sec=float(
-                dia.get("change_hop_sec", cls.diarization_change_hop_sec)
-            ),
-            diarization_min_piece_sec=float(
-                dia.get("min_piece_sec", cls.diarization_min_piece_sec)
-            ),
-            diarization_overlap_detection=bool(
-                dia.get(
-                    "overlap_detection", cls.diarization_overlap_detection
-                )
-            ),
-            diarization_overlap_min_sim=float(
-                dia.get("overlap_min_sim", cls.diarization_overlap_min_sim)
-            ),
-            diarization_overlap_margin=float(
-                dia.get("overlap_margin", cls.diarization_overlap_margin)
-            ),
-            turn_absorb_backchannel=bool(
-                data.get("turns", {}).get(
-                    "absorb_backchannel", cls.turn_absorb_backchannel
-                )
-            ),
-            turn_backchannel_seconds=float(
-                data.get("turns", {}).get(
-                    "backchannel_seconds", cls.turn_backchannel_seconds
-                )
-            ),
-            embedding_model=str(
-                dia.get("embedding_model", cls.embedding_model)
-            ),
-            segmentation_model=str(
-                dia.get("segmentation_model", cls.segmentation_model)
-            ),
-            diarization_seg_overlap=bool(
-                dia.get("seg_overlap", cls.diarization_seg_overlap)
-            ),
-            diarization_seg_aizuchi=bool(
-                dia.get("seg_aizuchi", cls.diarization_seg_aizuchi)
-            ),
-            polish_level=str(data.get("polish_level", "off")),
-            polish_residency=residency,
-            polish=PolishConfig.from_json_obj(
-                polish_obj if isinstance(polish_obj, dict) else {},
-                residency=residency,
-            ),
-            emit_partials=bool(data.get("emit_partials", True)),
-            parallel_workers=int(data.get("parallel_workers", cls.parallel_workers)),
-            partial_interval_sec=float(data.get("partial_interval_sec", cls.partial_interval_sec)),
-            partial_clock=str(data.get("partial_clock", cls.partial_clock)),
-            partial_growth=float(data.get("partial_growth", cls.partial_growth)),
-            partial_max_duty=float(data.get("partial_max_duty", cls.partial_max_duty)),
-            short_text_min_logprob=(
-                None
-                if data.get("short_text_min_logprob", cls.short_text_min_logprob) is None
-                else float(data.get("short_text_min_logprob", cls.short_text_min_logprob))
-            ),
-            short_text_max_chars=int(data.get("short_text_max_chars", cls.short_text_max_chars)),
-            asr_lead_pad_sec=float(data.get("asr_lead_pad_sec", cls.asr_lead_pad_sec)),
-            sentence_commit=bool(data.get("sentence_commit", cls.sentence_commit)),
-            turn_commit=bool(data.get("turn_commit", cls.turn_commit)),
-            asr_unit=str(data.get("asr_unit", cls.asr_unit)),
-            relabel_on_flush=bool(data.get("relabel_on_flush", cls.relabel_on_flush)),
-            asr_split_shift_sec=float(data.get("asr_split_shift_sec", cls.asr_split_shift_sec)),
-            turn_commit_window_sec=float(data.get("turn_commit_window_sec", cls.turn_commit_window_sec)),
-            turn_commit_threshold=float(data.get("turn_commit_threshold", cls.turn_commit_threshold)),
-            turn_commit_pause_sec=float(data.get("turn_commit_pause_sec", cls.turn_commit_pause_sec)),
-            turn_commit_guard_sec=float(data.get("turn_commit_guard_sec", cls.turn_commit_guard_sec)),
-            sentence_commit_min_sec=float(data.get("sentence_commit_min_sec", cls.sentence_commit_min_sec)),
-            sentence_commit_gap_sec=float(data.get("sentence_commit_gap_sec", cls.sentence_commit_gap_sec)),
-            sentence_commit_guard_sec=float(data.get("sentence_commit_guard_sec", cls.sentence_commit_guard_sec)),
-            sentence_commit_logodds=float(data.get("sentence_commit_logodds", cls.sentence_commit_logodds)),
-            sentence_commit_min_evidence=int(
-                data.get("sentence_commit_min_evidence", cls.sentence_commit_min_evidence)
-            ),
-            early_commit_sec=float(data.get("early_commit_sec", cls.early_commit_sec)),
-            early_commit_guard_sec=float(
-                data.get("early_commit_guard_sec", cls.early_commit_guard_sec)
-            ),
-            early_commit_quiet_db=float(
-                data.get("early_commit_quiet_db", cls.early_commit_quiet_db)
-            ),
-            early_commit_quiet_rel=float(
-                data.get("early_commit_quiet_rel", cls.early_commit_quiet_rel)
-            ),
-            numerals=str(data.get("numerals", cls.numerals)),
-            punct_cut_end_threshold=float(
-                data.get("punct_cut_end_threshold", cls.punct_cut_end_threshold)
-            ),
-            early_commit_force_factor=float(
-                data.get("early_commit_force_factor", cls.early_commit_force_factor)
-            ),
-            punctuation=str(data.get("punctuation", cls.punctuation)),
-            punct_model_path=str(data.get("punct_model_path", cls.punct_model_path)),
-            dictionary_path=str(data.get("dictionary_path", cls.dictionary_path)),
-            hotwords_score=float(data.get("hotwords_score", cls.hotwords_score)),
-            max_active_paths=int(data.get("max_active_paths", cls.max_active_paths)),
-            debug=bool(data.get("debug", False)),
-        )
+        return cls(**kw)
 
     def resolve(self, root: Path | None = None) -> "AsrHarnessConfig":
         """Absolute paths + env opt-ins; every other field is copied.
@@ -592,6 +422,31 @@ class AsrHarnessConfig:
             absorb_backchannel=self.turn_absorb_backchannel,
             backchannel_seconds=self.turn_backchannel_seconds,
         )
+
+
+def _coerce(value, hint, key: str):  # noqa: ANN001, ANN202
+    """JSON value → the dataclass field type (Optional[X] keeps None)."""
+    import typing
+
+    args = typing.get_args(hint)
+    if args and type(None) in args:
+        if value is None or (isinstance(value, str) and value.strip().lower() in ("", "none", "null", "off")):
+            return None
+        hint = next(a for a in args if a is not type(None))
+    try:
+        if hint is bool:
+            if isinstance(value, str):
+                return value.strip().lower() in ("1", "true", "yes", "on")
+            return bool(value)
+        if hint is int:
+            return int(value)
+        if hint is float:
+            return float(value)
+        if hint is str:
+            return str(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"config {key!r}: cannot read {value!r} as {getattr(hint, '__name__', hint)}") from exc
+    return value
 
 
 def build_diarizer(

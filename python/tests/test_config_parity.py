@@ -1,0 +1,148 @@
+"""One settings schema for Python and C++ (config_schema.json).
+
+The C++ engine reads ``configs/*.json`` through the schema embedded at build
+time; ``asr_options_dump`` reports what it ends up with. Every config file,
+and the built-in defaults, must agree field by field with
+``AsrHarnessConfig``.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import dataclasses
+import json
+import unittest
+from pathlib import Path
+
+from sherpa_embed_asr.config_schema import entries, native_name
+from sherpa_embed_asr.pipeline import AsrHarnessConfig
+
+REPO = Path(__file__).resolve().parents[2]
+LIB = REPO / "build" / "libsherpa_embed_asr.so"
+CONFIGS = sorted((REPO / "configs").glob("asr_*.json"))
+MODEL_FILES = ("encoder", "decoder", "joiner", "tokens")
+# Python-only knobs (no C++ counterpart yet); adding a field forces a choice.
+PYTHON_ONLY = {
+    "parallel_workers", "partial_growth", "diarization_backend", "community1_model_dir",
+    "community1_speaker_embedding", "diarization_overlap_detection", "diarization_overlap_min_sim",
+    "diarization_overlap_margin", "polish_residency",
+}
+
+
+def _norm(v):  # noqa: ANN001, ANN202
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if v is None:
+        return "none"
+    if isinstance(v, (int, float)):
+        return float(v)
+    return str(v)
+
+
+def _same(py, native: str) -> bool:  # noqa: ANN001
+    a = _norm(py)
+    if isinstance(a, float):
+        try:
+            return abs(a - float(native)) < 1e-5
+        except ValueError:
+            return False
+    return a == native
+
+
+class SchemaTests(unittest.TestCase):
+    def test_every_python_field_is_in_the_schema(self) -> None:
+        keys = {e["key"] for e in entries()}
+        fields = {f.name for f in dataclasses.fields(AsrHarnessConfig) if f.init} - {"polish"}
+        self.assertEqual(fields - keys, set())
+
+    def test_python_only_fields_are_declared(self) -> None:
+        only = {e["key"] for e in entries() if e.get("python", True) and not e.get("native") and not e.get("struct")}
+        self.assertEqual(only, PYTHON_ONLY)
+
+    def test_canonical_names_map_to_native(self) -> None:
+        self.assertEqual(native_name("vad_min_silence_duration"), "vad_min_silence")
+        self.assertEqual(native_name("diarization_similarity"), "similarity_threshold")
+        self.assertEqual(native_name("hotwords_score"), "hotwords_score")
+
+    def test_from_dict_types_and_paths(self) -> None:
+        c = AsrHarnessConfig.from_dict(
+            {"vad": {"threshold": "0.4"}, "diarization": {"enabled": True, "soft_cap": 8},
+             "short_text_min_logprob": None, "turn_commit": "false"}
+        )
+        self.assertEqual((c.vad_threshold, c.enable_diarization, c.diarization_soft_cap), (0.4, True, 8))
+        self.assertIsNone(c.short_text_min_logprob)
+        self.assertFalse(c.turn_commit)
+        with self.assertRaises(ValueError):
+            AsrHarnessConfig.from_dict({"max_active_paths": "many"})
+
+
+@unittest.skipUnless(LIB.is_file(), "native library not built")
+class NativeParityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        lib = ctypes.CDLL(str(LIB))
+        lib.asr_options_dump.restype = ctypes.c_int
+        lib.asr_options_dump.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
+        cls.lib = lib
+
+    def dump(self, options: str) -> dict:
+        buf = ctypes.create_string_buffer(1 << 16)
+        n = self.lib.asr_options_dump(None, options.encode(), buf, len(buf))
+        self.assertGreaterEqual(n, 0, buf.value.decode())
+        return json.loads(buf.value.decode())
+
+    def diffs(self, cfg: AsrHarnessConfig, native: dict, *, skip_model_files: bool = False) -> list:
+        out = []
+        for e in entries():
+            if not e.get("python", True):
+                continue
+            key = e["key"]
+            value = getattr(cfg, key)
+            if e.get("struct"):
+                if key in MODEL_FILES:
+                    if skip_model_files:
+                        continue
+                    if "/" not in value:
+                        value = f"{cfg.model_dir}/{value}"
+                got = native[f"struct:{e['struct']}"]
+            elif e.get("native"):
+                got = native[e["native"]]
+            else:
+                continue
+            if not _same(value, got):
+                out.append((key, value, got))
+        return out
+
+    def test_every_native_option_is_in_the_schema(self) -> None:
+        natives = {e.get("native") for e in entries()}
+        dumped = {k for k in self.dump("") if not k.startswith(("struct:", "_"))}
+        self.assertEqual(dumped - natives, set())
+
+    def test_config_files_read_identically(self) -> None:
+        self.assertTrue(CONFIGS)
+        for path in CONFIGS:
+            with self.subTest(config=path.name):
+                native = self.dump(f"config={path};root={REPO}")
+                self.assertEqual(native["_unknown"], "")
+                self.assertEqual(self.diffs(AsrHarnessConfig.from_json(path), native), [])
+
+    def test_built_in_defaults_agree(self) -> None:
+        # C++ builds model file paths from model_dir at engine creation.
+        self.assertEqual(self.diffs(AsrHarnessConfig(), self.dump(f"root={REPO}"), skip_model_files=True), [])
+
+    def test_options_override_the_file_and_accept_both_names(self) -> None:
+        path = REPO / "configs" / "asr_diarization.json"
+        native = self.dump(f"config={path};root={REPO};vad_min_silence_duration=0.7;similarity_threshold=0.5")
+        self.assertAlmostEqual(float(native["vad_min_silence"]), 0.7, places=5)
+        self.assertAlmostEqual(float(native["similarity_threshold"]), 0.5, places=5)
+        self.assertEqual(native["struct:enable_diarization"], "true")
+
+    def test_missing_config_is_an_error(self) -> None:
+        buf = ctypes.create_string_buffer(4096)
+        n = self.lib.asr_options_dump(None, f"config=nope.json;root={REPO}".encode(), buf, len(buf))
+        self.assertEqual(n, -1)
+        self.assertIn("nope.json", buf.value.decode())
+
+
+if __name__ == "__main__":
+    unittest.main()

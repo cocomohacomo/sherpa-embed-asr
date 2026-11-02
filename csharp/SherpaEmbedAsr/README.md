@@ -37,3 +37,7 @@ Use `--low-mem` / `CreateLowMem()` on ~3.8 GB laptops (`num_threads_asr=1`).
 dotnet run --project csharp/AsrDemo -c Release -- `
   .\testdata\fixtures\sample_16k.wav --provider cpu --low-mem
 ```
+
+## 設定ファイル
+
+`AsrEngineOptions.ConfigPath = "configs/asr_diarization.json"` で、Python ハーネスと同じ設定ファイルを使える（`docs/CONFIG.md`）。`ExtraOptions` はファイルの値より優先される。

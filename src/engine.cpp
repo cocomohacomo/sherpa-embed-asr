@@ -6,6 +6,7 @@
  */
 #include "sherpa_embed_asr/engine.hpp"
 #include "sherpa_embed_asr/install_root.hpp"
+#include "sherpa_embed_asr/config.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 
 #ifndef SHERPA_EMBED_ASR_HAS_SHERPA
@@ -19,6 +20,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <utility>
 
@@ -151,8 +153,12 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
       *unknown += item + " ";
       continue;
     }
-    const std::string k = TrimAscii(item.substr(0, eq));
+    std::string k = TrimAscii(item.substr(0, eq));
     const std::string v = TrimAscii(item.substr(eq + 1));
+    if (k == "config") continue; /* applied by PrepareConfig */
+    /* canonical (python) names map to the native option names */
+    const std::string nk = NativeOptionName(k);
+    if (!nk.empty()) k = nk;
     const double d = std::atof(v.c_str());
     if (k == "embedding_model") o->embedding_model = v;
     else if (k == "segmentation_model") o->segmentation_model = v;
@@ -208,6 +214,11 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "speaker_gap_seconds") o->dia.speaker_gap_seconds = static_cast<float>(d);
     else if (k == "sticky_max_sec") o->dia.sticky_max_sec = static_cast<float>(d);
     else if (k == "trim_silence_db") o->dia.trim_silence_db = static_cast<float>(d);
+    else if (k == "soft_cap") o->dia.soft_cap = static_cast<int32_t>(d);
+    else if (k == "speaker_memory") o->dia.speaker_memory = static_cast<int32_t>(d);
+    else if (k == "change_window_sec") o->dia.change_window_sec = static_cast<float>(d);
+    else if (k == "change_hop_sec") o->dia.change_hop_sec = static_cast<float>(d);
+    else if (k == "min_piece_sec") o->dia.min_piece_sec = static_cast<float>(d);
     else if (k == "absorb_backchannel") o->turns.absorb_backchannel = ParseBool(v);
     else if (k == "backchannel_seconds") o->turns.backchannel_seconds = d;
     else if (k == "max_gap_seconds") o->turns.max_gap_seconds = d;
@@ -248,9 +259,182 @@ class PcmRingNative {
   int64_t cap_ = 16000 * 23;
 };
 
+
+/* ---- config=<path.json>: shared schema (python AsrHarnessConfig.from_dict) ---- */
+struct PreparedConfig {
+  AsrConfig cfg{};
+  std::map<std::string, std::string> owned; /* AsrConfig string fields */
+  std::string options;                      /* json options first, then the caller's */
+  std::string error;
+};
+
+std::string OptionValue(const std::string& opts, const std::string& key) {
+  std::string found;
+  size_t pos = 0;
+  while (pos <= opts.size()) {
+    size_t end = opts.find_first_of(";\n", pos);
+    if (end == std::string::npos) end = opts.size();
+    const std::string item = TrimAscii(opts.substr(pos, end - pos));
+    const size_t eq = item.find('=');
+    if (eq != std::string::npos && TrimAscii(item.substr(0, eq)) == key) found = TrimAscii(item.substr(eq + 1));
+    pos = end + 1;
+  }
+  return found;
+}
+
+AsrPolishLevel PolishLevelFromText(const std::string& v) {
+  if (v == "keba" || v == "a") return ASR_POLISH_KEBA;
+  if (v == "filler" || v == "b") return ASR_POLISH_FILLER;
+  if (v == "normalize" || v == "c" || v == "seibun") return ASR_POLISH_NORMALIZE;
+  if (v == "summarize" || v == "summary") return ASR_POLISH_SUMMARIZE;
+  if (v == "clean") return ASR_POLISH_CLEAN;
+  if (v == "formal") return ASR_POLISH_FORMAL;
+  return ASR_POLISH_OFF;
+}
+
+void ApplyOwnedStrings(const std::map<std::string, std::string>& owned, AsrConfig* c) {
+  auto str = [&](const char* name, const char** field) {
+    const auto it = owned.find(name);
+    if (it != owned.end()) *field = it->second.c_str();
+  };
+  str("model_dir", &c->model_dir);
+  str("vad_model_path", &c->vad_model_path);
+  str("encoder_path", &c->encoder_path);
+  str("decoder_path", &c->decoder_path);
+  str("joiner_path", &c->joiner_path);
+  str("tokens_path", &c->tokens_path);
+  str("provider", &c->provider);
+}
+
+bool PrepareConfig(const AsrConfig& in, const char* options, PreparedConfig* out) {
+  out->cfg = in;
+  const std::string user = options ? options : "";
+  const std::string path = OptionValue(user, "config");
+  if (path.empty()) {
+    out->options = user;
+    return true;
+  }
+  const std::string root = DiscoverInstallRoot(OptionValue(user, "root"));
+  std::string native;
+  std::map<std::string, std::string> fields;
+  if (!LoadConfigJson(ResolveUnder(root, path), &native, &fields, &out->error)) return false;
+  out->options = native + user; /* the caller's options override the file */
+  for (const auto& f : fields) {
+    const std::string& k = f.first;
+    const std::string& v = f.second;
+    const double d = std::atof(v.c_str());
+    if (k == "sample_rate") out->cfg.sample_rate = static_cast<int32_t>(d);
+    else if (k == "num_threads_asr") out->cfg.num_threads_asr = static_cast<int32_t>(d);
+    else if (k == "enable_diarization") out->cfg.enable_diarization = ParseBool(v) ? 1 : 0;
+    else if (k == "max_speakers") out->cfg.max_speakers = static_cast<int32_t>(d);
+    else if (k == "max_speech_sec") out->cfg.max_speech_sec = static_cast<float>(d);
+    else if (k == "rtf_warn_threshold") out->cfg.rtf_warn_threshold = static_cast<float>(d);
+    else if (k == "debug") out->cfg.debug = ParseBool(v) ? 1 : 0;
+    else if (k == "polish_level") out->cfg.polish_level = PolishLevelFromText(v);
+    else out->owned[k] = v; /* string fields (paths, provider) */
+  }
+  return true;
+}
+
+
+/* Effective options by native name (asr_options_dump; parity tests). */
+std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, const AsrConfig& c) {
+  std::map<std::string, std::string> m;
+  auto num = [](double v) {
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "%.9g", v);
+    return std::string(buf);
+  };
+  auto flag = [](bool b) { return std::string(b ? "true" : "false"); };
+  m["embedding_model"] = o.embedding_model;
+  m["segmentation_model"] = o.segmentation_model;
+  m["early_commit_sec"] = num(o.early_commit_sec);
+  m["early_commit_guard_sec"] = num(o.early_commit_guard_sec);
+  m["early_commit_quiet_db"] = num(o.early_commit_quiet_db);
+  m["early_commit_quiet_rel"] = num(o.early_commit_quiet_rel);
+  m["early_commit_force_factor"] = num(o.early_commit_force_factor);
+  m["pause_change_threshold"] = num(o.dia.pause_change_threshold);
+  m["vad_threshold"] = num(o.vad_threshold);
+  m["vad_min_silence"] = num(o.vad_min_silence);
+  m["vad_min_speech"] = num(o.vad_min_speech);
+  m["speech_pad_sec"] = num(o.speech_pad_sec);
+  m["asr_lead_pad_sec"] = num(o.asr_lead_pad_sec);
+  m["punctuation"] = o.punctuation == 2 ? "model" : (o.punctuation == 1 ? "rule" : "off");
+  m["punct_model"] = o.punct_model;
+  m["dictionary"] = o.dictionary;
+  m["hotwords_score"] = num(o.hotwords_score);
+  m["max_active_paths"] = num(o.max_active_paths);
+  m["emit_partials"] = flag(o.emit_partials);
+  m["partial_interval_sec"] = num(o.partial_interval_sec);
+  m["partial_clock"] = o.partial_stream_clock ? "stream" : "wall";
+  m["partial_max_duty"] = num(o.partial_max_duty);
+  m["short_text_min_logprob"] = o.short_text_min_logprob >= 0.0 ? "none" : num(o.short_text_min_logprob);
+  m["short_text_max_chars"] = num(o.short_text_max_chars);
+  m["sentence_commit"] = flag(o.sentence_commit);
+  m["turn_commit"] = flag(o.turn_commit);
+  m["asr_unit"] = o.segment_decode ? "segment" : "piece";
+  m["numerals"] = o.numerals_digits ? "digits" : "kanji";
+  m["punct_cut_end_threshold"] = num(o.punct_cut_end_threshold);
+  m["relabel_on_flush"] = flag(o.relabel_on_flush);
+  m["relabel_threshold"] = num(o.dia.relabel_threshold);
+  m["relabel_micro_threshold"] = num(o.dia.relabel_micro_threshold);
+  m["relabel_min_cluster_sec"] = num(o.dia.relabel_min_cluster_sec);
+  m["live_relabel_sec"] = num(o.dia.live_relabel_sec);
+  m["asr_split_shift_sec"] = num(o.asr_split_shift_sec);
+  m["turn_commit_window_sec"] = num(o.turn_commit_window_sec);
+  m["turn_commit_threshold"] = num(o.turn_commit_threshold);
+  m["turn_commit_pause_sec"] = num(o.turn_commit_pause_sec);
+  m["turn_commit_guard_sec"] = num(o.turn_commit_guard_sec);
+  m["sentence_commit_min_sec"] = num(o.sentence_commit_min_sec);
+  m["sentence_commit_gap_sec"] = num(o.sentence_commit_gap_sec);
+  m["sentence_commit_guard_sec"] = num(o.sentence_commit_guard_sec);
+  m["sentence_commit_logodds"] = num(o.sentence_commit_logodds);
+  m["sentence_commit_min_evidence"] = num(o.sentence_commit_min_evidence);
+  m["similarity_threshold"] = num(o.dia.similarity_threshold);
+  m["sticky_similarity"] = num(o.dia.sticky_similarity);
+  m["change_threshold"] = num(o.dia.change_threshold);
+  m["change_detection"] = flag(o.dia.change_detection);
+  m["seg_overlap"] = flag(o.dia.seg_overlap);
+  m["seg_aizuchi"] = flag(o.dia.seg_aizuchi);
+  m["speaker_gap_seconds"] = num(o.dia.speaker_gap_seconds);
+  m["sticky_max_sec"] = num(o.dia.sticky_max_sec);
+  m["trim_silence_db"] = num(o.dia.trim_silence_db);
+  m["soft_cap"] = num(o.dia.soft_cap);
+  m["speaker_memory"] = num(o.dia.speaker_memory);
+  m["change_window_sec"] = num(o.dia.change_window_sec);
+  m["change_hop_sec"] = num(o.dia.change_hop_sec);
+  m["min_piece_sec"] = num(o.dia.min_piece_sec);
+  m["absorb_backchannel"] = flag(o.turns.absorb_backchannel);
+  m["backchannel_seconds"] = num(o.turns.backchannel_seconds);
+  m["max_gap_seconds"] = num(o.turns.max_gap_seconds);
+  m["max_turn_seconds"] = num(o.turns.max_turn_seconds);
+  /* AsrConfig (struct:<field>) */
+  auto cs = [](const char* p) { return std::string(p ? p : ""); };
+  m["struct:model_dir"] = cs(c.model_dir);
+  m["struct:vad_model_path"] = cs(c.vad_model_path);
+  m["struct:encoder_path"] = cs(c.encoder_path);
+  m["struct:decoder_path"] = cs(c.decoder_path);
+  m["struct:joiner_path"] = cs(c.joiner_path);
+  m["struct:tokens_path"] = cs(c.tokens_path);
+  m["struct:provider"] = cs(c.provider);
+  m["struct:sample_rate"] = num(c.sample_rate);
+  m["struct:num_threads_asr"] = num(c.num_threads_asr);
+  m["struct:enable_diarization"] = flag(c.enable_diarization != 0);
+  m["struct:max_speakers"] = num(c.max_speakers);
+  m["struct:max_speech_sec"] = num(c.max_speech_sec);
+  m["struct:rtf_warn_threshold"] = num(c.rtf_warn_threshold);
+  m["struct:debug"] = flag(c.debug != 0);
+  static const char* kLevels[] = {"off", "keba", "filler", "normalize", "summarize", "clean", "formal"};
+  const int lv = static_cast<int>(c.polish_level);
+  m["struct:polish_level"] = (lv >= 0 && lv <= 6) ? kLevels[lv] : "off";
+  return m;
+}
+
 }  // namespace
 
 struct Engine::Impl {
+  /* AsrConfig strings read from config=<json> (config points into these) */
+  std::map<std::string, std::string> owned_config;
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   const SherpaOnnxVoiceActivityDetector* vad = nullptr;
   const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
@@ -312,9 +496,18 @@ void Engine::SetCallback(AsrEventCallback callback, void* user_data) {
   user_data_ = user_data;
 }
 
-bool Engine::Init(const AsrConfig& config, const char* options) {
+bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   impl_ = std::make_unique<Impl>();
-  impl_->config = config;
+  PreparedConfig prep;
+  if (!PrepareConfig(config_in, options_in, &prep)) {
+    last_error_ = prep.error;
+    return false;
+  }
+  impl_->owned_config = std::move(prep.owned);
+  impl_->config = prep.cfg;
+  ApplyOwnedStrings(impl_->owned_config, &impl_->config);
+  const AsrConfig& config = impl_->config;
+  const char* options = prep.options.c_str();
   std::string unknown;
   ParseOptions(options, &impl_->opt, &unknown);
   /* Relative paths resolve against the install root, not the host cwd. */
@@ -1210,6 +1403,44 @@ ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config, const char* opt
     /* Keep object so caller can read last_error; still return non-null. */
   }
   return engine;
+}
+
+ASR_API int asr_options_dump(const AsrConfig* config, const char* options, char* out, int32_t out_len) {
+  AsrConfig defaults;
+  asr_config_init_defaults(&defaults);
+  sherpa_embed_asr::PreparedConfig prep;
+  std::string text;
+  if (!sherpa_embed_asr::PrepareConfig(config ? *config : defaults, options, &prep)) {
+    text = prep.error;
+    if (out && out_len > 0) {
+      const size_t n = std::min(text.size(), static_cast<size_t>(out_len - 1));
+      std::memcpy(out, text.data(), n);
+      out[n] = '\0';
+    }
+    return -1;
+  }
+  sherpa_embed_asr::ApplyOwnedStrings(prep.owned, &prep.cfg);
+  sherpa_embed_asr::EngineOptionsNative opt;
+  std::string unknown;
+  sherpa_embed_asr::ParseOptions(prep.options.c_str(), &opt, &unknown);
+  text = "{";
+  bool first = true;
+  for (const auto& kv : sherpa_embed_asr::DumpOptions(opt, prep.cfg)) {
+    std::string v;
+    for (char ch : kv.second) {
+      if (ch == '"' || ch == '\\') v.push_back('\\');
+      v.push_back(ch);
+    }
+    text += (first ? "\"" : ",\"") + kv.first + "\":\"" + v + "\"";
+    first = false;
+  }
+  text += ",\"_unknown\":\"" + unknown + "\"}";
+  if (out && out_len > 0) {
+    const size_t n = std::min(text.size(), static_cast<size_t>(out_len - 1));
+    std::memcpy(out, text.data(), n);
+    out[n] = '\0';
+  }
+  return static_cast<int>(text.size());
 }
 
 ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_len) {

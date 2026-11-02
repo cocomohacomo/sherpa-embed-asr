@@ -56,6 +56,8 @@ typedef enum AsrPolishLevel {
   ASR_POLISH_FILLER = 2,    /* フィラー除去 */
   ASR_POLISH_NORMALIZE = 3, /* 正文化 */
   ASR_POLISH_SUMMARIZE = 4, /* 要約（窓） */
+  ASR_POLISH_CLEAN = 5,     /* keba → filler (python polish_level "clean") */
+  ASR_POLISH_FORMAL = 6,    /* keba → filler → normalize ("formal") */
   /* Legacy aliases (same numeric values as keba/filler/normalize). */
   ASR_POLISH_A = 1,
   ASR_POLISH_B = 2,
@@ -146,6 +148,8 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   asr_unit=segment|piece  relabel_on_flush=1  relabel_threshold=0.55
  *   relabel_micro_threshold=0.7  relabel_min_cluster_sec=15
  *   live_relabel_sec=30 (0 = off)
+ *   config=<configs/*.json>  (settings file via the shared schema; the other
+ *   options override it; canonical python names are accepted too)
  *   dictionary=<terms .json/.csv/.tsv>  hotwords_score=4 (per-term score =
  *   boost, else score x length factor; 0 = no decoder biasing)
  *   max_active_paths=8  numerals=digits|kanji  punct_cut_end_threshold=-4
@@ -156,6 +160,13 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  */
 ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config,
                                         const char* options);
+
+/* Effective settings as JSON (native option names; AsrConfig fields as
+ * "struct:<field>"), after applying config=<json> and @p options exactly like
+ * asr_engine_create_ex. Returns the full length (truncated to out_len - 1),
+ * or -1 with the error text in @p out. */
+ASR_API int asr_options_dump(const AsrConfig* config, const char* options,
+                             char* out, int32_t out_len);
 
 /**
  * Verify a distribution bundle. root = NULL → discover (option "root=",

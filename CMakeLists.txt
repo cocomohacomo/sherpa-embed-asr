@@ -51,8 +51,15 @@ if(NOT SHERPA_EMBED_ASR_HAS_SHERPA)
     "Set SHERPA_ONNX_ROOT or install sherpa-onnx. Python harness still works.")
 endif()
 
+# Shared settings schema (also read by the Python harness) → C++ string.
+set(_schema_json "${CMAKE_CURRENT_SOURCE_DIR}/python/sherpa_embed_asr/config_schema.json")
+file(READ "${_schema_json}" SHERPA_EMBED_ASR_SCHEMA)
+configure_file(src/config_schema_data.inc.in "${CMAKE_CURRENT_BINARY_DIR}/generated/config_schema_data.inc" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_schema_json}")
+
 add_library(sherpa_embed_asr SHARED
   src/engine.cpp
+  src/config.cpp
   src/diarization.cpp
   src/segmentation.cpp
   src/turns.cpp
@@ -68,6 +75,8 @@ target_include_directories(sherpa_embed_asr
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
+  PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}/generated"
 )
 target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_BUILD
   SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}-phase19")

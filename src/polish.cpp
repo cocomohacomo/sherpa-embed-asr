@@ -270,6 +270,10 @@ const char* PolishStageName(AsrPolishLevel level) {
       return "normalize";
     case ASR_POLISH_SUMMARIZE:
       return "summarize";
+    case ASR_POLISH_CLEAN:
+      return "clean";
+    case ASR_POLISH_FORMAL:
+      return "formal";
     case ASR_POLISH_KEBA:
     default:
       return "keba";
@@ -375,11 +379,18 @@ void PolishRuntime::WorkerMain() {
     if (!server_ok) {
       err = "llama-server start failed";
     } else {
-      out = ChatComplete(port, PolishSystemPrompt(job.level), job.text,
-                         job.level == ASR_POLISH_SUMMARIZE ? 512 : 256);
-      if (out.empty()) {
-        err = "empty polish response";
-        out = job.text;
+      /* Presets run their stages in order (python polish_level chains). */
+      std::vector<AsrPolishLevel> stages{job.level};
+      if (job.level == ASR_POLISH_CLEAN) stages = {ASR_POLISH_KEBA, ASR_POLISH_FILLER};
+      if (job.level == ASR_POLISH_FORMAL) stages = {ASR_POLISH_KEBA, ASR_POLISH_FILLER, ASR_POLISH_NORMALIZE};
+      for (AsrPolishLevel stage : stages) {
+        const std::string next = ChatComplete(port, PolishSystemPrompt(stage), out,
+                                              stage == ASR_POLISH_SUMMARIZE ? 512 : 256);
+        if (next.empty()) {
+          err = std::string("empty polish response (") + PolishStageName(stage) + ")";
+          break;
+        }
+        out = next;
       }
     }
 #else

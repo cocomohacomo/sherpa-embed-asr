@@ -26,7 +26,7 @@ public sealed class AsrEngine : IDisposable
     {
         options ??= AsrEngineOptions.CreateDefaults();
         var native = BuildNativeConfig(options);
-        _handle = NativeMethods.asr_engine_create_ex(ref native, options.ExtraOptions);
+        _handle = NativeMethods.asr_engine_create_ex(ref native, options.NativeOptions);
         if (_handle == IntPtr.Zero)
         {
             throw new InvalidOperationException("asr_engine_create_ex returned null");

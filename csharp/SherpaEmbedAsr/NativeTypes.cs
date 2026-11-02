@@ -26,6 +26,8 @@ public enum AsrPolishLevel
     Filler = 2,
     Normalize = 3,
     Summarize = 4,
+    Clean = 5,   // keba → filler
+    Formal = 6,  // keba → filler → normalize
     A = 1,
     B = 2,
     C = 3,
@@ -174,6 +176,20 @@ public sealed class AsrEngineOptions
     /// <c>embedding_model=models/x.onnx;segmentation_model=...;early_commit_sec=8</c>.
     /// </summary>
     public string? ExtraOptions { get; set; }
+
+    /// <summary>
+    /// Settings file (<c>configs/asr_diarization.json</c> etc.), read through the
+    /// schema shared with the Python harness. Its values override the fields
+    /// above; <see cref="ExtraOptions"/> override the file. Relative paths
+    /// resolve against the install root.
+    /// </summary>
+    public string? ConfigPath { get; set; }
+
+    /// <summary><see cref="ExtraOptions"/> with <c>config=</c> prepended.</summary>
+    internal string? NativeOptions =>
+        string.IsNullOrEmpty(ConfigPath)
+            ? ExtraOptions
+            : $"config={ConfigPath};{ExtraOptions}";
 
     /// <summary>Product defaults (CPU provider, polish off; OpenVINO opt-in).</summary>
     public static AsrEngineOptions CreateDefaults()
