@@ -89,6 +89,9 @@ class AsrHarnessConfig:
     diarization_change_window_sec: float = 1.5
     diarization_change_hop_sec: float = 0.75
     diarization_min_piece_sec: float = 1.0
+    diarization_change_cut: str = "quietest"
+    diarization_change_snap_pause_sec: float = 0.1
+    diarization_change_snap_db: float = 30.0
     # Phase 12: second simultaneous voice (overlap / overlapped aizuchi).
     diarization_overlap_detection: bool = True
     diarization_overlap_min_sim: float = 0.18
@@ -310,6 +313,9 @@ class AsrHarnessConfig:
             change_window_sec=self.diarization_change_window_sec,
             change_hop_sec=self.diarization_change_hop_sec,
             min_piece_sec=self.diarization_min_piece_sec,
+            change_cut=self.diarization_change_cut,
+            change_snap_pause_sec=self.diarization_change_snap_pause_sec,
+            change_snap_db=self.diarization_change_snap_db,
             overlap_detection=self.diarization_overlap_detection,
             overlap_min_sim=self.diarization_overlap_min_sim,
             overlap_margin=self.diarization_overlap_margin,

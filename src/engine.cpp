@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -199,6 +200,12 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "sentence_commit") o->sentence_commit = ParseBool(v);
     else if (k == "turn_commit") o->turn_commit = ParseBool(v);
     else if (k == "asr_unit") o->segment_decode = v == "segment";
+    else if (k == "change_cut") {
+      std::string m;
+      for (char ch : v)
+        if (ch != ' ' && ch != '\t') m.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+      o->dia.change_cut = m.empty() ? "quietest" : m;
+    }
     else if (k == "numerals") o->numerals_digits = v != "kanji";
     else if (k == "punct_cut_end_threshold") o->punct_cut_end_threshold = d;
     else if (k == "relabel_on_flush") o->relabel_on_flush = ParseBool(v);
@@ -230,6 +237,8 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "change_window_sec") o->dia.change_window_sec = static_cast<float>(d);
     else if (k == "change_hop_sec") o->dia.change_hop_sec = static_cast<float>(d);
     else if (k == "min_piece_sec") o->dia.min_piece_sec = static_cast<float>(d);
+    else if (k == "change_snap_pause_sec") o->dia.change_snap_pause_sec = static_cast<float>(d);
+    else if (k == "change_snap_db") o->dia.change_snap_db = static_cast<float>(d);
     else if (k == "absorb_backchannel") o->turns.absorb_backchannel = ParseBool(v);
     else if (k == "backchannel_seconds") o->turns.backchannel_seconds = d;
     else if (k == "max_gap_seconds") o->turns.max_gap_seconds = d;
@@ -415,6 +424,9 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["change_window_sec"] = num(o.dia.change_window_sec);
   m["change_hop_sec"] = num(o.dia.change_hop_sec);
   m["min_piece_sec"] = num(o.dia.min_piece_sec);
+  m["change_cut"] = o.dia.change_cut;
+  m["change_snap_pause_sec"] = num(o.dia.change_snap_pause_sec);
+  m["change_snap_db"] = num(o.dia.change_snap_db);
   m["absorb_backchannel"] = flag(o.turns.absorb_backchannel);
   m["backchannel_seconds"] = num(o.turns.backchannel_seconds);
   m["max_gap_seconds"] = num(o.turns.max_gap_seconds);

@@ -300,6 +300,52 @@ class SegmentDecodeTests(unittest.TestCase):
                 _rows_native(wav, ";early_commit_quiet_rel=0;change_detection=1"), _rows_python(wav, overrides=fixed)
             )
 
+    def test_pause_snapped_change_cuts_match_native(self) -> None:
+        """change_cut=pause_only (docs/DIAR_CHANGE_SPLIT.md): same cuts in C++.
+
+        Turn / early commits off so both voices share one VAD segment and the
+        change split is what separates them (cut inside the 0.15 s pause).
+        """
+        import tempfile
+
+        from sherpa_embed_asr.der_eval import _read_wav_f32
+        from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "two_voices_gap.wav"
+            write_two_voice_wav(wav, gap_sec=0.15)
+            fixed = {
+                "turn_commit": False,
+                "early_commit_sec": 0.0,
+                "diarization_change_detection": True,
+                "diarization_change_cut": "pause_only",
+                "diarization_change_snap_pause_sec": 0.1,
+                "diarization_change_snap_db": 20.0,
+            }
+            cfg = AsrHarnessConfig.from_json(REPO / "configs/asr_diarization.json")
+            cfg.emit_partials = False
+            cfg.parallel_workers = 1
+            cfg.embedding_model = str(EMB)
+            for k, v in fixed.items():
+                setattr(cfg, k, v)
+            eng = SimulateStreamingAsr(cfg.resolve(REPO))
+            eng.init()
+            multi: list[int] = []
+            orig = eng._label_job
+            eng._label_job = lambda job, o=orig, m=multi: (o(job), m.append(len(job.pieces)))[0]
+            pcm, _ = _read_wav_f32(wav)
+            for i in range(0, pcm.size, 1600):
+                eng.push_pcm(pcm[i : i + 1600])
+            eng.flush()
+            eng.close()
+            self.assertGreater(max(multi), 1)  # the split really happened
+            native = _rows_native(
+                wav,
+                ";turn_commit=0;early_commit_sec=0;change_detection=1;change_cut=pause_only"
+                ";change_snap_pause_sec=0.1;change_snap_db=20",
+            )
+            self.assertEqual(native, _rows_python(wav, overrides=fixed))
+
 
 LIB = REPO / "build" / "libsherpa_embed_asr.so"
 

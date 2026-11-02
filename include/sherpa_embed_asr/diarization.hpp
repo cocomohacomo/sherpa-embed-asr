@@ -60,6 +60,11 @@ struct DiarizationOptions {
   float pause_min_sec = 0.25f;
   float pause_db = 30.f;
   float min_piece_sec = 1.0f;
+  /* Where a change cut lands (python DiarizationConfig.change_cut):
+   * "quietest" | "pause" | "pause_only" (docs/DIAR_CHANGE_SPLIT.md). */
+  std::string change_cut = "quietest";
+  float change_snap_pause_sec = 0.1f;
+  float change_snap_db = 30.f;
   float min_new_speaker_sec = 0.6f;
   float min_update_sec = 0.8f;
   float trim_silence_db = 30.f;
