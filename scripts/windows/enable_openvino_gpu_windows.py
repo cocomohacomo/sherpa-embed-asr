@@ -46,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    from asr_sherpa_lfm.openvino_win import (
+    from sherpa_embed_asr.openvino_win import (
         ensure_openvino_runtime,
         find_intel_opencl_icd,
         probe_openvino_devices,

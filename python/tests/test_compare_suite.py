@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from asr_sherpa_lfm.compare_suite import (
+from sherpa_embed_asr.compare_suite import (
     discover_suite_launcher,
     maybe_attach_cer,
     normalize_suite_result,
@@ -93,7 +93,7 @@ class DiscoverAndStubTests(unittest.TestCase):
 
 class HostInfoTests(unittest.TestCase):
     def test_collect(self) -> None:
-        from asr_sherpa_lfm.host_info import collect_host_info
+        from sherpa_embed_asr.host_info import collect_host_info
 
         info = collect_host_info()
         self.assertIn("platform", info)

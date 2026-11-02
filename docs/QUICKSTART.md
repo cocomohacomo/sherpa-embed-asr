@@ -1,4 +1,4 @@
-# asr-sherpa-lfm クイックスタート（配布バンドル）
+# sherpa-embed-asr クイックスタート（配布バンドル）
 
 CPU だけで動く、日本語のストリーミング音声認識ライブラリです。話者分離（重なり発話・相槌つき）、句読点付与、
 用語辞書に対応し、書き起こしを JSON / SRT / WebVTT / テキストで書き出せます。
@@ -9,16 +9,16 @@ Python・ネットワーク・環境変数は不要で、このフォルダを�
 | パス | 内容 |
 |------|------|
 | `lib/` / `bin/` | ネイティブライブラリとデモ。sherpa-onnx の C API と onnxruntime を同梱しているので、OS 側の別の版とは衝突しない |
-| `include/asr_sherpa_lfm/asr_c_api.h` | C ABI（C99 / C++ から使える） |
-| `lib/cmake/asr_sherpa_lfm/`、`lib/pkgconfig/asr-sherpa-lfm.pc` | `find_package(asr_sherpa_lfm)` / `pkg-config` 用 |
+| `include/sherpa_embed_asr/asr_c_api.h` | C ABI（C99 / C++ から使える） |
+| `lib/cmake/sherpa_embed_asr/`、`lib/pkgconfig/sherpa-embed-asr.pc` | `find_package(sherpa_embed_asr)` / `pkg-config` 用 |
 | `models/`、`configs/` | 既定構成で読むモデル（VAD・Zipformer 日本語・CAM++・segmentation-3.0）と句読点モデル |
 | `bin/` | `asr_bundle_check`（同梱物の検査）、`asr_events_jsonl`（イベントを JSONL で出す）、`asr_demo_file` |
 | `examples/c/` | 最小の C の利用例（WAV → SRT / JSON / テキスト） |
-| `csharp/AsrSherpaLfm/` | C# P/Invoke バインディング |
+| `csharp/SherpaEmbedAsr/` | C# P/Invoke バインディング |
 | `ベンチマーク起動.cmd` 他 | 同梱ベンチアプリ（Windows）。詳細は下節 |
 | `python/` | Windows 配布: 埋め込み CPython（ベンチ用）。Linux 配布: 参照実装 wheel |
 | `benchmark/` | ベンチ UI（suite 由来 MIT）+ Zipformer 接続 |
-| `licenses/`、`asr_sherpa_lfm_manifest.json` | 第三者ライセンス、全ファイルの sha256 |
+| `licenses/`、`sherpa_embed_asr_manifest.json` | 第三者ライセンス、全ファイルの sha256 |
 
 ```bash
 bin/asr_bundle_check          # "bundle: OK" なら同梱物はそろっている
@@ -52,7 +52,7 @@ cmake --build /tmp/ex
 
 ```bash
 export PKG_CONFIG_PATH="$PWD/lib/pkgconfig"
-cc app.c $(pkg-config --cflags --libs asr-sherpa-lfm) -o app
+cc app.c $(pkg-config --cflags --libs sherpa-embed-asr) -o app
 ```
 
 最小の流れ（`examples/c/transcribe.c` 参照）:
@@ -68,7 +68,7 @@ asr_engine_export(e, "srt", buf, len + 1);
 asr_engine_destroy(e);
 ```
 
-- **モデルの場所**: ライブラリの場所から自動で見つかる（`root=` オプション → `ASR_SHERPA_LFM_ROOT` → ライブラリのフォルダかその親 → カレント）
+- **モデルの場所**: ライブラリの場所から自動で見つかる（`root=` オプション → `SHERPA_EMBED_ASR_ROOT` → ライブラリのフォルダかその親 → カレント）
 - **final イベント**: `char_times` / `char_count` に、`raw_text` の各文字（句読点を除く）の開始時刻（秒）が入る
 - **話者の見直し**:
   - 会議中は 30 秒ごと（`live_relabel_sec`）に話者全体を分類し直し、以後の判定に反映する。その都度 `ASR_EVENT_RELABEL`（`text="live"`）を出す
@@ -84,7 +84,7 @@ asr_engine_destroy(e);
 
 ## C# から使う
 
-`csharp/AsrSherpaLfm/` をプロジェクトに追加し、`lib/` の中身を実行ファイルの横に置く。
+`csharp/SherpaEmbedAsr/` をプロジェクトに追加し、`lib/` の中身を実行ファイルの横に置く。
 
 ```csharp
 using var asr = new AsrEngine(new AsrEngineOptions { EnableDiarization = true });
@@ -96,12 +96,12 @@ File.WriteAllText("meeting.srt", asr.Export("srt"));
 ## Python から使う（参照実装）
 
 ```bash
-pip install python/asr_sherpa_lfm_harness-*.whl
+pip install python/sherpa_embed_asr_harness-*.whl
 ```
 
 ```python
 from pathlib import Path
-from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 cfg = AsrHarnessConfig.from_json("configs/asr_diarization.json").resolve(Path("."))
 eng = SimulateStreamingAsr(cfg); eng.init()
 for chunk in chunks: eng.push_pcm(chunk)

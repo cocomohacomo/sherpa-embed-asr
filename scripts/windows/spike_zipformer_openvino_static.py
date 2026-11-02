@@ -89,8 +89,8 @@ def main() -> int:
     sys.path.insert(0, str(root / "python"))
 
     # Official isolation: pin sherpa ORT; never import pip openvino here.
-    from asr_sherpa_lfm.dll_guard import ensure_native_isolation
-    from asr_sherpa_lfm.sherpa_openvino import ensure_sherpa_openvino
+    from sherpa_embed_asr.dll_guard import ensure_native_isolation
+    from sherpa_embed_asr.sherpa_openvino import ensure_sherpa_openvino
 
     iso = ensure_native_isolation()
     ov_env = ensure_sherpa_openvino()
@@ -124,7 +124,7 @@ def main() -> int:
     wav = wav if wav.is_absolute() else (root / wav)
     pcm = _pad_to_frames(_load_wav_mono16k(wav), args.t)
 
-    from asr_sherpa_lfm.pipeline import resolve_provider_string
+    from sherpa_embed_asr.pipeline import resolve_provider_string
 
     provider = resolve_provider_string(args.provider, root)
     print(f"provider={provider}")

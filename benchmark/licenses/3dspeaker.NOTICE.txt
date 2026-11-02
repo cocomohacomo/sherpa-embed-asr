@@ -20,4 +20,4 @@ Product policy (Phase 7):
   - ASR-only MVP does not require this file
 
 Do not confuse with suite pyannote community-1 assets (CC BY 4.0), which
-are also not required for asr-sherpa-lfm Zipformer MVP.
+are also not required for sherpa-embed-asr Zipformer MVP.

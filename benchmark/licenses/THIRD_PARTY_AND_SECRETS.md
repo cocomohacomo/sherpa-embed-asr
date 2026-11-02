@@ -7,7 +7,7 @@
 | whisper-diarization-suite (benchmark + packaging scripts) | MIT | `SUITE_LICENSE_MIT.txt` — keep copyright notice when redistributing |
 | Silero VAD (referenced by suite runtime, not copied as ONNX here) | MIT | `silero_vad.LICENSE.txt` — ONNX lives in suite `data/`, not in this export |
 
-## Optional asr-sherpa-lfm speaker embedding (Phase 7)
+## Optional sherpa-embed-asr speaker embedding (Phase 7)
 
 | Asset | Provenance | License / policy |
 | --- | --- | --- |
@@ -19,7 +19,7 @@ Do **not** silently rebundle these without notices. Suite `pack_embed.py` writes
 
 | Asset | Provenance | License |
 | --- | --- | --- |
-| `models/whisper-large-v3-turbo-ov-int8/` | OpenAI Whisper large-v3-turbo → OpenVINO IR | MIT (Whisper) — **replace with Zipformer/sherpa-onnx assets for asr-sherpa-lfm** |
+| `models/whisper-large-v3-turbo-ov-int8/` | OpenAI Whisper large-v3-turbo → OpenVINO IR | MIT (Whisper) — **replace with Zipformer/sherpa-onnx assets for sherpa-embed-asr** |
 | `models/diarization/segmentation-community-1.onnx` | pyannote community-1 (ONNX conversion) | **CC BY 4.0** (attribution required) |
 | `models/diarization/embedding_encoder.onnx` (+ optional `resnet_seg_1_*.npy`) | pyannote community-1 embedding split | **CC BY 4.0** |
 | Silero VAD ONNX in package `data/` | snakers4/silero-vad (+ faster-whisper vad.py ancestry) | MIT |
@@ -36,7 +36,7 @@ Do **not** silently rebundle these without notices. Suite `pack_embed.py` writes
 | Item | Status |
 | --- | --- |
 | API keys / HF tokens in benchmark app | **None** in benchmark sources. Hub is only for optional `wds export-asr` / wheel fetch on a networked *build* machine |
-| `OPENVINO_DISABLE_TELEMETRY=1` | Set by suite launchers / package init — preserve in asr-sherpa-lfm launchers |
+| `OPENVINO_DISABLE_TELEMETRY=1` | Set by suite launchers / package init — preserve in sherpa-embed-asr launchers |
 | Telemetry / cloud endpoints in bench UI | Browser UI is local-only (`127.0.0.1`); no third-party CDN |
 | Git remotes | Use public `https://github.com/cocomohacomo/whisper-diarization-suite` — never paste CI `x-access-token` URLs into docs |
 

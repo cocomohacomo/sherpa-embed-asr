@@ -23,7 +23,7 @@ if ! python -c "import datasets, soundfile" 2>/dev/null; then
 fi
 
 echo "Fetching corpus=${CORPUS} limit=${LIMIT} → ${CACHE}"
-python -m asr_sherpa_lfm.cer_eval \
+python -m sherpa_embed_asr.cer_eval \
   --root "$ROOT" \
   --cache-dir "$CACHE" \
   --corpus "$CORPUS" \

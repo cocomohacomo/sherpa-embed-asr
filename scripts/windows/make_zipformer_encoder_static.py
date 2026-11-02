@@ -82,7 +82,7 @@ def verify_openvino_compile(onnx_path: Path, devices: list[str]) -> dict:
     root = _repo_root()
     sys.path.insert(0, str(root / "python"))
     try:
-        from asr_sherpa_lfm.openvino_win import ensure_openvino_runtime
+        from sherpa_embed_asr.openvino_win import ensure_openvino_runtime
 
         ensure_openvino_runtime()
     except Exception as exc:  # noqa: BLE001

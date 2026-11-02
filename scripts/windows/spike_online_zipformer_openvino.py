@@ -68,9 +68,9 @@ def main() -> int:
     root = args.root.resolve()
     sys.path.insert(0, str(root / "python"))
 
-    from asr_sherpa_lfm.dll_guard import ensure_native_isolation
-    from asr_sherpa_lfm.pipeline import resolve_provider_string
-    from asr_sherpa_lfm.sherpa_openvino import ensure_sherpa_openvino
+    from sherpa_embed_asr.dll_guard import ensure_native_isolation
+    from sherpa_embed_asr.pipeline import resolve_provider_string
+    from sherpa_embed_asr.sherpa_openvino import ensure_sherpa_openvino
 
     iso = ensure_native_isolation()
     ov_env = ensure_sherpa_openvino()

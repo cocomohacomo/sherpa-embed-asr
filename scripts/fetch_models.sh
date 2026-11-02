@@ -73,7 +73,7 @@ if [[ "$FETCH_C1" == "1" || "$FETCH_C1" == "true" || "$FETCH_C1" == "yes" ]]; th
   if [[ -x /c/py311/python.exe ]]; then PYTHON="/c/py311/python.exe"; fi
   if [[ -x "C:/py311/python.exe" ]]; then PYTHON="C:/py311/python.exe"; fi
   PYTHONPATH="$ROOT/python${PYTHONPATH:+:$PYTHONPATH}" "$PYTHON" -c \
-    "from asr_sherpa_lfm.community1 import fetch_community1_models; \
+    "from sherpa_embed_asr.community1 import fetch_community1_models; \
      print(fetch_community1_models('$MODELS/diarization'))"
 else
   if [[ -f "$MODELS/diarization/segmentation-community-1.onnx" ]]; then

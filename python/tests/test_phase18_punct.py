@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from asr_sherpa_lfm.punct_model import LogLinearPunct, PunctModel, ll_boundaries, load_punct_model
+from sherpa_embed_asr.punct_model import LogLinearPunct, PunctModel, ll_boundaries, load_punct_model
 
 REPO = Path(__file__).resolve().parents[2]
 MODEL = REPO / "configs" / "punct_ja_conv.bin"

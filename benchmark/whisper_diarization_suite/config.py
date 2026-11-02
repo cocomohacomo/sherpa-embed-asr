@@ -7,6 +7,6 @@ class PipelineConfig:
     @staticmethod
     def windows_iris_xe(**kwargs):
         raise RuntimeError(
-            "Whisper PipelineConfig is not used in asr-sherpa-lfm. "
+            "Whisper PipelineConfig is not used in sherpa-embed-asr. "
             "Pass pipeline_factory=zipformer_pipeline_factory to EngineHost."
         )

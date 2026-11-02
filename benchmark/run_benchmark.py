@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """配布セット公式ベンチマーク CLI.
 
-Drives asr-sherpa-lfm (Zipformer + Silero VAD) and optionally compares
+Drives sherpa-embed-asr (Zipformer + Silero VAD) and optionally compares
 against whisper-diarization-suite when WHISPER_DIARIZATION_SUITE_ROOT is set.
 
 On Windows target PCs prefer:
@@ -23,14 +23,14 @@ for _p in (_ROOT, _PY):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
-from asr_sherpa_lfm.compare_suite import (  # noqa: E402
+from sherpa_embed_asr.compare_suite import (  # noqa: E402
     maybe_attach_cer,
     run_suite_baseline,
     run_zipformer,
     write_table,
 )
-from asr_sherpa_lfm.harness import load_wav_mono_16k  # noqa: E402
-from asr_sherpa_lfm.host_info import collect_host_info  # noqa: E402
+from sherpa_embed_asr.harness import load_wav_mono_16k  # noqa: E402
+from sherpa_embed_asr.host_info import collect_host_info  # noqa: E402
 from benchmark.app.report import write_html_report  # noqa: E402
 
 

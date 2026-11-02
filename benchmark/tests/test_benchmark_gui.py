@@ -109,7 +109,7 @@ def test_system_failure_is_shown(app: object, tmp_path: Path) -> None:
 def test_engine_libraries_still_load_after_the_window_module() -> None:
     """ウィンドウ版読込後も sherpa 同梱 ORT がピン留めされ、openvino 診断が読める。
 
-    asr-sherpa-lfm では pip ``onnxruntime`` を後から import しない（同名 DLL 先勝ちで
+    sherpa-embed-asr では pip ``onnxruntime`` を後から import しない（同名 DLL 先勝ちで
     sherpa_onnx/lib と衝突するため）。代わりに dll_guard のピンと sherpa_onnx を確認する。
     """
     import subprocess
@@ -120,9 +120,9 @@ def test_engine_libraries_still_load_after_the_window_module() -> None:
         "from pathlib import Path\n"
         f"root = Path(r'{root}')\n"
         "sys.path[:0] = [str(root/'benchmark'), str(root/'python'), str(root)]\n"
-        "os.environ.setdefault('ASR_SHERPA_LFM_ROOT', str(root))\n"
+        "os.environ.setdefault('SHERPA_EMBED_ASR_ROOT', str(root))\n"
         "import whisper_diarization_suite.benchmark.gui  # noqa: F401\n"
-        "from asr_sherpa_lfm.dll_guard import audit_loaded_natives, last_isolation_status\n"
+        "from sherpa_embed_asr.dll_guard import audit_loaded_natives, last_isolation_status\n"
         "st = last_isolation_status()\n"
         "assert st.get('ort_pinned'), st\n"
         "import sherpa_onnx  # noqa: F401\n"

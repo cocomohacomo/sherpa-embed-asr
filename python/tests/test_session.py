@@ -12,11 +12,11 @@ from pathlib import Path
 
 import numpy as np
 
-from asr_sherpa_lfm import spill as spill_mod
-from asr_sherpa_lfm.journal import Journal, read_journal, recover_segments
-from asr_sherpa_lfm.recorder import AudioRecorder
-from asr_sherpa_lfm.session import PushResult, StreamingSession, wait_until_idle
-from asr_sherpa_lfm.spill import SpillBuffer
+from sherpa_embed_asr import spill as spill_mod
+from sherpa_embed_asr.journal import Journal, read_journal, recover_segments
+from sherpa_embed_asr.recorder import AudioRecorder
+from sherpa_embed_asr.session import PushResult, StreamingSession, wait_until_idle
+from sherpa_embed_asr.spill import SpillBuffer
 
 
 class _Cfg:
@@ -230,7 +230,7 @@ if __name__ == "__main__":
 
 class ReconnectingCaptureTests(unittest.TestCase):
     def test_reconnects_and_fills_outage_with_silence(self) -> None:
-        from asr_sherpa_lfm.capture import ReconnectingCapture
+        from sherpa_embed_asr.capture import ReconnectingCapture
 
         now = [0.0]
         opens = [0]
@@ -276,7 +276,7 @@ class ReconnectingCaptureTests(unittest.TestCase):
         self.assertEqual(len(restored), 1)
 
     def test_no_reconnect_when_disabled(self) -> None:
-        from asr_sherpa_lfm.capture import ReconnectingCapture
+        from sherpa_embed_asr.capture import ReconnectingCapture
 
         cap = ReconnectingCapture(lambda: iter([np.ones(160, np.float32)]), reconnect_seconds=0, retry_interval=0)
         chunks = list(cap)
@@ -285,7 +285,7 @@ class ReconnectingCaptureTests(unittest.TestCase):
 
 class LiveTranscriberTests(unittest.TestCase):
     def test_capture_to_session_end_to_end(self) -> None:
-        from asr_sherpa_lfm.live import LiveTranscriber
+        from sherpa_embed_asr.live import LiveTranscriber
 
         src = [_ramp(1600, i * 1600) for i in range(12)]
         eng = _Engine()

@@ -7,7 +7,7 @@ from pathlib import Path
 
 
 def install_root() -> Path:
-    env = os.environ.get("ASR_SHERPA_LFM_ROOT") or os.environ.get("WDS_INSTALL_ROOT")
+    env = os.environ.get("SHERPA_EMBED_ASR_ROOT") or os.environ.get("WDS_INSTALL_ROOT")
     if env:
         return Path(env).resolve()
     # benchmark/whisper_diarization_suite/paths.py → repo or distro root

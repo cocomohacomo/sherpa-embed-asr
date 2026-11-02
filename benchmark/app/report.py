@@ -29,7 +29,7 @@ def write_html_report(
 <html lang="ja">
 <head>
   <meta charset="utf-8"/>
-  <title>asr-sherpa-lfm benchmark</title>
+  <title>sherpa-embed-asr benchmark</title>
   <style>
     body {{ font-family: "Segoe UI", "Hiragino Sans", sans-serif;
            margin: 2rem; background: #f7f5f1; color: #1b1b1b; }}
@@ -43,7 +43,7 @@ def write_html_report(
   </style>
 </head>
 <body>
-  <h1>asr-sherpa-lfm × suite 比較レポート</h1>
+  <h1>sherpa-embed-asr × suite 比較レポート</h1>
   <p>WAV: {html.escape(source_wav)}</p>
   <p>基準: whisper-diarization-suite / 本ライブラリ: Zipformer simulate-streaming</p>
   <table>

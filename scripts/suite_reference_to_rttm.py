@@ -9,7 +9,7 @@ checkout::
     --reference %WHISPER_DIARIZATION_SUITE_ROOT%\\samples\\multispk\\reference.json ^
     --out benchmark_out\\suite_dialogue01.rttm
 
-Then run ``python -m asr_sherpa_lfm.der_eval --wav … --rttm …``.
+Then run ``python -m sherpa_embed_asr.der_eval --wav … --rttm …``.
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ _PY = _ROOT / "python"
 if str(_PY) not in sys.path:
     sys.path.insert(0, str(_PY))
 
-from asr_sherpa_lfm.der import turns_to_rttm  # noqa: E402
-from asr_sherpa_lfm.der_eval import parse_reference_json  # noqa: E402
+from sherpa_embed_asr.der import turns_to_rttm  # noqa: E402
+from sherpa_embed_asr.der_eval import parse_reference_json  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:

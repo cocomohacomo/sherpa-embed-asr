@@ -39,7 +39,7 @@ if ($Ref) {
     $pyArgs += @("--ref", $Ref)
 }
 
-Write-Host "asr-sherpa-lfm benchmark (root=$Root)"
+Write-Host "sherpa-embed-asr benchmark (root=$Root)"
 python @pyArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $report = Join-Path $OutDir "report.html"

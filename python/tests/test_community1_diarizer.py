@@ -8,16 +8,16 @@ from pathlib import Path
 
 import numpy as np
 
-from asr_sherpa_lfm.community1.activity import speaker_spans
-from asr_sherpa_lfm.community1.batch import Community1BatchResult
-from asr_sherpa_lfm.community1.features import flat_mono_f32, log_mel_fbank
-from asr_sherpa_lfm.community1.labeler import Community1OnlineLabeler, _to_spk
-from asr_sherpa_lfm.community1.models import (
+from sherpa_embed_asr.community1.activity import speaker_spans
+from sherpa_embed_asr.community1.batch import Community1BatchResult
+from sherpa_embed_asr.community1.features import flat_mono_f32, log_mel_fbank
+from sherpa_embed_asr.community1.labeler import Community1OnlineLabeler, _to_spk
+from sherpa_embed_asr.community1.models import (
     missing_files,
     models_ready,
 )
-from asr_sherpa_lfm.community1.streaming import Community1Config
-from asr_sherpa_lfm.pipeline import AsrHarnessConfig
+from sherpa_embed_asr.community1.streaming import Community1Config
+from sherpa_embed_asr.pipeline import AsrHarnessConfig
 
 
 class Community1UnitTests(unittest.TestCase):
@@ -114,7 +114,7 @@ class Community1ModelIntegration(unittest.TestCase):
     def test_short_pcm_diarize(self) -> None:
         if not self.ready:
             self.skipTest("community-1 models not fetched")
-        from asr_sherpa_lfm.community1 import diarize_pcm_community1
+        from sherpa_embed_asr.community1 import diarize_pcm_community1
 
         # 12 s of low-level noise — should not crash.
         pcm = (np.random.randn(12 * 16000) * 0.001).astype(np.float32)

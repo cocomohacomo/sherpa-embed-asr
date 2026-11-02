@@ -6,14 +6,14 @@
 `scripts/pack_distro_windows_cross.sh` (Linux → Windows x64 MinGW) stage:
 
 ```text
-dist/asr-sherpa-lfm/
+dist/sherpa-embed-asr/
   ベンチマーク起動.cmd       ★ ブラウザ版へのショートカット（Windows）
   asr-bench.cmd              suite UI ウィンドウ（→ console fallback）
   asr-bench-console.cmd
   asr-bench-web.cmd
   BENCH_README.md            エンドユーザー向け起動手順
   bin/                       native library + demos (if built)
-  include/asr_sherpa_lfm/    C ABI headers
+  include/sherpa_embed_asr/    C ABI headers
   configs/                   asr_default.json（CPU・diarization OFF）+ OV opt-in configs
   models/                    default weights (no CC BY-NC suite samples)
   python/                    Windows: embeddable CPython + bench deps

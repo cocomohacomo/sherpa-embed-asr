@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "asr-sherpa-lfm-harness"
+name = "sherpa-embed-asr-harness"
 version = "0.13.0"
-description = "RTF/CER/suite comparison harness for asr-sherpa-lfm (not the product API)"
+description = "RTF/CER/suite comparison harness for sherpa-embed-asr (not the product API)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -37,12 +37,12 @@ polish = [
 ]
 
 [project.scripts]
-asr-lfm-harness = "asr_sherpa_lfm.harness:main"
-asr-lfm-compare-suite = "asr_sherpa_lfm.compare_suite:main"
-asr-lfm-cer = "asr_sherpa_lfm.cer_eval:main"
-asr-lfm-der = "asr_sherpa_lfm.der_eval:main"
-asr-lfm-host-info = "asr_sherpa_lfm.host_info:main"
+sherpa-embed-asr-harness = "sherpa_embed_asr.harness:main"
+sherpa-embed-asr-compare-suite = "sherpa_embed_asr.compare_suite:main"
+sherpa-embed-asr-cer = "sherpa_embed_asr.cer_eval:main"
+sherpa-embed-asr-der = "sherpa_embed_asr.der_eval:main"
+sherpa-embed-asr-host-info = "sherpa_embed_asr.host_info:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["asr_sherpa_lfm*"]
+include = ["sherpa_embed_asr*"]

@@ -60,7 +60,7 @@ def test_menu_shows_requirements_then_quits(host: EngineHost) -> None:
     app, out = _app(host, "9", "1", "0")
     assert app.run("AUTO") == 0
     text = out.getvalue()
-    assert "asr-sherpa-lfm ベンチマーク（コンソール版）" in text
+    assert "sherpa-embed-asr ベンチマーク（コンソール版）" in text
     assert "== 動作条件:" in text and "== この PC" in text
     assert "0〜8 の番号を入れてください。" in text
     assert "終了しています" in text

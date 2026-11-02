@@ -22,7 +22,7 @@ for _p in (_BENCH, _PY, _ROOT):
         sys.path.remove(text)
     sys.path.insert(0, text)
 
-os.environ.setdefault("ASR_SHERPA_LFM_ROOT", str(_ROOT))
+os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
 _WAV = _ROOT / "testdata" / "fixtures" / "multi_spk_synth_16k.wav"
@@ -38,7 +38,7 @@ _MIC = _ROOT / "testdata" / "fixtures" / "mic_clip_5s.wav"
 
 def _isolation() -> None:
     try:
-        from asr_sherpa_lfm.dll_guard import ensure_native_isolation
+        from sherpa_embed_asr.dll_guard import ensure_native_isolation
 
         ensure_native_isolation()
     except Exception:  # noqa: BLE001

@@ -1,7 +1,7 @@
 /**
  * @file install_root.cpp
  */
-#include "asr_sherpa_lfm/install_root.hpp"
+#include "sherpa_embed_asr/install_root.hpp"
 
 #include <cstdlib>
 #include <fstream>
@@ -14,7 +14,7 @@
 #include <unistd.h>
 #endif
 
-namespace asr_sherpa_lfm {
+namespace sherpa_embed_asr {
 namespace {
 
 bool IsSep(char c) { return c == '/' || c == '\\'; }
@@ -63,7 +63,7 @@ std::string LibraryDir() {
 }
 
 bool LooksLikeRoot(const std::string& dir) {
-  return !dir.empty() && (PathExists(Join(dir, "asr_sherpa_lfm_manifest.json")) ||
+  return !dir.empty() && (PathExists(Join(dir, "sherpa_embed_asr_manifest.json")) ||
                           PathExists(Join(dir, "models/silero_vad.int8.onnx")));
 }
 
@@ -81,7 +81,7 @@ std::string ResolveUnder(const std::string& root, const std::string& rel) {
 
 std::string DiscoverInstallRoot(const std::string& explicit_root) {
   if (!explicit_root.empty()) return explicit_root;
-  if (const char* env = std::getenv("ASR_SHERPA_LFM_ROOT")) {
+  if (const char* env = std::getenv("SHERPA_EMBED_ASR_ROOT")) {
     if (*env) return env;
   }
   const std::string lib = LibraryDir();
@@ -104,4 +104,4 @@ const std::vector<std::string>& BundleRequiredFiles() {
   return k;
 }
 
-}  // namespace asr_sherpa_lfm
+}  // namespace sherpa_embed_asr

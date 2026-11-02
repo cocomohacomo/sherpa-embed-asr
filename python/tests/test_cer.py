@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from asr_sherpa_lfm.cer import (
+from sherpa_embed_asr.cer import (
     character_error_ops,
     character_error_rate,
     is_pure_backchannel_text,
@@ -47,7 +47,7 @@ class DiarizationSoftCapTests(unittest.TestCase):
     def test_unbounded_exceeds_suite_three(self) -> None:
         import numpy as np
 
-        from asr_sherpa_lfm.diarization import (
+        from sherpa_embed_asr.diarization import (
             DiarizationConfig,
             OnlineSpeakerClusterer,
         )

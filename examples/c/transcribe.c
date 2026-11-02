@@ -1,5 +1,5 @@
 /*
- * transcribe.c — minimal C consumer of the asr-sherpa-lfm C ABI.
+ * transcribe.c — minimal C consumer of the sherpa-embed-asr C ABI.
  *
  *   transcribe <16kHz-mono-16bit.wav> [json|srt|vtt|txt] [--no-diarization]
  *
@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "asr_sherpa_lfm/asr_c_api.h"
+#include "sherpa_embed_asr/asr_c_api.h"
 
 static int read_wav(const char* path, float** pcm, int32_t* n) {
   FILE* f = fopen(path, "rb");
@@ -87,7 +87,7 @@ int main(int argc, char** argv) {
     fprintf(stderr, "need a 16 kHz mono 16-bit PCM WAV: %s\n", argv[1]);
     return 1;
   }
-  fprintf(stderr, "asr-sherpa-lfm %s\n", asr_version());
+  fprintf(stderr, "sherpa-embed-asr %s\n", asr_version());
   AsrConfig cfg;
   asr_config_init_defaults(&cfg);
   cfg.enable_diarization = diar;

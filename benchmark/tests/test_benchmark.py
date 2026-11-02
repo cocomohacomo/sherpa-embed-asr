@@ -226,7 +226,7 @@ class _FakeStream:
 def _system() -> dict[str, Any]:
     return {
         "product": {
-            "name": "asr-sherpa-lfm",
+            "name": "sherpa-embed-asr",
             "asr": "zipformer-ja",
             "asr_default_device": "CPU",
             "openvino_ep_opt_in": False,
@@ -685,7 +685,7 @@ def test_page_is_self_contained(served: tuple[EngineHost, _Client, BenchmarkServ
     status, body, headers = client.request("GET", "/")
     assert status == 200
     html = body.decode("utf-8")
-    assert "<title>asr-sherpa-lfm ベンチマーク</title>" in html
+    assert "<title>sherpa-embed-asr ベンチマーク</title>" in html
     # オフラインの実行機で動くよう、外部の読み込みを持たない。
     assert "http://" not in html and "https://" not in html
     assert "default-src 'none'" in headers["Content-Security-Policy"]
@@ -930,7 +930,7 @@ def test_page_shows_requirements() -> None:
     from whisper_diarization_suite.benchmark.page import PAGE
 
     assert 'id="requirements-table"' in PAGE and "renderRequirements" in PAGE
-    assert "<title>asr-sherpa-lfm ベンチマーク</title>" in PAGE
+    assert "<title>sherpa-embed-asr ベンチマーク</title>" in PAGE
     assert "CPU（既定）" in PAGE
     assert "openvino_model_dir" not in PAGE or "zipformer_model_dir" in PAGE
 

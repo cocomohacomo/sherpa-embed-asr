@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from asr_sherpa_lfm.pipeline import provider_base, resolve_provider_string
+from sherpa_embed_asr.pipeline import provider_base, resolve_provider_string
 
 
 class ProviderConfigTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class ProviderConfigTests(unittest.TestCase):
     def test_resolve_keeps_openvino_config_and_absolutizes(
         self,
     ) -> None:
-        root = Path("D:/DX/asr-sherpa-lfm").resolve()
+        root = Path("D:/DX/sherpa-embed-asr").resolve()
         out = resolve_provider_string(
             "openvino:configs/openvino-cpu.config", root
         )
@@ -31,7 +31,7 @@ class ProviderConfigTests(unittest.TestCase):
         ))
 
     def test_resolve_leaves_cpu_unchanged(self) -> None:
-        root = Path("D:/DX/asr-sherpa-lfm")
+        root = Path("D:/DX/sherpa-embed-asr")
         self.assertEqual(resolve_provider_string("cpu", root), "cpu")
 
 

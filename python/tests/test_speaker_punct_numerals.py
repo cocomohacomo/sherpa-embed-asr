@@ -7,8 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
-from asr_sherpa_lfm.textpost import convert_numerals, is_kanji_number
+from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+from sherpa_embed_asr.textpost import convert_numerals, is_kanji_number
 
 REPO = Path(__file__).resolve().parents[2]
 PUNCT = REPO / "configs" / "punct_ja_conv.bin"
@@ -54,7 +54,7 @@ class NumeralTests(unittest.TestCase):
 @unittest.skipUnless(PUNCT.is_file(), "punctuation model missing")
 class CutPunctuationTests(unittest.TestCase):
     def setUp(self) -> None:
-        from asr_sherpa_lfm.punct_model import load_punct_model
+        from sherpa_embed_asr.punct_model import load_punct_model
 
         self.pm = load_punct_model(PUNCT)
 

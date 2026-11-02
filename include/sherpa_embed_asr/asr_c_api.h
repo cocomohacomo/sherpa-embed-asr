@@ -1,0 +1,248 @@
+/**
+ * @file asr_c_api.h
+ * @brief Stable C ABI for sherpa-embed-asr (Phase 1 MVP).
+ *
+ * Product embedding surface for Windows DX / C#. Python is measurement-only.
+ */
+#ifndef SHERPA_EMBED_ASR_ASR_C_API_H_
+#define SHERPA_EMBED_ASR_ASR_C_API_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(_WIN32) || defined(__CYGWIN__)
+#  ifdef SHERPA_EMBED_ASR_BUILD
+#    define ASR_API __declspec(dllexport)
+#  else
+#    define ASR_API __declspec(dllimport)
+#  endif
+#else
+#  define ASR_API __attribute__((visibility("default")))
+#endif
+
+/** Library semantic version string, e.g. "0.1.0-mvp". */
+ASR_API const char* asr_version(void);
+
+typedef enum AsrEventType {
+  ASR_EVENT_PARTIAL = 1,
+  ASR_EVENT_FINAL = 2,
+  ASR_EVENT_SPEAKER = 3,   /* anonymous spk_N (unbounded online) */
+  ASR_EVENT_POLISHED = 4,  /* Phase 4: LLM async (keba/filler/normalize/summary) */
+  ASR_EVENT_METRICS = 5,
+  ASR_EVENT_ERROR = 6,
+  ASR_EVENT_TURN = 7,      /* suite TurnEvent: opened|updated|closed */
+  ASR_EVENT_OVERLAP = 8,   /* second simultaneous voice (Phase 12/14):
+                              spk_id = partner (may be NULL/""),
+                              other_spk_id = primary, t0/t1 = range */
+  ASR_EVENT_RELABEL = 9    /* Phase 17 session re-labeling, one event per
+                              labeled piece: t0/t1 = piece, spk_id = corrected
+                              id, other_spk_id = live id, turn_index = piece
+                              index, speaker_count = pieces in this batch,
+                              text = "live" (periodic, Phase 19) or "final" */
+} AsrEventType;
+
+/*
+ * Backend: a local llama.cpp GGUF model you provide (models/polish/polish.gguf
+ * or ASR_POLISH_GGUF). Async only — never blocks ASR partial/final.
+ * See docs/PHASE4_LLM_POLISH.md.
+ */
+typedef enum AsrPolishLevel {
+  ASR_POLISH_OFF = 0,
+  ASR_POLISH_KEBA = 1,      /* ケバ取り */
+  ASR_POLISH_FILLER = 2,    /* フィラー除去 */
+  ASR_POLISH_NORMALIZE = 3, /* 正文化 */
+  ASR_POLISH_SUMMARIZE = 4, /* 要約（窓） */
+  ASR_POLISH_CLEAN = 5,     /* keba → filler (python polish_level "clean") */
+  ASR_POLISH_FORMAL = 6,    /* keba → filler → normalize ("formal") */
+  /* Legacy aliases (same numeric values as keba/filler/normalize). */
+  ASR_POLISH_A = 1,
+  ASR_POLISH_B = 2,
+  ASR_POLISH_C = 3
+} AsrPolishLevel;
+
+/**
+ * Engine configuration. Paths are UTF-8. Zero/empty fields use defaults.
+ * provider default: "cpu" (product path). "openvino:<cfg>" is opt-in;
+ * on OpenVINO init failure the engine falls back to "cpu".
+ */
+typedef struct AsrConfig {
+  const char* model_dir;          /* JA Zipformer directory */
+  const char* vad_model_path;     /* silero_vad.int8.onnx */
+  const char* tokens_path;        /* optional override; else model_dir/tokens.txt */
+  const char* encoder_path;       /* optional; else INT8 under model_dir */
+  const char* decoder_path;
+  const char* joiner_path;
+  const char* provider;           /* "openvino:..." DEFAULT; or "cpu" */
+  const char* openvino_config;    /* optional OV key=value file */
+  int32_t sample_rate;            /* default 16000 */
+  int32_t num_threads_asr;        /* 1..2 recommended */
+  int32_t enable_diarization;     /* embedding diarizer (see create_ex) */
+  int32_t max_speakers;           /* 0 = unbounded soft-cap later */
+  AsrPolishLevel polish_level;    /* async LLM; off = disabled */
+  float max_speech_sec;           /* VAD max speech, default 20 */
+  float rtf_warn_threshold;       /* default 1.2 */
+  int32_t debug;
+} AsrConfig;
+
+typedef struct AsrEvent {
+  AsrEventType type;
+  const char* text;       /* partial/final/polished/error; turn kind */
+  const char* spk_id;     /* "spk_N" when diarization on */
+  double t0_sec;
+  double t1_sec;
+  double rtf;             /* metrics / last segment */
+  double audio_sec;
+  double wall_sec;
+  int64_t rss_bytes;      /* best-effort; 0 if unknown */
+  const char* provider_used;
+  int32_t fell_back_to_cpu;
+  int32_t turn_index;     /* ASR_EVENT_TURN index; else -1 */
+  int32_t speaker_count;  /* live prototype count when diarization on */
+  /* ---- Phase 14 (appended; older readers ignore) -------------------- */
+  double speech_t0_sec;   /* FINAL/SPEAKER/TURN: unpadded speech span */
+  double speech_t1_sec;
+  int32_t overlapped;     /* FINAL/SPEAKER/TURN: another voice overlapped */
+  int32_t backchannel;    /* FINAL/SPEAKER/TURN: aizuchi */
+  const char* raw_text;   /* FINAL: text before punctuation / dictionary */
+  const char* other_spk_id; /* OVERLAP: primary speaker */
+  /* ---- Phase 19 (appended; older readers ignore) -------------------- */
+  const double* char_times; /* FINAL: absolute start time (s) of each code
+                               point of raw_text that is not punctuation or
+                               whitespace; NULL / 0 when unavailable. Valid
+                               only during the callback. */
+  int32_t char_count;
+} AsrEvent;
+
+typedef void (*AsrEventCallback)(const AsrEvent* event, void* user_data);
+
+typedef struct AsrEngine AsrEngine;
+
+/** Fill config with product defaults (CPU provider, JA, RTF warn 1.2).
+ *  OpenVINO is opt-in: set provider = "openvino:<config file>". */
+ASR_API void asr_config_init_defaults(AsrConfig* config);
+
+/**
+ * ~3.8 GB laptop profile: 1 ASR thread, polish off, diarization off.
+ * Same JA Zipformer INT8 paths as defaults; prefer for low RSS hosts.
+ */
+ASR_API void asr_config_init_low_mem(AsrConfig* config);
+
+ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
+
+/**
+ * Create with extra ``key=value`` options separated by ';' or newlines
+ * (ABI-stable extension point; unknown keys are reported via last_error
+ * but do not fail). Keys (defaults = Python reference):
+ *   root                                     (install root; default: discover)
+ *   embedding_model, segmentation_model      (paths; "" = off/fallback)
+ *   early_commit_sec=8  early_commit_guard_sec=1  early_commit_quiet_db=35
+ *   vad_threshold=0.35 vad_min_silence=0.5 vad_min_speech=0.1
+ *   early_commit_force_factor=1.5  pause_change_threshold=0 (off)
+ *   speech_pad_sec=0.35  punctuation=model|rule|off  punct_model=<tsv>
+ *   similarity_threshold=0.45 sticky_similarity=0.3 change_threshold=0.35
+ *   sticky_max_sec=2
+ *   asr_unit=segment|piece  relabel_on_flush=1  relabel_threshold=0.55
+ *   relabel_micro_threshold=0.7  relabel_min_cluster_sec=15
+ *   live_relabel_sec=30 (0 = off)
+ *   config=<configs/*.json>  (settings file via the shared schema; the other
+ *   options override it; canonical python names are accepted too)
+ *   dictionary=<terms .json/.csv/.tsv>  hotwords_score=4 (per-term score =
+ *   boost, else score x length factor; 0 = no decoder biasing)
+ *   max_active_paths=8  numerals=digits|kanji  punct_cut_end_threshold=-4
+ *   early_commit_quiet_rel=0.5  asr_lead_pad_sec=0.3
+ *   change_detection=1 seg_overlap=1 seg_aizuchi=1
+ *   absorb_backchannel=1 backchannel_seconds=1 max_gap_seconds=3
+ *   max_turn_seconds=60 emit_partials=1
+ */
+ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config,
+                                        const char* options);
+
+/* Effective settings as JSON (native option names; AsrConfig fields as
+ * "struct:<field>"), after applying config=<json> and @p options exactly like
+ * asr_engine_create_ex. Returns the full length (truncated to out_len - 1),
+ * or -1 with the error text in @p out. */
+ASR_API int asr_options_dump(const AsrConfig* config, const char* options,
+                             char* out, int32_t out_len);
+
+/**
+ * Verify a distribution bundle. root = NULL → discover (option "root=",
+ * $SHERPA_EMBED_ASR_ROOT, folder of this library or its parent, cwd).
+ * Writes the missing files ('\n'-separated) into `missing` and returns their
+ * count (0 = complete). Relative model paths in AsrConfig / options are
+ * resolved against the same root.
+ */
+ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_len);
+/**
+ * Apply a suite-format term dictionary (aliases + katakana fuzzy match) to
+ * UTF-8 text, as finals do with option "dictionary=". Returns the result
+ * length in bytes, or -1 (error message written to `out`).
+ */
+ASR_API int asr_dictionary_apply(const char* dictionary_path, const char* text, char* out,
+                                 int32_t out_len);
+ASR_API void asr_engine_destroy(AsrEngine* engine);
+
+ASR_API void asr_engine_set_callback(AsrEngine* engine,
+                                     AsrEventCallback callback,
+                                     void* user_data);
+
+/**
+ * Push mono PCM float samples in [-1, 1]. sample_rate must match config
+ * (16 kHz) or be resampled by the caller. Returns 0 on success.
+ */
+ASR_API int asr_engine_push_pcm(AsrEngine* engine,
+                                const float* samples,
+                                int32_t num_samples);
+
+/** Force-flush any buffered speech as a final segment. */
+ASR_API int asr_engine_flush(AsrEngine* engine);
+/**
+ * Re-cluster every labeled piece of the session offline and emit
+ * ASR_EVENT_RELABEL events (also done by flush unless option
+ * relabel_on_flush=0). Live labels are unchanged. Returns the number of
+ * events, or -1.
+ */
+ASR_API int asr_engine_relabel(AsrEngine* engine);
+
+/**
+ * Phase 19: export the session transcript (finals since the last
+ * asr_engine_transcript_clear, with corrected speakers from the latest
+ * relabel batch). format: "json" (with per-character times), "srt", "vtt"
+ * or "txt". Writes up to out_len-1 bytes + NUL and returns the full length
+ * in bytes (call with out=NULL to size the buffer), or -1 for a bad format.
+ */
+ASR_API int asr_engine_export(AsrEngine* engine, const char* format, char* out, int32_t out_len);
+/** Forget the collected transcript (new meeting). */
+ASR_API void asr_engine_transcript_clear(AsrEngine* engine);
+
+/** Reset VAD/ASR buffers; keeps loaded models. */
+ASR_API int asr_engine_reset(AsrEngine* engine);
+
+ASR_API const char* asr_engine_last_error(const AsrEngine* engine);
+ASR_API const char* asr_engine_provider_used(const AsrEngine* engine);
+ASR_API int asr_engine_fell_back_to_cpu(const AsrEngine* engine);
+
+/** Aggregate RTF: sum(wall) / sum(audio) over decoded segments. */
+ASR_API double asr_engine_rtf(const AsrEngine* engine);
+ASR_API int64_t asr_engine_segment_count(const AsrEngine* engine);
+
+/* Diarization: unbounded online clustering (soft_cap = RSS guard only). */
+ASR_API int asr_diarization_available(void);
+ASR_API void asr_diarization_set_soft_cap(AsrEngine* engine,
+                                          int32_t max_prototypes);
+ASR_API int32_t asr_diarization_speaker_count(const AsrEngine* engine);
+
+/* Phase 4: async LLM polish (llama-server). Never blocks push_pcm. */
+ASR_API int asr_polish_available(void);
+ASR_API int asr_polish_request(AsrEngine* engine,
+                               AsrPolishLevel level,
+                               const char* text);
+
+#ifdef __cplusplus
+} /* extern "C" */
+#endif
+
+#endif /* SHERPA_EMBED_ASR_ASR_C_API_H_ */

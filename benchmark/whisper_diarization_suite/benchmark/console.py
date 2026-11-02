@@ -95,7 +95,7 @@ class ConsoleApp:
     # --- 入口 ---------------------------------------------------------------------
 
     def run(self, device: str = "AUTO") -> int:
-        self._say("asr-sherpa-lfm ベンチマーク（コンソール版）")
+        self._say("sherpa-embed-asr ベンチマーク（コンソール版）")
         self._say("エンジンを読み込みながら、この PC の動作条件を調べます…")
         self._host.load(device)  # 読み込みは裏で進む（すぐ戻る）
         self.show_requirements(brief=True)
@@ -463,7 +463,7 @@ def describe_system(info: dict[str, Any]) -> list[tuple[str, str]]:
     if product:
         rows.append((
             "製品",
-            f"{product.get('name') or 'asr-sherpa-lfm'}（{product.get('asr') or 'zipformer-ja'}、"
+            f"{product.get('name') or 'sherpa-embed-asr'}（{product.get('asr') or 'zipformer-ja'}、"
             f"ASR {product.get('asr_default_device') or 'CPU'} 既定）",
         ))
         rows.append((

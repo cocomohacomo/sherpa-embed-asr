@@ -17,7 +17,7 @@
   sherpa DLL is unsupported.
 
 .EXAMPLE
-  cd D:\DX\asr-sherpa-lfm
+  cd D:\DX\sherpa-embed-asr
   .\scripts\windows\setup_openvino_ort.ps1
 #>
 param(

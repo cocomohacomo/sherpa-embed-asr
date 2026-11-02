@@ -13,10 +13,10 @@
 #include <string>
 #include <vector>
 
-#include "asr_sherpa_lfm/punct_loglinear.hpp"
-#include "asr_sherpa_lfm/textpost.hpp"
+#include "sherpa_embed_asr/punct_loglinear.hpp"
+#include "sherpa_embed_asr/textpost.hpp"
 
-using asr_sherpa_lfm::LogLinearPunct;
+using sherpa_embed_asr::LogLinearPunct;
 
 int main(int argc, char** argv) {
   if (argc < 3) {
@@ -31,7 +31,7 @@ int main(int argc, char** argv) {
     std::string line;
     while (std::getline(in, line)) {
       const size_t tab = line.find('\t');
-      texts.push_back(asr_sherpa_lfm::Utf8ToU32(tab == std::string::npos ? line : line.substr(tab + 1)));
+      texts.push_back(sherpa_embed_asr::Utf8ToU32(tab == std::string::npos ? line : line.substr(tab + 1)));
     }
     LogLinearPunct::TrainOptions opt;
     if (argc >= 5) opt.epochs = std::atoi(argv[4]);
@@ -53,13 +53,13 @@ int main(int argc, char** argv) {
       std::cerr << err << "\n";
       return 1;
     }
-    asr_sherpa_lfm::LogLinearPunctParams p;
+    sherpa_embed_asr::LogLinearPunctParams p;
     std::string line;
     while (std::getline(std::cin, line)) {
       std::u32string plain;
       std::vector<int> labels;
-      LogLinearPunct::Boundaries(asr_sherpa_lfm::Utf8ToU32(line), &plain, &labels);
-      std::cout << asr_sherpa_lfm::U32ToUtf8(m.Punctuate(plain, {}, p, true)) << "\n";
+      LogLinearPunct::Boundaries(sherpa_embed_asr::Utf8ToU32(line), &plain, &labels);
+      std::cout << sherpa_embed_asr::U32ToUtf8(m.Punctuate(plain, {}, p, true)) << "\n";
     }
     return 0;
   }

@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
 SR = 16000
 

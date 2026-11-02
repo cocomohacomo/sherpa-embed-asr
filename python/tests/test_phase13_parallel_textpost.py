@@ -12,10 +12,10 @@ from pathlib import Path
 
 import numpy as np
 
-from asr_sherpa_lfm.diarization import OnlineSpeakerClusterer
-from asr_sherpa_lfm.errors import AsrLfmError, ModelNotReadyError
-from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr, _ParallelFinalizer
-from asr_sherpa_lfm.textpost import DictionaryFormatError, TermDictionary, punctuate_rule
+from sherpa_embed_asr.diarization import OnlineSpeakerClusterer
+from sherpa_embed_asr.errors import SherpaEmbedAsrError, ModelNotReadyError
+from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr, _ParallelFinalizer
+from sherpa_embed_asr.textpost import DictionaryFormatError, TermDictionary, punctuate_rule
 
 REPO = Path(__file__).resolve().parents[2]
 SR = 16000
@@ -122,7 +122,7 @@ class ParallelDeterminismTests(unittest.TestCase):
 class RealModelDeterminismTests(unittest.TestCase):
     def test_real_engine_parallel_equals_serial(self) -> None:
         wav = REPO / "testdata/fixtures/multi_spk_synth_16k.wav"
-        from asr_sherpa_lfm.der_eval import _read_wav_f32
+        from sherpa_embed_asr.der_eval import _read_wav_f32
 
         pcm, _ = _read_wav_f32(wav)
         outs = []
@@ -151,7 +151,7 @@ class ErrorsTests(unittest.TestCase):
         with self.assertRaises(ModelNotReadyError) as ctx:
             eng.init()
         self.assertIsInstance(ctx.exception, FileNotFoundError)
-        self.assertIsInstance(ctx.exception, AsrLfmError)
+        self.assertIsInstance(ctx.exception, SherpaEmbedAsrError)
         self.assertFalse(ctx.exception.retryable)
 
     def test_warning_events_become_diagnostics(self) -> None:
@@ -208,7 +208,7 @@ class TextPostTests(unittest.TestCase):
         self.assertEqual(d.apply("クバネテスクラスタ"), "クバネテスクラスタ")
 
     def test_hotwords_follow_dictionary_and_vocab(self) -> None:
-        from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+        from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
         tokens = Path(__file__).resolve().parents[2] / (
             "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"

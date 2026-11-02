@@ -1,0 +1,8 @@
+# sherpa-embed-asr CMake package (find_package(sherpa_embed_asr)).
+# Imported target: sherpa_embed_asr::sherpa_embed_asr (C ABI, asr_c_api.h).
+@PACKAGE_INIT@
+include("${CMAKE_CURRENT_LIST_DIR}/sherpa_embed_asrTargets.cmake")
+# Bundle root (models/, configs/) and the folder holding the runtime libs.
+set_and_check(sherpa_embed_asr_ROOT "${PACKAGE_PREFIX_DIR}")
+set(sherpa_embed_asr_LIBRARY_DIR "${PACKAGE_PREFIX_DIR}/@ASR_RUNTIME_DIR@")
+check_required_components(sherpa_embed_asr)

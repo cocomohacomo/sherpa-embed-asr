@@ -1,11 +1,11 @@
-"""Unit tests for LFM3 polish helpers (no GGUF required)."""
+"""Unit tests for LLM polish helpers (no GGUF required)."""
 
 from __future__ import annotations
 
 import unittest
 from pathlib import Path
 
-from asr_sherpa_lfm.polish import (
+from sherpa_embed_asr.polish import (
     STAGE_FILLER,
     STAGE_KEBA,
     STAGE_NORMALIZE,
@@ -20,14 +20,14 @@ from asr_sherpa_lfm.polish import (
     polish_wants_worker,
     resolve_stages,
 )
-from asr_sherpa_lfm.pipeline import AsrHarnessConfig
+from sherpa_embed_asr.pipeline import AsrHarnessConfig
 
 
 class PolishConfigTests(unittest.TestCase):
     def test_from_default_json(self) -> None:
         root = Path(__file__).resolve().parents[2]
         cfg = AsrHarnessConfig.from_json(root / "configs" / "asr_default.json")
-        self.assertEqual(cfg.polish.family, "lfm3")
+        self.assertEqual(cfg.polish.family, "llm")
         self.assertEqual(cfg.polish.runtime, "gguf")
         resolved = cfg.resolve(root)
         self.assertTrue(resolved.polish.gguf_path.endswith(".gguf"))

@@ -7,7 +7,7 @@ PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>asr-sherpa-lfm ベンチマーク</title>
+<title>sherpa-embed-asr ベンチマーク</title>
 <style>
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5f6b7d; --line: #dde2ea;
@@ -96,7 +96,7 @@ code { font-size: 12px; word-break: break-all; }
 </head>
 <body>
 <header>
-  <h1>asr-sherpa-lfm ベンチマーク</h1>
+  <h1>sherpa-embed-asr ベンチマーク</h1>
   <span id="engine-badge" class="badge">起動中…</span>
   <label class="row muted">ASR 実行
     <select id="engine-device"><option value="CPU">CPU（既定）</option></select>
@@ -315,7 +315,7 @@ function renderSystem(info) {
       + (power.battery_saver ? "・省電力モード" : "")]);
   }
   const product = info.product || {};
-  out.push(["製品", `${product.name || "asr-sherpa-lfm"}（${product.asr || "zipformer-ja"}、ASR ${product.asr_default_device || "CPU"} 既定）`]);
+  out.push(["製品", `${product.name || "sherpa-embed-asr"}（${product.asr || "zipformer-ja"}、ASR ${product.asr_default_device || "CPU"} 既定）`]);
   out.push(["話者分離", product.diarization_default === false ? "既定 OFF（--diarization / ASR_ENABLE_DIARIZATION=1 で ON）" : "–"]);
   const adapters = info.display_adapters;
   if (Array.isArray(adapters)) {

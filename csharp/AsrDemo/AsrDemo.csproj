@@ -7,6 +7,6 @@
     <RootNamespace>AsrDemo</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\AsrSherpaLfm\AsrSherpaLfm.csproj" />
+    <ProjectReference Include="..\SherpaEmbedAsr\SherpaEmbedAsr.csproj" />
   </ItemGroup>
 </Project>

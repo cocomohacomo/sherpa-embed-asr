@@ -11,8 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
-from asr_sherpa_lfm.diarization import DiarizationConfig, OnlineSpeakerClusterer
-from asr_sherpa_lfm.transcript import TranscriptStore
+from sherpa_embed_asr.diarization import DiarizationConfig, OnlineSpeakerClusterer
+from sherpa_embed_asr.transcript import TranscriptStore
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -113,8 +113,8 @@ class NativeExportParityTests(unittest.TestCase):
     def test_python_and_native_exports_are_identical(self) -> None:
         import importlib.util
 
-        from asr_sherpa_lfm.der_eval import _read_wav_f32
-        from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+        from sherpa_embed_asr.der_eval import _read_wav_f32
+        from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
         from test_native_abi import SEG, _sherpa_lib, write_two_voice_wav
 

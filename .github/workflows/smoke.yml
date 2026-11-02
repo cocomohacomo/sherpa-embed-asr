@@ -19,7 +19,7 @@ jobs:
           test $? -ne 0
       - name: Python syntax
         run: |
-          python -m py_compile python/asr_sherpa_lfm/*.py python/asr_sherpa_lfm/community1/*.py scripts/*.py benchmark/run_benchmark.py benchmark/app/*.py
+          python -m py_compile python/sherpa_embed_asr/*.py python/sherpa_embed_asr/community1/*.py scripts/*.py benchmark/run_benchmark.py benchmark/app/*.py
       - name: CER + diarization unit tests
         run: |
           python -m pip install -q numpy
@@ -28,4 +28,4 @@ jobs:
         run: |
           printf 'こんにちは、世界！' > /tmp/ref.txt
           printf 'こんにちは世界' > /tmp/hyp.txt
-          PYTHONPATH=python python -m asr_sherpa_lfm.cer_eval --ref /tmp/ref.txt --hyp /tmp/hyp.txt
+          PYTHONPATH=python python -m sherpa_embed_asr.cer_eval --ref /tmp/ref.txt --hyp /tmp/hyp.txt

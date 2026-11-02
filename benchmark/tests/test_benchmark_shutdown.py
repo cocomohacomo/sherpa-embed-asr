@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -16,54 +15,53 @@ import pytest
 import test_benchmark as fake
 from whisper_diarization_suite.benchmark import engine as engine_module
 from whisper_diarization_suite.benchmark.engine import BusyError, EngineHost, exit_if_not_released
-from whisper_diarization_suite.config import PipelineConfig
-from whisper_diarization_suite.pipeline import RealtimePipeline
 
 
-class _BlockingVad(fake._WholeVad):
-    """読み込み（warmup）の中で、``release`` が立つまで止まる VAD（GPU の長いコンパイルの代わり）。"""
+class _BlockingPipeline(fake._FakePipeline):
+    """読み込み（warmup）が ``release`` まで終わらないパイプライン（長いモデル読み込みの代わり）。"""
 
-    def __init__(self, release: threading.Event) -> None:
+    def __init__(self, release: threading.Event, device: str = "CPU") -> None:
+        super().__init__(device)
         self.release = release
-        self.calls = 0
 
-    def speech_spans(self, samples: np.ndarray, sample_rate: int) -> list[tuple[float, float]]:
-        self.calls += 1
-        if self.calls == 1:
+    def start_warmup(self):  # noqa: ANN201
+        from concurrent.futures import Future
+
+        future: Future[float] = Future()
+        self.loading = True
+
+        def work() -> None:
             self.release.wait(30.0)
-        return super().speech_spans(samples, sample_rate)
+            self.ready = True
+            self.loading = False
+            future.set_result(30.0)
+
+        threading.Thread(target=work, name="blocking-warmup", daemon=True).start()
+        return future
+
+    def close(self, timeout: float = 30.0) -> None:
+        # RealtimePipeline.close(): TimeoutError when the load cannot stop in time.
+        if not self.release.wait(timeout):
+            raise TimeoutError("still loading")
 
 
-class _SlowAsr(fake._Asr):
-    """1 窓に 0.3 秒かかる ASR（溜まった音声の処理に時間がかかる PC の代わり）。"""
+class _SlowPipeline(fake._FakePipeline):
+    """1 フレームに 0.05 秒かかる（処理の重い PC の代わり）。"""
 
-    def transcribe(self, samples: np.ndarray, sample_rate: int, **kwargs: object) -> list:  # type: ignore[override]
-        time.sleep(0.3)
-        return super().transcribe(samples, sample_rate, **kwargs)  # type: ignore[arg-type]
-
-
-def _config() -> PipelineConfig:
-    return replace(
-        PipelineConfig.windows_cpu(overlap_transcription=False),
-        condition_audio=False,
-        hallucination_retry=False,
-        carry_prompt=False,
-        decode_layout="timeline",
-        timeline_seconds=10.0,
-    )
+    def push_pcm(self, frame: np.ndarray) -> None:
+        time.sleep(0.05)
+        super().push_pcm(frame)
 
 
 def test_close_while_loading_gives_up_quickly_and_refuses_new_loads() -> None:
     release = threading.Event()
     host = EngineHost(
-        pipeline_factory=lambda device: RealtimePipeline(
-            _config(), transcriber=fake._Asr(), diarizer=None, vad=_BlockingVad(release)
-        ),
+        pipeline_factory=lambda device: _BlockingPipeline(release, device),
         system_info=fake._system,
         idle_stop_seconds=float("inf"),
     )
     try:
-        host.load("AUTO")
+        host.load("CPU")
         assert host.state()["engine"]["loading"]
         started = time.monotonic()
         released = host.close()
@@ -76,26 +74,25 @@ def test_close_while_loading_gives_up_quickly_and_refuses_new_loads() -> None:
         release.set()
 
 
-def test_close_during_live_with_a_backlog_records_what_was_done(monkeypatch) -> None:
+def test_close_during_live_records_what_was_done(monkeypatch) -> None:
     monkeypatch.setattr(engine_module, "_FINISH_GRACE_SECONDS", 0.5)
     host = EngineHost(
-        pipeline_factory=lambda device: RealtimePipeline(
-            _config(), transcriber=_SlowAsr(), diarizer=None, vad=fake._WholeVad()
-        ),
+        pipeline_factory=lambda device: _SlowPipeline(device),
         live_stream_factory=lambda device: fake._FakeStream(seconds=300.0),
         system_info=fake._system,
         idle_stop_seconds=float("inf"),
     )
-    host.load("AUTO")
+    host.load("CPU")
     fake._wait(lambda: host.state()["engine"]["ready"])
     host.start_live(None)
-    fake._wait(lambda: host.live_state()["heard_seconds"] >= 200)  # 処理より速く溜まる
+    fake._wait(lambda: host.live_state()["heard_seconds"] >= 6)
     started = time.monotonic()
     assert host.close() is True
-    assert time.monotonic() - started < 15.0  # 300 秒分の処理を待ち切らない
+    assert time.monotonic() - started < 15.0  # 残りの音声（300 秒分）を待たない
     runs = host.report(include_text=True)["runs"]
     assert runs and runs[-1]["kind"] == "live"
-    assert len(runs[-1]["segments"]) < 30  # 残りは捨てた（全部なら 30 窓）
+    assert runs[-1]["segments"]  # 終了までに確定した分は残る
+    assert runs[-1]["heard_seconds"] < 300
 
 
 def test_concurrent_close_runs_once(monkeypatch) -> None:

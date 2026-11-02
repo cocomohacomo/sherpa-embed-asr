@@ -71,7 +71,7 @@ StreamFactory = Callable[[int | str | None], CaptureStream]
 
 
 def default_pipeline_factory(device: str) -> RealtimePipeline:
-    """asr-sherpa-lfm 既定: JA Zipformer (+ OpenVINO EP when available)."""
+    """sherpa-embed-asr 既定: JA Zipformer (+ OpenVINO EP when available)."""
     # Import from distro benchmark root (sibling of whisper_diarization_suite/).
     from zipformer_pipeline import zipformer_pipeline_factory
 
@@ -216,7 +216,7 @@ class EngineHost:
         """アップロードと録音を置く一時フォルダ（終了時に消す）。"""
         return self._temp
 
-    # --- 用語辞書（asr-sherpa-lfm Phase 18） -----------------------------------------
+    # --- 用語辞書（sherpa-embed-asr Phase 18） -----------------------------------------
 
     def dictionary_state(self) -> dict[str, Any]:
         """読み込み済みエンジンの辞書の状態（パス・件数・エラー）。"""
@@ -258,7 +258,7 @@ class EngineHost:
         entries = 0
         if content is not None:
             try:
-                from asr_sherpa_lfm.textpost import TermDictionary, parse_dictionary
+                from sherpa_embed_asr.textpost import TermDictionary, parse_dictionary
 
                 fmt = (fmt or "auto").lower()
                 if fmt == "auto":
@@ -839,7 +839,7 @@ class EngineHost:
                 run.pop("segments", None)
                 run.pop("turns", None)
         return {
-            "report": "asr-sherpa-lfm benchmark",
+            "report": "sherpa-embed-asr benchmark",
             "suite_ui": "whisper-diarization-suite (MIT, adapted)",
             "backend": "zipformer-ja",
             "version": __version__,

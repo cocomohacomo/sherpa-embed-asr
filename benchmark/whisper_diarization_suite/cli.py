@@ -1,4 +1,4 @@
-"""Minimal CLI shim for asr-sherpa-lfm (bench / web only).
+"""Minimal CLI shim for sherpa-embed-asr (bench / web only).
 
 Full whisper-suite CLI (transcribe / export-asr / …) is not shipped.
 ``python -m whisper_diarization_suite`` and tests call ``cli.main(["bench", …])``.

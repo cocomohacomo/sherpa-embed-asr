@@ -24,7 +24,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import Any
 
-# asr-sherpa-lfm 目標機: i5-10310U / ~3.8 GB。OS 可視量で判定。
+# sherpa-embed-asr 目標機: i5-10310U / ~3.8 GB。OS 可視量で判定。
 MIN_MEMORY_GIB = 3.2
 # 読み込み時に空いていてほしいメモリ（Zipformer INT8 + VAD）。
 MIN_AVAILABLE_GIB = 1.0
@@ -35,7 +35,7 @@ MIN_DISK_FREE_GIB = 2.0
 # Windows 10 の最初のビルド。
 MIN_WINDOWS_BUILD = 10240
 MIN_PYTHON = (3, 10)
-# asr-sherpa-lfm Zipformer path（Whisper openvino-genai / OpenVINO は不要）。
+# sherpa-embed-asr Zipformer path（Whisper openvino-genai / OpenVINO は不要）。
 MIN_PACKAGES: dict[str, tuple[int, ...]] = {
     "sherpa-onnx": (1, 10),
     "numpy": (),

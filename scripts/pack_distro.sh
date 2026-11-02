@@ -4,22 +4,22 @@
 #   SHERPA_ONNX_ROOT=<sherpa-onnx with include/ + lib/> ./scripts/pack_distro.sh [--no-models] [--out DIR]
 #
 # Layout (no network, no Python, no LD_LIBRARY_PATH needed at run time):
-#   <out>/lib/        libasr_sherpa_lfm + bundled sherpa-onnx C API + onnxruntime ($ORIGIN rpath)
+#   <out>/lib/        libsherpa_embed_asr + bundled sherpa-onnx C API + onnxruntime ($ORIGIN rpath)
 #   <out>/bin/        asr_bundle_check, asr_events_jsonl, asr_demo_file
 #   <out>/include/    asr_c_api.h (+ internal headers)
 #   <out>/models/     only the files the default configuration loads
 #   <out>/configs/    product configs + punctuation models (punct_ja_conv.bin, CC0 alt punct_ja_cv.tsv)
 #   <out>/csharp/     P/Invoke bindings
-#   <out>/lib/cmake/, lib/pkgconfig/   find_package(asr_sherpa_lfm) / pkg-config
+#   <out>/lib/cmake/, lib/pkgconfig/   find_package(sherpa_embed_asr) / pkg-config
 #   <out>/examples/c/ minimal C consumer (WAV → SRT / JSON / text)
-#   <out>/python/     asr_sherpa_lfm wheel (Python reference API, optional)
+#   <out>/python/     sherpa_embed_asr wheel (Python reference API, optional)
 #   <out>/QUICKSTART.md
-# and <dist>/asr-sherpa-lfm-<version>-<os>-<arch>.tar.gz (+ .sha256)
+# and <dist>/sherpa-embed-asr-<version>-<os>-<arch>.tar.gz (+ .sha256)
 #   <out>/licenses/   third-party notices
-#   <out>/asr_sherpa_lfm_manifest.json   version + sha256 of every file (install-root marker)
+#   <out>/sherpa_embed_asr_manifest.json   version + sha256 of every file (install-root marker)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$ROOT/dist/asr-sherpa-lfm"
+OUT="$ROOT/dist/sherpa-embed-asr"
 WITH_MODELS=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -36,7 +36,7 @@ fi
 
 BUILD="$ROOT/build-dist"
 cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
-grep -q "ASR_SHERPA_LFM_HAS_SHERPA:INTERNAL=1\|sherpa-onnx found" "$BUILD/CMakeCache.txt" 2>/dev/null || true
+grep -q "SHERPA_EMBED_ASR_HAS_SHERPA:INTERNAL=1\|sherpa-onnx found" "$BUILD/CMakeCache.txt" 2>/dev/null || true
 cmake --build "$BUILD" --parallel >/dev/null
 rm -rf "$OUT"
 cmake --install "$BUILD" --prefix "$OUT" >/dev/null
@@ -51,7 +51,7 @@ rm -rf "$ROOT/python/build"
 mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs" "$OUT/benchmark"
 cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" "$OUT/configs/"
 cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
-cp -a "$ROOT/csharp/AsrSherpaLfm" "$OUT/csharp/"
+cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
 # Benchmark app sources (no Windows embed; no CC BY-NC samples/).
@@ -79,8 +79,8 @@ if [[ "$WITH_MODELS" == 1 ]]; then
 fi
 
 # Manifest = install-root marker + integrity list.
-PV="$(sed -n 's/^project(asr_sherpa_lfm VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
-SUF="$(sed -n 's/.*ASR_SHERPA_LFM_VERSION_STRING="${PROJECT_VERSION}\(-[a-z0-9]*\)".*/\1/p' "$ROOT/CMakeLists.txt")"
+PV="$(sed -n 's/^project(sherpa_embed_asr VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
+SUF="$(sed -n 's/.*SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}\(-[a-z0-9]*\)".*/\1/p' "$ROOT/CMakeLists.txt")"
 VERSION="$PV$SUF"
 python3 - "$OUT" "$VERSION" "$WITH_MODELS" <<'PY'
 import hashlib, json, os, sys
@@ -95,9 +95,9 @@ for dirpath, _, names in os.walk(out):
             for block in iter(lambda: fh.read(1 << 20), b""):
                 h.update(block)
         files.append({"path": rel, "bytes": os.path.getsize(p), "sha256": h.hexdigest()})
-manifest = {"name": "asr-sherpa-lfm", "version": version, "models_included": with_models,
+manifest = {"name": "sherpa-embed-asr", "version": version, "models_included": with_models,
             "files": sorted(files, key=lambda f: f["path"])}
-with open(os.path.join(out, "asr_sherpa_lfm_manifest.json"), "w", encoding="utf-8") as fh:
+with open(os.path.join(out, "sherpa_embed_asr_manifest.json"), "w", encoding="utf-8") as fh:
     json.dump(manifest, fh, indent=1)
 print(f"manifest: {len(files)} files, {sum(f['bytes'] for f in files) / 1e6:.0f} MB")
 PY
@@ -106,7 +106,7 @@ echo "Distro staged at $OUT"
 "$OUT/bin/asr_bundle_check" || true
 
 # Release archive (reproducible order, no owner info) + checksum.
-ARCHIVE="$(dirname "$OUT")/asr-sherpa-lfm-$VERSION-$(uname -s | tr A-Z a-z)-$(uname -m).tar.gz"
+ARCHIVE="$(dirname "$OUT")/sherpa-embed-asr-$VERSION-$(uname -s | tr A-Z a-z)-$(uname -m).tar.gz"
 tar -C "$(dirname "$OUT")" --sort=name --owner=0 --group=0 --numeric-owner -czf "$ARCHIVE" "$(basename "$OUT")"
 (cd "$(dirname "$ARCHIVE")" && sha256sum "$(basename "$ARCHIVE")" > "$(basename "$ARCHIVE").sha256")
 echo "Archive: $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"

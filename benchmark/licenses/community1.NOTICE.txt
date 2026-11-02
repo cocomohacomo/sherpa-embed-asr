@@ -15,7 +15,7 @@ ONNX exports used here:
       https://huggingface.co/welcomyou/pyannote-community-1-onnx-split
       (CC BY 4.0)
 
-Inference code in asr_sherpa_lfm.community1 is ported from
+Inference code in sherpa_embed_asr.community1 is ported from
 whisper-diarization-suite (MIT), which itself adapts the community-1
 streaming ONNX pipeline.
 

@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-  Same-machine asr-sherpa-lfm vs whisper-diarization-suite compare harness.
+  Same-machine sherpa-embed-asr vs whisper-diarization-suite compare harness.
 
 .DESCRIPTION
-  Ready-to-run on the target PC (D:\DX\asr-sherpa-lfm). Collects host_info,
+  Ready-to-run on the target PC (D:\DX\sherpa-embed-asr). Collects host_info,
   runs Zipformer (CPU default; OpenVINO opt-in), optionally runs suite `wds transcribe`
   on the SAME WAV, and optionally runs Phase-2 CER (JSUT / CV-JA).
 
@@ -18,7 +18,7 @@
   D:\DX\whisper-diarization-suite
 
 .PARAMETER Provider
-  asr-sherpa-lfm provider string. Default is cpu. For OV set
+  sherpa-embed-asr provider string. Default is cpu. For OV set
   SHERPA_ONNX_OPENVINO=1 and use openvino:configs\openvino-cpu.config
   (or openvino-gpu.config) after switch_sherpa_ort -Mode OpenVino.
 
@@ -36,7 +36,7 @@
 
 .EXAMPLE
   $env:WHISPER_DIARIZATION_SUITE_ROOT = 'D:\DX\whisper-diarization-suite'
-  cd D:\DX\asr-sherpa-lfm
+  cd D:\DX\sherpa-embed-asr
   .\scripts\windows\compare_vs_suite.ps1 `
     -Wav .\testdata\fixtures\sample_16k.wav `
     -Provider 'openvino:configs\openvino-gpu.config' `
@@ -108,7 +108,7 @@ function Resolve-RepoRoot {
     if (Test-Path (Join-Path $candidate2 "CMakeLists.txt")) {
         return $candidate2
     }
-    throw "Cannot locate asr-sherpa-lfm repo root from $PSScriptRoot"
+    throw "Cannot locate sherpa-embed-asr repo root from $PSScriptRoot"
 }
 
 $Root = Resolve-RepoRoot -Hint $Root
@@ -119,7 +119,7 @@ if ($LowMem) {
         $OutDir = "benchmark_out\target_pc_compare_low_mem"
     }
 }
-Write-Host "=== asr-sherpa-lfm same-machine compare ==="
+Write-Host "=== sherpa-embed-asr same-machine compare ==="
 Write-Host "Root      : $Root"
 Write-Host "Provider  : $Provider"
 Write-Host "Config    : $Config"
@@ -178,7 +178,7 @@ if ($SuiteRoot -and -not $SkipSuite) {
 # --- Host snapshot ---
 $hostOut = Join-Path $OutDirFull "host_info.json"
 $hostArgs = @(
-    "-m", "asr_sherpa_lfm.host_info",
+    "-m", "sherpa_embed_asr.host_info",
     "--asr-root", $Root,
     "--out", $hostOut
 )
@@ -201,7 +201,7 @@ if ($FetchEvalOnly -or $CerEval) {
     }
     $cerOut = Join-Path $OutDirFull ("cer_{0}.json" -f $Corpus)
     $cerArgs = @(
-        "-m", "asr_sherpa_lfm.cer_eval",
+        "-m", "sherpa_embed_asr.cer_eval",
         "--root", $Root,
         "--corpus", $Corpus,
         "--limit", "$CerLimit",
@@ -222,7 +222,7 @@ if ($FetchEvalOnly -or $CerEval) {
 # --- Same-WAV compare ---
 $compareOut = Join-Path $OutDirFull "compare.json"
 $pyArgs = @(
-    "-m", "asr_sherpa_lfm.compare_suite",
+    "-m", "sherpa_embed_asr.compare_suite",
     $wavPath,
     "--root", $Root,
     "--provider", $Provider,

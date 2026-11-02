@@ -2,14 +2,14 @@
  * @file turns.cpp
  * @brief Turn merger + rule punctuation + backchannel text check.
  */
-#include "asr_sherpa_lfm/turns.hpp"
+#include "sherpa_embed_asr/turns.hpp"
 
 #include <cmath>
 #include <fstream>
 #include <regex>
 #include <sstream>
 
-namespace asr_sherpa_lfm {
+namespace sherpa_embed_asr {
 namespace {
 
 std::u32string ToU32(const std::string& s) {
@@ -334,4 +334,4 @@ std::vector<TurnEventNative> SpeakerTurnMergerNative::CloseOpen() {
   return evs;
 }
 
-}  // namespace asr_sherpa_lfm
+}  // namespace sherpa_embed_asr

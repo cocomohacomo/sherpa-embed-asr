@@ -1,12 +1,12 @@
-# Build guide — asr-sherpa-lfm
+# Build guide — sherpa-embed-asr
 
 ## Product vs harness
 
 | Layer | Role |
 |-------|------|
-| C++ + C ABI (`include/asr_sherpa_lfm/asr_c_api.h`) | **Product** embed API |
-| C# (`csharp/AsrSherpaLfm` + `AsrDemo`) | Windows DX consumer (Phase 5) |
-| Python (`python/asr_sherpa_lfm`) | RTF / CER / suite 比較のみ |
+| C++ + C ABI (`include/sherpa_embed_asr/asr_c_api.h`) | **Product** embed API |
+| C# (`csharp/SherpaEmbedAsr` + `AsrDemo`) | Windows DX consumer (Phase 5) |
+| Python (`python/sherpa_embed_asr`) | RTF / CER / suite 比較のみ |
 | `benchmark/` | 配布セット同梱ベンチアプリ |
 
 ## Native (Linux / Windows)
@@ -38,19 +38,19 @@ Use `configs/asr_low_mem.json` / `asr_config_init_low_mem` / C# `--low-mem` for 
 ### C# (Windows)
 
 ```powershell
-dotnet build csharp/AsrSherpaLfm.sln -c Release
+dotnet build csharp/SherpaEmbedAsr.sln -c Release
 dotnet run --project csharp/AsrDemo -c Release -- `
   .\testdata\fixtures\sample_16k.wav --provider cpu --low-mem
 ```
 
-Native `asr_sherpa_lfm.dll` must be discoverable (same folder as the exe or PATH).
+Native `sherpa_embed_asr.dll` must be discoverable (same folder as the exe or PATH).
 
 ## Python harness
 
 ```bash
 ./scripts/fetch_models.sh
 python -m pip install -e ./python
-python -m asr_sherpa_lfm.harness testdata/fixtures/sample_16k.wav \
+python -m sherpa_embed_asr.harness testdata/fixtures/sample_16k.wav \
   --config configs/asr_default.json --provider cpu
 ```
 
@@ -58,7 +58,7 @@ python -m asr_sherpa_lfm.harness testdata/fixtures/sample_16k.wav \
 
 ```bash
 ./scripts/pack_distro.sh
-# → dist/asr-sherpa-lfm/{bin,include,configs,python,benchmark,docs,scripts,models}
+# → dist/sherpa-embed-asr/{bin,include,configs,python,benchmark,docs,scripts,models}
 ```
 
-Windows: `scripts/windows/pack_distro.ps1` from `D:\DX\asr-sherpa-lfm`.
+Windows: `scripts/windows/pack_distro.ps1` from `D:\DX\sherpa-embed-asr`.

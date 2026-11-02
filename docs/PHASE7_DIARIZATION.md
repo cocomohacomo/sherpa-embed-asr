@@ -13,7 +13,7 @@
 | 1 | `configs/asr_diarization.json`（**opt-in**: `ASR_ENABLE_DIARIZATION=1` / `--diarization`。ベンチもライブラリ同様 **既定 OFF**）で Zipformer ベンチに配線 | file 経路の `TranscriptSegment.speaker` が非空 |
 | 2 | UI が「話者なし」ではなく `spk_0` 等を表示 | `final` イベントに `speaker` / `spk_id` |
 | 3 | 多話者 fixture + 参照 RTTM が repo にある | `testdata/fixtures/multi_spk_synth_16k.{wav,rttm,reference.json}` |
-| 4 | `der_eval` を CPU で実行し `benchmark_out/` に JSON を残せる | `python -m asr_sherpa_lfm.der_eval …` |
+| 4 | `der_eval` を CPU で実行し `benchmark_out/` に JSON を残せる | `python -m sherpa_embed_asr.der_eval …` |
 | 5 | embedding ONNX は **opt-in**（未取得でも fingerprint で動く） | `ASR_FETCH_EMBEDDING=1` で fetch |
 | 6 | 既定は diarization **OFF**（`asr_default.json`）— mic_clip / CER ゲートを壊さない | 回帰テスト |
 | 7 | MVP 配布は ASR-only のまま動作 | embedding 未同梱でも bench 起動可 |
@@ -50,7 +50,7 @@
 - Suite 窓: 15 s は合算 RTF≈1.09 で追いつかず、**30 s 既定（RTF≈0.78）**（suite README）
 - 製品目標: **合算 RTF < 1.0**（ASR CPU 既定のまま）。満たせなければ別案（下記）
 
-本リポの `python/asr_sherpa_lfm/der.py` は suite `metrics.py` をミラーしている。`der_eval` の `normalize: suite_frame_der` と `suite_scoring_note` で比較可能。
+本リポの `python/sherpa_embed_asr/der.py` は suite `metrics.py` をミラーしている。`der_eval` の `normalize: suite_frame_der` と `suite_scoring_note` で比較可能。
 
 ## 配線（製品パス）
 
@@ -80,7 +80,7 @@ EngineHost / suite UI          「spk_N」（話者なし解消）
 ### Embedding 取得（opt-in・確実化）
 
 ```powershell
-cd D:\DX\asr-sherpa-lfm
+cd D:\DX\sherpa-embed-asr
 $env:ASR_FETCH_EMBEDDING = '1'
 # 任意: $env:ASR_EMB_URL = 'https://…/other.onnx'
 .\scripts\windows\fetch_models.ps1
@@ -113,7 +113,7 @@ C:\py311\python.exe scripts\suite_reference_to_rttm.py `
   --reference "$env:WHISPER_DIARIZATION_SUITE_ROOT\samples\multispk\reference.json" `
   --out benchmark_out\suite_dialogue01.rttm --max-end 180
 # WAV もローカル参照のみ（repo にコピーしない）
-C:\py311\python.exe -m asr_sherpa_lfm.der_eval `
+C:\py311\python.exe -m sherpa_embed_asr.der_eval `
   --wav "$env:WHISPER_DIARIZATION_SUITE_ROOT\samples\multispk\dialogue01_180s.wav" `
   --rttm benchmark_out\suite_dialogue01.rttm `
   --root . --provider cpu --config configs\asr_diarization.json --regions `
@@ -123,14 +123,14 @@ C:\py311\python.exe -m asr_sherpa_lfm.der_eval `
 ## DER / 合算 RTF（CPU）
 
 ```powershell
-cd D:\DX\asr-sherpa-lfm
+cd D:\DX\sherpa-embed-asr
 $env:ASR_FETCH_EMBEDDING = '1'
 .\scripts\windows\fetch_models.ps1
 
 C:\py311\python.exe -m pip install -e .\python
 C:\py311\python.exe scripts\make_multispeaker_fixture.py --root . --repeats 1
 
-C:\py311\python.exe -m asr_sherpa_lfm.der_eval `
+C:\py311\python.exe -m sherpa_embed_asr.der_eval `
   --wav testdata\fixtures\multi_spk_synth_16k.wav `
   --rttm testdata\fixtures\multi_spk_synth_16k.rttm `
   --root . --provider cpu `

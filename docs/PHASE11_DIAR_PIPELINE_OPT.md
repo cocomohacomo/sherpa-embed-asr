@@ -60,7 +60,7 @@ python scripts/make_real_voice_meeting.py --clips /tmp/sr-data --out-dir benchma
 
 ## 変更点
 
-### 話者分離（`python/asr_sherpa_lfm/diarization.py`）
+### 話者分離（`python/sherpa_embed_asr/diarization.py`）
 
 - `OnlineSpeakerClusterer.label_segment(pcm, t0, sr) -> list[SpeakerPiece]`
   - 区間 ≥ 2.25 s で 1.5 s 窓埋め込みを計算、境界の左右 2 窓平均の cos < `change_threshold` を候補に、
@@ -73,7 +73,7 @@ python scripts/make_real_voice_meeting.py --clips /tmp/sr-data --out-dir benchma
   `np.dot` が例外 → `assign()` が落ちていた。次元不一致は gap/new へフェイルオープン。
   フェイルオープン種（ゼロ重心）は最初の実埋め込みを採用
 
-### パイプライン（`python/asr_sherpa_lfm/pipeline.py`）
+### パイプライン（`python/sherpa_embed_asr/pipeline.py`）
 
 - **`PcmRing`**（numpy 有界リング）: 旧 `list[float]` は毎チャンク `ring[drop:]` で ~20 s 分の
   Python float をコピーしていた。ASR のみ経路で RTF 0.059 → 0.041（real_voice_3spk）

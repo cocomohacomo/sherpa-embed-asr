@@ -7,7 +7,7 @@
   P0: jsut_basic5000, common_voice_ja. P1 TEDx is manual.
 
 .EXAMPLE
-  cd D:\DX\asr-sherpa-lfm
+  cd D:\DX\sherpa-embed-asr
   .\scripts\windows\fetch_eval_data.ps1 -Limit 50 -Corpus jsut_basic5000
 #>
 param(
@@ -27,7 +27,7 @@ function Resolve-RepoRoot {
     if (Test-Path (Join-Path $candidate "CMakeLists.txt")) {
         return $candidate
     }
-    throw "Cannot locate asr-sherpa-lfm repo root"
+    throw "Cannot locate sherpa-embed-asr repo root"
 }
 
 $Root = Resolve-RepoRoot -Hint $Root
@@ -44,7 +44,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "Fetching corpus=$Corpus limit=$Limit → $Cache"
-python -m asr_sherpa_lfm.cer_eval `
+python -m sherpa_embed_asr.cer_eval `
     --root $Root `
     --cache-dir $Cache `
     --corpus $Corpus `

@@ -1,13 +1,13 @@
-# Windows DX path — `D:\DX\asr-sherpa-lfm`
+# Windows DX path — `D:\DX\sherpa-embed-asr`
 
 ## Layout
 
-Mirror this repository under `D:\DX\asr-sherpa-lfm`. GitHub product name target: **asr-sherpa-lfm** (current remote may still be `ASR-sherpa-onnx_LFM2.5` / zipformer until rename).
+Mirror this repository under `D:\DX\sherpa-embed-asr`. GitHub product name target: **sherpa-embed-asr** (current remote may still be `sherpa-embed-asr` / zipformer until rename).
 
 ## Quick start
 
 ```powershell
-cd D:\DX\asr-sherpa-lfm
+cd D:\DX\sherpa-embed-asr
 git pull   # need Phase 2 on main (CER + diarization)
 .\scripts\windows\fetch_models.ps1
 python -m pip install -e .\python
@@ -26,7 +26,7 @@ On a Linux host with MinGW-w64:
 
 ```bash
 ./scripts/pack_distro_windows_cross.sh
-# → dist/asr-sherpa-lfm-0.13.0-phase19-windows-x64.zip
+# → dist/sherpa-embed-asr-0.13.0-phase19-windows-x64.zip
 ```
 
 Unpack on the PC, then run `bin\asr_bundle_check.exe`. Requires **VC++ 2015–2022 x64** redistributable (`https://aka.ms/vs/17/release/vc_redist.x64.exe`) for `onnxruntime.dll`. Native `pack_distro.ps1` embeds those CRT DLLs when packing on Windows.
@@ -37,7 +37,7 @@ Set the suite checkout (often nearby under `D:\DX\`):
 
 ```powershell
 $env:WHISPER_DIARIZATION_SUITE_ROOT = 'D:\DX\whisper-diarization-suite'
-cd D:\DX\asr-sherpa-lfm
+cd D:\DX\sherpa-embed-asr
 .\scripts\windows\compare_vs_suite.ps1 `
   -Wav .\testdata\fixtures\sample_16k.wav `
   -Provider 'openvino:configs\openvino-gpu.config' `
@@ -59,7 +59,7 @@ Eval corpora (JSUT / CV-JA) alone:
 ```powershell
 # (A) Python ORT EP only — host_info / suite tools (does NOT fix sherpa Zipformer)
 .\scripts\windows\setup_openvino_ort.ps1
-python -m asr_sherpa_lfm.host_info   # openvino_ep_available should be true
+python -m sherpa_embed_asr.host_info   # openvino_ep_available should be true
 
 # (B) Product Zipformer on OpenVINO — rebuild sherpa against Intel OV ORT NuGet
 .\scripts\windows\build_sherpa_openvino.ps1
@@ -74,13 +74,13 @@ python -m asr_sherpa_lfm.host_info   # openvino_ep_available should be true
 - `onnxruntime-openvino` enables **Python** `OpenVINOExecutionProvider` (host_info / suite-adjacent tooling).
 - **pip `sherpa-onnx` is CPU-only** by default. OV rebuild is opt-in via `SHERPA_ONNX_OPENVINO=1`.
 - Do not mix pip OpenVINO **2026.x** preload with NuGet OV EP (**ORT 1.24 / OV 2025.4**) — entry-point dialog on `providers_openvino.dll`.
-- DLL isolation (suite lesson): `asr_sherpa_lfm.dll_guard` pins VC++ + `sherpa_onnx/lib/onnxruntime.dll` by full path before other natives, demotes PATH dirs that contain a foreign `onnxruntime.dll` (e.g. stray `Python311\Scripts\onnxruntime.dll`). Do not `import onnxruntime` before sherpa in the bench process (pip ORT 1.31 capi also ships `providers_openvino.dll`). Probe: `python scripts/windows/_probe_loaded_dlls.py`.
+- DLL isolation (suite lesson): `sherpa_embed_asr.dll_guard` pins VC++ + `sherpa_onnx/lib/onnxruntime.dll` by full path before other natives, demotes PATH dirs that contain a foreign `onnxruntime.dll` (e.g. stray `Python311\Scripts\onnxruntime.dll`). Do not `import onnxruntime` before sherpa in the bench process (pip ORT 1.31 capi also ships `providers_openvino.dll`). Probe: `python scripts/windows/_probe_loaded_dlls.py`.
 
 ## Native DLL for C# (Phase 5)
 
 1. Build sherpa-onnx (OpenVINO EP preferred) and set `SHERPA_ONNX_ROOT`.
 2. `cmake -S . -B build -A x64 && cmake --build build --config Release`
-3. `dotnet build csharp/AsrSherpaLfm.sln -c Release`
+3. `dotnet build csharp/SherpaEmbedAsr.sln -c Release`
 4. Run `AsrDemo` with DLL on PATH / beside the exe:
 
 ```powershell

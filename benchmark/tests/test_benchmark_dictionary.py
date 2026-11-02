@@ -21,7 +21,7 @@ for _p in (_BENCH, _PY, _ROOT):
     if text in sys.path:
         sys.path.remove(text)
     sys.path.insert(0, text)
-os.environ.setdefault("ASR_SHERPA_LFM_ROOT", str(_ROOT))
+os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
 import zipformer_pipeline as zp  # noqa: E402

@@ -53,7 +53,7 @@ ASR provider 既定は引き続き **CPU**。OpenVINO は default-on にしな�
 ## Fixture 生成
 
 ```powershell
-cd D:\DX\asr-sherpa-lfm
+cd D:\DX\sherpa-embed-asr
 C:\py311\python.exe scripts\make_ja_meeting_synth_fixture.py --root .
 # 任意: --repeats 2 --gap-sec 0.7
 ```
@@ -77,7 +77,7 @@ C:\py311\python.exe scripts\suite_reference_to_rttm.py `
 4. embedding（製品経路）:
 
 ```powershell
-C:\py311\python.exe -m asr_sherpa_lfm.der_eval `
+C:\py311\python.exe -m sherpa_embed_asr.der_eval `
   --wav D:\meetings\ja_team_2026.wav `
   --rttm benchmark_out\ja_team_2026.rttm `
   --root . --provider cpu --config configs\asr_diarization.json --regions `
@@ -88,7 +88,7 @@ C:\py311\python.exe -m asr_sherpa_lfm.der_eval `
 
 ```powershell
 $env:WHISPER_DIARIZATION_SUITE_ROOT = 'D:\DX\whisper-suite'
-C:\py311\python.exe -m asr_sherpa_lfm.der_eval --backend suite `
+C:\py311\python.exe -m sherpa_embed_asr.der_eval --backend suite `
   --wav D:\meetings\ja_team_2026.wav `
   --rttm benchmark_out\ja_team_2026.rttm `
   --root . --regions `

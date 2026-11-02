@@ -25,10 +25,10 @@ import numpy as np
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "python"))
-from asr_sherpa_lfm.cer import character_error_ops, normalize_for_cer  # noqa: E402
-from asr_sherpa_lfm.der import parse_rttm, score_diarization  # noqa: E402
-from asr_sherpa_lfm.der_eval import _read_wav_f32  # noqa: E402
-from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr  # noqa: E402
+from sherpa_embed_asr.cer import character_error_ops, normalize_for_cer  # noqa: E402
+from sherpa_embed_asr.der import parse_rttm, score_diarization  # noqa: E402
+from sherpa_embed_asr.der_eval import _read_wav_f32  # noqa: E402
+from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr  # noqa: E402
 
 
 def _errors(ref: str, hyp: str) -> int:

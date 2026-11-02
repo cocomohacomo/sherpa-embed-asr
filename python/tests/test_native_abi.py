@@ -57,9 +57,10 @@ def _write_dict(tmpdir: str) -> str:
 def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
     env = dict(os.environ)
     env["LD_LIBRARY_PATH"] = f"{REPO / 'build'}:{_sherpa_lib()}:" + env.get("LD_LIBRARY_PATH", "")
+    # Same settings file as the Python side (shared schema, docs/CONFIG.md).
     opts = (
-        f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;"
-        f"punct_model={REPO / 'configs/punct_ja_conv.bin'}" + extra
+        f"config={REPO / 'configs/asr_diarization.json'};root={REPO};"
+        f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;" + extra
     )
     out = subprocess.run(
         [str(BIN), str(wav), "--diarization", "--options", opts,
@@ -81,15 +82,17 @@ def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
     return rows
 
 
-def _rows_python(wav: Path, dictionary: str = "") -> list[tuple]:
-    from asr_sherpa_lfm.der_eval import _read_wav_f32
-    from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+def _rows_python(wav: Path, dictionary: str = "", overrides: dict | None = None) -> list[tuple]:
+    from sherpa_embed_asr.der_eval import _read_wav_f32
+    from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
     cfg = AsrHarnessConfig.from_json(REPO / "configs/asr_diarization.json")
     cfg.emit_partials = False
     cfg.parallel_workers = 1
     cfg.embedding_model = str(EMB)
     cfg.dictionary_path = dictionary
+    for k, v in (overrides or {}).items():
+        setattr(cfg, k, v)
     events: list[dict] = []
     eng = SimulateStreamingAsr(cfg.resolve(REPO), on_event=events.append)
     eng.init()
@@ -138,7 +141,7 @@ def write_two_voice_wav(path: Path, gap_sec: float = 0.2) -> None:
 
     import numpy as np
 
-    from asr_sherpa_lfm.der_eval import _read_wav_f32
+    from sherpa_embed_asr.der_eval import _read_wav_f32
 
     def trim(a):  # noqa: ANN001, ANN202
         e = np.convolve(a**2, np.ones(160) / 160, "same")
@@ -155,6 +158,55 @@ def write_two_voice_wav(path: Path, gap_sec: float = 0.2) -> None:
         w.writeframes((np.clip(pcm, -1, 1) * 32767).astype("<i2").tobytes())
 
 
+def write_noisy_session_wav(path: Path, snr_db: float = 10.0) -> None:
+    """ReazonSpeech test clips back to back (0.25 s gaps), twice, in brown
+    noise: exercises noise-adaptive early commit, cut punctuation, the short
+    low-confidence filter and numerals on real audio."""
+    import wave
+
+    import numpy as np
+
+    from sherpa_embed_asr.der_eval import _read_wav_f32
+
+    clips = [_read_wav_f32(ASR.parent / f"test_wavs/{k}.wav")[0] for k in (1, 2, 3, 4, 5)]
+    gap = np.zeros(4000, np.float32)
+    pcm = np.concatenate([np.concatenate([c, gap]) for c in clips * 2])
+    rng = np.random.default_rng(0)
+    white = rng.standard_normal(pcm.size)
+    brown = np.empty_like(white)
+    acc = 0.0
+    for i, w in enumerate(white):  # y[n] = 0.97 y[n-1] + x[n]
+        acc = 0.97 * acc + w
+        brown[i] = acc
+    brown /= np.sqrt(np.mean(brown**2))
+    level = np.sqrt(np.mean(pcm[np.abs(pcm) > 0.01] ** 2))
+    pcm = pcm + brown * level / (10 ** (snr_db / 20))
+    pcm /= max(1.0, float(np.abs(pcm).max()))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes((np.clip(pcm, -1, 1) * 32767).astype("<i2").tobytes())
+
+
+@unittest.skipUnless(
+    BIN.is_file() and EMB.is_file() and SEG.is_file() and (ASR.parent / "test_wavs/5.wav").is_file(),
+    "native build or models missing",
+)
+class NoisySessionParityTests(unittest.TestCase):
+    def test_noisy_session_native_equals_python(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "noisy.wav"
+            write_noisy_session_wav(wav)
+            native, python = _rows_native(wav), _rows_python(wav)
+            finals = [r for r in python if r[0] == "final"]
+            self.assertGreater(len(finals), 10)
+            self.assertTrue(any(any(ch.isdigit() for ch in r[3]) for r in finals))  # numerals ran
+            self.assertEqual(native, python)
+
+
 @unittest.skipUnless(
     BIN.is_file() and EMB.is_file() and SEG.is_file() and (ASR.parent / "test_wavs/3.wav").is_file(),
     "native build or models missing",
@@ -163,8 +215,8 @@ class TurnCommitTests(unittest.TestCase):
     def test_turn_commit_finalizes_head_early_and_native_matches(self) -> None:
         import tempfile
 
-        from asr_sherpa_lfm.der_eval import _read_wav_f32
-        from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+        from sherpa_embed_asr.der_eval import _read_wav_f32
+        from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
         with tempfile.TemporaryDirectory() as tmp:
             wav = Path(tmp) / "two_voices.wav"
@@ -196,8 +248,8 @@ class SegmentDecodeTests(unittest.TestCase):
         """Voices 0.05 s apart: one VAD segment, several speaker pieces."""
         import tempfile
 
-        from asr_sherpa_lfm.der_eval import _read_wav_f32
-        from asr_sherpa_lfm.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+        from sherpa_embed_asr.der_eval import _read_wav_f32
+        from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
         with tempfile.TemporaryDirectory() as tmp:
             wav = Path(tmp) / "two_voices_tight.wav"
@@ -209,6 +261,9 @@ class SegmentDecodeTests(unittest.TestCase):
                 cfg.parallel_workers = 1
                 cfg.embedding_model = str(EMB)
                 cfg.asr_unit = unit
+                # The noise-adaptive early commit already cuts at the 0.05 s
+                # gap; the fixed 35 dB test keeps one segment with two voices.
+                cfg.early_commit_quiet_rel = 0.0
                 eng = SimulateStreamingAsr(cfg.resolve(REPO))
                 finals: list[dict] = []
                 eng.on_event = lambda ev, f=finals: f.append(ev) if ev["type"] == "final" else None
@@ -224,10 +279,11 @@ class SegmentDecodeTests(unittest.TestCase):
                 self.assertGreaterEqual(len({f["spk_id"] for f in finals}), 2)
                 texts[unit] = "".join(f["raw_text"] for f in finals)
             self.assertTrue(texts["segment"])
-            self.assertEqual(_rows_native(wav), _rows_python(wav))
+            fixed = {"early_commit_quiet_rel": 0.0}
+            self.assertEqual(_rows_native(wav, ";early_commit_quiet_rel=0"), _rows_python(wav, overrides=fixed))
 
 
-LIB = REPO / "build" / "libasr_sherpa_lfm.so"
+LIB = REPO / "build" / "libsherpa_embed_asr.so"
 
 
 @unittest.skipUnless(LIB.is_file(), "native library not built")
@@ -246,7 +302,7 @@ class DictionaryParityTests(unittest.TestCase):
         import ctypes
         import tempfile
 
-        from asr_sherpa_lfm.textpost import TermDictionary
+        from sherpa_embed_asr.textpost import TermDictionary
 
         lib = ctypes.CDLL(str(LIB))
         lib.asr_dictionary_apply.restype = ctypes.c_int
@@ -293,7 +349,7 @@ class DictionaryParityTests(unittest.TestCase):
         import ctypes
         import tempfile
 
-        from asr_sherpa_lfm.textpost import TermDictionary
+        from sherpa_embed_asr.textpost import TermDictionary
 
         lib = ctypes.CDLL(str(LIB))
         lib.asr_dictionary_apply.restype = ctypes.c_int
@@ -325,29 +381,29 @@ class InstallRootTests(unittest.TestCase):
     def test_discovery_order_and_validation(self) -> None:
         import tempfile
 
-        from asr_sherpa_lfm.install_root import discover_install_root, validate_bundle
+        from sherpa_embed_asr.install_root import discover_install_root, validate_bundle
 
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(discover_install_root(tmp), Path(tmp))
-            old = os.environ.get("ASR_SHERPA_LFM_ROOT")
-            os.environ["ASR_SHERPA_LFM_ROOT"] = tmp
+            old = os.environ.get("SHERPA_EMBED_ASR_ROOT")
+            os.environ["SHERPA_EMBED_ASR_ROOT"] = tmp
             try:
                 self.assertEqual(discover_install_root(), Path(tmp))
                 self.assertTrue(any(p.startswith("missing:") for p in validate_bundle()))
             finally:
                 if old is None:
-                    os.environ.pop("ASR_SHERPA_LFM_ROOT")
+                    os.environ.pop("SHERPA_EMBED_ASR_ROOT")
                 else:
-                    os.environ["ASR_SHERPA_LFM_ROOT"] = old
+                    os.environ["SHERPA_EMBED_ASR_ROOT"] = old
         # The dev checkout itself is a valid root when models are fetched.
         if (REPO / "models/silero_vad.int8.onnx").is_file():
             self.assertEqual(discover_install_root(), REPO)
 
 
-@unittest.skipUnless((REPO / "dist/asr-sherpa-lfm/bin/asr_bundle_check").is_file(), "distro not packed")
+@unittest.skipUnless((REPO / "dist/sherpa-embed-asr/bin/asr_bundle_check").is_file(), "distro not packed")
 class DistroTests(unittest.TestCase):
     def test_packed_distro_runs_in_clean_env_from_any_cwd(self) -> None:
-        dist = REPO / "dist/asr-sherpa-lfm"
+        dist = REPO / "dist/sherpa-embed-asr"
         env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp"}
         check = subprocess.run([str(dist / "bin/asr_bundle_check")], env=env, cwd="/", capture_output=True, text=True)
         self.assertEqual(check.returncode, 0, check.stdout)
@@ -360,7 +416,7 @@ class DistroTests(unittest.TestCase):
 
 
 def _release_archive() -> Path | None:
-    found = sorted((REPO / "dist").glob("asr-sherpa-lfm-*-linux-*.tar.gz"))
+    found = sorted((REPO / "dist").glob("sherpa-embed-asr-*-linux-*.tar.gz"))
     return found[-1] if found else None
 
 
@@ -381,7 +437,7 @@ class ReleaseArchiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with tarfile.open(archive) as tf:
                 tf.extractall(tmp, filter="data")
-            root = Path(tmp) / "asr-sherpa-lfm"
+            root = Path(tmp) / "sherpa-embed-asr"
             env = {"PATH": "/usr/bin:/bin", "HOME": tmp}
             # CMake package
             subprocess.run(["cmake", "-S", str(root / "examples/c"), "-B", f"{tmp}/b", f"-DCMAKE_PREFIX_PATH={root}"],
@@ -396,7 +452,7 @@ class ReleaseArchiveTests(unittest.TestCase):
             self.assertTrue(json.loads(js)["segments"][0]["chars"])
             # pkg-config
             if shutil.which("pkg-config"):
-                flags = subprocess.run(["pkg-config", "--cflags", "--libs", "asr-sherpa-lfm"], check=True, text=True,
+                flags = subprocess.run(["pkg-config", "--cflags", "--libs", "sherpa-embed-asr"], check=True, text=True,
                                        capture_output=True, env={**env, "PKG_CONFIG_PATH": str(root / "lib/pkgconfig")}).stdout.split()
                 subprocess.run(["cc", str(root / "examples/c/transcribe.c"), *flags, "-o", f"{tmp}/t2"], check=True, env=env)
                 out = subprocess.run([f"{tmp}/t2", str(WAVS[1]), "txt", "--no-diarization"], cwd="/", env=env,

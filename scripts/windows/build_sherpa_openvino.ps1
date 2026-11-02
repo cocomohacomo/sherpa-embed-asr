@@ -26,7 +26,7 @@
   Build wheel only; do not pip install.
 
 .EXAMPLE
-  cd D:\DX\asr-sherpa-lfm
+  cd D:\DX\sherpa-embed-asr
   .\scripts\windows\build_sherpa_openvino.ps1
 #>
 param(
@@ -50,7 +50,7 @@ function Resolve-RepoRoot {
     if (Test-Path (Join-Path $candidate "CMakeLists.txt")) {
         return $candidate
     }
-    throw "Cannot locate asr-sherpa-lfm root"
+    throw "Cannot locate sherpa-embed-asr root"
 }
 
 $Root = Resolve-RepoRoot -Hint $Root
@@ -325,5 +325,5 @@ Write-Host "Marker: $readyPath"
 Write-Host "Default bench stays on CPU. OV probe:"
 Write-Host "  .\scripts\windows\switch_sherpa_ort.ps1 -Mode OpenVino"
 Write-Host "  `$env:SHERPA_ONNX_OPENVINO='1'"
-Write-Host "  python -m asr_sherpa_lfm.harness testdata\fixtures\mic_clip_5s.wav --provider openvino:configs\openvino-cpu.config"
+Write-Host "  python -m sherpa_embed_asr.harness testdata\fixtures\mic_clip_5s.wav --provider openvino:configs\openvino-cpu.config"
 Write-Host "  .\scripts\windows\switch_sherpa_ort.ps1 -Mode Cpu   # restore CPU"

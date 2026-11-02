@@ -14,7 +14,7 @@
 `OpenVINOExecutionProvider is not available … Fallback to cpu!` になるか、
 混在時は起動ダイアログで落ちる。
 
-隔離: `asr_sherpa_lfm.dll_guard.ensure_native_isolation` が
+隔離: `sherpa_embed_asr.dll_guard.ensure_native_isolation` が
 `sherpa_onnx/lib/onnxruntime.dll` をフルパス先読みする（`ベンチマーク起動.cmd` 経由）。
 
 ## 解決（推奨）
@@ -23,7 +23,7 @@ Intel の NuGet **`Intel.ML.OnnxRuntime.OpenVino`**（ORT + OV EP + OpenVINO ラ
 sherpa-onnx をその ORT にリンクして再ビルドする。
 
 ```powershell
-cd D:\DX\asr-sherpa-lfm
+cd D:\DX\sherpa-embed-asr
 # 前提: VS 2022 C++ / CMake / git / Python 3.11
 .\scripts\windows\build_sherpa_openvino.ps1
 ```
@@ -60,12 +60,12 @@ CPU に戻す:
 
 ```powershell
 $env:SHERPA_ONNX_OPENVINO = '1'
-python -m asr_sherpa_lfm.harness .\testdata\fixtures\mic_clip_5s.wav `
+python -m sherpa_embed_asr.harness .\testdata\fixtures\mic_clip_5s.wav `
   --root . --provider 'openvino:configs\openvino-cpu.config'
 # metrics の fell_back_to_cpu が false、ログに Fallback to cpu が出ないこと
 
 # GPU (UHD) 例
-python -m asr_sherpa_lfm.harness .\testdata\fixtures\mic_clip_5s.wav `
+python -m sherpa_embed_asr.harness .\testdata\fixtures\mic_clip_5s.wav `
   --root . --provider 'openvino:configs\openvino-gpu.config'
 ```
 

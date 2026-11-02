@@ -1,11 +1,11 @@
 /**
  * @file asr_demo_file.cpp
- * @brief File PCM demo for asr-sherpa-lfm (16-bit WAV mono preferred).
+ * @brief File PCM demo for sherpa-embed-asr (16-bit WAV mono preferred).
  *
  * Reads raw float32 PCM (.f32) or falls back to a minimal WAV reader.
  * Measures aggregate RTF via the C ABI.
  */
-#include "asr_sherpa_lfm/asr_c_api.h"
+#include "sherpa_embed_asr/asr_c_api.h"
 
 #include <algorithm>
 #include <chrono>
@@ -163,7 +163,7 @@ int main(int argc, char** argv) {
   }
   cfg.polish_level = polish;
 
-  std::cout << "asr-sherpa-lfm " << asr_version() << "\n";
+  std::cout << "sherpa-embed-asr " << asr_version() << "\n";
   std::cout << "polish_available=" << asr_polish_available()
             << " low_mem=" << (low_mem ? 1 : 0)
             << " threads=" << cfg.num_threads_asr << "\n";

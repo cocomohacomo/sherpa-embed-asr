@@ -61,10 +61,10 @@ def collect_system_info() -> dict[str, Any]:
 
 
 def _product_info() -> dict[str, Any]:
-    """asr-sherpa-lfm 製品フラグ（Suite Whisper/GPU 前提と区別する）。"""
+    """sherpa-embed-asr 製品フラグ（Suite Whisper/GPU 前提と区別する）。"""
     ov_opt_in = os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
     return {
-        "name": "asr-sherpa-lfm",
+        "name": "sherpa-embed-asr",
         "asr": "zipformer-ja",
         "asr_default_device": "CPU",
         "openvino_ep_opt_in": ov_opt_in,
@@ -368,7 +368,7 @@ def _openvino_info() -> dict[str, Any]:
     # Windows + non-ASCII profile paths: Core() can throw empty RuntimeError
     # unless DLLs are preloaded from an ASCII cache (see openvino_win).
     try:
-        from asr_sherpa_lfm.openvino_win import probe_openvino_devices
+        from sherpa_embed_asr.openvino_win import probe_openvino_devices
 
         return probe_openvino_devices()
     except Exception as exc:  # noqa: BLE001 — fall back to direct Core()

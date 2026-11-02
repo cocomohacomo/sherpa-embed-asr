@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from asr_sherpa_lfm.diarization import (
+from sherpa_embed_asr.diarization import (
     DiarizationConfig,
     OnlineSpeakerClusterer,
     _l2_normalize,

@@ -4,7 +4,7 @@
 
 | 項目 | 判定 |
 |------|------|
-| 移植形態 B（推論コード同梱 + モデル fetch） | **実施済み**（`asr_sherpa_lfm.community1`） |
+| 移植形態 B（推論コード同梱 + モデル fetch） | **実施済み**（`sherpa_embed_asr.community1`） |
 | バッチ DER / diar RTF ゲート | **合格**（dialogue01 DER≈0.11・RTF≈0.06） |
 | 製品ライブ / E2E 既定化 | **見送り** |
 | **製品 diar 既定** | **embedding（Phase 8）維持** |
@@ -29,7 +29,7 @@ ASR 割当で採点すると community1 online は **DER≈0.35**（667454）〜
 
 ```powershell
 # 製品ゲートではない。diar turns のみ。
-C:\py311\python.exe -m asr_sherpa_lfm.der_eval --backend online `
+C:\py311\python.exe -m sherpa_embed_asr.der_eval --backend online `
   --hyp-source diar_turns `
   --config configs\asr_diarization.json `
   # … + backend=community1 に一時変更、または ASR_DIARIZATION_BACKEND=community1
@@ -38,7 +38,7 @@ C:\py311\python.exe -m asr_sherpa_lfm.der_eval --backend online `
 製品 E2E（既定 `--hyp-source asr`）:
 
 ```powershell
-C:\py311\python.exe -m asr_sherpa_lfm.der_eval --backend embedding `
+C:\py311\python.exe -m sherpa_embed_asr.der_eval --backend embedding `
   --wav ... --reference-json ... --root . --provider cpu `
   --config configs\asr_diarization.json --regions
 ```
@@ -86,13 +86,13 @@ der_eval --backend embedding     # 既定（製品 E2E, hyp-source=asr）
 ## opt-in 利用
 
 ```powershell
-cd D:\DX\asr-sherpa-lfm
+cd D:\DX\sherpa-embed-asr
 $env:ASR_FETCH_COMMUNITY1 = '1'
 .\scripts\windows\fetch_models.ps1
 pip install -e ".\python[diarization]"
 
 # バッチ品質（Suite 不要）
-C:\py311\python.exe -m asr_sherpa_lfm.der_eval --backend community1 `
+C:\py311\python.exe -m sherpa_embed_asr.der_eval --backend community1 `
   --wav "$env:WHISPER_DIARIZATION_SUITE_ROOT\samples\multispk\dialogue01_180s.wav" `
   --reference-json "$env:WHISPER_DIARIZATION_SUITE_ROOT\samples\multispk\reference.json" `
   --root . --regions --json-out benchmark_out\der_dialogue01_community1.json

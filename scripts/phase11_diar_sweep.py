@@ -85,9 +85,9 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     root = args.root.resolve()
     sys.path.insert(0, str(root / "python"))
-    from asr_sherpa_lfm.der import parse_rttm, score_regions
-    from asr_sherpa_lfm.der_eval import _read_wav_f32
-    from asr_sherpa_lfm.diarization import DiarizationConfig, OnlineSpeakerClusterer
+    from sherpa_embed_asr.der import parse_rttm, score_regions
+    from sherpa_embed_asr.der_eval import _read_wav_f32
+    from sherpa_embed_asr.diarization import DiarizationConfig, OnlineSpeakerClusterer
 
     cfg = json.loads((root / args.config).read_text(encoding="utf-8"))
     emb_path = root / cfg.get("diarization", {}).get(
@@ -119,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
 
     seg_cached = None
     if args.segmentation is not None:
-        from asr_sherpa_lfm.segmentation import PyannoteSegmenter
+        from sherpa_embed_asr.segmentation import PyannoteSegmenter
 
         seg = PyannoteSegmenter(root / args.segmentation if not args.segmentation.is_absolute() else args.segmentation)
         seg_cache: dict[str, np.ndarray] = {}

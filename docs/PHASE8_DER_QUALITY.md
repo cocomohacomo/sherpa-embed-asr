@@ -40,16 +40,16 @@ ASR provider 既定は引き続き **CPU**。OpenVINO 本番化は Phase 6 打�
 ## 計測
 
 ```powershell
-cd D:\DX\asr-sherpa-lfm
+cd D:\DX\sherpa-embed-asr
 $env:WHISPER_DIARIZATION_SUITE_ROOT = 'D:\DX\whisper-suite'
 
-C:\py311\python.exe -m asr_sherpa_lfm.der_eval `
+C:\py311\python.exe -m sherpa_embed_asr.der_eval `
   --wav "$env:WHISPER_DIARIZATION_SUITE_ROOT\samples\multispk\dialogue01_180s.wav" `
   --reference-json "$env:WHISPER_DIARIZATION_SUITE_ROOT\samples\multispk\reference.json" `
   --root . --provider cpu --config configs\asr_diarization.json --regions `
   --json-out benchmark_out\der_suite_dialogue01_phase8.json
 
-C:\py311\python.exe -m asr_sherpa_lfm.der_eval `
+C:\py311\python.exe -m sherpa_embed_asr.der_eval `
   --wav testdata\fixtures\multi_spk_synth_16k.wav `
   --rttm testdata\fixtures\multi_spk_synth_16k.rttm `
   --root . --provider cpu --config configs\asr_diarization.json --regions `
@@ -106,7 +106,7 @@ JSON: `benchmark_out/der_suite_dialogue01_phase8.json` /
 
 ```powershell
 $env:WHISPER_DIARIZATION_SUITE_ROOT = 'D:\DX\whisper-suite'
-C:\py311\python.exe -m asr_sherpa_lfm.der_eval `
+C:\py311\python.exe -m sherpa_embed_asr.der_eval `
   --wav "$env:WHISPER_DIARIZATION_SUITE_ROOT\samples\multispk\dialogue01_180s.wav" `
   --reference-json "$env:WHISPER_DIARIZATION_SUITE_ROOT\samples\multispk\reference.json" `
   --root . --backend suite --regions `

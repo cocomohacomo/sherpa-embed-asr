@@ -1,10 +1,10 @@
 # Build a self-contained, offline Windows distribution of the C ABI library.
 #
 #   $env:SHERPA_ONNX_ROOT = 'C:\sherpa-onnx'   # include\sherpa-onnx\c-api\c-api.h + lib\*.dll/*.lib
-#   .\scripts\windows\pack_distro.ps1 [-NoModels] [-Out dist\asr-sherpa-lfm]
+#   .\scripts\windows\pack_distro.ps1 [-NoModels] [-Out dist\sherpa-embed-asr]
 #
 # Mirrors scripts/pack_distro.sh. Result needs no Python, no PATH edits and
-# no network: asr_sherpa_lfm.dll, sherpa-onnx-c-api.dll, onnxruntime.dll
+# no network: sherpa_embed_asr.dll, sherpa-onnx-c-api.dll, onnxruntime.dll
 # and the VC++ runtime DLLs sit together in bin\ (first-load-wins is then
 # always our copy — the suite's msvcp140 / onnxruntime clash cannot occur).
 param(
@@ -13,7 +13,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not $Out) { $Out = Join-Path $Root "dist\asr-sherpa-lfm" }
+if (-not $Out) { $Out = Join-Path $Root "dist\sherpa-embed-asr" }
 if (-not $env:SHERPA_ONNX_ROOT) { throw "Set SHERPA_ONNX_ROOT to the sherpa-onnx C API folder" }
 
 $Build = Join-Path $Root "build-dist"
@@ -27,7 +27,7 @@ cmake --install $Build --config Release --prefix $Out
 if ($LASTEXITCODE -ne 0) { throw "cmake --install failed (exit $LASTEXITCODE)" }
 if (Test-Path "$Out\share") { Remove-Item -Recurse -Force "$Out\share" }
 
-# Ensure ORT / sherpa C API sit next to asr_sherpa_lfm.dll (mirrors
+# Ensure ORT / sherpa C API sit next to sherpa_embed_asr.dll (mirrors
 # pack_distro_windows_cross.sh). Local install-openvino keeps DLLs in bin\.
 New-Item -ItemType Directory -Force -Path "$Out\bin" | Out-Null
 foreach ($dll in @("sherpa-onnx-c-api.dll", "onnxruntime.dll", "onnxruntime_providers_shared.dll")) {
@@ -52,7 +52,7 @@ foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "ms
 New-Item -ItemType Directory -Force -Path @("$Out\configs", "$Out\licenses", "$Out\csharp", "$Out\docs") | Out-Null
 Copy-Item "$Root\configs\*.json", "$Root\configs\*.config", "$Root\configs\punct_ja_cv.tsv", "$Root\configs\punct_ja_conv.bin" "$Out\configs\"
 Copy-Item -Recurse "$Root\benchmark\licenses\*" "$Out\licenses\"
-Copy-Item -Recurse "$Root\csharp\AsrSherpaLfm" "$Out\csharp\"
+Copy-Item -Recurse "$Root\csharp\SherpaEmbedAsr" "$Out\csharp\"
 Copy-Item "$Root\README.md", "$Root\docs\QUICKSTART.md" "$Out\"
 Get-ChildItem "$Root\docs\PHASE1[2-9]*.md" -ErrorAction SilentlyContinue | Copy-Item -Destination "$Out\docs\"
 
@@ -74,7 +74,7 @@ if (-not $NoModels) {
 if ($LASTEXITCODE -ne 0) { throw "pack_bench_runtime failed (exit $LASTEXITCODE)" }
 
 # Manifest = install-root marker + integrity list.
-$pv = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'project\(asr_sherpa_lfm VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+$pv = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'project\(sherpa_embed_asr VERSION ([0-9.]+)').Matches[0].Groups[1].Value
 $suf = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'VERSION_STRING="\$\{PROJECT_VERSION\}(-[a-z0-9]+)"').Matches[0].Groups[1].Value
 $version = "$pv$suf"
 $files = Get-ChildItem -Recurse -File $Out | ForEach-Object {
@@ -84,12 +84,12 @@ $files = Get-ChildItem -Recurse -File $Out | ForEach-Object {
         sha256 = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()
     }
 } | Sort-Object { $_.path }
-[ordered]@{ name = "asr-sherpa-lfm"; version = $version; models_included = (-not $NoModels); files = @($files) } |
-    ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 "$Out\asr_sherpa_lfm_manifest.json"
+[ordered]@{ name = "sherpa-embed-asr"; version = $version; models_included = (-not $NoModels); files = @($files) } |
+    ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 "$Out\sherpa_embed_asr_manifest.json"
 
 Write-Host "Distro staged at $Out"
 & "$Out\bin\asr_bundle_check.exe"
-$zip = Join-Path (Split-Path -Parent $Out) "asr-sherpa-lfm-$version-windows-x64.zip"
+$zip = Join-Path (Split-Path -Parent $Out) "sherpa-embed-asr-$version-windows-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 # Compress-Archive can silently omit large trees; ZipFile includes every file.
 Add-Type -AssemblyName System.IO.Compression.FileSystem
