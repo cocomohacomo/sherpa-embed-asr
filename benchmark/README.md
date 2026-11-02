@@ -5,19 +5,27 @@ Suite UI（window / console / web）を **whisper-diarization-suite**（MIT）�
 
 ## 起動（Windows / 配布セット）
 
-モデル取得後、**リポジトリ直下の起動ファイルをダブルクリック**するか:
+配布 zip（`pack_distro.ps1`）には **埋め込み CPython**（`python\python.exe`）と
+依存（`requirements-dist.txt`）が入っています。展開したらそのまま:
 
 ```powershell
-cd D:\DX\asr-sherpa-lfm   # または dist\asr-sherpa-lfm
-.\scripts\windows\fetch_models.ps1
-python -m pip install -e .\python
-# 任意: wxPython（ウィンドウ版）, sounddevice（マイク）
-python -m pip install sounddevice
-
-.\ベンチマーク起動.cmd          # ブラウザ版（推奨ショートカット）
+cd dist\asr-sherpa-lfm
+.\ベンチマーク起動.cmd          # ブラウザ版（推奨）
 .\asr-bench-web.cmd
 .\asr-bench-console.cmd
 .\asr-bench.cmd                 # ウィンドウ（wx 無ければコンソール）
+```
+
+開発ツリーから動かす場合:
+
+```powershell
+cd D:\DX\asr-sherpa-lfm
+.\scripts\windows\fetch_models.ps1
+C:\py311\python.exe -m pip install -e .\python
+# 任意: wxPython（ウィンドウ版）, sounddevice（マイク）
+C:\py311\python.exe -m pip install sounddevice
+
+.\ベンチマーク起動.cmd
 ```
 
 | ランチャ | モード |

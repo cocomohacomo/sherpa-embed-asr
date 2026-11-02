@@ -1,0 +1,158 @@
+﻿# Stage the double-clickable benchmark app into a distro folder.
+#
+#   .\scripts\windows\pack_bench_runtime.ps1 -Out dist\asr-sherpa-lfm
+#
+# Layout added under -Out:
+#   python\                 embeddable CPython 3.11 + site-packages
+#   benchmark\              suite UI + Zipformer factory (no CC BY-NC samples)
+#   asr-bench*.cmd / ベンチマーク起動.cmd
+#   testdata\fixtures\      short redistributable WAV for smoke / first run
+#
+# Product defaults: ASR=CPU (no OpenVINO EP), Suite samples not shipped.
+param(
+    [Parameter(Mandatory = $true)][string]$Out,
+    [string]$PythonVersion = "3.11.9",
+    [switch]$SkipEmbed
+)
+$ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+if (-not (Test-Path $Out)) { throw "Out folder missing: $Out" }
+
+function Copy-BenchmarkTree {
+    param([string]$Src, [string]$Dst)
+    if (Test-Path $Dst) { Remove-Item -Recurse -Force $Dst }
+    New-Item -ItemType Directory -Force -Path $Dst | Out-Null
+    # Exclude caches, tests, and any samples/ trees (CC BY-NC risk).
+    $excludeDirs = @("__pycache__", ".pytest_cache", "samples", "tests")
+    Get-ChildItem -Path $Src -Force | ForEach-Object {
+        if ($_.PSIsContainer -and ($excludeDirs -contains $_.Name)) { return }
+        if (-not $_.PSIsContainer -and $_.Extension -in @(".pyc", ".pyo")) { return }
+        $target = Join-Path $Dst $_.Name
+        if ($_.PSIsContainer) {
+            & robocopy $_.FullName $target /E /NFL /NDL /NJH /NJS /nc /ns /np `
+                /XD __pycache__ .pytest_cache samples tests | Out-Null
+            $rc = $LASTEXITCODE
+            if ($rc -ge 8) { throw "robocopy failed for $($_.Name) (exit $rc)" }
+        } else {
+            Copy-Item $_.FullName $target -Force
+        }
+    }
+}
+
+Write-Host "Staging benchmark sources → $Out\benchmark"
+Copy-BenchmarkTree -Src (Join-Path $Root "benchmark") -Dst (Join-Path $Out "benchmark")
+
+# Root launchers (resolve via benchmark\launchers\_resolve_root.cmd).
+foreach ($cmd in @(
+        "asr-bench.cmd",
+        "asr-bench-console.cmd",
+        "asr-bench-web.cmd",
+        "ベンチマーク起動.cmd")) {
+    $src = Join-Path $Root $cmd
+    if (Test-Path $src) { Copy-Item $src (Join-Path $Out $cmd) -Force }
+}
+
+# Short redistributable fixture (synth / mic clip — not suite CC BY-NC samples).
+$fixSrc = Join-Path $Root "testdata\fixtures"
+$fixDst = Join-Path $Out "testdata\fixtures"
+New-Item -ItemType Directory -Force -Path $fixDst | Out-Null
+foreach ($wav in @("sample_16k.wav", "mic_clip_5s.wav")) {
+    $p = Join-Path $fixSrc $wav
+    if (Test-Path $p) { Copy-Item $p (Join-Path $fixDst $wav) -Force }
+}
+
+# Compact README for end users (Japanese).
+@(
+    "# ベンチマークアプリ（同梱）",
+    "",
+    "ダブルクリックで起動します（CPU 既定。OpenVINO は使いません）:",
+    "",
+    "| ファイル | 内容 |",
+    "|----------|------|",
+    "| ``ベンチマーク起動.cmd`` / ``asr-bench-web.cmd`` | ブラウザ版（推奨） |",
+    "| ``asr-bench-console.cmd`` | コンソール版 |",
+    "| ``asr-bench.cmd`` | ウィンドウ版（wx 無ければコンソール） |",
+    "",
+    "同梱の ``python\python.exe`` で動きます。システム Python は不要です。",
+    "サンプル音声: ``testdata\fixtures\mic_clip_5s.wav``",
+    "",
+    "suite の CC BY-NC samples は同梱していません。",
+    ""
+) | Set-Content -Encoding UTF8 (Join-Path $Out "BENCH_README.md")
+
+if ($SkipEmbed) {
+    Write-Host "SkipEmbed: leaving system-Python launch path only"
+    exit 0
+}
+
+$cache = Join-Path $Root ".cache\python-embed"
+New-Item -ItemType Directory -Force -Path $cache | Out-Null
+$embedName = "python-$PythonVersion-embed-amd64.zip"
+$embedZip = Join-Path $cache $embedName
+$embedUrl = "https://www.python.org/ftp/python/$PythonVersion/$embedName"
+if (-not (Test-Path $embedZip)) {
+    Write-Host "Downloading $embedUrl"
+    Invoke-WebRequest -Uri $embedUrl -OutFile $embedZip -UseBasicParsing
+}
+
+# Host Python builds/downloads wheels; we unzip them into the embed tree
+# (avoids flaky get-pip on embeddable CPython).
+$hostPy = if (Test-Path "C:\py311\python.exe") { "C:\py311\python.exe" }
+elseif ($env:ASR_PYTHON) { $env:ASR_PYTHON }
+else { "python" }
+$wheelhouse = Join-Path $cache "wheelhouse"
+New-Item -ItemType Directory -Force -Path $wheelhouse | Out-Null
+Write-Host "Fetching bench wheels with $hostPy → $wheelhouse"
+& $hostPy -m pip download -d $wheelhouse --only-binary=:all: `
+    --python-version 311 --platform win_amd64 `
+    "numpy>=1.24,<2.3" "soundfile>=0.12" "sherpa-onnx>=1.10.0,<3" "cffi" "pycparser" "typing_extensions"
+if ($LASTEXITCODE -ne 0) { throw "pip download bench deps failed (exit $LASTEXITCODE)" }
+& $hostPy -m pip wheel --no-deps -q (Join-Path $Root "python") -w $wheelhouse
+if ($LASTEXITCODE -ne 0) { throw "pip wheel harness failed (exit $LASTEXITCODE)" }
+
+# Build embed under .cache then move (avoids locked DLLs under dist\python).
+$stage = Join-Path $cache "bench-python-stage"
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
+Expand-Archive -Path $embedZip -DestinationPath $stage -Force
+
+$site = Join-Path $stage "Lib\site-packages"
+New-Item -ItemType Directory -Force -Path $site | Out-Null
+
+# Enable site-packages for embeddable distro.
+$pth = Get-ChildItem $stage -Filter "python*._pth" | Select-Object -First 1
+if (-not $pth) { throw "python*._pth not found under $stage" }
+$zipName = (Get-ChildItem $stage -Filter "python*.zip" | Select-Object -First 1).Name
+if (-not $zipName) { $zipName = "python311.zip" }
+$pthLines = @($zipName, ".", "Lib\site-packages", "import site")
+Set-Content -Path $pth.FullName -Value ($pthLines -join "`r`n") -Encoding ASCII
+
+Write-Host "Unpacking wheels into embed site-packages"
+# Windows Expand-Archive only accepts .zip; wheels are zip-compatible.
+Get-ChildItem $wheelhouse -Filter "*.whl" | ForEach-Object {
+    $tmpZip = Join-Path $env:TEMP ("asr-whl-" + $_.BaseName + ".zip")
+    Copy-Item $_.FullName $tmpZip -Force
+    Expand-Archive -Path $tmpZip -DestinationPath $site -Force
+    Remove-Item $tmpZip -Force -ErrorAction SilentlyContinue
+}
+
+Get-ChildItem -Path $site -Recurse -Directory -Filter "__pycache__" `
+    -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+$py = Join-Path $stage "python.exe"
+# VC++ runtime beside python.exe (same set as bin\).
+foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll")) {
+    $src = Join-Path $env:SystemRoot "System32\$dll"
+    if (Test-Path $src) { Copy-Item $src $stage -Force }
+}
+
+# Quick import smoke (no model load).
+& $py -c "import numpy, soundfile, sherpa_onnx, asr_sherpa_lfm; print('bench-runtime: OK')"
+if ($LASTEXITCODE -ne 0) { throw "embed import smoke failed" }
+
+$pyHome = Join-Path $Out "python"
+if (Test-Path $pyHome) { Remove-Item -Recurse -Force $pyHome }
+Move-Item $stage $pyHome
+
+Write-Host "Bench runtime staged under $Out"
+exit 0

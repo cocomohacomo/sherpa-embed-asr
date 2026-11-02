@@ -168,13 +168,31 @@ configure_file(cmake/asr-sherpa-lfm.pc.in "${CMAKE_CURRENT_BINARY_DIR}/asr-sherp
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/asr-sherpa-lfm.pc" DESTINATION lib/pkgconfig)
 install(DIRECTORY examples/ DESTINATION examples)
 # Bundle the sherpa-onnx C API runtime (and its onnxruntime) beside us.
+# Official win-x64-shared keeps DLLs in lib/; some local installs (e.g.
+# install-openvino) put import libs in lib/ and DLLs in bin/.
 if(ASR_SHERPA_LFM_HAS_SHERPA)
   get_filename_component(_sherpa_rt_dir "${SHERPA_ONNX_C_API_LIB}" DIRECTORY)
-  file(GLOB _sherpa_rt "${_sherpa_rt_dir}/*sherpa-onnx-c-api*" "${_sherpa_rt_dir}/*onnxruntime*")
-  if(WIN32)
-    install(FILES ${_sherpa_rt} DESTINATION bin)
-  else()
-    install(FILES ${_sherpa_rt} DESTINATION lib)
+  set(_sherpa_rt_dirs "${_sherpa_rt_dir}")
+  if(WIN32 AND EXISTS "${SHERPA_ONNX_ROOT}/bin")
+    list(APPEND _sherpa_rt_dirs "${SHERPA_ONNX_ROOT}/bin")
+  endif()
+  set(_sherpa_rt "")
+  foreach(_d IN LISTS _sherpa_rt_dirs)
+    file(GLOB _sherpa_rt_chunk
+      "${_d}/sherpa-onnx-c-api.dll" "${_d}/libsherpa-onnx-c-api.dll"
+      "${_d}/sherpa-onnx-c-api.so" "${_d}/libsherpa-onnx-c-api.so"
+      "${_d}/sherpa-onnx-c-api.dylib" "${_d}/libsherpa-onnx-c-api.dylib"
+      "${_d}/onnxruntime.dll" "${_d}/libonnxruntime.so*"
+      "${_d}/libonnxruntime.dylib" "${_d}/onnxruntime_providers_shared.dll")
+    list(APPEND _sherpa_rt ${_sherpa_rt_chunk})
+  endforeach()
+  list(REMOVE_DUPLICATES _sherpa_rt)
+  if(_sherpa_rt)
+    if(WIN32)
+      install(FILES ${_sherpa_rt} DESTINATION bin)
+    else()
+      install(FILES ${_sherpa_rt} DESTINATION lib)
+    endif()
   endif()
 endif()
 install(DIRECTORY include/asr_sherpa_lfm DESTINATION include)

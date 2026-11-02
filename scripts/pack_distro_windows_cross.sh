@@ -108,13 +108,32 @@ When packing on Windows with scripts/windows/pack_distro.ps1, those DLLs are
 copied next to this folder automatically.
 EOF
 
-mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs"
+mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs" "$OUT/benchmark"
 cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config \
   "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" "$OUT/configs/"
 cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
 cp -a "$ROOT/csharp/AsrSherpaLfm" "$OUT/csharp/"
 cp "$ROOT/README.md" "$ROOT/docs/QUICKSTART.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
+# Benchmark sources + launchers (embed CPython is Windows-native pack only).
+rsync -a --exclude '__pycache__' --exclude '.pytest_cache' --exclude 'samples' \
+  --exclude 'tests' "$ROOT/benchmark/" "$OUT/benchmark/"
+for cmd in asr-bench.cmd asr-bench-console.cmd asr-bench-web.cmd ベンチマーク起動.cmd; do
+  [[ -f "$ROOT/$cmd" ]] && cp "$ROOT/$cmd" "$OUT/"
+done
+mkdir -p "$OUT/testdata/fixtures"
+for f in sample_16k.wav mic_clip_5s.wav; do
+  [[ -f "$ROOT/testdata/fixtures/$f" ]] && cp "$ROOT/testdata/fixtures/$f" "$OUT/testdata/fixtures/"
+done
+cat > "$OUT/BENCH_README.md" <<'EOF'
+# ベンチマークアプリ（クロス配布）
+
+この zip は Linux 上の MinGW クロスパックです。埋め込み Python は
+`scripts/windows/pack_distro.ps1`（Windows 実機）の成果物に同梱されます。
+
+起動にはシステム Python 3.10+ と `pip install -r benchmark/requirements-dist.txt`
+および `pip install --no-deps` で配布内の harness（またはリポジトリの `python/`）が必要です。
+EOF
 
 if [[ "$WITH_MODELS" == 1 ]]; then
   M="$ROOT/models"

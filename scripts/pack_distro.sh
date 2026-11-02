@@ -48,12 +48,19 @@ python3 -m pip wheel --no-deps -q "$ROOT/python" -w "$OUT/python" >/dev/null 2>&
   || echo "warning: python wheel not built (pip/setuptools missing)" >&2
 rm -rf "$ROOT/python/build"
 
-mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs"
+mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs" "$OUT/benchmark"
 cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" "$OUT/configs/"
 cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
 cp -a "$ROOT/csharp/AsrSherpaLfm" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
+# Benchmark app sources (no Windows embed; no CC BY-NC samples/).
+rsync -a --exclude '__pycache__' --exclude '.pytest_cache' --exclude 'samples' \
+  --exclude 'tests' "$ROOT/benchmark/" "$OUT/benchmark/"
+mkdir -p "$OUT/testdata/fixtures"
+for f in sample_16k.wav mic_clip_5s.wav; do
+  [[ -f "$ROOT/testdata/fixtures/$f" ]] && cp "$ROOT/testdata/fixtures/$f" "$OUT/testdata/fixtures/"
+done
 
 if [[ "$WITH_MODELS" == 1 ]]; then
   M="$ROOT/models"
