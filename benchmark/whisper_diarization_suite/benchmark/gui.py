@@ -462,7 +462,16 @@ class BenchmarkFrame(wx.Frame):
         if not job:
             return
         if job["state"] == "running":
-            self.file_status.SetLabel(f"{job['name']} を処理中… {seconds_text(job.get('elapsed_seconds'))}")
+            n = len(job.get("segments") or [])
+            partial = str(job.get("partial_text") or "")
+            extra = f"（確定 {n}）" if n else ""
+            if partial:
+                preview = partial if len(partial) <= 40 else partial[:37] + "…"
+                extra += f"・…{preview}"
+            self.file_status.SetLabel(
+                f"{job['name']} を処理中… {seconds_text(job.get('elapsed_seconds'))}{extra}"
+            )
+            self._show_file_progress(job)
             return
         if job["state"] == "failed":
             self.file_status.SetLabel(f"失敗しました: {job.get('error')}")
@@ -486,6 +495,20 @@ class BenchmarkFrame(wx.Frame):
         self.file_summary.Wrap(max(400, self.file_summary.GetParent().GetClientSize().width - 20))
         self._show_file_text()
         self.file_summary.GetParent().Layout()
+
+    def _show_file_progress(self, job: dict[str, Any]) -> None:
+        """Update the transcript pane with mid-run finals + partial."""
+        if self.file_view.GetSelection() == 0:
+            lines = [turn_line(turn) for turn in job.get("turns") or []]
+        else:
+            lines = [segment_line(segment) for segment in job.get("segments") or []]
+        partial = str(job.get("partial_text") or "")
+        if partial:
+            lines.append(f"[…] 途中: {partial}")
+        text = "\n".join(lines) if lines else "（処理中…）"
+        if text != self.file_text.GetValue():
+            self.file_text.SetValue(text)
+            self.file_text.ShowPosition(self.file_text.GetLastPosition())
 
     def _show_file_text(self) -> None:
         result = self._file_result or {}

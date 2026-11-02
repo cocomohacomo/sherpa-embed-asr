@@ -664,10 +664,38 @@ function stagesTable(table, stages) {
 function warningsBox(box, warnings) {
   box.replaceChildren(...(warnings || []).map((w) => el("div", {class: "notice warn"}, w)));
 }
+function renderFilePreview(job) {
+  /* Mid-run: committed finals + current partial (live-style open last turn). */
+  $("file-result").classList.remove("hidden");
+  const segs = job.segments || [];
+  const turns = job.turns || [];
+  const partial = job.partial_text || "";
+  const box = $("file-transcript");
+  if (views.file === "turns") {
+    fillTranscript(box, segs, turns, "turns", turns.length ? turns.length - 1 : null);
+  } else {
+    fillTranscript(box, segs, turns, "segments", null);
+  }
+  if (partial) {
+    box.appendChild(el("div", {class: "seg open"},
+      el("span", {class: "time"}, "…"),
+      el("span", {class: "spk"}, "途中"),
+      partial));
+    box.scrollTop = box.scrollHeight;
+  }
+  const n = segs.length;
+  $("file-status").textContent =
+    `${job.name} を処理中… ${fmtSec(job.elapsed_seconds)}` +
+    (n ? `（確定 ${n} 区間）` : "") +
+    (partial ? "・途中テキストあり" : "");
+}
 function renderFile(st) {
   const job = st.file;
   if (!job) return;
-  if (job.state === "running") { $("file-status").textContent = `${job.name} を処理中… ${fmtSec(job.elapsed_seconds)}`; return; }
+  if (job.state === "running") {
+    renderFilePreview(job);
+    return;
+  }
   if (job.state === "failed") { $("file-status").textContent = "失敗: " + job.error; return; }
   const r = job.result;
   if (!r || $("file-result").dataset.shown === r.started_at + r.name) return;

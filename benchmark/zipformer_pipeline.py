@@ -482,7 +482,26 @@ class ZipformerRealtimePipeline:
             slices=n_finals,
         )
 
-    def transcribe_file(self, path: Path | str) -> TranscriptResult:
+    def transcribe_file(
+        self,
+        path: Path | str,
+        *,
+        on_progress: Any = None,
+    ) -> TranscriptResult:
+        """Transcribe a file; optionally stream partial/final progress.
+
+        ``on_progress`` receives a dict::
+
+            {
+              "type": "partial" | "final",
+              "text": str,
+              "t0": float,
+              "t1": float,
+              "committed_text": str,
+              "partial_text": str,
+              "segments": list[TranscriptSegment],
+            }
+        """
         if not self.ready or self.streaming_engine is None:
             raise RuntimeError("エンジンが準備できていません。")
         path = Path(path)
@@ -495,10 +514,43 @@ class ZipformerRealtimePipeline:
             clear_run()
         self.drain_live_finals()
         box: list[TranscriptSegment] = []
+        # Ensure file path emits interim Offline refreshes for the UI.
+        cfg = getattr(engine, "config", None)
+        saved_partials: bool | None = None
+        if cfg is not None and hasattr(cfg, "emit_partials"):
+            saved_partials = bool(cfg.emit_partials)
+            cfg.emit_partials = True
+
+        def _notify(kind: str, text: str, t0: float, t1: float) -> None:
+            if on_progress is None:
+                return
+            on_progress(
+                {
+                    "type": kind,
+                    "text": text,
+                    "t0": t0,
+                    "t1": t1,
+                    "committed_text": "".join(s.text for s in box),
+                    "partial_text": text if kind == "partial" else "",
+                    "segments": list(box),
+                }
+            )
 
         def on_event(ev: dict) -> None:
-            if ev.get("type") == "final":
-                box.append(segment_from_final_event(ev))
+            kind = ev.get("type")
+            if kind == "final":
+                seg = segment_from_final_event(ev)
+                box.append(seg)
+                _notify("final", seg.text, seg.start, seg.end)
+            elif kind == "partial":
+                text = str(ev.get("text") or "")
+                if text:
+                    _notify(
+                        "partial",
+                        text,
+                        float(ev.get("t0", 0.0) or 0.0),
+                        float(ev.get("t1", 0.0) or 0.0),
+                    )
 
         previous = engine.on_event
         engine.on_event = on_event
@@ -511,6 +563,8 @@ class ZipformerRealtimePipeline:
         finally:
             # Always restore live handler (flush() also resets PCM state).
             engine.on_event = previous or self._on_live_event
+            if cfg is not None and saved_partials is not None:
+                cfg.emit_partials = saved_partials
             self.drain_live_finals()
         wall = time.monotonic() - t0
         audio_sec = len(pcm) / 16000.0

@@ -46,6 +46,8 @@ class _FakePipeline:
         self._pending: list[TranscriptSegment] = []
         self._buf = 0
         self._t = 0.0
+        # Slow file jobs so mid-run progress is observable in tests.
+        self._file_progress_delay = 0.0
 
     def start_warmup(self):
         from concurrent.futures import Future
@@ -110,7 +112,12 @@ class _FakePipeline:
         self.stats.audio_seconds = self._t
         self.stats.asr_calls = self._calls
 
-    def transcribe_file(self, path: Path) -> TranscriptResult:
+    def transcribe_file(
+        self,
+        path: Path,
+        *,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
+    ) -> TranscriptResult:
         data, rate = sf.read(str(path), dtype="float32")
         if getattr(data, "ndim", 1) > 1:
             data = data.mean(axis=1)
@@ -122,9 +129,37 @@ class _FakePipeline:
         while t0 < dur - 1e-6:
             t1 = min(dur, t0 + chunk)
             self._calls += 1
-            segments.append(
-                TranscriptSegment(t0, t1, f"発話{self._calls}", speaker=None)
-            )
+            # Interim partial before each committed final (bench progress UI).
+            if on_progress is not None:
+                on_progress(
+                    {
+                        "type": "partial",
+                        "text": f"途中{self._calls}",
+                        "t0": t0,
+                        "t1": t1,
+                        "committed_text": "".join(s.text for s in segments),
+                        "partial_text": f"途中{self._calls}",
+                        "segments": list(segments),
+                    }
+                )
+                if self._file_progress_delay > 0:
+                    time.sleep(self._file_progress_delay)
+            seg = TranscriptSegment(t0, t1, f"発話{self._calls}", speaker=None)
+            segments.append(seg)
+            if on_progress is not None:
+                on_progress(
+                    {
+                        "type": "final",
+                        "text": seg.text,
+                        "t0": seg.start,
+                        "t1": seg.end,
+                        "committed_text": "".join(s.text for s in segments),
+                        "partial_text": "",
+                        "segments": list(segments),
+                    }
+                )
+                if self._file_progress_delay > 0:
+                    time.sleep(self._file_progress_delay)
             t0 = t1
         if not segments:
             self._calls += 1
@@ -426,6 +461,41 @@ def test_file_job_records_rtf_and_removes_the_upload(tmp_path: Path) -> None:
         assert job["stages"]["asr_calls"] >= 1
         assert job["text"]
         assert not upload.exists()
+    finally:
+        host.close()
+
+
+def test_file_job_exposes_partial_progress_while_running() -> None:
+    """``/api/state`` file job must stream partial/final text mid-run."""
+
+    def slow_factory(device: str) -> _FakePipeline:
+        pipe = _FakePipeline(device)
+        pipe._file_progress_delay = 0.08
+        return pipe
+
+    host = _ready(_host(pipeline_factory=slow_factory))
+    try:
+        # Two chunks → at least one partial and one final before done.
+        upload = _wav(host.temp_dir / "long.wav", seconds=65.0)
+        host.start_file(upload, "long.wav")
+        seen_partial = _wait(
+            lambda: (
+                (host.state()["file"] or {}).get("partial_text")
+                or None
+            )
+        )
+        assert "途中" in seen_partial
+        mid = host.state()["file"] or {}
+        assert mid["state"] == "running"
+        assert mid.get("text")
+        # Eventually finishes with committed finals (no leftover partial).
+        result = _wait(lambda: (host.state()["file"] or {}).get("result"))
+        done = host.state()["file"] or {}
+        assert done["state"] == "done"
+        assert done.get("partial_text") in ("", None)
+        assert done.get("partial") is None
+        assert len(result["segments"]) >= 2
+        assert result["text"]
     finally:
         host.close()
 

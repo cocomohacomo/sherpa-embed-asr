@@ -7,6 +7,7 @@ HTTP の層から切り離してあり、テストでは偽のパイプライン
 
 from __future__ import annotations
 
+import inspect
 import logging
 import math
 import os
@@ -108,6 +109,11 @@ class _FileJob:
     started: float = field(default_factory=time.monotonic)
     error: str | None = None
     run: dict[str, Any] | None = None
+    # Streaming preview while ``state == "running"`` (partial + finals so far).
+    segments: list[TranscriptSegment] = field(default_factory=list)
+    partial_text: str = ""
+    partial_t0: float | None = None
+    partial_t1: float | None = None
 
 
 @dataclass
@@ -365,10 +371,37 @@ class EngineHost:
             target=self._run_file, args=(pipeline, job, path, remove), name="wds-bench-file", daemon=True
         ).start()
 
+    def _file_progress(self, job: _FileJob, event: Mapping[str, Any]) -> None:
+        """Apply one partial/final progress event onto the active file job."""
+        kind = str(event.get("type") or "")
+        with self._lock:
+            if job is not self._file or job.state != "running":
+                return
+            segs = event.get("segments")
+            if isinstance(segs, list):
+                job.segments = list(segs)
+            if kind == "partial":
+                job.partial_text = str(event.get("partial_text") or event.get("text") or "")
+                job.partial_t0 = float(event["t0"]) if event.get("t0") is not None else None
+                job.partial_t1 = float(event["t1"]) if event.get("t1") is not None else None
+            elif kind == "final":
+                job.partial_text = ""
+                job.partial_t0 = None
+                job.partial_t1 = None
+
     def _run_file(self, pipeline: RealtimePipeline, job: _FileJob, path: Path, remove: bool = True) -> None:
         started_at = _now()
         try:
-            result = pipeline.transcribe_file(path)
+            transcribe = pipeline.transcribe_file
+
+            def progress(ev: Mapping[str, Any]) -> None:
+                self._file_progress(job, ev)
+
+            # Prefer keyword when the pipeline advertises ``on_progress``.
+            if "on_progress" in inspect.signature(transcribe).parameters:
+                result = transcribe(path, on_progress=progress)  # type: ignore[call-arg]
+            else:
+                result = transcribe(path)
         except Exception as exc:  # noqa: BLE001 - 失敗も画面とレポートに出す
             with self._lock:
                 job.state, job.error = "failed", f"{type(exc).__name__}: {exc}"
@@ -382,6 +415,10 @@ class EngineHost:
         stats = pipeline.stats
         with self._lock:
             job.state = "done"
+            job.partial_text = ""
+            job.partial_t0 = None
+            job.partial_t1 = None
+            job.segments = list(result.segments)
             job.run = {
                 "kind": "file",
                 "name": job.name,
@@ -722,6 +759,25 @@ class EngineHost:
         }
         if job.run is not None:
             data["result"] = job.run
+        # Live preview of committed finals + current partial (also useful mid-run).
+        segs = list(job.segments)
+        data["segments"] = [segment.to_dict() for segment in segs]
+        data["partial_text"] = job.partial_text
+        if job.partial_text:
+            data["partial"] = {
+                "text": job.partial_text,
+                "t0": job.partial_t0,
+                "t1": job.partial_t1,
+            }
+        else:
+            data["partial"] = None
+        committed = "".join(s.text for s in segs)
+        data["text"] = committed + (job.partial_text or "")
+        if job.state == "running":
+            turns, _stable = _live_turns(segs, self._turn_options, running=True)
+            data["turns"] = _turn_dicts(turns)
+        elif job.run is None:
+            data["turns"] = _turn_dicts(merge_speaker_turns(segs, self._turn_options))
         return data
 
     def _diagnostic(self, item: Diagnostic) -> None:
