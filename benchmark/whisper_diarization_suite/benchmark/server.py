@@ -125,7 +125,11 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - http.server の名前
         if not self._host_allowed():
             return
+        # Reject CSRF-less POSTs only after draining the body. Leaving unread
+        # bytes on keep-alive / WinHTTP yields empty/reset responses so smoke
+        # clients look like "job never started".
         if self.headers.get(REQUEST_HEADER) != "1":
+            self._discard(_int(self.headers.get("Content-Length", "0")))
             self._error(HTTPStatus.FORBIDDEN, "画面以外からの操作は受け付けません。")
             return
         path = urlsplit(self.path).path
@@ -165,6 +169,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self.server.stop_soon()
                 return
             else:
+                self._discard(_int(self.headers.get("Content-Length", "0")))
                 self._error(HTTPStatus.NOT_FOUND, "見つかりません。")
                 return
             self._json({"ok": True})
@@ -174,6 +179,7 @@ class _Handler(BaseHTTPRequestHandler):
     # --- 処理 -------------------------------------------------------------------
 
     def _upload(self) -> None:
+        """Accept raw octet-stream (UI) or multipart/form-data (curl -F)."""
         length = _int(self.headers.get("Content-Length", ""), -1)
         if length <= 0:
             self._error(HTTPStatus.LENGTH_REQUIRED, "ファイルが空です。")
@@ -186,25 +192,69 @@ class _Handler(BaseHTTPRequestHandler):
                 f"ファイルが大きすぎます（上限 {self.server.max_upload_bytes // (1024 * 1024)} MB）。",
             )
             return
-        name = unquote(self.headers.get("X-Filename", "audio")) or "audio"
-        target = self.server.host.temp_dir / f"upload-{threading.get_ident()}{_suffix(name)}"
-        remaining = length
-        with target.open("wb") as handle:
-            while remaining > 0:
-                chunk = self.rfile.read(min(_CHUNK, remaining))
-                if not chunk:
-                    break
-                handle.write(chunk)
-                remaining -= len(chunk)
-        if remaining:
-            target.unlink(missing_ok=True)
-            self._error(HTTPStatus.BAD_REQUEST, "ファイルを最後まで受け取れませんでした。")
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype == "multipart/form-data":
+            name, payload = self._read_multipart_file(length)
+        else:
+            name = unquote(self.headers.get("X-Filename", "audio")) or "audio"
+            payload = self.rfile.read(length)
+            if len(payload) != length:
+                self._error(HTTPStatus.BAD_REQUEST, "ファイルを最後まで受け取れませんでした。")
+                return
+        if not payload:
+            self._error(HTTPStatus.BAD_REQUEST, "ファイルが空です。")
             return
+        target = self.server.host.temp_dir / f"upload-{threading.get_ident()}{_suffix(name)}"
+        target.write_bytes(payload)
         self.server.host.start_file(target, Path(name).name)  # 失敗すれば一時ファイルは消える
         self._json({"ok": True}, HTTPStatus.ACCEPTED)
 
+    def _read_multipart_file(self, length: int) -> tuple[str, bytes]:
+        """Parse one file part from multipart/form-data."""
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise ValueError("ファイルを最後まで受け取れませんでした。")
+        content_type = self.headers.get("Content-Type", "")
+        match = re.search(r'boundary=(?:"([^"]+)"|([^;\s]+))', content_type, re.I)
+        if not match:
+            raise ValueError("multipart の boundary がありません。")
+        boundary = (match.group(1) or match.group(2)).encode("ascii", "ignore")
+        delim = b"--" + boundary
+        for part in raw.split(delim):
+            if not part or part.startswith(b"--"):
+                continue
+            if part.startswith(b"\r\n"):
+                part = part[2:]
+            elif part.startswith(b"\n"):
+                part = part[1:]
+            if part.endswith(b"\r\n"):
+                part = part[:-2]
+            elif part.endswith(b"\n"):
+                part = part[:-1]
+            header_blob, sep, body = part.partition(b"\r\n\r\n")
+            if not sep:
+                header_blob, sep, body = part.partition(b"\n\n")
+            if not sep:
+                continue
+            headers = header_blob.decode("utf-8", "replace")
+            if "filename=" not in headers.lower():
+                continue
+            fname_m = re.search(
+                r'filename\*=(?:UTF-8\'\')?([^;\r\n]+)|filename="([^"]*)"|filename=([^;\r\n]+)',
+                headers,
+                re.I,
+            )
+            if not fname_m:
+                name = "audio"
+            else:
+                name = unquote(
+                    (fname_m.group(1) or fname_m.group(2) or fname_m.group(3) or "audio").strip()
+                )
+            return name or "audio", body
+        raise ValueError("multipart にファイルがありません。")
+
     def _discard(self, length: int) -> None:
-        remaining = length
+        remaining = max(0, int(length))
         while remaining > 0:
             chunk = self.rfile.read(min(_CHUNK, remaining))
             if not chunk:
@@ -239,6 +289,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _host_allowed(self) -> bool:
         if self.headers.get("Host", "") in self.server.allowed_hosts():
             return True
+        # Drain POST/PUT bodies so clients still receive the JSON error.
+        if self.command in ("POST", "PUT", "PATCH"):
+            self._discard(_int(self.headers.get("Content-Length", "0")))
         self._error(HTTPStatus.FORBIDDEN, "このホスト名では受け付けません。")
         return False
 

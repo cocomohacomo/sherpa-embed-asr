@@ -8,19 +8,34 @@ Python・ネットワーク・環境変数は不要で、このフォルダを�
 
 | パス | 内容 |
 |------|------|
-| `lib/` | `libasr_sherpa_lfm.so`。sherpa-onnx の C API と onnxruntime を同梱しているので、OS 側の別の版とは衝突しない |
+| `lib/` / `bin/` | ネイティブライブラリとデモ。sherpa-onnx の C API と onnxruntime を同梱しているので、OS 側の別の版とは衝突しない |
 | `include/asr_sherpa_lfm/asr_c_api.h` | C ABI（C99 / C++ から使える） |
 | `lib/cmake/asr_sherpa_lfm/`、`lib/pkgconfig/asr-sherpa-lfm.pc` | `find_package(asr_sherpa_lfm)` / `pkg-config` 用 |
 | `models/`、`configs/` | 既定構成で読むモデル（VAD・Zipformer 日本語・CAM++・segmentation-3.0）と句読点モデル |
 | `bin/` | `asr_bundle_check`（同梱物の検査）、`asr_events_jsonl`（イベントを JSONL で出す）、`asr_demo_file` |
 | `examples/c/` | 最小の C の利用例（WAV → SRT / JSON / テキスト） |
 | `csharp/AsrSherpaLfm/` | C# P/Invoke バインディング |
-| `python/` | Python 参照実装の wheel（任意。`sherpa-onnx` と `numpy` が必要） |
+| `ベンチマーク起動.cmd` 他 | 同梱ベンチアプリ（Windows）。詳細は下節 |
+| `python/` | Windows 配布: 埋め込み CPython（ベンチ用）。Linux 配布: 参照実装 wheel |
+| `benchmark/` | ベンチ UI（suite 由来 MIT）+ Zipformer 接続 |
 | `licenses/`、`asr_sherpa_lfm_manifest.json` | 第三者ライセンス、全ファイルの sha256 |
 
 ```bash
 bin/asr_bundle_check          # "bundle: OK" なら同梱物はそろっている
 ```
+
+## ベンチマークアプリ（Windows 同梱）
+
+システム Python は不要です。フォルダ内の `python\python.exe` で動きます（ASR は **CPU** 既定）。
+
+| 起動 | 内容 |
+|------|------|
+| `ベンチマーク起動.cmd` / `asr-bench-web.cmd` | ブラウザ版（推奨、`127.0.0.1`） |
+| `asr-bench-console.cmd` | コンソール版 |
+| `asr-bench.cmd` | ウィンドウ版（wx が無ければコンソール） |
+
+サンプル音声: `testdata\fixtures\mic_clip_5s.wav`。suite の CC BY-NC `samples/` は入れていません。
+詳細は `BENCH_README.md` / `benchmark/README.md`。
 
 ## C から使う
 

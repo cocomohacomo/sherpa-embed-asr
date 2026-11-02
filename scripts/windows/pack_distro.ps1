@@ -17,11 +17,31 @@ if (-not $Out) { $Out = Join-Path $Root "dist\asr-sherpa-lfm" }
 if (-not $env:SHERPA_ONNX_ROOT) { throw "Set SHERPA_ONNX_ROOT to the sherpa-onnx C API folder" }
 
 $Build = Join-Path $Root "build-dist"
-cmake -S $Root -B $Build -DCMAKE_BUILD_TYPE=Release | Out-Null
-cmake --build $Build --config Release --parallel | Out-Null
+# VS multi-config: pass -A x64 so platform matches a prior cache (or wipe).
+cmake -S $Root -B $Build -A x64
+if ($LASTEXITCODE -ne 0) { throw "cmake configure failed (exit $LASTEXITCODE)" }
+cmake --build $Build --config Release --parallel
+if ($LASTEXITCODE -ne 0) { throw "cmake --build failed (exit $LASTEXITCODE)" }
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
-cmake --install $Build --config Release --prefix $Out | Out-Null
+cmake --install $Build --config Release --prefix $Out
+if ($LASTEXITCODE -ne 0) { throw "cmake --install failed (exit $LASTEXITCODE)" }
 if (Test-Path "$Out\share") { Remove-Item -Recurse -Force "$Out\share" }
+
+# Ensure ORT / sherpa C API sit next to asr_sherpa_lfm.dll (mirrors
+# pack_distro_windows_cross.sh). Local install-openvino keeps DLLs in bin\.
+New-Item -ItemType Directory -Force -Path "$Out\bin" | Out-Null
+foreach ($dll in @("sherpa-onnx-c-api.dll", "onnxruntime.dll", "onnxruntime_providers_shared.dll")) {
+    $dst = Join-Path "$Out\bin" $dll
+    if (Test-Path $dst) { continue }
+    foreach ($cand in @(
+            (Join-Path $env:SHERPA_ONNX_ROOT "lib\$dll"),
+            (Join-Path $env:SHERPA_ONNX_ROOT "bin\$dll"))) {
+        if (Test-Path $cand) { Copy-Item $cand $dst -Force; break }
+    }
+}
+# Drop import scaffolding cmake may have copied into bin\ from lib\.
+Remove-Item -Force -ErrorAction SilentlyContinue @(
+    "$Out\bin\*.lib", "$Out\bin\*.exp", "$Out\bin\*.a", "$Out\bin\*.def")
 
 # VC++ runtime next to the DLLs (embed hosts may not have the redistributable).
 foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll")) {
@@ -48,6 +68,11 @@ if (-not $NoModels) {
     foreach ($f in @("model.onnx", "LICENSE", "README.md")) { Copy-Item "$M\$Seg\$f" "$Out\models\$Seg\" }
 }
 
+# Benchmark app (suite UI + Zipformer) + embeddable CPython runtime.
+# CC BY-NC suite samples are excluded; OpenVINO EP stays opt-in (unset).
+& "$PSScriptRoot\pack_bench_runtime.ps1" -Out $Out
+if ($LASTEXITCODE -ne 0) { throw "pack_bench_runtime failed (exit $LASTEXITCODE)" }
+
 # Manifest = install-root marker + integrity list.
 $pv = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'project\(asr_sherpa_lfm VERSION ([0-9.]+)').Matches[0].Groups[1].Value
 $suf = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'VERSION_STRING="\$\{PROJECT_VERSION\}(-[a-z0-9]+)"').Matches[0].Groups[1].Value
@@ -66,6 +91,11 @@ Write-Host "Distro staged at $Out"
 & "$Out\bin\asr_bundle_check.exe"
 $zip = Join-Path (Split-Path -Parent $Out) "asr-sherpa-lfm-$version-windows-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip }
-Compress-Archive -Path $Out -DestinationPath $zip
+# Compress-Archive can silently omit large trees; ZipFile includes every file.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory(
+    $Out, $zip,
+    [System.IO.Compression.CompressionLevel]::Optimal,
+    $true)
 (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower() + "  " + (Split-Path -Leaf $zip) | Set-Content -Encoding ASCII "$zip.sha256"
 Write-Host "Archive: $zip"
