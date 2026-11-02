@@ -390,13 +390,15 @@ class ZipformerRealtimePipeline:
         # thread; after a file job that work can push live RTF well above 1
         # even when final-only decode is fine. File path keeps partials.
         # Idempotent: EngineHost + LiveTranscriber may both call prepare_live.
+        # Always force emit_partials off while armed; only snapshot once.
         cfg = getattr(engine, "config", None)
-        if not getattr(self, "_live_partials_armed", False):
-            if cfg is not None and hasattr(cfg, "emit_partials"):
+        if cfg is not None and hasattr(cfg, "emit_partials"):
+            if not getattr(self, "_live_partials_armed", False):
                 self._live_saved_emit_partials = bool(cfg.emit_partials)
-                cfg.emit_partials = False
-            else:
-                self._live_saved_emit_partials = None
+                self._live_partials_armed = True
+            cfg.emit_partials = False
+        elif not getattr(self, "_live_partials_armed", False):
+            self._live_saved_emit_partials = None
             self._live_partials_armed = True
         engine.reset()
         metrics = getattr(engine, "metrics", None)

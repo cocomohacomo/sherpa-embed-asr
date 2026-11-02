@@ -161,27 +161,31 @@ class LiveTranscriber:
     def _run(self) -> None:
         stream = self._external_stream
         owns = stream is None
-        if owns:
-            stream = MicrophoneStream(device=self._device)
-            stream.__enter__()
-        self._active_stream = stream
-        self._capturing = True
-        if self._record_path is not None:
-            self._wav = wave.open(str(self._record_path), "wb")
-            self._wav.setnchannels(1)
-            self._wav.setsampwidth(2)
-            self._wav.setframerate(16000)
-        if self._journal_path is not None:
-            self._journal_path.parent.mkdir(parents=True, exist_ok=True)
-            self._journal_path.write_text("", encoding="utf-8")
-        # EngineHost may already have called prepare_live; call again so a
-        # direct LiveTranscriber.start() path still resets file-job state.
-        prepare = getattr(self._pipeline, "prepare_live", None)
-        if callable(prepare):
-            prepare()
-        engine = getattr(self._pipeline, "streaming_engine", None)
-        note = getattr(self._pipeline, "note_live_audio", None)
+        prepared = False
+        engine: Any = None
+        note: Any = None
         try:
+            if owns:
+                stream = MicrophoneStream(device=self._device)
+                stream.__enter__()
+            self._active_stream = stream
+            self._capturing = True
+            if self._record_path is not None:
+                self._wav = wave.open(str(self._record_path), "wb")
+                self._wav.setnchannels(1)
+                self._wav.setsampwidth(2)
+                self._wav.setframerate(16000)
+            if self._journal_path is not None:
+                self._journal_path.parent.mkdir(parents=True, exist_ok=True)
+                self._journal_path.write_text("", encoding="utf-8")
+            # EngineHost may already have called prepare_live; call again so a
+            # direct LiveTranscriber.start() path still resets file-job state.
+            prepare = getattr(self._pipeline, "prepare_live", None)
+            if callable(prepare):
+                prepare()
+                prepared = True
+            engine = getattr(self._pipeline, "streaming_engine", None)
+            note = getattr(self._pipeline, "note_live_audio", None)
             stop = self._stop
             for frame in stream.frames(stop):
                 # Level updates even while paused. Pause duration is wall-clock
@@ -216,30 +220,53 @@ class LiveTranscriber:
                         self._segments.append(seg)
                         if self._on_segment:
                             self._on_segment(seg)
-            if engine is not None:
-                t_asr = time.perf_counter()
-                engine.flush()
-                asr_wall = time.perf_counter() - t_asr
-                self._asr_wall += asr_wall
-                if callable(note):
-                    note(0, asr_wall)
-                finalize = getattr(
-                    self._pipeline, "finalize_live_stats", None
-                )
-                if callable(finalize):
-                    finalize()
-                for seg in getattr(
-                    self._pipeline, "drain_live_finals", lambda: []
-                )():
-                    self._segments.append(seg)
-                    if self._on_segment:
-                        self._on_segment(seg)
+        except Exception as exc:  # noqa: BLE001 — surface to UI; still finalize
+            if self._on_capture_lost:
+                try:
+                    self._on_capture_lost(f"{type(exc).__name__}: {exc}")
+                except Exception:  # noqa: BLE001
+                    pass
         finally:
+            # Always flush/drain/finalize so file→live emit_partials and
+            # on_event stay consistent even when capture errors mid-run.
+            try:
+                if engine is not None:
+                    t_asr = time.perf_counter()
+                    try:
+                        engine.flush()
+                    except Exception:  # noqa: BLE001 — still finalize below
+                        pass
+                    asr_wall = time.perf_counter() - t_asr
+                    self._asr_wall += asr_wall
+                    if callable(note):
+                        try:
+                            note(0, asr_wall)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    for seg in getattr(
+                        self._pipeline, "drain_live_finals", lambda: []
+                    )():
+                        self._segments.append(seg)
+                        if self._on_segment:
+                            try:
+                                self._on_segment(seg)
+                            except Exception:  # noqa: BLE001
+                                pass
+            finally:
+                if prepared:
+                    finalize = getattr(
+                        self._pipeline, "finalize_live_stats", None
+                    )
+                    if callable(finalize):
+                        try:
+                            finalize()
+                        except Exception:  # noqa: BLE001
+                            pass
             self._capturing = False
             if self._wav is not None:
                 self._wav.close()
                 self._wav = None
-            if owns:
+            if owns and stream is not None:
                 try:
                     stream.__exit__(None, None, None)
                 except Exception:
