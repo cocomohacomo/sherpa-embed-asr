@@ -484,11 +484,17 @@ class LlmPolishWorker:
                 pass
 
     def flush(self, timeout: float = 120.0) -> None:
-        """Block until the queue drains (best-effort)."""
+        """Block until every queued job has finished (best-effort timeout).
+
+        Waits for the job being generated too, not only for an empty queue
+        (the last summary used to be cut off by close()).
+        """
         deadline = time.perf_counter() + timeout
         while time.perf_counter() < deadline:
-            if self._queue.empty():
+            if self._queue.unfinished_tasks == 0:
                 return
+            if self._thread is None or not self._thread.is_alive():
+                return  # nothing will consume the queue
             time.sleep(0.05)
 
     def request(
@@ -586,7 +592,13 @@ class LlmPolishWorker:
             )
             self._server_port = port
             self._backend = "llama_server_gguf"
-        self._wait_server_ready(port)
+        try:
+            self._wait_server_ready(port)
+        except Exception:
+            # Never reuse a server that did not come up (next job retries).
+            with self._lock:
+                self._stop_server_locked()
+            raise
         return port
 
     def _wait_server_ready(self, port: int) -> None:
@@ -638,11 +650,15 @@ class LlmPolishWorker:
                 self._maybe_unload_idle()
                 continue
             if job is None:
+                self._queue.task_done()
                 break
-            assert isinstance(job, _Job)
-            self._run_job(job)
-            self._last_used = time.perf_counter()
-            self._queue.task_done()
+            try:
+                self._run_job(job)
+            except Exception:  # noqa: BLE001 — e.g. on_done raised: keep serving
+                pass
+            finally:
+                self._last_used = time.perf_counter()
+                self._queue.task_done()
         self.unload()
 
     def _emit_job_event(

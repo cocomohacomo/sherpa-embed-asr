@@ -107,6 +107,20 @@ class StreamingSessionTests(unittest.TestCase):
         self.assertTrue(eng.flushed)
         self.assertEqual(sum(e["type"] == "final" for e in events), 10)
 
+    def test_push_while_stopping_never_raises(self) -> None:
+        eng = _Engine(delay=0.05)
+        live = StreamingSession(eng)
+        live.start()
+        for _ in range(5):
+            live.push(np.zeros(1600, np.float32))
+        stopper = threading.Thread(target=live.stop)
+        stopper.start()
+        # The worker is still draining (running) while the buffer is closed.
+        results = [live.push(np.zeros(1600, np.float32)) for _ in range(20)]
+        stopper.join(10)
+        self.assertTrue(all(r in (PushResult.FAILED, PushResult.QUEUED, PushResult.SPILLED) for r in results))
+        self.assertIn(PushResult.FAILED, results)
+
     def test_overload_spills_and_loses_nothing(self) -> None:
         eng = _Engine()
         eng.gate.clear()  # worker stuck → backlog grows past RAM cap

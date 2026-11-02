@@ -73,7 +73,7 @@ python scripts/make_real_voice_meeting.py --clips /tmp/sr-data --out-dir benchma
   `np.dot` が例外 → `assign()` が落ちていた。次元不一致は gap/new へフェイルオープン。
   フェイルオープン種（ゼロ重心）は最初の実埋め込みを採用
 
-### パイプライン（`python/sherpa_embed_asr/pipeline.py`）
+### パイプライン（`python/sherpa_embed_asr/pipeline/`、当時は `pipeline.py`）
 
 - **`PcmRing`**（numpy 有界リング）: 旧 `list[float]` は毎チャンク `ring[drop:]` で ~20 s 分の
   Python float をコピーしていた。ASR のみ経路で RTF 0.059 → 0.041（real_voice_3spk）
