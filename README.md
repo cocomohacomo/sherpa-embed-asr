@@ -70,7 +70,7 @@ include/sherpa_embed_asr/   C ABI
 src/                      engine + Phase 3/4 stubs
 apps/                     file demo
 python/                   Python engine (sherpa_embed_asr/pipeline/) + eval commands (docs/EVAL.md)
-benchmark/                suite UI + Zipformer factory + offline viewer
+benchmark/                bench app (suite UI + Zipformer pipeline), run_benchmark.py, offline viewer
 configs/                  ASR JSON (cpu default; OpenVINO opt-in)
 scripts/                  fetch_models, pack_distro (+ windows/)
 csharp/                   DX P/Invoke + AsrDemo (Phase 5)

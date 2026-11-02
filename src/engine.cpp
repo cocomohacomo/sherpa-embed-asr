@@ -16,8 +16,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <string>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -1354,6 +1358,49 @@ struct AsrEngine {
   Engine core;
 };
 
+namespace {
+
+/* Caller buffer ← NUL-terminated UTF-8 (out_len - 1 bytes at most). A
+ * truncated copy never ends inside a multi-byte character (C# / Python
+ * decode the buffer as UTF-8). Returns the full length in bytes. */
+int CopyOut(const std::string& text, char* out, int32_t out_len) {
+  if (out && out_len > 0) {
+    size_t n = std::min(text.size(), static_cast<size_t>(out_len - 1));
+    if (n < text.size()) {
+      while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
+    }
+    std::memcpy(out, text.data(), n);
+    out[n] = '\0';
+  }
+  return static_cast<int>(std::min<size_t>(text.size(), static_cast<size_t>(INT32_MAX)));
+}
+
+/* No C++ exception may cross the C ABI (it would terminate the host
+ * process): run body, map an exception to on_error + last_error. */
+template <class R, class F>
+R Guarded(AsrEngine* engine, R on_error, F&& body) noexcept {
+  try {
+    return body();
+  } catch (const std::exception& ex) {
+    if (engine) {
+      try {
+        engine->core.SetLastError(std::string("native exception: ") + ex.what());
+      } catch (...) {
+      }
+    }
+  } catch (...) {
+    if (engine) {
+      try {
+        engine->core.SetLastError("native exception");
+      } catch (...) {
+      }
+    }
+  }
+  return on_error;
+}
+
+}  // namespace
+
 extern "C" {
 
 #ifndef SHERPA_EMBED_ASR_VERSION_STRING
@@ -1398,52 +1445,63 @@ ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config, const char* opt
   AsrConfig defaults;
   asr_config_init_defaults(&defaults);
   const AsrConfig* use = config ? config : &defaults;
-  auto* engine = new AsrEngine();
-  if (!engine->core.Init(*use, options)) {
-    /* Keep object so caller can read last_error; still return non-null. */
+  AsrEngine* engine = nullptr;
+  try {
+    engine = new AsrEngine();
+  } catch (...) {
+    return nullptr; /* out of memory: nothing to report last_error on */
   }
+  /* A failed Init keeps the object so the caller can read last_error. */
+  Guarded(engine, false, [&] { return engine->core.Init(*use, options); });
   return engine;
 }
 
 ASR_API int asr_options_dump(const AsrConfig* config, const char* options, char* out, int32_t out_len) {
+  return Guarded(static_cast<AsrEngine*>(nullptr), -1, [&]() -> int {
   AsrConfig defaults;
   asr_config_init_defaults(&defaults);
   sherpa_embed_asr::PreparedConfig prep;
   std::string text;
   if (!sherpa_embed_asr::PrepareConfig(config ? *config : defaults, options, &prep)) {
     text = prep.error;
-    if (out && out_len > 0) {
-      const size_t n = std::min(text.size(), static_cast<size_t>(out_len - 1));
-      std::memcpy(out, text.data(), n);
-      out[n] = '\0';
-    }
+    CopyOut(text, out, out_len);
     return -1;
   }
   sherpa_embed_asr::ApplyOwnedStrings(prep.owned, &prep.cfg);
   sherpa_embed_asr::EngineOptionsNative opt;
   std::string unknown;
   sherpa_embed_asr::ParseOptions(prep.options.c_str(), &opt, &unknown);
+  /* JSON string body: quotes, backslashes and control characters escaped
+   * (unknown option keys come straight from the caller). */
+  auto esc = [](const std::string& in) {
+    std::string v;
+    for (char ch : in) {
+      if (ch == '"' || ch == '\\') {
+        v.push_back('\\');
+        v.push_back(ch);
+      } else if (static_cast<unsigned char>(ch) < 0x20) {
+        char buf[8];
+        std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(ch)));
+        v += buf;
+      } else {
+        v.push_back(ch);
+      }
+    }
+    return v;
+  };
   text = "{";
   bool first = true;
   for (const auto& kv : sherpa_embed_asr::DumpOptions(opt, prep.cfg)) {
-    std::string v;
-    for (char ch : kv.second) {
-      if (ch == '"' || ch == '\\') v.push_back('\\');
-      v.push_back(ch);
-    }
-    text += (first ? "\"" : ",\"") + kv.first + "\":\"" + v + "\"";
+    text += (first ? "\"" : ",\"") + esc(kv.first) + "\":\"" + esc(kv.second) + "\"";
     first = false;
   }
-  text += ",\"_unknown\":\"" + unknown + "\"}";
-  if (out && out_len > 0) {
-    const size_t n = std::min(text.size(), static_cast<size_t>(out_len - 1));
-    std::memcpy(out, text.data(), n);
-    out[n] = '\0';
-  }
-  return static_cast<int>(text.size());
+  text += ",\"_unknown\":\"" + esc(unknown) + "\"}";
+  return CopyOut(text, out, out_len);
+  });
 }
 
 ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_len) {
+  return Guarded(static_cast<AsrEngine*>(nullptr), -1, [&]() -> int {
   const std::string r = sherpa_embed_asr::DiscoverInstallRoot(root ? root : "");
   std::string out;
   int count = 0;
@@ -1453,33 +1511,23 @@ ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_le
       out += f + "\n";
     }
   }
-  if (missing && missing_len > 0) {
-    const size_t n = std::min(out.size(), static_cast<size_t>(missing_len - 1));
-    std::memcpy(missing, out.data(), n);
-    missing[n] = '\0';
-  }
+  CopyOut(out, missing, missing_len);
   return count;
+  });
 }
 
 ASR_API int asr_dictionary_apply(const char* dictionary_path, const char* text, char* out,
                                  int32_t out_len) {
+  return Guarded(static_cast<AsrEngine*>(nullptr), -1, [&]() -> int {
   sherpa_embed_asr::TermDictionaryNative dict;
   std::string err;
   if (!dictionary_path || !dict.Load(dictionary_path, &err)) {
-    if (out && out_len > 0) {
-      const size_t n = std::min(err.size(), static_cast<size_t>(out_len - 1));
-      std::memcpy(out, err.data(), n);
-      out[n] = '\0';
-    }
+    CopyOut(err, out, out_len);
     return -1;
   }
   const std::string res = dict.Apply(text ? text : "");
-  if (out && out_len > 0) {
-    const size_t n = std::min(res.size(), static_cast<size_t>(out_len - 1));
-    std::memcpy(out, res.data(), n);
-    out[n] = '\0';
-  }
-  return static_cast<int>(res.size());
+  return CopyOut(res, out, out_len);
+  });
 }
 
 ASR_API AsrEngine* asr_engine_create(const AsrConfig* config) {
@@ -1494,7 +1542,10 @@ ASR_API void asr_engine_set_callback(AsrEngine* engine,
   if (!engine) {
     return;
   }
-  engine->core.SetCallback(callback, user_data);
+  Guarded(engine, 0, [&] {
+    engine->core.SetCallback(callback, user_data);
+    return 0;
+  });
 }
 
 ASR_API int asr_engine_push_pcm(AsrEngine* engine,
@@ -1503,44 +1554,46 @@ ASR_API int asr_engine_push_pcm(AsrEngine* engine,
   if (!engine) {
     return -1;
   }
-  return engine->core.PushPcm(samples, num_samples) ? 0 : -1;
+  return Guarded(engine, -1, [&] { return engine->core.PushPcm(samples, num_samples) ? 0 : -1; });
 }
 
 ASR_API int asr_engine_flush(AsrEngine* engine) {
   if (!engine) {
     return -1;
   }
-  return engine->core.Flush() ? 0 : -1;
+  return Guarded(engine, -1, [&] { return engine->core.Flush() ? 0 : -1; });
 }
 
 ASR_API int asr_engine_relabel(AsrEngine* engine) {
   if (!engine) {
     return -1;
   }
-  return engine->core.Relabel();
+  return Guarded(engine, -1, [&]() -> int { return engine->core.Relabel(); });
 }
 
 ASR_API int asr_engine_export(AsrEngine* engine, const char* format, char* out, int32_t out_len) {
   if (!engine || !format) return -1;
-  std::string text;
-  if (!engine->core.ExportTranscript(format, &text)) return -1;
-  if (out && out_len > 0) {
-    const size_t n = std::min(text.size(), static_cast<size_t>(out_len - 1));
-    std::memcpy(out, text.data(), n);
-    out[n] = '\0';
-  }
-  return static_cast<int>(text.size());
+  return Guarded(engine, -1, [&]() -> int {
+    std::string text;
+    if (!engine->core.ExportTranscript(format, &text)) return -1;
+    return CopyOut(text, out, out_len);
+  });
 }
 
 ASR_API void asr_engine_transcript_clear(AsrEngine* engine) {
-  if (engine) engine->core.ClearTranscript();
+  if (engine) {
+    Guarded(engine, 0, [&] {
+      engine->core.ClearTranscript();
+      return 0;
+    });
+  }
 }
 
 ASR_API int asr_engine_reset(AsrEngine* engine) {
   if (!engine) {
     return -1;
   }
-  return engine->core.Reset() ? 0 : -1;
+  return Guarded(engine, -1, [&] { return engine->core.Reset() ? 0 : -1; });
 }
 
 ASR_API const char* asr_engine_last_error(const AsrEngine* engine) {
@@ -1583,7 +1636,10 @@ ASR_API void asr_diarization_set_soft_cap(AsrEngine* engine,
   if (!engine) {
     return;
   }
-  engine->core.SetDiarizationSoftCap(max_prototypes);
+  Guarded(engine, 0, [&] {
+    engine->core.SetDiarizationSoftCap(max_prototypes);
+    return 0;
+  });
 }
 
 ASR_API int32_t asr_diarization_speaker_count(const AsrEngine* engine) {
@@ -1599,7 +1655,7 @@ ASR_API int asr_polish_request(AsrEngine* engine,
   if (!engine || !text || level == ASR_POLISH_OFF) {
     return -1;
   }
-  return engine->core.RequestPolish(level, text, 0.0, 0.0) ? 0 : -1;
+  return Guarded(engine, -1, [&] { return engine->core.RequestPolish(level, text, 0.0, 0.0) ? 0 : -1; });
 }
 
 }  /* extern "C" */
