@@ -350,7 +350,7 @@ bool Engine::Init(const AsrConfig& config, const char* options) {
     if (!impl_->dictionary.Load(R(impl_->opt.dictionary), &derr)) {
       warn += "dictionary_failed: " + derr + "; ";
     } else if (impl_->opt.hotwords_score > 0.f) {
-      impl_->hotwords = impl_->dictionary.Hotwords(LoadTokenChars(impl_->tokens));
+      impl_->hotwords = impl_->dictionary.Hotwords(LoadTokenChars(impl_->tokens), impl_->opt.hotwords_score);
     }
   }
   if (config.enable_diarization) {

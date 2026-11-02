@@ -69,8 +69,8 @@ _COLORS = {
     "skip": wx.Colour(110, 110, 110),
 }
 _AUDIO_WILDCARD = (
-    "音声ファイル (*.wav;*.flac;*.ogg;*.mp3;*.aiff;*.caf)|"
-    "*.wav;*.flac;*.ogg;*.oga;*.mp3;*.aiff;*.aif;*.caf;*.w64|"
+    "音声ファイル (*.wav;*.flac;*.ogg;*.mp3;*.m4a;*.aac;*.aiff;*.caf)|"
+    "*.wav;*.flac;*.ogg;*.oga;*.opus;*.mp3;*.m4a;*.mp4;*.aac;*.aiff;*.aif;*.caf;*.w64|"
     "すべてのファイル (*.*)|*.*"
 )
 _HANDLED = (SuiteError, BusyError, ValueError, OSError)
@@ -111,6 +111,9 @@ class BenchmarkFrame(wx.Frame):
         self._quiet_since: float | None = None
         self._runs_shown = -1
         self._checks: list[dict[str, Any]] = []
+        # 用語辞書の入力欄を利用者が書き換えたか（書き換え中は上書きしない）。
+        self._dict_edited = False
+        self._dict_ready: bool | None = None
 
         root = wx.Panel(self)
         self.engine_label = wx.StaticText(root, label="起動中…")
@@ -135,6 +138,7 @@ class BenchmarkFrame(wx.Frame):
         self.notebook.AddPage(self._build_system(self.notebook), "環境")
         self.notebook.AddPage(self._build_file(self.notebook), "ファイル")
         self.notebook.AddPage(self._build_live(self.notebook), "リアルタイム")
+        self.notebook.AddPage(self._build_dictionary(self.notebook), "用語辞書")
         self.notebook.AddPage(self._build_report(self.notebook), "レポート")
 
         outer = wx.BoxSizer(wx.VERTICAL)
@@ -248,6 +252,44 @@ class BenchmarkFrame(wx.Frame):
         sizer.Add(self.live_verdict, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
         sizer.Add(self.live_view, 0, wx.ALL, 8)
         sizer.Add(self.live_text, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        page.SetSizer(sizer)
+        return page
+
+    def _build_dictionary(self, parent: wx.Window) -> wx.Panel:
+        page = wx.Panel(parent)
+        help_text = wx.StaticText(
+            page,
+            label="固有名詞・専門用語を 1 行に 1 語書いて「適用」します（CSV: 用語,読み,別名1|別名2,重み。"
+            "読み・別名・重みは省略可。JSON も可）。読み（ひらがな）を付けると、認識結果がかなで出たときに用語へ直します。",
+        )
+        help_text.Wrap(960)
+        self.dict_text = wx.TextCtrl(page, style=wx.TE_MULTILINE | wx.HSCROLL)
+        self.dict_text.SetHint("占星学,せんせいがく\n日向,ひなた\nクバネティス,くばねてぃす,クーバネティス|kube")
+        self.dict_text.Bind(wx.EVT_TEXT, self._on_dict_text)
+        self.dict_format = wx.Choice(page, choices=["自動判別", "CSV", "TSV", "JSON"])
+        self.dict_format.SetSelection(0)
+        self.dict_score = wx.TextCtrl(page, size=wx.Size(60, -1))
+        self.dict_score.SetHint("既定")
+        open_button = wx.Button(page, label="ファイルを開く…")
+        open_button.Bind(wx.EVT_BUTTON, self._on_dict_open)
+        apply_button = wx.Button(page, label="適用")
+        apply_button.Bind(wx.EVT_BUTTON, lambda _event: self.apply_dictionary())
+        clear_button = wx.Button(page, label="解除")
+        clear_button.Bind(wx.EVT_BUTTON, lambda _event: self.clear_dictionary())
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        row.Add(open_button, 0, wx.RIGHT, 12)
+        row.Add(wx.StaticText(page, label="形式"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        row.Add(self.dict_format, 0, wx.RIGHT, 12)
+        row.Add(wx.StaticText(page, label="ホットワードの強さ"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        row.Add(self.dict_score, 0, wx.RIGHT, 12)
+        row.Add(apply_button, 0, wx.RIGHT, 6)
+        row.Add(clear_button, 0)
+        self.dict_status = wx.StaticText(page, label="読み込み中…")
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(help_text, 0, wx.EXPAND | wx.ALL, 8)
+        sizer.Add(self.dict_text, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+        sizer.Add(row, 0, wx.ALL, 8)
+        sizer.Add(self.dict_status, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         page.SetSizer(sizer)
         return page
 
@@ -412,6 +454,86 @@ class BenchmarkFrame(wx.Frame):
         selection = self.mic_choice.GetSelection()
         return self._mic_indexes[selection] if 0 <= selection < len(self._mic_indexes) else None
 
+    # --- 用語辞書 -------------------------------------------------------------------
+
+    _DICT_FORMATS = ("auto", "csv", "tsv", "json")
+
+    def _on_dict_text(self, _event: wx.CommandEvent) -> None:
+        self._dict_edited = True
+
+    def _on_dict_open(self, _event: wx.CommandEvent) -> None:
+        with wx.FileDialog(
+            self,
+            "用語辞書",
+            wildcard="辞書 (*.csv;*.tsv;*.json;*.txt)|*.csv;*.tsv;*.json;*.txt|すべて (*.*)|*.*",
+            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+        ) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            path = Path(dialog.GetPath())
+        try:
+            text = path.read_text(encoding="utf-8-sig")
+        except OSError as exc:
+            self.alert(f"読めません: {exc}")
+            return
+        self.dict_text.ChangeValue(text)
+        fmt = {".csv": "csv", ".tsv": "tsv", ".json": "json"}.get(path.suffix.lower(), "auto")
+        self.dict_format.SetSelection(self._DICT_FORMATS.index(fmt))
+        self._dict_edited = True
+
+    def apply_dictionary(self) -> bool:
+        """入力欄の辞書を適用する（エンジンを読み直す）。"""
+        content = self.dict_text.GetValue()
+        if not content.strip():
+            self.alert("辞書が空です。用語を 1 行に 1 語書くか、ファイルを開いてください。")
+            return False
+        raw = self.dict_score.GetValue().strip()
+        try:
+            score = float(raw) if raw else None
+        except ValueError:
+            self.alert("ホットワードの強さは数で指定してください。")
+            return False
+        fmt = self._DICT_FORMATS[max(0, self.dict_format.GetSelection())]
+        result: dict[str, Any] = {}
+
+        def act() -> None:
+            result.update(self.host.set_dictionary(content, score, fmt))
+
+        if not self._guard(act):
+            return False
+        self._dict_edited = False
+        self._dict_ready = None
+        self.dict_status.SetLabel(f"{result.get('entries', 0)} 語を登録しました。エンジンを読み直しています…")
+        return True
+
+    def clear_dictionary(self) -> bool:
+        if not self._guard(lambda: self.host.set_dictionary(None)):
+            return False
+        self.dict_text.ChangeValue("")
+        self._dict_edited = False
+        self._dict_ready = None
+        return True
+
+    def show_dictionary(self, info: dict[str, Any]) -> None:
+        if info.get("unsupported"):
+            self.dict_status.SetLabel("このエンジンは用語辞書に対応していません。")
+            return
+        if info.get("error"):
+            self.dict_status.SetLabel(f"辞書を読めません: {info['error']}")
+        elif info.get("enabled"):
+            name = Path(str(info.get("path"))).name
+            self.dict_status.SetLabel(
+                f"使用中: {name}（用語 {info.get('terms')}・別名 {info.get('aliases')}・"
+                f"読み {info.get('reading_keys', 0)}・ホットワード {info.get('hotwords')}）"
+            )
+        else:
+            pending = info.get("pending_path")
+            self.dict_status.SetLabel(f"次の読み込みで使う辞書: {pending}" if pending else "辞書なし")
+        if not self._dict_edited and info.get("content") is not None:
+            self.dict_text.ChangeValue(str(info["content"]))
+            fmt = str(info.get("format") or "auto")
+            self.dict_format.SetSelection(self._DICT_FORMATS.index(fmt) if fmt in self._DICT_FORMATS else 0)
+
     def _guard(self, action: Callable[[], object]) -> bool:
         """操作を行い、想定した失敗は知らせて偽を返す。"""
         try:
@@ -456,6 +578,9 @@ class BenchmarkFrame(wx.Frame):
         self._poll_file(state)
         self._poll_live()
         self._show_runs(state.get("runs") or [])
+        if ready != self._dict_ready:  # 読み込みが終わるたびに辞書の状態を出し直す
+            self._dict_ready = ready
+            self.show_dictionary(self.host.dictionary_state())
 
     def _poll_file(self, state: dict[str, Any]) -> None:
         job = state.get("file")

@@ -16,6 +16,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Optional
 
 _END_PUNCT = "。．.！!？?、，,…"
 _QUESTION_TAIL = re.compile(
@@ -62,55 +63,181 @@ def fuzzy_limit(n: int) -> int:
 
 
 @dataclass
-class TermDictionary:
-    """Suite-format term dictionary (Phase 13) + Phase 16 term biasing.
+class TermEntry:
+    """One dictionary row (any input format)."""
 
+    term: str
+    reading: str = ""
+    aliases: list[str] = field(default_factory=list)
+    boost: Optional[float] = None  # per-term hotword score (None = by length)
+
+
+_CSV_HEADER = {
+    "term": "term", "用語": "term", "語": "term", "word": "term", "表記": "term",
+    "reading": "reading", "読み": "reading", "よみ": "reading", "yomi": "reading",
+    "aliases": "aliases", "alias": "aliases", "別名": "aliases", "誤記": "aliases",
+    "boost": "boost", "weight": "boost", "score": "boost", "重み": "boost",
+}
+_ALIAS_SPLIT = re.compile(r"[|｜;；]")
+
+
+def _entry_from_obj(obj: object, where: str) -> Optional[TermEntry]:
+    if isinstance(obj, str):
+        return TermEntry(obj.strip()) if obj.strip() else None
+    if not isinstance(obj, dict) or not isinstance(obj.get("term"), str):
+        raise DictionaryFormatError(f"{where}: needs a string 'term'")
+    aliases = obj.get("aliases", [])
+    if isinstance(aliases, str):
+        aliases = [a for a in _ALIAS_SPLIT.split(aliases)]
+    if not isinstance(aliases, list):
+        raise DictionaryFormatError(f"{where}: 'aliases' must be a list")
+    reading = obj.get("reading", "")
+    if reading is not None and not isinstance(reading, str):
+        raise DictionaryFormatError(f"{where}: 'reading' must be a string")
+    boost = obj.get("boost", obj.get("weight"))
+    if boost is not None:
+        try:
+            boost = float(boost)
+        except (TypeError, ValueError) as exc:
+            raise DictionaryFormatError(f"{where}: 'boost' must be a number") from exc
+    term = obj["term"].strip()
+    if not term:
+        return None
+    return TermEntry(
+        term,
+        (reading or "").strip(),
+        [a.strip() for a in aliases if isinstance(a, str) and a.strip()],
+        boost,
+    )
+
+
+def parse_dictionary(text: str, fmt: str = "auto", source: str = "dictionary") -> list[TermEntry]:
+    """JSON (suite list / ``{"terms": [...]}`` / list of strings) or CSV / TSV.
+
+    CSV columns: ``用語,読み,別名1|別名2,重み`` (header row optional, any
+    order when present; one column = terms only). ``#`` lines are comments.
+    """
+    text = (text or "").lstrip("﻿")
+    fmt = (fmt or "auto").lower()
+    if fmt == "auto":
+        fmt = "json" if text.lstrip()[:1] in ("[", "{") else "csv"
+    if fmt == "json":
+        try:
+            data = json.loads(text)
+        except ValueError as exc:
+            raise DictionaryFormatError(f"{source}: {exc}") from exc
+        if isinstance(data, dict) and isinstance(data.get("terms"), list):
+            data = data["terms"]
+        if not isinstance(data, list):
+            raise DictionaryFormatError(f"{source}: top level must be a list")
+        out = [_entry_from_obj(o, f"{source}[{i}]") for i, o in enumerate(data)]
+        return [e for e in out if e is not None]
+    import csv
+    import io
+
+    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    if not lines:
+        return []
+    delim = "\t" if ("\t" in lines[0] and "," not in lines[0]) or fmt == "tsv" else ","
+    rows = [r for r in csv.reader(io.StringIO("\n".join(lines)), delimiter=delim)]
+    cols = ["term", "reading", "aliases", "boost"]
+    first = [c.strip().lower() for c in rows[0]]
+    if first and first[0] in _CSV_HEADER and all(c in _CSV_HEADER or not c for c in first):
+        cols = [_CSV_HEADER.get(c, "") for c in first]
+        rows = rows[1:]
+    out: list[TermEntry] = []
+    for n, row in enumerate(rows, 1):
+        rec: dict[str, object] = {}
+        extra: list[str] = []
+        for k, cell in enumerate(row):
+            name = cols[k] if k < len(cols) else "aliases"
+            cell = cell.strip()
+            if not cell or not name:
+                continue
+            if name == "aliases":
+                extra += [a.strip() for a in _ALIAS_SPLIT.split(cell) if a.strip()]
+            elif name == "boost":
+                rec["boost"] = cell
+            else:
+                rec[name] = cell
+        if "term" not in rec:
+            continue
+        rec["aliases"] = extra
+        e = _entry_from_obj(rec, f"{source} 行 {n}")
+        if e is not None:
+            out.append(e)
+    return out
+
+
+# Readings shorter than this are not replaced inside hiragana text (too
+# many ordinary words); katakana readings need a whole katakana run.
+READING_MIN_LEN = 3
+_HIRAGANA = re.compile(r"^[ぁ-ゖー]+$")
+
+
+@dataclass
+class TermDictionary:
+    """Term dictionary: decoder biasing + text correction.
+
+    * ``terms`` / ``boosts``: hotwords for the recognizer (contextual
+      biasing; per-term score by length unless ``boost`` is given).
     * ``mapping``: alias → term, one regex pass (suite parity).
-    * ``terms``: surface forms fed to the recognizer as hotwords
-      (contextual biasing; modified_beam_search).
+    * ``readings``: kana spelling of a term → term. The ASR often writes a
+      registered term in kana (日向 → ひなた, 狼 → オオカミ): a hiragana
+      reading (>= ``READING_MIN_LEN``) is replaced where it starts a
+      hiragana stretch; a katakana reading only as a whole katakana run.
     * ``fuzzy``: katakana key → term. A whole katakana run of the output
       within :func:`fuzzy_limit` edits of exactly one key is replaced
       (``クバネテス`` → ``クバネティス``). Keys come from katakana terms and
-      from ``reading`` (hiragana or katakana); keys shorter than
-      ``FUZZY_MIN_LEN`` are not fuzzy-matched.
+      from ``reading``; keys shorter than ``FUZZY_MIN_LEN`` are not fuzzy.
     """
 
     mapping: dict[str, str]
     terms: list[str] = field(default_factory=list)
     fuzzy: dict[str, str] = field(default_factory=dict)
+    readings: dict[str, str] = field(default_factory=dict)
+    boosts: dict[str, float] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str | Path) -> "TermDictionary":
+        """``.json`` / ``.csv`` / ``.tsv`` / ``.txt`` (content sniffed when unsure)."""
         try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
+            text = Path(path).read_text(encoding="utf-8-sig")
+        except OSError as exc:
             raise DictionaryFormatError(f"{path}: {exc}") from exc
-        if not isinstance(data, list):
-            raise DictionaryFormatError(f"{path}: top level must be a list")
+        suffix = Path(path).suffix.lower()
+        fmt = {".json": "json", ".csv": "csv", ".tsv": "tsv"}.get(suffix, "auto")
+        return cls.from_entries(parse_dictionary(text, fmt, str(path)))
+
+    @classmethod
+    def loads(cls, text: str, fmt: str = "auto") -> "TermDictionary":
+        return cls.from_entries(parse_dictionary(text, fmt))
+
+    @classmethod
+    def from_entries(cls, entries: list[TermEntry]) -> "TermDictionary":
         mapping: dict[str, str] = {}
         terms: list[str] = []
         fuzzy: dict[str, str] = {}
-        for i, entry in enumerate(data):
-            if not isinstance(entry, dict) or not isinstance(entry.get("term"), str):
-                raise DictionaryFormatError(f"{path}[{i}]: needs a string 'term'")
-            term = entry["term"].strip()
-            aliases = entry.get("aliases", [])
-            if not isinstance(aliases, list):
-                raise DictionaryFormatError(f"{path}[{i}]: 'aliases' must be a list")
-            reading = entry.get("reading", "")
-            if reading is not None and not isinstance(reading, str):
-                raise DictionaryFormatError(f"{path}[{i}]: 'reading' must be a string")
-            if not term:
-                continue
+        readings: dict[str, str] = {}
+        boosts: dict[str, float] = {}
+        for e in entries:
+            term = e.term
             if term not in terms:
                 terms.append(term)
-            for alias in aliases:
-                if isinstance(alias, str) and alias and alias != term:
+            if e.boost is not None:
+                boosts[term] = float(e.boost)
+            for alias in e.aliases:
+                if alias != term:
                     mapping[alias] = term
-            for key in (term, to_katakana(reading or "")):
+            for key in (term, to_katakana(e.reading)):
                 if len(key) >= FUZZY_MIN_LEN and _KATAKANA.match(key):
                     fuzzy.setdefault(key, term)
-        return cls(mapping, terms, fuzzy)
+            hira = e.reading
+            if hira and _HIRAGANA.match(hira):
+                for key in (hira, to_katakana(hira)):
+                    if key != term and key not in mapping:
+                        readings.setdefault(key, term)
+        return cls(mapping, terms, fuzzy, readings, boosts)
 
     def __post_init__(self) -> None:
         parts = []
@@ -122,7 +249,23 @@ class TermDictionary:
                 esc = rf"(?<![゠-ヿー]){esc}(?![゠-ヿー])"
             parts.append(esc)
         self._regex = re.compile("|".join(parts)) if parts else None
+        rparts = []
+        for key in sorted(self.readings, key=len, reverse=True):
+            esc = re.escape(key)
+            if _KATAKANA.match(key):
+                if len(key) < 2:
+                    continue
+                rparts.append(rf"(?<![゠-ヿー]){esc}(?![゠-ヿー])")
+            elif len(key) >= READING_MIN_LEN:
+                rparts.append(rf"(?<![ぁ-ゖー]){esc}")
+        self._reading_regex = re.compile("|".join(rparts)) if rparts else None
         self._targets = set(self.mapping.values()) | set(self.terms)
+
+    def hotword_score(self, term: str, base: float) -> float:
+        """Per-term decoder bonus: explicit ``boost``, else scaled by length."""
+        if term in self.boosts:
+            return self.boosts[term]
+        return base * hotword_length_factor(len(term))
 
     def _fuzzy_run(self, run: str) -> str:
         if run in self._targets or len(run) < FUZZY_MIN_LEN:
@@ -146,9 +289,20 @@ class TermDictionary:
             return text
         if self._regex is not None:
             text = self._regex.sub(lambda m: self.mapping[m.group(0)], text)
+        if self._reading_regex is not None:
+            text = self._reading_regex.sub(lambda m: self.readings[m.group(0)], text)
         if self.fuzzy:
             text = _KATAKANA_RUN.sub(lambda m: self._fuzzy_run(m.group(0)), text)
         return text
+
+
+# Hotword bonus by term length (chars): short terms collide with everyday
+# words (会談 → 会議), long ones are distinctive. Tuned on JSUT (docs).
+HOTWORD_LENGTH_FACTORS = (0.3, 0.6, 1.0)  # 1 char, 2 chars, >= 3 chars
+
+
+def hotword_length_factor(n: int) -> float:
+    return HOTWORD_LENGTH_FACTORS[min(max(n, 1), len(HOTWORD_LENGTH_FACTORS)) - 1]
 
 
 def punctuate_rule(text: str) -> str:

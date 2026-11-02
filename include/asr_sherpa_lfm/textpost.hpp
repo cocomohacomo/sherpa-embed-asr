@@ -22,24 +22,44 @@
 
 namespace asr_sherpa_lfm {
 
+/** Term dictionary (python textpost.TermDictionary): decoder hotwords with
+ *  per-term scores, alias replacement, kana-reading → term, katakana fuzzy.
+ *  Input: suite JSON (list of {term, reading, aliases, boost} / strings /
+ *  {"terms": [...]}) or CSV / TSV rows "term,reading,alias1|alias2,boost". */
 class TermDictionaryNative {
  public:
-  bool Load(const std::string& json_path, std::string* error);
-  bool LoadFromString(const std::string& json, std::string* error);
+  /** Format from the extension (.json / .csv / .tsv), content otherwise. */
+  bool Load(const std::string& path, std::string* error);
+  /** fmt: "auto" | "json" | "csv" | "tsv". */
+  bool LoadFromString(const std::string& text, std::string* error, const std::string& fmt = "auto");
   bool Loaded() const { return loaded_; }
   std::string Apply(const std::string& text) const;
-  /** Newline-joined terms whose characters are all in @p vocab. */
-  std::string Hotwords(const std::unordered_set<char32_t>& vocab) const;
+  /** Hotwords text: one "term :score" line per term whose characters are all
+   *  in @p vocab; score = boost, else base * length factor (python
+   *  TermDictionary.hotword_score). */
+  std::string Hotwords(const std::unordered_set<char32_t>& vocab, double base_score) const;
   const std::vector<std::u32string>& Terms() const { return terms_; }
 
  private:
+  struct Entry {
+    std::u32string term, reading;
+    std::vector<std::u32string> aliases;
+    bool has_boost = false;
+    double boost = 0.0;
+  };
+  bool Build(const std::vector<Entry>& entries);
   bool loaded_ = false;
   std::vector<std::u32string> terms_;
-  std::vector<std::pair<std::u32string, std::u32string>> aliases_; /* longest first */
-  std::vector<std::pair<std::u32string, std::u32string>> fuzzy_;   /* key → term */
+  std::vector<std::pair<std::u32string, std::u32string>> aliases_;  /* longest first */
+  std::vector<std::pair<std::u32string, std::u32string>> fuzzy_;    /* key → term */
+  std::vector<std::pair<std::u32string, std::u32string>> readings_; /* kana → term, longest first */
+  std::vector<std::pair<std::u32string, double>> boosts_;
   std::vector<std::u32string> targets_;
   std::u32string FuzzyRun(const std::u32string& run) const;
 };
+
+/** python textpost.hotword_length_factor. */
+double HotwordLengthFactor(size_t n);
 
 /** Single-codepoint symbols of a sherpa tokens.txt. */
 std::unordered_set<char32_t> LoadTokenChars(const std::string& tokens_path);

@@ -5,3 +5,5 @@ soundfile>=0.12
 sherpa-onnx>=1.10.0,<3
 # Microphone enumeration / live capture (required for リアルタイム tab).
 sounddevice>=0.4
+# M4A / AAC / MP4 decode for file runs (bundled FFmpeg; abi3 wheel for 3.11).
+av>=12

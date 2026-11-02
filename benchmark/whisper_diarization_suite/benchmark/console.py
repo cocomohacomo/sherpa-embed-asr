@@ -358,21 +358,36 @@ class ConsoleApp:
             return
         if info.get("enabled"):
             self._say(f"使用中: {info.get('path')}（用語 {info.get('terms')}・ホットワード {info.get('hotwords')}）")
-        raw = self._ask("辞書 JSON のパス（空 Enter で戻る、- で解除）: ").strip().strip('"').strip("'")
+        raw = self._ask(
+            "辞書ファイル（.json / .csv / .tsv）のパス、+ で直接入力（空 Enter で戻る、- で解除）: "
+        ).strip().strip('"').strip("'")
         if not raw:
             return
+        fmt = "auto"
         if raw == "-":
             content = None
+        elif raw == "+":
+            self._say("1 行に 1 語。CSV なら「用語,読み,別名1|別名2」。空行で終わり。")
+            lines: list[str] = []
+            while True:
+                line = self._ask("> ")
+                if not line.strip():
+                    break
+                lines.append(line)
+            if not lines:
+                return
+            content = "\n".join(lines)
         else:
             path = Path(raw)
             if not path.is_file():
                 self._say(f"ファイルがありません: {path}")
                 return
-            content = path.read_text(encoding="utf-8")
+            content = path.read_text(encoding="utf-8-sig")
+            fmt = {".json": "json", ".csv": "csv", ".tsv": "tsv"}.get(path.suffix.lower(), "auto")
         score_raw = self._ask("ホットワードの強さ（空 Enter で 1.5、0 で置換のみ）: ").strip()
         try:
             score = float(score_raw) if score_raw else None
-            self._host.set_dictionary(content, score)
+            self._host.set_dictionary(content, score, fmt)
         except ValueError as exc:
             self._say(str(exc))
             return
