@@ -99,8 +99,6 @@ def fetch(
 ) -> Path:
     """Download ``count`` utterances spread over the split (``block`` consecutive
     rows per offset, so programmes / speakers vary). Idempotent."""
-    import soundfile as sf
-
     cache.mkdir(parents=True, exist_ok=True)
     manifest = cache / "manifest.jsonl"
     have = {}
@@ -108,6 +106,40 @@ def fetch(
         for line in manifest.read_text(encoding="utf-8").splitlines():
             row = json.loads(line)
             have[row["id"]] = row
+    request = {"dataset": dataset, "split": split, "config": config, "count": int(count), "block": int(block)}
+    meta = cache / "fetch.json"
+    complete = len(have) >= count and all((cache / r["path"]).is_file() for r in have.values())
+    if complete and meta.is_file():
+        try:
+            if json.loads(meta.read_text(encoding="utf-8")) == request:
+                return manifest  # same request already fetched: no network
+        except (OSError, ValueError):
+            pass
+    try:
+        rows = _fetch_rows(cache, have, total=total, **request)
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        # Hub outage (502/503): a complete cache is still a valid eval set.
+        if not complete:
+            raise
+        print(f"warning: fetch failed ({exc}); using the {len(have)} cached utterances", file=sys.stderr)
+        return manifest
+    _write_manifest(manifest, rows)
+    meta.write_text(json.dumps(request), encoding="utf-8")
+    return manifest
+
+
+def _fetch_rows(
+    cache: Path,
+    have: dict[str, dict[str, Any]],
+    *,
+    dataset: str,
+    split: str,
+    config: str,
+    count: int,
+    block: int,
+    total: Optional[int],
+) -> list[dict[str, Any]]:
+    manifest = cache / "manifest.jsonl"
     q = urllib.parse.urlencode({"dataset": dataset, "config": config, "split": split, "offset": 0, "length": 1})
     if total is None:
         total = int(json.loads(_get(f"{ROWS_API}?{q}")).get("num_rows_total") or 0)
@@ -132,14 +164,15 @@ def fetch(
                 continue
             r = item["row"]
             audio = r["audio"][0]["src"] if isinstance(r["audio"], list) else r["audio"]["src"]
+            import soundfile as sf
+
             pcm = _to_16k_mono(_get(audio))
             path = cache / f"{uid}.wav"
             sf.write(str(path), pcm, SR, subtype="PCM_16")
             rows.append({"id": uid, "path": path.name, "text": r["transcription"], "sec": round(pcm.size / SR, 3)})
             have[uid] = rows[-1]
         _write_manifest(manifest, rows)  # keep progress across failures
-    _write_manifest(manifest, rows)
-    return manifest
+    return rows
 
 
 def _write_manifest(manifest: Path, rows: list[dict[str, Any]]) -> None:
