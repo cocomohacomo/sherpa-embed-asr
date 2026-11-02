@@ -22,7 +22,6 @@ import argparse
 import json
 import sys
 import time
-import wave
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +33,9 @@ from .der import (
     score_regions,
     turns_to_rttm,
 )
-from .pipeline import AsrHarnessConfig, SimulateStreamingAsr
+from .audio_io import read_wav, resample
+from .eval_common import add_config_args, apply_overrides, load_harness_config
+from .pipeline import SimulateStreamingAsr
 
 # GitHub (private): suite DER definition / eval entrypoints.
 _SUITE_DER_URLS = {
@@ -59,18 +60,8 @@ _SUITE_SCORING_NOTE = (
 )
 
 
-def _read_wav_f32(path: Path) -> tuple[np.ndarray, int]:
-    with wave.open(str(path), "rb") as wf:
-        sr = wf.getframerate()
-        ch = wf.getnchannels()
-        raw = wf.readframes(wf.getnframes())
-        sw = wf.getsampwidth()
-    if sw != 2:
-        raise ValueError(f"{path}: expected 16-bit PCM")
-    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-    if ch > 1:
-        pcm = pcm.reshape(-1, ch).mean(axis=1)
-    return pcm, sr
+# Back-compat name (scripts / tests / journal import it from here).
+_read_wav_f32 = read_wav
 
 
 def parse_reference_json(path: Path | str) -> list[tuple[float, float, str]]:
@@ -154,13 +145,8 @@ def collect_hyp_turns(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path("."))
-    parser.add_argument(
-        "--config",
-        type=Path,
-        default=Path("configs/asr_diarization.json"),
-    )
-    parser.add_argument("--provider", default=None)
+    add_config_args(parser, root_default=Path("."))
+    parser.set_defaults(config=Path("configs/asr_diarization.json"))
     parser.add_argument("--wav", type=Path, required=True)
     parser.add_argument(
         "--rttm",
@@ -392,17 +378,12 @@ def main(argv: list[str] | None = None) -> int:
             **extra,
         }
     else:
-        cfg_path = (
-            args.config
-            if args.config.is_absolute()
-            else args.root / args.config
-        )
-        cfg = (
-            AsrHarnessConfig.from_json(cfg_path)
-            if cfg_path.is_file()
-            else AsrHarnessConfig()
-        )
-        cfg.enable_diarization = True
+        try:
+            cfg = load_harness_config(
+                args.config, args.root, resolve=False, enable_diarization=True
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
         # embedding → force clusterer; online → honor config (community1).
         if args.backend == "embedding":
             cfg.diarization_backend = "embedding"
@@ -432,6 +413,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.community1_model_dir is not None:
             cfg.community1_model_dir = str(args.community1_model_dir)
         cfg.emit_partials = False
+        try:
+            apply_overrides(cfg, args.overrides)  # --set wins over the flags
+        except ValueError as exc:
+            parser.error(str(exc))
         cfg = cfg.resolve(args.root)
         engine = SimulateStreamingAsr(config=cfg)
         print(
@@ -447,13 +432,14 @@ def main(argv: list[str] | None = None) -> int:
             and getattr(engine.diarizer, "_embedder", None) is not None
         )
         wav = args.wav if args.wav.is_absolute() else args.root / args.wav
-        audio, sr = _read_wav_f32(wav)
-        audio_duration_sec = float(len(audio)) / float(sr)
+        audio, sr = read_wav(wav)
         if sr != cfg.sample_rate:
-            print(
-                f"WARN: wav sr={sr} cfg={cfg.sample_rate}",
-                file=sys.stderr,
-            )
+            # The engine assumes cfg.sample_rate: feeding other-rate PCM
+            # used to skew every time stamp (and the DER) silently.
+            print(f"note: resampling {wav.name} {sr} → {cfg.sample_rate} Hz", file=sys.stderr)
+            audio = resample(audio, sr, cfg.sample_rate)
+            sr = cfg.sample_rate
+        audio_duration_sec = float(len(audio)) / float(sr)
         t0 = time.perf_counter()
         hyp = collect_hyp_turns(
             engine, audio, sr, hyp_source=args.hyp_source

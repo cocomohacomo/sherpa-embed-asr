@@ -45,32 +45,28 @@ def run_zipformer(
     ``dictionary``: suite-format term dictionary JSON (aliases, katakana
     fuzzy correction and decoder hotwords; ``hotwords_score`` 0 = no bias).
     """
+    from .eval_common import config_path as resolve_config_path
+    from .eval_common import load_harness_config
     from .harness import load_wav_mono_16k
-    from .pipeline import AsrHarnessConfig, SimulateStreamingAsr
+    from .pipeline import SimulateStreamingAsr
 
-    cfg_path = config_path or (root / "configs" / "asr_default.json")
-    if not cfg_path.is_absolute():
-        candidate = root / cfg_path
-        cfg_path = candidate if candidate.is_file() else cfg_path
-    cfg = (
-        AsrHarnessConfig.from_json(cfg_path)
-        if cfg_path.is_file()
-        else AsrHarnessConfig()
-    )
-    cfg.provider = provider
+    extra: dict[str, Any] = {}
     if dictionary is not None:
-        cfg.dictionary_path = str(dictionary)
+        extra["dictionary_path"] = str(dictionary)
     if hotwords_score is not None:
-        cfg.hotwords_score = float(hotwords_score)
-    cfg = cfg.resolve(root)
+        extra["hotwords_score"] = float(hotwords_score)
+    cfg = load_harness_config(config_path, root, provider=provider, **extra)
+    pcm = load_wav_mono_16k(wav)
     engine = SimulateStreamingAsr(config=cfg)
     engine.init()
-    pcm = load_wav_mono_16k(wav)
-    t0 = time.perf_counter()
-    chunk = 1600
-    for i in range(0, len(pcm), chunk):
-        engine.push_pcm(pcm[i : i + chunk])
-    engine.flush()
+    try:
+        t0 = time.perf_counter()
+        chunk = 1600
+        for i in range(0, len(pcm), chunk):
+            engine.push_pcm(pcm[i : i + chunk])
+        engine.flush()
+    finally:
+        engine.close()
     wall = time.perf_counter() - t0
     summary = engine.metrics.summary()
     text = getattr(engine, "final_text", None)
@@ -86,7 +82,7 @@ def run_zipformer(
             "wall_clock_sec": wall,
             "wav": str(wav),
             "provider_requested": provider,
-            "config": str(cfg_path),
+            "config": str(resolve_config_path(config_path, root)),
             "dictionary": cfg.dictionary_path or None,
             "hotwords": len([h for h in getattr(engine, "_hotwords", "").split("\n") if h]),
             "text": text,
