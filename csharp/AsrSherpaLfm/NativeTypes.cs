@@ -77,6 +77,9 @@ public struct AsrEventNative
     public int Backchannel;
     public IntPtr RawText;
     public IntPtr OtherSpkId;
+    // ---- Phase 19 (appended) ----
+    public IntPtr CharTimes; // const double*
+    public int CharCount;
 }
 
 /// <summary>Managed mirror of a native ASR event.</summary>
@@ -102,8 +105,10 @@ public sealed class AsrEventArgs : EventArgs
     public bool Backchannel { get; init; }
     /// <summary>Final: ASR text before punctuation.</summary>
     public string RawText { get; init; } = "";
-    /// <summary>Overlap: the primary speaker.</summary>
+    /// <summary>Overlap: the primary speaker. Relabel: the live id.</summary>
     public string OtherSpkId { get; init; } = "";
+    /// <summary>Final: absolute start time of each non-punctuation character of RawText.</summary>
+    public double[] CharTimes { get; init; } = Array.Empty<double>();
 
     internal static AsrEventArgs FromNative(ref AsrEventNative ev)
     {
@@ -128,7 +133,19 @@ public sealed class AsrEventArgs : EventArgs
             Backchannel = ev.Backchannel != 0,
             RawText = NativeMethods.PtrToUtf8(ev.RawText),
             OtherSpkId = NativeMethods.PtrToUtf8(ev.OtherSpkId),
+            CharTimes = CopyTimes(ev.CharTimes, ev.CharCount),
         };
+    }
+
+    private static double[] CopyTimes(IntPtr ptr, int count)
+    {
+        if (ptr == IntPtr.Zero || count <= 0)
+        {
+            return Array.Empty<double>();
+        }
+        var times = new double[count];
+        Marshal.Copy(ptr, times, 0, count);
+        return times;
     }
 }
 

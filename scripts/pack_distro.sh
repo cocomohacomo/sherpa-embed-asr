@@ -10,6 +10,11 @@
 #   <out>/models/     only the files the default configuration loads
 #   <out>/configs/    product configs + punctuation models (punct_ja_conv.bin, CC0 alt punct_ja_cv.tsv)
 #   <out>/csharp/     P/Invoke bindings
+#   <out>/lib/cmake/, lib/pkgconfig/   find_package(asr_sherpa_lfm) / pkg-config
+#   <out>/examples/c/ minimal C consumer (WAV → SRT / JSON / text)
+#   <out>/python/     asr_sherpa_lfm wheel (Python reference API, optional)
+#   <out>/QUICKSTART.md
+# and <dist>/asr-sherpa-lfm-<version>-<os>-<arch>.tar.gz (+ .sha256)
 #   <out>/licenses/   third-party notices
 #   <out>/asr_sherpa_lfm_manifest.json   version + sha256 of every file (install-root marker)
 set -euo pipefail
@@ -36,6 +41,12 @@ cmake --build "$BUILD" --parallel >/dev/null
 rm -rf "$OUT"
 cmake --install "$BUILD" --prefix "$OUT" >/dev/null
 rm -rf "$OUT/share"
+cp "$ROOT/docs/QUICKSTART.md" "$OUT/QUICKSTART.md"
+mkdir -p "$OUT/python"
+python3 -m pip wheel --no-deps -q "$ROOT/python" -w "$OUT/python" >/dev/null 2>&1 \
+  || python3 -m pip wheel --no-deps --no-build-isolation -q "$ROOT/python" -w "$OUT/python" >/dev/null 2>&1 \
+  || echo "warning: python wheel not built (pip/setuptools missing)" >&2
+rm -rf "$ROOT/python/build"
 
 mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs"
 cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" "$OUT/configs/"
@@ -61,7 +72,9 @@ if [[ "$WITH_MODELS" == 1 ]]; then
 fi
 
 # Manifest = install-root marker + integrity list.
-VERSION="$(grep -o '"[0-9.]*-phase[0-9]*"' "$ROOT/src/engine.cpp" | head -1 | tr -d '"')"
+PV="$(sed -n 's/^project(asr_sherpa_lfm VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
+SUF="$(sed -n 's/.*ASR_SHERPA_LFM_VERSION_STRING="${PROJECT_VERSION}\(-[a-z0-9]*\)".*/\1/p' "$ROOT/CMakeLists.txt")"
+VERSION="$PV$SUF"
 python3 - "$OUT" "$VERSION" "$WITH_MODELS" <<'PY'
 import hashlib, json, os, sys
 out, version, with_models = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
@@ -84,3 +97,9 @@ PY
 
 echo "Distro staged at $OUT"
 "$OUT/bin/asr_bundle_check" || true
+
+# Release archive (reproducible order, no owner info) + checksum.
+ARCHIVE="$(dirname "$OUT")/asr-sherpa-lfm-$VERSION-$(uname -s | tr A-Z a-z)-$(uname -m).tar.gz"
+tar -C "$(dirname "$OUT")" --sort=name --owner=0 --group=0 --numeric-owner -czf "$ARCHIVE" "$(basename "$OUT")"
+(cd "$(dirname "$ARCHIVE")" && sha256sum "$(basename "$ARCHIVE")" > "$(basename "$ARCHIVE").sha256")
+echo "Archive: $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"

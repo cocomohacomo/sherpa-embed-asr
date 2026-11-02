@@ -27,6 +27,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - **Phase 16**: 配布向け — 外部依存なしの自己完結配布（`scripts/pack_distro.sh`、インストールルート自動解決）・話者分離 sticky 修正（実音声 DER 0.110→0.071）・話者交代での即時確定（会議の確定遅延 中央 3.53→1.97 s / p90 5.76→2.50 s）・用語辞書のデコーダバイアス（CER 0.078→0.071、用語再現率 9→39 %）([docs/PHASE16_DISTRIBUTION_LATENCY_TERMS.md](docs/PHASE16_DISTRIBUTION_LATENCY_TERMS.md))
 - **Phase 17**: 話者分離オン時の CER 改善 — 区間一括デコード（話者分離オンの Reazon CER 0.156→0.105）・日本語会議評価セット（JVNV 4 話者）・セッション再ラベリング（日本語会議 DER 0.444→0.301、話者別 CER 0.667→0.356）([docs/PHASE17_DIARIZED_CER_JA_MEETING.md](docs/PHASE17_DIARIZED_CER_JA_MEETING.md))
 - **Phase 18**: 会議・日常会話向け句読点（対数線形モデル・4 クラス、雑談の文末 F1 0.55→0.87・「？」0→0.74、日本語会議の「、」0.28→0.43）・ベンチマークアプリから用語辞書（ブラウザ/コンソール/CLI/環境変数）([docs/PHASE18_CONVERSATIONAL_PUNCT_BENCH_DICT.md](docs/PHASE18_CONVERSATIONAL_PUNCT_BENCH_DICT.md))
+- **Phase 19**: 会議中の話者自動修正（17.6 分の日本語会議で会議中 DER 0.54→0.24）・書き起こしの JSON/SRT/VTT/テキスト書き出しと文字ごとの時刻（Python・C ABI・C#）・配布パッケージ（tar.gz+sha256、CMake/pkg-config、C 利用例、wheel）([docs/PHASE19_LIVE_RELABEL_EXPORT_PACKAGE.md](docs/PHASE19_LIVE_RELABEL_EXPORT_PACKAGE.md)、配布物の使い方は [docs/QUICKSTART.md](docs/QUICKSTART.md))
 
 ## Quick start
 

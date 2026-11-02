@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(asr_sherpa_lfm VERSION 0.1.0 LANGUAGES CXX)
+project(asr_sherpa_lfm VERSION 0.13.0 LANGUAGES CXX)
 
 # Prefer g++ on mixed clang/g++ hosts (e.g. some cloud images).
 # Override with -DCMAKE_CXX_COMPILER=...
@@ -55,6 +55,7 @@ add_library(asr_sherpa_lfm SHARED
   src/turns.cpp
   src/textpost.cpp
   src/punct_loglinear.cpp
+  src/transcript.cpp
   src/install_root.cpp
   src/polish.cpp
 )
@@ -65,7 +66,8 @@ target_include_directories(asr_sherpa_lfm
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
-target_compile_definitions(asr_sherpa_lfm PRIVATE ASR_SHERPA_LFM_BUILD)
+target_compile_definitions(asr_sherpa_lfm PRIVATE ASR_SHERPA_LFM_BUILD
+  ASR_SHERPA_LFM_VERSION_STRING="${PROJECT_VERSION}-phase19")
 
 if(ASR_SHERPA_LFM_HAS_SHERPA)
   target_compile_definitions(asr_sherpa_lfm PRIVATE ASR_SHERPA_LFM_HAS_SHERPA=1)
@@ -115,10 +117,35 @@ else()
   target_link_libraries(asr_sherpa_lfm PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
-install(TARGETS asr_sherpa_lfm
+install(TARGETS asr_sherpa_lfm EXPORT asr_sherpa_lfmTargets
   RUNTIME DESTINATION bin
   LIBRARY DESTINATION lib
-  ARCHIVE DESTINATION lib)
+  ARCHIVE DESTINATION lib
+  INCLUDES DESTINATION include)
+set_target_properties(asr_sherpa_lfm PROPERTIES
+  VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR})
+
+# CMake package + pkg-config (Phase 19): find_package(asr_sherpa_lfm) or
+# `pkg-config --cflags --libs asr-sherpa-lfm` against the unpacked bundle.
+include(CMakePackageConfigHelpers)
+if(WIN32)
+  set(ASR_RUNTIME_DIR bin)
+else()
+  set(ASR_RUNTIME_DIR lib)
+endif()
+install(EXPORT asr_sherpa_lfmTargets NAMESPACE asr_sherpa_lfm::
+        DESTINATION lib/cmake/asr_sherpa_lfm)
+configure_package_config_file(cmake/asr_sherpa_lfmConfig.cmake.in
+  "${CMAKE_CURRENT_BINARY_DIR}/asr_sherpa_lfmConfig.cmake"
+  INSTALL_DESTINATION lib/cmake/asr_sherpa_lfm)
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/asr_sherpa_lfmConfigVersion.cmake"
+  VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/asr_sherpa_lfmConfig.cmake"
+              "${CMAKE_CURRENT_BINARY_DIR}/asr_sherpa_lfmConfigVersion.cmake"
+        DESTINATION lib/cmake/asr_sherpa_lfm)
+configure_file(cmake/asr-sherpa-lfm.pc.in "${CMAKE_CURRENT_BINARY_DIR}/asr-sherpa-lfm.pc" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/asr-sherpa-lfm.pc" DESTINATION lib/pkgconfig)
+install(DIRECTORY examples/ DESTINATION examples)
 # Bundle the sherpa-onnx C API runtime (and its onnxruntime) beside us.
 if(ASR_SHERPA_LFM_HAS_SHERPA)
   get_filename_component(_sherpa_rt_dir "${SHERPA_ONNX_C_API_LIB}" DIRECTORY)
@@ -130,6 +157,6 @@ if(ASR_SHERPA_LFM_HAS_SHERPA)
   endif()
 endif()
 install(DIRECTORY include/asr_sherpa_lfm DESTINATION include)
-install(DIRECTORY configs/ DESTINATION share/asr_sherpa_lfm/configs)
+# configs/ and models/ are staged by scripts/pack_distro.sh (bundle root).
 
 # Windows DX note: produce asr_sherpa_lfm.dll + asr_c_api.h for C# P/Invoke.

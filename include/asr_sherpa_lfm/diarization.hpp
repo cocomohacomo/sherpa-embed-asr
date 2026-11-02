@@ -44,6 +44,9 @@ struct DiarizationOptions {
   float relabel_min_sec = 1.0f;
   bool relabel_short_follow = true;
   float relabel_min_cluster_sec = 15.0f;
+  /* Phase 19: periodic re-clustering fed back into live prototypes. */
+  float live_relabel_sec = 30.0f;
+  int32_t live_relabel_min_pieces = 6;
   int32_t relabel_max_items = 20000;
   int32_t sample_rate = 16000;
   int32_t n_bands = 32;
@@ -137,6 +140,9 @@ class OnlineSpeakerClusterer {
 
   /** Offline re-clustering of every labeled piece (python relabel()). */
   std::vector<RelabelSegment> Relabel();
+  /** python maybe_live_relabel: every live_relabel_sec, relabel and rebuild
+   *  the live prototypes from the corrected clusters. */
+  bool MaybeLiveRelabel(double t_now, std::vector<RelabelSegment>* out);
 
   /** L2-normalized embedding (model, else band fingerprint). */
   std::vector<float> Embed(const float* samples, int32_t n) const;
@@ -153,9 +159,12 @@ class OnlineSpeakerClusterer {
   struct HistoryItem {
     double t0, t1;
     std::vector<double> emb;
-    std::string spk;
+    std::string spk;     /* emitted (live) id */
     int32_t micro;
+    std::string current; /* corrected id after the last live relabel */
   };
+  double last_live_relabel_ = 0.0;
+  void ApplyRelabel(const std::vector<RelabelSegment>& segs);
   std::vector<HistoryItem> history_;
   std::vector<std::vector<double>> micro_;
   void Record(const std::vector<float>& emb, double t0, double t1, const std::string& spk);

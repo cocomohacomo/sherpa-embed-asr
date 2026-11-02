@@ -61,7 +61,17 @@ def apply_relabel(t0: float, t1: float, spk: str, segs: list[dict]) -> str:
     return best
 
 
-def run_file(wav: Path, kw: dict, cfg_path: Path) -> dict:
+def _tail_der(ref, hyp):  # noqa: ANN001, ANN202
+    end = max((t[1] for t in ref), default=0.0)
+    cut = end / 3.0
+
+    def clip(turns):  # noqa: ANN001, ANN202
+        return [(max(a, cut), b, k) for a, b, k in turns if b > cut]
+
+    return score_diarization(clip(ref), clip(hyp)).der if hyp else 1.0
+
+
+def run_file(wav: Path, kw: dict, cfg_path: Path, cp: bool = True) -> dict:
     cfg = AsrHarnessConfig.from_json(cfg_path)
     cfg.emit_partials = False
     cfg.parallel_workers = 1
@@ -78,7 +88,7 @@ def run_file(wav: Path, kw: dict, cfg_path: Path) -> dict:
         elif ev["type"] in ("speaker", "overlap") and ev.get("spk_id"):
             hyp_turns.append((ev["t0"], ev["t1"], ev["spk_id"]))
         elif ev["type"] == "speaker_relabel":
-            relabel.extend(ev["segments"])
+            relabel[:] = ev["segments"]  # the last (final) event is authoritative
 
     eng.on_event = on
     eng.init()
@@ -116,10 +126,12 @@ def run_file(wav: Path, kw: dict, cfg_path: Path) -> dict:
     return dict(
         ref_chars=ref_chars,
         err=_errors(ref_all, hyp_all),
-        cp_err=cp_errors(ref_spk, hyp_spk) if cfg.enable_diarization else None,
+        cp_err=cp_errors(ref_spk, hyp_spk) if cfg.enable_diarization and cp else None,
         der=der if cfg.enable_diarization else None,
         der_rel=der_rel if cfg.enable_diarization else None,
-        cp_err_rel=cp_errors(ref_spk, rel_spk) if cfg.enable_diarization else None,
+        cp_err_rel=cp_errors(ref_spk, rel_spk) if cfg.enable_diarization and cp else None,
+        # steady state: DER over the last 2/3 of the file (after warm-up)
+        der_tail=_tail_der(ref, hyp_turns) if cfg.enable_diarization else None,
         lat=lat[:n_live],
         turn_commits=getattr(eng, "_turn_commits", 0),
         finals=len(finals),
@@ -131,9 +143,13 @@ def main() -> int:
     ap.add_argument("overrides", nargs="?", default="{}")
     ap.add_argument("--dir", default="/tmp/ja_meet")
     ap.add_argument("--config", default=str(REPO / "configs/asr_diarization.json"))
+    ap.add_argument("--no-cp", action="store_true", help="skip cpCER (long files)")
     args = ap.parse_args()
     kw = json.loads(args.overrides)
-    rows = {Path(w).stem: run_file(Path(w), kw, Path(args.config)) for w in sorted(glob.glob(f"{args.dir}/*.wav"))}
+    rows = {
+        Path(w).stem: run_file(Path(w), kw, Path(args.config), cp=not args.no_cp)
+        for w in sorted(glob.glob(f"{args.dir}/*.wav"))
+    }
     chars = sum(r["ref_chars"] for r in rows.values())
     lat = np.array([x for r in rows.values() for x in r["lat"]] or [0.0])
     out = {
@@ -143,6 +159,10 @@ def main() -> int:
         "finals": sum(r["finals"] for r in rows.values()),
         "turn_commits": sum(r["turn_commits"] for r in rows.values()),
     }
+    if all(r["der"] is not None for r in rows.values()):
+        out["der"] = round(float(np.mean([r["der"] for r in rows.values()])), 4)
+        out["der_relabel"] = round(float(np.mean([r["der_rel"] for r in rows.values()])), 4)
+        out["der_tail"] = round(float(np.mean([r["der_tail"] for r in rows.values()])), 4)
     if all(r["cp_err"] is not None for r in rows.values()):
         out["cpcer"] = round(sum(r["cp_err"] for r in rows.values()) / chars, 4)
         out["der"] = round(float(np.mean([r["der"] for r in rows.values()])), 4)

@@ -9,6 +9,7 @@
 #include "asr_sherpa_lfm/diarization.hpp"
 #include "asr_sherpa_lfm/polish.hpp"
 #include "asr_sherpa_lfm/turns.hpp"
+#include "asr_sherpa_lfm/transcript.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -43,6 +44,9 @@ class Engine {
   bool Flush();
   /** Emit ASR_EVENT_RELABEL for the session; returns the event count. */
   int32_t Relabel();
+  /** Phase 19 transcript export (json | srt | vtt | txt). */
+  bool ExportTranscript(const std::string& fmt, std::string* out) const;
+  void ClearTranscript() { transcript_.Clear(); }
   bool Reset();
 
   void SetDiarizationSoftCap(int32_t max_prototypes);
@@ -76,6 +80,8 @@ class Engine {
   std::string last_polish_text_;  /* backing store for async event text */
 
   void Emit(const AsrEvent& event);
+  void EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch);
+  TranscriptNative transcript_;
   void DecodePartial(const std::vector<float>& pcm, double t0, double t1, int64_t origin);
   void MaybeSentenceCommit(int64_t end);
   void MaybeTurnCommit(int64_t end);

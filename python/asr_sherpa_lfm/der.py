@@ -262,21 +262,43 @@ def _activity(
 
 
 def _best_mapping(overlap: np.ndarray) -> dict[int, Optional[int]]:
-    """Hyp → ref 1:1 mapping maximizing overlap (suite exhaustive)."""
+    """Hyp → ref 1:1 mapping maximizing total overlap (exact).
+
+    Dynamic programming over subsets of reference speakers, O(hyps · 2^refs
+    · refs), instead of the exhaustive (refs+1)^hyps product that never
+    finished on long meetings with many hypothesis clusters. Same optimum
+    (hence the same DER) as the suite's exhaustive search.
+    """
     refs, hyps = overlap.shape
-    choices: list[Optional[int]] = [*range(refs), None]
-    best: dict[int, Optional[int]] = {index: None for index in range(hyps)}
-    best_total = -1
-    for assignment in itertools.product(choices, repeat=hyps):
-        used = [ref for ref in assignment if ref is not None]
-        if len(used) != len(set(used)):
+    full = 1 << refs
+    # states[h][mask]: best total using hyps < h with refs in mask taken
+    states = np.full((hyps + 1, full), -1, dtype=np.int64)
+    states[0, 0] = 0
+    for h in range(hyps):
+        cur, nxt = states[h], states[h + 1]
+        for mask in range(full):
+            base = cur[mask]
+            if base < 0:
+                continue
+            if base > nxt[mask]:
+                nxt[mask] = base  # hyp h unmapped
+            for r in range(refs):
+                bit = 1 << r
+                if not mask & bit:
+                    v = base + int(overlap[r, h])
+                    if v > nxt[mask | bit]:
+                        nxt[mask | bit] = v
+    mask = int(np.argmax(states[hyps]))
+    mapping: dict[int, Optional[int]] = {}
+    for h in range(hyps - 1, -1, -1):
+        target = states[h + 1, mask]
+        if states[h, mask] == target:
+            mapping[h] = None
             continue
-        total = sum(
-            int(overlap[ref, hyp])
-            for hyp, ref in enumerate(assignment)
-            if ref is not None
-        )
-        if total > best_total:
-            best_total = total
-            best = dict(enumerate(assignment))
-    return best
+        for r in range(refs):
+            bit = 1 << r
+            if mask & bit and states[h, mask ^ bit] >= 0 and states[h, mask ^ bit] + int(overlap[r, h]) == target:
+                mapping[h] = r
+                mask ^= bit
+                break
+    return {h: mapping.get(h) for h in range(hyps)}

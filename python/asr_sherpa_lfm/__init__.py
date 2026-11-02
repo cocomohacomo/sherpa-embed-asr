@@ -20,6 +20,7 @@ from .live import LiveTranscriber
 from .recorder import AudioRecorder
 from .session import PushResult, SessionStatus, StreamingSession
 from .textpost import TermDictionary, punctuate_rule
+from .transcript import TranscriptStore
 
 __version__ = "0.9.0"
 
@@ -54,6 +55,7 @@ __all__ = [
     "ModelNotReadyError",
     "Diagnostic",
     "TermDictionary",
+    "TranscriptStore",
     "punctuate_rule",
     "PushResult",
     "SessionStatus",
