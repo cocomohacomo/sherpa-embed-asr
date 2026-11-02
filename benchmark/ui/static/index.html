@@ -55,7 +55,7 @@
       <label class="file">compare.json を開く
         <input id="file" type="file" accept="application/json,.json"/>
       </label>
-      <p class="muted">CLI: <code>benchmark\\run_benchmark.ps1 -Wav ...</code></p>
+      <p class="muted">CLI: <code>benchmark\\run_benchmark.ps1 -Wav ...</code> / <code>python benchmark/run_benchmark.py --wav ...</code></p>
       <div id="table"></div>
     </div>
   </main>
@@ -70,10 +70,13 @@
         table.textContent = "空の結果です";
         return;
       }
+      // Transcripts can contain "<" / "&": never inject them as markup.
+      const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+      const cell = v => esc(v !== null && typeof v === "object" ? JSON.stringify(v) : v);
       const keys = [...new Set(rows.flatMap(r => Object.keys(r)))].sort();
-      let html = "<table><thead><tr>" + keys.map(k => `<th>${k}</th>`).join("") + "</tr></thead><tbody>";
+      let html = "<table><thead><tr>" + keys.map(k => `<th>${esc(k)}</th>`).join("") + "</tr></thead><tbody>";
       for (const row of rows) {
-        html += "<tr>" + keys.map(k => `<td>${row[k] ?? ""}</td>`).join("") + "</tr>";
+        html += "<tr>" + keys.map(k => `<td>${cell(row[k])}</td>`).join("") + "</tr>";
       }
       html += "</tbody></table>";
       table.innerHTML = html;

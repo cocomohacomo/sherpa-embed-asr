@@ -106,7 +106,10 @@ def resolve_dictionary(
     score_env = os.environ.get("ASR_HOTWORDS_SCORE", "").strip()
     score = rt["hotwords_score"]
     if score is None and score_env:
-        score = float(score_env)
+        try:
+            score = float(score_env)
+        except ValueError:
+            score = None  # a typo in the env must not stop the engine load
     if explicit:
         path = Path(explicit)
     elif rt["path"]:
@@ -215,6 +218,8 @@ class ZipformerRealtimePipeline:
         self.streaming_engine = None
         self._live_finals: list[TranscriptSegment] = []
         self._live_lock = threading.Lock()
+        # Guards streaming_engine / _closed between warmup thread and close().
+        self._engine_lock = threading.Lock()
         self._closed = False
         self._live_t0: float | None = None
         self._live_samples = 0
@@ -286,7 +291,11 @@ class ZipformerRealtimePipeline:
                         prev_cb(ev)
 
                 engine.on_event = _watch
-                engine.init()
+                try:
+                    engine.init()
+                except BaseException:
+                    engine.close()
+                    raise
                 engine.on_event = prev_cb
                 self.dictionary_info = describe_dictionary(
                     dict_path, getattr(engine, "_hotwords", ""), dict_errors[0] if dict_errors else ""
@@ -300,7 +309,15 @@ class ZipformerRealtimePipeline:
                     )
                 elif self.dictionary_info["error"]:
                     self._emit("dictionary_failed", f"用語辞書を読めません: {self.dictionary_info['error']}")
-                self.streaming_engine = engine
+                with self._engine_lock:
+                    closed = self._closed
+                    if not closed:
+                        self.streaming_engine = engine
+                if closed:
+                    # close() ran while loading: do not leak the engine's
+                    # worker threads / LLM process.
+                    engine.close()
+                    raise RuntimeError("パイプラインは読み込み中に閉じられました。")
                 self.asr_device = engine.provider_used or self._requested
                 self.warmup_breakdown = {
                     "load": time.monotonic() - t0,
@@ -615,9 +632,16 @@ class ZipformerRealtimePipeline:
         )
 
     def close(self, timeout: float = 30.0) -> None:
-        self._closed = True
-        self.ready = False
-        self.streaming_engine = None
+        """Release the engine (parallel finalizer threads, LLM worker)."""
+        with self._engine_lock:
+            self._closed = True
+            self.ready = False
+            engine, self.streaming_engine = self.streaming_engine, None
+        if engine is not None:
+            try:
+                engine.close()
+            except Exception:  # noqa: BLE001 — shutdown must not raise
+                pass
 
 
 # File runs feed PCM much faster than real time, so the engine's default
@@ -800,37 +824,17 @@ def _read_with_ffmpeg_cli(path: Path) -> tuple[np.ndarray, int, int, str]:
 
 
 def _read_wav_pcm(path: Path) -> tuple[np.ndarray, int, int, str]:
-    """Minimal stdlib fallback for 16-bit PCM WAV."""
+    """Minimal stdlib fallback for 16-bit PCM WAV (sherpa_embed_asr.audio_io)."""
+    from sherpa_embed_asr.audio_io import read_wav
+
     with wave.open(str(path), "rb") as wf:
-        sr = wf.getframerate()
-        ch = wf.getnchannels()
-        sw = wf.getsampwidth()
-        raw = wf.readframes(wf.getnframes())
-    if sw != 2:
-        raise ValueError(f"WAV sample width {sw * 8}-bit is unsupported without soundfile")
-    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-    if ch > 1:
-        pcm = pcm.reshape(-1, ch).mean(axis=1)
-    return pcm, int(sr), int(ch), "WAV"
+        channels = int(wf.getnchannels())
+    pcm, sr = read_wav(path)
+    return pcm, int(sr), channels, "WAV"
 
 
 def _resample_mono(pcm: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
-    if src_sr == dst_sr or pcm.size == 0:
-        return pcm.astype(np.float32, copy=False)
-    # Prefer scipy polyphase when available (better anti-alias).
-    try:
-        from scipy.signal import resample_poly  # type: ignore
+    """Polyphase (scipy) or linear resample (sherpa_embed_asr.audio_io)."""
+    from sherpa_embed_asr.audio_io import resample
 
-        from math import gcd
-
-        g = gcd(src_sr, dst_sr)
-        up, down = dst_sr // g, src_sr // g
-        out = resample_poly(pcm.astype(np.float64), up, down)
-        return out.astype(np.float32)
-    except Exception:  # noqa: BLE001 — optional dep
-        pass
-    duration = float(pcm.size) / float(src_sr)
-    n_out = max(1, int(round(duration * dst_sr)))
-    x_old = np.linspace(0.0, duration, num=pcm.size, endpoint=False)
-    x_new = np.linspace(0.0, duration, num=n_out, endpoint=False)
-    return np.interp(x_new, x_old, pcm).astype(np.float32)
+    return resample(pcm, src_sr, dst_sr)

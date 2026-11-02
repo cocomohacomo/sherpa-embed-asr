@@ -156,32 +156,26 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_console(device=device, host=host)
 
-    # Window default
+    # Window default; any failure to open it (no wxPython, no display,
+    # GuiUnavailableError) falls back to the console.
     try:
-        from whisper_diarization_suite.benchmark.gui import GuiUnavailableError, run_gui
+        from whisper_diarization_suite.benchmark.gui import run_gui
     except ImportError as exc:
         print(
             f"ウィンドウ版を開けないので、コンソール版で開きます（wxPython: {exc}）。",
             file=sys.stderr,
         )
-        from whisper_diarization_suite.benchmark.console import run_console
+    else:
+        try:
+            return run_gui(device=device, host=host)
+        except Exception as exc:  # noqa: BLE001 — GuiUnavailableError or wx init
+            print(
+                f"ウィンドウを開けないので、コンソール版で開きます（{exc}）。",
+                file=sys.stderr,
+            )
+    from whisper_diarization_suite.benchmark.console import run_console
 
-        return run_console(device=device, host=host)
-    try:
-        return run_gui(device=device, host=host)
-    except Exception as exc:  # noqa: BLE001 — GuiUnavailableError or wx init
-        name = type(exc).__name__
-        if name != "GuiUnavailableError" and "wx" not in str(exc).lower():
-            # Still fall back for missing wx
-            pass
-        print(
-            f"ウィンドウを開けないので、コンソール版で開きます（{exc}）。",
-            file=sys.stderr,
-        )
-        from whisper_diarization_suite.benchmark.console import run_console
-
-        return run_console(device=device, host=host)
-
+    return run_console(device=device, host=host)
 
 if __name__ == "__main__":
     raise SystemExit(main())

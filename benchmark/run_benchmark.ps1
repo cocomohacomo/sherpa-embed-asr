@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Wav,
     [string]$Root = "",
-    [string]$Provider = "openvino:configs/openvino-cpu.config",
+    [string]$Provider = "cpu",  # OpenVINO opt-in: "openvino:configs/openvino-cpu.config"
     [switch]$CompareSuite,
     [string]$SuiteRoot = $env:WHISPER_DIARIZATION_SUITE_ROOT,
     [string]$SuiteAsrDevice = "GPU",
