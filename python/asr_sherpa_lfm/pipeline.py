@@ -240,6 +240,18 @@ class AsrHarnessConfig:
     # utterance is (1 + growth) x as long as at the previous partial, which
     # bounds partial work to ~(1 + 1/growth) x the final decode. 0 = off.
     partial_growth: float = 0.0
+    # Wall clock (live): keep partial decodes to at most this share of wall
+    # time — after a partial that took w seconds, wait w * (1/duty - 1).
+    # Each partial re-decodes the whole open utterance (up to ~12 s), so on
+    # a slow PC a fixed 0.2 s cadence ran back to back and starved capture /
+    # finals. Fast PCs keep the 0.2 s cadence. 0 or >= 1 = off.
+    partial_max_duty: float = 0.3
+    # Noise heard as a word (「うん」「あっ」 in a pause): an ASR result of at
+    # most ``short_text_max_chars`` characters whose mean token log-prob is
+    # below this is dropped (real short speech is ~ -0.1; noise ~ -1).
+    # None = off. docs/PHANTOM_FINALS.md.
+    short_text_min_logprob: Optional[float] = None
+    short_text_max_chars: int = 3
     # Zeros prepended to every ASR input (seconds). The JA Zipformer often
     # drops the first phrase of a VAD segment that starts right at speech;
     # 0.2-1.0 s cut deletions ~5x on JSUT (docs/ASR_LEAD_PAD.md). Character
@@ -447,6 +459,13 @@ class AsrHarnessConfig:
             partial_interval_sec=float(data.get("partial_interval_sec", cls.partial_interval_sec)),
             partial_clock=str(data.get("partial_clock", cls.partial_clock)),
             partial_growth=float(data.get("partial_growth", cls.partial_growth)),
+            partial_max_duty=float(data.get("partial_max_duty", cls.partial_max_duty)),
+            short_text_min_logprob=(
+                None
+                if data.get("short_text_min_logprob", cls.short_text_min_logprob) is None
+                else float(data.get("short_text_min_logprob"))
+            ),
+            short_text_max_chars=int(data.get("short_text_max_chars", cls.short_text_max_chars)),
             asr_lead_pad_sec=float(data.get("asr_lead_pad_sec", cls.asr_lead_pad_sec)),
             sentence_commit=bool(data.get("sentence_commit", cls.sentence_commit)),
             turn_commit=bool(data.get("turn_commit", cls.turn_commit)),
@@ -890,6 +909,7 @@ class SimulateStreamingAsr:
     _last_partial: object = field(default=None, init=False, repr=False)
     _last_partial_sample: int = field(default=0, init=False, repr=False)
     _last_partial_start: int = field(default=-1, init=False, repr=False)
+    _last_partial_cost: float = field(default=0.0, init=False, repr=False)
     _last_partial_len: int = field(default=0, init=False, repr=False)
 
     WINDOW = 512
@@ -1282,7 +1302,12 @@ class SimulateStreamingAsr:
                 self._recognizer.decode_stream(stream)
                 result = stream.result
                 text = result.text
+                if self._is_unsure_short(text, result):
+                    text = ""  # noise heard as a short word: drop it
+                    result = None
                 try:
+                    if result is None:
+                        raise ValueError("dropped")
                     from .punct_model import char_start_times
 
                     times = char_start_times(list(result.tokens), list(result.timestamps))
@@ -1301,6 +1326,20 @@ class SimulateStreamingAsr:
                     }
                 )
         return text, timer.elapsed, times
+
+    def _is_unsure_short(self, text: str, result) -> bool:  # noqa: ANN001
+        """Short output with a low mean token log-prob (noise, not speech)."""
+        thr = self.config.short_text_min_logprob
+        if thr is None or not text:
+            return False
+        from .cer import normalize_for_cer
+
+        if len(normalize_for_cer(text)) > int(self.config.short_text_max_chars):
+            return False
+        probs = list(getattr(result, "ys_log_probs", None) or [])
+        if not probs:
+            return False
+        return float(np.mean(probs)) < float(thr)
 
     def _decode(
         self,
@@ -1333,6 +1372,7 @@ class SimulateStreamingAsr:
         sample = self.metrics.add(
             audio_sec=audio_sec, wall_sec=wall, text=text, is_final=False
         )
+        self._last_partial_cost = float(wall)
         text = convert_numerals(text, self.config.numerals)
         self._emit(
             {
@@ -1609,6 +1649,8 @@ class SimulateStreamingAsr:
         sample = self.metrics.add(
             audio_sec=audio_sec, wall_sec=wall, text=text, is_final=True
         )
+        if not (raw_text or "").strip():
+            return  # nothing heard (or noise dropped): no empty final / turn
         final_ev: dict = {
             "type": "final",
             "text": text,
@@ -1749,18 +1791,22 @@ class SimulateStreamingAsr:
             # (deterministic, used by evaluation); "wall" = real time.
             interval = float(self.config.partial_interval_sec)
             now = time.perf_counter()
-            due = (
-                end - self._last_partial_sample >= int(interval * sr)
-                if self.config.partial_clock == "stream"
-                else now - self._last_partial_wall > interval
-            )
+            if self.config.partial_clock == "stream":
+                due = end - self._last_partial_sample >= int(interval * sr)
+            else:
+                duty = float(self.config.partial_max_duty)
+                wait = interval
+                if 0.0 < duty < 1.0:
+                    wait = max(interval, self._last_partial_cost * (1.0 / duty - 1.0))
+                due = now - self._last_partial_wall > wait
             growth = float(self.config.partial_growth)
             if due and growth > 0.0 and self._last_partial_start == self._buffer_start:
                 # Same open utterance: wait for geometric growth.
                 due = end - self._buffer_start >= (1.0 + growth) * self._last_partial_len
             if due:
                 self._partial_decode(self._buffer_start, end)
-                self._last_partial_wall = now
+                # Measured from the end of the decode (duty cycle above).
+                self._last_partial_wall = time.perf_counter()
                 self._last_partial_sample = end
                 self._last_partial_start = self._buffer_start
                 self._last_partial_len = end - self._buffer_start
@@ -2090,6 +2136,7 @@ class SimulateStreamingAsr:
         self._speech_started = False
         self._partial_t0 = 0.0
         self._last_partial_wall = 0.0
+        self._last_partial_cost = 0.0
         if self._vad is not None:
             self._vad.reset()
         # Keep diarization prototypes across flush of one utterance buffer;

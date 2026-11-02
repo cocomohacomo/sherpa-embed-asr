@@ -97,6 +97,9 @@ struct EngineOptionsNative {
    * AsrHarnessConfig.partial_* / sentence_commit_*). */
   double partial_interval_sec = 0.2;
   bool partial_stream_clock = false; /* partial_clock=stream|wall */
+  /* wall clock: partial decodes <= this share of wall time (python
+   * partial_max_duty); 0 or >= 1 = fixed partial_interval_sec cadence */
+  double partial_max_duty = 0.3;
   bool sentence_commit = false; /* no gain measured (docs/PHASE16) */
   bool turn_commit = true;
   /* Phase 17: asr_unit=segment|piece, asr_split_shift_sec */
@@ -168,6 +171,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "emit_partials") o->emit_partials = ParseBool(v);
     else if (k == "partial_interval_sec") o->partial_interval_sec = d;
     else if (k == "partial_clock") o->partial_stream_clock = v == "stream";
+    else if (k == "partial_max_duty") o->partial_max_duty = d;
     else if (k == "sentence_commit") o->sentence_commit = ParseBool(v);
     else if (k == "turn_commit") o->turn_commit = ParseBool(v);
     else if (k == "asr_unit") o->segment_decode = v == "segment";
@@ -259,6 +263,7 @@ struct Engine::Impl {
   int64_t turn_checked = 0;
   int64_t preroll_from = -1; /* pause start before the last turn cut */
   int64_t last_partial_sample = 0;
+  double partial_cost = 0.0; /* wall of the last partial decode */
   /* latest partial decode: origin sample + (char, start sec) */
   int64_t partial_origin = -1;
   std::u32string partial_chars;
@@ -562,6 +567,7 @@ void Engine::DecodePartial(const std::vector<float>& pcm, double t0, double t1, 
   } else {
     impl_->partial_origin = -1;
   }
+  impl_->partial_cost = wall;
   const double audio_sec = static_cast<double>(pcm.size()) / kSampleRate;
   const std::string shown = impl_->opt.numerals_digits ? ConvertNumerals(text) : text;
   AsrEvent ev{};
@@ -619,6 +625,8 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   stats_.audio_sec_total += audio_sec;
   stats_.wall_sec_total += wall;
   stats_.last_rtf = audio_sec > 0 ? wall / audio_sec : 0.0;
+  /* python _emit_final: nothing heard (or noise dropped) → no empty final */
+  if (TrimAscii(raw).empty()) return;
   ++stats_.segment_count;
 
   /* overlap ranges in absolute seconds, clipped to the speech span */
@@ -1015,13 +1023,17 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
   if (impl_->speech_started && impl_->opt.emit_partials) {
     const auto now = std::chrono::steady_clock::now();
     const double interval = impl_->opt.partial_interval_sec;
+    const double duty = impl_->opt.partial_max_duty;
+    const double wait = (duty > 0.0 && duty < 1.0)
+                            ? std::max(interval, impl_->partial_cost * (1.0 / duty - 1.0))
+                            : interval;
     const bool due = impl_->opt.partial_stream_clock
                          ? end - impl_->last_partial_sample >= static_cast<int64_t>(interval * sr)
-                         : std::chrono::duration<double>(now - impl_->partial_clock).count() > interval;
+                         : std::chrono::duration<double>(now - impl_->partial_clock).count() > wait;
     if (due) {
       DecodePartial(impl_->ring.Slice(impl_->buffer_start, end), impl_->partial_t0, end / sr,
                     impl_->buffer_start);
-      impl_->partial_clock = now;
+      impl_->partial_clock = std::chrono::steady_clock::now(); /* after the decode */
       impl_->last_partial_sample = end;
     }
     MaybeSentenceCommit(end);
@@ -1107,6 +1119,7 @@ bool Engine::Reset() {
   impl_->speech_started = false;
   impl_->partial_t0 = 0.0;
   impl_->last_partial_sample = 0;
+  impl_->partial_cost = 0.0;
   impl_->partial_origin = -1;
   impl_->last_turn_try = 0;
   impl_->turn_checked = 0;
