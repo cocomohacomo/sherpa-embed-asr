@@ -523,6 +523,26 @@ std::string TermDictionaryNative::Apply(const std::string& text) const {
   return U32ToUtf8(out);
 }
 
+namespace {
+// sherpa's cjkchar encoder keeps a run of Latin letters / digits as one word
+// ("Kubernetes"), which is not a token of the JA model, and one unknown word
+// made it skip the whole hotword list: spell such terms letter by letter
+// (python pipeline.text.hotword_phrase).
+std::u32string HotwordPhrase(const std::u32string& term) {
+  bool ascii_alnum = false;
+  for (char32_t c : term)
+    if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) ascii_alnum = true;
+  if (!ascii_alnum) return term;
+  std::u32string out;
+  for (char32_t c : term) {
+    if (IsSpace(c)) continue;
+    if (!out.empty()) out += U' ';
+    out += c;
+  }
+  return out;
+}
+}  // namespace
+
 std::string TermDictionaryNative::Hotwords(const std::unordered_set<char32_t>& vocab,
                                            double base_score) const {
   std::string out;
@@ -543,7 +563,7 @@ std::string TermDictionaryNative::Hotwords(const std::unordered_set<char32_t>& v
       char buf[32];
       std::snprintf(buf, sizeof(buf), " :%.3g", score);
       if (!out.empty()) out += "\n";
-      out += U32ToUtf8(*t) + buf;
+      out += U32ToUtf8(HotwordPhrase(*t)) + buf;
       break;
     }
   }

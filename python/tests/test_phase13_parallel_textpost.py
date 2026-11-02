@@ -113,6 +113,61 @@ class ParallelDeterminismTests(unittest.TestCase):
         self.assertLessEqual(max(seen), 2)
         par.close()
 
+    def test_stage_failure_is_raised_and_never_hangs(self) -> None:
+        par, _ = _engine(2)
+        calls = {"n": 0}
+        real_emit_job = par._emit_job
+
+        def flaky_emit_job(job) -> None:  # noqa: ANN001
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise ValueError("boom")
+            real_emit_job(job)
+
+        par._emit_job = flaky_emit_job
+        utts = _utterances()[:3]
+        for i, utt in enumerate(utts):
+            par._finalize_audio(utt, 4.0 * i, 4.0 * i, 4.0 * i + 3.5)
+        done = threading.Event()
+        errors: list = []
+
+        def drain_twice() -> None:
+            for _ in range(2):
+                try:
+                    par.drain()
+                except BaseException as exc:  # noqa: BLE001
+                    errors.append(exc)
+            done.set()
+
+        threading.Thread(target=drain_twice, daemon=True).start()
+        self.assertTrue(done.wait(10), "drain() hung after a stage failure")
+        # First call raises the original error, the next one says why.
+        self.assertIsInstance(errors[0], ValueError)
+        self.assertIsInstance(errors[1], RuntimeError)
+        self.assertEqual(par._finalizer.pending_jobs, 0)
+        with self.assertRaises(RuntimeError):
+            par._finalize_audio(utts[0], 20.0, 20.0, 23.5)
+        # reset() replaces the failed back-end: the engine works again.
+        par._emit_job = real_emit_job
+        par.reset()
+        self.assertFalse(par._finalizer.failed)
+        par._finalize_audio(utts[0], 0.0, 0.0, 3.5)
+        par.drain()
+        par.close()
+
+    def test_failed_partial_does_not_block_drain(self) -> None:
+        par, _ = _engine(2)
+
+        def bad_tokens(audio):  # noqa: ANN001, ANN202
+            raise RuntimeError("partial decode failed")
+
+        par._run_asr_tokens = bad_tokens
+        self.assertTrue(par._finalizer.submit_partial(_tone(300, 1.0), 0.0, 1.0))
+        with self.assertRaises(RuntimeError):
+            par.drain()
+        self.assertFalse(par._finalizer._partial_inflight)
+        par.close()
+
 
 @unittest.skipUnless(
     __import__("importlib.util").util.find_spec("sherpa_onnx") is not None
@@ -220,7 +275,7 @@ class TextPostTests(unittest.TestCase):
         eng._dictionary = self._dict([{"term": "句読点"}, {"term": "kubernetes"}, {"term": "😀絵"}])
         # "term :score" (score = hotwords_score x length factor; >= 3 chars = x1).
         base = eng.config.hotwords_score
-        self.assertEqual(eng._build_hotwords().split("\n"), [f"句読点 :{base:.3g}", f"kubernetes :{base:.3g}"])
+        self.assertEqual(eng._build_hotwords().split("\n"), [f"句読点 :{base:.3g}", f"k u b e r n e t e s :{base:.3g}"])
         eng.config.hotwords_score = 0.0
         self.assertEqual(eng._build_hotwords(), "")
 

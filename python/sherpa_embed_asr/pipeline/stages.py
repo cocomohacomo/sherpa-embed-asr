@@ -1,0 +1,308 @@
+"""Utterance job stages: analyze → label → decode → emit."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+import numpy as np
+
+from ..diarization import OnlineSpeakerClusterer
+from ..events import TranscriptSegment
+from ..metrics import WallTimer
+from .jobs import _JobPiece, _UtteranceJob
+from .text import _char_stamps
+
+
+class JobStagesMixin:
+    """Diarization labeling, segment splitting and final/speaker events."""
+
+    # --- job stages ---------------------------------------------------
+    def _segment_decode(self, job: "_UtteranceJob") -> bool:
+        """Whole-utterance decode applies (segment mode, several pieces)."""
+        return self.config.asr_unit == "segment" and len(job.pieces) > 1
+
+    def _split_segment(
+        self,
+        job: "_UtteranceJob",
+        text: str,
+        wall: float,
+        times: Optional[list[float]],
+    ) -> None:
+        """Distribute one utterance decode over the speaker pieces.
+
+        Each character goes to the piece containing its start time (+
+        ``asr_split_shift_sec``; snapping boundaries to token gaps or
+        shifting gave no gain, docs/PHASE17). Punctuation / spaces follow the previous
+        character. Without timestamps the text falls back to piece decoding.
+        """
+        from ..punct_model import _STRIP
+
+        pieces = job.pieces
+        if times is None:
+            for p in pieces:
+                p.text, p.wall, p.times = self._run_asr_full(job.audio[p.lo : p.hi])
+            return
+        sr = float(self.config.sample_rate)
+        shift = float(self.config.asr_split_shift_sec)
+        bounds = [p.hi / sr for p in pieces[:-1]]
+        texts = [""] * len(pieces)
+        ptimes: list[list[float]] = [[] for _ in pieces]
+        k = 0
+        ti = 0
+        for ch in text:
+            if ch in _STRIP or ch.isspace():
+                texts[k] += ch
+                continue
+            t = float(times[ti]) if ti < len(times) else (pieces[-1].hi / sr)
+            ti += 1
+            while k < len(bounds) and t + shift >= bounds[k]:
+                k += 1
+            texts[k] += ch
+            # float32 like the native split (identical exported times)
+            ptimes[k].append(float(np.float32(t - pieces[k].lo / sr)))
+        total = sum(max(1, p.hi - p.lo) for p in pieces)
+        for p, tx, tm in zip(pieces, texts, ptimes):
+            p.text = tx.strip()
+            p.times = tm
+            p.wall = wall * max(1, p.hi - p.lo) / total
+
+    def _analyze_job(self, job: "_UtteranceJob") -> None:
+        """Stateless: embeddings / change points / segmentation frames."""
+        dia = self.diarizer
+        if dia is None or not hasattr(dia, "analyze"):
+            return
+        try:
+            with WallTimer() as timer:
+                job.analysis = dia.analyze(
+                    job.audio[job.c0 : job.c1], int(self.config.sample_rate)
+                )
+            job.dia_wall += timer.elapsed
+        except Exception as exc:  # noqa: BLE001 — fail-open like suite
+            job.warning = f"diarization_failed: {exc}"
+
+    def _label_job(self, job: "_UtteranceJob") -> None:
+        """Ordered: clustering (stateful) → pieces with speaker ids."""
+        sr = float(self.config.sample_rate)
+        audio, c0, c1 = job.audio, job.c0, job.c1
+        dia = self.diarizer
+        pieces: list[_JobPiece] = []
+        if dia is not None and job.warning is None:
+            core = audio[c0:c1]
+            t_core = job.audio_t0 + c0 / sr
+            try:
+                with WallTimer() as timer:
+                    if job.analysis is not None:
+                        labeled = dia.label_analyzed(job.analysis, t_core)
+                    elif hasattr(dia, "label_segment"):
+                        labeled = dia.label_segment(core, t_core, int(sr))
+                    else:
+                        spk = dia.assign(core, t_core, t_core + core.size / sr)
+                        labeled = [(0, core.size, spk)]
+                job.dia_wall += timer.elapsed
+                last = len(labeled) - 1
+                count = dia.speaker_count
+                for k, piece in enumerate(labeled):
+                    a, b, spk = piece[0], piece[1], piece[2]
+                    sa = getattr(piece, "speech_start", -1)
+                    sb = getattr(piece, "speech_end", -1)
+                    if sa < 0 or sb <= sa:
+                        sa, sb = a, b
+                    # Outer pieces keep the ASR pad; inner cuts are exact.
+                    pieces.append(
+                        _JobPiece(
+                            lo=0 if k == 0 else c0 + a,
+                            hi=audio.size if k == last else c0 + b,
+                            s_lo=c0 + sa,
+                            s_hi=c0 + sb,
+                            speaker=spk,
+                            overlaps=tuple(
+                                (c0 + o0, c0 + o1, o_spk)
+                                for o0, o1, o_spk in getattr(piece, "overlaps", ())
+                            ),
+                            speaker_count=count,
+                        )
+                    )
+            except Exception as exc:  # noqa: BLE001 — fail-open like suite
+                pieces = []
+                job.warning = f"diarization_failed: {exc}"
+        if not pieces:
+            pieces = [_JobPiece(0, audio.size, c0, c1, None, (), 0)]
+        job.pieces = pieces
+        # Phase 19: periodic session re-clustering → live prototypes.
+        if isinstance(dia, OnlineSpeakerClusterer) and job.warning is None:
+            try:
+                segs = dia.maybe_live_relabel(job.audio_t0 + c1 / sr)
+            except Exception as exc:  # noqa: BLE001 — keep live labels
+                segs = None
+                job.warning = f"relabel_failed: {exc}"
+            job.relabel = segs
+
+    def _emit_job(self, job: "_UtteranceJob") -> None:
+        """Ordered: metrics + events for every piece of one utterance."""
+        if job.warning is not None:
+            code, _, msg = job.warning.partition(": ")
+            self._emit({"type": "metrics", "text": code, "warning": msg})
+        if job.dia_wall > 0:
+            self.metrics.add_diarization_wall(job.dia_wall)
+        sr = float(self.config.sample_rate)
+        t0 = job.audio_t0
+        last = len(job.pieces) - 1
+        for k, p in enumerate(job.pieces):
+            s_t0, s_t1 = t0 + p.s_lo / sr, t0 + p.s_hi / sr
+            self._emit_final(
+                job.audio[p.lo : p.hi],
+                t0 + p.lo / sr,
+                t0 + p.hi / sr,
+                s_t0,
+                s_t1,
+                p.speaker,
+                overlaps=[
+                    (max(t0 + o0 / sr, s_t0), min(t0 + o1 / sr, s_t1), o_spk)
+                    for o0, o1, o_spk in p.overlaps
+                ],
+                text=p.text,
+                wall=p.wall,
+                speaker_count=p.speaker_count,
+                char_times=p.times,
+                cut_end=job.cut_end or k < last,
+            )
+        if job.relabel:
+            self._emit_relabel(job.relabel, final=False)
+
+    def _emit_relabel(self, segs: list, *, final: bool) -> list[dict]:
+        rows = [{"t0": t0, "t1": t1, "from": old, "to": new} for t0, t1, old, new in segs]
+        if rows:
+            self._emit(
+                {
+                    "type": "speaker_relabel",
+                    "segments": rows,
+                    "changed": sum(1 for x in rows if x["from"] != x["to"]),
+                    "final": final,
+                }
+            )
+        return rows
+
+    def _emit_final(
+        self,
+        audio: np.ndarray,
+        t0: float,
+        t1: float,
+        speech_t0: float,
+        speech_t1: float,
+        spk_id: Optional[str],
+        overlaps: Optional[list[tuple[float, float, Optional[str]]]] = None,
+        *,
+        text: Optional[str] = None,
+        wall: float = 0.0,
+        speaker_count: Optional[int] = None,
+        char_times: Optional[list] = None,
+        cut_end: bool = False,
+    ) -> None:
+        overlaps = [o for o in (overlaps or []) if o[1] > o[0]]
+        if text is None:
+            text, wall, char_times = self._run_asr_full(audio)
+        raw_text = text
+        text = self._postprocess_text(text, char_times, cut_end=cut_end)
+        audio_sec = audio.size / float(self.config.sample_rate)
+        sample = self.metrics.add(
+            audio_sec=audio_sec, wall_sec=wall, text=text, is_final=True
+        )
+        if not (raw_text or "").strip():
+            return  # nothing heard (or noise dropped): no empty final / turn
+        final_ev: dict = {
+            "type": "final",
+            "text": text,
+            "raw_text": raw_text,
+            "t0": t0,
+            "t1": t1,
+            # Unpadded VAD speech span (speaker-turn timing).
+            "speech_t0": speech_t0,
+            "speech_t1": speech_t1,
+            "rtf": sample.rtf,
+            "audio_sec": audio_sec,
+            "wall_sec": wall,
+            "provider_used": self.provider_used,
+            # Phase 19: absolute start time of every non-punctuation char
+            # of raw_text (empty when the decoder gave no timestamps).
+            "chars": _char_stamps(raw_text, char_times, t0),
+        }
+        if self.diarizer is not None:
+            final_ev["speaker"] = spk_id
+            final_ev["spk_id"] = spk_id
+            # Suite-compatible overlap fields + the partner voice (Suite
+            # only had times; one speaker per ASR segment).
+            final_ev["overlapped"] = bool(overlaps)
+            final_ev["overlap_ranges"] = [[a, b] for a, b, _ in overlaps]
+            final_ev["overlap_speakers"] = [o for _, _, o in overlaps]
+            final_ev["backchannel"] = self._is_backchannel(
+                text, speech_t1 - speech_t0
+            )
+        self._emit(final_ev)
+
+        if self.diarizer is not None:
+            self._emit(
+                {
+                    "type": "speaker",
+                    "spk_id": spk_id,
+                    "speaker": spk_id,
+                    "text": text,
+                    "t0": speech_t0,
+                    "t1": speech_t1,
+                    "speaker_count": (
+                        speaker_count
+                        if speaker_count is not None
+                        else self.diarizer.speaker_count
+                    ),
+                    "overlapped": bool(overlaps),
+                    "backchannel": final_ev["backchannel"],
+                }
+            )
+            for o_t0, o_t1, o_spk in overlaps:
+                # Second simultaneous voice (overlapped aizuchi / cross-talk).
+                self._emit(
+                    {
+                        "type": "overlap",
+                        "spk_id": o_spk,
+                        "speaker": o_spk,
+                        "primary": spk_id,
+                        "t0": o_t0,
+                        "t1": o_t1,
+                        "backchannel": (o_t1 - o_t0)
+                        <= self._backchannel_seconds(),
+                    }
+                )
+            seg = TranscriptSegment(
+                start=speech_t0,
+                end=speech_t1,
+                text=text,
+                speaker=spk_id,
+                overlapped=bool(overlaps),
+                backchannel=final_ev["backchannel"],
+            )
+            for turn_ev in self.turn_merger.add(seg):
+                self._emit(turn_ev.to_dict())
+        # LLM post-process is async; finals already emitted above.
+        self._request_polish(text, t0, t1)
+        self._emit(
+            {
+                "type": "metrics",
+                "text": "rtf_warn"
+                if self.metrics.rtf > self.config.rtf_warn_threshold
+                else "rtf_ok",
+                **self.metrics.summary(),
+            }
+        )
+
+    def _backchannel_seconds(self) -> float:
+        return float(self.turn_merger.options.backchannel_seconds)
+
+    def _is_backchannel(self, text: str, speech_sec: float) -> bool:
+        """Short aizuchi: pure backchannel text, or very short speech."""
+        from ..cer import is_pure_backchannel_text
+
+        if speech_sec > 2.0 * self._backchannel_seconds():
+            return False
+        stripped = (text or "").strip()
+        if stripped and is_pure_backchannel_text(stripped):
+            return True
+        return speech_sec <= self._backchannel_seconds() and len(stripped) <= 4
