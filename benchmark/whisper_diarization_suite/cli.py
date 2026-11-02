@@ -1,18 +1,20 @@
-"""Minimal CLI shim for sherpa-embed-asr (bench / web only).
+"""Minimal ``wds`` CLI shim for sherpa-embed-asr (bench / web only).
 
 Full whisper-suite CLI (transcribe / export-asr / …) is not shipped.
-``python -m whisper_diarization_suite`` and tests call ``cli.main(["bench", …])``.
-Prefer ``benchmark/asr_bench.py`` for the product entry point.
+``wds bench`` / ``wds web`` delegate to ``benchmark/asr_bench.py`` (the
+product entry) so they run the Zipformer pipeline: the suite default
+``EngineHost()`` would build the disabled Whisper pipeline and fail to load.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Dispatch ``bench`` / ``web`` to the vendored benchmark surfaces."""
+    """Dispatch ``bench`` / ``web`` to ``asr_bench.main``."""
     parser = argparse.ArgumentParser(prog="wds")
     commands = parser.add_subparsers(dest="command", required=True)
     web = commands.add_parser(
@@ -30,45 +32,23 @@ def main(argv: list[str] | None = None) -> int:
     )
     web.add_argument("--no-browser", action="store_true")
     args = parser.parse_args(argv)
-    if args.command in ("bench", "web"):
-        return _bench(args)
-    parser.error(f"未対応のコマンドです: {args.command}")
-    return 2
+    return _bench(args)
 
 
 def _bench(args: argparse.Namespace) -> int:
-    device = str(args.asr_device).upper()
-    if not args.web and args.command != "web":
-        from whisper_diarization_suite.benchmark.console import run_console
+    bench_dir = Path(__file__).resolve().parents[1]
+    if str(bench_dir) not in sys.path:
+        sys.path.insert(0, str(bench_dir))
+    import asr_bench
 
-        if args.console:
-            return run_console(device=device)
-        try:
-            from whisper_diarization_suite.benchmark.gui import (
-                GuiUnavailableError,
-                run_gui,
-            )
-        except ImportError as exc:
-            print(
-                f"ウィンドウ版を開けないので、コンソール版で開きます（wxPython: {exc}）。",
-                file=sys.stderr,
-            )
-            return run_console(device=device)
-        try:
-            return run_gui(device=device)
-        except GuiUnavailableError as exc:
-            print(
-                f"ウィンドウを開けないので、コンソール版で開きます（{exc}）。",
-                file=sys.stderr,
-            )
-            return run_console(device=device)
-    from whisper_diarization_suite.benchmark import serve
-
-    return serve(
-        port=args.port,
-        device=device,
-        open_browser=not args.no_browser,
-    )
+    forwarded = ["--asr-device", str(args.asr_device), "--port", str(args.port)]
+    if args.web or args.command == "web":
+        forwarded.append("--web")
+    elif args.console:
+        forwarded.append("--console")
+    if args.no_browser:
+        forwarded.append("--no-browser")
+    return asr_bench.main(forwarded)
 
 
 if __name__ == "__main__":

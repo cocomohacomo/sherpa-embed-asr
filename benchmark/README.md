@@ -41,13 +41,18 @@ C:\py311\python.exe -m pip install sounddevice
 
 | パス | 役割 |
 |------|------|
-| `asr_bench.py` | 公式エントリ（Zipformer factory 注入） |
-| `zipformer_pipeline.py` | `EngineHost` 向け RealtimePipeline |
+| `asr_bench.py` | 公式エントリ（Zipformer factory 注入。`wds bench` もここへ委譲） |
+| `zipformer_pipeline.py` | `EngineHost` 向け RealtimePipeline（`SimulateStreamingAsr` を駆動） |
 | `whisper_diarization_suite/benchmark/` | suite UI（engine/gui/console/server） |
 | `whisper_diarization_suite/*.py` | suite 依存の薄いシム |
 | `launchers/*.cmd` | 配布ルート用 |
+| `run_benchmark.py` / `.ps1` | 軽量 RTF CLI（`compare.json` / `.csv` / `report.html`。既定 CPU） |
+| `ui/static/index.html` | `compare.json` のオフラインビューア |
 | `licenses/` | MIT / Silero / 第三者注意 |
-| `run_benchmark.py` | 軽量 RTF CLI（比較 JSON） |
+| `tests/` | ベンチマークのテスト（`cd benchmark/tests && PYTHONPATH=. python -m pytest -q .`） |
+
+精度・速度の評価（CER / DER / ReazonSpeech / 会議セット）はベンチマークアプリではなく
+`python -m sherpa_embed_asr.eval`（[docs/EVAL.md](../docs/EVAL.md)）。
 
 ## ライセンス
 

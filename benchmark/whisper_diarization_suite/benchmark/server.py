@@ -284,6 +284,8 @@ class _Handler(BaseHTTPRequestHandler):
         if length <= 0:
             return {}
         if length > limit:
+            # Drain first: unread bytes on keep-alive reset the response.
+            self._discard(length)
             raise ValueError("要求が大きすぎます。")
         data = json.loads(self.rfile.read(length).decode("utf-8"))
         if not isinstance(data, dict):
