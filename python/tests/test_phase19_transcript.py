@@ -108,7 +108,13 @@ EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
 
 
-@unittest.skipUnless(BIN.is_file() and EMB.is_file() and ASR.is_file(), "native build or models missing")
+def _native_asr() -> bool:
+    from test_native_abi import NATIVE_ASR
+
+    return NATIVE_ASR
+
+
+@unittest.skipUnless(_native_asr() and EMB.is_file() and ASR.is_file(), "native ASR build or models missing")
 class NativeExportParityTests(unittest.TestCase):
     def test_python_and_native_exports_are_identical(self) -> None:
         import importlib.util

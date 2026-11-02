@@ -99,7 +99,10 @@ class PartialDutyTests(unittest.TestCase):
 
 class CorpusEvalTests(unittest.TestCase):
     def test_sessions_and_scores(self) -> None:
-        import soundfile as sf
+        try:
+            import soundfile as sf
+        except ImportError:
+            self.skipTest("soundfile not installed")
 
         from sherpa_embed_asr import corpus_eval as ce
 

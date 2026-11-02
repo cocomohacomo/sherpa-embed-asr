@@ -163,10 +163,18 @@ class Session:
 
 
 def _noise(n: int, rng: np.random.Generator) -> np.ndarray:
-    """Brownish room noise, unit RMS."""
-    from scipy.signal import lfilter  # type: ignore
+    """Brownish room noise, unit RMS (y[n] = 0.97 y[n-1] + x[n])."""
+    white = rng.standard_normal(n)
+    try:
+        from scipy.signal import lfilter  # type: ignore
 
-    x = lfilter([1.0], [1.0, -0.97], rng.standard_normal(n))
+        x = lfilter([1.0], [1.0, -0.97], white)
+    except ImportError:  # numpy only (slow, fine for tests)
+        x = np.empty_like(white)
+        acc = 0.0
+        for i, w in enumerate(white):
+            acc = 0.97 * acc + w
+            x[i] = acc
     return (x / (np.sqrt(np.mean(x ** 2)) + 1e-12)).astype(np.float32)
 
 
