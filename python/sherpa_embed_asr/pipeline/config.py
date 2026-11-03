@@ -80,6 +80,12 @@ class AsrHarnessConfig:
     # JA meeting DER relabeled 0.351 -> 0.254, per-speaker CER 0.510 -> 0.292.
     diarization_relabel_center: bool = True
     diarization_relabel_center_threshold: float = 0.2
+    # Live assignment: centred cosines may only split (docs/DIAR_SAME_GENDER.md):
+    # JA meeting DER live 0.448 -> 0.415, per-speaker CER live 0.735 -> 0.590.
+    diarization_live_center: bool = True
+    diarization_live_center_threshold: float = 0.2
+    diarization_live_center_sticky: float = 0.1
+    diarization_live_center_min_pieces: int = 6
     diarization_relabel_micro_threshold: float = 0.7
     diarization_live_relabel_sec: float = 30.0
     # Phase 11: split VAD segments at speaker changes (embedding backend).
@@ -310,6 +316,10 @@ class AsrHarnessConfig:
             relabel_threshold=self.diarization_relabel_threshold,
             relabel_center=self.diarization_relabel_center,
             relabel_center_threshold=self.diarization_relabel_center_threshold,
+            live_center=self.diarization_live_center,
+            live_center_threshold=self.diarization_live_center_threshold,
+            live_center_sticky=self.diarization_live_center_sticky,
+            live_center_min_pieces=self.diarization_live_center_min_pieces,
             relabel_micro_threshold=self.diarization_relabel_micro_threshold,
             live_relabel_sec=self.diarization_live_relabel_sec,
             embedding_model=self.embedding_model,

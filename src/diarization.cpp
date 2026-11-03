@@ -251,6 +251,9 @@ void OnlineSpeakerClusterer::Reset() {
   history_.clear();
   micro_.clear();
   last_live_relabel_ = 0.0;
+  mu_sum_.clear();
+  mu_w_ = 0.0;
+  mu_n_ = 0;
 }
 
 void OnlineSpeakerClusterer::SetSoftCap(int32_t max_prototypes) {
@@ -326,6 +329,17 @@ void OnlineSpeakerClusterer::Record(const std::vector<float>& emb, double t0, do
       micro_.push_back(e);
       micro = static_cast<int32_t>(micro_.size()) - 1;
     }
+  }
+  if (micro >= 0) {
+    const double w = std::max(1e-3, t1 - t0);
+    if (mu_sum_.size() != e.size()) {
+      mu_sum_.assign(e.size(), 0.0);
+      mu_w_ = 0.0;
+      mu_n_ = 0;
+    }
+    for (size_t i = 0; i < e.size(); ++i) mu_sum_[i] += w * e[i];
+    mu_w_ += w;
+    ++mu_n_;
   }
   history_.push_back({t0, t1, std::move(e), spk, micro, spk});
 }
@@ -651,6 +665,36 @@ std::vector<float> OnlineSpeakerClusterer::Similarities(const std::vector<float>
   return s;
 }
 
+std::vector<double> OnlineSpeakerClusterer::CentredSimilarities(const std::vector<float>& emb) const {
+  std::vector<double> out;
+  if (!opt_.live_center || mu_sum_.empty() || mu_n_ < opt_.live_center_min_pieces) return out;
+  if (mu_sum_.size() != emb.size() || prototypes_.empty()) return out;
+  std::vector<double> mu(mu_sum_.size()), e(emb.size());
+  for (size_t i = 0; i < mu.size(); ++i) mu[i] = mu_sum_[i] / mu_w_;
+  double ne = 0.0;
+  for (size_t i = 0; i < e.size(); ++i) {
+    e[i] = static_cast<double>(emb[i]) - mu[i];
+    ne += e[i] * e[i];
+  }
+  ne = std::sqrt(ne) + 1e-12;
+  for (double& x : e) x /= ne;
+  out.assign(prototypes_.size(), 0.0);
+  for (size_t k = 0; k < prototypes_.size(); ++k) {
+    const auto& c = prototypes_[k].centroid;
+    if (c.size() != emb.size() || !AnyNonZero(c)) continue;
+    double nc = 0.0, d = 0.0;
+    std::vector<double> v(c.size());
+    for (size_t i = 0; i < c.size(); ++i) {
+      v[i] = static_cast<double>(c[i]) - mu[i];
+      nc += v[i] * v[i];
+    }
+    nc = std::sqrt(nc) + 1e-12;
+    for (size_t i = 0; i < c.size(); ++i) d += (v[i] / nc) * e[i];
+    out[k] = d;
+  }
+  return out;
+}
+
 int OnlineSpeakerClusterer::IndexOf(const std::string& id) const {
   for (size_t i = 0; i < prototypes_.size(); ++i)
     if (prototypes_[i].spk_id == id) return static_cast<int>(i);
@@ -763,7 +807,20 @@ std::string OnlineSpeakerClusterer::AssignEmbedding(const std::vector<float>& in
       best_i = static_cast<int>(i);
       best_sim = sims[i];
     }
-  if (best_i >= 0 && best_sim >= opt_.similarity_threshold) return UpdateProto(best_i, emb, t1, dur);
+  /* live_center: join only when the raw AND the centred cosine pass */
+  const std::vector<double> centred = CentredSimilarities(emb);
+  std::vector<bool> joinable(sims.size());
+  for (size_t i = 0; i < sims.size(); ++i)
+    joinable[i] = sims[i] >= opt_.similarity_threshold &&
+                  (centred.empty() || centred[i] >= opt_.live_center_threshold);
+  if (!centred.empty()) {
+    int bc = -1;
+    for (size_t i = 0; i < sims.size(); ++i)
+      if (joinable[i] && (bc < 0 || centred[i] > centred[static_cast<size_t>(bc)])) bc = static_cast<int>(i);
+    if (bc >= 0) best_i = bc;
+  }
+  (void)best_sim;
+  if (best_i >= 0 && joinable[static_cast<size_t>(best_i)]) return UpdateProto(best_i, emb, t1, dur);
   const bool short_piece = best_i >= 0 && dur < opt_.min_new_speaker_sec;
   if (short_piece) return TouchProto(best_i, t1); /* nearest, not sticky */
   if (allow_sticky && dur < opt_.sticky_max_sec && !last_spk_.empty() &&
@@ -772,7 +829,10 @@ std::string OnlineSpeakerClusterer::AssignEmbedding(const std::vector<float>& in
     if (li >= 0) {
       const float sticky = std::min(opt_.sticky_similarity, opt_.similarity_threshold);
       const bool seed = !AnyNonZero(prototypes_[static_cast<size_t>(li)].centroid);
-      if (seed || sims[static_cast<size_t>(li)] >= sticky) return UpdateProto(li, emb, t1, dur);
+      bool ok = sims[static_cast<size_t>(li)] >= sticky;
+      if (ok && !centred.empty())
+        ok = centred[static_cast<size_t>(li)] >= std::min(opt_.live_center_sticky, opt_.live_center_threshold);
+      if (seed || ok) return UpdateProto(li, emb, t1, dur);
     }
   }
   return NewSpeaker(emb, t1, dur);

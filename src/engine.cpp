@@ -143,6 +143,8 @@ struct EngineOptionsNative {
     /* session mean removal in relabel (docs/DIAR_SAME_GENDER.md) */
     d.relabel_center = true;
     d.relabel_center_threshold = 0.2f;
+    d.live_center = true; /* live joins need raw AND centred cosine */
+    d.live_center_threshold = 0.2f;
     return d;
   }();
   TurnOptionsNative turns;
@@ -217,6 +219,10 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "relabel_threshold") o->dia.relabel_threshold = static_cast<float>(d);
     else if (k == "relabel_center") o->dia.relabel_center = ParseBool(v);
     else if (k == "relabel_center_threshold") o->dia.relabel_center_threshold = static_cast<float>(d);
+    else if (k == "live_center") o->dia.live_center = ParseBool(v);
+    else if (k == "live_center_threshold") o->dia.live_center_threshold = static_cast<float>(d);
+    else if (k == "live_center_sticky") o->dia.live_center_sticky = static_cast<float>(d);
+    else if (k == "live_center_min_pieces") o->dia.live_center_min_pieces = static_cast<int32_t>(d);
     else if (k == "relabel_micro_threshold") o->dia.relabel_micro_threshold = static_cast<float>(d);
     else if (k == "relabel_min_cluster_sec") o->dia.relabel_min_cluster_sec = static_cast<float>(d);
     else if (k == "live_relabel_sec") o->dia.live_relabel_sec = static_cast<float>(d);
@@ -406,6 +412,10 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["relabel_threshold"] = num(o.dia.relabel_threshold);
   m["relabel_center"] = flag(o.dia.relabel_center);
   m["relabel_center_threshold"] = num(o.dia.relabel_center_threshold);
+  m["live_center"] = flag(o.dia.live_center);
+  m["live_center_threshold"] = num(o.dia.live_center_threshold);
+  m["live_center_sticky"] = num(o.dia.live_center_sticky);
+  m["live_center_min_pieces"] = num(o.dia.live_center_min_pieces);
   m["relabel_micro_threshold"] = num(o.dia.relabel_micro_threshold);
   m["relabel_min_cluster_sec"] = num(o.dia.relabel_min_cluster_sec);
   m["live_relabel_sec"] = num(o.dia.live_relabel_sec);
