@@ -9,8 +9,8 @@
 - 分割そのものは必要（短い発言が 0.12〜0.4 s の間で交代する会議では、分割を止めると DER 0.069 → 0.177）。
 - 製品既定を **「分割点の近く（±0.375 s）に間（0.1 s 以上、p90 より 20 dB 以上静か）があればその中央で切り、
   無ければ切らない」** に変えた（`diarization.change_cut=pause_only`、`change_snap_pause_sec=0.1`、
-  `change_snap_db=20`。`configs/asr_diarization.json`、Python `AsrHarnessConfig`、C++ エンジン）。
-  従来の位置は `change_cut=quietest`。
+  `change_snap_db=20`。製品の既定 — `config_schema.json`、docs/CONFIG.md。話者分離の部品を
+  直接使う場合も同じ）。従来の位置は `change_cut=quietest`。
 
 ## 評価（すべて同じ版・同じデータで比較）
 

@@ -11,16 +11,18 @@
 #include <unordered_map>
 #include <vector>
 
+#include "sherpa_embed_asr/config.hpp"
 #include "sherpa_embed_asr/punct_loglinear.hpp"
 
 namespace sherpa_embed_asr {
 
+/* Defaults from config_schema.json (python TurnOptions reads the same). */
 struct TurnOptionsNative {
-  double max_gap_seconds = 3.0;
-  double max_turn_seconds = 60.0;
-  double backchannel_seconds = 1.0;
+  double max_gap_seconds = SchemaDouble("max_gap_seconds");
+  double max_turn_seconds = SchemaDouble("max_turn_seconds");
+  double backchannel_seconds = SchemaDouble("backchannel_seconds");
   bool merge_unknown = true;
-  bool absorb_backchannel = true;
+  bool absorb_backchannel = SchemaBool("absorb_backchannel");
 };
 
 struct MergedTurnNative {

@@ -27,6 +27,7 @@ class JobStagesMixin:
         text: str,
         wall: float,
         times: Optional[list[float]],
+        tokens: Optional[list] = None,
     ) -> None:
         """Distribute one utterance decode over the speaker pieces.
 
@@ -40,7 +41,7 @@ class JobStagesMixin:
         pieces = job.pieces
         if times is None:
             for p in pieces:
-                p.text, p.wall, p.times = self._run_asr_full(job.audio[p.lo : p.hi])
+                p.text, p.wall, p.times, p.tokens = self._run_asr_detail(job.audio[p.lo : p.hi])
             return
         sr = float(self.config.sample_rate)
         shift = float(self.config.asr_split_shift_sec)
@@ -61,9 +62,17 @@ class JobStagesMixin:
             # float32 like the native split (identical exported times)
             ptimes[k].append(float(np.float32(t - pieces[k].lo / sr)))
         total = sum(max(1, p.hi - p.lo) for p in pieces)
-        for p, tx, tm in zip(pieces, texts, ptimes):
+        # Tokens follow the same start-time rule as the characters.
+        ptoks: list[list] = [[] for _ in pieces]
+        k = 0
+        for tok, t, lp in tokens or ():
+            while k < len(bounds) and t + shift >= bounds[k]:
+                k += 1
+            ptoks[k].append((tok, t - pieces[k].lo / sr, lp))
+        for p, tx, tm, tk in zip(pieces, texts, ptimes, ptoks):
             p.text = tx.strip()
             p.times = tm
+            p.tokens = tk if tokens is not None else None
             p.wall = wall * max(1, p.hi - p.lo) / total
 
     def _analyze_job(self, job: "_UtteranceJob") -> None:
@@ -165,6 +174,7 @@ class JobStagesMixin:
                 speaker_count=p.speaker_count,
                 char_times=p.times,
                 cut_end=job.cut_end or k < last,
+                tokens=p.tokens,
             )
         if job.relabel:
             self._emit_relabel(job.relabel, final=False)
@@ -197,12 +207,15 @@ class JobStagesMixin:
         speaker_count: Optional[int] = None,
         char_times: Optional[list] = None,
         cut_end: bool = False,
+        tokens: Optional[list] = None,
     ) -> None:
         overlaps = [o for o in (overlaps or []) if o[1] > o[0]]
         if text is None:
-            text, wall, char_times = self._run_asr_full(audio)
+            text, wall, char_times, tokens = self._run_asr_detail(audio)
         raw_text = text
-        text = self._postprocess_text(text, char_times, cut_end=cut_end)
+        llm = bool(self.config.llm_context)
+        dict_edits: Optional[list] = [] if llm else None
+        text = self._postprocess_text(text, char_times, cut_end=cut_end, edits=dict_edits)
         audio_sec = audio.size / float(self.config.sample_rate)
         sample = self.metrics.add(
             audio_sec=audio_sec, wall_sec=wall, text=text, is_final=True
@@ -237,7 +250,11 @@ class JobStagesMixin:
             final_ev["backchannel"] = self._is_backchannel(
                 text, speech_t1 - speech_t0
             )
+        if llm:
+            final_ev["id"] = self._next_final_id()
         self._emit(final_ev)
+        if llm:
+            self._emit_llm_context(final_ev, tokens, t0, dict_edits or [], cut_end)
 
         if self.diarizer is not None:
             self._emit(

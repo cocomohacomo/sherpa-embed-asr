@@ -84,6 +84,10 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         default_factory=list, init=False, repr=False
     )
     _polish_final_count: int = field(default=0, init=False, repr=False)
+    # LLM interface (llm_context, output only): final ids, reading provider.
+    _final_id: int = field(default=0, init=False, repr=False)
+    _llm_lock: object = field(default_factory=threading.Lock, init=False, repr=False)
+    _llm_reading: object = field(default=None, init=False, repr=False)
 
     _vad: object = field(default=None, init=False, repr=False)
     _recognizer: object = field(default=None, init=False, repr=False)
@@ -330,6 +334,12 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
                 "rss_bytes": rss_bytes(),
             }
         )
+        if self.config.llm_context:
+            from ..llm_context import default_reading_provider
+
+            if (self.config.llm_context_reading or "off").lower() == "auto":
+                self._llm_reading = default_reading_provider()
+            self._emit(self.llm_session())
 
     def _workers(self) -> int:
         """Effective pool size (community-1 labeler is not thread-safe)."""
@@ -477,10 +487,10 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         self._analyze_job(job)
         self._label_job(job)
         if self._segment_decode(job):
-            self._split_segment(job, *self._run_asr_full(job.audio))
+            self._split_segment(job, *self._run_asr_detail(job.audio))
         else:
             for piece in job.pieces:
-                piece.text, piece.wall, piece.times = self._run_asr_full(audio[piece.lo : piece.hi])
+                piece.text, piece.wall, piece.times, piece.tokens = self._run_asr_detail(audio[piece.lo : piece.hi])
         self._emit_job(job)
 
 
@@ -736,6 +746,49 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
             self._emit({"type": "metrics", "text": "relabel_failed", "warning": str(exc)})
             return []
         return self._emit_relabel(segs, final=True)
+
+    # --- LLM accuracy interface (docs/LLM_INTERFACE.md) -------------------
+    # Output only: the engine streams llm_session / llm_context; what an LLM
+    # makes of them is the consumer's business (nothing is fed back).
+    def llm_session(self) -> dict:
+        """The ``llm_session`` record (schema, language, model, dictionary)."""
+        from ..llm_context import session_record
+
+        return session_record(
+            language="ja",
+            asr_model=Path(self.config.model_dir).name,
+            dictionary=self._dictionary,
+            sample_rate=int(self.config.sample_rate),
+        )
+
+    def set_llm_reading_provider(self, provider) -> None:  # noqa: ANN001
+        """Kana reading function for llm_context (``str -> str``, None = off).
+
+        The built-in one (pykakasi, ``llm_context_reading="auto"``) is a
+        best-effort default; a host with MeCab / UniDic should pass its own.
+        """
+        self._llm_reading = provider
+
+    def _next_final_id(self) -> int:
+        with self._llm_lock:
+            self._final_id += 1
+            return self._final_id
+
+    def _emit_llm_context(self, final_ev: dict, tokens, token_t0: float, edits: list, cut_end: bool) -> None:  # noqa: ANN001
+        from ..llm_context import context_record
+
+        self._emit(
+            context_record(
+                final_ev,
+                tokens=tokens,
+                token_t0=token_t0,
+                dictionary_edits=edits,
+                cut_end=cut_end,
+                low_logprob=float(self.config.llm_context_low_logprob),
+                reading=self._llm_reading,  # type: ignore[arg-type]
+                postprocess={"punctuation": self.config.punctuation, "numerals": self.config.numerals},
+            )
+        )
 
     def reset_diarization(self) -> None:
         """Clear online speaker prototypes and the transcript (new meeting)."""

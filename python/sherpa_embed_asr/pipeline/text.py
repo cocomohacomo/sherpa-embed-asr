@@ -108,14 +108,27 @@ class TextMixin:
                 {"type": "metrics", "text": "punct_model_missing", "warning": str(exc)}
             )
 
+    def _apply_dictionary(self, text: str, edits: Optional[list]) -> str:
+        if self._dictionary is None:
+            return text
+        if edits is None:
+            return self._dictionary.apply(text)  # type: ignore[attr-defined]
+        text, made = self._dictionary.apply_traced(text)  # type: ignore[attr-defined]
+        edits.extend(made)
+        return text
+
     def _postprocess_text(
         self,
         text: str,
         char_times: Optional[list[float]] = None,
         *,
         cut_end: bool = False,
+        edits: Optional[list] = None,
     ) -> str:
         """Punctuation → term dictionary → numerals (finals).
+
+        ``edits``: when given, the dictionary replacements are appended
+        (``TermDictionary.apply_traced``; LLM interface).
 
         ``cut_end``: the final stops at a commit cut / speaker change, not at
         a pause, so the sentence-end mark is only added when the model says
@@ -133,11 +146,9 @@ class TextMixin:
                 text = self._punct_model.punctuate(  # type: ignore[attr-defined]
                     text, char_times, cut=cut_end
                 )
-                if self._dictionary is not None:
-                    text = self._dictionary.apply(text)  # type: ignore[attr-defined]
+                text = self._apply_dictionary(text, edits)
             else:
-                if self._dictionary is not None:
-                    text = self._dictionary.apply(text)  # type: ignore[attr-defined]
+                text = self._apply_dictionary(text, edits)
                 if mode in ("rule", "model") and not cut_end:
                     text = punctuate_rule(text)
             return convert_numerals(text, self.config.numerals)

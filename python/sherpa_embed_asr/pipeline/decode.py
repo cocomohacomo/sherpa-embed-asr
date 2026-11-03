@@ -38,6 +38,16 @@ class DecodeMixin:
         self, audio: np.ndarray
     ) -> tuple[str, float, Optional[list[float]]]:
         """Decode → (text, wall, per-character start times or None)."""
+        return self._run_asr_detail(audio)[:3]
+
+    def _run_asr_detail(
+        self, audio: np.ndarray
+    ) -> tuple[str, float, Optional[list[float]], Optional[list[tuple[str, float, Optional[float]]]]]:
+        """Decode → (text, wall, char start times, [(token, start, logprob)]).
+
+        Token starts are on the caller's audio clock (lead pad removed);
+        ``None`` when the text was dropped or the model gives no tokens.
+        """
         min_len = int(self.MIN_ASR_SEC * self.config.sample_rate)
         if audio.size < min_len:
             audio = np.pad(audio, (0, min_len - audio.size))
@@ -47,6 +57,7 @@ class DecodeMixin:
         if lead_n > 0:
             audio = np.concatenate([np.zeros(lead_n, dtype=np.float32), audio])
         times: Optional[list[float]] = None
+        tokens: Optional[list[tuple[str, float, Optional[float]]]] = None
         with WallTimer() as timer:
             try:
                 stream = (
@@ -66,10 +77,17 @@ class DecodeMixin:
                         raise ValueError("dropped")
                     from ..punct_model import char_start_times
 
-                    times = char_start_times(list(result.tokens), list(result.timestamps))
+                    toks, stamps = list(result.tokens), list(result.timestamps)
+                    times = char_start_times(toks, stamps)
                     if times is not None and lead > 0.0:
                         # Back to the caller's audio clock (pad removed).
                         times = [max(0.0, t - lead) for t in times]
+                    lps = list(getattr(result, "ys_log_probs", None) or [])
+                    if len(stamps) == len(toks):
+                        tokens = [
+                            (tok, max(0.0, float(t) - lead), float(lps[i]) if i < len(lps) else None)
+                            for i, (tok, t) in enumerate(zip(toks, stamps))
+                        ]
                 except Exception:  # noqa: BLE001 — model without timestamps
                     times = None
             except Exception as exc:  # noqa: BLE001 — never kill streaming
@@ -81,7 +99,7 @@ class DecodeMixin:
                         "warning": f"{type(exc).__name__}: {exc}",
                     }
                 )
-        return text, timer.elapsed, times
+        return text, timer.elapsed, times, tokens
 
     def _is_unsure_short(self, text: str, result) -> bool:  # noqa: ANN001
         """Short output with a low mean token log-prob (noise, not speech)."""

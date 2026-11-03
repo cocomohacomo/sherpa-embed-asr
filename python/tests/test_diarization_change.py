@@ -31,6 +31,10 @@ def _freq_embedder(audio: np.ndarray, sample_rate: int) -> np.ndarray:
 
 
 def _clusterer(**kw) -> OnlineSpeakerClusterer:
+    # Tones with no pause between them: the product cut placement
+    # (pause_only) never splits them, so these component tests use the
+    # quietest-frame placement unless they say otherwise.
+    kw.setdefault("change_cut", "quietest")
     c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, **kw))
     c._embedder = _freq_embedder
     return c
@@ -177,7 +181,6 @@ class ChangeCutPlacementTests(unittest.TestCase):
 class PipelineSplitTests(unittest.TestCase):
     def test_product_default_cuts_only_in_pauses(self) -> None:
         """docs/DIAR_CHANGE_SPLIT.md: split on, cuts only inside a pause."""
-        import json
         from pathlib import Path
 
         want = {
@@ -187,9 +190,9 @@ class PipelineSplitTests(unittest.TestCase):
         }
         dia = AsrHarnessConfig(enable_diarization=True).diarization_config()
         self.assertEqual({k: getattr(dia, k) for k in want}, want)
+        # The component on its own starts at the same product default.
+        self.assertEqual({k: getattr(DiarizationConfig(), k) for k in want}, want)
         cfg_path = Path(__file__).resolve().parents[2] / "configs/asr_diarization.json"
-        data = json.loads(cfg_path.read_text(encoding="utf-8"))["diarization"]
-        self.assertEqual({k: data[k] for k in want}, want)
         dia = AsrHarnessConfig.from_json(cfg_path).diarization_config()
         self.assertEqual({k: getattr(dia, k) for k in want}, want)
 

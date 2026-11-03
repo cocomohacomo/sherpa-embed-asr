@@ -2,27 +2,9 @@
   "language": "ja",
   "provider": "openvino:configs/openvino-cpu.config",
   "provider_fallback": "cpu",
-  "sample_rate": 16000,
-  "num_threads_asr": 2,
-  "enable_diarization": false,
-  "max_speakers": 0,
-  "polish_level": "off",
-  "polish_residency": "lazy_unload",
   "max_speech_sec": 30,
-  "rtf_warn_threshold": 1.2,
   "note": "Phase 6 opt-in: static-T encoder for ORT OpenVINO EP. Requires SHERPA_ONNX_OPENVINO=1, switch_sherpa_ort -Mode OpenVino, and make_zipformer_encoder_static.py. Pad/trim audio to ~30s (T=3000). See docs/PHASE6_OPENVINO_EP.md.",
-  "vad": {
-    "model": "models/silero_vad.int8.onnx",
-    "threshold": 0.35,
-    "min_silence_duration": 0.25,
-    "min_speech_duration": 0.1,
-    "speech_pad_sec": 0.35
-  },
   "asr": {
-    "model_dir": "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01",
-    "encoder": "encoder-epoch-99-avg-1.int8.staticT3000.onnx",
-    "decoder": "decoder-epoch-99-avg-1.onnx",
-    "joiner": "joiner-epoch-99-avg-1.int8.onnx",
-    "tokens": "tokens.txt"
+    "encoder": "encoder-epoch-99-avg-1.int8.staticT3000.onnx"
   }
 }

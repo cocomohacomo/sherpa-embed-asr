@@ -1,11 +1,6 @@
 {
   "language": "ja",
-  "provider": "cpu",
-  "sample_rate": 16000,
-  "num_threads_asr": 2,
-  "enable_diarization": false,
   "polish_level": "formal",
-  "polish_residency": "lazy_unload",
   "polish": {
     "family": "llm",
     "model_id": "",
@@ -13,25 +8,15 @@
     "gguf_path": "models/polish/polish.gguf",
     "llama_server_path": "tools/llama.cpp/llama-server.exe",
     "llama_cli_path": "tools/llama.cpp/llama-cli.exe",
-    "stages": ["keba", "filler", "normalize"],
+    "stages": [
+      "keba",
+      "filler",
+      "normalize"
+    ],
     "summarize_every_finals": 0,
     "summarize_on_flush": true,
     "n_threads": 2,
     "n_ctx": 2048,
     "idle_unload_sec": 45
-  },
-  "vad": {
-    "model": "models/silero_vad.int8.onnx",
-    "threshold": 0.35,
-    "min_silence_duration": 0.25,
-    "min_speech_duration": 0.1,
-    "speech_pad_sec": 0.35
-  },
-  "asr": {
-    "model_dir": "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01",
-    "encoder": "encoder-epoch-99-avg-1.int8.onnx",
-    "decoder": "decoder-epoch-99-avg-1.onnx",
-    "joiner": "joiner-epoch-99-avg-1.int8.onnx",
-    "tokens": "tokens.txt"
   }
 }
