@@ -186,6 +186,12 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
     )
 
 
+def engine_kind() -> str:
+    """``ASR_ENGINE``: ``python`` (default) or ``native`` (C++ engine)."""
+    kind = os.environ.get("ASR_ENGINE", "python").strip().lower()
+    return "native" if kind == "native" else "python"
+
+
 class ZipformerRealtimePipeline:
     """EngineHost-compatible pipeline backed by SimulateStreamingAsr."""
 
@@ -224,6 +230,7 @@ class ZipformerRealtimePipeline:
         self._live_t0: float | None = None
         self._live_samples = 0
         self._live_asr_wall = 0.0
+        self.engine_kind = engine_kind()
 
     def start_warmup(self) -> Future[float]:
         future: Future[float] = Future()
@@ -278,9 +285,16 @@ class ZipformerRealtimePipeline:
                             "scripts/windows/fetch_models.ps1 を実行してください。"
                         )
 
-                engine = SimulateStreamingAsr(
-                    config=cfg, on_event=self._on_live_event
-                )
+                kind = engine_kind()
+                if kind == "native":
+                    from sherpa_embed_asr.native_engine import NativeStreamingAsr
+
+                    engine = NativeStreamingAsr(cfg, on_event=self._on_live_event, root=self._root)
+                else:
+                    engine = SimulateStreamingAsr(
+                        config=cfg, on_event=self._on_live_event
+                    )
+                self.engine_kind = kind
                 dict_errors: list[str] = []
                 prev_cb = engine.on_event
 
@@ -319,6 +333,12 @@ class ZipformerRealtimePipeline:
                     engine.close()
                     raise RuntimeError("パイプラインは読み込み中に閉じられました。")
                 self.asr_device = engine.provider_used or self._requested
+                self._emit(
+                    "engine",
+                    "エンジン: C++（sherpa_embed_asr ライブラリ）"
+                    if self.engine_kind == "native"
+                    else "エンジン: Python（SimulateStreamingAsr）",
+                )
                 self.warmup_breakdown = {
                     "load": time.monotonic() - t0,
                     "provider": 0.0,

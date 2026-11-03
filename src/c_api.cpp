@@ -276,6 +276,27 @@ ASR_API int asr_engine_reset(AsrEngine* engine) {
   return Guarded(engine, -1, [&] { return engine->core.Reset() ? 0 : -1; });
 }
 
+ASR_API int asr_engine_set_options(AsrEngine* engine, const char* options) {
+  if (!engine) {
+    return -1;
+  }
+  return Guarded(engine, -1, [&] { return engine->core.SetRuntimeOptions(options) ? 0 : -1; });
+}
+
+ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t out_len) {
+  if (!engine) {
+    return -1;
+  }
+  const sherpa_embed_asr::EngineStats& s = engine->core.Stats();
+  char buf[256];
+  std::snprintf(buf, sizeof(buf),
+                "{\"audio_sec\":%.9g,\"asr_wall_sec\":%.9g,\"diarization_wall_sec\":%.9g,"
+                "\"punctuation_wall_sec\":%.9g,\"segments\":%lld}",
+                s.audio_sec_total, s.wall_sec_total, s.diarization_wall_sec, s.punctuation_wall_sec,
+                static_cast<long long>(s.segment_count));
+  return CopyOut(buf, out, out_len);
+}
+
 ASR_API const char* asr_engine_last_error(const AsrEngine* engine) {
   if (!engine) {
     return "null engine";

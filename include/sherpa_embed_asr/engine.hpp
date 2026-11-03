@@ -28,6 +28,9 @@ struct EngineStats {
   double last_rtf = 0.0;
   std::string provider_used;
   bool fell_back_to_cpu = false;
+  /* stage wall times (python RtfAccumulator.diarization_wall_sec / ...) */
+  double diarization_wall_sec = 0.0;
+  double punctuation_wall_sec = 0.0;
 };
 
 class Engine {
@@ -48,6 +51,8 @@ class Engine {
   bool ExportTranscript(const std::string& fmt, std::string* out) const;
   void ClearTranscript() { transcript_.Clear(); }
   bool Reset();
+  /* asr_engine_set_options: run-time partial cadence only. */
+  bool SetRuntimeOptions(const char* options);
 
   void SetDiarizationSoftCap(int32_t max_prototypes);
   int32_t DiarizationSpeakerCount() const;

@@ -63,6 +63,8 @@ $env:WHISPER_DIARIZATION_SUITE_ROOT = 'D:\DX\whisper-diarization-suite'
 
 Windows: [docs/WINDOWS.md](docs/WINDOWS.md). Distro: [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
 
+Bench engine: Python (default) or the C++ library — `ASR_ENGINE=native` / `--engine native` ([docs/ENGINE.md](docs/ENGINE.md)).
+
 ## Layout
 
 ```text

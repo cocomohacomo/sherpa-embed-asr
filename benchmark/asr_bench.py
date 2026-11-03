@@ -30,14 +30,27 @@ os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 os.environ.setdefault("OPENVINO_DISABLE_TELEMETRY", "1")
 
+# Engine: python (SimulateStreamingAsr, default) or native (the C++ engine
+# through the C ABI, sherpa_embed_asr.native_engine). --engine wins over
+# ASR_ENGINE; read here because the DLL setup below depends on it.
+for _i, _a in enumerate(sys.argv):
+    if _a.startswith("--engine="):
+        os.environ["ASR_ENGINE"] = _a.split("=", 1)[1]
+    elif _a == "--engine" and _i + 1 < len(sys.argv):
+        os.environ["ASR_ENGINE"] = sys.argv[_i + 1]
+_NATIVE = os.environ.get("ASR_ENGINE", "python").strip().lower() == "native"
+
 # Pin VC++ + sherpa_onnx/lib/onnxruntime.dll by full path BEFORE any
 # import onnxruntime / openvino (suite lesson: first same-named DLL wins).
-try:
-    from sherpa_embed_asr.dll_guard import ensure_native_isolation
+# Native engine: skip it — sherpa_embed_asr.dll loads its own sherpa-onnx /
+# onnxruntime from its folder, and the wheel's ORT must not load first.
+if not _NATIVE:
+    try:
+        from sherpa_embed_asr.dll_guard import ensure_native_isolation
 
-    ensure_native_isolation()
-except Exception:  # noqa: BLE001 — never block startup on diagnostics
-    pass
+        ensure_native_isolation()
+    except Exception:  # noqa: BLE001 — never block startup on diagnostics
+        pass
 
 # Sherpa OpenVINO ORT is opt-in (SHERPA_ONNX_OPENVINO=1). Default is CPU ORT.
 # Do not preload pip OpenVINO *before* NuGet OV EP — ABI mismatch shows a
@@ -84,6 +97,12 @@ def main(argv: list[str] | None = None) -> int:
         help="ASR 実行デバイス（既定 CPU。GPU/AUTO は SHERPA_ONNX_OPENVINO=1 時）",
     )
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument(
+        "--engine",
+        choices=("python", "native"),
+        default=os.environ.get("ASR_ENGINE", "python").strip().lower() or "python",
+        help="認識エンジン: python（既定）/ native（C++ ライブラリ。ASR_ENGINE=native と同じ）",
+    )
     parser.add_argument(
         "--diarization",
         action="store_true",

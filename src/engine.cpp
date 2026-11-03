@@ -534,9 +534,13 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   std::string text;
   /* Same order as python _postprocess_text. */
   const TermDictionaryNative& dict = impl_->dictionary;
+  const auto punct_t0 = std::chrono::steady_clock::now();
   if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end));
   else if (impl_->opt.punctuation >= 1 && !cut_end) text = PunctuateRule(dict.Apply(raw));
   else text = dict.Apply(TrimAscii(raw));
+  if (impl_->opt.punctuation >= 1)
+    stats_.punctuation_wall_sec +=
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - punct_t0).count();
   if (impl_->opt.numerals_digits) text = ConvertNumerals(text);
   const double audio_sec = static_cast<double>(n) / kSampleRate;
   stats_.audio_sec_total += audio_sec;
@@ -665,7 +669,9 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   std::vector<std::pair<std::string, int32_t>> created;
   if (diarizer_) {
     const double t_core = audio_t0 + c0 / sr;
+    const auto dia_t0 = std::chrono::steady_clock::now();
     const auto labeled = diarizer_->LabelSegment(audio.data() + c0, c1 - c0, t_core);
+    stats_.diarization_wall_sec += std::chrono::duration<double>(std::chrono::steady_clock::now() - dia_t0).count();
     count = diarizer_->SpeakerCount();
     created = diarizer_->CreatedSpeakers();
     for (size_t k = 0; k < labeled.size(); ++k) {
@@ -1157,6 +1163,32 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_bat
     ev.text = kind;
     Emit(ev);
   }
+}
+
+bool Engine::SetRuntimeOptions(const char* options) {
+  if (!impl_) return false;
+  static const char* kAllowed[] = {"emit_partials", "partial_interval_sec", "partial_clock", "partial_max_duty"};
+  const std::string text = options ? options : "";
+  size_t pos = 0;
+  while (pos <= text.size()) {
+    size_t end = text.find_first_of(";\n", pos);
+    if (end == std::string::npos) end = text.size();
+    const std::string item = TrimAscii(text.substr(pos, end - pos));
+    pos = end + 1;
+    if (item.empty()) continue;
+    std::string key = TrimAscii(item.substr(0, item.find('=')));
+    const std::string native = NativeOptionName(key);
+    if (!native.empty()) key = native;
+    bool ok = false;
+    for (const char* k : kAllowed) ok = ok || key == k;
+    if (!ok || item.find('=') == std::string::npos) {
+      last_error_ = "set_options: '" + key + "' cannot change at run time";
+      return false;
+    }
+  }
+  std::string unknown;
+  ParseOptions(text.c_str(), &impl_->opt, &unknown);
+  return true;
 }
 
 bool Engine::Reset() {
