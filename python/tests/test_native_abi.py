@@ -140,6 +140,31 @@ class NativeEquivalenceTests(unittest.TestCase):
             with self.subTest(wav=wav.name):
                 self.assertEqual(_rows_native(wav), _rows_python(wav))
 
+    def test_session_centred_relabel_equals_python(self) -> None:
+        """relabel_center (docs/DIAR_SAME_GENDER.md): same corrected ids in C++."""
+        import tempfile
+        import wave
+
+        import numpy as np
+
+        from sherpa_embed_asr.der_eval import _read_wav_f32
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "five_voices.wav"
+            parts = []
+            for k in (1, 2, 3, 4, 5, 2, 4):
+                parts += [_read_wav_f32(ASR.parent / f"test_wavs/{k}.wav")[0], np.zeros(9600, np.float32)]
+            pcm = (np.clip(np.concatenate(parts), -1, 1) * 32767).astype("<i2")
+            with wave.open(str(wav), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(pcm.tobytes())
+            over = {"diarization_relabel_center": True, "diarization_relabel_center_threshold": 0.2}
+            py = _rows_python(wav, overrides=over)
+            self.assertTrue(any(r[0] == "relabel" for r in py))
+            self.assertEqual(_rows_native(wav, ";relabel_center=1;relabel_center_threshold=0.2"), py)
+
     def test_native_dictionary_hotwords_equal_python(self) -> None:
         import tempfile
 
@@ -442,6 +467,24 @@ class DictionaryParityTests(unittest.TestCase):
             csv_py = TermDictionary.load(os.path.join(tmp, "terms.csv"))
             self.assertEqual(csv_py.apply("ひなたにオオカミ"), "日向に狼")
             self.assertEqual(csv_py.boosts, {"瓢箪": 6.0})
+
+
+@unittest.skipUnless(LIB.is_file(), "native library not built")
+class CApiSurfaceTests(unittest.TestCase):
+    """Every function declared in asr_c_api.h is exported (C# / C callers)."""
+
+    def test_declared_functions_are_exported(self) -> None:
+        import ctypes
+        import re
+
+        header = (REPO / "include/sherpa_embed_asr/asr_c_api.h").read_text(encoding="utf-8")
+        header = re.sub(r"/\*.*?\*/", "", header, flags=re.S)  # drop comments
+        names = sorted(set(re.findall(r"ASR_API\s+[^;{()]*?\b(asr_\w+)\s*\(", header)))
+        self.assertGreater(len(names), 20)
+        lib = ctypes.CDLL(str(LIB))
+        missing = [n for n in names if not hasattr(lib, n)]
+        self.assertEqual(missing, [])
+        self.assertEqual(lib.asr_diarization_available(), 1)
 
 
 class InstallRootTests(unittest.TestCase):

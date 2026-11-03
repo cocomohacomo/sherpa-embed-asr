@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "sherpa_embed_asr/diarization.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/turns.hpp"
 
@@ -75,6 +76,21 @@ int main() {
       out = m->Punctuate(f[3], times, f[2] == "1");
     } else if (!f.empty() && f[0] == "hotwords" && f.size() >= 4) {
       out = dict(f[1])->Hotwords(LoadTokenChars(f[2]), std::atof(f[3].c_str()));
+    } else if (!f.empty() && f[0] == "relabel" && f.size() >= 4) {
+      /* relabel <center 0|1> <threshold> <t0,t1,spk,e1;e2;...|...> → new ids */
+      DiarizationOptions o;
+      o.relabel_center = f[1] == "1";
+      o.relabel_center_threshold = static_cast<float>(std::atof(f[2].c_str()));
+      o.relabel_threshold = o.relabel_center_threshold;
+      OnlineSpeakerClusterer c(o);
+      for (const auto& piece : Split(f[3], '|')) {
+        const std::vector<std::string> p = Split(piece, ',');
+        if (p.size() < 4) continue;
+        std::vector<float> e;
+        for (const auto& x : Split(p[3], ';')) e.push_back(static_cast<float>(std::atof(x.c_str())));
+        c.RecordPiece(e, std::atof(p[0].c_str()), std::atof(p[1].c_str()), p[2]);
+      }
+      for (const auto& s : c.Relabel()) out += (out.empty() ? "" : " ") + s.to;
     } else if (!f.empty() && f[0] == "dict" && f.size() >= 3) {
       out = dict(f[1])->Apply(f[2]);
     } else {

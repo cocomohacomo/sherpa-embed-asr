@@ -61,6 +61,13 @@ class DiarizationConfig:
     # average-linkage AHC merges down to relabel_threshold.
     relabel_micro_threshold: float = 0.7
     relabel_threshold: float = 0.55
+    # Session mean removal before re-clustering: the embedding mean of the
+    # session's long pieces (language / channel / room, shared by everyone)
+    # is subtracted, which spreads same-gender voices apart (JVNV clips:
+    # clustering accuracy 0.914 -> 0.980). Cosines shrink, so it has its
+    # own merge threshold.
+    relabel_center: bool = False
+    relabel_center_threshold: float = 0.2
     relabel_min_sec: float = 1.0
     relabel_max_items: int = 20000
     relabel_short_follow: bool = True
@@ -448,10 +455,16 @@ class OnlineSpeakerClusterer:
             return [(h[0], h[1], h[3], h[5]) for h in hist]
         X = np.stack([hist[i][2] for g in groups for i in g])
         sizes = np.array([len(g) for g in groups], dtype=np.float64)
+        vec = self._relabel_vectors(hist)
         # Average linkage from the micro-cluster sums: mean member dot
         # product = dot(sum_a, sum_b) / (n_a n_b) → O(m^2 d), not O(n^2 d).
-        used = sorted({h[4] for h in hist if h[4] >= 0})
-        M = np.stack([np.asarray(self._micro[k], dtype=np.float64) for k in used])
+        if self._relabel_centred(hist):
+            M = np.stack([np.sum([vec[i] for i in g], axis=0) for g in groups])
+            merge_thr = cfg.relabel_center_threshold
+        else:
+            used = sorted({h[4] for h in hist if h[4] >= 0})
+            M = np.stack([np.asarray(self._micro[k], dtype=np.float64) for k in used])
+            merge_thr = cfg.relabel_threshold
         B = M @ M.T
         m = len(groups)
         alive = list(range(m))
@@ -465,7 +478,7 @@ class OnlineSpeakerClusterer:
                     v = B[a, b] / (sizes[a] * sizes[b])
                     if v > best:
                         best, ba, bb = v, a, b
-            if best < cfg.relabel_threshold:
+            if best < merge_thr:
                 break
             B[ba, :] += B[bb, :]
             B[:, ba] += B[:, bb]
@@ -483,7 +496,7 @@ class OnlineSpeakerClusterer:
         cent = np.zeros((n_cl, X.shape[1]))
         for gi, g in enumerate(groups):
             for i in g:
-                cent[cluster_of_group[gi]] += hist[i][2]
+                cent[cluster_of_group[gi]] += vec[i]
         cent /= np.linalg.norm(cent, axis=1, keepdims=True) + 1e-12
         # Short pieces (aizuchi, fragments) keep the live rules' decision:
         # they follow where their live id went (by long-piece duration);
@@ -504,7 +517,7 @@ class OnlineSpeakerClusterer:
             elif cfg.relabel_short_follow and h[5] in target:
                 assign.append(target[h[5]])
             else:
-                assign.append(int(np.argmax(cent @ h[2])))
+                assign.append(int(np.argmax(cent @ vec[len(assign)])))
         # cluster -> id: keep the online id sharing the most speech
         share: dict[tuple[int, str], float] = {}
         for h, c in zip(hist, assign):
@@ -526,6 +539,26 @@ class OnlineSpeakerClusterer:
                 names[c] = f"spk_{self._next_id}"
                 self._next_id += 1
         return [(h[0], h[1], h[3], names.get(c, h[5])) for h, c in zip(hist, assign)]
+
+    def _relabel_centred(self, hist: list) -> bool:
+        """Centring applies (on, and one embedding dimension: C++ the same)."""
+        if not self.config.relabel_center or not hist:
+            return False
+        dim = hist[0][2].size
+        return all(h[2].size == dim for h in hist) and any(h[4] >= 0 for h in hist)
+
+    def _relabel_vectors(self, hist: list) -> list:
+        """Per-piece vectors for relabel(): as recorded, or session-centred."""
+        if not self._relabel_centred(hist):
+            return [h[2] for h in hist]
+        long = [h for h in hist if h[4] >= 0]
+        w = np.array([max(1e-3, h[1] - h[0]) for h in long])
+        mu = (np.stack([h[2] for h in long]) * w[:, None]).sum(axis=0) / w.sum()
+        out = []
+        for h in hist:
+            v = h[2] - mu
+            out.append(v / (np.linalg.norm(v) + 1e-12))
+        return out
 
     def maybe_live_relabel(self, t_now: float) -> Optional[list[tuple[float, float, str, str]]]:
         """Periodic session re-clustering fed back into the live prototypes.

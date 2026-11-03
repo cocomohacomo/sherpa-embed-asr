@@ -76,6 +76,10 @@ class AsrHarnessConfig:
     diarization_gap_seconds: float = 2.5
     diarization_sticky_max_sec: float = 2.0
     diarization_relabel_threshold: float = 0.55
+    # Session mean removal before re-clustering (docs/DIAR_SAME_GENDER.md):
+    # JA meeting DER relabeled 0.351 -> 0.254, per-speaker CER 0.510 -> 0.292.
+    diarization_relabel_center: bool = True
+    diarization_relabel_center_threshold: float = 0.2
     diarization_relabel_micro_threshold: float = 0.7
     diarization_live_relabel_sec: float = 30.0
     # Phase 11: split VAD segments at speaker changes (embedding backend).
@@ -304,6 +308,8 @@ class AsrHarnessConfig:
             speaker_gap_seconds=self.diarization_gap_seconds,
             sticky_max_sec=self.diarization_sticky_max_sec,
             relabel_threshold=self.diarization_relabel_threshold,
+            relabel_center=self.diarization_relabel_center,
+            relabel_center_threshold=self.diarization_relabel_center_threshold,
             relabel_micro_threshold=self.diarization_relabel_micro_threshold,
             live_relabel_sec=self.diarization_live_relabel_sec,
             embedding_model=self.embedding_model,

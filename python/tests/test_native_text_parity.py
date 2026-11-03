@@ -88,5 +88,72 @@ class NativeTextParityTests(unittest.TestCase):
                     self.assertEqual(_run([f"hotwords\t{dpath}\t{tokens}\t{base}"])[0], eng._build_hotwords())  # noqa: SLF001
 
 
+def _same_gender_history(seed: int = 3):  # noqa: ANN202
+    """Pieces of 4 voices sharing one common direction (one language / room):
+    voices are ~0.6 apart in raw cosine (each voice still its own streaming
+    micro-cluster at 0.7), so raw AHC at 0.2 merges them all, while the
+    session-centred cosines are near 0 and keep them apart."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    common = rng.standard_normal(32) * 1.0
+    voices = {f"v{k}": rng.standard_normal(32) for k in range(4)}
+    rows = []
+    t = 0.0
+    for i in range(24):
+        v = f"v{i % 4}"
+        e = (common + voices[v] + 0.3 * rng.standard_normal(32)).astype(np.float32)
+        # live id "live": relabel names new clusters spk_0.. (no clash)
+        rows.append((round(t, 3), round(t + 5.0, 3), "live", e, v))  # 30 s per voice
+        t += 5.5
+    return rows
+
+
+class SessionCentredRelabelTests(unittest.TestCase):
+    """relabel_center: the session mean removal separates the voices."""
+
+    def _python(self, rows, center: bool) -> list[str]:  # noqa: ANN001
+        from sherpa_embed_asr.diarization import DiarizationConfig, OnlineSpeakerClusterer
+
+        thr = 0.2
+        c = OnlineSpeakerClusterer(
+            DiarizationConfig(
+                enabled=True, relabel_center=center, relabel_center_threshold=thr,
+                relabel_threshold=thr, relabel_min_cluster_sec=0.0,
+            )
+        )
+        for t0, t1, spk, e, _v in rows:
+            c._record(e, t0, t1, spk)  # noqa: SLF001
+        return [x[3] for x in c.relabel()]
+
+    def test_centring_splits_voices_that_raw_cosine_merges(self) -> None:
+        rows = _same_gender_history()
+        raw = self._python(rows, center=False)
+        cen = self._python(rows, center=True)
+        truth = [v for *_, v in rows]
+        self.assertEqual(len(set(raw)), 1)  # one big cluster without centring
+        self.assertEqual(len(set(cen)), 4)
+        self.assertEqual(len({(a, b) for a, b in zip(cen, truth)}), 4)  # one id per voice
+
+    @unittest.skipUnless(TOOL.is_file(), "native parity tool not built")
+    def test_native_relabel_equals_python(self) -> None:
+        rows = _same_gender_history()
+        for center in (False, True):
+            # min_cluster 0 in python; the tool keeps the default (15 s), so
+            # compare with the same rule: default in both.
+            from sherpa_embed_asr.diarization import DiarizationConfig, OnlineSpeakerClusterer
+
+            c = OnlineSpeakerClusterer(
+                DiarizationConfig(enabled=True, relabel_center=center, relabel_center_threshold=0.2, relabel_threshold=0.2)
+            )
+            for t0, t1, spk, e, _v in rows:
+                c._record(e, t0, t1, spk)  # noqa: SLF001
+            py = " ".join(x[3] for x in c.relabel())
+            blob = "|".join(f"{t0},{t1},{spk}," + ";".join(f"{x:.9g}" for x in e) for t0, t1, spk, e, _v in rows)
+            with self.subTest(center=center):
+                self.assertEqual(len(set(py.split())), 4 if center else 1)
+                self.assertEqual(_run([f"relabel\t{int(center)}\t0.2\t{blob}"])[0], py)
+
+
 if __name__ == "__main__":
     unittest.main()

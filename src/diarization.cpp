@@ -347,10 +347,51 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
     for (size_t i = 0; i < a.size(); ++i) s += a[i] * b[i];
     return s;
   };
+  const size_t dim0 = history_[groups[0][0]].emb.size();
+  /* per-piece vectors: as recorded, or session-centred (python
+   * _relabel_vectors); centring needs one embedding dimension. */
+  bool center = opt_.relabel_center;
+  for (const auto& h : history_)
+    if (h.emb.size() != dim0) center = false;
+  std::vector<std::vector<double>> vec;
+  vec.reserve(history_.size());
+  if (center) {
+    std::vector<double> mu(dim0, 0.0);
+    double wsum = 0.0;
+    for (const auto& h : history_) {
+      if (h.micro < 0) continue;
+      const double w = std::max(1e-3, h.t1 - h.t0);
+      for (size_t d = 0; d < dim0; ++d) mu[d] += w * h.emb[d];
+      wsum += w;
+    }
+    for (double& x : mu) x /= wsum;
+    for (const auto& h : history_) {
+      std::vector<double> v(dim0);
+      double nn = 0.0;
+      for (size_t d = 0; d < dim0; ++d) {
+        v[d] = h.emb[d] - mu[d];
+        nn += v[d] * v[d];
+      }
+      nn = std::sqrt(nn) + 1e-12;
+      for (double& x : v) x /= nn;
+      vec.push_back(std::move(v));
+    }
+  } else {
+    for (const auto& h : history_) vec.push_back(h.emb);
+  }
   /* average linkage from micro-cluster sums (python: M @ M.T) */
+  std::vector<std::vector<double>> sums;
+  if (center) {
+    sums.assign(m, std::vector<double>(dim0, 0.0));
+    for (size_t g = 0; g < m; ++g)
+      for (size_t i : groups[g])
+        for (size_t d = 0; d < dim0; ++d) sums[g][d] += vec[i][d];
+  }
+  const std::vector<std::vector<double>>& M = center ? sums : micro_;
+  const double merge_thr = center ? opt_.relabel_center_threshold : opt_.relabel_threshold;
   std::vector<std::vector<double>> B(m, std::vector<double>(m, 0.0));
   for (size_t a = 0; a < m; ++a)
-    for (size_t b = 0; b < m; ++b) B[a][b] = dot(micro_[a], micro_[b]);
+    for (size_t b = 0; b < m; ++b) B[a][b] = dot(M[a], M[b]);
   std::vector<double> sizes(m);
   for (size_t a = 0; a < m; ++a) sizes[a] = static_cast<double>(groups[a].size());
   std::vector<size_t> alive(m);
@@ -370,7 +411,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
           bb = b;
         }
       }
-    if (best < opt_.relabel_threshold) break;
+    if (best < merge_thr) break;
     for (size_t k = 0; k < m; ++k) B[ba][k] += B[bb][k];
     for (size_t k = 0; k < m; ++k) B[k][ba] += B[k][bb];
     sizes[ba] += sizes[bb];
@@ -386,7 +427,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
   std::vector<std::vector<double>> cent(n_cl, std::vector<double>(dim, 0.0));
   for (size_t g = 0; g < m; ++g)
     for (size_t i : groups[g])
-      for (size_t d = 0; d < dim; ++d) cent[static_cast<size_t>(cluster_of[g])][d] += history_[i].emb[d];
+      for (size_t d = 0; d < dim; ++d) cent[static_cast<size_t>(cluster_of[g])][d] += vec[i][d];
   for (auto& c : cent) {
     double nn = 0.0;
     for (double x : c) nn += x * x;
@@ -431,7 +472,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
       int32_t bi = 0;
       double bv = -1e300;
       for (size_t c = 0; c < n_cl; ++c) {
-        const double v = h.emb.size() == dim ? dot(cent[c], h.emb) : -1e300;
+        const double v = vec[i].size() == dim ? dot(cent[c], vec[i]) : -1e300;
         if (v > bv) {
           bv = v;
           bi = static_cast<int32_t>(c);

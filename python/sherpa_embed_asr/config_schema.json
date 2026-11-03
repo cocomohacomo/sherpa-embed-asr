@@ -27,6 +27,8 @@
     {"key": "diarization_speaker_memory", "json": ["diarization.speaker_memory"], "native": "speaker_memory"},
     {"key": "diarization_gap_seconds", "json": ["diarization.speaker_gap_seconds"], "native": "speaker_gap_seconds"},
     {"key": "diarization_sticky_max_sec", "json": ["diarization.sticky_max_sec"], "native": "sticky_max_sec"},
+    {"key": "diarization_relabel_center", "json": ["diarization.relabel_center"], "native": "relabel_center"},
+    {"key": "diarization_relabel_center_threshold", "json": ["diarization.relabel_center_threshold"], "native": "relabel_center_threshold"},
     {"key": "diarization_relabel_threshold", "json": ["diarization.relabel_threshold"], "native": "relabel_threshold"},
     {"key": "diarization_relabel_micro_threshold", "json": ["diarization.relabel_micro_threshold"], "native": "relabel_micro_threshold"},
     {"key": "diarization_live_relabel_sec", "json": ["diarization.live_relabel_sec"], "native": "live_relabel_sec"},

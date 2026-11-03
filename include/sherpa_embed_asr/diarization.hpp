@@ -41,6 +41,10 @@ struct DiarizationOptions {
   /* Phase 17 session re-labeling (python relabel_*). */
   float relabel_micro_threshold = 0.7f;
   float relabel_threshold = 0.55f;
+  /* python relabel_center: subtract the session mean (long pieces,
+   * duration-weighted) before re-clustering; own merge threshold. */
+  bool relabel_center = false;
+  float relabel_center_threshold = 0.2f;
   float relabel_min_sec = 1.0f;
   bool relabel_short_follow = true;
   float relabel_min_cluster_sec = 15.0f;
@@ -148,6 +152,12 @@ class OnlineSpeakerClusterer {
   /** python maybe_live_relabel: every live_relabel_sec, relabel and rebuild
    *  the live prototypes from the corrected clusters. */
   bool MaybeLiveRelabel(double t_now, std::vector<RelabelSegment>* out);
+
+  /** Record one labeled piece for relabel() without audio (parity tests:
+   *  apps/asr_parity_tool "relabel"; python OnlineSpeakerClusterer._record). */
+  void RecordPiece(const std::vector<float>& emb, double t0, double t1, const std::string& spk) {
+    Record(emb, t0, t1, spk);
+  }
 
   /** L2-normalized embedding (model, else band fingerprint). */
   std::vector<float> Embed(const float* samples, int32_t n) const;
