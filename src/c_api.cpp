@@ -269,6 +269,20 @@ ASR_API void asr_engine_transcript_clear(AsrEngine* engine) {
   }
 }
 
+ASR_API int asr_engine_drain(AsrEngine* engine) {
+  if (!engine) {
+    return -1;
+  }
+  return Guarded(engine, -1, [&] { return engine->core.Drain() ? 0 : -1; });
+}
+
+ASR_API double asr_engine_pending_sec(AsrEngine* engine) {
+  if (!engine) {
+    return 0.0;
+  }
+  return engine->core.PendingSeconds();
+}
+
 ASR_API int asr_engine_reset(AsrEngine* engine) {
   if (!engine) {
     return -1;
@@ -287,7 +301,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
   if (!engine) {
     return -1;
   }
-  const sherpa_embed_asr::EngineStats& s = engine->core.Stats();
+  const sherpa_embed_asr::EngineStats s = engine->core.StatsSnapshot();
   char buf[256];
   std::snprintf(buf, sizeof(buf),
                 "{\"audio_sec\":%.9g,\"asr_wall_sec\":%.9g,\"diarization_wall_sec\":%.9g,"
@@ -329,14 +343,15 @@ ASR_API double asr_engine_rtf(const AsrEngine* engine) {
   if (!engine) {
     return 0.0;
   }
-  return engine->core.Rtf();
+  const sherpa_embed_asr::EngineStats s = engine->core.StatsSnapshot();
+  return s.audio_sec_total <= 0.0 ? 0.0 : s.wall_sec_total / s.audio_sec_total;
 }
 
 ASR_API int64_t asr_engine_segment_count(const AsrEngine* engine) {
   if (!engine) {
     return 0;
   }
-  return engine->core.Stats().segment_count;
+  return engine->core.StatsSnapshot().segment_count;
 }
 
 /* Built-in online clustering (an embedding model is optional: without it a

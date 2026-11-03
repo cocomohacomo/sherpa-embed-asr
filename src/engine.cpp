@@ -173,6 +173,7 @@ struct Engine::Impl {
 Engine::Engine() = default;
 
 Engine::~Engine() {
+  StopWorker();
   if (polish_) {
     polish_->Shutdown();
     polish_.reset();
@@ -213,6 +214,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   const char* options = prep.options.c_str();
   std::string unknown;
   ParseOptions(options, &impl_->opt, &unknown);
+  async_ = impl_->opt.parallel_workers != 1;
   /* Relative paths resolve against the install root, not the host cwd. */
   impl_->root = DiscoverInstallRoot(impl_->opt.root);
   auto R = [&](const std::string& p) { return ResolveUnder(impl_->root, p); };
@@ -398,6 +400,7 @@ void Engine::EmitPolished(AsrPolishLevel level,
 }
 
 void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
+  auto lock = WorkLock();
   if (!diarizer_) {
     DiarizationOptions dopt;
     dopt.sample_rate = kSampleRate;
@@ -406,7 +409,25 @@ void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
   diarizer_->SetSoftCap(max_prototypes);
 }
 
-int32_t Engine::DiarizationSpeakerCount() const { return diarizer_ ? diarizer_->SpeakerCount() : 0; }
+int32_t Engine::DiarizationSpeakerCount() const {
+  std::unique_lock<std::recursive_mutex> lk(work_mu_, std::try_to_lock);
+  if (lk.owns_lock()) return diarizer_ ? diarizer_->SpeakerCount() : 0;
+  std::lock_guard<std::mutex> g(stats_mu_); /* the worker is inside a final */
+  return speakers_pub_;
+}
+
+EngineStats Engine::StatsSnapshot() const {
+  std::unique_lock<std::recursive_mutex> lk(work_mu_, std::try_to_lock);
+  if (lk.owns_lock()) return stats_;
+  std::lock_guard<std::mutex> g(stats_mu_);
+  return published_;
+}
+
+void Engine::PublishStats() {
+  std::lock_guard<std::mutex> g(stats_mu_);
+  published_ = stats_;
+  speakers_pub_ = diarizer_ ? diarizer_->SpeakerCount() : 0;
+}
 
 std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
                            std::vector<float>* char_times, std::vector<AsrToken>* tokens) {
@@ -852,6 +873,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
               split.empty() ? nullptr : &split[i], cut_end || i + 1 < pieces.size());
   }
   if (relabeled) EmitRelabel(live, false);
+  PublishStats();
 }
 
 void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_start,
@@ -865,8 +887,97 @@ void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_star
   } else {
     pad_start = std::max(pad_start, impl_->ring.Start());
   }
-  FinalizeAudio(audio, pad_start / sr, core_start / sr,
-                std::min(core_end, pad_start + static_cast<int64_t>(audio.size())) / sr, cut_end);
+  const double speech_t1 = std::min(core_end, pad_start + static_cast<int64_t>(audio.size())) / sr;
+  if (!async_) {
+    auto lock = WorkLock();
+    FinalizeAudio(audio, pad_start / sr, core_start / sr, speech_t1, cut_end);
+    return;
+  }
+  if (audio.empty()) return;
+  std::unique_lock<std::mutex> lk(q_mu_);
+  if (!worker_.joinable()) {
+    stop_ = false;
+    worker_ = std::thread(&Engine::WorkerMain, this);
+  }
+  /* back-pressure (python max_pending = 32): bounded RAM, nothing dropped */
+  q_cv_.wait(lk, [&] { return inflight_ < 32; });
+  ++inflight_;
+  inflight_samples_ += static_cast<int64_t>(audio.size());
+  FinalJob job;
+  job.audio = std::move(audio);
+  job.audio_t0 = pad_start / sr;
+  job.speech_t0 = core_start / sr;
+  job.speech_t1 = speech_t1;
+  job.cut_end = cut_end;
+  jobs_.push_back(std::move(job));
+  q_cv_.notify_all();
+}
+
+void Engine::WorkerMain() {
+  for (;;) {
+    FinalJob job;
+    {
+      std::unique_lock<std::mutex> lk(q_mu_);
+      q_cv_.wait(lk, [&] { return stop_ || !jobs_.empty(); });
+      if (jobs_.empty()) return; /* stop_ and nothing left */
+      job = std::move(jobs_.front());
+      jobs_.pop_front();
+    }
+    std::string err;
+    try {
+      auto lock = WorkLock();
+      FinalizeAudio(job.audio, job.audio_t0, job.speech_t0, job.speech_t1, job.cut_end);
+    } catch (const std::exception& e) {
+      err = std::string("async finalization: ") + e.what();
+    } catch (...) {
+      err = "async finalization: unknown exception";
+    }
+    std::lock_guard<std::mutex> lk(q_mu_);
+    if (!err.empty() && worker_error_.empty()) worker_error_ = err;
+    --inflight_;
+    inflight_samples_ -= static_cast<int64_t>(job.audio.size());
+    q_cv_.notify_all();
+  }
+}
+
+void Engine::StopWorker() {
+  {
+    std::lock_guard<std::mutex> lk(q_mu_);
+    stop_ = true;
+    q_cv_.notify_all();
+  }
+  if (worker_.joinable()) {
+    if (worker_.get_id() == std::this_thread::get_id()) worker_.detach();
+    else worker_.join();
+  }
+}
+
+bool Engine::WorkerFailed() {
+  std::lock_guard<std::mutex> lk(q_mu_);
+  if (worker_error_.empty()) return false;
+  last_error_ = worker_error_;
+  return true;
+}
+
+bool Engine::Drain() {
+  if (!async_) return true;
+  {
+    std::unique_lock<std::mutex> lk(q_mu_);
+    /* a host callback on the worker thread must not wait for itself */
+    if (!(worker_.joinable() && worker_.get_id() == std::this_thread::get_id()))
+      q_cv_.wait(lk, [&] { return inflight_ == 0; });
+  }
+  return !WorkerFailed();
+}
+
+double Engine::PendingSeconds() {
+  std::lock_guard<std::mutex> lk(q_mu_);
+  return static_cast<double>(inflight_samples_) / kSampleRate;
+}
+
+void Engine::ClearTranscript() {
+  auto lock = WorkLock();
+  transcript_.Clear();
 }
 
 void Engine::MaybeEarlyCommit(int64_t end) {
@@ -1039,6 +1150,7 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     last_error_ = "Engine not initialized";
     return false;
   }
+  if (async_ && WorkerFailed()) return false; /* python: raised from submit() */
   const double sr = kSampleRate;
   impl_->ring.Append(samples, num_samples);
   const int64_t end = impl_->ring.End();
@@ -1076,6 +1188,8 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     if (due && growth > 0.0 && impl_->last_partial_start == impl_->buffer_start)
       /* same open utterance: wait for geometric growth (python partial_growth) */
       due = static_cast<double>(end - impl_->buffer_start) >= (1.0 + growth) * impl_->last_partial_len;
+    /* python submit_partial: partials are disposable, skipped while finals wait */
+    if (due && async_ && PendingSeconds() > 0.0) due = false;
     if (due) {
       DecodePartial(impl_->ring.Slice(impl_->buffer_start, end), impl_->partial_t0, end / sr,
                     impl_->buffer_start);
@@ -1202,21 +1316,26 @@ bool Engine::Flush() {
     const int64_t pad_start = impl_->committed >= start ? start : std::max<int64_t>(0, start - pad);
     FinalizeSpan(start, end, std::max(pad_start, impl_->committed), end, nullptr);
   }
+  const bool ok = Drain();
   if (diarizer_) {
+    auto lock = WorkLock();
     EmitTurns(impl_->merger.CloseOpen());
     if (impl_->opt.relabel_on_flush) Relabel();
   }
-  return Reset();
+  return Reset() && ok;
 }
 
 int32_t Engine::Relabel() {
   if (!diarizer_) return 0;
+  Drain(); /* python relabel_speakers: after the queued finals */
+  auto lock = WorkLock();
   const std::vector<RelabelSegment> segs = diarizer_->Relabel();
   EmitRelabel(segs, true);
   return static_cast<int32_t>(segs.size());
 }
 
 bool Engine::ExportTranscript(const std::string& fmt, std::string* out) const {
+  auto lock = WorkLock();
   return transcript_.Export(fmt, out);
 }
 
@@ -1277,6 +1396,12 @@ std::string Engine::LlmSessionJson() const {
 
 bool Engine::Reset() {
   if (!impl_) return false;
+  Drain(); /* python reset: drain, or replace a failed back-end */
+  {
+    std::lock_guard<std::mutex> lk(q_mu_);
+    worker_error_.clear();
+  }
+  auto lock = WorkLock();
   impl_->ring.Clear();
   impl_->buffer_start = 0;
   impl_->vad_fed = 0;

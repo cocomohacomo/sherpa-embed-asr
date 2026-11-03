@@ -78,7 +78,7 @@
     {"key": "sentence_commit_guard_sec", "json": ["sentence_commit_guard_sec"], "native": "sentence_commit_guard_sec", "default": 0.6},
     {"key": "sentence_commit_logodds", "json": ["sentence_commit_logodds"], "native": "sentence_commit_logodds", "default": 2.0},
     {"key": "sentence_commit_min_evidence", "json": ["sentence_commit_min_evidence"], "native": "sentence_commit_min_evidence", "default": 30},
-    {"key": "parallel_workers", "json": ["parallel_workers"], "default": 1},
+    {"key": "parallel_workers", "json": ["parallel_workers"], "native": "parallel_workers", "default": 1},
     {"key": "punctuation", "json": ["punctuation"], "native": "punctuation", "default": "model"},
     {"key": "punct_model_path", "json": ["punct_model_path"], "native": "punct_model", "default": "configs/punct_ja_conv.bin"},
     {"key": "dictionary_path", "json": ["dictionary_path"], "native": "dictionary", "default": ""},

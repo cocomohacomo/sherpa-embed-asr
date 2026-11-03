@@ -28,7 +28,6 @@ CONFIGS = sorted((REPO / "configs").glob("asr_*.json"))
 MODEL_FILES = ("encoder", "decoder", "joiner", "tokens")
 # Python-only knobs (no C++ counterpart yet); adding a field forces a choice.
 PYTHON_ONLY = {
-    "parallel_workers",
     # Kana reading of llm_context: the host's job (pykakasi / MeCab).
     "llm_context_reading",
 }

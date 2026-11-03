@@ -57,6 +57,12 @@ internal static class NativeMethods
         int outputLen);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_drain(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern double asr_engine_pending_sec(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_llm_session_json(
         IntPtr engine,
         byte[]? output,

@@ -20,7 +20,7 @@
 
 ## 段階 1 の内容
 - 設定は同じ `AsrHarnessConfig`（`config_schema.json` の `native` / `struct` で C++ に渡す）。
-  C++ に無い設定（`parallel_workers`、LLM 連携、community-1、埋め込みの混ざりによる重なり検出など）は無視し、
+  C++ に無い設定（いまは `llm_context_reading` だけ。かな読みはこの層で付ける）は無視し、
   既定と違うものは `engine_ready` イベントの `native_ignored` に出す。
 - イベントは Python エンジンと同じ形（final / partial / speaker / turn / overlap / speaker_relabel）。
   C++ が区間ごとに出す振り直しは 1 つの `speaker_relabel` にまとめ、確定の `overlap_ranges` も埋める。
@@ -35,6 +35,16 @@
   （`python/tests/test_native_engine.py`）。
 - ベンチアプリのテスト 88 件が `ASR_ENGINE=native` でも通る。
 
+## Python だけだった機能の移植（段階 1 の続き）
+| 機能 | C++ での形 | 確認 |
+|---|---|---|
+| 非同期の確定（`parallel_workers`） | 1 以外なら確定用ワーカースレッド 1 本（発話順）。`push_pcm` は VAD と途中経過だけで戻り、確定待ちの間は途中経過を飛ばす（Python と同じ）。待ちは 32 発話まで（超えたら `push_pcm` が待つ。捨てない）。`asr_engine_drain` / `asr_engine_pending_sec`、ワーカーの失敗は次の `push_pcm` / `flush` / `drain` が返す（`reset` まで）。確定のイベントはワーカースレッドから届く | 同期と同じイベント（話者分離 ON / OFF）。`push_pcm` の最大待ち 0.46 → 0.07 秒 |
+| LLM 連携の出力（`llm_context`） | `ASR_EVENT_LLM_CONTEXT`（JSON）、`asr_engine_llm_session_json`。かな読みはホスト | Python と同じレコード（トークン・確信度・辞書の置換を含む） |
+| 途中経過の間隔の伸長（`partial_growth`） | `PushPcm` の判定 | Python と同じ途中経過 |
+| 整形 LLM のアイドル停止（`polish.residency` / `idle_unload_sec`） | `PolishRuntime` のワーカー | ビルド・設定の一致 |
+
+削除したもの（Python だけにあり、製品で使わない）: 埋め込みの混ざりによる重なり検出、community-1 バックエンド。
+
 ## 未対応（段階 2 以降）
 - C# の `AsrEngine` に `asr_engine_set_options` / `asr_engine_stats_json` を足す。
-- Python だけの機能の移植（LLM 連携の出力 `llm_context` など）。
+- 区間ごとの並列デコード（Python の `parallel_workers` > 1 のプール）。C++ は確定ワーカー 1 本。

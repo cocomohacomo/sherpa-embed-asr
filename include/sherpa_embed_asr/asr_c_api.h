@@ -197,6 +197,14 @@ ASR_API void asr_engine_set_callback(AsrEngine* engine,
 /**
  * Push mono PCM float samples in [-1, 1]. sample_rate must match config
  * (16 kHz) or be resampled by the caller. Returns 0 on success.
+ *
+ * Option parallel_workers (default 1): 1 = finals are made inside this call
+ * (events on the caller's thread). Any other value = one worker thread
+ * makes them in stream order: push_pcm returns after the VAD / partials,
+ * FINAL / SPEAKER / TURN / ... events come from the worker thread, partials
+ * are skipped while finals wait. At most 32 utterances wait (then push_pcm
+ * blocks; nothing is dropped). A worker failure is returned (-1, last_error)
+ * by the next push_pcm / flush / drain until reset.
  */
 ASR_API int asr_engine_push_pcm(AsrEngine* engine,
                                 const float* samples,
@@ -223,7 +231,13 @@ ASR_API int asr_engine_export(AsrEngine* engine, const char* format, char* out, 
 /** Forget the collected transcript (new meeting). */
 ASR_API void asr_engine_transcript_clear(AsrEngine* engine);
 
-/** Reset VAD/ASR buffers; keeps loaded models. */
+/** Wait until every queued final is emitted (parallel_workers != 1;
+ *  returns at once otherwise). 0 ok, -1 when one failed (last_error). */
+ASR_API int asr_engine_drain(AsrEngine* engine);
+/** Audio (s) queued for the finalization worker and not yet emitted. */
+ASR_API double asr_engine_pending_sec(AsrEngine* engine);
+
+/** Reset VAD/ASR buffers; keeps loaded models (waits for queued finals). */
 ASR_API int asr_engine_reset(AsrEngine* engine);
 
 /** Change options of a created engine ("k=v;..."). Only the partial

@@ -11,10 +11,13 @@
 #include "sherpa_embed_asr/turns.hpp"
 #include "sherpa_embed_asr/transcript.hpp"
 
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace sherpa_embed_asr {
@@ -58,7 +61,17 @@ class Engine {
   int32_t Relabel();
   /** Phase 19 transcript export (json | srt | vtt | txt). */
   bool ExportTranscript(const std::string& fmt, std::string* out) const;
-  void ClearTranscript() { transcript_.Clear(); }
+  void ClearTranscript();
+  /** Async finalization (parallel_workers != 1): wait until every queued
+   *  utterance is emitted; false when one failed (sticky until Reset). */
+  bool Drain();
+  /** Audio (s) handed to the finalization worker, not yet emitted. */
+  double PendingSeconds();
+  /** Held while finals are made (worker or caller thread): the C ABI takes
+   *  it to read state the worker writes (stats, speaker count). */
+  std::unique_lock<std::recursive_mutex> WorkLock() const {
+    return std::unique_lock<std::recursive_mutex>(work_mu_);
+  }
   bool Reset();
   /* asr_engine_set_options: run-time partial cadence only. */
   bool SetRuntimeOptions(const char* options);
@@ -82,6 +95,10 @@ class Engine {
   void SetLastError(std::string message) { last_error_ = std::move(message); }
   const EngineStats& Stats() const { return stats_; }
   double Rtf() const;
+  /** Stats for another thread: live when no final is being made (or on
+   *  the thread making it), else the copy published after the last
+   *  utterance — never waits for the finalization worker. */
+  EngineStats StatsSnapshot() const;
   /** llm_session record (JSON; python StreamingAsr.llm_session). */
   std::string LlmSessionJson() const;
 
@@ -91,6 +108,32 @@ class Engine {
   std::string last_error_;
   EngineStats stats_;
   int64_t llm_final_id_ = 0; /* llm_context ids (python _final_id; not reset) */
+  /* Async finalization (python _ParallelFinalizer, parallel_workers != 1):
+   * one worker thread makes the finals in stream order; push_pcm only runs
+   * the VAD / partials and queues the utterance audio. Events of finals
+   * then come from the worker thread. */
+  struct FinalJob {
+    std::vector<float> audio;
+    double audio_t0 = 0, speech_t0 = 0, speech_t1 = 0;
+    bool cut_end = false;
+  };
+  bool async_ = false;
+  std::thread worker_;
+  std::mutex q_mu_;
+  std::condition_variable q_cv_;
+  std::deque<FinalJob> jobs_;
+  int32_t inflight_ = 0;      /* queued + running */
+  int64_t inflight_samples_ = 0;
+  bool stop_ = false;
+  std::string worker_error_;  /* first failure (sticky until Reset) */
+  mutable std::recursive_mutex work_mu_;
+  mutable std::mutex stats_mu_;
+  EngineStats published_;      /* stats_ after the last utterance */
+  int32_t speakers_pub_ = 0;   /* speaker count after the last utterance */
+  void PublishStats();
+  void WorkerMain();
+  void StopWorker();
+  bool WorkerFailed();
   AsrEventCallback callback_ = nullptr;
   void* user_data_ = nullptr;
   std::mutex emit_mu_;

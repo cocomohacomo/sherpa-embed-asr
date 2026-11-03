@@ -49,8 +49,10 @@ Python のハーネス（`AsrHarnessConfig.from_json` / `from_dict`）も C++ �
 Python / C++ / 部品の既定の食い違い・設定ファイルが既定を書き直していないこと・この一覧が最新であることを検出する。
 
 ## C++ が対応していない項目
-`parallel_workers`（移植中。docs/ENGINE.md）と `llm_context_reading`（かな読みはホスト側で付ける。
-C++ は `reading: null` を出し、NativeStreamingAsr / C# ホストが埋める）。テストの `PYTHON_ONLY` で管理。
+`llm_context_reading` のみ（かな読みはホスト側で付ける。C++ は `reading: null` を出し、
+NativeStreamingAsr / C# ホストが埋める）。テストの `PYTHON_ONLY` で管理。
+`parallel_workers` は C++ では「1 = 呼び出し側スレッドで確定」「それ以外 = 確定用ワーカー 1 本（順序どおり）」。
+区間ごとの並列デコードは C++ には無い。
 
 ## 設定の一覧
 `—` はその言語に無い設定。真偽は `true` / `false`、`null` は無効（例: 短文フィルタ off）。
@@ -134,7 +136,7 @@ C++ は `reading: null` を出し、NativeStreamingAsr / C# ホストが埋め�
 | `sentence_commit_guard_sec` | sentence_commit_guard_sec | sentence_commit_guard_sec | `0.6` |
 | `sentence_commit_logodds` | sentence_commit_logodds | sentence_commit_logodds | `2.0` |
 | `sentence_commit_min_evidence` | sentence_commit_min_evidence | sentence_commit_min_evidence | `30` |
-| `parallel_workers` | parallel_workers | — | `1` |
+| `parallel_workers` | parallel_workers | parallel_workers | `1` |
 | `punctuation` | punctuation | punctuation | `model` |
 | `punct_model_path` | punct_model_path | punct_model | `configs/punct_ja_conv.bin` |
 | `dictionary_path` | dictionary_path | dictionary | `""` |

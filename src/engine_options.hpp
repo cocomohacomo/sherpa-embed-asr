@@ -68,6 +68,11 @@ struct EngineOptionsNative {
    * ASR_EVENT_LLM_CONTEXT JSON record after every final (output only;
    * docs/LLM_INTERFACE.md). The kana reading is the host's. */
   bool llm_context{};
+  /* python parallel_workers: 1 = finals on the caller's thread (push_pcm
+   * returns after them); anything else = one worker thread makes them in
+   * stream order (push_pcm returns at once, partials skip while finals
+   * wait). The C++ engine does not decode pieces in parallel. */
+  int32_t parallel_workers{};
   double llm_low_logprob{};
   /* python short_text_min_logprob / short_text_max_chars: drop an ASR result
    * of <= max chars whose mean token log-prob is below min (noise heard as

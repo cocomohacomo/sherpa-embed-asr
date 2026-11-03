@@ -20,6 +20,9 @@ Differences from the Python engine (C ABI as of this version):
   and punctuation wall times from ``asr_engine_stats_json``.
 * ``_dictionary``: the C++ dictionary (``asr_dictionary_apply``) on the
   same file.
+* ``parallel_workers`` != 1: the C++ engine makes the finals on one worker
+  thread (stream order); their events reach ``on_event`` from that thread,
+  ``push_pcm`` returns at once, ``drain`` / ``pending_seconds`` as in python.
 * LLM interface (``llm_context``): the C++ engine writes the records
   (``asr_engine_llm_session_json``, ``ASR_EVENT_LLM_CONTEXT``); the kana
   ``reading`` is added here (``llm_context_reading`` /
@@ -138,6 +141,10 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_version.restype = ctypes.c_char_p
         lib.asr_engine_stats_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
         lib.asr_engine_stats_json.restype = ctypes.c_int
+        lib.asr_engine_drain.argtypes = [ctypes.c_void_p]
+        lib.asr_engine_drain.restype = ctypes.c_int
+        lib.asr_engine_pending_sec.argtypes = [ctypes.c_void_p]
+        lib.asr_engine_pending_sec.restype = ctypes.c_double
         lib.asr_engine_llm_session_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
         lib.asr_engine_llm_session_json.restype = ctypes.c_int
         lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
@@ -219,6 +226,10 @@ class NativeStreamingAsr:
         # speaker, overlaps): held so the final gets its overlap ranges and
         # id like python.
         self._pending: list[dict] = []
+        # Events arrive on the caller's thread (parallel_workers = 1) or the
+        # C++ finalization worker's: the regrouping state is guarded.
+        self._ev_lock = threading.RLock()
+        self._async = int(getattr(self.config, "parallel_workers", 1)) != 1
         self._llm_reading: Optional[Callable[[str], str]] = None
         self._relabel: list[dict] = []
         self._runtime: dict[str, Any] = {}
@@ -412,7 +423,8 @@ class NativeStreamingAsr:
             rc = self._lib.asr_engine_push_pcm(
                 self._handle, pcm.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), int(pcm.size)
             )
-            self._flush_pending()
+            if not self._async:  # async: the worker may be inside a final's events
+                self._flush_pending()
             self._check(rc, "push_pcm")
 
     def flush(self) -> None:
@@ -424,7 +436,20 @@ class NativeStreamingAsr:
             self._check(rc, "flush")
 
     def drain(self) -> None:
-        """Python-engine API: the C++ engine finalizes synchronously."""
+        """Wait until every queued final has been emitted (parallel_workers != 1)."""
+        if self._handle is None:
+            return
+        with self._lock:
+            rc = self._lib.asr_engine_drain(self._handle)
+            self._flush_pending()
+            self._check(rc, "drain")
+
+    @property
+    def pending_seconds(self) -> float:
+        """Audio finalized by VAD but not yet emitted (worker queue)."""
+        if self._handle is None:
+            return 0.0
+        return float(self._lib.asr_engine_pending_sec(self._handle))
 
     def reset(self) -> None:
         if self._handle is None:
@@ -472,13 +497,15 @@ class NativeStreamingAsr:
             cb(ev)
 
     def _flush_pending(self) -> None:
-        pending, self._pending = self._pending, []
-        for ev in pending:
-            self._emit(ev)
+        with self._ev_lock:
+            pending, self._pending = self._pending, []
+            for ev in pending:
+                self._emit(ev)
 
     def _on_native_event(self, ptr, _user) -> None:  # noqa: ANN001
         try:
-            self._handle_event(ptr.contents)
+            with self._ev_lock:
+                self._handle_event(ptr.contents)
         except BaseException as exc:  # noqa: BLE001 — never unwind into C
             if self._error is None:
                 self._error = exc

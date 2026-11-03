@@ -126,6 +126,41 @@ class NativeEngineTests(unittest.TestCase):
                     self.assertTrue(any(e["dictionary_edits"] for e in ctx))
                     self.assertEqual(nat, py)
 
+    def test_async_finalization_gives_the_same_events(self) -> None:
+        """parallel_workers != 1 (ported to C++): finals on a worker thread,
+        same events as the serial engine (partials off: they are skipped
+        while finals wait, as in python)."""
+        import threading
+
+        pcm = _burst()
+        for name in ("asr_diarization.json", "asr_default.json"):
+            with self.subTest(config=name):
+                serial, e1 = _run(NativeStreamingAsr, _cfg(name, emit_partials=False, llm_context=True,
+                                                           llm_context_reading="off"), pcm, root=REPO)
+                e1.close()
+                threads: set = set()
+                events: list[dict] = []
+                cfg = _cfg(name, emit_partials=False, llm_context=True, llm_context_reading="off",
+                           parallel_workers=0)
+
+                def on_event(ev: dict) -> None:
+                    threads.add(threading.get_ident())
+                    events.append(ev)
+
+                eng = NativeStreamingAsr(cfg, on_event=on_event, root=REPO)
+                eng.init()
+                for i in range(0, pcm.size, 1600):
+                    eng.push_pcm(pcm[i : i + 1600])
+                self.assertGreaterEqual(eng.pending_seconds, 0.0)
+                eng.drain()
+                self.assertEqual(eng.pending_seconds, 0.0)
+                eng.flush()
+                eng.close()
+                self.assertIn(threading.get_ident(), threads)  # engine_ready / llm_session
+                self.assertGreater(len(threads), 1)  # finals came from the worker
+                strip = lambda evs: [_norm(e) for e in evs if e["type"] != "metrics"]  # noqa: E731
+                self.assertEqual(strip(events), strip(serial))
+
     def test_ready_event_metrics_and_stage_times(self) -> None:
         events, eng = _run(NativeStreamingAsr, _cfg("asr_diarization.json", emit_partials=True), _burst(), root=REPO)
         ready = next(e for e in events if e.get("text") == "engine_ready")

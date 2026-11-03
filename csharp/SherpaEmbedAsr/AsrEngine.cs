@@ -150,6 +150,20 @@ public sealed class AsrEngine : IDisposable
         }
     }
 
+    /// <summary>Option parallel_workers != 1: wait until every queued final has been
+    /// emitted (events of finals then come from the engine's worker thread).</summary>
+    public void Drain()
+    {
+        ThrowIfDisposed();
+        if (NativeMethods.asr_engine_drain(_handle) != 0)
+        {
+            throw new InvalidOperationException($"asr_engine_drain failed: {LastError}");
+        }
+    }
+
+    /// <summary>Audio (s) queued for the finalization worker, not yet emitted.</summary>
+    public double PendingSeconds => NativeMethods.asr_engine_pending_sec(_handle);
+
     /// <summary>llm_session record (JSON: schema, language, ASR model, term
     /// dictionary); send it once before the LlmContext events.</summary>
     public string LlmSessionJson()
