@@ -150,6 +150,21 @@ public sealed class AsrEngine : IDisposable
         }
     }
 
+    /// <summary>llm_session record (JSON: schema, language, ASR model, term
+    /// dictionary); send it once before the LlmContext events.</summary>
+    public string LlmSessionJson()
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_llm_session_json(_handle, null, 0);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_llm_session_json failed: {LastError}");
+        }
+        var buf = new byte[n + 1];
+        NativeMethods.asr_engine_llm_session_json(_handle, buf, buf.Length);
+        return Encoding.UTF8.GetString(buf, 0, n);
+    }
+
     /// <summary>Forget the collected transcript (new meeting).</summary>
     public void ClearTranscript()
     {

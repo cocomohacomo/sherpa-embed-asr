@@ -49,8 +49,8 @@ Python のハーネス（`AsrHarnessConfig.from_json` / `from_dict`）も C++ �
 Python / C++ / 部品の既定の食い違い・設定ファイルが既定を書き直していないこと・この一覧が最新であることを検出する。
 
 ## C++ が対応していない項目
-`parallel_workers`, `partial_growth`, `polish_residency`, `llm_context*`（移植中。docs/ENGINE.md）
-（Python ハーネス専用。テストの `PYTHON_ONLY` で管理）。
+`parallel_workers`（移植中。docs/ENGINE.md）と `llm_context_reading`（かな読みはホスト側で付ける。
+C++ は `reading: null` を出し、NativeStreamingAsr / C# ホストが埋める）。テストの `PYTHON_ONLY` で管理。
 
 ## 設定の一覧
 `—` はその言語に無い設定。真偽は `true` / `false`、`null` は無効（例: 短文フィルタ off）。
@@ -141,8 +141,8 @@ Python / C++ / 部品の既定の食い違い・設定ファイルが既定を�
 | `hotwords_score` | hotwords_score | hotwords_score | `4.0` |
 | `max_active_paths` | max_active_paths | max_active_paths | `8` |
 | `debug` | debug | AsrConfig.debug | `false` |
-| `llm.context` | llm_context | — | `false` |
-| `llm.low_logprob` | llm_context_low_logprob | — | `-1.0` |
+| `llm.context` | llm_context | llm_context | `false` |
+| `llm.low_logprob` | llm_context_low_logprob | llm_low_logprob | `-1.0` |
 | `llm.reading` | llm_context_reading | — | `auto` |
 | `diarization.pause_change_threshold` | — | pause_change_threshold | `0.0` |
 | `diarization.relabel_min_cluster_sec` | — | relabel_min_cluster_sec | `15.0` |

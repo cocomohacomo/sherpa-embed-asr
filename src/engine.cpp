@@ -10,6 +10,7 @@
 #include "sherpa_embed_asr/install_root.hpp"
 #include "sherpa_embed_asr/config.hpp"
 #include "engine_options.hpp"
+#include "llm_context.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 
 #ifndef SHERPA_EMBED_ASR_HAS_SHERPA
@@ -408,7 +409,8 @@ void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
 int32_t Engine::DiarizationSpeakerCount() const { return diarizer_ ? diarizer_->SpeakerCount() : 0; }
 
 std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
-                           std::vector<float>* char_times) {
+                           std::vector<float>* char_times, std::vector<AsrToken>* tokens) {
+  if (tokens) tokens->clear();
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   (void)audio;
   (void)n;
@@ -464,6 +466,22 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
       ts.push_back(std::max(0.f, r->timestamps[i] - lead_sec));
     }
     *char_times = CharStartTimes(toks, ts);
+  }
+  /* python _run_asr_detail tokens: (token, start - lead, logprob) */
+  if (tokens && !dropped && r && r->timestamps && r->tokens_arr) {
+    const double lead = static_cast<double>(lead_n) / kSampleRate;
+    for (int32_t i = 0; i < r->count; ++i) {
+      AsrToken t;
+      t.text = r->tokens_arr[i] ? r->tokens_arr[i] : "";
+      t.t = std::max(0.0, static_cast<double>(r->timestamps[i]) - lead);
+#if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
+      if (r->ys_log_probs) {
+        t.has_logprob = true;
+        t.logprob = r->ys_log_probs[i];
+      }
+#endif
+      tokens->push_back(std::move(t));
+    }
   }
   SherpaOnnxDestroyOfflineRecognizerResult(r);
   SherpaOnnxDestroyOfflineStream(stream);
@@ -526,20 +544,26 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   double wall = 0.0;
   std::vector<float> times;
   std::string raw;
+  const bool llm = impl_->opt.llm_context;
+  std::vector<AsrToken> own_tokens;
+  const std::vector<AsrToken>* tokens = &own_tokens;
   if (pre) {
     raw = pre->text;
     times = pre->times;
     wall = pre->wall;
+    tokens = &pre->tokens;
   } else {
-    raw = RunAsr(audio, n, &wall, &times);
+    raw = RunAsr(audio, n, &wall, &times, llm ? &own_tokens : nullptr);
   }
   std::string text;
   /* Same order as python _postprocess_text. */
   const TermDictionaryNative& dict = impl_->dictionary;
+  std::vector<DictEdit> edits;
+  std::vector<DictEdit>* ed = llm ? &edits : nullptr;
   const auto punct_t0 = std::chrono::steady_clock::now();
-  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end));
-  else if (impl_->opt.punctuation >= 1 && !cut_end) text = PunctuateRule(dict.Apply(raw));
-  else text = dict.Apply(TrimAscii(raw));
+  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end), ed);
+  else if (impl_->opt.punctuation >= 1 && !cut_end) text = PunctuateRule(dict.Apply(raw, ed));
+  else text = dict.Apply(TrimAscii(raw), ed);
   if (impl_->opt.punctuation >= 1)
     stats_.punctuation_wall_sec +=
         std::chrono::duration<double>(std::chrono::steady_clock::now() - punct_t0).count();
@@ -611,6 +635,39 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   tseg.backchannel = bc;
   transcript_.AddFinal(std::move(tseg));
   Emit(ev);
+  if (llm) {
+    /* python _emit_llm_context: right after its final (same id) */
+    LlmFinal f;
+    f.id = ++llm_final_id_;
+    f.t0 = t0;
+    f.t1 = t1;
+    f.speech_t0 = speech_t0;
+    f.speech_t1 = speech_t1;
+    f.speaker = diarizer_ ? &spk : nullptr;
+    f.overlapped = !ov_t.empty();
+    f.backchannel = bc;
+    f.cut_end = cut_end;
+    f.text = text;
+    f.raw_text = raw;
+    f.tokens = tokens;
+    f.token_t0 = t0;
+    f.low_logprob = impl_->opt.llm_low_logprob;
+    f.edits = std::move(edits);
+    f.punctuation = impl_->opt.punctuation == 2 ? "model" : (impl_->opt.punctuation == 1 ? "rule" : "off");
+    f.numerals = impl_->opt.numerals_digits ? "digits" : "kanji";
+    const std::string json = LlmContextJson(f);
+    AsrEvent le{};
+    le.type = ASR_EVENT_LLM_CONTEXT;
+    le.text = json.c_str();
+    le.t0_sec = t0;
+    le.t1_sec = t1;
+    le.speech_t0_sec = speech_t0;
+    le.speech_t1_sec = speech_t1;
+    le.spk_id = ev.spk_id;
+    le.turn_index = -1;
+    le.speaker_count = speaker_count;
+    Emit(le);
+  }
 
   if (diarizer_) {
     AsrEvent se = ev;
@@ -699,7 +756,8 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   std::vector<Decoded> split;
   if (impl_->opt.segment_decode && pieces.size() > 1) {
     Decoded whole;
-    whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times);
+    whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
+                        impl_->opt.llm_context ? &whole.tokens : nullptr);
     if (whole.text.empty() || !whole.times.empty()) {
       split.resize(pieces.size());
       std::vector<std::u32string> texts(pieces.size());
@@ -727,6 +785,14 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
         split[i].text = U32ToUtf8(u.substr(a, b - a));
         split[i].wall = whole.wall * std::max(1, pieces[i].hi - pieces[i].lo) / total;
       }
+      /* tokens follow the characters' start-time rule (python _split_segment) */
+      k = 0;
+      for (const AsrToken& t : whole.tokens) {
+        while (k + 1 < pieces.size() && t.t + impl_->opt.asr_split_shift_sec >= pieces[k].hi / sr) ++k;
+        AsrToken u = t;
+        u.t = t.t - pieces[k].lo / sr;
+        split[k].tokens.push_back(std::move(u));
+      }
     }
   }
   /* python _retract_textless_speakers: a speaker this job created whose
@@ -737,7 +803,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
       split.resize(pieces.size());
       for (size_t i = 0; i < pieces.size(); ++i)
         split[i].text = RunAsr(audio.data() + pieces[i].lo, pieces[i].hi - pieces[i].lo, &split[i].wall,
-                               &split[i].times);
+                               &split[i].times, impl_->opt.llm_context ? &split[i].tokens : nullptr);
     }
     int32_t retracted = 0;
     std::vector<std::pair<std::string, int32_t>> movable = created;
@@ -1198,6 +1264,15 @@ bool Engine::SetRuntimeOptions(const char* options) {
   std::string unknown;
   ParseOptions(text.c_str(), &impl_->opt, &unknown);
   return true;
+}
+
+std::string Engine::LlmSessionJson() const {
+  if (!impl_) return {};
+  std::string name = impl_->model_dir;
+  while (!name.empty() && (name.back() == '/' || name.back() == '\\')) name.pop_back();
+  const size_t cut = name.find_last_of("/\\");
+  if (cut != std::string::npos) name = name.substr(cut + 1);
+  return sherpa_embed_asr::LlmSessionJson("ja", name, &impl_->dictionary, kSampleRate);
 }
 
 bool Engine::Reset() {

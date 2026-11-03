@@ -26,6 +26,11 @@ namespace sherpa_embed_asr {
  *  per-term scores, alias replacement, kana-reading → term, katakana fuzzy.
  *  Input: suite JSON (list of {term, reading, aliases, boost} / strings /
  *  {"terms": [...]}) or CSV / TSV rows "term,reading,alias1|alias2,boost". */
+/* One replacement the dictionary made (python TermDictionary.apply_traced). */
+struct DictEdit {
+  std::string from, to, kind; /* kind: alias | reading | fuzzy */
+};
+
 class TermDictionaryNative {
  public:
   /** Format from the extension (.json / .csv / .tsv), content otherwise. */
@@ -33,20 +38,26 @@ class TermDictionaryNative {
   /** fmt: "auto" | "json" | "csv" | "tsv". */
   bool LoadFromString(const std::string& text, std::string* error, const std::string& fmt = "auto");
   bool Loaded() const { return loaded_; }
-  std::string Apply(const std::string& text) const;
+  /** Replacements in order of passes (alias, reading, fuzzy) go to *edits
+   *  when given (python apply_traced). */
+  std::string Apply(const std::string& text, std::vector<DictEdit>* edits = nullptr) const;
   /** Hotwords text: one "term :score" line per term whose characters are all
    *  in @p vocab; score = boost, else base * length factor (python
    *  TermDictionary.hotword_score). */
   std::string Hotwords(const std::unordered_set<char32_t>& vocab, double base_score) const;
   const std::vector<std::u32string>& Terms() const { return terms_; }
 
- private:
   struct Entry {
     std::u32string term, reading;
     std::vector<std::u32string> aliases;
     bool has_boost = false;
     double boost = 0.0;
   };
+  /** Entries in file order (python TermDictionary.entries; llm_session). */
+  const std::vector<Entry>& Entries() const { return entries_; }
+
+ private:
+  std::vector<Entry> entries_;
   bool Build(const std::vector<Entry>& entries);
   bool loaded_ = false;
   std::vector<std::u32string> terms_;

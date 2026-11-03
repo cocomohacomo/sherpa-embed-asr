@@ -20,6 +20,10 @@ Differences from the Python engine (C ABI as of this version):
   and punctuation wall times from ``asr_engine_stats_json``.
 * ``_dictionary``: the C++ dictionary (``asr_dictionary_apply``) on the
   same file.
+* LLM interface (``llm_context``): the C++ engine writes the records
+  (``asr_engine_llm_session_json``, ``ASR_EVENT_LLM_CONTEXT``); the kana
+  ``reading`` is added here (``llm_context_reading`` /
+  :meth:`NativeStreamingAsr.set_llm_reading_provider`), like a C# host would.
 """
 
 from __future__ import annotations
@@ -39,7 +43,7 @@ from .metrics import RtfAccumulator
 
 EVENT_NAMES = {
     1: "partial", 2: "final", 3: "speaker", 4: "polished", 5: "metrics",
-    6: "error", 7: "turn", 8: "overlap", 9: "relabel",
+    6: "error", 7: "turn", 8: "overlap", 9: "relabel", 10: "llm_context",
 }
 POLISH_LEVELS = {"off": 0, "keba": 1, "a": 1, "filler": 2, "b": 2, "normalize": 3, "c": 3, "seibun": 3,
                  "summarize": 4, "summary": 4, "clean": 5, "formal": 6}
@@ -134,6 +138,8 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_version.restype = ctypes.c_char_p
         lib.asr_engine_stats_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
         lib.asr_engine_stats_json.restype = ctypes.c_int
+        lib.asr_engine_llm_session_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
+        lib.asr_engine_llm_session_json.restype = ctypes.c_int
         lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
         lib.asr_dictionary_apply.restype = ctypes.c_int
         _LIBS[key] = lib
@@ -209,9 +215,11 @@ class NativeStreamingAsr:
         self._handle: Optional[int] = None
         self._cb = _CALLBACK(self._on_native_event)  # keep alive
         self._error: Optional[BaseException] = None
-        # A diarized final, its speaker event and the overlap events after it
-        # (C++ order): held so the final gets its overlap ranges like python.
+        # A final and the events C++ sends right after it (llm_context,
+        # speaker, overlaps): held so the final gets its overlap ranges and
+        # id like python.
         self._pending: list[dict] = []
+        self._llm_reading: Optional[Callable[[str], str]] = None
         self._relabel: list[dict] = []
         self._runtime: dict[str, Any] = {}
         self._lock = threading.RLock()
@@ -317,6 +325,25 @@ class NativeStreamingAsr:
                 "native_ignored": ignored,
             }
         )
+        if self.config.llm_context:
+            from .llm_context import default_reading_provider
+
+            if (self.config.llm_context_reading or "off").lower() == "auto":
+                self._llm_reading = default_reading_provider()
+            self._emit(self.llm_session())
+
+    def llm_session(self) -> dict:
+        """The ``llm_session`` record (C++ ``asr_engine_llm_session_json``)."""
+        n = self._lib.asr_engine_llm_session_json(self._handle, None, 0)
+        if n < 0:
+            raise RuntimeError("asr_engine_llm_session_json failed")
+        buf = ctypes.create_string_buffer(n + 1)
+        self._lib.asr_engine_llm_session_json(self._handle, buf, n + 1)
+        return json.loads(buf.raw[:n].decode("utf-8"))
+
+    def set_llm_reading_provider(self, provider: Optional[Callable[[str], str]]) -> None:
+        """Kana reading for llm_context (``str -> str``, None = off)."""
+        self._llm_reading = provider
 
     def _display_hotwords(self, codes: set[str]) -> str:
         """The hotword lines the C++ engine builds (same rules as python;
@@ -462,7 +489,7 @@ class NativeStreamingAsr:
             f = self._pending[0]
             f["overlap_ranges"].append([e.t0_sec, e.t1_sec])
             f["overlap_speakers"].append(_s(e.spk_id) or None)
-        elif not (kind == "speaker" and len(self._pending) == 1):
+        elif kind not in ("llm_context", "speaker"):
             self._flush_pending()
         dia = self.diarizer is not None
         if kind == "final":
@@ -478,9 +505,22 @@ class NativeStreamingAsr:
                 spk = _s(e.spk_id) or None
                 ev.update(speaker=spk, spk_id=spk, overlapped=bool(e.overlapped), overlap_ranges=[],
                           overlap_speakers=[], backchannel=bool(e.backchannel))
-                self._pending = [ev]  # speaker + overlap events follow
+            if dia or self.config.llm_context:
+                self._pending = [ev]  # llm_context / speaker / overlap events follow
             else:
                 self._emit(ev)
+        elif kind == "llm_context":
+            rec = json.loads(_s(e.text))
+            if self._llm_reading is not None and rec.get("raw_text"):
+                try:
+                    rec["reading"] = self._llm_reading(rec["raw_text"])
+                except Exception:  # noqa: BLE001 — optional enrichment
+                    rec["reading"] = None
+            if self._pending and self._pending[0]["type"] == "final":
+                self._pending[0]["id"] = rec["id"]
+                self._pending.append(rec)
+            else:
+                self._emit(rec)
         elif kind == "partial":
             sample = self.metrics.add(audio_sec=e.audio_sec, wall_sec=e.wall_sec, text=_s(e.text), is_final=False)
             self.metrics.partial_wall_sec += float(e.wall_sec)

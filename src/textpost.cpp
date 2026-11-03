@@ -385,6 +385,7 @@ bool TermDictionaryNative::LoadFromString(const std::string& text_in, std::strin
 }
 
 bool TermDictionaryNative::Build(const std::vector<Entry>& entries) {
+  entries_ = entries;
   terms_.clear();
   aliases_.clear();
   fuzzy_.clear();
@@ -454,8 +455,11 @@ std::u32string TermDictionaryNative::FuzzyRun(const std::u32string& run) const {
   return (best == nullptr || tie) ? run : *best;
 }
 
-std::string TermDictionaryNative::Apply(const std::string& text) const {
+std::string TermDictionaryNative::Apply(const std::string& text, std::vector<DictEdit>* edits) const {
   if (!loaded_ || text.empty()) return text;
+  auto rec = [&](const char* kind, const std::u32string& from, const std::u32string& to) {
+    if (edits && from != to) edits->push_back({U32ToUtf8(from), U32ToUtf8(to), kind});
+  };
   const std::u32string in = Utf8ToU32(text);
   std::u32string out;
   if (aliases_.empty()) {
@@ -473,6 +477,7 @@ std::string TermDictionaryNative::Apply(const std::string& text) const {
         if (AllOf(al, IsKatakanaBlock) && ((prev && IsKatakanaBlock(prev)) || (next && IsKatakanaBlock(next))))
           continue;
         out += a.second;
+        rec("alias", al, a.second);
         i += al.size();
         hit = true;
         break;
@@ -499,6 +504,7 @@ std::string TermDictionaryNative::Apply(const std::string& text) const {
           continue;
         }
         res += r.second;
+        rec("reading", key, r.second);
         i += key.size();
         hit = true;
         break;
@@ -516,7 +522,9 @@ std::string TermDictionaryNative::Apply(const std::string& text) const {
       }
       size_t j = i;
       while (j < out.size() && IsKatakanaRunChar(out[j])) ++j;
-      res += FuzzyRun(out.substr(i, j - i));
+      const std::u32string run = out.substr(i, j - i), fixed = FuzzyRun(run);
+      res += fixed;
+      rec("fuzzy", run, fixed);
       i = j;
     }
     out.swap(res);

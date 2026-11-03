@@ -64,6 +64,11 @@ struct EngineOptionsNative {
    * without a request (python PolishConfig.residency / idle_unload_sec) */
   bool polish_lazy_unload{};
   double polish_idle_unload_sec{};
+  /* LLM interface (python llm_context / llm_context_low_logprob): one
+   * ASR_EVENT_LLM_CONTEXT JSON record after every final (output only;
+   * docs/LLM_INTERFACE.md). The kana reading is the host's. */
+  bool llm_context{};
+  double llm_low_logprob{};
   /* python short_text_min_logprob / short_text_max_chars: drop an ASR result
    * of <= max chars whose mean token log-prob is below min (noise heard as
    * 「うん」). Needs ys_log_probs in the sherpa C API; >= 0 = off. */

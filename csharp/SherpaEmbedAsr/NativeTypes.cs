@@ -16,6 +16,9 @@ public enum AsrEventType
     Overlap = 8,
     /// <summary>Phase 17 session re-labeling: SpkId = corrected, OtherSpkId = live.</summary>
     Relabel = 9,
+    /// <summary>Option llm_context=1: right after each final, Text = llm_context JSON
+    /// (docs/LLM_INTERFACE.md; "reading" is null, the host adds a kana reading).</summary>
+    LlmContext = 10,
 }
 
 /// <summary>Async LLM polish levels (off Zipformer hot path).</summary>

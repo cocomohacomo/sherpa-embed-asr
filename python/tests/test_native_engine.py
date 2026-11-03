@@ -103,6 +103,29 @@ class NativeEngineTests(unittest.TestCase):
                 self.assertTrue(any(e["type"] == "final" for e in py))
                 self.assertEqual(nat, py)
 
+    def test_same_llm_records_as_the_python_engine(self) -> None:
+        """llm_session / llm_context (ported to C++): same records, same ids."""
+        from sherpa_embed_asr.pipeline import SimulateStreamingAsr
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "terms.csv"
+            # 「です」→「デス」: a dictionary edit in most finals
+            path.write_text("用語,読み,別名\nデス,です,です\n", encoding="utf-8")
+            for name in ("asr_diarization.json", "asr_default.json"):
+                with self.subTest(config=name):
+                    cfg = _cfg(name, llm_context=True, llm_context_reading="off", dictionary_path=str(path),
+                               llm_context_low_logprob=-0.3)
+                    py, e1 = _run(SimulateStreamingAsr, cfg, _burst())
+                    nat, e2 = _run(NativeStreamingAsr, cfg, _burst(), root=REPO)
+                    e1.close()
+                    e2.close()
+                    py = [_norm(e) for e in py if e["type"] != "metrics"]
+                    nat = [_norm(e) for e in nat if e["type"] != "metrics"]
+                    ctx = [e for e in py if e["type"] == "llm_context"]
+                    self.assertTrue(ctx and ctx[0]["tokens"])
+                    self.assertTrue(any(e["dictionary_edits"] for e in ctx))
+                    self.assertEqual(nat, py)
+
     def test_ready_event_metrics_and_stage_times(self) -> None:
         events, eng = _run(NativeStreamingAsr, _cfg("asr_diarization.json", emit_partials=True), _burst(), root=REPO)
         ready = next(e for e in events if e.get("text") == "engine_ready")

@@ -21,6 +21,15 @@ namespace sherpa_embed_asr {
 
 struct TurnEventNative;
 
+/* One decoder token for the LLM interface: text, start (s, on the decoded
+ * audio's clock), log-prob (when the sherpa C API gives ys_log_probs). */
+struct AsrToken {
+  std::string text;
+  double t = 0.0;
+  bool has_logprob = false;
+  double logprob = 0.0;
+};
+
 struct EngineStats {
   double audio_sec_total = 0.0;
   double wall_sec_total = 0.0;
@@ -73,12 +82,15 @@ class Engine {
   void SetLastError(std::string message) { last_error_ = std::move(message); }
   const EngineStats& Stats() const { return stats_; }
   double Rtf() const;
+  /** llm_session record (JSON; python StreamingAsr.llm_session). */
+  std::string LlmSessionJson() const;
 
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
   std::string last_error_;
   EngineStats stats_;
+  int64_t llm_final_id_ = 0; /* llm_context ids (python _final_id; not reset) */
   AsrEventCallback callback_ = nullptr;
   void* user_data_ = nullptr;
   std::mutex emit_mu_;
@@ -104,14 +116,18 @@ class Engine {
     std::string text;
     std::vector<float> times;
     double wall = 0.0;
+    std::vector<AsrToken> tokens; /* llm_context only (start on this audio's clock) */
   };
   void EmitFinal(const float* audio, int32_t n, double t0, double t1,
                  double speech_t0, double speech_t1, const std::string& spk,
                  const std::vector<OverlapRange>& overlaps, double base_t0,
                  int32_t speaker_count, const Decoded* pre = nullptr,
                  bool cut_end = false);
+  /* tokens: decoder tokens for llm_context (empty when the text was
+   * dropped or the model gives no timestamps). */
   std::string RunAsr(const float* audio, int32_t n, double* wall_sec,
-                     std::vector<float>* char_times = nullptr);
+                     std::vector<float>* char_times = nullptr,
+                     std::vector<AsrToken>* tokens = nullptr);
   void MaybeEarlyCommit(int64_t end);
   /* Forced VAD cut at max_speech_sec (python _limit_vad_segment). */
   void LimitVadSegment(bool detected);

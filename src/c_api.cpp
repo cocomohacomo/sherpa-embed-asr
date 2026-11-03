@@ -297,6 +297,13 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
   return CopyOut(buf, out, out_len);
 }
 
+ASR_API int asr_engine_llm_session_json(const AsrEngine* engine, char* out, int32_t out_len) {
+  if (!engine) {
+    return -1;
+  }
+  return CopyOut(engine->core.LlmSessionJson(), out, out_len);
+}
+
 ASR_API const char* asr_engine_last_error(const AsrEngine* engine) {
   if (!engine) {
     return "null engine";

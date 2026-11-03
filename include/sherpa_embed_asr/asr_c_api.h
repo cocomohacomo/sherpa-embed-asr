@@ -38,11 +38,16 @@ typedef enum AsrEventType {
   ASR_EVENT_OVERLAP = 8,   /* second simultaneous voice (Phase 12/14):
                               spk_id = partner (may be NULL/""),
                               other_spk_id = primary, t0/t1 = range */
-  ASR_EVENT_RELABEL = 9    /* Phase 17 session re-labeling, one event per
+  ASR_EVENT_RELABEL = 9,   /* Phase 17 session re-labeling, one event per
                               labeled piece: t0/t1 = piece, spk_id = corrected
                               id, other_spk_id = live id, turn_index = piece
                               index, speaker_count = pieces in this batch,
                               text = "live" (periodic, Phase 19) or "final" */
+  ASR_EVENT_LLM_CONTEXT = 10 /* option llm_context=1: right after each final,
+                              text = llm_context JSON record (schema
+                              sherpa-embed-asr.llm-context/1, docs/
+                              LLM_INTERFACE.md; "reading" is null, a host
+                              adds the kana reading). Output only. */
 } AsrEventType;
 
 /*
@@ -241,6 +246,12 @@ ASR_API double asr_engine_rtf(const AsrEngine* engine);
  *  the full length (call with out = NULL to size), -1 on error. */
 ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t out_len);
 ASR_API int64_t asr_engine_segment_count(const AsrEngine* engine);
+
+/** llm_session record of the engine as JSON (schema, language, ASR model,
+ *  term dictionary; docs/LLM_INTERFACE.md), same buffer rules as
+ *  asr_engine_stats_json. A host sends it once before the llm_context
+ *  events. */
+ASR_API int asr_engine_llm_session_json(const AsrEngine* engine, char* out, int32_t out_len);
 
 /* Diarization: unbounded online clustering (soft_cap = RSS guard only). */
 ASR_API int asr_diarization_available(void);
