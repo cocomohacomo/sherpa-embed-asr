@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <set>
@@ -81,6 +82,37 @@ int32_t Quietest(const float* audio, int32_t n, int32_t center, int32_t radius,
     }
   }
   return lo + best + frame / 2;
+}
+
+/* python _pause_center: middle sample of the paused run nearest center
+ * (only runs overlapping center +- radius); -1 when there is none. */
+int32_t PauseCenter(const std::vector<bool>& mask, int32_t center, int32_t radius, int32_t frame) {
+  if (mask.empty() || frame <= 0) return -1;
+  const int32_t nf = static_cast<int32_t>(mask.size());
+  const int32_t lo = center - radius;
+  const int32_t f_lo = lo <= 0 ? 0 : lo / frame;
+  const int32_t f_hi = std::min(nf, (center + radius) / frame + 1);
+  int32_t best = -1;
+  int64_t best_d = -1;
+  int32_t i = f_lo;
+  while (i < f_hi) {
+    if (!mask[static_cast<size_t>(i)]) {
+      ++i;
+      continue;
+    }
+    int32_t a = i;
+    while (a > 0 && mask[static_cast<size_t>(a - 1)]) --a;
+    int32_t b = i;
+    while (b < nf && mask[static_cast<size_t>(b)]) ++b;
+    const int32_t mid = static_cast<int32_t>((static_cast<int64_t>(a) + b) * frame / 2);
+    const int64_t d = std::llabs(static_cast<int64_t>(mid) - center);
+    if (best_d < 0 || d < best_d) {
+      best = mid;
+      best_d = d;
+    }
+    i = b;
+  }
+  return best;
 }
 
 std::vector<float> MeanNormalized(const std::vector<std::vector<float>>& w,
@@ -787,8 +819,18 @@ std::vector<int32_t> OnlineSpeakerClusterer::ChangePoints(
     if (ok) cuts.push_back(c.second);
   }
   const int32_t hop = static_cast<int32_t>(opt_.change_hop_sec * sr);
+  const std::string& mode = opt_.change_cut;
+  const bool use_pause = mode == "pause" || mode == "pause_only";
+  const std::vector<bool> snap_mask =
+      use_pause ? PauseMask(audio, n, sr, opt_.change_snap_pause_sec, opt_.change_snap_db) : std::vector<bool>();
   std::vector<int32_t> snapped;
-  for (int32_t c : cuts) snapped.push_back(Quietest(audio, n, c, hop / 2, static_cast<int32_t>(0.02 * sr)));
+  for (int32_t c : cuts) {
+    const int32_t p = PauseCenter(snap_mask, c, hop / 2, frame);
+    if (p >= 0)
+      snapped.push_back(p);
+    else if (mode != "pause_only")
+      snapped.push_back(Quietest(audio, n, c, hop / 2, static_cast<int32_t>(0.02 * sr)));
+  }
   std::sort(snapped.begin(), snapped.end());
   std::vector<int32_t> out;
   int32_t prev = 0;

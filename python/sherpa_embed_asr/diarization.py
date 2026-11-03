@@ -87,6 +87,14 @@ class DiarizationConfig:
     pause_db: float = 30.0
     # Pieces shorter than this are never produced by a split.
     min_piece_sec: float = 1.0
+    # Where a change cut lands (docs/DIAR_CHANGE_SPLIT.md): "quietest" = the
+    # quietest 20 ms within +-hop/2 (often inside a word -> both sides wrote
+    # the split word); "pause" = the middle of a pause (>= change_snap_pause_sec
+    # below p90 - pause_db) within +-hop/2, else the quietest frame;
+    # "pause_only" = no cut without such a pause.
+    change_cut: str = "quietest"
+    change_snap_pause_sec: float = 0.1
+    change_snap_db: float = 30.0
     # Pieces shorter than this cannot open a new speaker (noisy emb).
     min_new_speaker_sec: float = 0.6
     # Pieces shorter than this do not update centroids.
@@ -963,11 +971,22 @@ class OnlineSpeakerClusterer:
         for _sim, b in sorted(cands):
             if all(abs(b - c) >= min_piece for c in cuts):
                 cuts.append(b)
-        # Snap to the quietest 20 ms frame within ±hop/2 of each cut.
+        # Snap each cut within ±hop/2: into a pause, or the quietest 20 ms.
         hop = int(cfg.change_hop_sec * sr)
-        snapped = sorted(
-            _quietest(audio, c, hop // 2, int(0.02 * sr)) for c in cuts
+        mode = (cfg.change_cut or "quietest").strip().lower()
+        snap_mask = (
+            _pause_mask(audio, sr, cfg.change_snap_pause_sec, cfg.change_snap_db)
+            if mode in ("pause", "pause_only")
+            else np.zeros(0, dtype=bool)
         )
+        snapped_raw: list[int] = []
+        for c in cuts:
+            p = _pause_center(snap_mask, c, hop // 2, frame)
+            if p >= 0:
+                snapped_raw.append(p)
+            elif mode != "pause_only":
+                snapped_raw.append(_quietest(audio, c, hop // 2, int(0.02 * sr)))
+        snapped = sorted(snapped_raw)
         out: list[int] = []
         prev = 0
         for c in snapped:
@@ -1184,6 +1203,36 @@ def _pause_mask(audio: np.ndarray, sr: int, min_sec: float, rel_db: float) -> np
             out[i:j] = True
         i = j
     return out
+
+
+def _pause_center(mask: np.ndarray, center: int, radius: int, frame: int) -> int:
+    """Middle sample of the paused run nearest ``center`` (-1: none).
+
+    ``mask`` is a per-frame :func:`_pause_mask`; only runs overlapping
+    ``center +- radius`` count.
+    """
+    if mask.size == 0 or frame <= 0:
+        return -1
+    f_lo = max(0, (center - radius) // frame)
+    f_hi = min(mask.size, (center + radius) // frame + 1)
+    best, best_d = -1, None
+    i = f_lo
+    while i < f_hi:
+        if not mask[i]:
+            i += 1
+            continue
+        a = i
+        while a > 0 and mask[a - 1]:
+            a -= 1
+        b = i
+        while b < mask.size and mask[b]:
+            b += 1
+        mid = (a + b) * frame // 2
+        d = abs(mid - center)
+        if best_d is None or d < best_d:
+            best, best_d = mid, d
+        i = b
+    return best
 
 
 def _quietest(audio: np.ndarray, center: int, radius: int, frame: int) -> int:

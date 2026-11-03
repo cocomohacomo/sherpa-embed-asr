@@ -139,10 +139,64 @@ class _Recognizer:
         pass
 
 
+class ChangeCutPlacementTests(unittest.TestCase):
+    """docs/DIAR_CHANGE_SPLIT.md: cuts go into pauses, never mid-word."""
+
+    def test_pause_center_picks_the_nearest_run(self) -> None:
+        from sherpa_embed_asr.diarization import _pause_center
+
+        frame = 320
+        mask = np.zeros(100, dtype=bool)
+        mask[10:14] = True  # run centre: frame 12
+        mask[40:50] = True  # run centre: frame 45
+        self.assertEqual(_pause_center(mask, 44 * frame, 10 * frame, frame), 45 * frame)
+        self.assertEqual(_pause_center(mask, 15 * frame, 4 * frame, frame), 12 * frame)
+        self.assertEqual(_pause_center(mask, 70 * frame, 5 * frame, frame), -1)
+        self.assertEqual(_pause_center(np.zeros(0, dtype=bool), 0, 10, frame), -1)
+
+    def _split(self, gap_sec: float, cut: str):  # noqa: ANN202
+        c = _clusterer(change_cut=cut, change_snap_pause_sec=0.1, change_snap_db=20.0)
+        gap = np.zeros(int(gap_sec * SR), np.float32)
+        pcm = np.concatenate([_tone(250, 3.0), gap, _tone(850, 3.0)])
+        return c.label_segment(pcm, 0.0, SR), pcm
+
+    def test_pause_only_cuts_inside_the_pause(self) -> None:
+        pieces, _ = self._split(0.3, "pause_only")
+        self.assertEqual(len(pieces), 2)
+        cut = pieces[1].start
+        self.assertGreaterEqual(cut, int(3.0 * SR))
+        self.assertLessEqual(cut, int(3.3 * SR))
+
+    def test_pause_only_does_not_cut_without_a_pause(self) -> None:
+        pieces, _ = self._split(0.0, "pause_only")
+        self.assertEqual(len(pieces), 1)
+        quiet, _ = self._split(0.0, "quietest")
+        self.assertEqual(len(quiet), 2)  # the old placement still splits
+
+
 class PipelineSplitTests(unittest.TestCase):
+    def test_product_default_cuts_only_in_pauses(self) -> None:
+        """docs/DIAR_CHANGE_SPLIT.md: split on, cuts only inside a pause."""
+        import json
+        from pathlib import Path
+
+        want = {"change_detection": True, "change_cut": "pause_only", "change_snap_pause_sec": 0.1, "change_snap_db": 20.0}
+        dia = AsrHarnessConfig(enable_diarization=True).diarization_config()
+        self.assertEqual({k: getattr(dia, k) for k in want}, want)
+        cfg_path = Path(__file__).resolve().parents[2] / "configs/asr_diarization.json"
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))["diarization"]
+        self.assertEqual({k: data[k] for k in want}, want)
+        dia = AsrHarnessConfig.from_json(cfg_path).diarization_config()
+        self.assertEqual({k: getattr(dia, k) for k in want}, want)
+
     def test_final_per_speaker_piece(self) -> None:
         cfg = AsrHarnessConfig(
             enable_diarization=True, emit_partials=False,
+            # Tones with no pause between them: the product cut placement
+            # (pause_only) would not split; test the piece tiling with the
+            # old quietest-frame placement.
+            diarization_change_detection=True,
+            diarization_change_cut="quietest",
             # raw_text counts samples fed to ASR: keep the tiling exact.
             asr_lead_pad_sec=0.0,
         )
