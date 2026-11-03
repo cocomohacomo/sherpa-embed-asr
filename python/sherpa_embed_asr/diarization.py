@@ -68,6 +68,14 @@ class DiarizationConfig:
     # own merge threshold.
     relabel_center: bool = False
     relabel_center_threshold: float = 0.2
+    # Live assignment also checks session-centred cosines once enough long
+    # pieces exist (the mean of the recorded long pieces is subtracted from
+    # the piece and every prototype). They may only split: joining needs the
+    # raw AND the centred cosine (docs/DIAR_SAME_GENDER.md).
+    live_center: bool = False
+    live_center_threshold: float = 0.2
+    live_center_sticky: float = 0.1
+    live_center_min_pieces: int = 6
     relabel_min_sec: float = 1.0
     relabel_max_items: int = 20000
     relabel_short_follow: bool = True
@@ -191,6 +199,10 @@ class OnlineSpeakerClusterer:
     _history: list = field(default_factory=list, init=False, repr=False)
     _micro: list = field(default_factory=list, init=False, repr=False)
     _last_live_relabel: float = field(default=0.0, init=False, repr=False)
+    # Running duration-weighted sum of long-piece embeddings (session mean).
+    _mu_sum: Optional[np.ndarray] = field(default=None, init=False, repr=False)
+    _mu_w: float = field(default=0.0, init=False, repr=False)
+    _mu_n: int = field(default=0, init=False, repr=False)
 
     # ------------------------------------------------------------------
     # state
@@ -206,6 +218,9 @@ class OnlineSpeakerClusterer:
         self._history.clear()
         self._micro.clear()
         self._last_live_relabel = 0.0
+        self._mu_sum = None
+        self._mu_w = 0.0
+        self._mu_n = 0
 
     @property
     def speaker_count(self) -> int:
@@ -263,9 +278,20 @@ class OnlineSpeakerClusterer:
 
         sims = self._similarities(emb)
         best_i = int(np.argmax(sims)) if sims.size else -1
-        best_sim = float(sims[best_i]) if best_i >= 0 else -1.0
+        sticky_thr = min(cfg.sticky_similarity, cfg.similarity_threshold)
+        # live_center: the session-centred cosine may only *split* — a voice
+        # joins a prototype when the raw AND the centred cosine pass. Alone,
+        # centring merged two English voices in a Chinese-majority meeting
+        # (it amplifies traits shared by a subgroup only).
+        centred = self._centred_similarities(emb)
+        joinable = sims >= cfg.similarity_threshold
+        if centred is not None:
+            joinable &= centred >= cfg.live_center_threshold
+            cand = np.where(joinable)[0]
+            if cand.size:
+                best_i = int(cand[np.argmax(centred[cand])])
 
-        if best_i >= 0 and best_sim >= cfg.similarity_threshold:
+        if best_i >= 0 and bool(joinable[best_i]):
             return self._update_proto(best_i, emb, t1, dur), None
 
         # Too short to trust (aizuchi, fragments): nearest established
@@ -293,15 +319,36 @@ class OnlineSpeakerClusterer:
         ):
             last_i = self._index_of(self._last_spk)
             if last_i >= 0:
-                sticky = min(cfg.sticky_similarity, cfg.similarity_threshold)
                 # A fail-open seed (zero centroid) adopts its first voice.
                 seed = not np.any(self._prototypes[last_i].centroid)
-                if seed or float(sims[last_i]) >= sticky:
+                ok = float(sims[last_i]) >= sticky_thr
+                if ok and centred is not None:
+                    ok = float(centred[last_i]) >= min(cfg.live_center_sticky, cfg.live_center_threshold)
+                if seed or ok:
                     return self._update_proto(last_i, emb, t1, dur), None
 
         if short:
             return self._touch_proto(best_i, t1), None
         return self._new_speaker(emb, t1, dur), None
+
+    def _centred_similarities(self, emb: np.ndarray) -> Optional[np.ndarray]:
+        """Cosines to the prototypes after removing the session mean, or None
+        (live_center off, too few long pieces, or a dimension mismatch)."""
+        cfg = self.config
+        if not cfg.live_center or self._mu_sum is None or self._mu_n < cfg.live_center_min_pieces:
+            return None
+        if self._mu_sum.size != emb.size or not self._prototypes:
+            return None
+        mu = self._mu_sum / self._mu_w
+        e = emb.astype(np.float64) - mu
+        e /= np.linalg.norm(e) + 1e-12
+        out = np.zeros(len(self._prototypes), dtype=np.float64)
+        for i, p in enumerate(self._prototypes):
+            if p.centroid.size != emb.size or not np.any(p.centroid):
+                continue
+            c = p.centroid.astype(np.float64) - mu
+            out[i] = float(np.dot(c / (np.linalg.norm(c) + 1e-12), e))
+        return out
 
     def _mixture(self, sims: np.ndarray) -> Optional[tuple[int, int]]:
         """Indices (best, second) when ``sims`` looks like two voices."""
@@ -428,6 +475,13 @@ class OnlineSpeakerClusterer:
             else:
                 self._micro.append(e.copy())
                 micro = len(self._micro) - 1
+        if micro >= 0:
+            w = max(1e-3, float(t1) - float(t0))
+            if self._mu_sum is None or self._mu_sum.size != e.size:
+                self._mu_sum, self._mu_w, self._mu_n = np.zeros_like(e), 0.0, 0
+            self._mu_sum = self._mu_sum + w * e
+            self._mu_w += w
+            self._mu_n += 1
         # [t0, t1, emb, emitted id, micro-cluster, current (corrected) id]
         self._history.append([float(t0), float(t1), e, spk, micro, spk])
 
@@ -436,63 +490,26 @@ class OnlineSpeakerClusterer:
 
         Live labels come from single-pass online clustering, which merges
         similar voices (same-gender, emotional speech) once a centroid has
-        drifted. Here average-linkage AHC over the streaming micro-clusters
-        sees every piece at once; short pieces then take the nearest
-        cluster. Cluster ids keep the online id with the most shared speech
-        (one-to-one), new clusters get fresh ids. Does not change the live
-        prototypes.
+        drifted. Here the long pieces are grouped (streaming micro-clusters,
+        or rebuilt on centred vectors), the groups merged (average-linkage
+        AHC or spectral), and short pieces follow their live id. Cluster ids
+        keep the online id with the most shared speech (one-to-one), new
+        clusters get fresh ids. Does not change the live prototypes.
         """
         cfg = self.config
         hist = self._history
         if not hist:
             return []
-        groups: list[list[int]] = [[] for _ in self._micro]
-        for i, h in enumerate(hist):
-            if h[4] >= 0:
-                groups[h[4]].append(i)
-        groups = [g for g in groups if g]
+        vec = self._relabel_vectors(hist)
+        groups, sums = self._relabel_groups(hist, vec)
         if not groups:
             return [(h[0], h[1], h[3], h[5]) for h in hist]
+        gid = [-1] * len(hist)
+        for g, members_ in enumerate(groups):
+            for i in members_:
+                gid[i] = g
         X = np.stack([hist[i][2] for g in groups for i in g])
-        sizes = np.array([len(g) for g in groups], dtype=np.float64)
-        vec = self._relabel_vectors(hist)
-        # Average linkage from the micro-cluster sums: mean member dot
-        # product = dot(sum_a, sum_b) / (n_a n_b) → O(m^2 d), not O(n^2 d).
-        if self._relabel_centred(hist):
-            M = np.stack([np.sum([vec[i] for i in g], axis=0) for g in groups])
-            merge_thr = cfg.relabel_center_threshold
-        else:
-            used = sorted({h[4] for h in hist if h[4] >= 0})
-            M = np.stack([np.asarray(self._micro[k], dtype=np.float64) for k in used])
-            merge_thr = cfg.relabel_threshold
-        B = M @ M.T
-        m = len(groups)
-        alive = list(range(m))
-        members = {a: [a] for a in range(m)}
-        while len(alive) > 1:
-            best, ba, bb = -9.0, -1, -1
-            for x in range(len(alive)):
-                a = alive[x]
-                for y in range(x + 1, len(alive)):
-                    b = alive[y]
-                    v = B[a, b] / (sizes[a] * sizes[b])
-                    if v > best:
-                        best, ba, bb = v, a, b
-            if best < merge_thr:
-                break
-            B[ba, :] += B[bb, :]
-            B[:, ba] += B[:, bb]
-            sizes[ba] += sizes[bb]
-            members[ba] += members.pop(bb)
-            alive.remove(bb)
-        cluster_of_group = {}
-        for c, a in enumerate(alive):
-            for g in members[a]:
-                cluster_of_group[g] = c
-        # groups follow micro-cluster order with empty ones removed
-        used_micro = sorted({h[4] for h in hist if h[4] >= 0})
-        micro_to_cluster = {k: cluster_of_group[gi] for gi, k in enumerate(used_micro)}
-        n_cl = len(alive)
+        cluster_of_group, n_cl = self._relabel_merge(groups, sums, hist)
         cent = np.zeros((n_cl, X.shape[1]))
         for gi, g in enumerate(groups):
             for i in g:
@@ -502,22 +519,22 @@ class OnlineSpeakerClusterer:
         # they follow where their live id went (by long-piece duration);
         # only ids without long pieces fall back to the nearest cluster.
         follow: dict[str, dict[int, float]] = {}
-        for h in hist:
-            if h[4] >= 0:
-                c = micro_to_cluster[h[4]]
+        for i, h in enumerate(hist):
+            if gid[i] >= 0:
+                c = cluster_of_group[gid[i]]
                 follow.setdefault(h[5], {})
                 follow[h[5]][c] = follow[h[5]].get(c, 0.0) + (h[1] - h[0])
         target = {
             spk: min(d.items(), key=lambda kv: (-kv[1], kv[0]))[0] for spk, d in follow.items()
         }
         assign = []
-        for h in hist:
-            if h[4] >= 0:
-                assign.append(micro_to_cluster[h[4]])
+        for i, h in enumerate(hist):
+            if gid[i] >= 0:
+                assign.append(cluster_of_group[gid[i]])
             elif cfg.relabel_short_follow and h[5] in target:
                 assign.append(target[h[5]])
             else:
-                assign.append(int(np.argmax(cent @ vec[len(assign)])))
+                assign.append(int(np.argmax(cent @ vec[i])))
         # cluster -> id: keep the online id sharing the most speech
         share: dict[tuple[int, str], float] = {}
         for h, c in zip(hist, assign):
@@ -539,6 +556,67 @@ class OnlineSpeakerClusterer:
                 names[c] = f"spk_{self._next_id}"
                 self._next_id += 1
         return [(h[0], h[1], h[3], names.get(c, h[5])) for h, c in zip(hist, assign)]
+
+
+    def _relabel_groups(self, hist: list, vec: list) -> tuple[list[list[int]], np.ndarray]:
+        """Long pieces grouped by streaming micro-cluster → (members, sums).
+
+        (Rebuilding the groups on centred vectors was tried and was worse:
+        centred cosines between pieces of one voice are too low to group,
+        docs/DIAR_SAME_GENDER.md.)
+        """
+        centred = self._relabel_centred(hist)
+        by_micro: list[list[int]] = [[] for _ in self._micro]
+        for i, h in enumerate(hist):
+            if h[4] >= 0:
+                by_micro[h[4]].append(i)
+        used = [k for k, g in enumerate(by_micro) if g]
+        groups = [by_micro[k] for k in used]
+        if not groups:
+            return [], np.zeros((0, 0))
+        if centred:
+            M = np.stack([np.sum([vec[i] for i in g], axis=0) for g in groups])
+        else:
+            # Streaming sums (bit-identical to the native engine).
+            M = np.stack([np.asarray(self._micro[k], dtype=np.float64) for k in used])
+        return groups, M
+
+    def _relabel_merge(self, groups: list[list[int]], M: np.ndarray, hist: list) -> tuple[list[int], int]:
+        """Average-linkage AHC of the groups → (cluster per group, count).
+
+        (Spectral clustering with an eigengap speaker count was tried and was
+        worse on Japanese meetings, docs/DIAR_SAME_GENDER.md.)
+        """
+        cfg = self.config
+        sizes = np.array([len(g) for g in groups], dtype=np.float64)
+        # Average linkage from the group sums: mean member dot product =
+        # dot(sum_a, sum_b) / (n_a n_b) → O(m^2 d), not O(n^2 d).
+        B = M @ M.T
+        merge_thr = cfg.relabel_center_threshold if self._relabel_centred(hist) else cfg.relabel_threshold
+        m = len(groups)
+        alive = list(range(m))
+        members = {a: [a] for a in range(m)}
+        while len(alive) > 1:
+            best, ba, bb = -9.0, -1, -1
+            for x in range(len(alive)):
+                a = alive[x]
+                for y in range(x + 1, len(alive)):
+                    b = alive[y]
+                    v = B[a, b] / (sizes[a] * sizes[b])
+                    if v > best:
+                        best, ba, bb = v, a, b
+            if best < merge_thr:
+                break
+            B[ba, :] += B[bb, :]
+            B[:, ba] += B[:, bb]
+            sizes[ba] += sizes[bb]
+            members[ba] += members.pop(bb)
+            alive.remove(bb)
+        cluster_of_group = [0] * m
+        for c, a in enumerate(alive):
+            for g in members[a]:
+                cluster_of_group[g] = c
+        return cluster_of_group, len(alive)
 
     def _relabel_centred(self, hist: list) -> bool:
         """Centring applies (on, and one embedding dimension: C++ the same)."""

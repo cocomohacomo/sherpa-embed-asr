@@ -141,7 +141,11 @@ class NativeEquivalenceTests(unittest.TestCase):
                 self.assertEqual(_rows_native(wav), _rows_python(wav))
 
     def test_session_centred_relabel_equals_python(self) -> None:
-        """relabel_center (docs/DIAR_SAME_GENDER.md): same corrected ids in C++."""
+        """Full engine path with relabel_center: same corrected ids in C++.
+
+        These voices separate either way; the case where centring changes
+        the result is test_native_text_parity.SessionCentredRelabelTests.
+        """
         import tempfile
         import wave
 

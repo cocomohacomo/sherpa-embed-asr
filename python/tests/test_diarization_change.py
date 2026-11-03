@@ -183,6 +183,7 @@ class PipelineSplitTests(unittest.TestCase):
         want = {
             "change_detection": True, "change_cut": "pause_only", "change_snap_pause_sec": 0.1, "change_snap_db": 20.0,
             "relabel_center": True, "relabel_center_threshold": 0.2,
+            "live_center": True, "live_center_threshold": 0.2,
         }
         dia = AsrHarnessConfig(enable_diarization=True).diarization_config()
         self.assertEqual({k: getattr(dia, k) for k in want}, want)

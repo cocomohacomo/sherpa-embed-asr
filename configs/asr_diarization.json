@@ -51,6 +51,8 @@
     "change_snap_db": 20.0,
     "relabel_center": true,
     "relabel_center_threshold": 0.2,
+    "live_center": true,
+    "live_center_threshold": 0.2,
     "change_threshold": 0.35,
     "change_window_sec": 1.5,
     "change_hop_sec": 0.75,

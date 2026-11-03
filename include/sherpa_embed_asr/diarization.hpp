@@ -45,6 +45,12 @@ struct DiarizationOptions {
    * duration-weighted) before re-clustering; own merge threshold. */
   bool relabel_center = false;
   float relabel_center_threshold = 0.2f;
+  /* python live_center: live joins need the raw AND the session-centred
+   * cosine (centring may only split; docs/DIAR_SAME_GENDER.md). */
+  bool live_center = false;
+  float live_center_threshold = 0.2f;
+  float live_center_sticky = 0.1f;
+  int32_t live_center_min_pieces = 6;
   float relabel_min_sec = 1.0f;
   bool relabel_short_follow = true;
   float relabel_min_cluster_sec = 15.0f;
@@ -158,6 +164,13 @@ class OnlineSpeakerClusterer {
   void RecordPiece(const std::vector<float>& emb, double t0, double t1, const std::string& spk) {
     Record(emb, t0, t1, spk);
   }
+  /** Live-label one embedding then record it, as LabelSegment does for a
+   *  piece (parity tests: asr_parity_tool "live"). */
+  std::string LabelEmbedding(const std::vector<float>& emb, double t0, double t1, bool allow_sticky) {
+    const std::string spk = AssignEmbedding(emb, t0, t1, allow_sticky);
+    Record(emb, t0, t1, spk);
+    return spk;
+  }
 
   /** L2-normalized embedding (model, else band fingerprint). */
   std::vector<float> Embed(const float* samples, int32_t n) const;
@@ -191,6 +204,13 @@ class OnlineSpeakerClusterer {
   std::string last_spk_;
   double last_end_ = -1e9;
   size_t dim_ = 0;
+  /* running duration-weighted sum of long-piece embeddings (session mean) */
+  std::vector<double> mu_sum_;
+  double mu_w_ = 0.0;
+  int32_t mu_n_ = 0;
+  /* cosines to the prototypes after removing the session mean; empty when
+   * live_center is off / not warmed up / dimension mismatch */
+  std::vector<double> CentredSimilarities(const std::vector<float>& emb) const;
   std::unique_ptr<Extractor> extractor_;
   PyannoteSegmenter segmenter_;
 
