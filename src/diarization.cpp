@@ -1,6 +1,6 @@
 /**
  * @file diarization.cpp
- * @brief Native port of python/sherpa_embed_asr/diarization.py (Phase 11–14).
+ * @brief Native port of python/sherpa_embed_asr/diarization/ (Phase 11–14).
  *
  * Keep this file behaviourally identical to the Python reference; the
  * equivalence test (python/tests/test_native_abi.py) compares both on the
