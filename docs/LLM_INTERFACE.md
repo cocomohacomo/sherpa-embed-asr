@@ -78,6 +78,7 @@ ReazonSpeech 400 発話（CER 13.28 %）の誤り 1,229 字の内訳: 読みが�
 読みが 1〜2 音違い 5 %、読みが同じ 4 %。文字列だけを見て直す LLM の余地は約 1 割（CER で最大 1 ポイント程度）。
 有望なのは、`punctuation` ガードでの読点の付与（現状「、」F1 約 22 %）、`terms` ガードでの用語の修正、
 `t0`〜`t1` の音声を音声 LLM で聞き直す方式（欠落・聞き間違いにも届く）。自由な書き換えは CER を悪化させやすい。
+再現: `eval corpus run --dump <dir>` のあと `eval errors --dump <dir>/run_snrnone`（docs/EVAL.md）。
 
 ## 次段階（未実装）
 - C ABI: `ASR_EVENT_LLM_CONTEXT`（`text` に上記 JSON。出力のみで、修正を戻す関数は設けない）、C# の同等イベント。

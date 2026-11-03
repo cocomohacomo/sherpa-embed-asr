@@ -57,15 +57,17 @@ DER が 0.27〜0.56 に見えるため、話者分離の比較は `--set short_t
 - 日本語会議セットで分割 OFF に及ばない点（上記）。
 
 ## 再現
+データの作り方と置き場所（`.cache/eval/`）は docs/EVAL.md。
 ```
 python -m sherpa_embed_asr.eval corpus run --cache .cache/reazon_test --config configs/asr_diarization.json \
     --snr none,10 --set num_threads_asr=1 [--set diarization_change_cut=quietest]
-python scripts/fetch_jvnv_manifest.py --out /tmp/jvnv --per-speaker 40
-python scripts/make_ja_meeting_jvnv.py --manifest /tmp/jvnv/manifest.json --out-dir /tmp/ja_meet --files 10
-python scripts/make_ja_meeting_jvnv.py --manifest /tmp/jvnv/manifest.json --out-dir /tmp/ja_tight --files 10 \
-    --gap-min 0.02 --gap-max 0.1
-python -m sherpa_embed_asr.eval meeting --dir /tmp/ja_meet [--set diarization_change_cut=quietest]
-git clone --depth 1 https://github.com/csukuangfj/sr-data /tmp/sr-data   # real_voice: docs/PHASE11
+python -m sherpa_embed_asr.eval boundaries [--set diarization_change_cut=quietest]   # 二重・文字ゼロ区間
+python scripts/fetch_jvnv_manifest.py --per-speaker 40
+python scripts/make_ja_meeting_jvnv.py --files 10
+python scripts/make_ja_meeting_jvnv.py --files 10 --gap-min 0.02 --gap-max 0.1 --out-dir .cache/eval/ja_tight
+python -m sherpa_embed_asr.eval meeting [--set diarization_change_cut=quietest]
+python -m sherpa_embed_asr.eval consistency                                          # ラベルと内容の一致
+git clone --depth 1 https://github.com/csukuangfj/sr-data .cache/eval/sr-data   # real_voice: docs/PHASE11
 python -m sherpa_embed_asr.eval der --wav real_voice_7spk_s4.wav --rttm real_voice_7spk_s4.rttm \
     --set short_text_min_logprob=off [--set diarization_change_cut=quietest]
 ```

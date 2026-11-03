@@ -60,6 +60,16 @@ def apply_overrides(cfg: Any, overrides: Iterable[str]) -> list[str]:
     return applied
 
 
+# Evaluation data (downloads, generated meeting sets) lives under the root,
+# never in /tmp: <root>/.cache/eval/<name> (gitignored). docs/EVAL.md.
+EVAL_DATA = Path(".cache") / "eval"
+
+
+def data_dir(root: Path | str, name: str) -> Path:
+    """Default folder of one evaluation data set (``jvnv``, ``ja_meet`` …)."""
+    return Path(root) / EVAL_DATA / name
+
+
 def config_path(config: Optional[Path | str], root: Path) -> Path:
     """``config`` relative to ``root`` (absolute paths unchanged)."""
     path = Path(config) if config else DEFAULT_CONFIG

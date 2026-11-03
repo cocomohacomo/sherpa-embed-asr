@@ -8,8 +8,8 @@ reachable); transcripts from ``litagin/jvnv_corpus_v1_no_nv``
 with the closest *regular* transcript of its style by ASR CER, accepted
 only when CER <= 0.35 and 0.2 better than the runner-up.
 
-    python scripts/fetch_jvnv_manifest.py --out /tmp/jvnv --per-speaker 40
-    → /tmp/jvnv/clips/*.wav (16 kHz) + /tmp/jvnv/manifest.json
+    python scripts/fetch_jvnv_manifest.py --per-speaker 40
+    → .cache/eval/jvnv/clips/*.wav (16 kHz) + .cache/eval/jvnv/manifest.json (wav paths relative to it)
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def _load_24bit_48k(path: Path) -> np.ndarray:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default="/tmp/jvnv")
+    ap.add_argument("--out", default=str(REPO / ".cache" / "eval" / "jvnv"))
     ap.add_argument("--per-speaker", type=int, default=40)
     ap.add_argument("--seed", type=int, default=17)
     args = ap.parse_args()
@@ -115,7 +115,7 @@ def main() -> int:
             w.setsampwidth(2)
             w.setframerate(16000)
             w.writeframes((np.clip(a, -1, 1) * 32767).astype("<i2").tobytes())
-        manifest.append(dict(wav=str(wav), spk=spk, key=k1, text=tx[k1], match_cer=round(c1, 3), ok=c1 <= 0.35 and c2 - c1 >= 0.2))
+        manifest.append(dict(wav=wav.relative_to(out).as_posix(), spk=spk, key=k1, text=tx[k1], match_cer=round(c1, 3), ok=c1 <= 0.35 and c2 - c1 >= 0.2))
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=0), encoding="utf-8")
     print(f"{sum(m['ok'] for m in manifest)}/{len(manifest)} clips paired → {out / 'manifest.json'}")
     return 0
