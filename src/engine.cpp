@@ -132,12 +132,14 @@ struct EngineOptionsNative {
   double sentence_commit_guard_sec = 0.6;
   double sentence_commit_logodds = 2.0;
   int32_t sentence_commit_min_evidence = 30;
-  /* Product default: no speaker-change split inside a VAD segment
-   * (python diarization_change_detection; docs/DIAR_CHANGE_SPLIT.md). The
-   * clusterer itself keeps change_detection=true for callers that ask. */
+  /* Product default: change cuts only inside a pause (python
+   * diarization_change_cut; docs/DIAR_CHANGE_SPLIT.md). The clusterer
+   * itself keeps "quietest" for callers that use it directly. */
   DiarizationOptions dia = [] {
     DiarizationOptions d;
-    d.change_detection = false;
+    d.change_cut = "pause_only";
+    d.change_snap_pause_sec = 0.1f;
+    d.change_snap_db = 20.f;
     return d;
   }();
   TurnOptionsNative turns;

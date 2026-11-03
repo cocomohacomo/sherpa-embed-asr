@@ -175,23 +175,28 @@ class ChangeCutPlacementTests(unittest.TestCase):
 
 
 class PipelineSplitTests(unittest.TestCase):
-    def test_product_default_does_not_split_inside_a_segment(self) -> None:
-        """docs/DIAR_CHANGE_SPLIT.md: the split is opt-in for the product."""
+    def test_product_default_cuts_only_in_pauses(self) -> None:
+        """docs/DIAR_CHANGE_SPLIT.md: split on, cuts only inside a pause."""
         import json
         from pathlib import Path
 
-        self.assertFalse(AsrHarnessConfig().diarization_change_detection)
-        self.assertFalse(AsrHarnessConfig(enable_diarization=True).diarization_config().change_detection)
+        want = {"change_detection": True, "change_cut": "pause_only", "change_snap_pause_sec": 0.1, "change_snap_db": 20.0}
+        dia = AsrHarnessConfig(enable_diarization=True).diarization_config()
+        self.assertEqual({k: getattr(dia, k) for k in want}, want)
         cfg_path = Path(__file__).resolve().parents[2] / "configs/asr_diarization.json"
-        data = json.loads(cfg_path.read_text(encoding="utf-8"))
-        self.assertIs(data["diarization"]["change_detection"], False)
-        self.assertFalse(AsrHarnessConfig.from_json(cfg_path).diarization_change_detection)
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))["diarization"]
+        self.assertEqual({k: data[k] for k in want}, want)
+        dia = AsrHarnessConfig.from_json(cfg_path).diarization_config()
+        self.assertEqual({k: getattr(dia, k) for k in want}, want)
 
     def test_final_per_speaker_piece(self) -> None:
         cfg = AsrHarnessConfig(
             enable_diarization=True, emit_partials=False,
-            # Opt-in since docs/DIAR_CHANGE_SPLIT.md (product default off).
+            # Tones with no pause between them: the product cut placement
+            # (pause_only) would not split; test the piece tiling with the
+            # old quietest-frame placement.
             diarization_change_detection=True,
+            diarization_change_cut="quietest",
             # raw_text counts samples fed to ASR: keep the tiling exact.
             asr_lead_pad_sec=0.0,
         )

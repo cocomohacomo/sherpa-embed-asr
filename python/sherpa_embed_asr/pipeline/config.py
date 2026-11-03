@@ -79,19 +79,19 @@ class AsrHarnessConfig:
     diarization_relabel_micro_threshold: float = 0.7
     diarization_live_relabel_sec: float = 30.0
     # Phase 11: split VAD segments at speaker changes (embedding backend).
-    # Off by default since the speaker-split review (docs/DIAR_CHANGE_SPLIT.md):
-    # turn / early commits already cut at speaker changes, and the extra cuts
-    # (snapped to the quietest 20 ms, often inside a word) doubled or garbled
-    # text, left empty pieces and phantom speakers. Off: ReazonSpeech CER with
-    # diarization 15.0 -> 13.0 %, JA meeting DER 0.342 -> 0.289 (relabeled).
-    diarization_change_detection: bool = False
+    diarization_change_detection: bool = True
     diarization_change_threshold: float = 0.35
     diarization_change_window_sec: float = 1.5
     diarization_change_hop_sec: float = 0.75
     diarization_min_piece_sec: float = 1.0
-    diarization_change_cut: str = "quietest"
+    # Cut only inside a pause (>= 0.1 s, 20 dB below p90) near the change
+    # point (docs/DIAR_CHANGE_SPLIT.md). "quietest" (before) snapped to the
+    # quietest 20 ms, often inside a word, and both sides then wrote the split
+    # word: ReazonSpeech CER with diarization 15.0 -> 12.7 %, real-voice
+    # meetings unchanged (short turns still split).
+    diarization_change_cut: str = "pause_only"
     diarization_change_snap_pause_sec: float = 0.1
-    diarization_change_snap_db: float = 30.0
+    diarization_change_snap_db: float = 20.0
     # Phase 12: second simultaneous voice (overlap / overlapped aizuchi).
     diarization_overlap_detection: bool = True
     diarization_overlap_min_sim: float = 0.18

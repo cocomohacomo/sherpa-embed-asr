@@ -278,8 +278,10 @@ class SegmentDecodeTests(unittest.TestCase):
                 # The noise-adaptive early commit already cuts at the 0.05 s
                 # gap; the fixed 35 dB test keeps one segment with two voices.
                 cfg.early_commit_quiet_rel = 0.0
-                # Pieces inside one segment need the (opt-in) change split.
+                # Voices 0.05 s apart have no pause: pieces inside one
+                # segment need the quietest-frame cut placement.
                 cfg.diarization_change_detection = True
+                cfg.diarization_change_cut = "quietest"
                 eng = SimulateStreamingAsr(cfg.resolve(REPO))
                 finals: list[dict] = []
                 eng.on_event = lambda ev, f=finals: f.append(ev) if ev["type"] == "final" else None
@@ -295,9 +297,10 @@ class SegmentDecodeTests(unittest.TestCase):
                 self.assertGreaterEqual(len({f["spk_id"] for f in finals}), 2)
                 texts[unit] = "".join(f["raw_text"] for f in finals)
             self.assertTrue(texts["segment"])
-            fixed = {"early_commit_quiet_rel": 0.0, "diarization_change_detection": True}
+            fixed = {"early_commit_quiet_rel": 0.0, "diarization_change_detection": True, "diarization_change_cut": "quietest"}
             self.assertEqual(
-                _rows_native(wav, ";early_commit_quiet_rel=0;change_detection=1"), _rows_python(wav, overrides=fixed)
+                _rows_native(wav, ";early_commit_quiet_rel=0;change_detection=1;change_cut=quietest"),
+                _rows_python(wav, overrides=fixed),
             )
 
     def test_pause_snapped_change_cuts_match_native(self) -> None:
