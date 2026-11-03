@@ -444,6 +444,24 @@ class DictionaryParityTests(unittest.TestCase):
             self.assertEqual(csv_py.boosts, {"瓢箪": 6.0})
 
 
+@unittest.skipUnless(LIB.is_file(), "native library not built")
+class CApiSurfaceTests(unittest.TestCase):
+    """Every function declared in asr_c_api.h is exported (C# / C callers)."""
+
+    def test_declared_functions_are_exported(self) -> None:
+        import ctypes
+        import re
+
+        header = (REPO / "include/sherpa_embed_asr/asr_c_api.h").read_text(encoding="utf-8")
+        header = re.sub(r"/\*.*?\*/", "", header, flags=re.S)  # drop comments
+        names = sorted(set(re.findall(r"ASR_API\s+[^;{()]*?\b(asr_\w+)\s*\(", header)))
+        self.assertGreater(len(names), 20)
+        lib = ctypes.CDLL(str(LIB))
+        missing = [n for n in names if not hasattr(lib, n)]
+        self.assertEqual(missing, [])
+        self.assertEqual(lib.asr_diarization_available(), 1)
+
+
 class InstallRootTests(unittest.TestCase):
     def test_discovery_order_and_validation(self) -> None:
         import tempfile

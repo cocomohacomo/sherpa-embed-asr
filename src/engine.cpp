@@ -1652,6 +1652,12 @@ ASR_API int64_t asr_engine_segment_count(const AsrEngine* engine) {
   return engine->core.Stats().segment_count;
 }
 
+/* Built-in online clustering (an embedding model is optional: without it a
+ * band-energy fingerprint is used), so always available. Declared in
+ * asr_c_api.h but lost in the Phase 14 port: C# DiarizationAvailable threw
+ * EntryPointNotFoundException. */
+ASR_API int asr_diarization_available(void) { return 1; }
+
 ASR_API void asr_diarization_set_soft_cap(AsrEngine* engine,
                                           int32_t max_prototypes) {
   if (!engine) {
