@@ -35,12 +35,12 @@ THRESHOLDS = tuple(round(float(t), 2) for t in np.arange(-0.2, 0.9, 0.05))
 
 
 def load_manifest(path: Path) -> tuple[list[np.ndarray], list[str]]:
-    """Clips + labels; ``wav`` may be absolute or relative to the manifest."""
+    """Clips + labels; ``wav`` may be absolute or relative to the manifest.
+    Every clip counts: ``ok`` only says whether its transcript was matched
+    (needed for ASR sets, not for telling voices apart)."""
     rows = json.loads(Path(path).read_text(encoding="utf-8"))
     clips, labels = [], []
     for row in rows:
-        if not row.get("ok", True):
-            continue
         wav = Path(row["wav"])
         if not wav.is_absolute() and not wav.is_file():
             wav = Path(path).parent / wav
