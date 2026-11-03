@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
+from native_build import binary, subprocess_env
 from sherpa_embed_asr.diarization import DiarizationConfig, OnlineSpeakerClusterer
 from sherpa_embed_asr.transcript import TranscriptStore
 
@@ -103,7 +103,7 @@ class LiveRelabelTests(unittest.TestCase):
         self.assertTrue(all(s[2] == "spk_0" for s in d.relabel()))
 
 
-BIN = REPO / "build" / "asr_events_jsonl"
+BIN = binary("asr_events_jsonl") or REPO / "build" / "asr_events_jsonl"
 EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
 
@@ -122,14 +122,13 @@ class NativeExportParityTests(unittest.TestCase):
         from sherpa_embed_asr.der_eval import _read_wav_f32
         from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
-        from test_native_abi import SEG, _sherpa_lib, write_two_voice_wav
+        from test_native_abi import SEG, write_two_voice_wav
 
         del importlib
         with tempfile.TemporaryDirectory() as tmp:
             wav = Path(tmp) / "two.wav"
             write_two_voice_wav(wav, gap_sec=0.2)
-            env = dict(os.environ)
-            env["LD_LIBRARY_PATH"] = f"{REPO / 'build'}:{_sherpa_lib()}:" + env.get("LD_LIBRARY_PATH", "")
+            env = subprocess_env()
             opts = (
                 f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;"
                 f"punct_model={REPO / 'configs/punct_ja_conv.bin'};live_relabel_sec=5"

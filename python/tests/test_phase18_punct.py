@@ -6,11 +6,12 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from native_build import binary, subprocess_env
 from sherpa_embed_asr.punct_model import LogLinearPunct, PunctModel, ll_boundaries, load_punct_model
 
 REPO = Path(__file__).resolve().parents[2]
 MODEL = REPO / "configs" / "punct_ja_conv.bin"
-TOOL = REPO / "build" / "punct_loglinear_tool"
+TOOL = binary("punct_loglinear_tool") or REPO / "build" / "punct_loglinear_tool"
 
 SENTENCES = [
     "今日は涼しいですね",
@@ -69,6 +70,7 @@ class ModelTests(unittest.TestCase):
             capture_output=True,
             text=True,
             check=True,
+            env=subprocess_env(),
         ).stdout.splitlines()
         self.assertEqual(out, [self.m.punctuate(s) for s in SENTENCES])
 

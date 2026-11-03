@@ -12,8 +12,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from native_build import binary, subprocess_env
+
 REPO = Path(__file__).resolve().parents[2]
-TOOL = REPO / "build" / "asr_parity_tool"
+TOOL = binary("asr_parity_tool") or REPO / "build" / "asr_parity_tool"
 MODELS = [REPO / "configs" / "punct_ja_conv.bin", REPO / "configs" / "punct_ja_cv.tsv"]
 SENTENCES = [
     "ありがとうございます", "ありが", "とうござ", "お伺いし", "それでは会議を始めます今日はよろしくお願いします",
@@ -24,7 +26,9 @@ SENTENCES = [
 
 
 def _run(lines: list[str]) -> list[str]:
-    out = subprocess.run([str(TOOL)], input="\n".join(lines) + "\n", capture_output=True, text=True, check=True)
+    out = subprocess.run(
+        [str(TOOL)], input="\n".join(lines) + "\n", capture_output=True, text=True, check=True, env=subprocess_env()
+    )
     return [x.replace("\\n", "\n") for x in out.stdout.split("\n")[: len(lines)]]
 
 

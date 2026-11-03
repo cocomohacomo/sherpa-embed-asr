@@ -6,6 +6,7 @@ import unittest
 
 import numpy as np
 
+
 from sherpa_embed_asr.diarization import DiarizationConfig, OnlineSpeakerClusterer
 
 
@@ -66,7 +67,9 @@ class LiveCenterParityTests(unittest.TestCase):
     def setUp(self) -> None:
         from pathlib import Path
 
-        self.tool = Path(__file__).resolve().parents[2] / "build" / "asr_parity_tool"
+        from native_build import binary
+
+        self.tool = binary("asr_parity_tool") or Path(__file__).resolve().parents[2] / "build" / "asr_parity_tool"
         if not self.tool.is_file():
             self.skipTest("native parity tool not built")
 
@@ -75,7 +78,8 @@ class LiveCenterParityTests(unittest.TestCase):
 
         blob = "|".join(f"{5.0 * i},{5.0 * i + 3.0}," + ";".join(f"{x:.9g}" for x in e) for i, e in enumerate(embs))
         out = subprocess.run(
-            [str(self.tool)], input=f"live\t{int(on)}\t0.25\t{blob}\n", capture_output=True, text=True, check=True
+            [str(self.tool)], input=f"live\t{int(on)}\t0.25\t{blob}\n", capture_output=True, text=True, check=True,
+            env=__import__("native_build").subprocess_env(),
         ).stdout
         return out.strip().split(" ")
 

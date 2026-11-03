@@ -16,13 +16,14 @@ import typing
 import unittest
 from pathlib import Path
 
+from native_build import library, load_library
 from sherpa_embed_asr.config_schema import MISSING, coerce, entries, lookup, native_name, schema_defaults, table
 from sherpa_embed_asr.diarization import DiarizationConfig
 from sherpa_embed_asr.events import TurnOptions
 from sherpa_embed_asr.pipeline import AsrHarnessConfig
 
 REPO = Path(__file__).resolve().parents[2]
-LIB = REPO / "build" / "libsherpa_embed_asr.so"
+LIB = library() or REPO / "build" / "libsherpa_embed_asr.so"
 CONFIGS = sorted((REPO / "configs").glob("asr_*.json"))
 MODEL_FILES = ("encoder", "decoder", "joiner", "tokens")
 # Python-only knobs (no C++ counterpart yet); adding a field forces a choice.
@@ -138,7 +139,7 @@ class DefaultsTests(unittest.TestCase):
 class NativeParityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        lib = ctypes.CDLL(str(LIB))
+        lib = load_library()
         lib.asr_options_dump.restype = ctypes.c_int
         lib.asr_options_dump.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
         cls.lib = lib

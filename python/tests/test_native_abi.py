@@ -12,15 +12,16 @@ Build first::
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
 import unittest
 from pathlib import Path
 
+from native_build import binary, has_sherpa, library, load_library, sherpa_wheel_lib, subprocess_env
+
 REPO = Path(__file__).resolve().parents[2]
-BIN = REPO / "build" / "asr_events_jsonl"
+BIN = binary("asr_events_jsonl") or REPO / "build" / "asr_events_jsonl"
 EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 SEG = REPO / "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
 ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
@@ -32,22 +33,15 @@ WAVS = [
 
 
 def _native_has_sherpa() -> bool:
-    """build/ was configured with the sherpa-onnx C API (not the ABI shell)."""
-    cache = REPO / "build" / "CMakeCache.txt"
-    if not cache.is_file():
-        return False
-    for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("SHERPA_ONNX_C_API_LIB:"):
-            return not line.rstrip().endswith("NOTFOUND")
-    return False
+    """The build was configured with the sherpa-onnx C API (not the ABI shell)."""
+    return has_sherpa()
 
 
 NATIVE_ASR = BIN.is_file() and _native_has_sherpa()
 
 
 def _sherpa_lib() -> str:
-    spec = importlib.util.find_spec("sherpa_onnx")
-    return str(Path(spec.origin).parent / "lib") if spec and spec.origin else ""
+    return sherpa_wheel_lib()
 
 
 DICT_ENTRIES = [
@@ -69,8 +63,7 @@ def _write_dict(tmpdir: str) -> str:
 
 
 def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
-    env = dict(os.environ)
-    env["LD_LIBRARY_PATH"] = f"{REPO / 'build'}:{_sherpa_lib()}:" + env.get("LD_LIBRARY_PATH", "")
+    env = subprocess_env()
     # Same settings file as the Python side (shared schema, docs/CONFIG.md).
     opts = (
         f"config={REPO / 'configs/asr_diarization.json'};root={REPO};"
@@ -379,7 +372,7 @@ class SegmentDecodeTests(unittest.TestCase):
             self.assertEqual(native, _rows_python(wav, overrides=fixed))
 
 
-LIB = REPO / "build" / "libsherpa_embed_asr.so"
+LIB = library() or REPO / "build" / "libsherpa_embed_asr.so"
 
 
 @unittest.skipUnless(LIB.is_file(), "native library not built")
@@ -400,7 +393,7 @@ class DictionaryParityTests(unittest.TestCase):
 
         from sherpa_embed_asr.textpost import TermDictionary
 
-        lib = ctypes.CDLL(str(LIB))
+        lib = load_library()
         lib.asr_dictionary_apply.restype = ctypes.c_int
         lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
         with tempfile.TemporaryDirectory() as tmp:
@@ -447,7 +440,7 @@ class DictionaryParityTests(unittest.TestCase):
 
         from sherpa_embed_asr.textpost import TermDictionary
 
-        lib = ctypes.CDLL(str(LIB))
+        lib = load_library()
         lib.asr_dictionary_apply.restype = ctypes.c_int
         lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
         with tempfile.TemporaryDirectory() as tmp:
@@ -478,14 +471,13 @@ class CApiSurfaceTests(unittest.TestCase):
     """Every function declared in asr_c_api.h is exported (C# / C callers)."""
 
     def test_declared_functions_are_exported(self) -> None:
-        import ctypes
         import re
 
         header = (REPO / "include/sherpa_embed_asr/asr_c_api.h").read_text(encoding="utf-8")
         header = re.sub(r"/\*.*?\*/", "", header, flags=re.S)  # drop comments
         names = sorted(set(re.findall(r"ASR_API\s+[^;{()]*?\b(asr_\w+)\s*\(", header)))
         self.assertGreater(len(names), 20)
-        lib = ctypes.CDLL(str(LIB))
+        lib = load_library()
         missing = [n for n in names if not hasattr(lib, n)]
         self.assertEqual(missing, [])
         self.assertEqual(lib.asr_diarization_available(), 1)
