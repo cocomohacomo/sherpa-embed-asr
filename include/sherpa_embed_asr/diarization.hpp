@@ -24,64 +24,68 @@
 #include <string>
 #include <vector>
 
+#include "sherpa_embed_asr/config.hpp"
 #include "sherpa_embed_asr/segmentation.hpp"
 
 namespace sherpa_embed_asr {
 
+/* Knobs that are engine settings start at the product default from
+ * config_schema.json (same as the engine and python DiarizationConfig);
+ * the rest are component internals. */
 struct DiarizationOptions {
   /* Calibrated for CAM++ (see docs/PHASE14; ERes2Net used 0.35 / 0.20). */
-  float similarity_threshold = 0.45f;
-  float sticky_similarity = 0.30f;
-  int32_t soft_cap = 32;
-  int32_t max_speakers = 0;
-  int32_t speaker_memory = 50;
-  float speaker_gap_seconds = 2.5f;
+  float similarity_threshold = SchemaFloat("similarity_threshold");
+  float sticky_similarity = SchemaFloat("sticky_similarity");
+  int32_t soft_cap = SchemaInt("soft_cap");
+  int32_t max_speakers = SchemaInt("max_speakers");
+  int32_t speaker_memory = SchemaInt("speaker_memory");
+  float speaker_gap_seconds = SchemaFloat("speaker_gap_seconds");
   /* Phase 16: sticky continuation only for pieces shorter than this. */
-  float sticky_max_sec = 2.0f;
+  float sticky_max_sec = SchemaFloat("sticky_max_sec");
   /* Phase 17 session re-labeling (python relabel_*). */
-  float relabel_micro_threshold = 0.7f;
-  float relabel_threshold = 0.55f;
+  float relabel_micro_threshold = SchemaFloat("relabel_micro_threshold");
+  float relabel_threshold = SchemaFloat("relabel_threshold");
   /* python relabel_center: subtract the session mean (long pieces,
    * duration-weighted) before re-clustering; own merge threshold. */
-  bool relabel_center = false;
-  float relabel_center_threshold = 0.2f;
+  bool relabel_center = SchemaBool("relabel_center");
+  float relabel_center_threshold = SchemaFloat("relabel_center_threshold");
   /* python live_center: live joins need the raw AND the session-centred
    * cosine (centring may only split; docs/DIAR_SAME_GENDER.md). */
-  bool live_center = false;
-  float live_center_threshold = 0.2f;
-  float live_center_sticky = 0.1f;
-  int32_t live_center_min_pieces = 6;
+  bool live_center = SchemaBool("live_center");
+  float live_center_threshold = SchemaFloat("live_center_threshold");
+  float live_center_sticky = SchemaFloat("live_center_sticky");
+  int32_t live_center_min_pieces = SchemaInt("live_center_min_pieces");
   float relabel_min_sec = 1.0f;
   bool relabel_short_follow = true;
-  float relabel_min_cluster_sec = 15.0f;
+  float relabel_min_cluster_sec = SchemaFloat("relabel_min_cluster_sec");
   /* Phase 19: periodic re-clustering fed back into live prototypes. */
-  float live_relabel_sec = 30.0f;
+  float live_relabel_sec = SchemaFloat("live_relabel_sec");
   int32_t live_relabel_min_pieces = 6;
   int32_t relabel_max_items = 20000;
-  int32_t sample_rate = 16000;
+  int32_t sample_rate = SchemaInt("sample_rate");
   int32_t n_bands = 32;
   /* change detection */
-  bool change_detection = true;
-  float change_window_sec = 1.5f;
-  float change_hop_sec = 0.75f;
-  float change_threshold = 0.35f;
+  bool change_detection = SchemaBool("change_detection");
+  float change_window_sec = SchemaFloat("change_window_sec");
+  float change_hop_sec = SchemaFloat("change_hop_sec");
+  float change_threshold = SchemaFloat("change_threshold");
   /* Phase 15: relaxed bar for candidate cuts inside a real pause. */
-  float pause_change_threshold = 0.0f; /* off: no gain in PHASE15 sweep */
+  float pause_change_threshold = SchemaFloat("pause_change_threshold"); /* off: no gain in PHASE15 sweep */
   float pause_min_sec = 0.25f;
   float pause_db = 30.f;
-  float min_piece_sec = 1.0f;
+  float min_piece_sec = SchemaFloat("min_piece_sec");
   /* Where a change cut lands (python DiarizationConfig.change_cut):
    * "quietest" | "pause" | "pause_only" (docs/DIAR_CHANGE_SPLIT.md). */
-  std::string change_cut = "quietest";
-  float change_snap_pause_sec = 0.1f;
-  float change_snap_db = 30.f;
+  std::string change_cut = SchemaDefault("change_cut");
+  float change_snap_pause_sec = SchemaFloat("change_snap_pause_sec");
+  float change_snap_db = SchemaFloat("change_snap_db");
   float min_new_speaker_sec = 0.6f;
   float min_update_sec = 0.8f;
-  float trim_silence_db = 30.f;
+  float trim_silence_db = SchemaFloat("trim_silence_db");
   /* segmentation-3.0 */
-  bool seg_overlap = true;
+  bool seg_overlap = SchemaBool("seg_overlap");
   float seg_min_overlap_sec = 0.2f;
-  bool seg_aizuchi = true;
+  bool seg_aizuchi = SchemaBool("seg_aizuchi");
   float seg_min_aizuchi_sec = 0.25f;
   /* models (empty → fallback / feature off) */
   std::string embedding_model;

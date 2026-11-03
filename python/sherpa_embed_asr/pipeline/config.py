@@ -8,6 +8,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Optional
 
+from ..config_schema import coerce as _coerce, schema_defaults
 from ..community1 import Community1OnlineLabeler, models_ready
 from ..diarization import DiarizationConfig, OnlineSpeakerClusterer
 from ..events import TurnOptions
@@ -35,197 +36,197 @@ def resolve_provider_string(provider: str, root: Path) -> str:
 
 
 @dataclass
+@schema_defaults
 class AsrHarnessConfig:
-    """Mirrors native AsrConfig defaults (CPU default; OpenVINO opt-in)."""
+    """Engine settings. Defaults come from ``config_schema.json`` (the one
+    place shared with the C++ engine; docs/CONFIG.md); fields here carry
+    only the type and the reasoning behind the value."""
 
-    model_dir: str = (
-        "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
-    )
-    vad_model_path: str = "models/silero_vad.int8.onnx"
-    vad_threshold: float = 0.35
+    model_dir: str
+    vad_model_path: str
+    vad_threshold: float
     # Phase 15: 0.5 s (was 0.25): fewer mid-sentence VAD cuts → lower CER
     # (ReazonSpeech del+sub 0.055→0.046); early commit bounds latency.
-    vad_min_silence_duration: float = 0.5
-    vad_min_speech_duration: float = 0.1
+    vad_min_silence_duration: float
+    vad_min_speech_duration: float
     # Extra audio around each VAD segment (onset/offset clip guard).
-    vad_speech_pad_sec: float = 0.35
-    encoder: str = "encoder-epoch-99-avg-1.int8.onnx"
-    decoder: str = "decoder-epoch-99-avg-1.onnx"
-    joiner: str = "joiner-epoch-99-avg-1.int8.onnx"
-    tokens: str = "tokens.txt"
-    provider: str = "cpu"
-    sample_rate: int = 16000
-    num_threads_asr: int = 2
-    max_speech_sec: float = 20.0
-    rtf_warn_threshold: float = 1.2
-    enable_diarization: bool = False
+    vad_speech_pad_sec: float
+    encoder: str
+    decoder: str
+    joiner: str
+    tokens: str
+    provider: str
+    sample_rate: int
+    num_threads_asr: int
+    max_speech_sec: float
+    rtf_warn_threshold: float
+    enable_diarization: bool
     # Product default: Phase8 embedding. community1 is opt-in
     # (config / --backend / ASR_DIARIZATION_BACKEND); see PHASE10.
-    diarization_backend: str = "embedding"
-    community1_model_dir: str = "models/diarization"
+    diarization_backend: str
+    community1_model_dir: str
     # encoder_mean matches suite batch DER; community1 = masked pooling.
-    community1_speaker_embedding: str = "encoder_mean"
+    community1_speaker_embedding: str
     # 0 = unbounded for embedding backend; community1 hard-caps at 3.
-    max_speakers: int = 0
-    diarization_soft_cap: int = 32
+    max_speakers: int
+    diarization_soft_cap: int
     # Phase8 embedding default (0.35). community1 opt-in uses 0.2.
     # Calibrated for CAM++ (cosine scale differs from ERes2Net: 0.35/0.20).
-    diarization_similarity: float = 0.45
-    diarization_sticky_similarity: float = 0.30
-    diarization_speaker_memory: int = 50
-    diarization_gap_seconds: float = 2.5
-    diarization_sticky_max_sec: float = 2.0
-    diarization_relabel_threshold: float = 0.55
+    diarization_similarity: float
+    diarization_sticky_similarity: float
+    diarization_speaker_memory: int
+    diarization_gap_seconds: float
+    diarization_sticky_max_sec: float
+    diarization_relabel_threshold: float
     # Session mean removal before re-clustering (docs/DIAR_SAME_GENDER.md):
     # JA meeting DER relabeled 0.351 -> 0.254, per-speaker CER 0.510 -> 0.292.
-    diarization_relabel_center: bool = True
-    diarization_relabel_center_threshold: float = 0.2
+    diarization_relabel_center: bool
+    diarization_relabel_center_threshold: float
     # Live assignment: centred cosines may only split (docs/DIAR_SAME_GENDER.md):
     # JA meeting DER live 0.448 -> 0.415, per-speaker CER live 0.735 -> 0.590.
-    diarization_live_center: bool = True
-    diarization_live_center_threshold: float = 0.2
-    diarization_live_center_sticky: float = 0.1
-    diarization_live_center_min_pieces: int = 6
-    diarization_relabel_micro_threshold: float = 0.7
-    diarization_live_relabel_sec: float = 30.0
+    diarization_live_center: bool
+    diarization_live_center_threshold: float
+    diarization_live_center_sticky: float
+    diarization_live_center_min_pieces: int
+    diarization_relabel_micro_threshold: float
+    diarization_live_relabel_sec: float
     # Phase 11: split VAD segments at speaker changes (embedding backend).
-    diarization_change_detection: bool = True
-    diarization_change_threshold: float = 0.35
-    diarization_change_window_sec: float = 1.5
-    diarization_change_hop_sec: float = 0.75
-    diarization_min_piece_sec: float = 1.0
+    diarization_change_detection: bool
+    diarization_change_threshold: float
+    diarization_change_window_sec: float
+    diarization_change_hop_sec: float
+    diarization_min_piece_sec: float
     # Cut only inside a pause (>= 0.1 s, 20 dB below p90) near the change
     # point (docs/DIAR_CHANGE_SPLIT.md). "quietest" (before) snapped to the
     # quietest 20 ms, often inside a word, and both sides then wrote the split
     # word: ReazonSpeech CER with diarization 15.0 -> 12.7 %, real-voice
     # meetings unchanged (short turns still split).
-    diarization_change_cut: str = "pause_only"
-    diarization_change_snap_pause_sec: float = 0.1
-    diarization_change_snap_db: float = 20.0
-    # Phase 12: second simultaneous voice (overlap / overlapped aizuchi).
-    diarization_overlap_detection: bool = True
-    diarization_overlap_min_sim: float = 0.18
-    diarization_overlap_margin: float = 0.30
+    diarization_change_cut: str
+    diarization_change_snap_pause_sec: float
+    diarization_change_snap_db: float
+    # Phase 12: second simultaneous voice from the embedding mixture
+    # (overlap / overlapped aizuchi). Off: P~0.1 / R~0.05 on real-voice
+    # cross-talk, segmentation-3.0 (seg_overlap) replaces it, and the C++
+    # engine has no such path (was on here, off in every product config).
+    diarization_overlap_detection: bool
+    diarization_overlap_min_sim: float
+    diarization_overlap_margin: float
     # Turn merging: keep the speaker's turn open across aizuchi.
-    turn_absorb_backchannel: bool = True
-    turn_backchannel_seconds: float = 1.0
+    turn_absorb_backchannel: bool
+    turn_backchannel_seconds: float
     # Phase 14: 3D-Speaker CAM++ (Apache-2.0): EER 0.5 % vs 2.1 % and
     # 2.3x faster than ERes2Net-base on the real-voice eval (docs/PHASE14).
-    embedding_model: str = (
-        "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
-    )
+    embedding_model: str
     # Phase 12: pyannote segmentation-3.0 (NumPy; MIT) → overlap + aizuchi.
     # Missing file → feature off (no crash, reported on engine_ready).
-    segmentation_model: str = (
-        "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
-    )
-    diarization_seg_overlap: bool = True
-    diarization_seg_aizuchi: bool = True
-    polish_level: str = "off"
-    polish_residency: str = "lazy_unload"
+    segmentation_model: str
+    diarization_seg_overlap: bool
+    diarization_seg_aizuchi: bool
+    polish_level: str
+    polish_residency: str
     polish: PolishConfig = field(default_factory=PolishConfig)
     # Intermediate partial Offline decodes (UI); disable for CER RTF gate.
-    emit_partials: bool = True
+    emit_partials: bool
     # Phase 14: finalize the head of long utterances at pauses (latency).
     # 0 disables; Silero still hard-splits at max_speech_sec.
-    early_commit_sec: float = 8.0
-    early_commit_guard_sec: float = 1.0
+    early_commit_sec: float
+    early_commit_guard_sec: float
     # A cut needs a 0.12 s stretch this many dB below the loud level (p90).
-    early_commit_quiet_db: float = 35.0
+    early_commit_quiet_db: float
     # Noise-adaptive pause test: required depth is also capped at this
     # fraction of the window's dynamic range (p90 - p5). In noise no
     # stretch is 35 dB down, so cuts were forced mid-sentence at 1.5x and
     # the multi-sentence final dropped words (docs/EARLY_COMMIT_NOISE.md).
     # Clean audio keeps the 35 dB rule. 0 = fixed dB only (<= this change).
-    early_commit_quiet_rel: float = 0.5
+    early_commit_quiet_rel: float
     # Kanji numerals in finals / partials: "digits" (十八歳 → 18歳, keeps
     # idioms such as 十分・一方・万一) or "kanji" (raw ASR output).
-    numerals: str = "digits"
+    numerals: str
     # Sentence-end mark at a commit cut only when log P(end)/P(continue)
     # exceeds this (python/C++ punctuation model).
-    punct_cut_end_threshold: float = -4.0
+    punct_cut_end_threshold: float
     # Force a cut at the quietest point once the utterance reaches
     # factor x early_commit_sec even without a real pause (0 = never).
-    early_commit_force_factor: float = 1.5
+    early_commit_force_factor: float
     # Phase 16: partial refresh cadence; "wall" (live) or "stream" (eval).
-    partial_interval_sec: float = 0.2
-    partial_clock: str = "wall"
+    partial_interval_sec: float
+    partial_clock: str
     # Each partial re-decodes the whole open utterance, so a fixed cadence
     # costs O(length^2). > 0: the next partial also waits until the open
     # utterance is (1 + growth) x as long as at the previous partial, which
     # bounds partial work to ~(1 + 1/growth) x the final decode. 0 = off.
-    partial_growth: float = 0.0
+    partial_growth: float
     # Wall clock (live): keep partial decodes to at most this share of wall
     # time — after a partial that took w seconds, wait w * (1/duty - 1).
     # Each partial re-decodes the whole open utterance (up to ~12 s), so on
     # a slow PC a fixed 0.2 s cadence ran back to back and starved capture /
     # finals. Fast PCs keep the 0.2 s cadence. 0 or >= 1 = off.
-    partial_max_duty: float = 0.3
+    partial_max_duty: float
     # Noise heard as a word (「うん」「あっ」 in a pause): an ASR result of at
     # most ``short_text_max_chars`` characters whose mean token log-prob is
     # below this is dropped (real short speech is ~ -0.1; noise ~ -1).
     # None = off. docs/REAZON_EVAL.md (ReazonSpeech: fragments 39 → 19).
-    short_text_min_logprob: Optional[float] = -0.5
-    short_text_max_chars: int = 3
+    short_text_min_logprob: Optional[float]
+    short_text_max_chars: int
     # Zeros prepended to every ASR input (seconds). The JA Zipformer often
     # drops the first phrase of a VAD segment that starts right at speech;
     # 0.2-1.0 s cut deletions ~5x on JSUT (docs/ASR_LEAD_PAD.md). Character
     # times are shifted back, so diarization / punctuation are unaffected.
-    asr_lead_pad_sec: float = 0.3
+    asr_lead_pad_sec: float
     # Phase 16: commit the open utterance at a short pause (>= 0.15 s,
     # below VAD min_silence) when the voice changes across it (needs the
     # embedding model; language independent). Meeting turns separated by
     # < 0.5 s otherwise wait for early_commit_sec.
-    turn_commit: bool = True
-    turn_commit_window_sec: float = 1.5
-    turn_commit_threshold: float = 0.35
-    turn_commit_pause_sec: float = 0.15
-    turn_commit_guard_sec: float = 0.25
+    turn_commit: bool
+    turn_commit_window_sec: float
+    turn_commit_threshold: float
+    turn_commit_pause_sec: float
+    turn_commit_guard_sec: float
     # "piece" = decode every speaker piece separately (default again);
     # "segment" (Phase 17) = decode the utterance once and split the text by
     # character time. Sentence-final characters are time-stamped late, so
     # segment mode handed 「ます」 to the next speaker and, decoding across
     # speakers, dropped words in noise (docs/SPEAKER_SPLIT_PUNCT.md).
-    asr_unit: str = "piece"
+    asr_unit: str
     # Phase 17: emit a speaker_relabel event (offline re-clustering of the
     # whole session) when the stream is flushed.
-    relabel_on_flush: bool = True
+    relabel_on_flush: bool
     # Character start times lead the audio slightly; shift before assigning.
-    asr_split_shift_sec: float = 0.0
+    asr_split_shift_sec: float
     # Phase 16 (off: no gain measured, docs/PHASE16): commit at completed
     # sentences (needs partials + punct model).
-    sentence_commit: bool = False
-    sentence_commit_min_sec: float = 2.0
-    sentence_commit_gap_sec: float = 0.40
-    sentence_commit_guard_sec: float = 0.6
-    sentence_commit_logodds: float = 2.0
-    sentence_commit_min_evidence: int = 30
+    sentence_commit: bool
+    sentence_commit_min_sec: float
+    sentence_commit_gap_sec: float
+    sentence_commit_guard_sec: float
+    sentence_commit_logodds: float
+    sentence_commit_min_evidence: int
     # Phase 13: utterances decoded on a thread pool sharing one recognizer
     # (sherpa releases the GIL). 1 = serial; 0 = auto (cores-1, max 4).
-    parallel_workers: int = 1
+    parallel_workers: int
     # Text post-processing: "model" (pause-aware lexical 、/。, Phase 14),
     # "rule" (。/？ at utterance end only) or "off".
-    punctuation: str = "model"
+    punctuation: str
     # Phase 18 conversational model (CC BY-SA 4.0); punct_ja_cv.tsv = CC0 alt.
-    punct_model_path: str = "configs/punct_ja_conv.bin"
+    punct_model_path: str
     # Suite-format term dictionary JSON ([{term, aliases[]}]); "" = none.
-    dictionary_path: str = ""
+    dictionary_path: str
     # Phase 16: dictionary terms bias the decoder (hotwords; switches to
     # modified_beam_search). 0 = off (alias / fuzzy correction only).
     # Per-term score = boost, else this x length factor (0.3 / 0.6 / 1.0 for
     # 1 / 2 / >= 3 chars); beam 8 (16: +1 term hit, +17% ASR time).
     # docs/DICTIONARY.md. 1.5 / 4 before: 8 of 27 JSUT term hits.
-    hotwords_score: float = 4.0
-    max_active_paths: int = 8
+    hotwords_score: float
+    max_active_paths: int
     # LLM accuracy interface (docs/LLM_INTERFACE.md): emit an llm_session
     # event and one llm_context event per final (with a final "id"). Output
     # only: the consumer handles the LLM result. Python only for now.
-    llm_context: bool = False
+    llm_context: bool
     # Tokens below this mean log-prob are listed as low-confidence ranges.
-    llm_context_low_logprob: float = -1.0
+    llm_context_low_logprob: float
     # Kana reading of raw_text: "auto" (pykakasi when installed) or "off".
-    llm_context_reading: str = "auto"
-    debug: bool = False
+    llm_context_reading: str
+    debug: bool
 
     @classmethod
     def from_json(cls, path: str | Path) -> "AsrHarnessConfig":
@@ -354,31 +355,6 @@ class AsrHarnessConfig:
             absorb_backchannel=self.turn_absorb_backchannel,
             backchannel_seconds=self.turn_backchannel_seconds,
         )
-
-
-def _coerce(value, hint, key: str):  # noqa: ANN001, ANN202
-    """JSON value → the dataclass field type (Optional[X] keeps None)."""
-    import typing
-
-    args = typing.get_args(hint)
-    if args and type(None) in args:
-        if value is None or (isinstance(value, str) and value.strip().lower() in ("", "none", "null", "off")):
-            return None
-        hint = next(a for a in args if a is not type(None))
-    try:
-        if hint is bool:
-            if isinstance(value, str):
-                return value.strip().lower() in ("1", "true", "yes", "on")
-            return bool(value)
-        if hint is int:
-            return int(value)
-        if hint is float:
-            return float(value)
-        if hint is str:
-            return str(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"config {key!r}: cannot read {value!r} as {getattr(hint, '__name__', hint)}") from exc
-    return value
 
 
 def build_diarizer(

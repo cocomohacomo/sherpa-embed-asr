@@ -1,15 +1,7 @@
 {
+  "_note": "Only overrides: every other setting is the product default in python/sherpa_embed_asr/config_schema.json (table: docs/CONFIG.md).",
   "language": "ja",
-  "provider": "cpu",
   "provider_fallback": "cpu",
-  "sample_rate": 16000,
-  "num_threads_asr": 2,
-  "punctuation": "model",
-  "punct_model_path": "configs/punct_ja_conv.bin",
-  "enable_diarization": false,
-  "max_speakers": 0,
-  "polish_level": "off",
-  "polish_residency": "lazy_unload",
   "polish": {
     "family": "llm",
     "model_id": "",
@@ -29,36 +21,16 @@
     "idle_unload_sec": 45,
     "note": "Phase 4: optional LLM polish; any llama.cpp GGUF you provide (models/polish/polish.gguf). See docs/PHASE4_LLM_POLISH.md"
   },
-  "max_speech_sec": 20,
-  "asr_lead_pad_sec": 0.3,
-  "rtf_warn_threshold": 1.2,
-  "vad": {
-    "model": "models/silero_vad.int8.onnx",
-    "threshold": 0.35,
-    "min_silence_duration": 0.5,
-    "min_speech_duration": 0.1,
-    "speech_pad_sec": 0.35
-  },
-  "asr": {
-    "model_dir": "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01",
-    "encoder": "encoder-epoch-99-avg-1.int8.onnx",
-    "decoder": "decoder-epoch-99-avg-1.onnx",
-    "joiner": "joiner-epoch-99-avg-1.int8.onnx",
-    "tokens": "tokens.txt"
-  },
   "diarization": {
-    "enabled": false,
-    "max_speakers": 0,
-    "soft_cap": 32,
-    "similarity_threshold": 0.45,
-    "speaker_memory": 50,
     "speaker_gap_seconds": 1.0,
-    "embedding_model": "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
     "note": "max_speakers=0 means unbounded; soft_cap is RSS guard only (do not copy suite hard N=3)"
   },
   "benchmark": {
     "compare_suite": "https://github.com/cocomohacomo/whisper-diarization-suite",
-    "cer_corpora": ["jsut_basic5000", "common_voice_ja"],
+    "cer_corpora": [
+      "jsut_basic5000",
+      "common_voice_ja"
+    ],
     "cer_gate": 0.1,
     "rtf_gate": 1.2,
     "cer_normalize": "suite_normalize_for_cer",

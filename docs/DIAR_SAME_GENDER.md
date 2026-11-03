@@ -3,8 +3,8 @@
 ## 結論
 - 日本語会議の話者誤りの大半は**同性話者の統合**（F1 と F2、M1 と M2）。
 - 会議後の振り直し（`relabel()`）で、**会議全体の埋め込みの平均を引いてから**クラスタリングするようにした
-  （`diarization.relabel_center=true`、統合の閾値 `relabel_center_threshold=0.2`。Python・C++・
-  `configs/asr_diarization.json` の既定）。全員に共通する成分（言語・部屋・マイク）が消え、話者の差が際立つ。
+  （`diarization.relabel_center=true`、統合の閾値 `relabel_center_threshold=0.2`。
+  製品の既定 — `config_schema.json`、docs/CONFIG.md）。全員に共通する成分（言語・部屋・マイク）が消え、話者の差が際立つ。
   会議中の 30 秒ごとの振り直しも同じ処理を使う。
 - 会議中の判定でも平均を引いた余弦を使う。ただし**分ける方向にだけ**（5. 参照、`live_center=true`）。
   会議中の話者別 CER 0.735 → 0.590。
@@ -97,7 +97,7 @@ SNR 10 dB 15.72 → 15.72 %。
   強調されて**同一人物にまとめられた（7 → 6 話者）。平均を引くことは「一部の話者だけに共通する特徴」を強める。
 - そこで B では、平均を引いた余弦を**分ける方向にだけ**使う（既存の話者に入るにはそのままの余弦 ≥ 0.45 と、平均を引いた余弦
   ≥ 0.2 の両方が必要。直前の話者の引き継ぎも同様）。従来よりまとめすぎることは原理的に起きず、実音声会議は全 5 本で基準と同じ。
-  `diarization.live_center=true`、`live_center_threshold=0.2`（Python・C++・`configs/asr_diarization.json` の既定）。
+  `diarization.live_center=true`、`live_center_threshold=0.2`（製品の既定 — `config_schema.json`）。
   長い区間が 6 個（`live_center_min_pieces`）たまるまでは従来どおり。
 - 会議中のラベルは日本語の 2 セットとも大きく改善（話者別 CER 会議中 0.735 → 0.590、0.672 → 0.556）。最終修正後は日本語会議で
   わずかに悪く（0.254 → 0.273）、間の短い会議で良く（0.323 → 0.303）、平均は同等。

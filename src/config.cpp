@@ -1,13 +1,15 @@
 /**
  * @file config.cpp
- * @brief configs/*.json → engine options through the shared schema
+ * @brief configs/<name>.json → engine options through the shared schema
  *        (same rules as python AsrHarnessConfig.from_dict).
  */
 #include "sherpa_embed_asr/config.hpp"
 
+#include <cstdlib>
 #include <fstream>
 #include <mutex>
 #include <sstream>
+#include <stdexcept>
 
 #include "sherpa_embed_asr/json_lite.hpp"
 
@@ -62,10 +64,49 @@ const std::vector<SchemaEntry>& ConfigSchema() {
       }
       if (const auto* n = e.Get("native")) s.native = n->str;
       if (const auto* f = e.Get("struct")) s.structf = f->str;
+      if (const auto* d = e.Get("default")) {
+        s.def = ValueText(*d);
+        s.has_default = true;
+      }
       schema.push_back(s);
     }
   });
   return schema;
+}
+
+const std::string& SchemaDefault(const std::string& name) {
+  const SchemaEntry* hit = nullptr;
+  for (const auto& e : ConfigSchema()) {
+    if (e.key == name) {
+      hit = &e;
+      break;
+    }
+  }
+  if (!hit) {
+    for (const auto& e : ConfigSchema()) {
+      if (!e.native.empty() && e.native == name) {
+        hit = &e;
+        break;
+      }
+    }
+  }
+  if (!hit || !hit->has_default) throw std::logic_error("config_schema.json: no default for '" + name + "'");
+  return hit->def;
+}
+
+double SchemaDouble(const std::string& name) { return std::atof(SchemaDefault(name).c_str()); }
+
+bool SchemaBool(const std::string& name) { return SchemaDefault(name) == "1"; }
+
+const std::string& SchemaDefaultOptions() {
+  static const std::string text = [] {
+    std::string t;
+    for (const auto& e : ConfigSchema()) {
+      if (!e.native.empty() && e.has_default) t += e.native + "=" + e.def + ";";
+    }
+    return t;
+  }();
+  return text;
 }
 
 std::string NativeOptionName(const std::string& key) {
@@ -111,10 +152,10 @@ bool LoadConfigJson(const std::string& path, std::string* native_options,
   }
   /* python AsrHarnessConfig.resolve: bare model file names live in model_dir */
   const auto md = struct_fields->find("model_dir");
+  const std::string model_dir = md != struct_fields->end() ? md->second : SchemaDefault("model_dir");
   for (const char* f : {"encoder_path", "decoder_path", "joiner_path", "tokens_path"}) {
     auto it = struct_fields->find(f);
-    if (it != struct_fields->end() && md != struct_fields->end() && IsBareFileName(it->second))
-      it->second = md->second + "/" + it->second;
+    if (it != struct_fields->end() && IsBareFileName(it->second)) it->second = model_dir + "/" + it->second;
   }
   return true;
 }

@@ -37,79 +37,85 @@ from typing import Callable, NamedTuple, Optional, Sequence
 
 import numpy as np
 
+from .config_schema import default as _default
+
 Embedder = Callable[[np.ndarray, int], np.ndarray]
 
 
 @dataclass
 class DiarizationConfig:
-    """Online clustering knobs (suite-named where semantics match)."""
+    """Online clustering knobs (suite-named where semantics match).
+
+    Knobs that are engine settings take the product default from
+    ``config_schema.json`` (same as AsrHarnessConfig and the C++
+    DiarizationOptions); the rest are component internals."""
 
     enabled: bool = False
     # 0 = unbounded; soft_cap is memory guard only (NOT suite hard N=3).
-    max_speakers: int = 0
-    soft_cap: int = 32
+    max_speakers: int = _default("max_speakers")
+    soft_cap: int = _default("diarization_soft_cap")
     # Cosine match bar (lower → fewer new speakers). Suite community≈0.2.
-    similarity_threshold: float = 0.35
+    similarity_threshold: float = _default("diarization_similarity")
     # Within speaker_gap_seconds, reuse last speaker if sim >= this (≤ main).
-    sticky_similarity: float = 0.20
+    sticky_similarity: float = _default("diarization_sticky_similarity")
     # Phase 16: sticky continuation only for pieces shorter than this.
     # Long pieces (e.g. back-to-back early-commit segments) have reliable
     # embeddings; stickiness merged similar voices (cos 0.33 ≥ sticky 0.30).
-    sticky_max_sec: float = 2.0
+    sticky_max_sec: float = _default("diarization_sticky_max_sec")
     # Phase 17 session re-labeling (relabel()): pieces >= relabel_min_sec
     # join streaming micro-clusters (cos >= relabel_micro_threshold), which
     # average-linkage AHC merges down to relabel_threshold.
-    relabel_micro_threshold: float = 0.7
-    relabel_threshold: float = 0.55
+    relabel_micro_threshold: float = _default("diarization_relabel_micro_threshold")
+    relabel_threshold: float = _default("diarization_relabel_threshold")
     # Session mean removal before re-clustering: the embedding mean of the
     # session's long pieces (language / channel / room, shared by everyone)
     # is subtracted, which spreads same-gender voices apart (JVNV clips:
     # clustering accuracy 0.914 -> 0.980). Cosines shrink, so it has its
     # own merge threshold.
-    relabel_center: bool = False
-    relabel_center_threshold: float = 0.2
+    relabel_center: bool = _default("diarization_relabel_center")
+    relabel_center_threshold: float = _default("diarization_relabel_center_threshold")
     # Live assignment also checks session-centred cosines once enough long
     # pieces exist (the mean of the recorded long pieces is subtracted from
     # the piece and every prototype). They may only split: joining needs the
     # raw AND the centred cosine (docs/DIAR_SAME_GENDER.md).
-    live_center: bool = False
-    live_center_threshold: float = 0.2
-    live_center_sticky: float = 0.1
-    live_center_min_pieces: int = 6
+    live_center: bool = _default("diarization_live_center")
+    live_center_threshold: float = _default("diarization_live_center_threshold")
+    live_center_sticky: float = _default("diarization_live_center_sticky")
+    live_center_min_pieces: int = _default("diarization_live_center_min_pieces")
     relabel_min_sec: float = 1.0
     relabel_max_items: int = 20000
     relabel_short_follow: bool = True
-    relabel_min_cluster_sec: float = 15.0
+    relabel_min_cluster_sec: float = _default("diarization_relabel_min_cluster_sec")
     # Phase 19: every live_relabel_sec of stream, re-cluster the session and
     # rebuild the live prototypes from the corrected clusters (0 = off).
-    live_relabel_sec: float = 30.0
+    live_relabel_sec: float = _default("diarization_live_relabel_sec")
     live_relabel_min_pieces: int = 6
-    speaker_memory: int = 50
-    speaker_gap_seconds: float = 2.5
+    speaker_memory: int = _default("diarization_speaker_memory")
+    speaker_gap_seconds: float = _default("diarization_gap_seconds")
     embedding_model: str = ""
-    sample_rate: int = 16000
+    sample_rate: int = _default("sample_rate")
     # --- Phase 11: in-segment speaker change detection -----------------
-    change_detection: bool = True
-    change_window_sec: float = 1.5
-    change_hop_sec: float = 0.75
+    change_detection: bool = _default("diarization_change_detection")
+    change_window_sec: float = _default("diarization_change_window_sec")
+    change_hop_sec: float = _default("diarization_change_hop_sec")
     # cos(left context, right context) below this → speaker change.
-    change_threshold: float = 0.35
+    change_threshold: float = _default("diarization_change_threshold")
     # Phase 15: a candidate cut inside a real pause (>= pause_min_sec of
     # frames below p90 - pause_db) uses this relaxed bar instead. Longer
     # VAD segments (min_silence 0.5 s) otherwise hide turn changes.
-    pause_change_threshold: float = 0.0  # tried 0.45–0.65: no gain (PHASE15)
+    pause_change_threshold: float = _default("diarization_pause_change_threshold")  # tried 0.45–0.65: no gain (PHASE15)
     pause_min_sec: float = 0.25
     pause_db: float = 30.0
     # Pieces shorter than this are never produced by a split.
-    min_piece_sec: float = 1.0
+    min_piece_sec: float = _default("diarization_min_piece_sec")
     # Where a change cut lands (docs/DIAR_CHANGE_SPLIT.md): "quietest" = the
     # quietest 20 ms within +-hop/2 (often inside a word -> both sides wrote
     # the split word); "pause" = the middle of a pause (>= change_snap_pause_sec
     # below p90 - pause_db) within +-hop/2, else the quietest frame;
     # "pause_only" = no cut without such a pause.
-    change_cut: str = "quietest"
-    change_snap_pause_sec: float = 0.1
-    change_snap_db: float = 30.0
+    change_cut: str = _default("diarization_change_cut")
+    change_snap_pause_sec: float = _default("diarization_change_snap_pause_sec")
+    change_snap_db: float = _default("diarization_change_snap_db")
     # Pieces shorter than this cannot open a new speaker (noisy emb).
     min_new_speaker_sec: float = 0.6
     # Pieces shorter than this do not update centroids.
@@ -119,27 +125,27 @@ class DiarizationConfig:
     short_piece_sticky: bool = False
     # Edge-silence trim for speaker-turn timing: frames quieter than the
     # segment's loud level (p90) minus this many dB. 0 disables.
-    trim_silence_db: float = 30.0
+    trim_silence_db: float = _default("diarization_trim_silence_db")
     # --- Phase 12: overlap (cross-talk / overlapped aizuchi) ---------------
     # A window (or piece) is "two voices" when its 2nd-best established
     # speaker scores >= overlap_min_sim and is within overlap_margin of
     # the best. Never opens a phantom speaker from mixed audio.
     # Embedding-mixture heuristic (Phase 12 experiment: P≈0.1 / R≈0.05 on
     # real-voice cross-talk → off; the segmentation model replaces it).
-    overlap_detection: bool = False
-    overlap_min_sim: float = 0.18
-    overlap_margin: float = 0.30
+    overlap_detection: bool = _default("diarization_overlap_detection")
+    overlap_min_sim: float = _default("diarization_overlap_min_sim")
+    overlap_margin: float = _default("diarization_overlap_margin")
     # Only speakers with this much speech can be an overlap partner.
     overlap_min_speaker_sec: float = 2.0
     # Pieces / overlap ranges up to this long are flagged as backchannel.
-    backchannel_seconds: float = 1.0
+    backchannel_seconds: float = _default("turn_backchannel_seconds")
     # --- Phase 12: pyannote segmentation-3.0 (pure NumPy, no 2nd ORT) ------
     segmentation_model: str = ""
     # Frames with two local speakers → overlap range + partner voice.
-    seg_overlap: bool = True
+    seg_overlap: bool = _default("diarization_seg_overlap")
     seg_min_overlap_sec: float = 0.2
     # Exclusive run of another local speaker inside a piece → aizuchi piece.
-    seg_aizuchi: bool = True
+    seg_aizuchi: bool = _default("diarization_seg_aizuchi")
     seg_min_aizuchi_sec: float = 0.25
 
 

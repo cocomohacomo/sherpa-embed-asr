@@ -1,16 +1,9 @@
 {
   "language": "ja",
-  "provider": "cpu",
   "provider_fallback": "cpu",
-  "sample_rate": 16000,
   "num_threads_asr": 1,
-  "enable_diarization": false,
-  "max_speakers": 0,
-  "polish_level": "off",
-  "polish_residency": "lazy_unload",
   "emit_partials": false,
   "max_speech_sec": 15,
-  "rtf_warn_threshold": 1.2,
   "note": "Phase 5 low_mem: ~3.8 GB laptop (i5-10310U). 1 ASR thread, polish off, small diarization soft_cap if enabled later.",
   "polish": {
     "family": "llm",
@@ -24,27 +17,9 @@
     "idle_unload_sec": 20,
     "max_rss_bytes": 2800000000
   },
-  "vad": {
-    "model": "models/silero_vad.int8.onnx",
-    "threshold": 0.35,
-    "min_silence_duration": 0.5,
-    "min_speech_duration": 0.1,
-    "speech_pad_sec": 0.35
-  },
-  "asr": {
-    "model_dir": "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01",
-    "encoder": "encoder-epoch-99-avg-1.int8.onnx",
-    "decoder": "decoder-epoch-99-avg-1.onnx",
-    "joiner": "joiner-epoch-99-avg-1.int8.onnx",
-    "tokens": "tokens.txt"
-  },
   "diarization": {
-    "enabled": false,
-    "max_speakers": 0,
     "soft_cap": 8,
-    "similarity_threshold": 0.45,
     "speaker_memory": 8,
-    "speaker_gap_seconds": 1.0,
-    "embedding_model": "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+    "speaker_gap_seconds": 1.0
   }
 }

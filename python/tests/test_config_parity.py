@@ -3,7 +3,8 @@
 The C++ engine reads ``configs/*.json`` through the schema embedded at build
 time; ``asr_options_dump`` reports what it ends up with. Every config file,
 and the built-in defaults, must agree field by field with
-``AsrHarnessConfig``.
+``AsrHarnessConfig``. Defaults exist only in the schema: Python, C++ and the
+components start from it, and config files list only overrides.
 """
 
 from __future__ import annotations
@@ -11,10 +12,13 @@ from __future__ import annotations
 import ctypes
 import dataclasses
 import json
+import typing
 import unittest
 from pathlib import Path
 
-from sherpa_embed_asr.config_schema import entries, native_name
+from sherpa_embed_asr.config_schema import MISSING, coerce, entries, lookup, native_name, schema_defaults, table
+from sherpa_embed_asr.diarization import DiarizationConfig
+from sherpa_embed_asr.events import TurnOptions
 from sherpa_embed_asr.pipeline import AsrHarnessConfig
 
 REPO = Path(__file__).resolve().parents[2]
@@ -78,6 +82,58 @@ class SchemaTests(unittest.TestCase):
             AsrHarnessConfig.from_dict({"max_active_paths": "many"})
 
 
+class DefaultsTests(unittest.TestCase):
+    """config_schema.json is the only place a default is written."""
+
+    def test_every_entry_has_a_default(self) -> None:
+        for e in entries():
+            with self.subTest(key=e["key"]):
+                self.assertIn("default", e)
+                self.assertNotRegex(str(e["default"]), r"[;\n]")  # C++ option text
+
+    def test_python_defaults_are_the_schema(self) -> None:
+        cfg = AsrHarnessConfig()
+        hints = typing.get_type_hints(AsrHarnessConfig)
+        for e in entries():
+            if e.get("python", True):
+                want = coerce(e["default"], hints[e["key"]], e["key"])
+                got = getattr(cfg, e["key"])
+                self.assertEqual((e["key"], got, type(got)), (e["key"], want, type(want)))
+
+    def test_components_start_at_the_product_default(self) -> None:
+        cfg = AsrHarnessConfig()
+        bare = DiarizationConfig(
+            enabled=True, embedding_model=cfg.embedding_model, segmentation_model=cfg.segmentation_model
+        )
+        self.assertEqual(cfg.diarization_config(), bare)
+        self.assertEqual(cfg.turn_options(), TurnOptions())
+        self.assertEqual(TurnOptions().max_gap_seconds, 3.0)  # native-only key, read by Python too
+
+    def test_literal_default_on_a_schema_field_is_rejected(self) -> None:
+        class Bad:
+            vad_threshold: float = 0.5
+
+        with self.assertRaises(TypeError):
+            schema_defaults(Bad)
+
+    def test_config_files_state_only_overrides(self) -> None:
+        hints = typing.get_type_hints(AsrHarnessConfig)
+        for path in CONFIGS:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for e in entries():
+                present = [p for p in e["json"] if lookup(data, [p]) is not MISSING]
+                with self.subTest(config=path.name, key=e["key"]):
+                    self.assertLessEqual(len(present), 1, f"unread duplicate path {present[1:]}")
+                    if present:
+                        hint = hints.get(e["key"], float)
+                        value = coerce(lookup(data, present), hint, e["key"])
+                        self.assertNotEqual(value, coerce(e["default"], hint, e["key"]), "restates the default")
+
+    def test_settings_table_is_current(self) -> None:
+        doc = (REPO / "docs" / "CONFIG.md").read_text(encoding="utf-8")
+        self.assertIn(table(), doc, "regenerate: python -m sherpa_embed_asr.config_schema")
+
+
 @unittest.skipUnless(LIB.is_file(), "native library not built")
 class NativeParityTests(unittest.TestCase):
     @classmethod
@@ -107,6 +163,9 @@ class NativeParityTests(unittest.TestCase):
                     if "/" not in value:
                         value = f"{cfg.model_dir}/{value}"
                 got = native[f"struct:{e['struct']}"]
+                if key in MODEL_FILES and got == "":
+                    # Unset: the engine joins the schema's file name with model_dir.
+                    got = f"{native['struct:model_dir']}/{e['default']}"
             elif e.get("native"):
                 got = native[e["native"]]
             else:
@@ -131,6 +190,13 @@ class NativeParityTests(unittest.TestCase):
     def test_built_in_defaults_agree(self) -> None:
         # C++ builds model file paths from model_dir at engine creation.
         self.assertEqual(self.diffs(AsrHarnessConfig(), self.dump(f"root={REPO}"), skip_model_files=True), [])
+
+    def test_native_only_defaults_are_the_schema(self) -> None:
+        native = self.dump(f"root={REPO}")
+        for e in entries():
+            if not e.get("python", True):
+                with self.subTest(key=e["key"]):
+                    self.assertTrue(_same(e["default"], native[e["native"]]), (e["default"], native[e["native"]]))
 
     def test_options_override_the_file_and_accept_both_names(self) -> None:
         path = REPO / "configs" / "asr_diarization.json"

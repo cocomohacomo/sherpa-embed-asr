@@ -1,8 +1,8 @@
-# 設定（Python と C++ で 1 つのスキーマ）
+# 設定（Python と C++ で 1 つのスキーマ、既定値も 1 か所）
 
-エンジンの設定は `python/sherpa_embed_asr/config_schema.json` に一度だけ書く。
+エンジンの設定は `python/sherpa_embed_asr/config_schema.json` に一度だけ書く。**既定値もここにだけ書く**。
 Python のハーネス（`AsrHarnessConfig.from_json` / `from_dict`）も C++ エンジン（`config=<json>`）も、
-このスキーマで `configs/*.json` を読むので、同じファイルなら同じ設定で動く。
+このスキーマで `configs/*.json` を読み、同じ既定から始めるので、同じファイルなら同じ設定で動く。
 
 | 項目 | 意味 |
 |------|------|
@@ -10,24 +10,148 @@ Python のハーネス（`AsrHarnessConfig.from_json` / `from_dict`）も C++ �
 | `json` | `configs/*.json` での場所（先に見つかったものを使う。例 `["enable_diarization", "diarization.enabled"]`） |
 | `native` | C++ のオプション名（旧名）。無ければ C++ 未対応 |
 | `struct` | C の `AsrConfig` のフィールド（モデルのパス・スレッド数など） |
-| `python: false` | C++ にだけある項目 |
+| `default` | 製品の既定値 |
+| `python: false` | C++ にだけある項目（Python の部品が使うものもある） |
+
+## 既定値の読み方
+| 読む側 | 読み方 |
+|---|---|
+| Python `AsrHarnessConfig` | `@schema_defaults` がスキーマの既定を入れる（クラスに値を書くとエラー） |
+| Python 部品 `DiarizationConfig` / `TurnOptions` | `config_schema.default("キー")` |
+| C++ エンジン（オプション・`asr_config_init_defaults`・モデルのファイル名） | ビルド時に埋め込んだスキーマ（`SchemaDefaultOptions()` / `SchemaDefault()`） |
+| C++ 部品 `DiarizationOptions` / `TurnOptionsNative` | `SchemaFloat("名前")` など |
+| `configs/*.json` | **既定と違う値だけ**を書く（`asr_diarization.json` は話者分離 ON と `soft_cap` など） |
+
+話者分離などの部品を直接使っても製品と同じ既定で動く（以前は、切る位置が部品では `quietest`・製品では `pause_only`、
+類似度の閾値が Python の部品だけ 0.35 など、食い違っていた）。部品の内部だけの調整値（スキーマに無いもの）は部品側に書く。
 
 ## 使い方
 - Python: `AsrHarnessConfig.from_json("configs/asr_diarization.json")`
 - C / C++: `asr_engine_create_ex(&cfg, "config=configs/asr_diarization.json;vad_threshold=0.4")`
   - 設定ファイルの値は `AsrConfig` の値より優先、オプション文字列はさらに優先。
   - オプション名は共通の名前（`vad_min_silence_duration`）でも旧名（`vad_min_silence`）でもよい。
-  - モデルのファイル名だけ（`encoder-epoch-99-avg-1.int8.onnx`）は `asr.model_dir` の下として扱う（Python と同じ）。
+  - モデルのファイル名だけ（`encoder-epoch-99-avg-1.int8.onnx`）は `asr.model_dir`（省略時は既定の場所）の下として扱う（Python と同じ）。
 - C#: `new AsrEngineOptions { ConfigPath = "configs/asr_diarization.json" }`
 - 確認: `asr_options_dump(cfg, options, buf, len)` が C++ の解釈結果を JSON で返す。
 
-## 設定を追加するとき
-1. `AsrHarnessConfig` にフィールドを足す（型と既定値）。
-2. `config_schema.json` に 1 行足す（`json` の場所、C++ でも使うなら `native`）。
-3. C++ でも使うなら `EngineOptionsNative`・`ParseOptions`・`DumpOptions`（src/engine.cpp）に足す。
+## 既定値を変えるとき
+1. `config_schema.json` の `default` を直す。
+2. `python -m sherpa_embed_asr.config_schema` の出力で下の「設定の一覧」を置き換える。
+3. `cmake --build build` のあと `python -m pytest python/tests/test_config_parity.py`。
 
-`python/tests/test_config_parity.py` が、スキーマの抜け・C++ だけのオプション・設定ファイルごとの値・既定値の食い違いを検出する。
+## 設定を追加するとき
+1. `config_schema.json` に 1 行足す（`json` の場所、`default`、C++ でも使うなら `native`）。
+2. `AsrHarnessConfig` に型だけのフィールドを足す（既定値は書かない）。
+3. C++ でも使うなら `EngineOptionsNative`・`ParseOptions`・`DumpOptions`（src/engine.cpp）に足す（既定値は書かない）。
+4. 下の一覧を作り直す。
+
+`python/tests/test_config_parity.py` が、スキーマの抜け・C++ だけのオプション・設定ファイルごとの値・
+Python / C++ / 部品の既定の食い違い・設定ファイルが既定を書き直していないこと・この一覧が最新であることを検出する。
 
 ## C++ が対応していない項目
-`parallel_workers`, `partial_growth`, `diarization_backend`, `community1_*`, `diarization_overlap_*`, `polish_residency`
+`parallel_workers`, `partial_growth`, `diarization_backend`, `community1_*`, `diarization_overlap_*`, `polish_residency`, `llm_context*`
 （Python ハーネス専用。テストの `PYTHON_ONLY` で管理）。
+
+## 設定の一覧
+`—` はその言語に無い設定。真偽は `true` / `false`、`null` は無効（例: 短文フィルタ off）。
+
+| 設定ファイル（configs/*.json） | Python（AsrHarnessConfig） | C++（options / AsrConfig） | 既定 |
+|---|---|---|---|
+| `asr.model_dir` | model_dir | AsrConfig.model_dir | `models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01` |
+| `vad.model` | vad_model_path | AsrConfig.vad_model_path | `models/silero_vad.int8.onnx` |
+| `vad.threshold` | vad_threshold | vad_threshold | `0.35` |
+| `vad.min_silence_duration` | vad_min_silence_duration | vad_min_silence | `0.5` |
+| `vad.min_speech_duration` | vad_min_speech_duration | vad_min_speech | `0.1` |
+| `vad.speech_pad_sec` | vad_speech_pad_sec | speech_pad_sec | `0.35` |
+| `asr.encoder` | encoder | AsrConfig.encoder_path | `encoder-epoch-99-avg-1.int8.onnx` |
+| `asr.decoder` | decoder | AsrConfig.decoder_path | `decoder-epoch-99-avg-1.onnx` |
+| `asr.joiner` | joiner | AsrConfig.joiner_path | `joiner-epoch-99-avg-1.int8.onnx` |
+| `asr.tokens` | tokens | AsrConfig.tokens_path | `tokens.txt` |
+| `provider` | provider | AsrConfig.provider | `cpu` |
+| `sample_rate` | sample_rate | AsrConfig.sample_rate | `16000` |
+| `num_threads_asr` | num_threads_asr | AsrConfig.num_threads_asr | `2` |
+| `max_speech_sec` | max_speech_sec | AsrConfig.max_speech_sec | `20.0` |
+| `rtf_warn_threshold` | rtf_warn_threshold | AsrConfig.rtf_warn_threshold | `1.2` |
+| `enable_diarization` / `diarization.enabled` | enable_diarization | AsrConfig.enable_diarization | `false` |
+| `diarization.backend` | diarization_backend | — | `embedding` |
+| `diarization.community1_model_dir` | community1_model_dir | — | `models/diarization` |
+| `diarization.speaker_embedding` | community1_speaker_embedding | — | `encoder_mean` |
+| `max_speakers` / `diarization.max_speakers` | max_speakers | AsrConfig.max_speakers | `0` |
+| `diarization.soft_cap` | diarization_soft_cap | soft_cap | `32` |
+| `diarization.similarity_threshold` | diarization_similarity | similarity_threshold | `0.45` |
+| `diarization.sticky_similarity` | diarization_sticky_similarity | sticky_similarity | `0.3` |
+| `diarization.speaker_memory` | diarization_speaker_memory | speaker_memory | `50` |
+| `diarization.speaker_gap_seconds` | diarization_gap_seconds | speaker_gap_seconds | `2.5` |
+| `diarization.sticky_max_sec` | diarization_sticky_max_sec | sticky_max_sec | `2.0` |
+| `diarization.relabel_center` | diarization_relabel_center | relabel_center | `true` |
+| `diarization.relabel_center_threshold` | diarization_relabel_center_threshold | relabel_center_threshold | `0.2` |
+| `diarization.live_center` | diarization_live_center | live_center | `true` |
+| `diarization.live_center_threshold` | diarization_live_center_threshold | live_center_threshold | `0.2` |
+| `diarization.live_center_sticky` | diarization_live_center_sticky | live_center_sticky | `0.1` |
+| `diarization.live_center_min_pieces` | diarization_live_center_min_pieces | live_center_min_pieces | `6` |
+| `diarization.relabel_threshold` | diarization_relabel_threshold | relabel_threshold | `0.55` |
+| `diarization.relabel_micro_threshold` | diarization_relabel_micro_threshold | relabel_micro_threshold | `0.7` |
+| `diarization.live_relabel_sec` | diarization_live_relabel_sec | live_relabel_sec | `30.0` |
+| `diarization.change_detection` | diarization_change_detection | change_detection | `true` |
+| `diarization.change_threshold` | diarization_change_threshold | change_threshold | `0.35` |
+| `diarization.change_window_sec` | diarization_change_window_sec | change_window_sec | `1.5` |
+| `diarization.change_hop_sec` | diarization_change_hop_sec | change_hop_sec | `0.75` |
+| `diarization.min_piece_sec` | diarization_min_piece_sec | min_piece_sec | `1.0` |
+| `diarization.change_cut` | diarization_change_cut | change_cut | `pause_only` |
+| `diarization.change_snap_pause_sec` | diarization_change_snap_pause_sec | change_snap_pause_sec | `0.1` |
+| `diarization.change_snap_db` | diarization_change_snap_db | change_snap_db | `20.0` |
+| `diarization.overlap_detection` | diarization_overlap_detection | — | `false` |
+| `diarization.overlap_min_sim` | diarization_overlap_min_sim | — | `0.18` |
+| `diarization.overlap_margin` | diarization_overlap_margin | — | `0.3` |
+| `turns.absorb_backchannel` | turn_absorb_backchannel | absorb_backchannel | `true` |
+| `turns.backchannel_seconds` | turn_backchannel_seconds | backchannel_seconds | `1.0` |
+| `diarization.embedding_model` | embedding_model | embedding_model | `models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` |
+| `diarization.segmentation_model` | segmentation_model | segmentation_model | `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` |
+| `diarization.seg_overlap` | diarization_seg_overlap | seg_overlap | `true` |
+| `diarization.seg_aizuchi` | diarization_seg_aizuchi | seg_aizuchi | `true` |
+| `polish_level` | polish_level | AsrConfig.polish_level | `off` |
+| `polish_residency` / `polish.residency` | polish_residency | — | `lazy_unload` |
+| `emit_partials` | emit_partials | emit_partials | `true` |
+| `early_commit_sec` | early_commit_sec | early_commit_sec | `8.0` |
+| `early_commit_guard_sec` | early_commit_guard_sec | early_commit_guard_sec | `1.0` |
+| `early_commit_quiet_db` | early_commit_quiet_db | early_commit_quiet_db | `35.0` |
+| `early_commit_quiet_rel` | early_commit_quiet_rel | early_commit_quiet_rel | `0.5` |
+| `numerals` | numerals | numerals | `digits` |
+| `punct_cut_end_threshold` | punct_cut_end_threshold | punct_cut_end_threshold | `-4.0` |
+| `early_commit_force_factor` | early_commit_force_factor | early_commit_force_factor | `1.5` |
+| `partial_interval_sec` | partial_interval_sec | partial_interval_sec | `0.2` |
+| `partial_clock` | partial_clock | partial_clock | `wall` |
+| `partial_growth` | partial_growth | — | `0.0` |
+| `partial_max_duty` | partial_max_duty | partial_max_duty | `0.3` |
+| `short_text_min_logprob` | short_text_min_logprob | short_text_min_logprob | `-0.5` |
+| `short_text_max_chars` | short_text_max_chars | short_text_max_chars | `3` |
+| `asr_lead_pad_sec` | asr_lead_pad_sec | asr_lead_pad_sec | `0.3` |
+| `turn_commit` | turn_commit | turn_commit | `true` |
+| `turn_commit_window_sec` | turn_commit_window_sec | turn_commit_window_sec | `1.5` |
+| `turn_commit_threshold` | turn_commit_threshold | turn_commit_threshold | `0.35` |
+| `turn_commit_pause_sec` | turn_commit_pause_sec | turn_commit_pause_sec | `0.15` |
+| `turn_commit_guard_sec` | turn_commit_guard_sec | turn_commit_guard_sec | `0.25` |
+| `asr_unit` | asr_unit | asr_unit | `piece` |
+| `relabel_on_flush` | relabel_on_flush | relabel_on_flush | `true` |
+| `asr_split_shift_sec` | asr_split_shift_sec | asr_split_shift_sec | `0.0` |
+| `sentence_commit` | sentence_commit | sentence_commit | `false` |
+| `sentence_commit_min_sec` | sentence_commit_min_sec | sentence_commit_min_sec | `2.0` |
+| `sentence_commit_gap_sec` | sentence_commit_gap_sec | sentence_commit_gap_sec | `0.4` |
+| `sentence_commit_guard_sec` | sentence_commit_guard_sec | sentence_commit_guard_sec | `0.6` |
+| `sentence_commit_logodds` | sentence_commit_logodds | sentence_commit_logodds | `2.0` |
+| `sentence_commit_min_evidence` | sentence_commit_min_evidence | sentence_commit_min_evidence | `30` |
+| `parallel_workers` | parallel_workers | — | `1` |
+| `punctuation` | punctuation | punctuation | `model` |
+| `punct_model_path` | punct_model_path | punct_model | `configs/punct_ja_conv.bin` |
+| `dictionary_path` | dictionary_path | dictionary | `""` |
+| `hotwords_score` | hotwords_score | hotwords_score | `4.0` |
+| `max_active_paths` | max_active_paths | max_active_paths | `8` |
+| `debug` | debug | AsrConfig.debug | `false` |
+| `llm.context` | llm_context | — | `false` |
+| `llm.low_logprob` | llm_context_low_logprob | — | `-1.0` |
+| `llm.reading` | llm_context_reading | — | `auto` |
+| `diarization.pause_change_threshold` | — | pause_change_threshold | `0.0` |
+| `diarization.relabel_min_cluster_sec` | — | relabel_min_cluster_sec | `15.0` |
+| `diarization.trim_silence_db` | — | trim_silence_db | `30.0` |
+| `turns.max_gap_seconds` | — | max_gap_seconds | `3.0` |
+| `turns.max_turn_seconds` | — | max_turn_seconds | `60.0` |

@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal, Optional
 
+from .config_schema import default as _default
+
 
 TurnKind = Literal["opened", "updated", "closed"]
 
@@ -74,11 +76,11 @@ class TurnOptions:
     speaker's open turn, so 「…ですが」「はい」「…という話です」 stays one turn.
     """
 
-    max_gap_seconds: float = 3.0
-    max_turn_seconds: float = 60.0
-    backchannel_seconds: float = 1.0
+    max_gap_seconds: float = _default("turn_max_gap_seconds")
+    max_turn_seconds: float = _default("turn_max_turn_seconds")
+    backchannel_seconds: float = _default("turn_backchannel_seconds")
     merge_unknown: bool = True
-    absorb_backchannel: bool = True
+    absorb_backchannel: bool = _default("turn_absorb_backchannel")
 
 
 def _join_text(left: str, right: str) -> str:

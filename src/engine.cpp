@@ -27,6 +27,7 @@
 #include <limits>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 
 #if SHERPA_EMBED_ASR_HAS_SHERPA
@@ -71,84 +72,87 @@ std::string ProviderBase(const std::string& provider) {
 
 }  // namespace
 
+struct EngineOptionsNative;
+namespace {
+void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown);
+}  // namespace
+
+/* Engine options. Every value starts at the product default from
+ * config_schema.json (constructor: SchemaDefaultOptions() through
+ * ParseOptions), so no default is written here; the comments say what the
+ * knob does. */
 struct EngineOptionsNative {
-  /* Product defaults = configs/asr_diarization.json (relative to cwd). */
-  std::string embedding_model = "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx";
-  std::string segmentation_model = "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx";
-  double early_commit_quiet_db = 35.0;
+  EngineOptionsNative();
+  std::string embedding_model{};
+  std::string segmentation_model{};
+  double early_commit_quiet_db{};
   /* Noise-adaptive pause depth: min(quiet_db, rel * (p90 - p5)); 0 = fixed
    * dB only (python early_commit_quiet_rel, docs/EARLY_COMMIT_NOISE.md). */
-  double early_commit_quiet_rel = 0.5;
-  double early_commit_sec = 8.0;
-  double early_commit_guard_sec = 1.0;
-  float vad_threshold = 0.35f;
-  float vad_min_silence = 0.5f; /* Phase 15 (was 0.25): fewer mid-sentence cuts */
-  double early_commit_force_factor = 1.5;
-  float vad_min_speech = 0.1f;
-  double speech_pad_sec = 0.35;
+  double early_commit_quiet_rel{};
+  double early_commit_sec{};
+  double early_commit_guard_sec{};
+  float vad_threshold{};
+  float vad_min_silence{}; /* Phase 15 (was 0.25): fewer mid-sentence cuts */
+  double early_commit_force_factor{};
+  float vad_min_speech{};
+  double speech_pad_sec{};
   /* Zeros prepended to every ASR input: the JA Zipformer drops the first
    * phrase of segments that start right at speech (python asr_lead_pad_sec,
    * docs/ASR_LEAD_PAD.md). Char times are shifted back. 0 = off. */
-  double asr_lead_pad_sec = 0.3;
-  int punctuation = 2; /* 0 off, 1 rule, 2 model (falls back to rule) */
-  std::string punct_model = "configs/punct_ja_conv.bin"; /* Phase 18 (CC0 alt: punct_ja_cv.tsv) */
+  double asr_lead_pad_sec{};
+  int punctuation{}; /* 0 off, 1 rule, 2 model (falls back to rule) */
+  std::string punct_model{}; /* Phase 18 (CC0 alt: punct_ja_cv.tsv) */
   std::string root; /* install root ("" → discover) */
   /* Phase 16: suite-format term dictionary JSON; terms also bias the
    * decoder (hotwords → modified_beam_search) unless hotwords_score <= 0. */
   std::string dictionary;
   /* docs/DICTIONARY.md: 4.0 for >= 3-char terms (scaled by length), beam 8 */
-  float hotwords_score = 4.0f;
-  int32_t max_active_paths = 8;
-  bool emit_partials = true;
+  float hotwords_score{};
+  int32_t max_active_paths{};
+  bool emit_partials{};
   /* Phase 16: partial cadence + sentence-boundary commit (python
    * AsrHarnessConfig.partial_* / sentence_commit_*). */
-  double partial_interval_sec = 0.2;
-  bool partial_stream_clock = false; /* partial_clock=stream|wall */
+  double partial_interval_sec{};
+  bool partial_stream_clock{}; /* partial_clock=stream|wall */
   /* wall clock: partial decodes <= this share of wall time (python
    * partial_max_duty); 0 or >= 1 = fixed partial_interval_sec cadence */
-  double partial_max_duty = 0.3;
+  double partial_max_duty{};
   /* python short_text_min_logprob / short_text_max_chars: drop an ASR result
    * of <= max chars whose mean token log-prob is below min (noise heard as
    * 「うん」). Needs ys_log_probs in the sherpa C API; >= 0 = off. */
-  double short_text_min_logprob = -0.5;
-  int32_t short_text_max_chars = 3;
-  bool sentence_commit = false; /* no gain measured (docs/PHASE16) */
-  bool turn_commit = true;
+  double short_text_min_logprob{};
+  int32_t short_text_max_chars{};
+  bool sentence_commit{}; /* no gain measured (docs/PHASE16) */
+  bool turn_commit{};
   /* Phase 17: asr_unit=segment|piece, asr_split_shift_sec */
   /* asr_unit=piece (default): decode every speaker piece; segment = one
    * decode split by char time (late sentence-final stamps moved 「ます」 to
    * the next speaker; docs/SPEAKER_SPLIT_PUNCT.md). */
-  bool segment_decode = false;
-  bool numerals_digits = true; /* numerals=digits|kanji (python convert_numerals) */
-  double punct_cut_end_threshold = -4.0;
-  bool relabel_on_flush = true;
-  double asr_split_shift_sec = 0.0;
-  double turn_commit_window_sec = 1.5;
-  float turn_commit_threshold = 0.35f;
-  float turn_commit_pause_sec = 0.15f;
-  double turn_commit_guard_sec = 0.25;
-  double sentence_commit_min_sec = 2.0;
-  double sentence_commit_gap_sec = 0.40;
-  double sentence_commit_guard_sec = 0.6;
-  double sentence_commit_logodds = 2.0;
-  int32_t sentence_commit_min_evidence = 30;
-  /* Product default: change cuts only inside a pause (python
-   * diarization_change_cut; docs/DIAR_CHANGE_SPLIT.md). The clusterer
-   * itself keeps "quietest" for callers that use it directly. */
-  DiarizationOptions dia = [] {
-    DiarizationOptions d;
-    d.change_cut = "pause_only";
-    d.change_snap_pause_sec = 0.1f;
-    d.change_snap_db = 20.f;
-    /* session mean removal in relabel (docs/DIAR_SAME_GENDER.md) */
-    d.relabel_center = true;
-    d.relabel_center_threshold = 0.2f;
-    d.live_center = true; /* live joins need raw AND centred cosine */
-    d.live_center_threshold = 0.2f;
-    return d;
-  }();
+  bool segment_decode{};
+  bool numerals_digits{}; /* numerals=digits|kanji (python convert_numerals) */
+  double punct_cut_end_threshold{};
+  bool relabel_on_flush{};
+  double asr_split_shift_sec{};
+  double turn_commit_window_sec{};
+  float turn_commit_threshold{};
+  float turn_commit_pause_sec{};
+  double turn_commit_guard_sec{};
+  double sentence_commit_min_sec{};
+  double sentence_commit_gap_sec{};
+  double sentence_commit_guard_sec{};
+  double sentence_commit_logodds{};
+  int32_t sentence_commit_min_evidence{};
+  /* Diarization / turn knobs: component structs, also schema defaults. */
+  DiarizationOptions dia;
   TurnOptionsNative turns;
 };
+
+EngineOptionsNative::EngineOptionsNative() {
+  std::string unknown;
+  ParseOptions(SchemaDefaultOptions().c_str(), this, &unknown);
+  if (!unknown.empty()) throw std::logic_error("config_schema.json defaults: unknown native options: " + unknown);
+}
+
 
 namespace {
 
@@ -555,19 +559,18 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   /* Relative paths resolve against the install root, not the host cwd. */
   impl_->root = DiscoverInstallRoot(impl_->opt.root);
   auto R = [&](const std::string& p) { return ResolveUnder(impl_->root, p); };
-  impl_->model_dir = R(config.model_dir ? config.model_dir
-                                        : "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01");
-  impl_->vad_path = R(config.vad_model_path ? config.vad_model_path : "models/silero_vad.int8.onnx");
+  impl_->model_dir = R(config.model_dir ? config.model_dir : SchemaDefault("model_dir").c_str());
+  impl_->vad_path = R(config.vad_model_path ? config.vad_model_path : SchemaDefault("vad_model_path").c_str());
   impl_->opt.embedding_model = R(impl_->opt.embedding_model);
   impl_->opt.segmentation_model = R(impl_->opt.segmentation_model);
   impl_->opt.punct_model = R(impl_->opt.punct_model);
   impl_->encoder = config.encoder_path ? R(config.encoder_path)
-                                       : JoinPath(impl_->model_dir, "encoder-epoch-99-avg-1.int8.onnx");
+                                       : JoinPath(impl_->model_dir, SchemaDefault("encoder"));
   impl_->decoder = config.decoder_path ? R(config.decoder_path)
-                                       : JoinPath(impl_->model_dir, "decoder-epoch-99-avg-1.onnx");
+                                       : JoinPath(impl_->model_dir, SchemaDefault("decoder"));
   impl_->joiner = config.joiner_path ? R(config.joiner_path)
-                                     : JoinPath(impl_->model_dir, "joiner-epoch-99-avg-1.int8.onnx");
-  impl_->tokens = config.tokens_path ? R(config.tokens_path) : JoinPath(impl_->model_dir, "tokens.txt");
+                                     : JoinPath(impl_->model_dir, SchemaDefault("joiner"));
+  impl_->tokens = config.tokens_path ? R(config.tokens_path) : JoinPath(impl_->model_dir, SchemaDefault("tokens"));
   impl_->provider = (config.provider && config.provider[0] != '\0') ? config.provider : kDefaultProvider;
   impl_->rtf_warn = config.rtf_warn_threshold > 0.f ? config.rtf_warn_threshold : 1.2f;
   const float max_speech = config.max_speech_sec > 0.f ? config.max_speech_sec : 20.f;
@@ -1452,18 +1455,30 @@ ASR_API void asr_config_init_defaults(AsrConfig* config) {
     return;
   }
   memset(config, 0, sizeof(*config));
-  config->model_dir =
-      "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01";
-  config->vad_model_path = "models/silero_vad.int8.onnx";
-  config->provider = "cpu"; /* OpenVINO opt-in: "openvino:<config>" */
-  config->sample_rate = 16000;
-  config->num_threads_asr = 2;
-  config->enable_diarization = 0;
-  config->max_speakers = 0;
-  config->polish_level = ASR_POLISH_OFF;
-  config->max_speech_sec = 20.f;
-  config->rtf_warn_threshold = 1.2f;
-  config->debug = 0;
+  /* Defaults from config_schema.json (the strings live in the embedded
+   * schema for the life of the process). Model file paths stay NULL: the
+   * engine joins the schema's file names with model_dir. A broken schema
+   * (caught by the tests) leaves the struct zeroed instead of throwing
+   * across the C ABI; engine creation then reports the missing model. */
+  try {
+    using sherpa_embed_asr::SchemaBool;
+    using sherpa_embed_asr::SchemaDefault;
+    using sherpa_embed_asr::SchemaFloat;
+    using sherpa_embed_asr::SchemaInt;
+    config->model_dir = SchemaDefault("model_dir").c_str();
+    config->vad_model_path = SchemaDefault("vad_model_path").c_str();
+    config->provider = SchemaDefault("provider").c_str(); /* OpenVINO opt-in: "openvino:<config>" */
+    config->sample_rate = SchemaInt("sample_rate");
+    config->num_threads_asr = SchemaInt("num_threads_asr");
+    config->enable_diarization = SchemaBool("enable_diarization") ? 1 : 0;
+    config->max_speakers = SchemaInt("max_speakers");
+    config->polish_level = sherpa_embed_asr::PolishLevelFromText(SchemaDefault("polish_level"));
+    config->max_speech_sec = SchemaFloat("max_speech_sec");
+    config->rtf_warn_threshold = SchemaFloat("rtf_warn_threshold");
+    config->debug = SchemaBool("debug") ? 1 : 0;
+  } catch (...) {
+    memset(config, 0, sizeof(*config));
+  }
 }
 
 ASR_API void asr_config_init_low_mem(AsrConfig* config) {
