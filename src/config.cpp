@@ -4,6 +4,7 @@
  *        (same rules as python AsrHarnessConfig.from_dict).
  */
 #include "sherpa_embed_asr/config.hpp"
+#include "path_util.hpp"
 
 #include <cstdlib>
 #include <fstream>
@@ -118,7 +119,7 @@ std::string NativeOptionName(const std::string& key) {
 
 bool LoadConfigJson(const std::string& path, std::string* native_options,
                     std::map<std::string, std::string>* struct_fields, std::string* error) {
-  std::ifstream in(path, std::ios::binary);
+  std::ifstream in(FsPath(path), std::ios::binary);
   if (!in) {
     *error = "config not found: " + path;
     return false;

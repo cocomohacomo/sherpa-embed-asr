@@ -6,6 +6,7 @@
  * OpenVINO is attempted first (product default); falls back to CPU ONNX.
  */
 #include "sherpa_embed_asr/engine.hpp"
+#include "path_util.hpp"
 #include "sherpa_embed_asr/install_root.hpp"
 #include "sherpa_embed_asr/config.hpp"
 #include "engine_options.hpp"
@@ -58,7 +59,7 @@ std::string JoinPath(const std::string& dir, const std::string& name) {
 }
 
 bool FileExists(const std::string& path) {
-  std::ifstream ifs(path.c_str());
+  std::ifstream ifs(FsPath(path));
   return ifs.good();
 }
 

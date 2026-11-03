@@ -72,7 +72,7 @@ def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
     out = subprocess.run(
         [str(BIN), str(wav), "--diarization", "--options", opts,
          "--model-dir", str(ASR.parent), "--vad", str(REPO / "models/silero_vad.int8.onnx")],
-        capture_output=True, text=True, env=env, check=True, cwd=REPO,
+        capture_output=True, text=True, encoding="utf-8", env=env, check=True, cwd=REPO,
     ).stdout
     rows = []
     for line in out.splitlines():
@@ -407,6 +407,25 @@ class DictionaryParityTests(unittest.TestCase):
                     self.assertEqual(buf.value.decode("utf-8"), py.apply(text))
 
 
+    def test_non_ascii_dictionary_path(self) -> None:
+        """Paths are UTF-8 (asr_c_api.h). On Windows a narrow std::ifstream
+        read them in the ANSI code page (cp932) and every non-ASCII folder
+        failed with "cannot open"."""
+        import ctypes
+        import tempfile
+
+        lib = load_library()
+        lib.asr_dictionary_apply.restype = ctypes.c_int
+        lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "会議 テスト"
+            folder.mkdir()
+            path = _write_dict(str(folder))
+            buf = ctypes.create_string_buffer(4096)
+            n = lib.asr_dictionary_apply(path.encode("utf-8"), "くとうてん".encode("utf-8"), buf, len(buf))
+            self.assertGreaterEqual(n, 0, buf.value.decode("utf-8", "replace"))
+            self.assertEqual(buf.value.decode("utf-8"), "句読点")
+
     # CSV / TSV / JSON-strings dictionaries with readings (kana → term).
     CSV_DICT = (
         "用語,読み,別名,重み\n"
@@ -511,11 +530,11 @@ class DistroTests(unittest.TestCase):
     def test_packed_distro_runs_in_clean_env_from_any_cwd(self) -> None:
         dist = REPO / "dist/sherpa-embed-asr"
         env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp"}
-        check = subprocess.run([str(dist / "bin/asr_bundle_check")], env=env, cwd="/", capture_output=True, text=True)
+        check = subprocess.run([str(dist / "bin/asr_bundle_check")], env=env, cwd="/", capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(check.returncode, 0, check.stdout)
         out = subprocess.run(
             [str(dist / "bin/asr_events_jsonl"), str(WAVS[1]), "--diarization", "--options", "emit_partials=0"],
-            env=env, cwd="/", capture_output=True, text=True, check=True,
+            env=env, cwd="/", capture_output=True, text=True, encoding="utf-8", check=True,
         ).stdout
         finals = [json.loads(x) for x in out.splitlines() if '"final"' in x]
         self.assertTrue(finals and all(f["spk_id"] for f in finals))
@@ -550,19 +569,19 @@ class ReleaseArchiveTests(unittest.TestCase):
                            check=True, capture_output=True, env=env)
             subprocess.run(["cmake", "--build", f"{tmp}/b"], check=True, capture_output=True, env=env)
             run = subprocess.run([f"{tmp}/b/transcribe", str(WAVS[1]), "srt"], cwd="/", env=env,
-                                 capture_output=True, text=True, check=True)
+                                 capture_output=True, text=True, encoding="utf-8", check=True)
             self.assertIn("-->", run.stdout)
             self.assertIn("0.13.0", run.stderr)
             js = subprocess.run([f"{tmp}/b/transcribe", str(WAVS[1]), "json"], cwd="/", env=env,
-                                capture_output=True, text=True, check=True).stdout
+                                capture_output=True, text=True, encoding="utf-8", check=True).stdout
             self.assertTrue(json.loads(js)["segments"][0]["chars"])
             # pkg-config
             if shutil.which("pkg-config"):
-                flags = subprocess.run(["pkg-config", "--cflags", "--libs", "sherpa-embed-asr"], check=True, text=True,
+                flags = subprocess.run(["pkg-config", "--cflags", "--libs", "sherpa-embed-asr"], check=True, text=True, encoding="utf-8",
                                        capture_output=True, env={**env, "PKG_CONFIG_PATH": str(root / "lib/pkgconfig")}).stdout.split()
                 subprocess.run(["cc", str(root / "examples/c/transcribe.c"), *flags, "-o", f"{tmp}/t2"], check=True, env=env)
                 out = subprocess.run([f"{tmp}/t2", str(WAVS[1]), "txt", "--no-diarization"], cwd="/", env=env,
-                                     capture_output=True, text=True, check=True).stdout
+                                     capture_output=True, text=True, encoding="utf-8", check=True).stdout
                 self.assertTrue(out.startswith("[00:00:"))
 
 

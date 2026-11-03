@@ -101,6 +101,11 @@ class ReconnectingCapture:
 
     def _reconnect(self, since: float) -> Optional[Iterator[np.ndarray]]:
         limit = self.reconnect_seconds
+        if limit is not None and limit <= 0:
+            # 0 = never. Not "elapsed > 0": time.monotonic() advances in
+            # ~15.6 ms steps on Windows, so the elapsed time is often exactly
+            # 0 and the source was reopened (a finite source replayed).
+            return None
         while not self._stop.is_set():
             if limit is not None and self.clock() - since > limit:
                 return None

@@ -206,6 +206,17 @@ class NativeParityTests(unittest.TestCase):
         self.assertAlmostEqual(float(native["similarity_threshold"]), 0.5, places=5)
         self.assertEqual(native["struct:enable_diarization"], "true")
 
+    def test_non_ascii_config_path(self) -> None:
+        # UTF-8 path with non-ASCII folders (Windows: was opened in the ANSI code page).
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "設定 フォルダ" / "asr.json"
+            path.parent.mkdir()
+            path.write_text(json.dumps({"vad": {"threshold": 0.42}}), encoding="utf-8")
+            native = self.dump(f"config={path};root={REPO}")
+            self.assertAlmostEqual(float(native["vad_threshold"]), 0.42, places=5)
+
     def test_missing_config_is_an_error(self) -> None:
         buf = ctypes.create_string_buffer(4096)
         n = self.lib.asr_options_dump(None, f"config=nope.json;root={REPO}".encode(), buf, len(buf))

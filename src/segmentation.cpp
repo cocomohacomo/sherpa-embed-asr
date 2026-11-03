@@ -3,6 +3,7 @@
  * @brief NumPy-equivalent pyannote segmentation-3.0 forward pass.
  */
 #include "sherpa_embed_asr/segmentation.hpp"
+#include "path_util.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -202,7 +203,7 @@ int32_t PowersetSingle(int32_t c) { return (c >= 1 && c <= 3) ? c - 1 : -1; }
 bool ReadOnnxInitializers(const std::string& path,
                           std::vector<std::pair<std::string, Tensor>>* out,
                           std::string* error) {
-  std::ifstream ifs(path, std::ios::binary);
+  std::ifstream ifs(FsPath(path), std::ios::binary);
   if (!ifs) {
     if (error) *error = "cannot open " + path;
     return false;

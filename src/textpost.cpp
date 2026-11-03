@@ -5,6 +5,7 @@
  * Mirrors python/sherpa_embed_asr/textpost.py exactly (tests compare them).
  */
 #include "sherpa_embed_asr/textpost.hpp"
+#include "path_util.hpp"
 #include "sherpa_embed_asr/json_lite.hpp"
 
 #include <algorithm>
@@ -121,7 +122,7 @@ int32_t EditDistance(const std::u32string& a, const std::u32string& b, int32_t l
 
 std::unordered_set<char32_t> LoadTokenChars(const std::string& tokens_path) {
   std::unordered_set<char32_t> out;
-  std::ifstream in(tokens_path, std::ios::binary);
+  std::ifstream in(FsPath(tokens_path), std::ios::binary);
   std::string line;
   while (std::getline(in, line)) {
     while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
@@ -229,7 +230,7 @@ double HotwordLengthFactor(size_t n) {
 }
 
 bool TermDictionaryNative::Load(const std::string& path, std::string* error) {
-  std::ifstream in(path, std::ios::binary);
+  std::ifstream in(FsPath(path), std::ios::binary);
   if (!in) {
     *error = path + ": cannot open";
     return false;

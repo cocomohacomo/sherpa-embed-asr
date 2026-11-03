@@ -7,6 +7,7 @@
  * ASR_EVENT_POLISHED without blocking Zipformer finals.
  */
 #include "sherpa_embed_asr/polish.hpp"
+#include "path_util.hpp"
 #include "sherpa_embed_asr/engine.hpp"
 
 #include <chrono>
@@ -34,7 +35,7 @@ namespace sherpa_embed_asr {
 namespace {
 
 bool FileExists(const std::string& path) {
-  std::ifstream ifs(path.c_str());
+  std::ifstream ifs(FsPath(path));
   return ifs.good();
 }
 

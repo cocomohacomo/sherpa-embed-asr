@@ -2,9 +2,11 @@
  * @file install_root.cpp
  */
 #include "sherpa_embed_asr/install_root.hpp"
+#include "path_util.hpp"
 
 #include <cstdlib>
 #include <fstream>
+#include <string>
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -16,6 +18,20 @@
 
 namespace sherpa_embed_asr {
 namespace {
+
+#if defined(_WIN32)
+/* Wide Win32 string (module path, environment) → UTF-8. */
+std::string Utf8FromWide(const wchar_t* w, int len = -1) {
+  if (!w) return {};
+  const int n = WideCharToMultiByte(CP_UTF8, 0, w, len, nullptr, 0, nullptr, nullptr);
+  if (n <= 0) return {};
+  std::string out(static_cast<size_t>(n), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w, len, &out[0], n, nullptr, nullptr);
+  if (len < 0 && !out.empty() && out.back() == '\0') out.pop_back();
+  return out;
+}
+#endif
+
 
 bool IsSep(char c) { return c == '/' || c == '\\'; }
 
@@ -45,14 +61,16 @@ bool IsAbsolute(const std::string& p) {
 
 std::string LibraryDir() {
 #if defined(_WIN32)
+  /* Wide API + UTF-8: the A variants return the ANSI code page, which
+   * breaks every path under an install folder with non-ASCII names. */
   HMODULE mod = nullptr;
-  if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                          reinterpret_cast<LPCSTR>(&LibraryDir), &mod))
+                          reinterpret_cast<LPCWSTR>(&LibraryDir), &mod))
     return {};
-  char buf[MAX_PATH];
-  const DWORD n = GetModuleFileNameA(mod, buf, MAX_PATH);
-  return n ? Parent(std::string(buf, n)) : std::string();
+  std::wstring buf(32768, L'\0');
+  const DWORD n = GetModuleFileNameW(mod, &buf[0], static_cast<DWORD>(buf.size()));
+  return (n && n < buf.size()) ? Parent(Utf8FromWide(buf.data(), static_cast<int>(n))) : std::string();
 #else
   Dl_info info{};
   if (!dladdr(reinterpret_cast<void*>(&LibraryDir), &info) || !info.dli_fname) return {};
@@ -70,7 +88,7 @@ bool LooksLikeRoot(const std::string& dir) {
 }  // namespace
 
 bool PathExists(const std::string& path) {
-  std::ifstream f(path.c_str());
+  std::ifstream f(FsPath(path));
   return f.good();
 }
 
@@ -81,9 +99,15 @@ std::string ResolveUnder(const std::string& root, const std::string& rel) {
 
 std::string DiscoverInstallRoot(const std::string& explicit_root) {
   if (!explicit_root.empty()) return explicit_root;
+#if defined(_WIN32)
+  if (const wchar_t* env = _wgetenv(L"SHERPA_EMBED_ASR_ROOT")) {
+    if (*env) return Utf8FromWide(env);
+  }
+#else
   if (const char* env = std::getenv("SHERPA_EMBED_ASR_ROOT")) {
     if (*env) return env;
   }
+#endif
   const std::string lib = LibraryDir();
   for (const std::string& cand : {lib, Parent(lib)})
     if (LooksLikeRoot(cand)) return cand;

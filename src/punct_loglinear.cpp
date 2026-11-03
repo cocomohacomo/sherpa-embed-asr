@@ -6,6 +6,7 @@
  * python reference; python/tests/test_phase18_punct.py checks parity.
  */
 #include "sherpa_embed_asr/punct_loglinear.hpp"
+#include "path_util.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -256,7 +257,7 @@ std::u32string LogLinearPunct::Punctuate(const std::u32string& plain, const std:
 }
 
 bool LogLinearPunct::Load(const std::string& path, std::string* error) {
-  std::ifstream in(path, std::ios::binary);
+  std::ifstream in(FsPath(path), std::ios::binary);
   char magic[8] = {0};
   uint32_t b = 0;
   if (!in || !in.read(magic, 8) || std::memcmp(magic, "PUNCTLL1", 8) != 0 ||
@@ -280,7 +281,7 @@ bool LogLinearPunct::Load(const std::string& path, std::string* error) {
 }
 
 bool LogLinearPunct::Save(const std::string& path) const {
-  std::ofstream out(path, std::ios::binary);
+  std::ofstream out(FsPath(path), std::ios::binary);
   if (!out) return false;
   out.write("PUNCTLL1", 8);
   out.write(reinterpret_cast<const char*>(&buckets_), 4);

@@ -258,6 +258,10 @@ def run_suite_baseline(
             cwd=str(suite_root),
             capture_output=True,
             text=True,
+            # The suite writes UTF-8; the locale codec (cp932) failed on
+            # Japanese output and left stdout None in the error path.
+            encoding="utf-8",
+            errors="replace",
             check=False,
             env=env,
         )
