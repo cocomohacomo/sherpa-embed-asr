@@ -108,6 +108,9 @@ class Engine {
   std::string RunAsr(const float* audio, int32_t n, double* wall_sec,
                      std::vector<float>* char_times = nullptr);
   void MaybeEarlyCommit(int64_t end);
+  /* Forced VAD cut at max_speech_sec (python _limit_vad_segment). */
+  void LimitVadSegment(bool detected);
+  bool ContinuesAcrossVadCut() const;
   void EmitTurns(const std::vector<TurnEventNative>& evs);
 };
 

@@ -58,6 +58,10 @@ class AsrHarnessConfig:
     provider: str
     sample_rate: int
     num_threads_asr: int
+    # Longest VAD segment: the engine cuts the VAD here (sherpa-onnx 2.x does
+    # not split long speech itself; its buffer grew without bound). With
+    # early commits the cut does not end the utterance (same finals); with
+    # early_commit_sec=0 it is a hard split. 0 = no cut.
     max_speech_sec: float
     rtf_warn_threshold: float
     enable_diarization: bool
@@ -128,7 +132,7 @@ class AsrHarnessConfig:
     # Intermediate partial Offline decodes (UI); disable for CER RTF gate.
     emit_partials: bool
     # Phase 14: finalize the head of long utterances at pauses (latency).
-    # 0 disables; Silero still hard-splits at max_speech_sec.
+    # 0 disables (then max_speech_sec hard-splits long speech).
     early_commit_sec: float
     early_commit_guard_sec: float
     # A cut needs a 0.12 s stretch this many dB below the loud level (p90).

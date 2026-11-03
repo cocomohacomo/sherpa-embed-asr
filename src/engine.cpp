@@ -139,6 +139,14 @@ struct Engine::Impl {
   std::u32string partial_chars;
   std::vector<float> partial_times;
   bool speech_started = false;
+  /* Forced VAD cuts (python _limit_vad_segment / _vad_* fields). */
+  int64_t vad_seg_from = -1;
+  std::vector<int64_t> vad_cut_ends;
+  bool vad_cut_watch = false;
+  int64_t vad_cut_ended = -1;
+  int64_t vad_last_cut = -1;
+  int64_t continue_from = -1;
+  int64_t vad_hard_cut = -1;
   double partial_t0 = 0.0;
   std::chrono::steady_clock::time_point partial_clock{};
   float rtf_warn = 1.2f;
@@ -209,8 +217,13 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   impl_->provider = (config.provider && config.provider[0] != '\0') ? config.provider : kDefaultProvider;
   impl_->rtf_warn = config.rtf_warn_threshold > 0.f ? config.rtf_warn_threshold : 1.2f;
   const float max_speech = config.max_speech_sec > 0.f ? config.max_speech_sec : 20.f;
+  /* Longest open utterance: the VAD cut, or the forced early commit
+   * (python _ring_capacity); max_speech_sec below it dropped the head. */
+  double longest = max_speech;
+  if (impl_->opt.early_commit_sec > 0.0 && impl_->opt.early_commit_force_factor > 0.0)
+    longest = std::max(longest, impl_->opt.early_commit_force_factor * impl_->opt.early_commit_sec);
   impl_->ring.SetCapacity(static_cast<int64_t>(
-      (max_speech + 2.0 * impl_->opt.speech_pad_sec + 2.0) * kSampleRate));
+      (longest + 2.0 * impl_->opt.speech_pad_sec + 2.0) * kSampleRate));
   impl_->merger = SpeakerTurnMergerNative(impl_->opt.turns);
 
   if (!FileExists(impl_->vad_path)) {
@@ -898,12 +911,14 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
   while (impl_->vad_fed + kVadWindow <= end) {
     const std::vector<float> win = impl_->ring.Slice(impl_->vad_fed, impl_->vad_fed + kVadWindow);
     SherpaOnnxVoiceActivityDetectorAcceptWaveform(impl_->vad, win.data(), kVadWindow);
-    if (!impl_->speech_started && SherpaOnnxVoiceActivityDetectorDetected(impl_->vad)) {
+    const bool detected = SherpaOnnxVoiceActivityDetectorDetected(impl_->vad) != 0;
+    if (!impl_->speech_started && detected) {
       impl_->speech_started = true;
       impl_->partial_t0 = impl_->vad_fed / sr;
       impl_->partial_clock = std::chrono::steady_clock::time_point{};
     }
     impl_->vad_fed += kVadWindow;
+    LimitVadSegment(detected);
   }
   if (!impl_->speech_started) {
     const int64_t keep = std::max<int64_t>(10 * kVadWindow,
@@ -939,7 +954,34 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     const int64_t core_end = core_start + seg->n;
     SherpaOnnxDestroySpeechSegment(seg);
     SherpaOnnxVoiceActivityDetectorPop(impl_->vad);
+    auto& cuts = impl_->vad_cut_ends;
+    const auto hit = std::find(cuts.begin(), cuts.end(), core_end);
+    const bool forced = hit != cuts.end();
+    if (forced) {
+      cuts.erase(hit);
+      if (ContinuesAcrossVadCut()) {
+        /* Not an utterance end: early commits keep finalizing it. */
+        if (impl_->continue_from < 0) impl_->continue_from = core_start;
+        continue;
+      }
+    }
+    const std::vector<float>* fallback = &raw;
+    if (impl_->continue_from >= 0) {
+      /* Closes an utterance that began before a forced VAD cut (in the ring). */
+      core_start = impl_->continue_from;
+      fallback = nullptr;
+      impl_->continue_from = -1;
+    }
     int64_t pad_start = std::max<int64_t>(0, core_start - pad);
+    int64_t pad_end = core_end + pad;
+    if (core_start == impl_->vad_hard_cut) {
+      pad_start = core_start; /* the other side of a hard cut: no overlap */
+      impl_->vad_hard_cut = -1;
+    }
+    if (forced) {
+      pad_end = core_end; /* hard cut (no early commit): no overlap either */
+      impl_->vad_hard_cut = core_end;
+    }
     if (impl_->committed > core_start) {
       const int64_t skip = std::min<int64_t>(static_cast<int64_t>(raw.size()), impl_->committed - core_start);
       raw.erase(raw.begin(), raw.begin() + static_cast<std::ptrdiff_t>(skip));
@@ -947,11 +989,66 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
       pad_start = TakePreroll(core_start);
     }
     impl_->preroll_from = -1;
-    if (core_end > core_start) FinalizeSpan(core_start, core_end, pad_start, core_end + pad, &raw);
+    if (core_end > core_start) FinalizeSpan(core_start, core_end, pad_start, pad_end, fallback);
+    impl_->buffer_start = impl_->ring.End();
+    impl_->speech_started = false;
+  }
+  int64_t cut = -1;
+  if (impl_->vad_cut_ended >= 0 && impl_->vad_cut_ends.empty()) {
+    cut = impl_->vad_cut_ended;
+    impl_->vad_cut_ended = -1;
+  }
+  if (cut >= 0 && impl_->continue_from >= 0) {
+    /* Speech stopped right at a forced cut: close the open utterance. */
+    int64_t start = impl_->continue_from;
+    impl_->continue_from = -1;
+    int64_t pad_start = std::max<int64_t>(0, start - pad);
+    if (impl_->committed > start) {
+      start = impl_->committed;
+      pad_start = TakePreroll(start);
+    }
+    impl_->preroll_from = -1;
+    if (cut > start) FinalizeSpan(start, cut, pad_start, cut + pad, nullptr);
     impl_->buffer_start = impl_->ring.End();
     impl_->speech_started = false;
   }
   return true;
+#endif
+}
+
+bool Engine::ContinuesAcrossVadCut() const {
+  return impl_->opt.early_commit_sec > 0.0 && impl_->opt.early_commit_force_factor > 0.0;
+}
+
+/* sherpa-onnx 2.x does not split long speech (past max_speech_duration it
+ * only raises the threshold); its buffer, trimmed only at a segment end,
+ * outgrew its capacity on ~10 % of ReazonSpeech segments and grows without
+ * bound in endless speech-like noise. Flush at max_speech_sec; the next
+ * window starts a new segment exactly at the cut. */
+void Engine::LimitVadSegment(bool detected) {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  if (impl_->vad_cut_watch) {
+    impl_->vad_cut_watch = false;
+    if (!detected) impl_->vad_cut_ended = impl_->vad_last_cut;
+  }
+  if (!detected) {
+    impl_->vad_seg_from = -1;
+    return;
+  }
+  if (impl_->vad_seg_from < 0) {
+    impl_->vad_seg_from = impl_->vad_fed - kVadWindow;
+    return;
+  }
+  const int64_t limit = static_cast<int64_t>(static_cast<double>(impl_->config.max_speech_sec) * kSampleRate);
+  if (limit > 0 && impl_->vad_fed - impl_->vad_seg_from >= limit) {
+    SherpaOnnxVoiceActivityDetectorFlush(impl_->vad);
+    impl_->vad_cut_ends.push_back(impl_->vad_fed); /* a forced segment ends at the fed edge */
+    impl_->vad_last_cut = impl_->vad_fed;
+    impl_->vad_cut_watch = true;
+    impl_->vad_seg_from = -1;
+  }
+#else
+  (void)detected;
 #endif
 }
 
@@ -1007,6 +1104,13 @@ bool Engine::Reset() {
   impl_->ring.Clear();
   impl_->buffer_start = 0;
   impl_->vad_fed = 0;
+  impl_->vad_seg_from = -1;
+  impl_->vad_cut_ends.clear();
+  impl_->vad_cut_watch = false;
+  impl_->vad_cut_ended = -1;
+  impl_->vad_last_cut = -1;
+  impl_->continue_from = -1;
+  impl_->vad_hard_cut = -1;
   impl_->committed = 0;
   impl_->last_commit_try = 0;
   impl_->speech_started = false;
