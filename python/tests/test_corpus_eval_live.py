@@ -112,7 +112,9 @@ class CorpusEvalTests(unittest.TestCase):
             for i, text in enumerate(["今日は晴れです。", "明日は雨でしょう。", "はい。"]):
                 sf.write(str(cache / f"{i}.wav"), np.full(SR, 0.1 * (i + 1), np.float32), SR)
                 rows.append({"id": str(i), "path": f"{i}.wav", "text": text, "sec": 1.0})
-            (cache / "manifest.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows))
+            (cache / "manifest.jsonl").write_text(
+                "\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8"
+            )
             sessions = ce.build_sessions(cache, per_session=2, gap=(0.5, 0.5), snr_db=20, seed=0)
             self.assertEqual(len(sessions), 2)
             s = sessions[0]

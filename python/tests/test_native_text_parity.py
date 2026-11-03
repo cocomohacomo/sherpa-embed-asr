@@ -27,7 +27,7 @@ SENTENCES = [
 
 def _run(lines: list[str]) -> list[str]:
     out = subprocess.run(
-        [str(TOOL)], input="\n".join(lines) + "\n", capture_output=True, text=True, check=True, env=subprocess_env()
+        [str(TOOL)], input="\n".join(lines) + "\n", capture_output=True, text=True, encoding="utf-8", check=True, env=subprocess_env()
     )
     return [x.replace("\\n", "\n") for x in out.stdout.split("\n")[: len(lines)]]
 

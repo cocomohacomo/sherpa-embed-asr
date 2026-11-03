@@ -68,7 +68,7 @@ class ModelTests(unittest.TestCase):
             [str(TOOL), "apply", str(MODEL)],
             input="\n".join(SENTENCES) + "\n",
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8",
             check=True,
             env=subprocess_env(),
         ).stdout.splitlines()

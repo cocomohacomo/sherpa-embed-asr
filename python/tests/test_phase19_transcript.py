@@ -136,7 +136,7 @@ class NativeExportParityTests(unittest.TestCase):
             subprocess.run(
                 [str(BIN), str(wav), "--diarization", "--options", opts, "--model-dir", str(ASR.parent),
                  "--vad", str(REPO / "models/silero_vad.int8.onnx"), "--export-dir", tmp],
-                capture_output=True, text=True, env=env, check=True, cwd=REPO,
+                capture_output=True, text=True, encoding="utf-8", env=env, check=True, cwd=REPO,
             )
             cfg = AsrHarnessConfig.from_json(REPO / "configs/asr_diarization.json")
             cfg.emit_partials = False

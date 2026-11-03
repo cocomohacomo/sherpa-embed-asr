@@ -114,6 +114,11 @@ class Community1ModelIntegration(unittest.TestCase):
     def test_short_pcm_diarize(self) -> None:
         if not self.ready:
             self.skipTest("community-1 models not fetched")
+        from sherpa_embed_asr.native_runtime import ort_coexistence
+
+        compat = ort_coexistence()
+        if not compat["ok"]:  # same gate as build_diarizer (falls back to embedding)
+            self.skipTest(f"pip onnxruntime cannot coexist with sherpa's: {compat['reason']}")
         from sherpa_embed_asr.community1 import diarize_pcm_community1
 
         # 12 s of low-level noise — should not crash.

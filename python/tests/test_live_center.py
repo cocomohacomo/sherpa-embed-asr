@@ -78,7 +78,7 @@ class LiveCenterParityTests(unittest.TestCase):
 
         blob = "|".join(f"{5.0 * i},{5.0 * i + 3.0}," + ";".join(f"{x:.9g}" for x in e) for i, e in enumerate(embs))
         out = subprocess.run(
-            [str(self.tool)], input=f"live\t{int(on)}\t0.25\t{blob}\n", capture_output=True, text=True, check=True,
+            [str(self.tool)], input=f"live\t{int(on)}\t0.25\t{blob}\n", capture_output=True, text=True, encoding="utf-8", check=True,
             env=__import__("native_build").subprocess_env(),
         ).stdout
         return out.strip().split(" ")

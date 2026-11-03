@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from sherpa_embed_asr.compare_suite import (
@@ -75,7 +76,9 @@ class DiscoverAndStubTests(unittest.TestCase):
             )
             cli.parent.mkdir(parents=True)
             cli.write_text("# stub\n", encoding="utf-8")
-            launcher = discover_suite_launcher(root)
+            # An installed suite (`wds` on PATH) wins by design; test the layout.
+            with mock.patch("shutil.which", return_value=None):
+                launcher = discover_suite_launcher(root)
             self.assertIsNotNone(launcher)
             assert launcher is not None
             self.assertIn("whisper_diarization_suite.cli", " ".join(launcher))
