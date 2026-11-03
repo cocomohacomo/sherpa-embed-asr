@@ -180,7 +180,10 @@ class PipelineSplitTests(unittest.TestCase):
         import json
         from pathlib import Path
 
-        want = {"change_detection": True, "change_cut": "pause_only", "change_snap_pause_sec": 0.1, "change_snap_db": 20.0}
+        want = {
+            "change_detection": True, "change_cut": "pause_only", "change_snap_pause_sec": 0.1, "change_snap_db": 20.0,
+            "relabel_center": True, "relabel_center_threshold": 0.2,
+        }
         dia = AsrHarnessConfig(enable_diarization=True).diarization_config()
         self.assertEqual({k: getattr(dia, k) for k in want}, want)
         cfg_path = Path(__file__).resolve().parents[2] / "configs/asr_diarization.json"
