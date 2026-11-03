@@ -16,8 +16,5 @@
     "n_threads": 2,
     "n_ctx": 2048,
     "idle_unload_sec": 45
-  },
-  "vad": {
-    "min_silence_duration": 0.25
   }
 }

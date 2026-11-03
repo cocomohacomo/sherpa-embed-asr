@@ -1,7 +1,4 @@
 {
   "language": "ja",
-  "provider_fallback": "cpu",
-  "vad": {
-    "min_silence_duration": 0.25
-  }
+  "provider_fallback": "cpu"
 }
