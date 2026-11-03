@@ -18,7 +18,7 @@ import sys,json,random,math,itertools,argparse
 from pathlib import Path
 _R=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(_R/'python')); sys.path.insert(0,str(_R/'scripts'))
-DATA=Path('/tmp/pdata'); ASR=Path('/tmp/asr_ja.json')
+DATA=_R/'.cache'/'eval'/'punct_data'; ASR=_R/'.cache'/'eval'/'asr_ja.json'  # build_punct_corpus.py output; Phase 14 ASR rows
 from collections import defaultdict
 from eval_punctuation import align
 from sherpa_embed_asr.punct_model import ll_boundaries, char_start_times, load_punct_model

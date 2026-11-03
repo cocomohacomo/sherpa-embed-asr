@@ -11,8 +11,7 @@ transcripts from litagin/jvnv_corpus_v1_no_nv). Output per file:
 ``meetNN.wav``, ``meetNN.rttm`` and ``meetNN.json`` (turns with text).
 Audio stays outside git (CC BY-SA; regenerate locally).
 
-    python scripts/make_ja_meeting_jvnv.py --manifest /tmp/jvnv/manifest.json \\
-        --out-dir /tmp/ja_meet --files 10
+    python scripts/make_ja_meeting_jvnv.py --files 10          # .cache/eval/jvnv → .cache/eval/ja_meet
 """
 
 from __future__ import annotations
@@ -30,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 from sherpa_embed_asr.der_eval import _read_wav_f32  # noqa: E402
 
 SR = 16000
+EVAL_DATA = Path(__file__).resolve().parents[1] / ".cache" / "eval"  # not /tmp (gitignored)
 
 
 def _trim(a: np.ndarray) -> np.ndarray:
@@ -40,8 +40,8 @@ def _trim(a: np.ndarray) -> np.ndarray:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--manifest", required=True)
-    ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--manifest", default=str(EVAL_DATA / "jvnv" / "manifest.json"))
+    ap.add_argument("--out-dir", default=str(EVAL_DATA / "ja_meet"))
     ap.add_argument("--files", type=int, default=10)
     ap.add_argument("--gap-min", type=float, default=0.12)
     ap.add_argument("--gap-max", type=float, default=0.9)
@@ -71,7 +71,10 @@ def main() -> int:
                 break
             spk = rng.choice(choices)
             m = by_spk[spk].pop()
-            a = _trim(_read_wav_f32(Path(m["wav"]))[0])
+            wav = Path(m["wav"])
+            if not wav.is_absolute() and not wav.is_file():  # relative to the manifest
+                wav = Path(args.manifest).parent / wav
+            a = _trim(_read_wav_f32(wav)[0])
             turns.append({"start": round(t, 3), "end": round(t + a.size / SR, 3), "spk": spk, "text": m["text"]})
             pcm.append(a)
             t += a.size / SR

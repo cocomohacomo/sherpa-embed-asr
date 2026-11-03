@@ -7,7 +7,7 @@ Sources (all redistributable; the trained model inherits CC BY-SA 4.0):
   (nu-dialogue, CC BY-SA 4.0; cloned from GitHub) — typed Japanese dialogue
 * Japanese Wikipedia (wikimedia/wikipedia 20231101.ja via datasets-server,
   CC BY-SA) — formal written style
-* Common Voice ja sentences (CC0; /tmp/cv_text_all.json, see
+* Common Voice ja sentences (CC0; .cache/eval/cv_text_all.json, see
   scripts/fetch_eval_ds_server.py), evaluation rows excluded
 
 Text is reduced to what the ASR can emit (kana / kanji / alnum + 、。！？),
@@ -15,8 +15,8 @@ split by dialogue / article (≈ 90/5/5), joined into 1–3 consecutive
 sentences per line (ASR segments often hold several sentences) and the
 formal sources are oversampled (Wikipedia ×3, CV ×10).
 
-    python scripts/build_punct_corpus.py --work /tmp/pcorp --out /tmp/pdata
-    build/punct_loglinear_tool train /tmp/pdata/train_join.tsv configs/punct_ja_conv.bin 3 10 18
+    python scripts/build_punct_corpus.py          # → .cache/eval/punct_data (work files: .cache/eval/punct_work)
+    build/punct_loglinear_tool train .cache/eval/punct_data/train_join.tsv configs/punct_ja_conv.bin 3 10 18
 """
 
 from __future__ import annotations
@@ -35,6 +35,8 @@ from collections import defaultdict
 from pathlib import Path
 
 KEEP = re.compile(r"[ぁ-ゖァ-ヺー一-龯々〆ヶA-Za-z0-9０-９Ａ-Ｚａ-ｚ、。，．,.！？!?]")
+REPO_ROOT = Path(__file__).resolve().parents[1]
+EVAL_DATA = REPO_ROOT / ".cache" / "eval"  # not /tmp: survives reboots, gitignored
 REPOS = ("real-persona-chat", "jmultiwoz", "multi-relational-multi-party-chat-corpus")
 WIKI = {"dataset": "wikimedia/wikipedia", "config": "20231101.ja", "split": "train"}
 ROWS = "https://datasets-server.huggingface.co/rows"
@@ -68,10 +70,10 @@ def _get(url: str) -> bytes:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--work", type=Path, default=Path("/tmp/pcorp"))
-    ap.add_argument("--out", type=Path, default=Path("/tmp/pdata"))
-    ap.add_argument("--cv", type=Path, default=Path("/tmp/cv_text_all.json"))
-    ap.add_argument("--eval-dir", type=Path, default=Path("/tmp/eval_ja"))
+    ap.add_argument("--work", type=Path, default=EVAL_DATA / "punct_work")
+    ap.add_argument("--out", type=Path, default=EVAL_DATA / "punct_data")
+    ap.add_argument("--cv", type=Path, default=EVAL_DATA / "cv_text_all.json")
+    ap.add_argument("--eval-dir", type=Path, default=REPO_ROOT / "benchmark_out" / "eval_ja")
     ap.add_argument("--wiki-pages", type=int, default=40, help="x100 articles")
     args = ap.parse_args()
     args.work.mkdir(parents=True, exist_ok=True)

@@ -109,9 +109,11 @@ SNR 10 dB 15.72 → 15.72 %。
   B' と同じ失敗が起こり得る（測った範囲では見られない）。振り直しにも B と同じ「両方の条件」を入れる案がある。
 
 ## 再現
-評価用スクリプトは `docs/DIAR_CHANGE_SPLIT.md` の再現手順と同じデータ（JVNV・ReazonSpeech・real_voice）を使う。
+データ（JVNV・ReazonSpeech・real_voice、`.cache/eval/`）の作り方は docs/EVAL.md。
 ```
-python -m sherpa_embed_asr.eval meeting --dir /tmp/ja_meet [--set diarization_relabel_center=false]
-python -m sherpa_embed_asr.eval meeting --dir /tmp/ja_meet \
+python -m sherpa_embed_asr.eval speakers --model models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx \
+    --model models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx       # 1. の表
+python -m sherpa_embed_asr.eval meeting [--set diarization_relabel_center=false]
+python -m sherpa_embed_asr.eval meeting \
     --set embedding_model=models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
 ```

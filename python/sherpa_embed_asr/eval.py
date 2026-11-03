@@ -11,7 +11,15 @@ der            DER (+ combined RTF) vs RTTM / reference.json    ``python -m sher
 corpus         ReazonSpeech sessions: fetch / run / gate        ``python -m sherpa_embed_asr.corpus_eval``
 meeting        JA meeting set: DER / cpCER / latency            ``scripts/eval_ja_meeting.py``
 compare-suite  same WAV through whisper-diarization-suite      ``python -m sherpa_embed_asr.compare_suite``
+consistency    meeting set: labels vs the text they carry       (new; was a one-off script)
+boundaries     text doubled across piece / commit boundaries   (new; was a one-off script)
+errors         CER errors by kind (reading-based)               (new; was a one-off script)
+speakers       speaker separability of embedding models         (new; was a one-off script)
 =============  ==============================================  =====================================
+
+The last four are diagnostics (:mod:`sherpa_embed_asr.diagnostics`): where
+errors come from rather than how many. Data sets default to
+``<root>/.cache/eval/<name>`` (docs/EVAL.md).
 
 Engine-backed commands share ``--root`` / ``--config`` / ``--provider`` and
 ``--set KEY=VALUE`` (any ``AsrHarnessConfig`` field; see
@@ -32,6 +40,10 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "corpus": ("corpus_eval", "ReazonSpeech session eval: fetch / run / gate"),
     "meeting": ("meeting_eval", "JA meeting set: DER, cpCER, finalization latency"),
     "compare-suite": ("compare_suite", "same WAV through whisper-diarization-suite"),
+    "consistency": ("diagnostics.consistency", "meeting set: mixed finals, wrong labels, phantom speakers"),
+    "boundaries": ("diagnostics.boundaries", "ReazonSpeech: text doubled across decoding boundaries"),
+    "errors": ("diagnostics.errors", "CER errors of corpus run --dump by kind (needs pykakasi)"),
+    "speakers": ("diagnostics.speakers", "speaker separability of embedding models (d', clustering)"),
 }
 ALIASES = {"harness": "rtf", "compare": "compare-suite", "reazon": "corpus"}
 

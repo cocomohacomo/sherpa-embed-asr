@@ -15,8 +15,8 @@ Speaker identity comes from the file name via ``--speaker-regex``
 
 Usage::
 
-    git clone --depth 1 https://github.com/csukuangfj/sr-data /tmp/sr-data
-    python scripts/make_real_voice_meeting.py --clips /tmp/sr-data \\
+    git clone --depth 1 https://github.com/csukuangfj/sr-data .cache/eval/sr-data
+    python scripts/make_real_voice_meeting.py --clips .cache/eval/sr-data \\
         --out-dir benchmark_out/real_voice --speakers 3 --seed 1
 """
 

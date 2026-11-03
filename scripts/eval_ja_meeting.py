@@ -3,7 +3,7 @@
 
 Kept as a wrapper so existing commands keep working:
 
-    python scripts/eval_ja_meeting.py --dir /tmp/ja_meet '{"turn_commit": true}'
+    python scripts/eval_ja_meeting.py --dir .cache/eval/ja_meet '{"turn_commit": true}'
 """
 
 from __future__ import annotations

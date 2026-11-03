@@ -12,11 +12,11 @@ Per file (``meetNN.wav`` + ``.rttm`` + ``.json`` from
 
 Usage::
 
-  python -m sherpa_embed_asr.eval meeting --dir /tmp/ja_meet
-  python -m sherpa_embed_asr.eval meeting --dir /tmp/ja_meet --set asr_unit=piece \\
+  python -m sherpa_embed_asr.eval meeting --dir .cache/eval/ja_meet
+  python -m sherpa_embed_asr.eval meeting --dir .cache/eval/ja_meet --set asr_unit=piece \\
       --dia relabel_threshold=0.5
   # legacy JSON form ("dia.<field>" = DiarizationConfig field):
-  python -m sherpa_embed_asr.eval meeting --dir /tmp/ja_meet '{"dia.relabel_threshold": 0.5}'
+  python -m sherpa_embed_asr.eval meeting --dir .cache/eval/ja_meet '{"dia.relabel_threshold": 0.5}'
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ import numpy as np
 from .audio_io import read_wav_mono
 from .cer import character_error_ops, normalize_for_cer
 from .der import parse_rttm, score_diarization
-from .eval_common import add_config_args, apply_overrides, load_harness_config, parse_value
+from .eval_common import add_config_args, apply_overrides, data_dir, load_harness_config, parse_value
 
 DEFAULT_CONFIG = Path("configs/asr_diarization.json")
 
@@ -199,7 +199,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         default="{}",
         help='legacy JSON overrides, e.g. \'{"turn_commit": true, "dia.relabel_threshold": 0.5}\'',
     )
-    ap.add_argument("--dir", type=Path, default=Path("/tmp/ja_meet"), help="folder of meetNN.wav/.rttm/.json")
+    ap.add_argument("--dir", type=Path, default=None, help="folder of meetNN.wav/.rttm/.json (default <root>/.cache/eval/ja_meet)")
     add_config_args(ap)
     ap.set_defaults(config=DEFAULT_CONFIG)
     ap.add_argument(
@@ -240,6 +240,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         ap.error(str(exc))
     cfg = cfg.resolve(args.root)
 
+    if args.dir is None:
+        args.dir = data_dir(args.root, "ja_meet")
     wavs = sorted(args.dir.glob("*.wav"))
     if not wavs:
         print(f"no *.wav under {args.dir} (make them with scripts/make_ja_meeting_jvnv.py)", file=sys.stderr)
