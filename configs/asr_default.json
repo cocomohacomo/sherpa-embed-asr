@@ -18,7 +18,6 @@
     "onnx_variant": "model_q4",
     "n_threads": 2,
     "n_ctx": 2048,
-    "idle_unload_sec": 45,
     "note": "Phase 4: optional LLM polish; any llama.cpp GGUF you provide (models/polish/polish.gguf). See docs/PHASE4_LLM_POLISH.md"
   },
   "diarization": {

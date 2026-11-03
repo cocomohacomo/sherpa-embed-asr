@@ -87,9 +87,13 @@ class NativeEngineTests(unittest.TestCase):
         from sherpa_embed_asr.pipeline import SimulateStreamingAsr
 
         pcm = _burst()
-        for name, partials in (("asr_diarization.json", True), ("asr_default.json", False)):
-            with self.subTest(config=name, partials=partials):
-                cfg = _cfg(name, emit_partials=partials)
+        for name, partials, growth in (
+            ("asr_diarization.json", True, 0.0),
+            ("asr_default.json", False, 0.0),
+            ("asr_default.json", True, 1.0),  # partial_growth (ported to C++)
+        ):
+            with self.subTest(config=name, partials=partials, growth=growth):
+                cfg = _cfg(name, emit_partials=partials, partial_growth=growth)
                 py, e1 = _run(SimulateStreamingAsr, cfg, pcm)
                 nat, e2 = _run(NativeStreamingAsr, cfg, pcm, root=REPO)
                 e1.close()

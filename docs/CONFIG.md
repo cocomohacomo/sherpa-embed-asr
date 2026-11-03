@@ -104,7 +104,7 @@ Python / C++ / 部品の既定の食い違い・設定ファイルが既定を�
 | `diarization.seg_overlap` | diarization_seg_overlap | seg_overlap | `true` |
 | `diarization.seg_aizuchi` | diarization_seg_aizuchi | seg_aizuchi | `true` |
 | `polish_level` | polish_level | AsrConfig.polish_level | `off` |
-| `polish_residency` / `polish.residency` | polish_residency | — | `lazy_unload` |
+| `polish_residency` / `polish.residency` | polish_residency | polish_residency | `lazy_unload` |
 | `emit_partials` | emit_partials | emit_partials | `true` |
 | `early_commit_sec` | early_commit_sec | early_commit_sec | `8.0` |
 | `early_commit_guard_sec` | early_commit_guard_sec | early_commit_guard_sec | `1.0` |
@@ -115,7 +115,7 @@ Python / C++ / 部品の既定の食い違い・設定ファイルが既定を�
 | `early_commit_force_factor` | early_commit_force_factor | early_commit_force_factor | `1.5` |
 | `partial_interval_sec` | partial_interval_sec | partial_interval_sec | `0.2` |
 | `partial_clock` | partial_clock | partial_clock | `wall` |
-| `partial_growth` | partial_growth | — | `0.0` |
+| `partial_growth` | partial_growth | partial_growth | `0.0` |
 | `partial_max_duty` | partial_max_duty | partial_max_duty | `0.3` |
 | `short_text_min_logprob` | short_text_min_logprob | short_text_min_logprob | `-0.5` |
 | `short_text_max_chars` | short_text_max_chars | short_text_max_chars | `3` |
@@ -149,3 +149,4 @@ Python / C++ / 部品の既定の食い違い・設定ファイルが既定を�
 | `diarization.trim_silence_db` | — | trim_silence_db | `30.0` |
 | `turns.max_gap_seconds` | — | max_gap_seconds | `3.0` |
 | `turns.max_turn_seconds` | — | max_turn_seconds | `60.0` |
+| `polish.idle_unload_sec` | — | polish_idle_unload_sec | `45.0` |

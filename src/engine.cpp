@@ -150,6 +150,8 @@ struct Engine::Impl {
   std::u32string partial_chars;
   std::vector<float> partial_times;
   bool speech_started = false;
+  int64_t last_partial_start = -1; /* python _last_partial_start / _len */
+  double last_partial_len = 0.0;
   /* Forced VAD cuts (python _limit_vad_segment / _vad_* fields). */
   int64_t vad_seg_from = -1;
   std::vector<int64_t> vad_cut_ends;
@@ -339,7 +341,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
 
   if (config.polish_level != ASR_POLISH_OFF && PolishAssetsAvailable()) {
     polish_ = std::make_unique<PolishRuntime>();
-    if (!polish_->Init(this)) polish_.reset();
+    if (!polish_->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) polish_.reset();
   }
   AsrEvent ready{};
   ready.type = ASR_EVENT_METRICS;
@@ -366,7 +368,7 @@ bool Engine::RequestPolish(AsrPolishLevel level,
       return false;
     }
     polish_ = std::make_unique<PolishRuntime>();
-    if (!polish_->Init(this)) {
+    if (!polish_->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) {
       polish_.reset();
       return false;
     }
@@ -1001,14 +1003,20 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     const double wait = (duty > 0.0 && duty < 1.0)
                             ? std::max(interval, impl_->partial_cost * (1.0 / duty - 1.0))
                             : interval;
-    const bool due = impl_->opt.partial_stream_clock
-                         ? end - impl_->last_partial_sample >= static_cast<int64_t>(interval * sr)
-                         : std::chrono::duration<double>(now - impl_->partial_clock).count() > wait;
+    bool due = impl_->opt.partial_stream_clock
+                   ? end - impl_->last_partial_sample >= static_cast<int64_t>(interval * sr)
+                   : std::chrono::duration<double>(now - impl_->partial_clock).count() > wait;
+    const double growth = impl_->opt.partial_growth;
+    if (due && growth > 0.0 && impl_->last_partial_start == impl_->buffer_start)
+      /* same open utterance: wait for geometric growth (python partial_growth) */
+      due = static_cast<double>(end - impl_->buffer_start) >= (1.0 + growth) * impl_->last_partial_len;
     if (due) {
       DecodePartial(impl_->ring.Slice(impl_->buffer_start, end), impl_->partial_t0, end / sr,
                     impl_->buffer_start);
       impl_->partial_clock = std::chrono::steady_clock::now(); /* after the decode */
       impl_->last_partial_sample = end;
+      impl_->last_partial_start = impl_->buffer_start;
+      impl_->last_partial_len = static_cast<double>(end - impl_->buffer_start);
     }
     MaybeSentenceCommit(end);
   }
@@ -1167,7 +1175,8 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_bat
 
 bool Engine::SetRuntimeOptions(const char* options) {
   if (!impl_) return false;
-  static const char* kAllowed[] = {"emit_partials", "partial_interval_sec", "partial_clock", "partial_max_duty"};
+  static const char* kAllowed[] = {"emit_partials", "partial_interval_sec", "partial_clock", "partial_max_duty",
+                                   "partial_growth"};
   const std::string text = options ? options : "";
   size_t pos = 0;
   while (pos <= text.size()) {
@@ -1208,6 +1217,8 @@ bool Engine::Reset() {
   impl_->speech_started = false;
   impl_->partial_t0 = 0.0;
   impl_->last_partial_sample = 0;
+  impl_->last_partial_start = -1;
+  impl_->last_partial_len = 0.0;
   impl_->partial_cost = 0.0;
   impl_->partial_origin = -1;
   impl_->last_turn_try = 0;

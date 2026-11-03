@@ -57,6 +57,13 @@ struct EngineOptionsNative {
   /* wall clock: partial decodes <= this share of wall time (python
    * partial_max_duty); 0 or >= 1 = fixed partial_interval_sec cadence */
   double partial_max_duty{};
+  /* python partial_growth: > 0 = the next partial of the same open
+   * utterance also waits until it is (1 + growth) x as long */
+  double partial_growth{};
+  /* polish LLM server: lazy_unload = stop it after polish_idle_unload_sec
+   * without a request (python PolishConfig.residency / idle_unload_sec) */
+  bool polish_lazy_unload{};
+  double polish_idle_unload_sec{};
   /* python short_text_min_logprob / short_text_max_chars: drop an ASR result
    * of <= max chars whose mean token log-prob is below min (noise heard as
    * 「うん」). Needs ys_log_probs in the sherpa C API; >= 0 = off. */

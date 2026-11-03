@@ -48,7 +48,7 @@
     {"key": "diarization_seg_overlap", "json": ["diarization.seg_overlap"], "native": "seg_overlap", "default": true},
     {"key": "diarization_seg_aizuchi", "json": ["diarization.seg_aizuchi"], "native": "seg_aizuchi", "default": true},
     {"key": "polish_level", "json": ["polish_level"], "struct": "polish_level", "default": "off"},
-    {"key": "polish_residency", "json": ["polish_residency", "polish.residency"], "default": "lazy_unload"},
+    {"key": "polish_residency", "json": ["polish_residency", "polish.residency"], "native": "polish_residency", "default": "lazy_unload"},
     {"key": "emit_partials", "json": ["emit_partials"], "native": "emit_partials", "default": true},
     {"key": "early_commit_sec", "json": ["early_commit_sec"], "native": "early_commit_sec", "default": 8.0},
     {"key": "early_commit_guard_sec", "json": ["early_commit_guard_sec"], "native": "early_commit_guard_sec", "default": 1.0},
@@ -59,7 +59,7 @@
     {"key": "early_commit_force_factor", "json": ["early_commit_force_factor"], "native": "early_commit_force_factor", "default": 1.5},
     {"key": "partial_interval_sec", "json": ["partial_interval_sec"], "native": "partial_interval_sec", "default": 0.2},
     {"key": "partial_clock", "json": ["partial_clock"], "native": "partial_clock", "default": "wall"},
-    {"key": "partial_growth", "json": ["partial_growth"], "default": 0.0},
+    {"key": "partial_growth", "json": ["partial_growth"], "native": "partial_growth", "default": 0.0},
     {"key": "partial_max_duty", "json": ["partial_max_duty"], "native": "partial_max_duty", "default": 0.3},
     {"key": "short_text_min_logprob", "json": ["short_text_min_logprob"], "native": "short_text_min_logprob", "default": -0.5},
     {"key": "short_text_max_chars", "json": ["short_text_max_chars"], "native": "short_text_max_chars", "default": 3},
@@ -92,6 +92,7 @@
     {"key": "diarization_relabel_min_cluster_sec", "json": ["diarization.relabel_min_cluster_sec"], "native": "relabel_min_cluster_sec", "default": 15.0, "python": false},
     {"key": "diarization_trim_silence_db", "json": ["diarization.trim_silence_db"], "native": "trim_silence_db", "default": 30.0, "python": false},
     {"key": "turn_max_gap_seconds", "json": ["turns.max_gap_seconds"], "native": "max_gap_seconds", "default": 3.0, "python": false},
-    {"key": "turn_max_turn_seconds", "json": ["turns.max_turn_seconds"], "native": "max_turn_seconds", "default": 60.0, "python": false}
+    {"key": "turn_max_turn_seconds", "json": ["turns.max_turn_seconds"], "native": "max_turn_seconds", "default": 60.0, "python": false},
+    {"key": "polish_idle_unload_sec", "json": ["polish.idle_unload_sec"], "native": "polish_idle_unload_sec", "default": 45.0, "python": false}
   ]
 }

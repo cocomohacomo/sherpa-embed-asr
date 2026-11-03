@@ -43,7 +43,7 @@ EVENT_NAMES = {
 }
 POLISH_LEVELS = {"off": 0, "keba": 1, "a": 1, "filler": 2, "b": 2, "normalize": 3, "c": 3, "seibun": 3,
                  "summarize": 4, "summary": 4, "clean": 5, "formal": 6}
-RUNTIME_KEYS = ("emit_partials", "partial_interval_sec", "partial_clock", "partial_max_duty")
+RUNTIME_KEYS = ("emit_partials", "partial_interval_sec", "partial_clock", "partial_max_duty", "partial_growth")
 WINDOWS = sys.platform == "win32"
 LIB_NAMES = ("sherpa_embed_asr.dll",) if WINDOWS else ("libsherpa_embed_asr.so", "libsherpa_embed_asr.dylib")
 

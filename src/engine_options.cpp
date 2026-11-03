@@ -71,6 +71,9 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "partial_interval_sec") o->partial_interval_sec = d;
     else if (k == "partial_clock") o->partial_stream_clock = v == "stream";
     else if (k == "partial_max_duty") o->partial_max_duty = d;
+    else if (k == "partial_growth") o->partial_growth = d;
+    else if (k == "polish_residency") o->polish_lazy_unload = v == "lazy_unload";
+    else if (k == "polish_idle_unload_sec") o->polish_idle_unload_sec = d;
     else if (k == "short_text_min_logprob") o->short_text_min_logprob = (v == "off" || v == "none") ? 1.0 : d;
     else if (k == "short_text_max_chars") o->short_text_max_chars = static_cast<int32_t>(d);
     else if (k == "sentence_commit") o->sentence_commit = ParseBool(v);
@@ -229,6 +232,9 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["partial_interval_sec"] = num(o.partial_interval_sec);
   m["partial_clock"] = o.partial_stream_clock ? "stream" : "wall";
   m["partial_max_duty"] = num(o.partial_max_duty);
+  m["partial_growth"] = num(o.partial_growth);
+  m["polish_residency"] = o.polish_lazy_unload ? "lazy_unload" : "resident";
+  m["polish_idle_unload_sec"] = num(o.polish_idle_unload_sec);
   m["short_text_min_logprob"] = o.short_text_min_logprob >= 0.0 ? "none" : num(o.short_text_min_logprob);
   m["short_text_max_chars"] = num(o.short_text_max_chars);
   m["sentence_commit"] = flag(o.sentence_commit);

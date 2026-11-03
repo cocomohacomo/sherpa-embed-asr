@@ -8,6 +8,7 @@
 #include "sherpa_embed_asr/asr_c_api.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -34,7 +35,10 @@ class PolishRuntime {
   PolishRuntime(const PolishRuntime&) = delete;
   PolishRuntime& operator=(const PolishRuntime&) = delete;
 
-  bool Init(Engine* engine);
+  /* lazy_unload: stop the llama-server after idle_unload_sec without a
+   * request (python PolishWorker._maybe_unload_idle); it restarts on the
+   * next request. */
+  bool Init(Engine* engine, bool lazy_unload = true, double idle_unload_sec = 45.0);
   void Shutdown();
 
   bool Available() const { return assets_ok_; }
@@ -77,6 +81,10 @@ class PolishRuntime {
   void* thread_handle_ = nullptr;
 #endif
   int server_port_ = 0;
+  bool lazy_unload_ = true;
+  double idle_unload_sec_ = 45.0;
+  std::chrono::steady_clock::time_point last_used_{};
+  bool used_ = false;
   int n_threads_ = 2;
   int n_ctx_ = 2048;
 };

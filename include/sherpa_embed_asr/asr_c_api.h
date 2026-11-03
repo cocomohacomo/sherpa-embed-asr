@@ -223,7 +223,7 @@ ASR_API int asr_engine_reset(AsrEngine* engine);
 
 /** Change options of a created engine ("k=v;..."). Only the partial
  *  cadence may change at run time: emit_partials, partial_interval_sec,
- *  partial_clock, partial_max_duty (e.g. partials off for live capture,
+ *  partial_clock, partial_max_duty, partial_growth (e.g. partials off for live capture,
  *  on for files). Any other key: -1, nothing changes, last_error says
  *  which. 0 on success. */
 ASR_API int asr_engine_set_options(AsrEngine* engine, const char* options);

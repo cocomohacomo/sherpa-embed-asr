@@ -16,7 +16,6 @@
     "summarize_every_finals": 0,
     "summarize_on_flush": true,
     "n_threads": 2,
-    "n_ctx": 2048,
-    "idle_unload_sec": 45
+    "n_ctx": 2048
   }
 }
