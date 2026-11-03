@@ -67,9 +67,6 @@ class TranscriptSegmentRecord:
     chars: list = field(default_factory=list)  # [(char, abs time)]
     overlapped: bool = False
     backchannel: bool = False
-    # final ``id`` (present with llm_context) and the accepted revision kind
-    id: Optional[int] = None
-    revised: str = ""
 
 
 @dataclass
@@ -98,17 +95,10 @@ class TranscriptStore:
                     chars=[(c["c"], float(c["t"])) for c in ev.get("chars") or []],
                     overlapped=bool(ev.get("overlapped")),
                     backchannel=bool(ev.get("backchannel")),
-                    id=ev.get("id"),
                 )
             )
         elif t == "speaker_relabel":
             self.relabel = list(ev.get("segments") or [])
-        elif t == "final_revision" and ev.get("accepted"):
-            for seg in self.segments:
-                if seg.id is not None and seg.id == ev.get("id"):
-                    seg.text = str(ev.get("text") or seg.text)
-                    seg.revised = str(ev.get("kind") or "")
-                    break
 
     # -- speakers ---------------------------------------------------------
     def speaker_of(self, seg: TranscriptSegmentRecord) -> str:

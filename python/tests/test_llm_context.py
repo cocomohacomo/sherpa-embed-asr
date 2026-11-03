@@ -6,8 +6,6 @@ import json
 import unittest
 from pathlib import Path
 
-import numpy as np
-
 from sherpa_embed_asr.llm_context import SCHEMA, check_correction, confidence_summary, session_record
 from sherpa_embed_asr.textpost import TermDictionary
 
@@ -17,6 +15,8 @@ DICT = "用語,読み,別名\nクバネティス,くばねてぃす,kube\n高田
 
 
 class GuardTests(unittest.TestCase):
+    """check_correction is a consumer-side helper; the engine never calls it."""
+
     def setUp(self) -> None:
         self.d = TermDictionary.loads(DICT)
 
@@ -96,7 +96,7 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(all("id" not in e for e in finals))
         self.assertFalse(any(e["type"] in ("llm_session", "llm_context") for e in events))
 
-    def test_records_corrections_and_export(self) -> None:
+    def test_records_follow_finals(self) -> None:
         eng, events = self._run(True, "用語,読み\n気象庁,きしょうちょう\n")
         types = [e["type"] for e in events]
         self.assertIn("llm_session", types)
@@ -118,17 +118,12 @@ class EngineTests(unittest.TestCase):
             self.assertTrue(r["reading"])
         except ImportError:
             self.assertIsNone(r["reading"])
-        # guarded corrections
-        cur = r["text"]
-        bad = eng.apply_llm_correction({"id": r["id"], "text": cur + "なのです", "kind": "punctuation"})
-        self.assertFalse(bad["accepted"])
-        stripped = cur.replace("、", "").replace("。", "")
-        good = eng.apply_llm_correction({"id": r["id"], "text": stripped + "。", "kind": "punctuation", "source": "test"})
-        self.assertTrue(good["accepted"], good["reason"])
-        self.assertEqual(eng.llm_record(r["id"])["text"], stripped + "。")
-        self.assertIn(stripped + "。", eng.transcript.export("txt"))
-        self.assertFalse(eng.apply_llm_correction({"id": 10_000, "text": "x", "kind": "free"})["accepted"])
-        self.assertTrue(any(e["type"] == "final_revision" for e in events))
+        # Output only: nothing flows back into the engine.
+        self.assertFalse(hasattr(eng, "apply_llm_correction"))
+        self.assertFalse(any(e["type"] == "final_revision" for e in events))
+        txt = eng.transcript.export("txt")
+        for f in finals:
+            self.assertIn(f["text"], txt)
 
     def test_host_reading_provider(self) -> None:
         eng, _ = self._run(True)

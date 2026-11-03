@@ -1,8 +1,9 @@
 # LLM 精度向上インターフェース（スキーマ `sherpa-embed-asr.llm-context/1`）
 
 LLM（ローカル GGUF / ONNX、クラウド API など）で書き起こしの精度を上げるための**受け渡しの約束**。
-エンジンは確定ごとに、LLM の推論に役立つ情報（確信度・かな読み・用語辞書・時刻・話者）をまとめて流し、
-LLM の修正案を**ガード付き**で受け取って確定文を差し替える。LLM の実行・プロンプト・モデル選択は利用側の自由。
+エンジンは確定ごとに、LLM の推論に役立つ情報（確信度・かな読み・用語辞書・時刻・話者）をまとめて流す。
+**出力のみ**: エンジンへの戻り値・修正の受け口は無く、確定文・書き起こし（`engine.transcript`）はエンジン側では変わらない。
+LLM の実行・プロンプト・モデル選択・結果の扱い（表示・保存・差し替え）はすべて利用側が行う。
 
 既定は OFF（`llm_context=false`）。OFF のときイベントは一切変わらない。現在は Python 実装のみ（C ABI / C# は次段階）。
 
@@ -12,7 +13,7 @@ LLM の修正案を**ガード付き**で受け取って確定文を差し替え
 ```
 | 設定（Python 名） | 既定 | 意味 |
 |---|---|---|
-| `llm_context` | false | `llm_session` / `llm_context` を出し、確定に `id` を付け、修正を受け付ける |
+| `llm_context` | false | `llm_session` / `llm_context` を出し、確定に `id` を付ける |
 | `llm_context_low_logprob` | -1.0 | トークンの対数確率がこれ未満の文字範囲を「低確信度」として列挙 |
 | `llm_context_reading` | `auto` | かな読み: `auto`（`pykakasi` があれば使う。`pip install -e "./python[llm]"`）/ `off` |
 
@@ -25,8 +26,7 @@ LLM の修正案を**ガード付き**で受け取って確定文を差し替え
 ```json
 {"type": "llm_session", "schema": "sherpa-embed-asr.llm-context/1", "language": "ja",
  "asr_model": "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01", "sample_rate": 16000,
- "dictionary": [{"term": "クバネティス", "reading": "くばねてぃす", "aliases": ["kube"], "boost": null}],
- "guards": ["punctuation", "terms", "free"]}
+ "dictionary": [{"term": "クバネティス", "reading": "くばねてぃす", "aliases": ["kube"], "boost": null}]}
 ```
 `engine.llm_session()` でいつでも取り直せる。
 
@@ -46,7 +46,7 @@ LLM の修正案を**ガード付き**で受け取って確定文を差し替え
 ```
 | フィールド | 内容 | LLM での使い道 |
 |---|---|---|
-| `id` | 確定の通し番号（エンジンの寿命の間一意。`final` にも同じ `id`） | 修正の宛先 |
+| `id` | 確定の通し番号（エンジンの寿命の間一意。`final` にも同じ `id`） | `final` との対応付け |
 | `t0` `t1` / `speech_t0` `speech_t1` | 認識に使った区間 / VAD の発話区間（秒、絶対） | 前後の文脈の取得、音声 LLM での聞き直し範囲 |
 | `speaker` `overlapped` `backchannel` | 話者（会議中のラベル）、重なり、相槌 | 話者ごとの文脈、相槌の扱い |
 | `text` / `raw_text` | 表示用の確定文（句読点・辞書・数字の後処理後） / 認識そのまま | 修正の対象 / 後処理前の根拠 |
@@ -57,25 +57,21 @@ LLM の修正案を**ガード付き**で受け取って確定文を差し替え
 | `dictionary_edits` | 辞書で行った置き換え（`alias` / `reading` / `fuzzy`） | 辞書の誤置換の見直し |
 | `postprocess` | 句読点・数字の後処理モード | 表記方針の把握 |
 
-## LLM → エンジン（ガード付きの修正）
+## 利用側での LLM 結果の扱い
+エンジンは LLM の結果を受け取らない。利用側は `id` で `final` と `llm_context` を対応付け、LLM の修正案を
+自分の表示・保存に反映する（エンジンの `transcript` の書き出しは認識結果のまま）。
+
+LLM が内容を勝手に書き換えないよう、受け入れ判定の補助関数を用意している（任意。エンジンは呼ばない）:
 ```python
-ev = engine.apply_llm_correction({"id": 2, "text": "…修正案…", "kind": "punctuation", "source": "lfm2.5-1.2b-jp"})
-```
-戻り値（同じものが `final_revision` イベントとしても出る）:
-```json
-{"type": "final_revision", "id": 2, "kind": "punctuation", "accepted": true, "reason": "punctuation only",
- "old_text": "…", "text": "…", "source": "lfm2.5-1.2b-jp"}
+from sherpa_embed_asr.llm_context import check_correction
+ok, reason = check_correction(ctx["text"], proposal, "punctuation")      # 句読点だけ
+ok, reason = check_correction(ctx["text"], proposal, "terms", dictionary) # 辞書の用語だけ
 ```
 | `kind` | 受け入れ条件 |
 |---|---|
 | `punctuation` | 句読点・空白以外の文字が 1 つも変わらない |
 | `terms` | 変わった範囲がすべて、修正案の中の**辞書の用語 1 つの中**に収まる（それ以外の語の変更・削除は不可） |
 | `free` | 条件なし（利用側が「提案」として扱う前提） |
-
-- 受け入れられた修正は、エンジンが持つ書き起こし（`engine.transcript`、JSON / SRT / VTT / テキストの書き出し）に反映され、
-  以後の修正はその文に対して判定される。却下は `accepted: false` と理由のみ（確定文は変わらない）。
-- 判定の基準になる記録は直近 2,000 件（`LLM_RECORDS_KEPT`）。それより古い `id` は `unknown final id`。
-- スレッド安全（利用側の任意のスレッドから呼べる）。
 
 ## 精度向上の見込み（docs/DIAR_SAME_GENDER.md と同じデータでの誤り分析）
 ReazonSpeech 400 発話（CER 13.28 %）の誤り 1,229 字の内訳: 読みが大きく違う 33 %、欠落のみ 30 %、挿入のみ 29 %、
@@ -84,5 +80,5 @@ ReazonSpeech 400 発話（CER 13.28 %）の誤り 1,229 字の内訳: 読みが�
 `t0`〜`t1` の音声を音声 LLM で聞き直す方式（欠落・聞き間違いにも届く）。自由な書き換えは CER を悪化させやすい。
 
 ## 次段階（未実装）
-- C ABI: `ASR_EVENT_LLM_CONTEXT`（`text` に上記 JSON）と `asr_engine_llm_correct(engine, json, out, out_len)`、C# の同等 API。
+- C ABI: `ASR_EVENT_LLM_CONTEXT`（`text` に上記 JSON。出力のみで、修正を戻す関数は設けない）、C# の同等イベント。
 - 会話の文脈（直前の確定）を含めた LLM 呼び出しの参照実装（`polish` の非同期ワーカーの流用）と、その評価コマンド。

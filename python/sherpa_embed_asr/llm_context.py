@@ -1,22 +1,21 @@
 """LLM accuracy interface (schema ``sherpa-embed-asr.llm-context/1``).
 
-The engine can stream, next to each ``final`` event, everything an LLM could
-use to improve the transcript (docs/LLM_INTERFACE.md), and take a correction
-back through a guarded path:
+The engine streams, next to each ``final`` event, everything an LLM could
+use to improve the transcript (docs/LLM_INTERFACE.md). The interface is
+**output only**: the consumer runs the LLM and decides what to do with its
+result; nothing is fed back into the engine.
 
-* ``llm_session`` — once per session: schema, language, ASR model, the term
-  dictionary (term / reading / aliases / boost) and the accepted guards.
+* ``llm_session`` — once per session: schema, language, ASR model and the
+  term dictionary (term / reading / aliases / boost).
 * ``llm_context`` — one per final, with the same ``id`` as the final:
   times, speaker, final and raw ASR text, per-token text / start time /
   log-probability, a confidence summary with low-confidence character
   ranges, an optional kana reading, the dictionary replacements that were
   made, and whether the final stops at a commit cut (sentence may go on).
-* ``apply_llm_correction`` (engine) — ``{"id", "text", "kind", "source"}``;
-  the proposal is checked by the guard of its ``kind`` and, when accepted,
-  replaces the stored final text (exports follow) and is reported as a
-  ``final_revision`` event.
 
-Guards (an LLM must not be able to invent content silently):
+Consumer-side helper (not used by the engine): :func:`check_correction`
+tells whether an LLM proposal stays within a guard, so a consumer can keep
+an LLM from inventing content silently:
 
 * ``punctuation`` — only punctuation / spaces may change.
 * ``terms`` — every changed span must become a dictionary term (no deletions,
@@ -123,7 +122,6 @@ def session_record(
         "asr_model": asr_model,
         "sample_rate": int(sample_rate),
         "dictionary": entries,
-        "guards": list(GUARDS),
     }
 
 
@@ -169,7 +167,8 @@ def context_record(
 
 
 def check_correction(current: str, proposal: str, kind: str, dictionary: Any = None) -> tuple[bool, str]:
-    """Guard of ``kind`` → (accepted, reason)."""
+    """Consumer-side guard of ``kind`` → (accepted, reason). The engine never
+    calls this; it is offered to consumers that apply LLM proposals."""
     if kind not in GUARDS:
         return False, f"unknown kind {kind!r} (expected one of {', '.join(GUARDS)})"
     if not isinstance(proposal, str) or not proposal.strip():
