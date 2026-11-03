@@ -84,6 +84,12 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         default_factory=list, init=False, repr=False
     )
     _polish_final_count: int = field(default=0, init=False, repr=False)
+    # LLM interface (llm_context): final ids, the recent context records by
+    # id (corrections are checked against them) and the reading provider.
+    _final_id: int = field(default=0, init=False, repr=False)
+    _llm_records: dict = field(default_factory=dict, init=False, repr=False)
+    _llm_lock: object = field(default_factory=threading.Lock, init=False, repr=False)
+    _llm_reading: object = field(default=None, init=False, repr=False)
 
     _vad: object = field(default=None, init=False, repr=False)
     _recognizer: object = field(default=None, init=False, repr=False)
@@ -132,7 +138,7 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
                 self._record_diagnostic(
                     Diagnostic(code, str(event.get("warning", "")), "engine")
                 )
-        if event.get("type") in ("final", "speaker_relabel"):
+        if event.get("type") in ("final", "speaker_relabel", "final_revision"):
             self.transcript.add_event(event)
         if self.on_event:
             self.on_event(event)
@@ -330,6 +336,12 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
                 "rss_bytes": rss_bytes(),
             }
         )
+        if self.config.llm_context:
+            from ..llm_context import default_reading_provider
+
+            if (self.config.llm_context_reading or "off").lower() == "auto":
+                self._llm_reading = default_reading_provider()
+            self._emit(self.llm_session())
 
     def _workers(self) -> int:
         """Effective pool size (community-1 labeler is not thread-safe)."""
@@ -477,10 +489,10 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         self._analyze_job(job)
         self._label_job(job)
         if self._segment_decode(job):
-            self._split_segment(job, *self._run_asr_full(job.audio))
+            self._split_segment(job, *self._run_asr_detail(job.audio))
         else:
             for piece in job.pieces:
-                piece.text, piece.wall, piece.times = self._run_asr_full(audio[piece.lo : piece.hi])
+                piece.text, piece.wall, piece.times, piece.tokens = self._run_asr_detail(audio[piece.lo : piece.hi])
         self._emit_job(job)
 
 
@@ -736,6 +748,95 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
             self._emit({"type": "metrics", "text": "relabel_failed", "warning": str(exc)})
             return []
         return self._emit_relabel(segs, final=True)
+
+    # --- LLM accuracy interface (docs/LLM_INTERFACE.md) -------------------
+    LLM_RECORDS_KEPT = 2000
+
+    def llm_session(self) -> dict:
+        """The ``llm_session`` record (schema, language, model, dictionary)."""
+        from ..llm_context import session_record
+
+        return session_record(
+            language="ja",
+            asr_model=Path(self.config.model_dir).name,
+            dictionary=self._dictionary,
+            sample_rate=int(self.config.sample_rate),
+        )
+
+    def set_llm_reading_provider(self, provider) -> None:  # noqa: ANN001
+        """Kana reading function for llm_context (``str -> str``, None = off).
+
+        The built-in one (pykakasi, ``llm_context_reading="auto"``) is a
+        best-effort default; a host with MeCab / UniDic should pass its own.
+        """
+        self._llm_reading = provider
+
+    def _next_final_id(self) -> int:
+        with self._llm_lock:
+            self._final_id += 1
+            return self._final_id
+
+    def _emit_llm_context(self, final_ev: dict, tokens, token_t0: float, edits: list, cut_end: bool) -> None:  # noqa: ANN001
+        from ..llm_context import context_record
+
+        rec = context_record(
+            final_ev,
+            tokens=tokens,
+            token_t0=token_t0,
+            dictionary_edits=edits,
+            cut_end=cut_end,
+            low_logprob=float(self.config.llm_context_low_logprob),
+            reading=self._llm_reading,  # type: ignore[arg-type]
+            postprocess={"punctuation": self.config.punctuation, "numerals": self.config.numerals},
+        )
+        with self._llm_lock:
+            self._llm_records[rec["id"]] = rec
+            while len(self._llm_records) > self.LLM_RECORDS_KEPT:
+                self._llm_records.pop(next(iter(self._llm_records)))
+        self._emit(rec)
+
+    def llm_record(self, final_id: int) -> Optional[dict]:
+        """The latest ``llm_context`` record of a final (None when unknown)."""
+        with self._llm_lock:
+            rec = self._llm_records.get(final_id)
+            return dict(rec) if rec is not None else None
+
+    def apply_llm_correction(self, correction: dict) -> dict:
+        """Check an LLM proposal and, when its guard passes, revise the final.
+
+        ``correction`` = ``{"id", "text", "kind": "punctuation" | "terms" |
+        "free", "source"?}``. Returns (and emits) a ``final_revision`` event;
+        accepted revisions replace the stored final text (exports follow).
+        Thread-safe; callable from any thread.
+        """
+        from ..llm_context import check_correction
+
+        fid = correction.get("id")
+        kind = str(correction.get("kind") or "")
+        proposal = correction.get("text")
+        with self._llm_lock:
+            rec = self._llm_records.get(fid)
+            current = rec["text"] if rec is not None else None
+        if current is None:
+            ok, reason = False, f"unknown final id {fid!r}"
+        else:
+            ok, reason = check_correction(current, proposal if isinstance(proposal, str) else "", kind, self._dictionary)
+        ev = {
+            "type": "final_revision",
+            "id": fid,
+            "kind": kind,
+            "accepted": ok,
+            "reason": reason,
+            "old_text": current,
+            "text": proposal if ok else current,
+            "source": str(correction.get("source") or ""),
+        }
+        if ok:
+            with self._llm_lock:
+                if fid in self._llm_records:
+                    self._llm_records[fid]["text"] = proposal
+        self._emit(ev)
+        return ev
 
     def reset_diarization(self) -> None:
         """Clear online speaker prototypes and the transcript (new meeting)."""

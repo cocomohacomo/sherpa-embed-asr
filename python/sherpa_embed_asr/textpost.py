@@ -201,6 +201,9 @@ class TermDictionary:
     fuzzy: dict[str, str] = field(default_factory=dict)
     readings: dict[str, str] = field(default_factory=dict)
     boosts: dict[str, float] = field(default_factory=dict)
+    # The parsed entries (term / reading / aliases / boost) as given; used by
+    # the LLM interface (llm_session) and not by the replacement passes.
+    entries: list = field(default_factory=list)
 
     @classmethod
     def load(cls, path: str | Path) -> "TermDictionary":
@@ -241,7 +244,7 @@ class TermDictionary:
                 for key in (hira, to_katakana(hira)):
                     if key != term and key not in mapping:
                         readings.setdefault(key, term)
-        return cls(mapping, terms, fuzzy, readings, boosts)
+        return cls(mapping, terms, fuzzy, readings, boosts, list(entries))
 
     def __post_init__(self) -> None:
         parts = []
@@ -289,15 +292,27 @@ class TermDictionary:
         return best
 
     def apply(self, text: str) -> str:
+        return self.apply_traced(text)[0]
+
+    def apply_traced(self, text: str) -> tuple[str, list[dict]]:
+        """:meth:`apply` plus the replacements made, in order:
+        ``[{"from", "to", "kind": "alias" | "reading" | "fuzzy"}]``."""
+        edits: list[dict] = []
         if not text:
-            return text
+            return text, edits
+
+        def rec(kind: str, old: str, new: str) -> str:
+            if new != old:
+                edits.append({"from": old, "to": new, "kind": kind})
+            return new
+
         if self._regex is not None:
-            text = self._regex.sub(lambda m: self.mapping[m.group(0)], text)
+            text = self._regex.sub(lambda m: rec("alias", m.group(0), self.mapping[m.group(0)]), text)
         if self._reading_regex is not None:
-            text = self._reading_regex.sub(lambda m: self.readings[m.group(0)], text)
+            text = self._reading_regex.sub(lambda m: rec("reading", m.group(0), self.readings[m.group(0)]), text)
         if self.fuzzy:
-            text = _KATAKANA_RUN.sub(lambda m: self._fuzzy_run(m.group(0)), text)
-        return text
+            text = _KATAKANA_RUN.sub(lambda m: rec("fuzzy", m.group(0), self._fuzzy_run(m.group(0))), text)
+        return text, edits
 
 
 # Hotword bonus by term length (chars): short terms collide with everyday

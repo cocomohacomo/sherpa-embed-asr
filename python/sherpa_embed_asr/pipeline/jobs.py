@@ -28,6 +28,8 @@ class _JobPiece:
     text: Optional[str] = None
     wall: float = 0.0
     times: Optional[list] = None
+    # [(token, start relative to the piece, logprob)] (LLM interface)
+    tokens: Optional[list] = None
 
 
 @dataclass
@@ -147,7 +149,7 @@ class _ParallelFinalizer:
             # Segment decode does not depend on the speaker pieces: overlap
             # it with the analysis stage.
             job.segment_future = (
-                self.pool.submit(self.engine._run_asr_full, job.audio)
+                self.pool.submit(self.engine._run_asr_detail, job.audio)
                 if self.engine.config.asr_unit == "segment"
                 else None
             )
@@ -227,7 +229,7 @@ class _ParallelFinalizer:
                     futs = [seg]  # one piece spans the whole job audio
                 else:
                     futs = [
-                        self.pool.submit(eng._run_asr_full, job.audio[p.lo : p.hi])
+                        self.pool.submit(eng._run_asr_detail, job.audio[p.lo : p.hi])
                         for p in job.pieces
                     ]
                 self._emit_q.put(("final", job, futs))
@@ -259,10 +261,10 @@ class _ParallelFinalizer:
                         eng._split_segment(job, *futs[0].result())
                     else:
                         p0 = job.pieces[0]
-                        p0.text, p0.wall, p0.times = futs[0].result()
+                        p0.text, p0.wall, p0.times, p0.tokens = futs[0].result()
                 else:
                     for piece, fut in zip(job.pieces, futs):
-                        piece.text, piece.wall, piece.times = fut.result()
+                        piece.text, piece.wall, piece.times, piece.tokens = fut.result()
                 eng._emit_job(job)
             except BaseException as exc:  # noqa: BLE001
                 self._fail(exc)

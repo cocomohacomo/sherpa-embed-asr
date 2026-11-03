@@ -217,6 +217,14 @@ class AsrHarnessConfig:
     # docs/DICTIONARY.md. 1.5 / 4 before: 8 of 27 JSUT term hits.
     hotwords_score: float = 4.0
     max_active_paths: int = 8
+    # LLM accuracy interface (docs/LLM_INTERFACE.md): emit an llm_session
+    # event and one llm_context event per final (with a final "id"), and
+    # accept guarded corrections (apply_llm_correction). Python only for now.
+    llm_context: bool = False
+    # Tokens below this mean log-prob are listed as low-confidence ranges.
+    llm_context_low_logprob: float = -1.0
+    # Kana reading of raw_text: "auto" (pykakasi when installed) or "off".
+    llm_context_reading: str = "auto"
     debug: bool = False
 
     @classmethod

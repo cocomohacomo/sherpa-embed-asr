@@ -26,6 +26,8 @@ PYTHON_ONLY = {
     "parallel_workers", "partial_growth", "diarization_backend", "community1_model_dir",
     "community1_speaker_embedding", "diarization_overlap_detection", "diarization_overlap_min_sim",
     "diarization_overlap_margin", "polish_residency",
+    # LLM interface: Python reference first (docs/LLM_INTERFACE.md), C ABI next.
+    "llm_context", "llm_context_low_logprob", "llm_context_reading",
 }
 
 
