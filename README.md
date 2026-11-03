@@ -90,12 +90,8 @@ python -m sherpa_embed_asr.eval cer --corpus jsut_basic5000 --limit 20 --root . 
 ### Diarization + DER (Phase 7–10)
 
 ```bash
-# Product diar default = embedding (Phase 8). community-1 is opt-in.
-# Embedding + pyannote segmentation-3.0 (overlap/aizuchi; NumPy, no pip ORT)
+# Embedding diarization (CAM++) + pyannote segmentation-3.0 (overlap/aizuchi; NumPy, no pip ORT)
 ASR_FETCH_EMBEDDING=1 ./scripts/fetch_models.sh
-# Optional vendored community-1 models (batch / experimental E2E):
-# ASR_FETCH_COMMUNITY1=1 ./scripts/fetch_models.sh
-# pip install -e "./python[diarization]"
 
 python -m sherpa_embed_asr.eval rtf testdata/fixtures/multi_spk_synth_16k.wav \
   --root . --provider cpu --config configs/asr_diarization.json
@@ -111,12 +107,6 @@ python -m sherpa_embed_asr.eval der --backend embedding \
   --root . --provider cpu --config configs/asr_diarization.json --regions \
   --json-out benchmark_out/der_multi_spk_synth_cpu.json
 
-# Opt-in: vendored community-1 batch (no Suite checkout)
-python -m sherpa_embed_asr.eval der --backend community1 \
-  --wav testdata/fixtures/multi_spk_synth_16k.wav \
-  --rttm testdata/fixtures/multi_spk_synth_16k.rttm \
-  --root . --regions
-
 # Legacy: external suite checkout
 # WHISPER_DIARIZATION_SUITE_ROOT=D:/DX/whisper-suite
 python -m sherpa_embed_asr.eval der --backend suite ...
@@ -125,7 +115,8 @@ python -m sherpa_embed_asr.eval der --backend suite ...
 Details: [docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md) ·
 [docs/PHASE8_DER_QUALITY.md](docs/PHASE8_DER_QUALITY.md) ·
 [docs/PHASE9_JA_MEETING_DER.md](docs/PHASE9_JA_MEETING_DER.md) ·
-Phase 10 結論: [docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DEFAULT.md).
+Phase 10 結論: [docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DEFAULT.md)
+（community-1 は製品の割り当てで埋め込み方式に勝てず、のちに削除。docs/ENGINE.md）。
 
 ## Known gaps (next phases)
 
@@ -133,8 +124,5 @@ Phase 10 結論: [docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DE
 - OpenVINO: CPU default; opt-in via `build_sherpa_openvino.ps1` +
   `switch_sherpa_ort.ps1 -Mode OpenVino` ([docs/SHERPA_OPENVINO.md](docs/SHERPA_OPENVINO.md),
   [docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
-- Phase 10: community-1 **batch / diar_turns** は DER≈0.11 だが、製品
-  **ASR 割当** E2E では embedding≈0.35 と同等〜悪化のため **既定は embedding**。
-  残: ライブ割当の改善検討、**ユーザー実会議 WAV+RTTM**、UI フラグ
 - Phase 4–6: landed（polish / C# low_mem / OV opt-in ADR）
 - Further GitHub rename to product name `sherpa-embed-asr` (ops follow-up; repo is already `sherpa-embed-asr`)

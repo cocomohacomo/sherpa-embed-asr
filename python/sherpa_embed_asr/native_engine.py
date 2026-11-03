@@ -12,9 +12,8 @@ C++ engine the one product engine: the bench app picks it with
 Differences from the Python engine (C ABI as of this version):
 
 * Settings the C++ engine does not have (``config_schema.json`` entries
-  without ``native`` / ``struct``: parallel_workers, LLM context, community-1,
-  embedding-mixture overlap …) are ignored; non-default ones are listed in
-  the ``engine_ready`` event (``native_ignored``).
+  without ``native`` / ``struct``) are ignored; non-default ones are listed
+  in the ``engine_ready`` event (``native_ignored``).
 * Run-time changes: only the partial cadence (``emit_partials`` …, applied
   on ``reset`` / ``push_pcm`` when ``config`` changed).
 * ``metrics``: final / partial decode times from the events, diarization

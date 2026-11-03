@@ -1,9 +1,7 @@
 """Optional batch diarization via local whisper-diarization-suite.
 
-Legacy / A-B path. Product default remains embedding
-(``OnlineSpeakerClusterer``). Prefer vendored
-``sherpa_embed_asr.community1`` (``der_eval --backend community1``)
-when Suite checkout is unavailable.
+Legacy / A-B path (``der_eval --backend suite``). The product uses the
+embedding clusterer (``OnlineSpeakerClusterer``).
 
 Does **not** vendor suite models or CC BY-NC samples. Requires:
 

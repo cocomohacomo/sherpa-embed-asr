@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Callable, Optional
 
 import numpy as np
 
-from ..community1 import Community1OnlineLabeler
 from ..diarization import OnlineSpeakerClusterer
 from ..errors import (
     DIAGNOSTIC_CODES,
@@ -51,7 +50,7 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
     metrics: RtfAccumulator = field(init=False)
     provider_used: str = field(default="", init=False)
     fell_back_to_cpu: bool = field(default=False, init=False)
-    diarizer: Optional[OnlineSpeakerClusterer | Community1OnlineLabeler] = (
+    diarizer: Optional[OnlineSpeakerClusterer] = (
         field(default=None, init=False, repr=False)
     )
     polish_worker: Optional[LlmPolishWorker] = field(
@@ -281,39 +280,30 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         seg_loaded = False
         dia_backend = "off"
         if self.diarizer is not None:
-            if isinstance(self.diarizer, Community1OnlineLabeler):
-                dia_backend = self.diarizer.backend_name
-                emb_loaded = bool(self.diarizer._ready)
-                if self.config.embedding_model:
-                    self.diarizer.try_load_embedding_model(
-                        self.config.embedding_model
-                    )
-            else:
-                dia_backend = "embedding"
-                if self.config.embedding_model:
-                    emb_loaded = self.diarizer.try_load_embedding_model(
-                        self.config.embedding_model
-                    )
-                cfg_d = self.diarizer.config
-                if (
+            dia_backend = "embedding"
+            if self.config.embedding_model:
+                emb_loaded = self.diarizer.try_load_embedding_model(
+                    self.config.embedding_model
+                )
+            cfg_d = self.diarizer.config
+            if (
+                self.config.segmentation_model
+                and (cfg_d.seg_overlap or cfg_d.seg_aizuchi)
+            ):
+                seg_loaded = self.diarizer.try_load_segmentation_model(
                     self.config.segmentation_model
-                    and (cfg_d.seg_overlap or cfg_d.seg_aizuchi)
-                ):
-                    seg_loaded = self.diarizer.try_load_segmentation_model(
-                        self.config.segmentation_model
+                )
+                if not seg_loaded:
+                    msg = (
+                        "overlap/aizuchi off "
+                        f"({self.config.segmentation_model})"
                     )
-                    if not seg_loaded:
-                        msg = (
-                            "overlap/aizuchi off "
-                            f"({self.config.segmentation_model})"
-                        )
-                        self.diarization_warnings.append(
-                            f"segmentation_missing: {msg}"
-                        )
-                        self._record_diagnostic(
-                            Diagnostic("segmentation_missing", msg, "diarization")
-                        )
-
+                    self.diarization_warnings.append(
+                        f"segmentation_missing: {msg}"
+                    )
+                    self._record_diagnostic(
+                        Diagnostic("segmentation_missing", msg, "diarization")
+                    )
         polish_ready = False
         polish_stages = resolve_stages(
             self.config.polish_level, self.config.polish.stages
@@ -355,12 +345,10 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
             self._emit(self.llm_session())
 
     def _workers(self) -> int:
-        """Effective pool size (community-1 labeler is not thread-safe)."""
+        """Effective pool size (0 = auto: cores - 1, at most 4)."""
         n = int(self.config.parallel_workers)
         if n <= 0:
             n = max(1, min(4, (os.cpu_count() or 2) - 1))
-        if isinstance(self.diarizer, Community1OnlineLabeler):
-            return 1
         return n
 
     @property
@@ -523,14 +511,7 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         if chunk.size == 0:
             return
         sr = float(self.config.sample_rate)
-        abs_t0 = self._ring.end / sr
         self._ring.append(chunk)
-        # Feed community-1 streaming diarizer with absolute-time PCM.
-        if isinstance(self.diarizer, Community1OnlineLabeler):
-            try:
-                self.diarizer.accept_pcm(chunk, absolute_t0=abs_t0)
-            except Exception:  # noqa: BLE001 — fail-open like assign()
-                pass
         window = self.WINDOW
         end = self._ring.end
 
@@ -777,11 +758,6 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
 
     def _flush_finish(self) -> None:
         if self.diarizer is not None:
-            if isinstance(self.diarizer, Community1OnlineLabeler):
-                try:
-                    self.diarizer.finalize()
-                except Exception:  # noqa: BLE001 — fail-open
-                    pass
             for turn_ev in self.turn_merger.close_open():
                 self._emit(turn_ev.to_dict())
             if self.config.relabel_on_flush:

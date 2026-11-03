@@ -30,7 +30,7 @@ class LiveCenterTests(unittest.TestCase):
     def _cfg(self, on: bool) -> DiarizationConfig:
         return DiarizationConfig(
             enabled=True, similarity_threshold=0.45, live_center=on,
-            live_center_threshold=0.25, live_center_min_pieces=4, overlap_detection=False,
+            live_center_threshold=0.25, live_center_min_pieces=4,
         )
 
     def test_splits_two_voices_that_the_raw_cosine_merges(self) -> None:

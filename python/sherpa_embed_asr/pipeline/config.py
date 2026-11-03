@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Optional
 
 from ..config_schema import coerce as _coerce, schema_defaults
-from ..community1 import Community1OnlineLabeler, models_ready
 from ..diarization import DiarizationConfig, OnlineSpeakerClusterer
 from ..events import TurnOptions
 from ..polish import PolishConfig
@@ -65,16 +63,10 @@ class AsrHarnessConfig:
     max_speech_sec: float
     rtf_warn_threshold: float
     enable_diarization: bool
-    # Product default: Phase8 embedding. community1 is opt-in
-    # (config / --backend / ASR_DIARIZATION_BACKEND); see PHASE10.
-    diarization_backend: str
-    community1_model_dir: str
-    # encoder_mean matches suite batch DER; community1 = masked pooling.
-    community1_speaker_embedding: str
-    # 0 = unbounded for embedding backend; community1 hard-caps at 3.
+    # 0 = unbounded.
     max_speakers: int
     diarization_soft_cap: int
-    # Phase8 embedding default (0.35). community1 opt-in uses 0.2.
+    # Phase8 embedding default (0.35).
     # Calibrated for CAM++ (cosine scale differs from ERes2Net: 0.35/0.20).
     diarization_similarity: float
     diarization_sticky_similarity: float
@@ -108,13 +100,6 @@ class AsrHarnessConfig:
     diarization_change_cut: str
     diarization_change_snap_pause_sec: float
     diarization_change_snap_db: float
-    # Phase 12: second simultaneous voice from the embedding mixture
-    # (overlap / overlapped aizuchi). Off: P~0.1 / R~0.05 on real-voice
-    # cross-talk, segmentation-3.0 (seg_overlap) replaces it, and the C++
-    # engine has no such path (was on here, off in every product config).
-    diarization_overlap_detection: bool
-    diarization_overlap_min_sim: float
-    diarization_overlap_margin: float
     # Turn merging: keep the speaker's turn open across aizuchi.
     turn_absorb_backchannel: bool
     turn_backchannel_seconds: float
@@ -255,10 +240,6 @@ class AsrHarnessConfig:
             if value is MISSING:
                 continue
             kw[key] = _coerce(value, hints[key], key)
-        if "diarization_backend" in kw:
-            kw["diarization_backend"] = (
-                str(kw["diarization_backend"]).strip().lower() or cls.diarization_backend
-            )
         residency = kw.get("polish_residency", cls.polish_residency)
         polish_obj = data.get("polish", {})
         kw["polish"] = PolishConfig.from_json_obj(
@@ -293,10 +274,6 @@ class AsrHarnessConfig:
             )
             return str(Path(model_dir) / name) if bare else _p(name)
 
-        # Opt-in override (product default remains embedding).
-        env_backend = os.environ.get(
-            "ASR_DIARIZATION_BACKEND", ""
-        ).strip().lower()
         return replace(
             self,
             model_dir=model_dir,
@@ -306,8 +283,6 @@ class AsrHarnessConfig:
             joiner=_model_file(self.joiner),
             tokens=_model_file(self.tokens),
             provider=resolve_provider_string(self.provider, root),
-            diarization_backend=env_backend or self.diarization_backend,
-            community1_model_dir=_p(self.community1_model_dir),
             embedding_model=_p(self.embedding_model),
             segmentation_model=_p(self.segmentation_model),
             dictionary_path=_p(self.dictionary_path),
@@ -345,9 +320,6 @@ class AsrHarnessConfig:
             change_cut=self.diarization_change_cut,
             change_snap_pause_sec=self.diarization_change_snap_pause_sec,
             change_snap_db=self.diarization_change_snap_db,
-            overlap_detection=self.diarization_overlap_detection,
-            overlap_min_sim=self.diarization_overlap_min_sim,
-            overlap_margin=self.diarization_overlap_margin,
             backchannel_seconds=self.turn_backchannel_seconds,
             segmentation_model=self.segmentation_model,
             seg_overlap=self.diarization_seg_overlap,
@@ -364,51 +336,9 @@ class AsrHarnessConfig:
 def build_diarizer(
     config: AsrHarnessConfig,
     warnings: Optional[list[str]] = None,
-) -> Optional[OnlineSpeakerClusterer | Community1OnlineLabeler]:
-    """Select the diarization backend for ``config`` (None when off).
-
-    ``embedding`` (default) → :class:`OnlineSpeakerClusterer` — sherpa-onnx
-    only, no second native runtime. ``community1`` (opt-in) →
-    :class:`Community1OnlineLabeler` when its ONNX files exist **and** pip
-    ``onnxruntime`` can coexist with sherpa's bundled ORT; otherwise the
-    embedding backend with a warning (never a DLL crash).
-    """
+) -> Optional[OnlineSpeakerClusterer]:
+    """The online speaker clusterer for ``config`` (None when off)."""
+    del warnings  # kept for callers; no backend fallbacks any more
     if not config.enable_diarization:
         return None
-    emb_cfg = config.diarization_config()
-    backend = (config.diarization_backend or "embedding").lower()
-    use_c1 = backend in ("community1", "suite_port", "pyannote")
-    c1_dir = config.community1_model_dir
-    need_proj = config.community1_speaker_embedding == "community1"
-    if use_c1:
-        from ..native_runtime import ort_coexistence
-
-        compat = ort_coexistence()
-        if not compat["ok"]:
-            if warnings is not None:
-                warnings.append(f"community1_disabled: {compat['reason']}")
-            use_c1 = False
-            emb_cfg.similarity_threshold = max(
-                emb_cfg.similarity_threshold, 0.35
-            )
-    if use_c1 and models_ready(c1_dir, need_projection=need_proj):
-        # Opt-in only: ASR-segment E2E DER not better than embedding.
-        c1_sim = config.diarization_similarity
-        if c1_sim >= 0.3:
-            c1_sim = 0.2  # suite community-1 default
-        return Community1OnlineLabeler(
-            model_dir=c1_dir,
-            similarity_threshold=c1_sim,
-            max_speakers=config.max_speakers or 3,
-            speaker_memory=config.diarization_speaker_memory,
-            speaker_embedding=config.community1_speaker_embedding,
-            num_threads=config.num_threads_asr,
-            sample_rate=config.sample_rate,
-            fallback_cfg=emb_cfg,
-        )
-    if use_c1:
-        # Requested community1 but models missing → embedding.
-        if warnings is not None:
-            warnings.append(f"community1_models_missing: {c1_dir}")
-        emb_cfg.similarity_threshold = max(emb_cfg.similarity_threshold, 0.35)
-    return OnlineSpeakerClusterer(emb_cfg)
+    return OnlineSpeakerClusterer(config.diarization_config())

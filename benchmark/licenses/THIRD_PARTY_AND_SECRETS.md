@@ -20,8 +20,6 @@ Do **not** silently rebundle these without notices. Suite `pack_embed.py` writes
 | Asset | Provenance | License |
 | --- | --- | --- |
 | `models/whisper-large-v3-turbo-ov-int8/` | OpenAI Whisper large-v3-turbo → OpenVINO IR | MIT (Whisper) — **replace with Zipformer/sherpa-onnx assets for sherpa-embed-asr** |
-| `models/diarization/segmentation-community-1.onnx` | pyannote community-1 (ONNX conversion) | **CC BY 4.0** (attribution required) |
-| `models/diarization/embedding_encoder.onnx` (+ optional `resnet_seg_1_*.npy`) | pyannote community-1 embedding split | **CC BY 4.0** |
 | Silero VAD ONNX in package `data/` | snakers4/silero-vad (+ faster-whisper vad.py ancestry) | MIT |
 
 ## Do not redistribute from suite tree

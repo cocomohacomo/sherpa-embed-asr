@@ -131,26 +131,5 @@ if ($FetchSeg) {
     Write-Host "Skipping segmentation (set `$env:ASR_FETCH_SEGMENTATION='1'; overlap/aizuchi off without it)"
 }
 
-# Phase 10: community-1 diarization ONNX (opt-in; product default remains embedding).
-$FetchC1 = ($env:ASR_FETCH_COMMUNITY1 -eq '1') -or
-    ($env:ASR_FETCH_COMMUNITY1 -eq 'true') -or
-    ($env:ASR_FETCH_COMMUNITY1 -eq 'yes')
-$C1Dir = Join-Path $Models "diarization"
-$C1Seg = Join-Path $C1Dir "segmentation-community-1.onnx"
-if ($FetchC1) {
-    Write-Host "Fetching community-1 diarization models (opt-in)..."
-    $Py = if ($env:PYTHON) { $env:PYTHON } else { "C:\py311\python.exe" }
-    $env:PYTHONPATH = (Join-Path $Root "python") +
-        $(if ($env:PYTHONPATH) { ";" + $env:PYTHONPATH } else { "" })
-    & $Py -c "from sherpa_embed_asr.community1 import fetch_community1_models; print(fetch_community1_models(r'$C1Dir'))"
-    if ($LASTEXITCODE -ne 0) { throw "community-1 fetch failed" }
-} else {
-    if (Test-Path $C1Seg) {
-        Write-Host "community-1 models present (opt-in; left as-is)"
-    } else {
-        Write-Host "Skipping community-1 (set `$env:ASR_FETCH_COMMUNITY1='1' to fetch models/diarization)"
-    }
-}
-
 Write-Host "Models ready under $Models"
 Get-ChildItem $Models

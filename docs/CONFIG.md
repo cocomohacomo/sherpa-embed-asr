@@ -49,7 +49,7 @@ Python のハーネス（`AsrHarnessConfig.from_json` / `from_dict`）も C++ �
 Python / C++ / 部品の既定の食い違い・設定ファイルが既定を書き直していないこと・この一覧が最新であることを検出する。
 
 ## C++ が対応していない項目
-`parallel_workers`, `partial_growth`, `diarization_backend`, `community1_*`, `diarization_overlap_*`, `polish_residency`, `llm_context*`
+`parallel_workers`, `partial_growth`, `polish_residency`, `llm_context*`（移植中。docs/ENGINE.md）
 （Python ハーネス専用。テストの `PYTHON_ONLY` で管理）。
 
 ## 設定の一覧
@@ -73,9 +73,6 @@ Python / C++ / 部品の既定の食い違い・設定ファイルが既定を�
 | `max_speech_sec` | max_speech_sec | AsrConfig.max_speech_sec | `20.0` |
 | `rtf_warn_threshold` | rtf_warn_threshold | AsrConfig.rtf_warn_threshold | `1.2` |
 | `enable_diarization` / `diarization.enabled` | enable_diarization | AsrConfig.enable_diarization | `false` |
-| `diarization.backend` | diarization_backend | — | `embedding` |
-| `diarization.community1_model_dir` | community1_model_dir | — | `models/diarization` |
-| `diarization.speaker_embedding` | community1_speaker_embedding | — | `encoder_mean` |
 | `max_speakers` / `diarization.max_speakers` | max_speakers | AsrConfig.max_speakers | `0` |
 | `diarization.soft_cap` | diarization_soft_cap | soft_cap | `32` |
 | `diarization.similarity_threshold` | diarization_similarity | similarity_threshold | `0.45` |
@@ -100,9 +97,6 @@ Python / C++ / 部品の既定の食い違い・設定ファイルが既定を�
 | `diarization.change_cut` | diarization_change_cut | change_cut | `pause_only` |
 | `diarization.change_snap_pause_sec` | diarization_change_snap_pause_sec | change_snap_pause_sec | `0.1` |
 | `diarization.change_snap_db` | diarization_change_snap_db | change_snap_db | `20.0` |
-| `diarization.overlap_detection` | diarization_overlap_detection | — | `false` |
-| `diarization.overlap_min_sim` | diarization_overlap_min_sim | — | `0.18` |
-| `diarization.overlap_margin` | diarization_overlap_margin | — | `0.3` |
 | `turns.absorb_backchannel` | turn_absorb_backchannel | absorb_backchannel | `true` |
 | `turns.backchannel_seconds` | turn_backchannel_seconds | backchannel_seconds | `1.0` |
 | `diarization.embedding_model` | embedding_model | embedding_model | `models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` |

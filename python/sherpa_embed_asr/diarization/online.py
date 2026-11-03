@@ -143,16 +143,6 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
         if short and not cfg.short_piece_sticky:
             return self._touch_proto(best_i, t1), None
 
-        # Two known voices at once → primary + partner, never a new id.
-        pair = self._mixture(sims)
-        if pair is not None:
-            i1, i2 = pair
-            self._prototypes[i2].uses += 1
-            return (
-                self._touch_proto(i1, t1),
-                self._prototypes[i2].spk_id,
-            )
-
         # Sticky continuation: short pause + near last speaker → reuse.
         if (
             allow_sticky
@@ -248,7 +238,6 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
         """Stateful half: cluster pieces in stream order (not thread-safe)."""
         audio, sr = analysis.audio, analysis.sample_rate
         spans, embs = analysis.spans, analysis.embeddings
-        starts, w_embs = analysis.window_starts, analysis.window_embeddings
         self._created = []
         if audio.size == 0:
             return []
@@ -262,8 +251,6 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
             ov = ((a, b, partner),) if partner else ()
             out.append(SpeakerPiece(a, b, spk, overlaps=ov))
         out = _merge_adjacent(out)
-        if w_embs is not None and self.config.overlap_detection:
-            out = self._window_overlaps(out, starts, w_embs, sr)
         if analysis.seg_classes is not None:
             try:
                 out = self._apply_segmentation(
