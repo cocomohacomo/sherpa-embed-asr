@@ -721,9 +721,6 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
       }
     }
   }
-  /* Phase 19 (python _label_job): periodic re-clustering → live prototypes */
-  std::vector<RelabelSegment> live;
-  const bool relabeled = diarizer_ && diarizer_->MaybeLiveRelabel(audio_t0 + c1 / sr, &live);
   /* python _retract_textless_speakers: a speaker this job created whose
    * pieces all decode to nothing is undone before any event (decode the
    * pieces first; text-less pieces emit nothing anyway). */
@@ -770,6 +767,10 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
     diarizer_->EnforceSoftCapNow();
     count = std::max(0, std::min(count, diarizer_->SpeakerCount()));
   }
+  /* Phase 19 (python _live_relabel): periodic re-clustering → live
+   * prototypes, after the retraction (a rebuild makes them non-retractable) */
+  std::vector<RelabelSegment> live;
+  const bool relabeled = diarizer_ && diarizer_->MaybeLiveRelabel(audio_t0 + c1 / sr, &live);
   for (size_t i = 0; i < pieces.size(); ++i) {
     const auto& p = pieces[i];
     EmitFinal(audio.data() + p.lo, p.hi - p.lo, audio_t0 + p.lo / sr, audio_t0 + p.hi / sr,

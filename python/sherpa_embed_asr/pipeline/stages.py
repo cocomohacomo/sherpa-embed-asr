@@ -139,14 +139,6 @@ class JobStagesMixin:
         if not pieces:
             pieces = [_JobPiece(0, audio.size, c0, c1, None, (), 0)]
         job.pieces = pieces
-        # Phase 19: periodic session re-clustering → live prototypes.
-        if isinstance(dia, OnlineSpeakerClusterer) and job.warning is None:
-            try:
-                segs = dia.maybe_live_relabel(job.audio_t0 + c1 / sr)
-            except Exception as exc:  # noqa: BLE001 — keep live labels
-                segs = None
-                job.warning = f"relabel_failed: {exc}"
-            job.relabel = segs
 
     def _emit_job(self, job: "_UtteranceJob") -> None:
         """Ordered: metrics + events for every piece of one utterance."""
@@ -156,6 +148,7 @@ class JobStagesMixin:
         if job.dia_wall > 0:
             self.metrics.add_diarization_wall(job.dia_wall)
         self._retract_textless_speakers(job)
+        self._live_relabel(job)
         sr = float(self.config.sample_rate)
         t0 = job.audio_t0
         last = len(job.pieces) - 1
@@ -181,6 +174,19 @@ class JobStagesMixin:
             )
         if job.relabel:
             self._emit_relabel(job.relabel, final=False)
+
+    def _live_relabel(self, job: "_UtteranceJob") -> None:
+        """Phase 19: periodic session re-clustering → live prototypes. Runs
+        after the retraction (it rebuilds the prototypes, which makes them
+        non-retractable) and before the job's events, as before."""
+        dia = self.diarizer
+        if not isinstance(dia, OnlineSpeakerClusterer) or job.warning is not None:
+            return
+        try:
+            job.relabel = dia.maybe_live_relabel(job.audio_t0 + job.c1 / float(self.config.sample_rate))
+        except Exception as exc:  # noqa: BLE001 — keep live labels
+            job.relabel = None
+            self._emit({"type": "metrics", "text": "relabel_failed", "warning": str(exc)})
 
     def _retract_textless_speakers(self, job: "_UtteranceJob") -> None:
         """A speaker this job created whose pieces all decoded to nothing
