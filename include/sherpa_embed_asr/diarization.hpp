@@ -184,8 +184,16 @@ class OnlineSpeakerClusterer {
    *  (python created_speakers). */
   std::vector<std::pair<std::string, int32_t>> CreatedSpeakers() const;
   /** Undo a speaker only text-less pieces created (python retract):
-   *  false and no change unless unused since, newest and never merged. */
-  bool Retract(const std::string& spk_id, int32_t uses);
+   *  false and no change unless unused since and never merged/rebuilt.
+   *  Newer ids must all be in `movable` (id -> uses, unchanged); they move
+   *  down one and `renames` gets old -> new. */
+  bool Retract(const std::string& spk_id, int32_t uses,
+               const std::vector<std::pair<std::string, int32_t>>& movable,
+               std::vector<std::pair<std::string, std::string>>* renames);
+  /** Merge down to the soft cap now (after deferred creations). */
+  void EnforceSoftCapNow() { EnforceSoftCap(); }
+  /** Engine flow: merge for the soft cap only after retraction. */
+  void SetDeferSoftCap(bool on) { defer_soft_cap_ = on; }
 
  private:
   struct Prototype {
@@ -198,6 +206,7 @@ class OnlineSpeakerClusterer {
     bool retractable = true;  /* false once merged / rebuilt */
   };
   std::vector<std::string> created_; /* speakers the last LabelSegment created */
+  bool defer_soft_cap_ = false;
   struct Extractor;
   struct HistoryItem {
     double t0, t1;

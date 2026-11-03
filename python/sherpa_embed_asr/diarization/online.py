@@ -42,6 +42,10 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
     _mu_n: int = field(default=0, init=False, repr=False)
     # Speakers created during the current label_analyzed call (retract()).
     _created: list = field(default_factory=list, init=False, repr=False)
+    # The engine merges for the soft cap only after it retracted the job's
+    # text-less speakers (enforce_soft_cap), so a phantom never merges two
+    # real voices. Direct users keep the immediate merge.
+    defer_soft_cap: bool = field(default=False, init=False, repr=False)
 
     def reset(self) -> None:
         """Clear prototypes; keep config / embedder."""
@@ -62,6 +66,10 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
     @property
     def speaker_count(self) -> int:
         return len(self._prototypes)
+
+    def enforce_soft_cap(self) -> None:
+        """Merge down to the soft cap now (after deferred creations)."""
+        self._enforce_soft_cap()
 
     def set_soft_cap(self, max_prototypes: int) -> None:
         """Update soft prototype cap (0 → library default 32)."""
@@ -403,11 +411,12 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
                 touch=self._touch,
             )
         )
-        before = len(self._prototypes)
-        self._enforce_soft_cap()
-        if len(self._prototypes) < before:
-            # Creating it merged two others: that cannot be undone.
-            self._prototypes[-1].retractable = False
+        if not self.defer_soft_cap:
+            before = len(self._prototypes)
+            self._enforce_soft_cap()
+            if len(self._prototypes) < before:
+                # Creating it merged two others: that cannot be undone.
+                self._prototypes[-1].retractable = False
         self._created.append(spk_id)
         self._last_spk = spk_id
         self._last_end = t1
@@ -423,18 +432,30 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
                 out.append((spk, self._prototypes[i].uses))
         return out
 
-    def retract(self, spk_id: str, uses: int) -> bool:
+    def retract(
+        self, spk_id: str, uses: int, movable: Optional[dict] = None
+    ) -> Optional[dict]:
         """Undo a speaker that only text-less pieces created (noise heard as
         a voice): prototype, id, its history records with their micro-cluster
         and session-mean shares. Only when nothing else used it since
-        (``uses`` unchanged), it is the newest id (no gap in numbering) and
-        it was never merged / rebuilt; otherwise False and nothing changes."""
+        (``uses`` unchanged) and it was never merged / rebuilt. Newer ids
+        must all be in ``movable`` ({id: uses}, the same job's other new
+        speakers, not emitted yet) with unchanged uses: they move down one so
+        the numbering has no gap. Returns {old id: new id} (empty when it was
+        the newest), or None and nothing changes."""
         i = self._index_of(spk_id)
-        if i < 0 or spk_id != f"spk_{self._next_id - 1}":
-            return False
+        if i < 0 or not spk_id.startswith("spk_"):
+            return None
         proto = self._prototypes[i]
         if not proto.retractable or proto.uses != uses:
-            return False
+            return None
+        idx = int(spk_id[4:])
+        newer = [f"spk_{k}" for k in range(idx + 1, self._next_id)]
+        movable = movable or {}
+        for nid in newer:
+            j = self._index_of(nid)
+            if nid not in movable or j < 0 or self._prototypes[j].uses != movable[nid]:
+                return None
         drop = [k for k, h in enumerate(self._history) if h[3] == spk_id]
         members = [0] * len(self._micro)
         for h in self._history:
@@ -444,8 +465,6 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
             if self._history[k][4] >= 0:
                 members[self._history[k][4]] -= 1
         emptied = [m for m, n in enumerate(members) if n == 0]
-        if emptied and emptied != list(range(len(self._micro) - len(emptied), len(self._micro))):
-            return False  # an emptied micro-cluster in the middle: keep it simple
         for k in drop:
             t0, t1, e, _spk, m, _cur = self._history[k]
             if m < 0:
@@ -456,16 +475,37 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
             self._mu_sum = self._mu_sum - w * e
             self._mu_w -= w
             self._mu_n -= 1
-        del self._micro[len(self._micro) - len(emptied):]
-        self._history = [h for k, h in enumerate(self._history) if k not in set(drop)]
+        dropped = set(drop)
+        self._history = [h for k, h in enumerate(self._history) if k not in dropped]
+        if emptied:
+            # Micro-clusters left without members go; later indices move down.
+            gone = set(emptied)
+            remap, kept = {}, []
+            for m, sums in enumerate(self._micro):
+                if m not in gone:
+                    remap[m] = len(kept)
+                    kept.append(sums)
+            self._micro = kept
+            for h in self._history:
+                if h[4] >= 0:
+                    h[4] = remap[h[4]]
         del self._prototypes[i]
-        self._next_id -= 1
         if self._last_spk == spk_id:
             if self._history:
                 self._last_spk, self._last_end = self._history[-1][5], float(self._history[-1][1])
             else:
                 self._last_spk, self._last_end = None, -1e9
-        return True
+        renames = {nid: f"spk_{int(nid[4:]) - 1}" for nid in newer}
+        for p in self._prototypes:
+            p.spk_id = renames.get(p.spk_id, p.spk_id)
+        for h in self._history:
+            h[3] = renames.get(h[3], h[3])
+            h[5] = renames.get(h[5], h[5])
+        if self._last_spk in renames:
+            self._last_spk = renames[self._last_spk]
+        self._created = [renames.get(x, x) for x in self._created if x != spk_id]
+        self._next_id -= 1
+        return renames
 
     def _gap_or_new(self, t0: float, t1: float) -> str:
         if (

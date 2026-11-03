@@ -132,6 +132,10 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         )
         self.turn_merger = SpeakerTurnMerger(self.config.turn_options())
         self.diarizer = build_diarizer(self.config, self.diarization_warnings)
+        if isinstance(self.diarizer, OnlineSpeakerClusterer):
+            # Merge for the soft cap after a job's text-less speakers are
+            # retracted (stages._retract_textless_speakers).
+            self.diarizer.defer_soft_cap = True
         for w in self.diarization_warnings:
             code, _, msg = w.partition(": ")
             self._record_diagnostic(Diagnostic(code, msg, "diarization"))

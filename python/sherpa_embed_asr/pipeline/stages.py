@@ -185,24 +185,40 @@ class JobStagesMixin:
     def _retract_textless_speakers(self, job: "_UtteranceJob") -> None:
         """A speaker this job created whose pieces all decoded to nothing
         (noise heard as a voice) is undone before any event: no phantom id,
-        no gap in the numbering, no noise in the session history. Text-less
-        pieces produce no events anyway (_emit_final)."""
+        no gap in the numbering (the job's newer ids move down), no noise in
+        the session history. Text-less pieces produce no events anyway
+        (_emit_final). Then the deferred soft-cap merge runs."""
         dia = self.diarizer
-        if not job.created or not isinstance(dia, OnlineSpeakerClusterer):
+        if not isinstance(dia, OnlineSpeakerClusterer):
             return
-        voiced: dict = {}
-        partners = set()
-        for p in job.pieces:
-            voiced[p.speaker] = voiced.get(p.speaker, False) or bool((p.text or "").strip())
-            partners.update(o[2] for o in p.overlaps if o[2])
-        retracted = 0
-        for spk, uses in reversed(job.created):  # newest first
-            if not voiced.get(spk, False) and spk not in partners and dia.retract(spk, uses):
-                retracted += 1
-        if retracted:
+        if job.created:
+            voiced: dict = {}
+            partners = set()
             for p in job.pieces:
-                if p.speaker_count is not None:
-                    p.speaker_count = max(0, p.speaker_count - retracted)
+                voiced[p.speaker] = voiced.get(p.speaker, False) or bool((p.text or "").strip())
+                partners.update(o[2] for o in p.overlaps if o[2])
+            movable = dict(job.created)
+            retracted = 0
+            for spk, uses in reversed(job.created):  # newest first
+                if voiced.get(spk, False) or spk in partners:
+                    continue
+                del movable[spk]
+                renames = dia.retract(spk, uses, movable)
+                if renames is None:
+                    movable[spk] = uses
+                    continue
+                retracted += 1
+                movable = {renames.get(k, k): v for k, v in movable.items()}
+                for p in job.pieces:
+                    p.speaker = renames.get(p.speaker, p.speaker)
+                    p.overlaps = tuple((a, b, renames.get(o, o)) for a, b, o in p.overlaps)
+        else:
+            retracted = 0
+        dia.enforce_soft_cap()
+        # Counts were taken at labeling (before retraction / deferred merge).
+        for p in job.pieces:
+            if p.speaker_count is not None:
+                p.speaker_count = max(0, min(p.speaker_count - retracted, dia.speaker_count))
 
     def _emit_relabel(self, segs: list, *, final: bool) -> list[dict]:
         rows = [{"t0": t0, "t1": t1, "from": old, "to": new} for t0, t1, old, new in segs]

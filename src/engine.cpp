@@ -270,6 +270,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     dopt.embedding_model = impl_->opt.embedding_model;
     dopt.segmentation_model = impl_->opt.segmentation_model;
     diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
+    diarizer_->SetDeferSoftCap(true); /* merge after retraction (FinalizeAudio) */
     diarizer_->LoadModels(&warn);
   } else {
     diarizer_.reset();
@@ -734,17 +735,40 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
                                &split[i].times);
     }
     int32_t retracted = 0;
+    std::vector<std::pair<std::string, int32_t>> movable = created;
     for (size_t c = created.size(); c-- > 0;) {
-      const std::string& spk = created[c].first;
+      const std::string spk = created[c].first;
       bool voiced = false, partner = false;
       for (size_t i = 0; i < pieces.size(); ++i) {
         if (pieces[i].spk == spk && !TrimAscii(split[i].text).empty()) voiced = true;
         for (const auto& o : pieces[i].ovs)
           if (o.speaker == spk) partner = true;
       }
-      if (!voiced && !partner && diarizer_->Retract(spk, created[c].second)) ++retracted;
+      if (voiced || partner) continue;
+      std::vector<std::pair<std::string, int32_t>> others;
+      for (const auto& m : movable)
+        if (m.first != spk) others.push_back(m);
+      std::vector<std::pair<std::string, std::string>> renames;
+      if (!diarizer_->Retract(spk, created[c].second, others, &renames)) continue;
+      ++retracted;
+      auto renamed = [&](const std::string& id) {
+        for (const auto& r : renames)
+          if (r.first == id) return r.second;
+        return id;
+      };
+      movable.clear();
+      for (const auto& m : others) movable.emplace_back(renamed(m.first), m.second);
+      for (auto& q : pieces) {
+        q.spk = renamed(q.spk);
+        for (auto& o : q.ovs) o.speaker = renamed(o.speaker);
+      }
     }
-    count = std::max(0, count - retracted);
+    count -= retracted;
+  }
+  if (diarizer_) {
+    /* deferred soft-cap merge; counts were taken at labeling */
+    diarizer_->EnforceSoftCapNow();
+    count = std::max(0, std::min(count, diarizer_->SpeakerCount()));
   }
   for (size_t i = 0; i < pieces.size(); ++i) {
     const auto& p = pieces[i];

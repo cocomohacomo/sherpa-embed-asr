@@ -73,7 +73,7 @@ class RetractTests(unittest.TestCase):
         spk = _label(c, _unit(99), 20.0)  # noise: a new voice
         self.assertEqual(spk, "spk_1")
         (created,) = c.created_speakers()
-        self.assertTrue(c.retract(*created))
+        self.assertEqual(c.retract(*created), {})
         self.assertTrue(_close(_state(c), before))
         self.assertEqual(_label(c, -_unit(1), 30.0), "spk_1")  # next (opposite) voice: no gap
 
@@ -82,22 +82,47 @@ class RetractTests(unittest.TestCase):
         _label(c, _unit(99), 20.0)
         (created,) = c.created_speakers()
         self.assertEqual(_label(c, _unit(99), 23.0), "spk_1")  # the same "noise" again
-        self.assertFalse(c.retract(*created))
+        self.assertIsNone(c.retract(*created))
         self.assertEqual(c.speaker_count, 2)
 
-    def test_refused_when_not_newest(self) -> None:
+    def test_refused_when_a_newer_id_is_not_movable(self) -> None:
         c = self._clusterer()
         _label(c, _unit(98), 20.0)
         first = c.created_speakers()[0]
         _label(c, _unit(97), 23.0)
-        self.assertFalse(c.retract(*first))  # spk_2 exists: no gap is ever opened
+        self.assertIsNone(c.retract(*first))  # spk_2 exists and may not move: no gap
+
+    def test_newer_ids_of_the_same_job_move_down(self) -> None:
+        c = self._clusterer()
+        n = int(2 * SR)
+        a = SegmentAnalysis(np.zeros(2 * n, np.float32), SR, [(0, n), (n, 2 * n)], [_unit(98), -_unit(1)], [], None, None)
+        self.assertEqual([p.speaker for p in c.label_analyzed(a, 20.0)], ["spk_1", "spk_2"])
+        (noise, uses), voice = c.created_speakers()
+        self.assertEqual(c.retract(noise, uses, dict([voice])), {"spk_2": "spk_1"})
+        self.assertEqual([p.spk_id for p in c._prototypes], ["spk_0", "spk_1"])
+        self.assertEqual({h[3] for h in c._history}, {"spk_0", "spk_1"})
+        self.assertEqual(c._last_spk, "spk_1")
+        self.assertEqual(_label(c, -_unit(1), 30.0), "spk_1")  # the voice keeps its (new) id
+
+    def test_deferred_soft_cap_keeps_real_voices_apart(self) -> None:
+        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, change_detection=False, trim_silence_db=0, soft_cap=2))
+        c.defer_soft_cap = True
+        _label(c, _unit(1), 0.0)
+        _label(c, -_unit(1), 3.0)
+        c.enforce_soft_cap()
+        _label(c, _unit(99), 6.0)  # noise: a third prototype over the cap, not merged yet
+        self.assertEqual(c.speaker_count, 3)
+        (created,) = c.created_speakers()
+        self.assertEqual(c.retract(*created), {})
+        c.enforce_soft_cap()
+        self.assertEqual([p.spk_id for p in c._prototypes], ["spk_0", "spk_1"])  # nothing merged
 
     def test_refused_after_relabel_rebuild(self) -> None:
         c = self._clusterer()
         _label(c, _unit(99), 20.0)
         (created,) = c.created_speakers()
         c._apply_relabel([(h[0], h[1], h[3], h[3]) for h in c._history])
-        self.assertFalse(c.retract(*created))
+        self.assertIsNone(c.retract(*created))
 
 
 def _burst_wav(path: Path) -> None:

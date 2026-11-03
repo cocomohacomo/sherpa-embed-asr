@@ -11,7 +11,8 @@ A boundary is ``doubled`` when the last 4 characters on the left and the
 first 4 on the right share a run of 2 or more (both sides wrote the word at
 the cut, docs/DIAR_CHANGE_SPLIT.md), ``empty_side`` when one side has no
 text. Also counted: zero-text pieces (single- / multi-piece jobs), speaker
-ids issued and those that never get a final (phantom speakers).
+ids issued and those that carry no text, live or after the final relabel
+(phantom speakers).
 
 Usage::
 
@@ -28,6 +29,7 @@ from typing import Any, Optional
 
 from ..cer import normalize_for_cer
 from ..eval_common import add_config_args, load_harness_config, write_json
+from ..meeting_eval import apply_relabel
 from ._run import stream
 
 DEFAULT_CONFIG = Path("configs/asr_diarization.json")
@@ -73,14 +75,20 @@ def run_session(audio: Any, cfg: Any, stats: dict, examples: dict, pieces: Count
                 pieces["zero_text_multi" if multi else "zero_text_single"] += 1
             pieces["pieces"] += 1
 
+    relabel: list[dict] = []
+
     def on_event(ev: dict) -> None:
         if ev["type"] == "final":
             finals.append(ev)
+        elif ev["type"] == "speaker_relabel":
+            relabel[:] = ev["segments"]  # the last (final) one is authoritative
 
     issued = stream(cfg, audio, on_event=on_event, on_job=on_job)
     classify(seq, stats, examples)
     pieces["speakers_labeled"] += len(issued)
-    pieces["speakers_without_text"] += len(set(issued) - {f.get("spk_id") for f in finals})
+    voiced = {f.get("spk_id") for f in finals}
+    voiced |= {apply_relabel(f["speech_t0"], f["speech_t1"], f.get("spk_id"), relabel) for f in finals}
+    pieces["speakers_without_text"] += len(set(issued) - voiced)
 
 
 def main(argv: Optional[list[str]] = None) -> int:

@@ -742,9 +742,11 @@ std::string OnlineSpeakerClusterer::NewSpeaker(const std::vector<float>& emb, do
   if (!dim_ && AnyNonZero(emb)) dim_ = emb.size();
   const std::string id = p.spk_id;
   prototypes_.push_back(std::move(p));
-  const size_t before = prototypes_.size();
-  EnforceSoftCap();
-  if (prototypes_.size() < before) prototypes_.back().retractable = false; /* merged two others */
+  if (!defer_soft_cap_) {
+    const size_t before = prototypes_.size();
+    EnforceSoftCap();
+    if (prototypes_.size() < before) prototypes_.back().retractable = false; /* merged two others */
+  }
   created_.push_back(id);
   last_spk_ = id;
   last_end_ = t1;
@@ -760,11 +762,24 @@ std::vector<std::pair<std::string, int32_t>> OnlineSpeakerClusterer::CreatedSpea
   return out;
 }
 
-bool OnlineSpeakerClusterer::Retract(const std::string& spk_id, int32_t uses) {
+bool OnlineSpeakerClusterer::Retract(const std::string& spk_id, int32_t uses,
+                                     const std::vector<std::pair<std::string, int32_t>>& movable,
+                                     std::vector<std::pair<std::string, std::string>>* renames) {
+  if (renames) renames->clear();
   const int i = IndexOf(spk_id);
-  if (i < 0 || spk_id != "spk_" + std::to_string(next_id_ - 1)) return false;
+  if (i < 0 || spk_id.rfind("spk_", 0) != 0) return false;
   const Prototype& proto = prototypes_[static_cast<size_t>(i)];
   if (!proto.retractable || proto.uses != uses) return false;
+  const int32_t idx = std::atoi(spk_id.c_str() + 4);
+  std::vector<std::string> newer;
+  for (int32_t k = idx + 1; k < next_id_; ++k) newer.push_back("spk_" + std::to_string(k));
+  for (const auto& nid : newer) {
+    const int j = IndexOf(nid);
+    bool ok = false;
+    for (const auto& m : movable)
+      if (m.first == nid && j >= 0 && prototypes_[static_cast<size_t>(j)].uses == m.second) ok = true;
+    if (!ok) return false;
+  }
   std::vector<size_t> drop;
   for (size_t k = 0; k < history_.size(); ++k)
     if (history_[k].spk == spk_id) drop.push_back(k);
@@ -773,11 +788,6 @@ bool OnlineSpeakerClusterer::Retract(const std::string& spk_id, int32_t uses) {
     if (h.micro >= 0) ++members[static_cast<size_t>(h.micro)];
   for (size_t k : drop)
     if (history_[k].micro >= 0) --members[static_cast<size_t>(history_[k].micro)];
-  size_t emptied = 0;
-  for (size_t m = 0; m < members.size(); ++m)
-    if (members[m] == 0) ++emptied;
-  for (size_t m = micro_.size() - emptied; m < micro_.size(); ++m)
-    if (members[m] != 0) return false; /* an emptied micro-cluster in the middle */
   for (size_t k : drop) {
     const HistoryItem& h = history_[k];
     if (h.micro < 0) continue;
@@ -789,10 +799,19 @@ bool OnlineSpeakerClusterer::Retract(const std::string& spk_id, int32_t uses) {
     mu_w_ -= w;
     --mu_n_;
   }
-  micro_.resize(micro_.size() - emptied);
   for (size_t j = drop.size(); j-- > 0;) history_.erase(history_.begin() + static_cast<std::ptrdiff_t>(drop[j]));
+  /* micro-clusters left without members go; later indices move down */
+  std::vector<int32_t> remap(micro_.size(), -1);
+  std::vector<std::vector<double>> kept_micro;
+  for (size_t m = 0; m < micro_.size(); ++m) {
+    if (members[m] == 0) continue;
+    remap[m] = static_cast<int32_t>(kept_micro.size());
+    kept_micro.push_back(std::move(micro_[m]));
+  }
+  micro_ = std::move(kept_micro);
+  for (auto& h : history_)
+    if (h.micro >= 0) h.micro = remap[static_cast<size_t>(h.micro)];
   prototypes_.erase(prototypes_.begin() + i);
-  --next_id_;
   if (last_spk_ == spk_id) {
     if (!history_.empty()) {
       last_spk_ = history_.back().current;
@@ -802,6 +821,24 @@ bool OnlineSpeakerClusterer::Retract(const std::string& spk_id, int32_t uses) {
       last_end_ = -1e9;
     }
   }
+  auto renamed = [&](const std::string& id) {
+    for (const auto& nid : newer)
+      if (id == nid) return "spk_" + std::to_string(std::atoi(nid.c_str() + 4) - 1);
+    return id;
+  };
+  for (const auto& nid : newer)
+    if (renames) renames->emplace_back(nid, renamed(nid));
+  for (auto& p : prototypes_) p.spk_id = renamed(p.spk_id);
+  for (auto& h : history_) {
+    h.spk = renamed(h.spk);
+    h.current = renamed(h.current);
+  }
+  last_spk_ = renamed(last_spk_);
+  std::vector<std::string> kept;
+  for (const auto& c : created_)
+    if (c != spk_id) kept.push_back(renamed(c));
+  created_ = kept;
+  --next_id_;
   return true;
 }
 

@@ -11,8 +11,8 @@ placed in the reference turn its time stamp falls in:
   in that file, differs from the turn they lie in;
 * ``zero_text_pieces``: decoded speaker pieces with no text (no events);
   ``speakers``: speaker ids issued, ``speakers_without_text``: issued ids
-  that never get a final (phantom speakers; a speaker only text-less pieces
-  created is retracted, so this is normally 0).
+  that carry no text, live or after the final relabel (phantom speakers; a
+  speaker only text-less pieces created is retracted).
 
 Usage::
 
@@ -95,6 +95,7 @@ def run_file(wav: Path, cfg: Any) -> Counter:
     issued = stream(cfg, read_wav_mono(wav, cfg.sample_rate), on_event=on_event, on_job=on_job)
     c.update(score_file(turns, finals, relabel))
     voiced = {f.get("spk_id") for f in finals}
+    voiced |= {apply_relabel(f["speech_t0"], f["speech_t1"], f.get("spk_id"), relabel) for f in finals}
     c["speakers"] += len(issued)
     c["speakers_without_text"] += len(set(issued) - voiced)
     return c
