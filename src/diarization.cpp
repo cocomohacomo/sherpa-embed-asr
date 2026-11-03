@@ -250,6 +250,7 @@ void OnlineSpeakerClusterer::Reset() {
   dim_ = 0;
   history_.clear();
   micro_.clear();
+  created_.clear();
   last_live_relabel_ = 0.0;
   mu_sum_.clear();
   mu_w_ = 0.0;
@@ -590,6 +591,7 @@ void OnlineSpeakerClusterer::ApplyRelabel(const std::vector<RelabelSegment>& seg
     p.last_end = std::max(p.last_end, last[k]);
   }
   if (!history_.empty()) last_spk_ = history_.back().current;
+  for (auto& p : prototypes_) p.retractable = false; /* ids / centroids rebuilt */
   EnforceSoftCap();
 }
 
@@ -703,6 +705,7 @@ int OnlineSpeakerClusterer::IndexOf(const std::string& id) const {
 
 std::string OnlineSpeakerClusterer::TouchProto(int index, double t1) {
   Prototype& p = prototypes_[static_cast<size_t>(index)];
+  ++p.uses;
   p.touch = ++touch_;
   p.last_end = std::max(p.last_end, t1);
   last_spk_ = p.spk_id;
@@ -739,15 +742,74 @@ std::string OnlineSpeakerClusterer::NewSpeaker(const std::vector<float>& emb, do
   if (!dim_ && AnyNonZero(emb)) dim_ = emb.size();
   const std::string id = p.spk_id;
   prototypes_.push_back(std::move(p));
+  const size_t before = prototypes_.size();
   EnforceSoftCap();
+  if (prototypes_.size() < before) prototypes_.back().retractable = false; /* merged two others */
+  created_.push_back(id);
   last_spk_ = id;
   last_end_ = t1;
   return id;
 }
 
+std::vector<std::pair<std::string, int32_t>> OnlineSpeakerClusterer::CreatedSpeakers() const {
+  std::vector<std::pair<std::string, int32_t>> out;
+  for (const auto& id : created_) {
+    const int i = IndexOf(id);
+    if (i >= 0) out.emplace_back(id, prototypes_[static_cast<size_t>(i)].uses);
+  }
+  return out;
+}
+
+bool OnlineSpeakerClusterer::Retract(const std::string& spk_id, int32_t uses) {
+  const int i = IndexOf(spk_id);
+  if (i < 0 || spk_id != "spk_" + std::to_string(next_id_ - 1)) return false;
+  const Prototype& proto = prototypes_[static_cast<size_t>(i)];
+  if (!proto.retractable || proto.uses != uses) return false;
+  std::vector<size_t> drop;
+  for (size_t k = 0; k < history_.size(); ++k)
+    if (history_[k].spk == spk_id) drop.push_back(k);
+  std::vector<int32_t> members(micro_.size(), 0);
+  for (const auto& h : history_)
+    if (h.micro >= 0) ++members[static_cast<size_t>(h.micro)];
+  for (size_t k : drop)
+    if (history_[k].micro >= 0) --members[static_cast<size_t>(history_[k].micro)];
+  size_t emptied = 0;
+  for (size_t m = 0; m < members.size(); ++m)
+    if (members[m] == 0) ++emptied;
+  for (size_t m = micro_.size() - emptied; m < micro_.size(); ++m)
+    if (members[m] != 0) return false; /* an emptied micro-cluster in the middle */
+  for (size_t k : drop) {
+    const HistoryItem& h = history_[k];
+    if (h.micro < 0) continue;
+    const size_t m = static_cast<size_t>(h.micro);
+    if (members[m] > 0)
+      for (size_t d = 0; d < h.emb.size(); ++d) micro_[m][d] = micro_[m][d] - h.emb[d];
+    const double w = std::max(1e-3, h.t1 - h.t0);
+    for (size_t d = 0; d < h.emb.size(); ++d) mu_sum_[d] = mu_sum_[d] - w * h.emb[d];
+    mu_w_ -= w;
+    --mu_n_;
+  }
+  micro_.resize(micro_.size() - emptied);
+  for (size_t j = drop.size(); j-- > 0;) history_.erase(history_.begin() + static_cast<std::ptrdiff_t>(drop[j]));
+  prototypes_.erase(prototypes_.begin() + i);
+  --next_id_;
+  if (last_spk_ == spk_id) {
+    if (!history_.empty()) {
+      last_spk_ = history_.back().current;
+      last_end_ = history_.back().t1;
+    } else {
+      last_spk_.clear();
+      last_end_ = -1e9;
+    }
+  }
+  return true;
+}
+
 std::string OnlineSpeakerClusterer::GapOrNew(double t0, double t1) {
   if (!last_spk_.empty() && (t0 - last_end_) <= opt_.speaker_gap_seconds) {
     last_end_ = t1;
+    const int i = IndexOf(last_spk_);
+    if (i >= 0) ++prototypes_[static_cast<size_t>(i)].uses;
     return last_spk_;
   }
   return NewSpeaker(std::vector<float>(dim_ ? dim_ : 1, 0.f), t1, 0.0);
@@ -786,6 +848,8 @@ void OnlineSpeakerClusterer::EnforceSoftCap() {
       b.weight = w;
     }
     b.last_end = std::max(b.last_end, v.last_end);
+    b.uses += v.uses;
+    b.retractable = false;
     const std::string victim_id = v.spk_id, best_id = b.spk_id;
     prototypes_.erase(prototypes_.begin() + static_cast<std::ptrdiff_t>(victim));
     if (last_spk_ == victim_id) last_spk_ = best_id;
@@ -1092,6 +1156,7 @@ std::vector<SpeakerPiece> OnlineSpeakerClusterer::ApplySegmentation(
 std::vector<SpeakerPiece> OnlineSpeakerClusterer::LabelSegment(const float* audio,
                                                                int32_t n, double t0) {
   std::vector<SpeakerPiece> out;
+  created_.clear();
   if (!audio || n <= 0) return out;
   const int32_t sr = opt_.sample_rate;
   std::vector<std::pair<int32_t, int32_t>> spans;

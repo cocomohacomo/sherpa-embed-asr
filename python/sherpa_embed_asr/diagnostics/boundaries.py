@@ -10,8 +10,8 @@ Every boundary between consecutive decoded pieces of ReazonSpeech sessions
 A boundary is ``doubled`` when the last 4 characters on the left and the
 first 4 on the right share a run of 2 or more (both sides wrote the word at
 the cut, docs/DIAR_CHANGE_SPLIT.md), ``empty_side`` when one side has no
-text. Also counted: zero-text pieces (single- / multi-piece jobs) and labels
-that never get text (phantom speakers).
+text. Also counted: zero-text pieces (single- / multi-piece jobs), speaker
+ids issued and those that never get a final (phantom speakers).
 
 Usage::
 
@@ -61,7 +61,7 @@ def classify(sequence: list[tuple[str, str]], stats: dict, examples: dict, keep:
 
 def run_session(audio: Any, cfg: Any, stats: dict, examples: dict, pieces: Counter) -> None:
     seq: list[tuple[str, str]] = []
-    labeled, voiced = set(), set()
+    finals: list[dict] = []
 
     def on_job(job: Any) -> None:
         multi = len(job.pieces) > 1
@@ -69,17 +69,18 @@ def run_session(audio: Any, cfg: Any, stats: dict, examples: dict, pieces: Count
         for k, p in enumerate(job.pieces):
             text = p.text or ""
             seq.append(("change" if k < len(job.pieces) - 1 else end_kind, text))
-            labeled.add(p.speaker)
-            if text.strip():
-                voiced.add(p.speaker)
-            else:
+            if not text.strip():
                 pieces["zero_text_multi" if multi else "zero_text_single"] += 1
             pieces["pieces"] += 1
 
-    stream(cfg, audio, on_job=on_job)
+    def on_event(ev: dict) -> None:
+        if ev["type"] == "final":
+            finals.append(ev)
+
+    issued = stream(cfg, audio, on_event=on_event, on_job=on_job)
     classify(seq, stats, examples)
-    pieces["speakers_labeled"] += len(labeled - {None})
-    pieces["speakers_without_text"] += len((labeled - voiced) - {None})
+    pieces["speakers_labeled"] += len(issued)
+    pieces["speakers_without_text"] += len(set(issued) - {f.get("spk_id") for f in finals})
 
 
 def main(argv: Optional[list[str]] = None) -> int:

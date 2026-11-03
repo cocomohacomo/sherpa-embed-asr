@@ -108,6 +108,8 @@ class JobStagesMixin:
                         spk = dia.assign(core, t_core, t_core + core.size / sr)
                         labeled = [(0, core.size, spk)]
                 job.dia_wall += timer.elapsed
+                if isinstance(dia, OnlineSpeakerClusterer):
+                    job.created = dia.created_speakers()
                 last = len(labeled) - 1
                 count = dia.speaker_count
                 for k, piece in enumerate(labeled):
@@ -153,6 +155,7 @@ class JobStagesMixin:
             self._emit({"type": "metrics", "text": code, "warning": msg})
         if job.dia_wall > 0:
             self.metrics.add_diarization_wall(job.dia_wall)
+        self._retract_textless_speakers(job)
         sr = float(self.config.sample_rate)
         t0 = job.audio_t0
         last = len(job.pieces) - 1
@@ -178,6 +181,28 @@ class JobStagesMixin:
             )
         if job.relabel:
             self._emit_relabel(job.relabel, final=False)
+
+    def _retract_textless_speakers(self, job: "_UtteranceJob") -> None:
+        """A speaker this job created whose pieces all decoded to nothing
+        (noise heard as a voice) is undone before any event: no phantom id,
+        no gap in the numbering, no noise in the session history. Text-less
+        pieces produce no events anyway (_emit_final)."""
+        dia = self.diarizer
+        if not job.created or not isinstance(dia, OnlineSpeakerClusterer):
+            return
+        voiced: dict = {}
+        partners = set()
+        for p in job.pieces:
+            voiced[p.speaker] = voiced.get(p.speaker, False) or bool((p.text or "").strip())
+            partners.update(o[2] for o in p.overlaps if o[2])
+        retracted = 0
+        for spk, uses in reversed(job.created):  # newest first
+            if not voiced.get(spk, False) and spk not in partners and dia.retract(spk, uses):
+                retracted += 1
+        if retracted:
+            for p in job.pieces:
+                if p.speaker_count is not None:
+                    p.speaker_count = max(0, p.speaker_count - retracted)
 
     def _emit_relabel(self, segs: list, *, final: bool) -> list[dict]:
         rows = [{"t0": t0, "t1": t1, "from": old, "to": new} for t0, t1, old, new in segs]

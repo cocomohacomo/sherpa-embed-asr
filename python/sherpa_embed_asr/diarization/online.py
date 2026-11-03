@@ -40,6 +40,8 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
     _mu_sum: Optional[np.ndarray] = field(default=None, init=False, repr=False)
     _mu_w: float = field(default=0.0, init=False, repr=False)
     _mu_n: int = field(default=0, init=False, repr=False)
+    # Speakers created during the current label_analyzed call (retract()).
+    _created: list = field(default_factory=list, init=False, repr=False)
 
     def reset(self) -> None:
         """Clear prototypes; keep config / embedder."""
@@ -55,6 +57,7 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
         self._mu_sum = None
         self._mu_w = 0.0
         self._mu_n = 0
+        self._created = []
 
     @property
     def speaker_count(self) -> int:
@@ -136,6 +139,7 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
         pair = self._mixture(sims)
         if pair is not None:
             i1, i2 = pair
+            self._prototypes[i2].uses += 1
             return (
                 self._touch_proto(i1, t1),
                 self._prototypes[i2].spk_id,
@@ -237,6 +241,7 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
         audio, sr = analysis.audio, analysis.sample_rate
         spans, embs = analysis.spans, analysis.embeddings
         starts, w_embs = analysis.window_starts, analysis.window_embeddings
+        self._created = []
         if audio.size == 0:
             return []
         out: list[SpeakerPiece] = []
@@ -353,6 +358,7 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
 
     def _touch_proto(self, index: int, t1: float) -> str:
         proto = self._prototypes[index]
+        proto.uses += 1
         self._touch += 1
         proto.touch = self._touch
         proto.last_end = max(proto.last_end, t1)
@@ -397,10 +403,69 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
                 touch=self._touch,
             )
         )
+        before = len(self._prototypes)
         self._enforce_soft_cap()
+        if len(self._prototypes) < before:
+            # Creating it merged two others: that cannot be undone.
+            self._prototypes[-1].retractable = False
+        self._created.append(spk_id)
         self._last_spk = spk_id
         self._last_end = t1
         return spk_id
+
+    def created_speakers(self) -> list[tuple[str, int]]:
+        """Speakers the last label_analyzed call created, with their use
+        counts at that point (the engine retracts those left without text)."""
+        out = []
+        for spk in self._created:
+            i = self._index_of(spk)
+            if i >= 0:
+                out.append((spk, self._prototypes[i].uses))
+        return out
+
+    def retract(self, spk_id: str, uses: int) -> bool:
+        """Undo a speaker that only text-less pieces created (noise heard as
+        a voice): prototype, id, its history records with their micro-cluster
+        and session-mean shares. Only when nothing else used it since
+        (``uses`` unchanged), it is the newest id (no gap in numbering) and
+        it was never merged / rebuilt; otherwise False and nothing changes."""
+        i = self._index_of(spk_id)
+        if i < 0 or spk_id != f"spk_{self._next_id - 1}":
+            return False
+        proto = self._prototypes[i]
+        if not proto.retractable or proto.uses != uses:
+            return False
+        drop = [k for k, h in enumerate(self._history) if h[3] == spk_id]
+        members = [0] * len(self._micro)
+        for h in self._history:
+            if h[4] >= 0:
+                members[h[4]] += 1
+        for k in drop:
+            if self._history[k][4] >= 0:
+                members[self._history[k][4]] -= 1
+        emptied = [m for m, n in enumerate(members) if n == 0]
+        if emptied and emptied != list(range(len(self._micro) - len(emptied), len(self._micro))):
+            return False  # an emptied micro-cluster in the middle: keep it simple
+        for k in drop:
+            t0, t1, e, _spk, m, _cur = self._history[k]
+            if m < 0:
+                continue
+            if members[m] > 0:
+                self._micro[m] = self._micro[m] - e
+            w = max(1e-3, float(t1) - float(t0))
+            self._mu_sum = self._mu_sum - w * e
+            self._mu_w -= w
+            self._mu_n -= 1
+        del self._micro[len(self._micro) - len(emptied):]
+        self._history = [h for k, h in enumerate(self._history) if k not in set(drop)]
+        del self._prototypes[i]
+        self._next_id -= 1
+        if self._last_spk == spk_id:
+            if self._history:
+                self._last_spk, self._last_end = self._history[-1][5], float(self._history[-1][1])
+            else:
+                self._last_spk, self._last_end = None, -1e9
+        return True
 
     def _gap_or_new(self, t0: float, t1: float) -> str:
         if (
@@ -408,6 +473,9 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
             and (t0 - self._last_end) <= self.config.speaker_gap_seconds
         ):
             self._last_end = t1
+            i = self._index_of(self._last_spk)
+            if i >= 0:
+                self._prototypes[i].uses += 1
             return self._last_spk
         # Unknown voice → new id with an all-zero (unmatchable) centroid;
         # the first real embedding routed to it becomes the seed.
@@ -450,6 +518,8 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
                     )
                 best.weight = w
             best.last_end = max(best.last_end, victim.last_end)
+            best.uses += victim.uses
+            best.retractable = False
             self._prototypes = [p for p in self._prototypes if p is not victim]
             if self._last_spk == victim.spk_id:
                 self._last_spk = best.spk_id

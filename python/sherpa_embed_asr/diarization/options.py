@@ -156,3 +156,8 @@ class _Prototype:
     weight: float = 1.0
     last_end: float = 0.0
     touch: int = 0
+    # Pieces assigned to this id (new / update / touch / gap reuse / overlap
+    # partner); retract() undoes a speaker only while this is unchanged.
+    uses: int = 1
+    # False once the prototype was merged or rebuilt (not undoable).
+    retractable: bool = True

@@ -58,6 +58,17 @@ std::string JoinPath(const std::string& dir, const std::string& name) {
 #endif
 }
 
+/* Characters the short-text filter counts: python len(normalize_for_cer(t))
+ * = NFKC, then without 、。「」『』・ whitespace , . ! ? ！ ？ … and - ー.
+ * PlainChars keeps the long-vowel mark and hyphens, so 「アウェー」 was 4
+ * here and 3 in python (dropped there, kept here). */
+int32_t ShortTextLength(const std::string& text) {
+  int32_t n = 0;
+  for (char32_t c : PlainChars(text))
+    if (c != U'ー' && c != U'ｰ' && c != U'-' && c != U'－') ++n;
+  return n;
+}
+
 bool FileExists(const std::string& path) {
   std::ifstream ifs(FsPath(path));
   return ifs.good();
@@ -433,8 +444,7 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
   bool dropped = false;
 #if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
   if (r && r->ys_log_probs && r->count > 0 && impl_->opt.short_text_min_logprob < 0.0 &&
-      static_cast<int32_t>(PlainChars(text).size()) <= impl_->opt.short_text_max_chars &&
-      !PlainChars(text).empty()) {
+      ShortTextLength(text) <= impl_->opt.short_text_max_chars && ShortTextLength(text) > 0) {
     double sum = 0.0;
     for (int32_t i = 0; i < r->count; ++i) sum += r->ys_log_probs[i];
     if (sum / r->count < impl_->opt.short_text_min_logprob) {
@@ -651,10 +661,12 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   };
   std::vector<P> pieces;
   int32_t count = 0;
+  std::vector<std::pair<std::string, int32_t>> created;
   if (diarizer_) {
     const double t_core = audio_t0 + c0 / sr;
     const auto labeled = diarizer_->LabelSegment(audio.data() + c0, c1 - c0, t_core);
     count = diarizer_->SpeakerCount();
+    created = diarizer_->CreatedSpeakers();
     for (size_t k = 0; k < labeled.size(); ++k) {
       const auto& p = labeled[k];
       int32_t sa = p.speech_start, sb = p.speech_end;
@@ -711,6 +723,29 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   /* Phase 19 (python _label_job): periodic re-clustering → live prototypes */
   std::vector<RelabelSegment> live;
   const bool relabeled = diarizer_ && diarizer_->MaybeLiveRelabel(audio_t0 + c1 / sr, &live);
+  /* python _retract_textless_speakers: a speaker this job created whose
+   * pieces all decode to nothing is undone before any event (decode the
+   * pieces first; text-less pieces emit nothing anyway). */
+  if (!created.empty()) {
+    if (split.empty()) {
+      split.resize(pieces.size());
+      for (size_t i = 0; i < pieces.size(); ++i)
+        split[i].text = RunAsr(audio.data() + pieces[i].lo, pieces[i].hi - pieces[i].lo, &split[i].wall,
+                               &split[i].times);
+    }
+    int32_t retracted = 0;
+    for (size_t c = created.size(); c-- > 0;) {
+      const std::string& spk = created[c].first;
+      bool voiced = false, partner = false;
+      for (size_t i = 0; i < pieces.size(); ++i) {
+        if (pieces[i].spk == spk && !TrimAscii(split[i].text).empty()) voiced = true;
+        for (const auto& o : pieces[i].ovs)
+          if (o.speaker == spk) partner = true;
+      }
+      if (!voiced && !partner && diarizer_->Retract(spk, created[c].second)) ++retracted;
+    }
+    count = std::max(0, count - retracted);
+  }
   for (size_t i = 0; i < pieces.size(); ++i) {
     const auto& p = pieces[i];
     EmitFinal(audio.data() + p.lo, p.hi - p.lo, audio_t0 + p.lo / sr, audio_t0 + p.hi / sr,

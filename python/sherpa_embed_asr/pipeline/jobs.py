@@ -50,6 +50,9 @@ class _UtteranceJob:
     # The utterance ends at a commit cut (speech continues right after),
     # not at a VAD-closed pause: no forced sentence-end mark.
     cut_end: bool = False
+    # Speakers the labeling created, with their use counts (retracted at
+    # emit when none of their pieces has text).
+    created: list = field(default_factory=list)
     # Set by _ParallelFinalizer.submit (stage B futures).
     analysis_future: Optional[Future] = None
 

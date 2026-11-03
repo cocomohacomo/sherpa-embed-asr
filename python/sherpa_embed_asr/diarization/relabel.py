@@ -222,4 +222,6 @@ class _RelabelMixin:
             p.last_end = max(p.last_end, last[spk])
         if self._history:
             self._last_spk = self._history[-1][5]
+        for p in self._prototypes:
+            p.retractable = False  # ids / centroids rebuilt from clusters
         self._enforce_soft_cap()

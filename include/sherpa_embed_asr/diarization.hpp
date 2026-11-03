@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "sherpa_embed_asr/config.hpp"
@@ -179,6 +180,13 @@ class OnlineSpeakerClusterer {
   /** L2-normalized embedding (model, else band fingerprint). */
   std::vector<float> Embed(const float* samples, int32_t n) const;
 
+  /** Speakers the last LabelSegment created, with their use counts
+   *  (python created_speakers). */
+  std::vector<std::pair<std::string, int32_t>> CreatedSpeakers() const;
+  /** Undo a speaker only text-less pieces created (python retract):
+   *  false and no change unless unused since, newest and never merged. */
+  bool Retract(const std::string& spk_id, int32_t uses);
+
  private:
   struct Prototype {
     std::string spk_id;
@@ -186,7 +194,10 @@ class OnlineSpeakerClusterer {
     float weight = 1.f;
     double last_end = 0.0;
     int64_t touch = 0;
+    int32_t uses = 1;         /* pieces assigned (python _Prototype.uses) */
+    bool retractable = true;  /* false once merged / rebuilt */
   };
+  std::vector<std::string> created_; /* speakers the last LabelSegment created */
   struct Extractor;
   struct HistoryItem {
     double t0, t1;
