@@ -542,7 +542,7 @@ std::string PolishRuntime::ChatComplete(int, const std::string&,
 
 }  // namespace sherpa_embed_asr
 
-/* ---- C ABI (available) — request lives in engine.cpp with AsrEngine ---- */
+/* ---- C ABI (available) — request lives in c_api.cpp with AsrEngine ---- */
 
 extern "C" {
 

@@ -1,0 +1,347 @@
+/**
+ * @file c_api.cpp
+ * @brief C ABI (asr_c_api.h): thin, exception-safe wrappers over Engine.
+ */
+#include "sherpa_embed_asr/asr_c_api.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <exception>
+#include <map>
+#include <string>
+
+#include "engine_options.hpp"
+#include "sherpa_embed_asr/config.hpp"
+#include "sherpa_embed_asr/engine.hpp"
+#include "sherpa_embed_asr/install_root.hpp"
+#include "sherpa_embed_asr/textpost.hpp"
+
+/* ---- C ABI ------------------------------------------------------------- */
+
+using sherpa_embed_asr::Engine;
+
+struct AsrEngine {
+  Engine core;
+};
+
+namespace {
+
+/* Caller buffer ← NUL-terminated UTF-8 (out_len - 1 bytes at most). A
+ * truncated copy never ends inside a multi-byte character (C# / Python
+ * decode the buffer as UTF-8). Returns the full length in bytes. */
+int CopyOut(const std::string& text, char* out, int32_t out_len) {
+  if (out && out_len > 0) {
+    size_t n = std::min(text.size(), static_cast<size_t>(out_len - 1));
+    if (n < text.size()) {
+      while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
+    }
+    std::memcpy(out, text.data(), n);
+    out[n] = '\0';
+  }
+  return static_cast<int>(std::min<size_t>(text.size(), static_cast<size_t>(INT32_MAX)));
+}
+
+/* No C++ exception may cross the C ABI (it would terminate the host
+ * process): run body, map an exception to on_error + last_error. */
+template <class R, class F>
+R Guarded(AsrEngine* engine, R on_error, F&& body) noexcept {
+  try {
+    return body();
+  } catch (const std::exception& ex) {
+    if (engine) {
+      try {
+        engine->core.SetLastError(std::string("native exception: ") + ex.what());
+      } catch (...) {
+      }
+    }
+  } catch (...) {
+    if (engine) {
+      try {
+        engine->core.SetLastError("native exception");
+      } catch (...) {
+      }
+    }
+  }
+  return on_error;
+}
+
+}  // namespace
+
+extern "C" {
+
+#ifndef SHERPA_EMBED_ASR_VERSION_STRING
+#define SHERPA_EMBED_ASR_VERSION_STRING "0.13.0-phase19"
+#endif
+/* Single source: CMake project(VERSION) → asr_version(), package config, .pc */
+ASR_API const char* asr_version(void) { return SHERPA_EMBED_ASR_VERSION_STRING; }
+
+ASR_API void asr_config_init_defaults(AsrConfig* config) {
+  if (!config) {
+    return;
+  }
+  memset(config, 0, sizeof(*config));
+  /* Defaults from config_schema.json (the strings live in the embedded
+   * schema for the life of the process). Model file paths stay NULL: the
+   * engine joins the schema's file names with model_dir. A broken schema
+   * (caught by the tests) leaves the struct zeroed instead of throwing
+   * across the C ABI; engine creation then reports the missing model. */
+  try {
+    using sherpa_embed_asr::SchemaBool;
+    using sherpa_embed_asr::SchemaDefault;
+    using sherpa_embed_asr::SchemaFloat;
+    using sherpa_embed_asr::SchemaInt;
+    config->model_dir = SchemaDefault("model_dir").c_str();
+    config->vad_model_path = SchemaDefault("vad_model_path").c_str();
+    config->provider = SchemaDefault("provider").c_str(); /* OpenVINO opt-in: "openvino:<config>" */
+    config->sample_rate = SchemaInt("sample_rate");
+    config->num_threads_asr = SchemaInt("num_threads_asr");
+    config->enable_diarization = SchemaBool("enable_diarization") ? 1 : 0;
+    config->max_speakers = SchemaInt("max_speakers");
+    config->polish_level = sherpa_embed_asr::PolishLevelFromText(SchemaDefault("polish_level"));
+    config->max_speech_sec = SchemaFloat("max_speech_sec");
+    config->rtf_warn_threshold = SchemaFloat("rtf_warn_threshold");
+    config->debug = SchemaBool("debug") ? 1 : 0;
+  } catch (...) {
+    memset(config, 0, sizeof(*config));
+  }
+}
+
+ASR_API void asr_config_init_low_mem(AsrConfig* config) {
+  asr_config_init_defaults(config);
+  if (!config) {
+    return;
+  }
+  /* Target: i5-10310U / ~3.8 GB visible RAM. */
+  config->num_threads_asr = 1;
+  config->enable_diarization = 0;
+  config->max_speakers = 0;
+  config->polish_level = ASR_POLISH_OFF;
+  config->max_speech_sec = 15.f;
+}
+
+ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config, const char* options) {
+  AsrConfig defaults;
+  asr_config_init_defaults(&defaults);
+  const AsrConfig* use = config ? config : &defaults;
+  AsrEngine* engine = nullptr;
+  try {
+    engine = new AsrEngine();
+  } catch (...) {
+    return nullptr; /* out of memory: nothing to report last_error on */
+  }
+  /* A failed Init keeps the object so the caller can read last_error. */
+  Guarded(engine, false, [&] { return engine->core.Init(*use, options); });
+  return engine;
+}
+
+ASR_API int asr_options_dump(const AsrConfig* config, const char* options, char* out, int32_t out_len) {
+  return Guarded(static_cast<AsrEngine*>(nullptr), -1, [&]() -> int {
+  AsrConfig defaults;
+  asr_config_init_defaults(&defaults);
+  sherpa_embed_asr::PreparedConfig prep;
+  std::string text;
+  if (!sherpa_embed_asr::PrepareConfig(config ? *config : defaults, options, &prep)) {
+    text = prep.error;
+    CopyOut(text, out, out_len);
+    return -1;
+  }
+  sherpa_embed_asr::ApplyOwnedStrings(prep.owned, &prep.cfg);
+  sherpa_embed_asr::EngineOptionsNative opt;
+  std::string unknown;
+  sherpa_embed_asr::ParseOptions(prep.options.c_str(), &opt, &unknown);
+  /* JSON string body: quotes, backslashes and control characters escaped
+   * (unknown option keys come straight from the caller). */
+  auto esc = [](const std::string& in) {
+    std::string v;
+    for (char ch : in) {
+      if (ch == '"' || ch == '\\') {
+        v.push_back('\\');
+        v.push_back(ch);
+      } else if (static_cast<unsigned char>(ch) < 0x20) {
+        char buf[8];
+        std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(ch)));
+        v += buf;
+      } else {
+        v.push_back(ch);
+      }
+    }
+    return v;
+  };
+  text = "{";
+  bool first = true;
+  for (const auto& kv : sherpa_embed_asr::DumpOptions(opt, prep.cfg)) {
+    text += (first ? "\"" : ",\"") + esc(kv.first) + "\":\"" + esc(kv.second) + "\"";
+    first = false;
+  }
+  text += ",\"_unknown\":\"" + esc(unknown) + "\"}";
+  return CopyOut(text, out, out_len);
+  });
+}
+
+ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_len) {
+  return Guarded(static_cast<AsrEngine*>(nullptr), -1, [&]() -> int {
+  const std::string r = sherpa_embed_asr::DiscoverInstallRoot(root ? root : "");
+  std::string out;
+  int count = 0;
+  for (const auto& f : sherpa_embed_asr::BundleRequiredFiles()) {
+    if (!sherpa_embed_asr::PathExists(sherpa_embed_asr::ResolveUnder(r, f))) {
+      ++count;
+      out += f + "\n";
+    }
+  }
+  CopyOut(out, missing, missing_len);
+  return count;
+  });
+}
+
+ASR_API int asr_dictionary_apply(const char* dictionary_path, const char* text, char* out,
+                                 int32_t out_len) {
+  return Guarded(static_cast<AsrEngine*>(nullptr), -1, [&]() -> int {
+  sherpa_embed_asr::TermDictionaryNative dict;
+  std::string err;
+  if (!dictionary_path || !dict.Load(dictionary_path, &err)) {
+    CopyOut(err, out, out_len);
+    return -1;
+  }
+  const std::string res = dict.Apply(text ? text : "");
+  return CopyOut(res, out, out_len);
+  });
+}
+
+ASR_API AsrEngine* asr_engine_create(const AsrConfig* config) {
+  return asr_engine_create_ex(config, nullptr);
+}
+
+ASR_API void asr_engine_destroy(AsrEngine* engine) { delete engine; }
+
+ASR_API void asr_engine_set_callback(AsrEngine* engine,
+                                     AsrEventCallback callback,
+                                     void* user_data) {
+  if (!engine) {
+    return;
+  }
+  Guarded(engine, 0, [&] {
+    engine->core.SetCallback(callback, user_data);
+    return 0;
+  });
+}
+
+ASR_API int asr_engine_push_pcm(AsrEngine* engine,
+                                const float* samples,
+                                int32_t num_samples) {
+  if (!engine) {
+    return -1;
+  }
+  return Guarded(engine, -1, [&] { return engine->core.PushPcm(samples, num_samples) ? 0 : -1; });
+}
+
+ASR_API int asr_engine_flush(AsrEngine* engine) {
+  if (!engine) {
+    return -1;
+  }
+  return Guarded(engine, -1, [&] { return engine->core.Flush() ? 0 : -1; });
+}
+
+ASR_API int asr_engine_relabel(AsrEngine* engine) {
+  if (!engine) {
+    return -1;
+  }
+  return Guarded(engine, -1, [&]() -> int { return engine->core.Relabel(); });
+}
+
+ASR_API int asr_engine_export(AsrEngine* engine, const char* format, char* out, int32_t out_len) {
+  if (!engine || !format) return -1;
+  return Guarded(engine, -1, [&]() -> int {
+    std::string text;
+    if (!engine->core.ExportTranscript(format, &text)) return -1;
+    return CopyOut(text, out, out_len);
+  });
+}
+
+ASR_API void asr_engine_transcript_clear(AsrEngine* engine) {
+  if (engine) {
+    Guarded(engine, 0, [&] {
+      engine->core.ClearTranscript();
+      return 0;
+    });
+  }
+}
+
+ASR_API int asr_engine_reset(AsrEngine* engine) {
+  if (!engine) {
+    return -1;
+  }
+  return Guarded(engine, -1, [&] { return engine->core.Reset() ? 0 : -1; });
+}
+
+ASR_API const char* asr_engine_last_error(const AsrEngine* engine) {
+  if (!engine) {
+    return "null engine";
+  }
+  return engine->core.LastError();
+}
+
+ASR_API const char* asr_engine_provider_used(const AsrEngine* engine) {
+  if (!engine) {
+    return "";
+  }
+  return engine->core.Stats().provider_used.c_str();
+}
+
+ASR_API int asr_engine_fell_back_to_cpu(const AsrEngine* engine) {
+  if (!engine) {
+    return 0;
+  }
+  return engine->core.Stats().fell_back_to_cpu ? 1 : 0;
+}
+
+ASR_API double asr_engine_rtf(const AsrEngine* engine) {
+  if (!engine) {
+    return 0.0;
+  }
+  return engine->core.Rtf();
+}
+
+ASR_API int64_t asr_engine_segment_count(const AsrEngine* engine) {
+  if (!engine) {
+    return 0;
+  }
+  return engine->core.Stats().segment_count;
+}
+
+/* Built-in online clustering (an embedding model is optional: without it a
+ * band-energy fingerprint is used), so always available. Declared in
+ * asr_c_api.h but lost in the Phase 14 port: C# DiarizationAvailable threw
+ * EntryPointNotFoundException. */
+ASR_API int asr_diarization_available(void) { return 1; }
+
+ASR_API void asr_diarization_set_soft_cap(AsrEngine* engine,
+                                          int32_t max_prototypes) {
+  if (!engine) {
+    return;
+  }
+  Guarded(engine, 0, [&] {
+    engine->core.SetDiarizationSoftCap(max_prototypes);
+    return 0;
+  });
+}
+
+ASR_API int32_t asr_diarization_speaker_count(const AsrEngine* engine) {
+  if (!engine) {
+    return 0;
+  }
+  return engine->core.DiarizationSpeakerCount();
+}
+
+ASR_API int asr_polish_request(AsrEngine* engine,
+                               AsrPolishLevel level,
+                               const char* text) {
+  if (!engine || !text || level == ASR_POLISH_OFF) {
+    return -1;
+  }
+  return Guarded(engine, -1, [&] { return engine->core.RequestPolish(level, text, 0.0, 0.0) ? 0 : -1; });
+}
+
+}  /* extern "C" */

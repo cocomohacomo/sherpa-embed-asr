@@ -42,7 +42,7 @@ Python のハーネス（`AsrHarnessConfig.from_json` / `from_dict`）も C++ �
 ## 設定を追加するとき
 1. `config_schema.json` に 1 行足す（`json` の場所、`default`、C++ でも使うなら `native`）。
 2. `AsrHarnessConfig` に型だけのフィールドを足す（既定値は書かない）。
-3. C++ でも使うなら `EngineOptionsNative`・`ParseOptions`・`DumpOptions`（src/engine.cpp）に足す（既定値は書かない）。
+3. C++ でも使うなら `EngineOptionsNative`（src/engine_options.hpp）・`ParseOptions`・`DumpOptions`（src/engine_options.cpp）に足す（既定値は書かない）。
 4. 下の一覧を作り直す。
 
 `python/tests/test_config_parity.py` が、スキーマの抜け・C++ だけのオプション・設定ファイルごとの値・
