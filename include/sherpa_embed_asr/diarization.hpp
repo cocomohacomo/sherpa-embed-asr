@@ -2,7 +2,7 @@
  * @file diarization.hpp
  * @brief Native port of the Python reference diarizer (Phase 11–14).
  *
- * python/sherpa_embed_asr/diarization.py is the reference implementation;
+ * python/sherpa_embed_asr/diarization/ is the reference implementation;
  * this class reproduces it on the sherpa-onnx C API (no extra runtime):
  *
  *  - speaker embeddings via SherpaOnnxSpeakerEmbeddingExtractor (band

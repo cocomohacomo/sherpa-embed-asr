@@ -12,15 +12,16 @@ Build first::
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
 import unittest
 from pathlib import Path
 
+from native_build import binary, has_sherpa, library, load_library, sherpa_wheel_lib, subprocess_env
+
 REPO = Path(__file__).resolve().parents[2]
-BIN = REPO / "build" / "asr_events_jsonl"
+BIN = binary("asr_events_jsonl") or REPO / "build" / "asr_events_jsonl"
 EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 SEG = REPO / "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
 ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
@@ -32,22 +33,15 @@ WAVS = [
 
 
 def _native_has_sherpa() -> bool:
-    """build/ was configured with the sherpa-onnx C API (not the ABI shell)."""
-    cache = REPO / "build" / "CMakeCache.txt"
-    if not cache.is_file():
-        return False
-    for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("SHERPA_ONNX_C_API_LIB:"):
-            return not line.rstrip().endswith("NOTFOUND")
-    return False
+    """The build was configured with the sherpa-onnx C API (not the ABI shell)."""
+    return has_sherpa()
 
 
 NATIVE_ASR = BIN.is_file() and _native_has_sherpa()
 
 
 def _sherpa_lib() -> str:
-    spec = importlib.util.find_spec("sherpa_onnx")
-    return str(Path(spec.origin).parent / "lib") if spec and spec.origin else ""
+    return sherpa_wheel_lib()
 
 
 DICT_ENTRIES = [
@@ -69,8 +63,7 @@ def _write_dict(tmpdir: str) -> str:
 
 
 def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
-    env = dict(os.environ)
-    env["LD_LIBRARY_PATH"] = f"{REPO / 'build'}:{_sherpa_lib()}:" + env.get("LD_LIBRARY_PATH", "")
+    env = subprocess_env()
     # Same settings file as the Python side (shared schema, docs/CONFIG.md).
     opts = (
         f"config={REPO / 'configs/asr_diarization.json'};root={REPO};"
@@ -79,7 +72,7 @@ def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
     out = subprocess.run(
         [str(BIN), str(wav), "--diarization", "--options", opts,
          "--model-dir", str(ASR.parent), "--vad", str(REPO / "models/silero_vad.int8.onnx")],
-        capture_output=True, text=True, env=env, check=True, cwd=REPO,
+        capture_output=True, text=True, encoding="utf-8", env=env, check=True, cwd=REPO,
     ).stdout
     rows = []
     for line in out.splitlines():
@@ -379,7 +372,7 @@ class SegmentDecodeTests(unittest.TestCase):
             self.assertEqual(native, _rows_python(wav, overrides=fixed))
 
 
-LIB = REPO / "build" / "libsherpa_embed_asr.so"
+LIB = library() or REPO / "build" / "libsherpa_embed_asr.so"
 
 
 @unittest.skipUnless(LIB.is_file(), "native library not built")
@@ -400,7 +393,7 @@ class DictionaryParityTests(unittest.TestCase):
 
         from sherpa_embed_asr.textpost import TermDictionary
 
-        lib = ctypes.CDLL(str(LIB))
+        lib = load_library()
         lib.asr_dictionary_apply.restype = ctypes.c_int
         lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
         with tempfile.TemporaryDirectory() as tmp:
@@ -413,6 +406,25 @@ class DictionaryParityTests(unittest.TestCase):
                     self.assertGreaterEqual(n, 0, buf.value.decode())
                     self.assertEqual(buf.value.decode("utf-8"), py.apply(text))
 
+
+    def test_non_ascii_dictionary_path(self) -> None:
+        """Paths are UTF-8 (asr_c_api.h). On Windows a narrow std::ifstream
+        read them in the ANSI code page (cp932) and every non-ASCII folder
+        failed with "cannot open"."""
+        import ctypes
+        import tempfile
+
+        lib = load_library()
+        lib.asr_dictionary_apply.restype = ctypes.c_int
+        lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "会議 テスト"
+            folder.mkdir()
+            path = _write_dict(str(folder))
+            buf = ctypes.create_string_buffer(4096)
+            n = lib.asr_dictionary_apply(path.encode("utf-8"), "くとうてん".encode("utf-8"), buf, len(buf))
+            self.assertGreaterEqual(n, 0, buf.value.decode("utf-8", "replace"))
+            self.assertEqual(buf.value.decode("utf-8"), "句読点")
 
     # CSV / TSV / JSON-strings dictionaries with readings (kana → term).
     CSV_DICT = (
@@ -447,7 +459,7 @@ class DictionaryParityTests(unittest.TestCase):
 
         from sherpa_embed_asr.textpost import TermDictionary
 
-        lib = ctypes.CDLL(str(LIB))
+        lib = load_library()
         lib.asr_dictionary_apply.restype = ctypes.c_int
         lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
         with tempfile.TemporaryDirectory() as tmp:
@@ -478,14 +490,13 @@ class CApiSurfaceTests(unittest.TestCase):
     """Every function declared in asr_c_api.h is exported (C# / C callers)."""
 
     def test_declared_functions_are_exported(self) -> None:
-        import ctypes
         import re
 
         header = (REPO / "include/sherpa_embed_asr/asr_c_api.h").read_text(encoding="utf-8")
         header = re.sub(r"/\*.*?\*/", "", header, flags=re.S)  # drop comments
         names = sorted(set(re.findall(r"ASR_API\s+[^;{()]*?\b(asr_\w+)\s*\(", header)))
         self.assertGreater(len(names), 20)
-        lib = ctypes.CDLL(str(LIB))
+        lib = load_library()
         missing = [n for n in names if not hasattr(lib, n)]
         self.assertEqual(missing, [])
         self.assertEqual(lib.asr_diarization_available(), 1)
@@ -519,11 +530,11 @@ class DistroTests(unittest.TestCase):
     def test_packed_distro_runs_in_clean_env_from_any_cwd(self) -> None:
         dist = REPO / "dist/sherpa-embed-asr"
         env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp"}
-        check = subprocess.run([str(dist / "bin/asr_bundle_check")], env=env, cwd="/", capture_output=True, text=True)
+        check = subprocess.run([str(dist / "bin/asr_bundle_check")], env=env, cwd="/", capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(check.returncode, 0, check.stdout)
         out = subprocess.run(
             [str(dist / "bin/asr_events_jsonl"), str(WAVS[1]), "--diarization", "--options", "emit_partials=0"],
-            env=env, cwd="/", capture_output=True, text=True, check=True,
+            env=env, cwd="/", capture_output=True, text=True, encoding="utf-8", check=True,
         ).stdout
         finals = [json.loads(x) for x in out.splitlines() if '"final"' in x]
         self.assertTrue(finals and all(f["spk_id"] for f in finals))
@@ -558,19 +569,19 @@ class ReleaseArchiveTests(unittest.TestCase):
                            check=True, capture_output=True, env=env)
             subprocess.run(["cmake", "--build", f"{tmp}/b"], check=True, capture_output=True, env=env)
             run = subprocess.run([f"{tmp}/b/transcribe", str(WAVS[1]), "srt"], cwd="/", env=env,
-                                 capture_output=True, text=True, check=True)
+                                 capture_output=True, text=True, encoding="utf-8", check=True)
             self.assertIn("-->", run.stdout)
             self.assertIn("0.13.0", run.stderr)
             js = subprocess.run([f"{tmp}/b/transcribe", str(WAVS[1]), "json"], cwd="/", env=env,
-                                capture_output=True, text=True, check=True).stdout
+                                capture_output=True, text=True, encoding="utf-8", check=True).stdout
             self.assertTrue(json.loads(js)["segments"][0]["chars"])
             # pkg-config
             if shutil.which("pkg-config"):
-                flags = subprocess.run(["pkg-config", "--cflags", "--libs", "sherpa-embed-asr"], check=True, text=True,
+                flags = subprocess.run(["pkg-config", "--cflags", "--libs", "sherpa-embed-asr"], check=True, text=True, encoding="utf-8",
                                        capture_output=True, env={**env, "PKG_CONFIG_PATH": str(root / "lib/pkgconfig")}).stdout.split()
                 subprocess.run(["cc", str(root / "examples/c/transcribe.c"), *flags, "-o", f"{tmp}/t2"], check=True, env=env)
                 out = subprocess.run([f"{tmp}/t2", str(WAVS[1]), "txt", "--no-diarization"], cwd="/", env=env,
-                                     capture_output=True, text=True, check=True).stdout
+                                     capture_output=True, text=True, encoding="utf-8", check=True).stdout
                 self.assertTrue(out.startswith("[00:00:"))
 
 

@@ -94,6 +94,19 @@ See [PHASE5_CSHARP_LOW_MEM.md](PHASE5_CSHARP_LOW_MEM.md). Low-mem compare:
 .\scripts\windows\compare_vs_suite.ps1 -LowMem -SkipSuite
 ```
 
+## Python ↔ C++ parity tests on Windows
+
+`python/tests/native_build.py` finds the MSVC build in `build\Release\` (or `build-dist\Release\`)
+and puts the sherpa-onnx DLLs on the search path (from `build\CMakeCache.txt` and the `sherpa_onnx` wheel).
+Another folder: `$env:SHERPA_EMBED_ASR_BUILD_DIR = "<folder with sherpa_embed_asr.dll and the tools>"`.
+
+```powershell
+cmake -S . -B build -A x64 && cmake --build build --config Release
+cd python; python -m pytest -q tests -rs   # -rs lists what was skipped and why
+```
+Earlier versions looked only for `build/libsherpa_embed_asr.so`, so on Windows every parity test was skipped.
+Expected skips on Windows: the Linux distro / release archive / `cc` + `pkg-config` example tests.
+
 ## Capture note
 
 WASAPI shared 16 kHz mono is preferred for mic capture (Phase 1 ships file/PCM push; mic demo follows with PortAudio/WASAPI).

@@ -3,6 +3,7 @@
  * @brief Turn merger + rule punctuation + backchannel text check.
  */
 #include "sherpa_embed_asr/turns.hpp"
+#include "path_util.hpp"
 
 #include <cmath>
 #include <fstream>
@@ -84,14 +85,14 @@ std::vector<float> CharStartTimes(const std::vector<std::string>& tokens,
 
 bool PunctModelNative::Load(const std::string& path, std::string* error) {
   {
-    std::ifstream probe(path, std::ios::binary);
+    std::ifstream probe(FsPath(path), std::ios::binary);
     char magic[8] = {0};
     if (probe && probe.read(magic, 8) && std::string(magic, 8) == "PUNCTLL1") {
       loaded_ = loglinear_.Load(path, error);
       return loaded_;
     }
   }
-  std::ifstream ifs(path);
+  std::ifstream ifs(FsPath(path));
   if (!ifs) {
     if (error) *error = "cannot open " + path;
     return false;

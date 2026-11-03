@@ -32,7 +32,7 @@ struct EngineStats {
 
 class Engine {
  public:
-  Engine() = default;
+  Engine();
   ~Engine();
 
   Engine(const Engine&) = delete;

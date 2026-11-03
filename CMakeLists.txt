@@ -59,6 +59,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_schema_json}"
 
 add_library(sherpa_embed_asr SHARED
   src/engine.cpp
+  src/engine_options.cpp
+  src/c_api.cpp
   src/config.cpp
   src/diarization.cpp
   src/segmentation.cpp

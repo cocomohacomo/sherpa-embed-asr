@@ -7,6 +7,7 @@
  * ASR_EVENT_POLISHED without blocking Zipformer finals.
  */
 #include "sherpa_embed_asr/polish.hpp"
+#include "path_util.hpp"
 #include "sherpa_embed_asr/engine.hpp"
 
 #include <chrono>
@@ -34,7 +35,7 @@ namespace sherpa_embed_asr {
 namespace {
 
 bool FileExists(const std::string& path) {
-  std::ifstream ifs(path.c_str());
+  std::ifstream ifs(FsPath(path));
   return ifs.good();
 }
 
@@ -542,7 +543,7 @@ std::string PolishRuntime::ChatComplete(int, const std::string&,
 
 }  // namespace sherpa_embed_asr
 
-/* ---- C ABI (available) — request lives in engine.cpp with AsrEngine ---- */
+/* ---- C ABI (available) — request lives in c_api.cpp with AsrEngine ---- */
 
 extern "C" {
 

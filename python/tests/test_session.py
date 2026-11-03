@@ -87,11 +87,16 @@ class SpillBufferTests(unittest.TestCase):
             spill_mod._PART_SAMPLES = old
 
     def test_unwritable_disk_falls_back_to_silence_and_reports(self) -> None:
-        buf = SpillBuffer(max_memory_seconds=0.1, spill_dir="/proc/definitely/not/writable")
-        buf.push(np.ones(1600, np.float32))
-        self.assertEqual(buf.push(np.ones(1600, np.float32)), "lost")
-        self.assertEqual(buf.lost_samples, 1600)
-        self.assertIsNotNone(buf.last_error)
+        # A folder under a regular file cannot be created on any OS
+        # ("/proc/..." is just C:\\proc\\... on Windows).
+        with tempfile.TemporaryDirectory() as tmp:
+            blocker = Path(tmp) / "file"
+            blocker.write_bytes(b"x")
+            buf = SpillBuffer(max_memory_seconds=0.1, spill_dir=str(blocker / "spill"))
+            buf.push(np.ones(1600, np.float32))
+            self.assertEqual(buf.push(np.ones(1600, np.float32)), "lost")
+            self.assertEqual(buf.lost_samples, 1600)
+            self.assertIsNotNone(buf.last_error)
 
 
 class StreamingSessionTests(unittest.TestCase):
@@ -295,6 +300,25 @@ class ReconnectingCaptureTests(unittest.TestCase):
         cap = ReconnectingCapture(lambda: iter([np.ones(160, np.float32)]), reconnect_seconds=0, retry_interval=0)
         chunks = list(cap)
         self.assertEqual(sum(c.size for c in chunks), 160)
+
+    def test_no_reconnect_when_disabled_even_if_the_clock_does_not_move(self) -> None:
+        # Windows: time.monotonic() ticks every ~15.6 ms, so "elapsed > 0" was
+        # often false and a finite source was reopened and replayed.
+        from sherpa_embed_asr.capture import ReconnectingCapture
+
+        opens = [0]
+
+        def opener():
+            opens[0] += 1
+            return iter([np.ones(160, np.float32)])
+
+        cap = ReconnectingCapture(opener, reconnect_seconds=0, retry_interval=0, clock=lambda: 0.0)
+        chunks = []
+        for c in cap:
+            chunks.append(c)
+            if len(chunks) > 10:
+                break
+        self.assertEqual((opens[0], sum(c.size for c in chunks)), (1, 160))
 
 
 class LiveTranscriberTests(unittest.TestCase):

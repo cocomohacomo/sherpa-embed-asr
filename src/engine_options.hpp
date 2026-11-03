@@ -1,0 +1,116 @@
+/**
+ * @file engine_options.hpp
+ * @brief Engine options (internal): the native option set, "k=v;..."
+ *        parsing, config=<json> preparation and the option dump.
+ *        Shared by engine.cpp and c_api.cpp; not installed.
+ */
+#ifndef SHERPA_EMBED_ASR_ENGINE_OPTIONS_HPP_
+#define SHERPA_EMBED_ASR_ENGINE_OPTIONS_HPP_
+
+#include <cstdint>
+#include <map>
+#include <string>
+
+#include "sherpa_embed_asr/asr_c_api.h"
+#include "sherpa_embed_asr/diarization.hpp"
+#include "sherpa_embed_asr/turns.hpp"
+
+namespace sherpa_embed_asr {
+
+/* Engine options. Every value starts at the product default from
+ * config_schema.json (constructor: SchemaDefaultOptions() through
+ * ParseOptions), so no default is written here; the comments say what the
+ * knob does. */
+struct EngineOptionsNative {
+  EngineOptionsNative();
+  std::string embedding_model{};
+  std::string segmentation_model{};
+  double early_commit_quiet_db{};
+  /* Noise-adaptive pause depth: min(quiet_db, rel * (p90 - p5)); 0 = fixed
+   * dB only (python early_commit_quiet_rel, docs/EARLY_COMMIT_NOISE.md). */
+  double early_commit_quiet_rel{};
+  double early_commit_sec{};
+  double early_commit_guard_sec{};
+  float vad_threshold{};
+  float vad_min_silence{}; /* Phase 15 (was 0.25): fewer mid-sentence cuts */
+  double early_commit_force_factor{};
+  float vad_min_speech{};
+  double speech_pad_sec{};
+  /* Zeros prepended to every ASR input: the JA Zipformer drops the first
+   * phrase of segments that start right at speech (python asr_lead_pad_sec,
+   * docs/ASR_LEAD_PAD.md). Char times are shifted back. 0 = off. */
+  double asr_lead_pad_sec{};
+  int punctuation{}; /* 0 off, 1 rule, 2 model (falls back to rule) */
+  std::string punct_model{}; /* Phase 18 (CC0 alt: punct_ja_cv.tsv) */
+  std::string root; /* install root ("" → discover) */
+  /* Phase 16: suite-format term dictionary JSON; terms also bias the
+   * decoder (hotwords → modified_beam_search) unless hotwords_score <= 0. */
+  std::string dictionary;
+  /* docs/DICTIONARY.md: 4.0 for >= 3-char terms (scaled by length), beam 8 */
+  float hotwords_score{};
+  int32_t max_active_paths{};
+  bool emit_partials{};
+  /* Phase 16: partial cadence + sentence-boundary commit (python
+   * AsrHarnessConfig.partial_* / sentence_commit_*). */
+  double partial_interval_sec{};
+  bool partial_stream_clock{}; /* partial_clock=stream|wall */
+  /* wall clock: partial decodes <= this share of wall time (python
+   * partial_max_duty); 0 or >= 1 = fixed partial_interval_sec cadence */
+  double partial_max_duty{};
+  /* python short_text_min_logprob / short_text_max_chars: drop an ASR result
+   * of <= max chars whose mean token log-prob is below min (noise heard as
+   * 「うん」). Needs ys_log_probs in the sherpa C API; >= 0 = off. */
+  double short_text_min_logprob{};
+  int32_t short_text_max_chars{};
+  bool sentence_commit{}; /* no gain measured (docs/PHASE16) */
+  bool turn_commit{};
+  /* Phase 17: asr_unit=segment|piece, asr_split_shift_sec */
+  /* asr_unit=piece (default): decode every speaker piece; segment = one
+   * decode split by char time (late sentence-final stamps moved 「ます」 to
+   * the next speaker; docs/SPEAKER_SPLIT_PUNCT.md). */
+  bool segment_decode{};
+  bool numerals_digits{}; /* numerals=digits|kanji (python convert_numerals) */
+  double punct_cut_end_threshold{};
+  bool relabel_on_flush{};
+  double asr_split_shift_sec{};
+  double turn_commit_window_sec{};
+  float turn_commit_threshold{};
+  float turn_commit_pause_sec{};
+  double turn_commit_guard_sec{};
+  double sentence_commit_min_sec{};
+  double sentence_commit_gap_sec{};
+  double sentence_commit_guard_sec{};
+  double sentence_commit_logodds{};
+  int32_t sentence_commit_min_evidence{};
+  /* Diarization / turn knobs: component structs, also schema defaults. */
+  DiarizationOptions dia;
+  TurnOptionsNative turns;
+};
+
+bool ParseBool(const std::string& v);
+
+/* key=value;key=value (also newline separated). Unknown keys → *unknown. */
+void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown);
+
+/* ---- config=<path.json>: shared schema (python AsrHarnessConfig.from_dict) ---- */
+struct PreparedConfig {
+  AsrConfig cfg{};
+  std::map<std::string, std::string> owned; /* AsrConfig string fields */
+  std::string options;                      /* json options first, then the caller's */
+  std::string error;
+};
+
+/* Last value of `key` in an option string ("" when absent). */
+std::string OptionValue(const std::string& opts, const std::string& key);
+AsrPolishLevel PolishLevelFromText(const std::string& v);
+/* Point AsrConfig string fields at `owned` (which must outlive *c). */
+void ApplyOwnedStrings(const std::map<std::string, std::string>& owned, AsrConfig* c);
+/* config=<json> in `options`: AsrConfig fields + native options from the
+ * file, the caller's options after them (they override the file). */
+bool PrepareConfig(const AsrConfig& in, const char* options, PreparedConfig* out);
+/* Effective options by native name (asr_options_dump; parity tests). */
+std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, const AsrConfig& c);
+
+}  // namespace sherpa_embed_asr
+
+#endif  /* SHERPA_EMBED_ASR_ENGINE_OPTIONS_HPP_ */
