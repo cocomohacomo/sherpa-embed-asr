@@ -283,6 +283,13 @@ ASR_API double asr_engine_pending_sec(AsrEngine* engine) {
   return engine->core.PendingSeconds();
 }
 
+ASR_API int asr_engine_reset_diarization(AsrEngine* engine) {
+  if (!engine) {
+    return -1;
+  }
+  return Guarded(engine, -1, [&] { return engine->core.ResetDiarization() ? 0 : -1; });
+}
+
 ASR_API int asr_engine_reset(AsrEngine* engine) {
   if (!engine) {
     return -1;

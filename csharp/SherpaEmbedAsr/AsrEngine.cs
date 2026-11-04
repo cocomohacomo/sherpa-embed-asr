@@ -150,6 +150,17 @@ public sealed class AsrEngine : IDisposable
         }
     }
 
+    /// <summary>New meeting: speakers restart at spk_0; the session transcript and open
+    /// turns are cleared (Reset alone keeps the speakers so a live session can go on).</summary>
+    public void ResetDiarization()
+    {
+        ThrowIfDisposed();
+        if (NativeMethods.asr_engine_reset_diarization(_handle) != 0)
+        {
+            throw new InvalidOperationException($"asr_engine_reset_diarization failed: {LastError}");
+        }
+    }
+
     /// <summary>Option parallel_workers != 1: wait until every queued final has been
     /// emitted (events of finals then come from the engine's worker thread).</summary>
     public void Drain()

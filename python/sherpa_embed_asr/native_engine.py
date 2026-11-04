@@ -204,6 +204,8 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_version.restype = ctypes.c_char_p
         lib.asr_engine_stats_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
         lib.asr_engine_stats_json.restype = ctypes.c_int
+        lib.asr_engine_reset_diarization.argtypes = [ctypes.c_void_p]
+        lib.asr_engine_reset_diarization.restype = ctypes.c_int
         lib.asr_engine_drain.argtypes = [ctypes.c_void_p]
         lib.asr_engine_drain.restype = ctypes.c_int
         lib.asr_engine_pending_sec.argtypes = [ctypes.c_void_p]
@@ -531,6 +533,17 @@ class NativeStreamingAsr:
             self._flush_pending()
             self._apply_runtime_options()
             self._check(self._lib.asr_engine_reset(self._handle), "reset")
+
+    def reset_diarization(self) -> None:
+        """New meeting: speakers restart at spk_0, transcript / turns cleared."""
+        if self._handle is None:
+            return
+        with self._lock:
+            rc = self._lib.asr_engine_reset_diarization(self._handle)
+            self._flush_pending()
+            self._relabel = []
+            self._relabel_batch = []
+            self._check(rc, "reset_diarization")
 
     def relabel_speakers(self) -> list[dict]:
         if self._handle is None:

@@ -163,6 +163,9 @@ code { font-size: 12px; word-break: break-all; }
         <input id="file-input" type="file" accept=".wav,.flac,.ogg,.oga,.opus,.mp3,.m4a,.mp4,.aac,.aiff,.aif,.caf,.w64,audio/*"></div>
       <div class="row" style="margin-top:10px">
         <button id="file-start" class="primary" disabled>文字起こし</button>
+        <button id="file-pause" disabled title="続きは「再開」で">一時停止</button>
+        <button id="file-stop" disabled title="ここまでの結果を残して終える">停止</button>
+        <button id="file-cancel" disabled title="結果を残さずに取り消す">キャンセル</button>
         <span id="file-status" class="muted"></span>
       </div>
     </div>
@@ -571,6 +574,29 @@ $("file-start").addEventListener("click", async () => {
   } catch (error) { showError(error); }
   refresh();
 });
+$("file-pause").addEventListener("click", async () => {
+  const paused = $("file-pause").dataset.paused === "1";
+  try { await post(paused ? "/api/file/resume" : "/api/file/pause"); } catch (error) { showError(error); }
+  refresh();
+});
+$("file-stop").addEventListener("click", async () => {
+  try { await post("/api/file/stop"); } catch (error) { showError(error); }
+  refresh();
+});
+$("file-cancel").addEventListener("click", async () => {
+  if (!confirm("このファイルの文字起こしを取り消しますか？（結果は残りません）")) return;
+  try { await post("/api/file/cancel"); } catch (error) { showError(error); }
+  refresh();
+});
+function fileControls(job) {
+  const running = !!job && job.state === "running" && job.controllable && !job.stopping;
+  $("file-pause").disabled = !running;
+  $("file-stop").disabled = !running;
+  $("file-cancel").disabled = !running;
+  const paused = running && job.paused;
+  $("file-pause").dataset.paused = paused ? "1" : "0";
+  $("file-pause").textContent = paused ? "再開" : "一時停止";
+}
 function segmentLine(s) {
   return el("div", {class: "seg"},
     el("span", {class: "time"}, `${clock(s.start)} – ${clock(s.end)}`),
@@ -716,23 +742,39 @@ function renderFilePreview(job) {
     box.scrollTop = box.scrollHeight;
   }
   const n = segs.length;
+  const pos = job.duration_seconds
+    ? `・${fmtSec(job.position_seconds)} / ${fmtSec(job.duration_seconds)}（${Math.floor(100 * job.position_seconds / job.duration_seconds)}%）`
+    : "";
+  const what = job.stopping ? "を止めています" : job.paused ? "を一時停止中" : "を処理中";
   $("file-status").textContent =
-    `${job.name} を処理中… ${fmtSec(job.elapsed_seconds)}` +
+    `${job.name} ${what}… ${fmtSec(job.elapsed_seconds)}` + pos +
     (n ? `（確定 ${n} 区間）` : "") +
     (partial ? "・途中テキストあり" : "");
 }
 function renderFile(st) {
   const job = st.file;
+  fileControls(job);
   if (!job) return;
   if (job.state === "running") {
     renderFilePreview(job);
     return;
   }
   if (job.state === "failed") { $("file-status").textContent = "失敗: " + job.error; return; }
+  if (job.state === "cancelled") {
+    if ($("file-result").dataset.shown !== "cancelled:" + job.name + job.error) {
+      $("file-result").dataset.shown = "cancelled:" + job.name + job.error;
+      $("file-status").textContent = job.error || `${job.name} を取り消しました。`;
+      $("file-result").classList.add("hidden");
+      fileResult = null;
+    }
+    return;
+  }
   const r = job.result;
   if (!r || $("file-result").dataset.shown === r.started_at + r.name) return;
   $("file-result").dataset.shown = r.started_at + r.name;
-  $("file-status").textContent = `${job.name} の処理が終わりました。`;
+  $("file-status").textContent = r.stopped
+    ? `${job.name} を途中で停止しました（${fmtSec(r.audio_seconds)} / ${fmtSec(r.total_audio_seconds)} を処理）。`
+    : `${job.name} の処理が終わりました。`;
   $("file-result").classList.remove("hidden");
   $("file-cards").replaceChildren(
     card("音声の長さ", fmtSec(r.audio_seconds)), card("処理時間", fmtSec(r.processing_seconds)),

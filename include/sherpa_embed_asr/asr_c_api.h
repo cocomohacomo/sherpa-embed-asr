@@ -237,6 +237,12 @@ ASR_API int asr_engine_drain(AsrEngine* engine);
 /** Audio (s) queued for the finalization worker and not yet emitted. */
 ASR_API double asr_engine_pending_sec(AsrEngine* engine);
 
+/** New meeting: forget the speakers (numbering restarts at spk_0), the
+ *  session transcript and open turns; keeps models and audio state. Call it
+ *  between unrelated recordings / files (reset alone keeps the speakers so a
+ *  live session can continue). 0 ok, -1 when a queued final failed. */
+ASR_API int asr_engine_reset_diarization(AsrEngine* engine);
+
 /** Reset VAD/ASR buffers; keeps loaded models (waits for queued finals). */
 ASR_API int asr_engine_reset(AsrEngine* engine);
 

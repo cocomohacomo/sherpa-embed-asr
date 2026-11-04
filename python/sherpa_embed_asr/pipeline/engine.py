@@ -874,6 +874,7 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
 
     def reset_diarization(self) -> None:
         """Clear online speaker prototypes and the transcript (new meeting)."""
+        self.drain()  # queued finals still belong to the old meeting
         self.transcript.clear()
         if self.diarizer is not None:
             self.diarizer.reset()

@@ -976,6 +976,17 @@ double Engine::PendingSeconds() {
   return static_cast<double>(inflight_samples_) / kSampleRate;
 }
 
+bool Engine::ResetDiarization() {
+  if (!impl_) return false;
+  const bool ok = Drain();
+  auto lock = WorkLock();
+  transcript_.Clear();
+  if (diarizer_) diarizer_->Reset();
+  impl_->merger.Clear();
+  PublishStats();
+  return ok;
+}
+
 void Engine::ClearTranscript() {
   auto lock = WorkLock();
   transcript_.Clear();

@@ -160,6 +160,14 @@ class _Handler(BaseHTTPRequestHandler):
                 host.load(str(body.get("device", "AUTO")))
             elif path == "/api/live/start":
                 host.start_live(_device(body.get("device")), record=bool(body.get("record")))
+            elif path == "/api/file/pause":
+                host.pause_file()
+            elif path == "/api/file/resume":
+                host.resume_file()
+            elif path == "/api/file/stop":
+                host.stop_file()
+            elif path == "/api/file/cancel":
+                host.cancel_file()
             elif path == "/api/live/pause":
                 host.pause_live()
             elif path == "/api/live/resume":

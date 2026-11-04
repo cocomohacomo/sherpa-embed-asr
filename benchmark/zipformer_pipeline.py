@@ -25,7 +25,13 @@ from whisper_diarization_suite.diagnostics import Diagnostic
 from whisper_diarization_suite.errors import ModelNotReadyError
 from whisper_diarization_suite.paths import install_root
 from whisper_diarization_suite.timing import StageTimes
-from whisper_diarization_suite.types import TranscriptResult, TranscriptSegment
+from whisper_diarization_suite.types import (
+    FileCancelled,
+    FileControl,
+    TranscriptResult,
+    TranscriptSegment,
+    compact_speakers,
+)
 
 
 def _map_device(device: str) -> str:
@@ -186,6 +192,40 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
     )
 
 
+class _SpeakerNames:
+    """Engine speaker id → display label (spk_0, spk_1, ... in order of first
+    appearance). Engine ids keep gaps (merged / retracted speakers are not
+    renumbered); the screen shows the speakers that carry text without gaps."""
+
+    def __init__(self) -> None:
+        self._map: dict[str, str] = {}
+
+    def __call__(self, spk: str | None) -> str | None:
+        if spk is None:
+            return None
+        if spk not in self._map:
+            self._map[spk] = f"spk_{len(self._map)}"
+        return self._map[spk]
+
+
+def _relabeled(finals: list[dict], segments: list[TranscriptSegment], relabel: list[dict]) -> list[TranscriptSegment]:
+    """Apply the session's final re-labeling (``speaker_relabel`` final) to
+    the file result: each final takes the corrected id of its speech span."""
+    if not relabel:
+        return segments
+    from sherpa_embed_asr.meeting_eval import apply_relabel
+
+    out = []
+    for ev, seg in zip(finals, segments):
+        spk = ev.get("spk_id") or ev.get("speaker")
+        if spk:
+            t0 = float(ev.get("speech_t0", seg.start))
+            t1 = float(ev.get("speech_t1", seg.end))
+            spk = apply_relabel(t0, t1, str(spk), relabel)
+        out.append(TranscriptSegment(seg.start, seg.end, seg.text, spk or None, seg.overlapped, seg.overlap_ranges))
+    return out
+
+
 def engine_kind(root: Path | None = None) -> str:
     """``ASR_ENGINE``: ``auto`` (default: ``native`` when the C++ library is
     found, else ``python``), ``native`` or ``python``."""
@@ -229,6 +269,7 @@ class ZipformerRealtimePipeline:
         self.streaming_engine = None
         self._live_finals: list[TranscriptSegment] = []
         self._live_lock = threading.Lock()
+        self._live_names = _SpeakerNames()
         # Guards streaming_engine / _closed between warmup thread and close().
         self._engine_lock = threading.Lock()
         self._closed = False
@@ -413,6 +454,7 @@ class ZipformerRealtimePipeline:
             return
         seg = segment_from_final_event(ev)
         with self._live_lock:
+            seg.speaker = self._live_names(seg.speaker)
             self._live_finals.append(seg)
 
     def drain_live_finals(self) -> list[TranscriptSegment]:
@@ -449,6 +491,9 @@ class ZipformerRealtimePipeline:
             self._live_saved_emit_partials = None
             self._live_partials_armed = True
         engine.reset()
+        self._reset_speakers(engine)
+        with self._live_lock:
+            self._live_names = _SpeakerNames()
         metrics = getattr(engine, "metrics", None)
         clear_run = getattr(metrics, "clear_run", None)
         if callable(clear_run):
@@ -532,25 +577,42 @@ class ZipformerRealtimePipeline:
             slices=n_finals,
         )
 
+    @staticmethod
+    def _reset_speakers(engine: Any) -> None:
+        """New recording / file = new meeting: speakers restart at spk_0
+        (``reset`` alone keeps them, so a live session could continue)."""
+        reset = getattr(engine, "reset_diarization", None)
+        if callable(reset):
+            reset()
+
     def transcribe_file(
         self,
         path: Path | str,
         *,
         on_progress: Any = None,
+        control: FileControl | None = None,
     ) -> TranscriptResult:
         """Transcribe a file; optionally stream partial/final progress.
 
         ``on_progress`` receives a dict::
 
             {
-              "type": "partial" | "final",
+              "type": "partial" | "final" | "position",
               "text": str,
               "t0": float,
               "t1": float,
               "committed_text": str,
               "partial_text": str,
               "segments": list[TranscriptSegment],
+              "position": float, "duration": float,   # seconds fed / file length
             }
+
+        ``control`` (optional): pause / resume / stop (keep what was
+        processed) / cancel (``FileCancelled``, nothing kept).
+
+        Every file is a new meeting: speakers restart at spk_0. The result
+        takes the session's final speaker re-labeling and numbers the
+        speakers that carry text without gaps (spk_0, spk_1, ...).
         """
         if not self.ready or self.streaming_engine is None:
             raise RuntimeError("エンジンが準備できていません。")
@@ -558,12 +620,18 @@ class ZipformerRealtimePipeline:
         pcm, meta = load_audio_mono_16k(path)
         engine = self.streaming_engine
         engine.reset()
+        self._reset_speakers(engine)
         metrics = getattr(engine, "metrics", None)
         clear_run = getattr(metrics, "clear_run", None)
         if callable(clear_run):
             clear_run()
         self.drain_live_finals()
         box: list[TranscriptSegment] = []
+        finals: list[dict] = []
+        relabel: list[dict] = []
+        names = _SpeakerNames()
+        duration = len(pcm) / 16000.0
+        fed = 0
         # Interim refreshes only when a UI listens, on a bounded schedule
         # (see ``_file_partial_overrides``); saved values restored below.
         cfg = getattr(engine, "config", None)
@@ -586,13 +654,19 @@ class ZipformerRealtimePipeline:
                     "committed_text": "".join(s.text for s in box),
                     "partial_text": text if kind == "partial" else "",
                     "segments": list(box),
+                    "position": fed / 16000.0,
+                    "duration": duration,
                 }
             )
 
         def on_event(ev: dict) -> None:
             kind = ev.get("type")
+            if control is not None and control.cancelled:
+                return  # finals still queued in the engine: discarded
             if kind == "final":
                 seg = segment_from_final_event(ev)
+                seg.speaker = names(seg.speaker)
+                finals.append(ev)
                 box.append(seg)
                 _notify("final", seg.text, seg.start, seg.end)
             elif kind == "partial":
@@ -604,23 +678,52 @@ class ZipformerRealtimePipeline:
                         float(ev.get("t0", 0.0) or 0.0),
                         float(ev.get("t1", 0.0) or 0.0),
                     )
+            elif kind == "speaker_relabel" and ev.get("final"):
+                relabel[:] = list(ev.get("segments") or [])
 
         previous = engine.on_event
         engine.on_event = on_event
         t0 = time.monotonic()
+        paused_wall = 0.0
+        cancelled = False
         try:
             chunk = 1600
+            last_tick = 0.0
             for i in range(0, len(pcm), chunk):
+                if control is not None:
+                    if control.paused:
+                        _notify("position", "", 0.0, 0.0)
+                        p0 = time.monotonic()
+                        while control.paused:
+                            control.wait(0.2)
+                        paused_wall += time.monotonic() - p0
+                    if control.ended:
+                        break
                 engine.push_pcm(pcm[i : i + chunk])
-            engine.flush()
+                fed = min(len(pcm), i + chunk)
+                now = time.monotonic()
+                if now - last_tick >= 0.25:
+                    last_tick = now
+                    _notify("position", "", 0.0, 0.0)
+            cancelled = control is not None and control.cancelled
+            if cancelled:
+                # Drop the open utterance and the queued finals; forget the
+                # speakers this file made.
+                engine.reset()
+                self._reset_speakers(engine)
+            else:
+                engine.flush()
         finally:
             # Always restore live handler (flush() also resets PCM state).
             engine.on_event = previous or self._on_live_event
             for key, value in saved_cfg.items():
                 setattr(cfg, key, value)
             self.drain_live_finals()
-        wall = time.monotonic() - t0
-        audio_sec = len(pcm) / 16000.0
+        if cancelled:
+            raise FileCancelled(f"キャンセルしました（{fed / 16000.0:.1f} / {duration:.1f} 秒の時点）")
+        stopped = control is not None and control.stopped and fed < len(pcm)
+        wall = time.monotonic() - t0 - paused_wall
+        audio_sec = fed / 16000.0
         asr_wall = float(getattr(metrics, "wall_sec_total", 0.0) or 0.0)
         dia_wall = float(getattr(metrics, "diarization_wall_sec", 0.0) or 0.0)
         punct_wall = float(
@@ -640,8 +743,16 @@ class ZipformerRealtimePipeline:
             asr_calls=max(1, len(box)),
             slices=len(box),
         )
-        text = "".join(s.text for s in box)
+        # Raw engine ids → final re-labeling → gap-free display numbering.
+        raw = [
+            TranscriptSegment(s.start, s.end, s.text, _speaker_from_event(ev), s.overlapped, s.overlap_ranges)
+            for s, ev in zip(box, finals)
+        ]
+        segments = compact_speakers(_relabeled(finals, raw, relabel))
+        text = "".join(s.text for s in segments)
         warnings: list[str] = []
+        if stopped:
+            warnings.append(f"途中で停止しました（{audio_sec:.1f} / {duration:.1f} 秒を処理）")
         if meta.get("resampled"):
             warnings.append(
                 f"入力 {meta['source_rate']} Hz → 16 kHz にリサンプルしました"
@@ -650,11 +761,13 @@ class ZipformerRealtimePipeline:
         if int(meta.get("source_channels", 1)) > 1:
             warnings.append("ステレオをモノラルに混合しました")
         return TranscriptResult(
-            segments=box,
+            segments=segments,
             audio_seconds=audio_sec,
             processing_seconds=wall,
             text=text,
             warnings=warnings,
+            stopped=stopped,
+            total_audio_seconds=duration,
         )
 
     def close(self, timeout: float = 30.0) -> None:

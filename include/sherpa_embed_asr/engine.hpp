@@ -62,6 +62,10 @@ class Engine {
   /** Phase 19 transcript export (json | srt | vtt | txt). */
   bool ExportTranscript(const std::string& fmt, std::string* out) const;
   void ClearTranscript();
+  /** New meeting: forget the speakers (prototypes, numbering, history),
+   *  the transcript and the open turns (python reset_diarization). Waits
+   *  for queued finals first. */
+  bool ResetDiarization();
   /** Async finalization (parallel_workers != 1): wait until every queued
    *  utterance is emitted; false when one failed (sticky until Reset). */
   bool Drain();

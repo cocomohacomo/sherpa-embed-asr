@@ -136,6 +136,24 @@ Expected skips on Windows: the Linux distro / release archive / `cc` + `pkg-conf
 ```
 詳細は [ENGINE.md](ENGINE.md)。
 
+## ベンチのファイル処理：話者と操作
+
+- **ファイルごとに新しい会議**として扱う。話者は毎回 spk_0 から（前のファイルの話者は引き継がない）。
+  リアルタイムも開始のたびに新しい会議。エンジン側は `reset_diarization`（C ABI `asr_engine_reset_diarization`）。
+- **話者の番号**: 結果には会議の終わりの振り直し（`speaker_relabel` final）を当て、文字を持つ話者だけを
+  出てきた順に spk_0, spk_1, … と詰めて付ける（エンジン内部の番号は、統合・取り消しで欠けが出ても詰め直さない。
+  同じ番号は再利用しない）。処理中の表示も出てきた順に番号を振る。
+- **操作**（ブラウザ版・ウィンドウ版のボタン、コンソール版のキー）:
+  | 操作 | ボタン / キー | 結果 |
+  |---|---|---|
+  | 一時停止 / 再開 | 「一時停止」「再開」 / `p` | 音声の送り込みを止める・続きから |
+  | 停止 | 「停止」 / `s` | ここまで処理した部分の結果を残して終える（「途中で停止しました（x / y 秒を処理）」） |
+  | キャンセル | 「キャンセル」 / `c` | 結果を残さずに取り消す（話者もリセット） |
+
+  一時停止は送り込みを止める操作で、すでに送った音声の確定（非同期確定）は続けて出る。
+  Web API: `POST /api/file/pause` / `resume` / `stop` / `cancel`。状態は `/api/state` の `file.paused`・
+  `position_seconds` / `duration_seconds`・`state`（running / done / failed / cancelled）、結果の `stopped`。
+
 ## Capture note
 
 WASAPI shared 16 kHz mono is preferred for mic capture (Phase 1 ships file/PCM push; mic demo follows with PortAudio/WASAPI).
