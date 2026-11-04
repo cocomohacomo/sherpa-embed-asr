@@ -74,6 +74,8 @@ foreach ($wav in @("sample_16k.wav", "mic_clip_5s.wav")) {
     "| ``asr-bench.cmd`` | ウィンドウ版（wx 無ければコンソール） |",
     "",
     "同梱の ``python\python.exe`` で動きます。システム Python は不要です。",
+    "認識エンジンは C++ ライブラリ（``bin\sherpa_embed_asr.dll``）。``--engine python`` で参照実装に切り替え。",
+    "動作確認（画面なし）: ``python\python.exe benchmark\smoke_engine.py``",
     "サンプル音声: ``testdata\fixtures\mic_clip_5s.wav``",
     "",
     "suite の CC BY-NC samples は同梱していません。",

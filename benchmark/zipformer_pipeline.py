@@ -186,10 +186,15 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
     )
 
 
-def engine_kind() -> str:
-    """``ASR_ENGINE``: ``python`` (default) or ``native`` (C++ engine)."""
-    kind = os.environ.get("ASR_ENGINE", "python").strip().lower()
-    return "native" if kind == "native" else "python"
+def engine_kind(root: Path | None = None) -> str:
+    """``ASR_ENGINE``: ``auto`` (default: ``native`` when the C++ library is
+    found, else ``python``), ``native`` or ``python``."""
+    from sherpa_embed_asr.native_engine import resolve_engine
+
+    try:
+        return resolve_engine(os.environ.get("ASR_ENGINE"), root)[0]
+    except ValueError:
+        return "python"
 
 
 class ZipformerRealtimePipeline:
@@ -230,7 +235,7 @@ class ZipformerRealtimePipeline:
         self._live_t0: float | None = None
         self._live_samples = 0
         self._live_asr_wall = 0.0
-        self.engine_kind = engine_kind()
+        self.engine_kind = engine_kind(self._root)
 
     def start_warmup(self) -> Future[float]:
         future: Future[float] = Future()
@@ -285,7 +290,7 @@ class ZipformerRealtimePipeline:
                             "scripts/windows/fetch_models.ps1 を実行してください。"
                         )
 
-                kind = engine_kind()
+                kind = engine_kind(self._root)
                 if kind == "native":
                     from sherpa_embed_asr.native_engine import NativeStreamingAsr
 
@@ -337,7 +342,8 @@ class ZipformerRealtimePipeline:
                     "engine",
                     "エンジン: C++（sherpa_embed_asr ライブラリ）"
                     if self.engine_kind == "native"
-                    else "エンジン: Python（SimulateStreamingAsr）",
+                    else "エンジン: Python（SimulateStreamingAsr）"
+                    + ("。C++ ライブラリが見つからないため" if "not found" in os.environ.get("ASR_ENGINE_REASON", "") else ""),
                 )
                 self.warmup_breakdown = {
                     "load": time.monotonic() - t0,

@@ -30,15 +30,24 @@ os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 os.environ.setdefault("OPENVINO_DISABLE_TELEMETRY", "1")
 
-# Engine: python (SimulateStreamingAsr, default) or native (the C++ engine
-# through the C ABI, sherpa_embed_asr.native_engine). --engine wins over
-# ASR_ENGINE; read here because the DLL setup below depends on it.
+# Engine: auto (default: the C++ engine through the C ABI when its library
+# is found, else python), native, or python (SimulateStreamingAsr, the
+# reference). --engine wins over ASR_ENGINE; resolved here because the DLL
+# setup below depends on it, and written back so the pipeline agrees.
 for _i, _a in enumerate(sys.argv):
     if _a.startswith("--engine="):
         os.environ["ASR_ENGINE"] = _a.split("=", 1)[1]
     elif _a == "--engine" and _i + 1 < len(sys.argv):
         os.environ["ASR_ENGINE"] = sys.argv[_i + 1]
-_NATIVE = os.environ.get("ASR_ENGINE", "python").strip().lower() == "native"
+try:
+    from sherpa_embed_asr.native_engine import resolve_engine
+
+    _kind, _why = resolve_engine(os.environ.get("ASR_ENGINE"), _ROOT)
+except Exception as _exc:  # noqa: BLE001 — never block startup here
+    _kind, _why = "python", f"auto: {_exc}"
+os.environ["ASR_ENGINE"] = _kind
+os.environ["ASR_ENGINE_REASON"] = _why
+_NATIVE = _kind == "native"
 
 # Pin VC++ + sherpa_onnx/lib/onnxruntime.dll by full path BEFORE any
 # import onnxruntime / openvino (suite lesson: first same-named DLL wins).
@@ -99,9 +108,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument(
         "--engine",
-        choices=("python", "native"),
-        default=os.environ.get("ASR_ENGINE", "python").strip().lower() or "python",
-        help="認識エンジン: python（既定）/ native（C++ ライブラリ。ASR_ENGINE=native と同じ）",
+        choices=("auto", "native", "python"),
+        default=os.environ.get("ASR_ENGINE", "auto").strip().lower() or "auto",
+        help="認識エンジン: auto（既定。C++ ライブラリがあれば native、無ければ python）/ "
+        "native（C++ ライブラリ）/ python（参照実装）。ASR_ENGINE と同じ",
     )
     parser.add_argument(
         "--diarization",

@@ -29,7 +29,7 @@ import numpy as np
 
 from native_build import has_sherpa, library, subprocess_env
 from sherpa_embed_asr.errors import ModelNotReadyError
-from sherpa_embed_asr.native_engine import NativeStreamingAsr, dll_dirs, find_library, load_library
+from sherpa_embed_asr.native_engine import NativeStreamingAsr, dll_dirs, find_library, load_library, resolve_engine
 
 REPO = Path(__file__).resolve().parents[2]
 SR = 16000
@@ -117,6 +117,21 @@ def _run(engine_cls, cfg, pcm: np.ndarray, **kw) -> tuple[list[dict], object]:  
 
 
 class LibraryTests(unittest.TestCase):
+    def test_auto_engine_is_native_when_the_library_is_found(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            empty = Path(tmp)
+            with mock.patch.dict(os.environ, {"SHERPA_EMBED_ASR_LIB": ""}):
+                self.assertEqual(resolve_engine(None, empty)[0], "python")
+                self.assertEqual(resolve_engine("auto", empty)[0], "python")
+                self.assertEqual(resolve_engine("native", empty)[0], "native")  # error at init
+                (empty / "bin").mkdir()
+                (empty / "bin" / ("sherpa_embed_asr.dll" if sys.platform == "win32"
+                                  else "libsherpa_embed_asr.so")).write_bytes(b"")
+                self.assertEqual(resolve_engine("", empty)[0], "native")
+                self.assertEqual(resolve_engine("python", empty)[0], "python")
+            with self.assertRaises(ValueError):
+                resolve_engine("cpp", empty)
+
     def test_dll_dirs_of_a_dev_build(self) -> None:
         """build/Release: the sherpa-onnx DLLs come from the configured SHERPA_ONNX_ROOT."""
         with tempfile.TemporaryDirectory() as tmp:

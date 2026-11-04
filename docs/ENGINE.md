@@ -13,8 +13,10 @@
 ## 段階
 1. **（実装済み）** `sherpa_embed_asr.native_engine.NativeStreamingAsr`: C ABI の上に、Python エンジン
    （`SimulateStreamingAsr`）と同じ使い方・同じイベントの層を置く。ベンチアプリは
-   `ASR_ENGINE=native` または `--engine native` で C++ エンジンを使う（既定は python のまま）。
-2. 目標機で両方を比べ、問題がなければベンチアプリの既定を native にする。
+   `ASR_ENGINE=native` または `--engine native` で C++ エンジンを使う（段階 2 で既定を auto に変更）。
+2. **（実装済み）** 目標機で両方を比べ（テスト・DER・ライブ・日本語パス）、ベンチアプリの既定を `auto`
+   （C++ ライブラリがあれば native、無ければ python）にした。配布パック（`scripts/windows/pack_distro.ps1`）は
+   作成時に C++ エンジンでの書き起こしを確かめる（`benchmark/smoke_engine.py`）。
 3. Python エンジンは参照実装として凍結する（新機能は C++ に入れる。一致テストは残す）。
    製品で必要な Python だけの機能は、先に C ABI へ移す。
 

@@ -138,6 +138,29 @@ def dll_dirs(path: Path) -> list[Path]:
     return seen
 
 
+ENGINES = ("auto", "native", "python")
+
+
+def resolve_engine(requested: Optional[str], root: Optional[Path | str] = None) -> tuple[str, str]:
+    """``auto`` (default) / ``native`` / ``python`` → (``native`` | ``python``, why).
+
+    ``auto`` is the C++ engine when its library is found (distro ``bin``,
+    ``SHERPA_EMBED_ASR_LIB``, dev ``build/``), else the Python reference
+    engine. ``native`` stays native (a missing library is then an error).
+    """
+    req = (requested or "auto").strip().lower() or "auto"
+    if req == "python":
+        return "python", "requested"
+    if req == "native":
+        return "native", "requested"
+    if req != "auto":
+        raise ValueError(f"engine {requested!r}: expected one of {', '.join(ENGINES)}")
+    lib = find_library(root)
+    if lib is not None:
+        return "native", f"auto: {lib}"
+    return "python", "auto: C++ library not found"
+
+
 _LIB_LOCK = threading.Lock()
 _LIBS: dict[str, ctypes.CDLL] = {}
 
