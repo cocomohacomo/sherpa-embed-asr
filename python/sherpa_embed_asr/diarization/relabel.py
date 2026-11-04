@@ -56,6 +56,40 @@ class _RelabelMixin:
                 gid[i] = g
         X = np.stack([hist[i][2] for g in groups for i in g])
         k = max(0, int(num_speakers or 0))
+        assign, n_cl = self._relabel_assign(hist, vec, groups, sums, gid, X, 0, live)
+        if k > 0:
+            if len(set(assign)) == k:
+                k = 0  # the automatic result already has k speakers: keep it
+            else:
+                assign, n_cl = self._relabel_assign(hist, vec, groups, sums, gid, X, k, live)
+        # cluster -> id: keep the online id sharing the most speech
+        share: dict[tuple[int, str], float] = {}
+        for h, c in zip(hist, assign):
+            share[c, h[5]] = share.get((c, h[5]), 0.0) + (h[1] - h[0])
+        names: dict[int, str] = {}
+        used: set[str] = set()
+        for (c, spk), _dur in sorted(share.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1])):
+            if c in names or spk in used:
+                continue
+            names[c] = spk
+            used.add(spk)
+        # A cluster may only introduce a new speaker with enough speech;
+        # smaller unmatched clusters keep their live labels.
+        total: dict[int, float] = {}
+        for h, c in zip(hist, assign):
+            total[c] = total.get(c, 0.0) + (h[1] - h[0])
+        for c in range(n_cl):
+            if c not in names and (k > 0 or total.get(c, 0.0) >= cfg.relabel_min_cluster_sec):
+                names[c] = f"spk_{self._next_id}"
+                self._next_id += 1
+        return [(h[0], h[1], h[3], names.get(c, h[5])) for h, c in zip(hist, assign)]
+
+    def _relabel_assign(
+        self, hist: list, vec: list, groups: list[list[int]], sums: np.ndarray, gid: list[int],
+        X: np.ndarray, k: int, live: bool,
+    ) -> tuple[list[int], int]:
+        """Cluster per history item (automatic, or ``k`` speakers) → (assign, n)."""
+        cfg = self.config
         if k > 0:
             cluster_of_group, n_cl = self._relabel_merge_k(groups, sums, hist, k)
         else:
@@ -99,27 +133,7 @@ class _RelabelMixin:
                 into = {c: c if c in major else max(major, key=lambda m: (float(cent[c] @ cent[m]), -m))
                         for c in range(n_cl)}
                 assign = [into[c] for c in assign]
-        # cluster -> id: keep the online id sharing the most speech
-        share: dict[tuple[int, str], float] = {}
-        for h, c in zip(hist, assign):
-            share[c, h[5]] = share.get((c, h[5]), 0.0) + (h[1] - h[0])
-        names: dict[int, str] = {}
-        used: set[str] = set()
-        for (c, spk), _dur in sorted(share.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1])):
-            if c in names or spk in used:
-                continue
-            names[c] = spk
-            used.add(spk)
-        # A cluster may only introduce a new speaker with enough speech;
-        # smaller unmatched clusters keep their live labels.
-        total: dict[int, float] = {}
-        for h, c in zip(hist, assign):
-            total[c] = total.get(c, 0.0) + (h[1] - h[0])
-        for c in range(n_cl):
-            if c not in names and (k > 0 or total.get(c, 0.0) >= cfg.relabel_min_cluster_sec):
-                names[c] = f"spk_{self._next_id}"
-                self._next_id += 1
-        return [(h[0], h[1], h[3], names.get(c, h[5])) for h, c in zip(hist, assign)]
+        return assign, n_cl
 
     def _relabel_groups(self, hist: list, vec: list) -> tuple[list[list[int]], np.ndarray]:
         """Long pieces grouped by streaming micro-cluster → (members, sums).

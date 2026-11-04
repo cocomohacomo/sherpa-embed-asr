@@ -352,7 +352,7 @@ constexpr double kRelabelKShare = 0.02;
 }  // namespace
 
 std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers, bool live) {
-  const size_t k = num_speakers > 0 ? static_cast<size_t>(num_speakers) : 0;
+  size_t k = num_speakers > 0 ? static_cast<size_t>(num_speakers) : 0;
   std::vector<RelabelSegment> out;
   if (history_.empty()) return out;
   /* groups follow micro order (micro clusters are never empty) */
@@ -410,174 +410,189 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers
         for (size_t d = 0; d < dim0; ++d) sums[g][d] += vec[i][d];
   }
   const std::vector<std::vector<double>>& M = center ? sums : micro_;
-  const double merge_thr = center ? opt_.relabel_center_threshold : opt_.relabel_threshold;
-  std::vector<std::vector<double>> B(m, std::vector<double>(m, 0.0));
-  for (size_t a = 0; a < m; ++a)
-    for (size_t b = 0; b < m; ++b) B[a][b] = dot(M[a], M[b]);
-  std::vector<double> sizes(m);
-  for (size_t a = 0; a < m; ++a) sizes[a] = static_cast<double>(groups[a].size());
-  std::vector<size_t> alive(m);
-  for (size_t a = 0; a < m; ++a) alive[a] = a;
-  std::vector<std::vector<size_t>> members(m);
-  for (size_t a = 0; a < m; ++a) members[a] = {a};
-  /* python _relabel_merge_k: with a speaker count, merge (no threshold)
-   * until no more than k clusters are big; small ones follow. */
-  std::vector<double> cdur(m, 0.0);
-  double big_sec = 0.0;
-  if (k > 0) {
-    double total = 0.0;
-    for (size_t g = 0; g < m; ++g) {
-      for (size_t i : groups[g]) cdur[g] += history_[i].t1 - history_[i].t0;
-      total += cdur[g];
-    }
-    big_sec = std::max(kRelabelKMinSec, kRelabelKShare * total);
-  }
-  auto n_big = [&]() {
-    size_t n = 0;
-    for (size_t a : alive) n += cdur[a] >= big_sec ? 1 : 0;
-    return n;
-  };
-  while (k > 0 ? (alive.size() > k && n_big() > k) : alive.size() > 1) {
-    double best = -9.0;
-    size_t ba = 0, bb = 0;
-    for (size_t x = 0; x < alive.size(); ++x)
-      for (size_t y = x + 1; y < alive.size(); ++y) {
-        const size_t a = alive[x], b = alive[y];
-        const double v = B[a][b] / (sizes[a] * sizes[b]);
-        if (v > best) {
-          best = v;
-          ba = a;
-          bb = b;
-        }
+  /* python _relabel_assign: cluster per history item, automatic (k = 0) or
+   * k speakers → n_cl */
+  auto cluster = [&](const size_t k, std::vector<int32_t>* assign_out) -> size_t {
+    const double merge_thr = center ? opt_.relabel_center_threshold : opt_.relabel_threshold;
+    std::vector<std::vector<double>> B(m, std::vector<double>(m, 0.0));
+    for (size_t a = 0; a < m; ++a)
+      for (size_t b = 0; b < m; ++b) B[a][b] = dot(M[a], M[b]);
+    std::vector<double> sizes(m);
+    for (size_t a = 0; a < m; ++a) sizes[a] = static_cast<double>(groups[a].size());
+    std::vector<size_t> alive(m);
+    for (size_t a = 0; a < m; ++a) alive[a] = a;
+    std::vector<std::vector<size_t>> members(m);
+    for (size_t a = 0; a < m; ++a) members[a] = {a};
+    /* python _relabel_merge_k: with a speaker count, merge (no threshold)
+     * until no more than k clusters are big; small ones follow. */
+    std::vector<double> cdur(m, 0.0);
+    double big_sec = 0.0;
+    if (k > 0) {
+      double total = 0.0;
+      for (size_t g = 0; g < m; ++g) {
+        for (size_t i : groups[g]) cdur[g] += history_[i].t1 - history_[i].t0;
+        total += cdur[g];
       }
-    if (k == 0 && best < merge_thr) break;
-    for (size_t q = 0; q < m; ++q) B[ba][q] += B[bb][q];
-    for (size_t q = 0; q < m; ++q) B[q][ba] += B[q][bb];
-    sizes[ba] += sizes[bb];
-    cdur[ba] += cdur[bb];
-    members[ba].insert(members[ba].end(), members[bb].begin(), members[bb].end());
-    members[bb].clear();
-    alive.erase(std::find(alive.begin(), alive.end(), bb));
-  }
-  std::vector<int32_t> cluster_of(m, 0);
-  if (k > 0) {
-    /* the k largest clusters keep a slot; the others join the most similar */
-    std::vector<size_t> keep = alive;
-    std::sort(keep.begin(), keep.end(), [&](size_t a, size_t b) {
-      if (cdur[a] != cdur[b]) return cdur[a] > cdur[b];
-      return a < b;
-    });
-    keep.resize(std::min(keep.size(), std::max<size_t>(1, k)));
-    std::sort(keep.begin(), keep.end());
-    for (size_t c = 0; c < keep.size(); ++c)
-      for (size_t g : members[keep[c]]) cluster_of[g] = static_cast<int32_t>(c);
-    for (size_t a : alive) {
-      if (std::find(keep.begin(), keep.end(), a) != keep.end()) continue;
-      int32_t bc = 0;
-      double bv = -9.0;
-      for (size_t c = 0; c < keep.size(); ++c) {
-        const double v = B[a][keep[c]] / (sizes[a] * sizes[keep[c]]);
-        if (v > bv) {
-          bv = v;
-          bc = static_cast<int32_t>(c);
-        }
-      }
-      for (size_t g : members[a]) cluster_of[g] = bc;
+      big_sec = std::max(kRelabelKMinSec, kRelabelKShare * total);
     }
-    alive = keep;
-  } else {
-    for (size_t c = 0; c < alive.size(); ++c)
-      for (size_t g : members[alive[c]]) cluster_of[g] = static_cast<int32_t>(c);
-  }
-  const size_t n_cl = alive.size();
-  const size_t dim = history_[groups[0][0]].emb.size();
-  std::vector<std::vector<double>> cent(n_cl, std::vector<double>(dim, 0.0));
-  for (size_t g = 0; g < m; ++g)
-    for (size_t i : groups[g])
-      for (size_t d = 0; d < dim; ++d) cent[static_cast<size_t>(cluster_of[g])][d] += vec[i][d];
-  for (auto& c : cent) {
-    double nn = 0.0;
-    for (double x : c) nn += x * x;
-    nn = std::sqrt(nn) + 1e-12;
-    for (double& x : c) x /= nn;
-  }
-  /* short pieces follow where their live id went (by long-piece speech) */
-  std::vector<std::pair<std::string, std::vector<double>>> follow;
-  for (const auto& h : history_) {
-    if (h.micro < 0) continue;
-    const int32_t c = cluster_of[static_cast<size_t>(h.micro)];
-    auto it = std::find_if(follow.begin(), follow.end(), [&](const auto& f) { return f.first == h.current; });
-    if (it == follow.end()) {
-      follow.push_back({h.current, std::vector<double>(n_cl, 0.0)});
-      it = follow.end() - 1;
-    }
-    it->second[static_cast<size_t>(c)] += h.t1 - h.t0;
-  }
-  auto target_of = [&](const std::string& spk) -> int32_t {
-    for (const auto& f : follow) {
-      if (f.first != spk) continue;
-      int32_t best = -1;
-      double bv = -1.0;
-      for (size_t c = 0; c < f.second.size(); ++c)
-        if (f.second[c] > 0.0 && f.second[c] > bv) {
-          bv = f.second[c];
-          best = static_cast<int32_t>(c);
-        }
-      return best;
-    }
-    return -1;
-  };
-  std::vector<int32_t> assign(history_.size());
-  for (size_t i = 0; i < history_.size(); ++i) {
-    const auto& h = history_[i];
-    const int32_t tgt = (h.micro < 0 && opt_.relabel_short_follow) ? target_of(h.current) : -1;
-    if (h.micro >= 0) {
-      assign[i] = cluster_of[static_cast<size_t>(h.micro)];
-    } else if (tgt >= 0) {
-      assign[i] = tgt;
-    } else {
-      int32_t bi = 0;
-      double bv = -1e300;
-      for (size_t c = 0; c < n_cl; ++c) {
-        const double v = vec[i].size() == dim ? dot(cent[c], vec[i]) : -1e300;
-        if (v > bv) {
-          bv = v;
-          bi = static_cast<int32_t>(c);
-        }
-      }
-      assign[i] = bi;
-    }
-  }
-  /* python relabel_absorb_share: small clusters go to the nearest large one */
-  if (opt_.relabel_absorb_share > 0 && k == 0 && !live) { /* final pass only */
-    std::vector<double> size(n_cl, 0.0);
-    for (size_t i = 0; i < history_.size(); ++i) size[static_cast<size_t>(assign[i])] += history_[i].t1 - history_[i].t0;
-    double all = 0.0;
-    for (double v : size) all += v;
-    const double floor_sec = opt_.relabel_absorb_share * all;
-    std::vector<size_t> major;
-    for (size_t c = 0; c < n_cl; ++c)
-      if (size[c] >= floor_sec) major.push_back(c);
-    if (!major.empty()) {
-      std::vector<int32_t> into(n_cl);
-      for (size_t c = 0; c < n_cl; ++c) {
-        if (std::find(major.begin(), major.end(), c) != major.end()) {
-          into[c] = static_cast<int32_t>(c);
-          continue;
-        }
-        size_t best = major[0];
-        double bv = -1e300;
-        for (size_t mj : major) {
-          const double v = dot(cent[c], cent[mj]);
-          if (v > bv || (v == bv && mj < best)) { /* python max(key=(sim, -m)) */
-            bv = v;
-            best = mj;
+    auto n_big = [&]() {
+      size_t n = 0;
+      for (size_t a : alive) n += cdur[a] >= big_sec ? 1 : 0;
+      return n;
+    };
+    while (k > 0 ? (alive.size() > k && n_big() > k) : alive.size() > 1) {
+      double best = -9.0;
+      size_t ba = 0, bb = 0;
+      for (size_t x = 0; x < alive.size(); ++x)
+        for (size_t y = x + 1; y < alive.size(); ++y) {
+          const size_t a = alive[x], b = alive[y];
+          const double v = B[a][b] / (sizes[a] * sizes[b]);
+          if (v > best) {
+            best = v;
+            ba = a;
+            bb = b;
           }
         }
-        into[c] = static_cast<int32_t>(best);
-      }
-      for (auto& a : assign) a = into[static_cast<size_t>(a)];
+      if (k == 0 && best < merge_thr) break;
+      for (size_t q = 0; q < m; ++q) B[ba][q] += B[bb][q];
+      for (size_t q = 0; q < m; ++q) B[q][ba] += B[q][bb];
+      sizes[ba] += sizes[bb];
+      cdur[ba] += cdur[bb];
+      members[ba].insert(members[ba].end(), members[bb].begin(), members[bb].end());
+      members[bb].clear();
+      alive.erase(std::find(alive.begin(), alive.end(), bb));
     }
+    std::vector<int32_t> cluster_of(m, 0);
+    if (k > 0) {
+      /* the k largest clusters keep a slot; the others join the most similar */
+      std::vector<size_t> keep = alive;
+      std::sort(keep.begin(), keep.end(), [&](size_t a, size_t b) {
+        if (cdur[a] != cdur[b]) return cdur[a] > cdur[b];
+        return a < b;
+      });
+      keep.resize(std::min(keep.size(), std::max<size_t>(1, k)));
+      std::sort(keep.begin(), keep.end());
+      for (size_t c = 0; c < keep.size(); ++c)
+        for (size_t g : members[keep[c]]) cluster_of[g] = static_cast<int32_t>(c);
+      for (size_t a : alive) {
+        if (std::find(keep.begin(), keep.end(), a) != keep.end()) continue;
+        int32_t bc = 0;
+        double bv = -9.0;
+        for (size_t c = 0; c < keep.size(); ++c) {
+          const double v = B[a][keep[c]] / (sizes[a] * sizes[keep[c]]);
+          if (v > bv) {
+            bv = v;
+            bc = static_cast<int32_t>(c);
+          }
+        }
+        for (size_t g : members[a]) cluster_of[g] = bc;
+      }
+      alive = keep;
+    } else {
+      for (size_t c = 0; c < alive.size(); ++c)
+        for (size_t g : members[alive[c]]) cluster_of[g] = static_cast<int32_t>(c);
+    }
+    const size_t n_cl = alive.size();
+    const size_t dim = history_[groups[0][0]].emb.size();
+    std::vector<std::vector<double>> cent(n_cl, std::vector<double>(dim, 0.0));
+    for (size_t g = 0; g < m; ++g)
+      for (size_t i : groups[g])
+        for (size_t d = 0; d < dim; ++d) cent[static_cast<size_t>(cluster_of[g])][d] += vec[i][d];
+    for (auto& c : cent) {
+      double nn = 0.0;
+      for (double x : c) nn += x * x;
+      nn = std::sqrt(nn) + 1e-12;
+      for (double& x : c) x /= nn;
+    }
+    /* short pieces follow where their live id went (by long-piece speech) */
+    std::vector<std::pair<std::string, std::vector<double>>> follow;
+    for (const auto& h : history_) {
+      if (h.micro < 0) continue;
+      const int32_t c = cluster_of[static_cast<size_t>(h.micro)];
+      auto it = std::find_if(follow.begin(), follow.end(), [&](const auto& f) { return f.first == h.current; });
+      if (it == follow.end()) {
+        follow.push_back({h.current, std::vector<double>(n_cl, 0.0)});
+        it = follow.end() - 1;
+      }
+      it->second[static_cast<size_t>(c)] += h.t1 - h.t0;
+    }
+    auto target_of = [&](const std::string& spk) -> int32_t {
+      for (const auto& f : follow) {
+        if (f.first != spk) continue;
+        int32_t best = -1;
+        double bv = -1.0;
+        for (size_t c = 0; c < f.second.size(); ++c)
+          if (f.second[c] > 0.0 && f.second[c] > bv) {
+            bv = f.second[c];
+            best = static_cast<int32_t>(c);
+          }
+        return best;
+      }
+      return -1;
+    };
+    std::vector<int32_t> assign(history_.size());
+    for (size_t i = 0; i < history_.size(); ++i) {
+      const auto& h = history_[i];
+      const int32_t tgt = (h.micro < 0 && opt_.relabel_short_follow) ? target_of(h.current) : -1;
+      if (h.micro >= 0) {
+        assign[i] = cluster_of[static_cast<size_t>(h.micro)];
+      } else if (tgt >= 0) {
+        assign[i] = tgt;
+      } else {
+        int32_t bi = 0;
+        double bv = -1e300;
+        for (size_t c = 0; c < n_cl; ++c) {
+          const double v = vec[i].size() == dim ? dot(cent[c], vec[i]) : -1e300;
+          if (v > bv) {
+            bv = v;
+            bi = static_cast<int32_t>(c);
+          }
+        }
+        assign[i] = bi;
+      }
+    }
+    /* python relabel_absorb_share: small clusters go to the nearest large one */
+    if (opt_.relabel_absorb_share > 0 && k == 0 && !live) { /* final pass only */
+      std::vector<double> size(n_cl, 0.0);
+      for (size_t i = 0; i < history_.size(); ++i) size[static_cast<size_t>(assign[i])] += history_[i].t1 - history_[i].t0;
+      double all = 0.0;
+      for (double v : size) all += v;
+      const double floor_sec = opt_.relabel_absorb_share * all;
+      std::vector<size_t> major;
+      for (size_t c = 0; c < n_cl; ++c)
+        if (size[c] >= floor_sec) major.push_back(c);
+      if (!major.empty()) {
+        std::vector<int32_t> into(n_cl);
+        for (size_t c = 0; c < n_cl; ++c) {
+          if (std::find(major.begin(), major.end(), c) != major.end()) {
+            into[c] = static_cast<int32_t>(c);
+            continue;
+          }
+          size_t best = major[0];
+          double bv = -1e300;
+          for (size_t mj : major) {
+            const double v = dot(cent[c], cent[mj]);
+            if (v > bv || (v == bv && mj < best)) { /* python max(key=(sim, -m)) */
+              bv = v;
+              best = mj;
+            }
+          }
+          into[c] = static_cast<int32_t>(best);
+        }
+        for (auto& a : assign) a = into[static_cast<size_t>(a)];
+      }
+    }
+    *assign_out = std::move(assign);
+    return n_cl;
+  };
+  std::vector<int32_t> assign;
+  size_t n_cl = cluster(0, &assign);
+  if (k > 0) {
+    std::vector<int32_t> distinct = assign;
+    std::sort(distinct.begin(), distinct.end());
+    distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
+    if (distinct.size() == k) k = 0; /* the automatic result already has k speakers: keep it */
+    else n_cl = cluster(k, &assign);
   }
   /* cluster -> id: keep the online id sharing the most speech (one-to-one) */
   std::vector<std::pair<std::pair<int32_t, std::string>, double>> share;
