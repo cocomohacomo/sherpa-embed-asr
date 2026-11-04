@@ -196,6 +196,7 @@ double Engine::Rtf() const {
 }
 
 void Engine::SetCallback(AsrEventCallback callback, void* user_data) {
+  std::lock_guard<std::mutex> lock(emit_mu_); /* the worker may be emitting */
   callback_ = callback;
   user_data_ = user_data;
 }

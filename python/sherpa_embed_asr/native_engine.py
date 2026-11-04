@@ -385,12 +385,10 @@ class NativeStreamingAsr:
 
     def llm_session(self) -> dict:
         """The ``llm_session`` record (C++ ``asr_engine_llm_session_json``)."""
-        n = self._lib.asr_engine_llm_session_json(self._handle, None, 0)
-        if n < 0:
+        text = self._read_text(self._lib.asr_engine_llm_session_json)
+        if text is None:
             raise RuntimeError("asr_engine_llm_session_json failed")
-        buf = ctypes.create_string_buffer(n + 1)
-        self._lib.asr_engine_llm_session_json(self._handle, buf, n + 1)
-        return json.loads(buf.raw[:n].decode("utf-8"))
+        return json.loads(text)
 
     def set_llm_reading_provider(self, provider: Optional[Callable[[str], str]]) -> None:
         """Kana reading for llm_context (``str -> str``, None = off)."""
@@ -420,14 +418,26 @@ class NativeStreamingAsr:
             return ""
 
     # ------------------------------------------------------------------
+    def _read_text(self, fn, *args) -> Optional[str]:  # noqa: ANN001
+        """A C ABI ``(…, out, out_len) -> full length`` text. Retried until the
+        whole text fitted: with parallel_workers != 1 the worker can make it
+        longer between the size query and the copy (a cut JSON otherwise)."""
+        size = 256
+        while True:
+            buf = ctypes.create_string_buffer(size)
+            n = fn(self._handle, *args, buf, size)
+            if n < 0:
+                return None
+            if n < size:
+                return buf.raw[:n].decode("utf-8")
+            size = n + 64
+
     def _sync_stats(self) -> None:
         """Stage wall times since the last call → metrics (clear_run safe)."""
-        n = self._lib.asr_engine_stats_json(self._handle, None, 0)
-        if n <= 0:
+        text = self._read_text(self._lib.asr_engine_stats_json)
+        if not text:
             return
-        buf = ctypes.create_string_buffer(n + 1)
-        self._lib.asr_engine_stats_json(self._handle, buf, n + 1)
-        now = json.loads(buf.value.decode("utf-8"))
+        now = json.loads(text)
         for key, add in (("diarization_wall_sec", self.metrics.add_diarization_wall),
                          ("punctuation_wall_sec", self.metrics.add_punctuation_wall)):
             delta = float(now.get(key, 0.0)) - self._stats[key]
@@ -510,16 +520,20 @@ class NativeStreamingAsr:
 
     def export(self, fmt: str = "json") -> str:
         """Transcript of the session (json / srt / vtt / txt; C++ transcript)."""
-        n = self._lib.asr_engine_export(self._handle, fmt.encode(), None, 0)
-        if n < 0:
+        text = self._read_text(self._lib.asr_engine_export, fmt.encode())
+        if text is None:
             raise ValueError(f"export: unknown format {fmt!r}")
-        buf = ctypes.create_string_buffer(n + 1)
-        self._lib.asr_engine_export(self._handle, fmt.encode(), buf, n + 1)
-        return buf.raw[:n].decode("utf-8")
+        return text
 
     def close(self) -> None:
+        """Destroy the engine; queued finals are still emitted first
+        (parallel_workers != 1). At interpreter exit (``__del__``) the
+        callback is cleared first: the worker thread could not take the GIL
+        any more, and destroy waits for it."""
         with self._lock:
             if self._handle is not None:
+                if sys.is_finalizing():
+                    self._lib.asr_engine_set_callback(self._handle, _CALLBACK(), None)
                 self._lib.asr_engine_destroy(self._handle)
                 self._handle = None
             self.diarizer = None
