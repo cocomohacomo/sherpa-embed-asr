@@ -27,10 +27,11 @@ def _run(cfg: DiarizationConfig, embs: list[np.ndarray]) -> list[str]:
 
 
 class LiveCenterTests(unittest.TestCase):
-    def _cfg(self, on: bool) -> DiarizationConfig:
+    def _cfg(self, on: bool, guards: bool = False) -> DiarizationConfig:
+        extra = {} if guards else dict(min_new_speaker_sec=0.6, expected_speakers=0)  # not about those
         return DiarizationConfig(
             enabled=True, similarity_threshold=0.45, live_center=on,
-            live_center_threshold=0.25, live_center_min_pieces=4,
+            live_center_threshold=0.25, live_center_min_pieces=4, **extra,
         )
 
     def test_splits_two_voices_that_the_raw_cosine_merges(self) -> None:
@@ -98,7 +99,7 @@ class LiveCenterParityTests(unittest.TestCase):
         cases.append([_l2(v + 0.05 * rng.standard_normal(64)) for v in majority * 2 + [x, y, x, y]])
         for k, embs in enumerate(cases):
             for on in (False, True):
-                cfg = LiveCenterTests()._cfg(on)
+                cfg = LiveCenterTests()._cfg(on, guards=True)  # the tool runs the product defaults
                 with self.subTest(case=k, live_center=on):
                     self.assertEqual(self._native(on, embs), _run(cfg, embs))
 

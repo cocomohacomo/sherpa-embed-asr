@@ -21,6 +21,8 @@ class StickyGapTests(unittest.TestCase):
             sticky_similarity=0.35,
             speaker_gap_seconds=2.0,
             soft_cap=32,
+            min_new_speaker_sec=0.6,  # short synthetic pieces: no over-count guards
+            expected_speakers=0,
         )
         defaults.update(kwargs)
         return OnlineSpeakerClusterer(DiarizationConfig(**defaults))  # type: ignore[arg-type]

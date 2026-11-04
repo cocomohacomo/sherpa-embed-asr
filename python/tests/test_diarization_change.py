@@ -35,6 +35,10 @@ def _clusterer(**kw) -> OnlineSpeakerClusterer:
     # (pause_only) never splits them, so these component tests use the
     # quietest-frame placement unless they say otherwise.
     kw.setdefault("change_cut", "quietest")
+    # Short synthetic tones: the over-count guards (docs/DIAR_OVERCOUNT.md)
+    # are not what these tests are about.
+    for k, v in dict(min_new_speaker_sec=0.6, expected_speakers=0, relabel_absorb_share=0.0).items():
+        kw.setdefault(k, v)
     c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, **kw))
     c._embedder = _freq_embedder
     return c
@@ -83,7 +87,7 @@ class ChangeDetectionTests(unittest.TestCase):
 
 class RobustnessTests(unittest.TestCase):
     def test_dim_mismatch_does_not_raise(self) -> None:
-        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True))
+        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, min_new_speaker_sec=0.6, expected_speakers=0, relabel_absorb_share=0.0))
         c._embedder = lambda a, sr: np.ones(512, dtype=np.float32)
         first = c.assign(_tone(250, 1.5), 0.0, 1.5)
         # Embedder breaks → 32-d band fingerprint fallback.
@@ -95,7 +99,7 @@ class RobustnessTests(unittest.TestCase):
         self.assertEqual(first, second)  # gap reuse, no crash
 
     def test_fail_open_seed_adopts_first_real_embedding(self) -> None:
-        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True))
+        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, min_new_speaker_sec=0.6, expected_speakers=0, relabel_absorb_share=0.0))
         spk = c.assign_embedding(None, 0.0, 1.0)
         emb = _l2_normalize(np.ones(8, dtype=np.float32))
         # Within the gap the seed speaker is reused and gets the vector.
