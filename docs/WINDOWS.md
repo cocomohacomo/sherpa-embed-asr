@@ -107,13 +107,34 @@ cd python; python -m pytest -q tests -rs   # -rs lists what was skipped and why
 Earlier versions looked only for `build/libsherpa_embed_asr.so`, so on Windows every parity test was skipped.
 Expected skips on Windows: the Linux distro / release archive / `cc` + `pkg-config` example tests.
 
-## ベンチを C++ エンジンで動かす（試験中）
+## 配布パッケージを作る（Windows 実機）
 
 ```powershell
-$env:ASR_ENGINE = "native"; .\asr-bench-console.cmd      # または asr-bench-web.cmd --engine native
+# sherpa-onnx の C API フォルダ（例: OpenVINO 版を自前ビルドした install-openvino）
+.\scripts\windows\pack_distro.ps1 -SherpaOnnxRoot D:\path\to\install-openvino
+# 省略時は $env:SHERPA_ONNX_ROOT、無ければ build\CMakeCache.txt の SHERPA_ONNX_ROOT
+# → dist\sherpa-embed-asr\ と dist\sherpa-embed-asr-<版>-windows-x64.zip（+ .sha256）
 ```
-`sherpa_embed_asr.dll` を配布パックの `bin\`（または `build\Release\`、`SHERPA_EMBED_ASR_LIB`）から読む。
-起動時の診断に「エンジン: C++」と出る。詳細は [ENGINE.md](ENGINE.md)。
+
+中身: `bin\`（sherpa_embed_asr.dll・sherpa-onnx / onnxruntime・VC++ ランタイム・`asr_bundle_check.exe` ほか）、
+`models\`、`configs\`、`csharp\`、`python\`（埋め込み CPython 3.11）、`benchmark\`、起動用 `.cmd`、
+`sherpa_embed_asr_manifest.json`（全ファイルの sha256）。`-NoModels` でモデル無し。
+
+作成の最後に、詰めたフォルダで次の確認が通らないと zip を作らない:
+`bin\asr_bundle_check.exe` と、埋め込み Python での `benchmark\smoke_engine.py --engine native`
+（`bin\` の C++ エンジンを読み、`testdata\fixtures\mic_clip_5s.wav` を書き起こす）。
+受け取った PC でも同じ確認ができる: `python\python.exe benchmark\smoke_engine.py`。
+
+## ベンチの認識エンジン
+
+既定は `auto`: C++ ライブラリ（配布パックの `bin\`、`SHERPA_EMBED_ASR_LIB`、開発中は `build\Release\`）が
+見つかれば C++ エンジン、無ければ Python の参照実装。起動時の診断に「エンジン: C++」/「エンジン: Python」と出る。
+
+```powershell
+.\asr-bench-web.cmd --engine python     # 参照実装に固定（$env:ASR_ENGINE = "python" と同じ）
+.\asr-bench-web.cmd --engine native     # C++ に固定（ライブラリが無ければ起動時にエラー）
+```
+詳細は [ENGINE.md](ENGINE.md)。
 
 ## Capture note
 

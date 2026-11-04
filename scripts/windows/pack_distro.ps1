@@ -1,7 +1,14 @@
-# Build a self-contained, offline Windows distribution of the C ABI library.
+﻿# Build a self-contained, offline Windows distribution of the C ABI library.
 #
-#   $env:SHERPA_ONNX_ROOT = 'C:\sherpa-onnx'   # include\sherpa-onnx\c-api\c-api.h + lib\*.dll/*.lib
-#   .\scripts\windows\pack_distro.ps1 [-NoModels] [-Out dist\sherpa-embed-asr]
+#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-NoModels] [-Out dist\sherpa-embed-asr]
+#
+# -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
+# + lib\ / bin\ *.dll). Default: $env:SHERPA_ONNX_ROOT, else the one the dev
+# build was configured with (build\CMakeCache.txt, e.g. install-openvino).
+#
+# The packed bench app uses the C++ engine (ASR_ENGINE=auto finds
+# bin\sherpa_embed_asr.dll); benchmark\smoke_engine.py checks it on the packed
+# folder with the embedded Python before the zip is written.
 #
 # Mirrors scripts/pack_distro.sh. Result needs no Python, no PATH edits and
 # no network: sherpa_embed_asr.dll, sherpa-onnx-c-api.dll, onnxruntime.dll
@@ -9,12 +16,24 @@
 # always our copy — the suite's msvcp140 / onnxruntime clash cannot occur).
 param(
     [switch]$NoModels,
-    [string]$Out = ""
+    [string]$Out = "",
+    [string]$SherpaOnnxRoot = ""
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Out) { $Out = Join-Path $Root "dist\sherpa-embed-asr" }
-if (-not $env:SHERPA_ONNX_ROOT) { throw "Set SHERPA_ONNX_ROOT to the sherpa-onnx C API folder" }
+if ($SherpaOnnxRoot) { $env:SHERPA_ONNX_ROOT = $SherpaOnnxRoot }
+if (-not $env:SHERPA_ONNX_ROOT) {
+    $cache = Join-Path $Root "build\CMakeCache.txt"
+    if (Test-Path $cache) {
+        $line = Select-String -Path $cache -Pattern '^SHERPA_ONNX_ROOT:[A-Z]+=(.+)$' | Select-Object -First 1
+        if ($line) { $env:SHERPA_ONNX_ROOT = $line.Matches[0].Groups[1].Value.Trim() }
+    }
+}
+if (-not $env:SHERPA_ONNX_ROOT -or -not (Test-Path (Join-Path $env:SHERPA_ONNX_ROOT "include\sherpa-onnx\c-api\c-api.h"))) {
+    throw "sherpa-onnx C API folder not found: pass -SherpaOnnxRoot (or set SHERPA_ONNX_ROOT)"
+}
+Write-Host "sherpa-onnx: $env:SHERPA_ONNX_ROOT"
 
 $Build = Join-Path $Root "build-dist"
 # VS multi-config: pass -A x64 so platform matches a prior cache (or wipe).
@@ -72,6 +91,19 @@ if (-not $NoModels) {
 # CC BY-NC suite samples are excluded; OpenVINO EP stays opt-in (unset).
 & "$PSScriptRoot\pack_bench_runtime.ps1" -Out $Out
 if ($LASTEXITCODE -ne 0) { throw "pack_bench_runtime failed (exit $LASTEXITCODE)" }
+
+# The packed bench must run the C++ engine from bin\ with the embedded Python
+# (no repo, no PATH, no copied DLLs). -B: no __pycache__ in the package.
+$smokeArgs = @("-B", "$Out\benchmark\smoke_engine.py", "--root", $Out, "--engine", "native")
+if ($NoModels) { $smokeArgs += "--load-only" }
+$env:SHERPA_EMBED_ASR_LIB = ""
+$prevEnc = [Console]::OutputEncoding
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8  # smoke prints UTF-8 JSON
+$smoke = & "$Out\python\python.exe" @smokeArgs
+[Console]::OutputEncoding = $prevEnc
+$smokeRc = $LASTEXITCODE
+Write-Host "engine smoke: $smoke"
+if ($smokeRc -ne 0) { throw "engine smoke failed on the packed folder (exit $smokeRc): $smoke" }
 
 # Manifest = install-root marker + integrity list.
 $pv = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'project\(sherpa_embed_asr VERSION ([0-9.]+)').Matches[0].Groups[1].Value
