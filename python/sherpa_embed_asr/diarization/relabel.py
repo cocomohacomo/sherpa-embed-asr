@@ -16,11 +16,19 @@ from .options import _Prototype
 from .audio import _l2_normalize
 
 
+# relabel(num_speakers=k): groups with less speech only follow the k clusters.
+RELABEL_K_MIN_GROUP_SEC = 5.0
+
+
 class _RelabelMixin:
     """Methods only; mixed into OnlineSpeakerClusterer."""
 
-    def relabel(self) -> list[tuple[float, float, str, str]]:
+    def relabel(self, num_speakers: int = 0) -> list[tuple[float, float, str, str]]:
         """Re-cluster the whole session offline → (t0, t1, old, new) per piece.
+
+        ``num_speakers`` > 0: the host knows the speaker count — the groups
+        are merged to exactly that many clusters (fewer only when the session
+        has fewer voice groups), see :meth:`_relabel_merge_k`.
 
         Live labels come from single-pass online clustering, which merges
         similar voices (same-gender, emotional speech) once a centroid has
@@ -43,7 +51,11 @@ class _RelabelMixin:
             for i in members_:
                 gid[i] = g
         X = np.stack([hist[i][2] for g in groups for i in g])
-        cluster_of_group, n_cl = self._relabel_merge(groups, sums, hist)
+        k = max(0, int(num_speakers or 0))
+        if k > 0:
+            cluster_of_group, n_cl = self._relabel_merge_k(groups, sums, hist, k)
+        else:
+            cluster_of_group, n_cl = self._relabel_merge(groups, sums, hist)
         cent = np.zeros((n_cl, X.shape[1]))
         for gi, g in enumerate(groups):
             for i in g:
@@ -73,7 +85,7 @@ class _RelabelMixin:
         # speakers of their own once larger ones exist: their pieces go to
         # the nearest large cluster (spurious voices from short / noisy
         # pieces; docs/DIAR_OVERCOUNT.md).
-        if cfg.relabel_absorb_sec > 0:
+        if cfg.relabel_absorb_sec > 0 and k == 0:
             size: dict[int, float] = {}
             for h, c in zip(hist, assign):
                 size[c] = size.get(c, 0.0) + (h[1] - h[0])
@@ -99,7 +111,7 @@ class _RelabelMixin:
         for h, c in zip(hist, assign):
             total[c] = total.get(c, 0.0) + (h[1] - h[0])
         for c in range(n_cl):
-            if c not in names and total.get(c, 0.0) >= cfg.relabel_min_cluster_sec:
+            if c not in names and (k > 0 or total.get(c, 0.0) >= cfg.relabel_min_cluster_sec):
                 names[c] = f"spk_{self._next_id}"
                 self._next_id += 1
         return [(h[0], h[1], h[3], names.get(c, h[5])) for h, c in zip(hist, assign)]
@@ -162,6 +174,57 @@ class _RelabelMixin:
         for c, a in enumerate(alive):
             for g in members[a]:
                 cluster_of_group[g] = c
+        return cluster_of_group, len(alive)
+
+    def _relabel_merge_k(
+        self, groups: list[list[int]], M: np.ndarray, hist: list, k: int
+    ) -> tuple[list[int], int]:
+        """Average-linkage AHC down to ``k`` clusters (no threshold).
+
+        Only groups with at least ``RELABEL_K_MIN_GROUP_SEC`` of speech take
+        part (the ``k`` largest when fewer are that long): a small outlier
+        group would otherwise keep a cluster of its own while two real voices
+        merge. The other groups then join the cluster with the highest
+        average similarity.
+        """
+        m = len(groups)
+        dur = [sum(hist[i][1] - hist[i][0] for i in g) for g in groups]
+        order = sorted(range(m), key=lambda g: (-dur[g], g))
+        major = [g for g in order if dur[g] >= RELABEL_K_MIN_GROUP_SEC]
+        if len(major) < k:
+            major = order[:k]
+        sizes = np.array([len(g) for g in groups], dtype=np.float64)
+        B = M @ M.T
+        alive = sorted(major)
+        members = {a: [a] for a in alive}
+        while len(alive) > k:
+            best, ba, bb = -9.0, -1, -1
+            for x in range(len(alive)):
+                a = alive[x]
+                for y in range(x + 1, len(alive)):
+                    b = alive[y]
+                    v = B[a, b] / (sizes[a] * sizes[b])
+                    if v > best:
+                        best, ba, bb = v, a, b
+            B[ba, :] += B[bb, :]
+            B[:, ba] += B[:, bb]
+            sizes[ba] += sizes[bb]
+            members[ba] += members.pop(bb)
+            alive.remove(bb)
+        cluster_of_group = [0] * m
+        for c, a in enumerate(alive):
+            for g in members[a]:
+                cluster_of_group[g] = c
+        taken = set(major)
+        for g in range(m):
+            if g in taken:
+                continue
+            best_c, best_v = 0, -9.0
+            for c, a in enumerate(alive):
+                v = float(B[g, a]) / (sizes[g] * sizes[a])  # column a holds its members' sum
+                if v > best_v:
+                    best_c, best_v = c, v
+            cluster_of_group[g] = best_c
         return cluster_of_group, len(alive)
 
     def _relabel_centred(self, hist: list) -> bool:

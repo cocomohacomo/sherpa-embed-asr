@@ -208,12 +208,22 @@ class BenchmarkFrame(wx.Frame):
             head.Add(button, 0, wx.RIGHT, 4)
         head.Add(self.file_status, 1, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 4)
         self.file_summary = wx.StaticText(page, label="")
+        relabel_row = wx.BoxSizer(wx.HORIZONTAL)
+        relabel_row.Add(wx.StaticText(page, label="話者数を指定して振り直す（0 = 自動）:"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        self.file_num_speakers = wx.SpinCtrl(page, min=0, max=64, initial=2)
+        relabel_row.Add(self.file_num_speakers, 0, wx.RIGHT, 4)
+        self.file_relabel_button = wx.Button(page, label="振り直す")
+        self.file_relabel_button.Bind(wx.EVT_BUTTON, self._on_file_relabel)
+        relabel_row.Add(self.file_relabel_button, 0, wx.RIGHT, 8)
+        self.file_speakers = wx.StaticText(page, label="")
+        relabel_row.Add(self.file_speakers, 1, wx.ALIGN_CENTER_VERTICAL)
         self.file_view = wx.RadioBox(page, label="表示", choices=["発話（話者ごとにまとめる）", "区間"])
         self.file_view.Bind(wx.EVT_RADIOBOX, lambda _event: self._show_file_text())
         self.file_text = wx.TextCtrl(page, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.HSCROLL)
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(head, 0, wx.EXPAND | wx.ALL, 8)
         sizer.Add(self.file_summary, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+        sizer.Add(relabel_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
         sizer.Add(self.file_view, 0, wx.ALL, 8)
         sizer.Add(self.file_text, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         page.SetSizer(sizer)
@@ -419,6 +429,19 @@ class BenchmarkFrame(wx.Frame):
         if self._guard(lambda: self.host.start_file(path, path.name, remove=False)):
             self._file_shown = None
             self.file_status.SetLabel(f"{path.name} を処理中…")
+
+    def _on_file_relabel(self, _event: wx.CommandEvent) -> None:
+        n = int(self.file_num_speakers.GetValue())
+        holder: dict[str, Any] = {}
+        if self._guard(lambda: holder.setdefault("run", self.host.relabel_file(n))):
+            self._file_result = holder["run"]
+            self._show_speakers(self._file_result)
+            self._show_file_text()
+
+    def _show_speakers(self, result: dict[str, Any]) -> None:
+        n = result.get("speakers")
+        k = int(result.get("num_speakers") or 0)
+        self.file_speakers.SetLabel("" if n is None else f"話者 {n} 人" + (f"（{k} 人指定）" if k else "（自動）"))
 
     def _on_file_pause(self, _event: wx.CommandEvent) -> None:
         self._guard(self.host.resume_file if self._file_paused else self.host.pause_file)
@@ -659,6 +682,7 @@ class BenchmarkFrame(wx.Frame):
         lines.extend(f"警告: {warning}" for warning in result.get("warnings") or [])
         self.file_summary.SetLabel("\n".join(lines))
         self.file_summary.Wrap(max(400, self.file_summary.GetParent().GetClientSize().width - 20))
+        self._show_speakers(result)
         self._show_file_text()
         self.file_summary.GetParent().Layout()
 

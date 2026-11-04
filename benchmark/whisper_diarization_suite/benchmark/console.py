@@ -108,6 +108,7 @@ class ConsoleApp:
             "6": ("ASR 実行デバイスを切り替えて読み直す", self.switch_device),
             "7": ("レポートを保存", self.save_report),
             "8": ("用語辞書を指定 / 解除", self.choose_dictionary),
+            "9": ("直前のファイルの話者を、人数を指定して振り直す", self.relabel_file),
         }
         while True:
             self._say("")
@@ -124,7 +125,7 @@ class ConsoleApp:
                 return 0
             action = actions.get(choice)
             if action is None:
-                self._say("0〜8 の番号を入れてください。")
+                self._say("0〜9 の番号を入れてください。")
                 continue
             try:
                 action[1]()
@@ -253,6 +254,18 @@ class ConsoleApp:
             self._say("  " + turn_line(turn))
         if not turns:
             self._say("  （文字は出ませんでした）")
+
+    def relabel_file(self) -> None:
+        raw = self._ask("話者数（0 = 自動）: ").strip()
+        try:
+            n = int(raw or "0")
+        except ValueError:
+            self._say("数字を入れてください。")
+            return
+        run = self._host.relabel_file(n)
+        self._say(f"== 話者を振り直しました（{'自動' if n == 0 else f'{n} 人指定'} → {run.get('speakers')} 人）")
+        for turn in run.get("turns") or []:
+            self._say("  " + turn_line(turn))
 
     # --- マイク ---------------------------------------------------------------------
 

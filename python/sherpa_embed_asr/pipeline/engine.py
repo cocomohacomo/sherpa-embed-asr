@@ -811,8 +811,11 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         # call reset_diarization() for a fresh speaker space.
         self.turn_merger = SpeakerTurnMerger(self.config.turn_options())
 
-    def relabel_speakers(self) -> list[dict]:
+    def relabel_speakers(self, num_speakers: int = 0) -> list[dict]:
         """Session-level speaker re-clustering (Phase 17).
+
+        ``num_speakers`` > 0: the host knows how many people spoke; the
+        session is re-clustered by voice features to exactly that many.
 
         Emits one ``speaker_relabel`` event listing every labeled piece of
         the session (since the last :meth:`reset_diarization`) with its live
@@ -823,7 +826,8 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         if not isinstance(dia, OnlineSpeakerClusterer):
             return []
         try:
-            segs = dia.relabel()
+            self.drain()
+            segs = dia.relabel(num_speakers)
         except Exception as exc:  # noqa: BLE001 — fail-open: keep live labels
             self._emit({"type": "metrics", "text": "relabel_failed", "warning": str(exc)})
             return []

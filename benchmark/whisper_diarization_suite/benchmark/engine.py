@@ -475,6 +475,8 @@ class EngineHost:
                 "stages": _stages(stats),
                 "warnings": list(result.warnings),
                 "stopped": bool(getattr(result, "stopped", False)),
+                "speakers": len({s.speaker for s in result.segments if s.speaker}),
+                "num_speakers": 0,
                 "total_audio_seconds": round(float(getattr(result, "total_audio_seconds", 0.0) or 0.0), 2),
                 "segments": [segment.to_dict() for segment in result.segments],
                 "turns": _turn_dicts(merge_speaker_turns(result.segments, self._turn_options)),
@@ -508,6 +510,38 @@ class EngineHost:
         """取り消す（結果を残さない）。"""
         with self._lock:
             self._running_file().control.cancel()
+
+    def relabel_file(self, num_speakers: int = 0) -> dict[str, Any]:
+        """直前のファイル結果の話者を、声の特徴で振り直す（num_speakers 人。0 = 自動）。"""
+        n = int(num_speakers or 0)
+        if n < 0 or n > 64:
+            raise ValueError("話者数は 0（自動）〜 64 で指定してください。")
+        with self._lock:
+            job = self._file
+            if job is None or job.state != "done" or job.run is None:
+                raise BusyError("振り直せるファイルの結果がありません。")
+            self._refuse_if_transcribing()
+            pipeline = self._ready_pipeline()
+            relabel = getattr(pipeline, "relabel_file", None)
+            if not callable(relabel):
+                raise BusyError("このエンジンは話者の振り直しに対応していません。")
+            try:
+                segments = relabel(n)
+            except RuntimeError as exc:
+                raise BusyError(str(exc)) from exc
+            job.segments = list(segments)
+            run = job.run
+            run["segments"] = [segment.to_dict() for segment in segments]
+            run["turns"] = _turn_dicts(merge_speaker_turns(segments, self._turn_options))
+            run["text"] = "".join(s.text for s in segments)
+            run["num_speakers"] = n
+            run["speakers"] = len({s.speaker for s in segments if s.speaker})
+            self._event(
+                "file_relabel",
+                f"話者を振り直しました（{'自動' if n == 0 else f'{n} 人指定'} → {run['speakers']} 人）",
+                "benchmark",
+            )
+            return dict(run)
 
     # --- リアルタイム --------------------------------------------------------------
 

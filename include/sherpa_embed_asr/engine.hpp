@@ -57,8 +57,9 @@ class Engine {
   void SetCallback(AsrEventCallback callback, void* user_data);
   bool PushPcm(const float* samples, int32_t num_samples);
   bool Flush();
-  /** Emit ASR_EVENT_RELABEL for the session; returns the event count. */
-  int32_t Relabel();
+  /** Emit ASR_EVENT_RELABEL for the session; returns the event count.
+   *  num_speakers > 0: re-cluster to exactly that many speakers. */
+  int32_t Relabel(int32_t num_speakers = 0);
   /** Phase 19 transcript export (json | srt | vtt | txt). */
   bool ExportTranscript(const std::string& fmt, std::string* out) const;
   void ClearTranscript();

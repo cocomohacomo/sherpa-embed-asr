@@ -1337,11 +1337,11 @@ bool Engine::Flush() {
   return Reset() && ok;
 }
 
-int32_t Engine::Relabel() {
+int32_t Engine::Relabel(int32_t num_speakers) {
   if (!diarizer_) return 0;
   Drain(); /* python relabel_speakers: after the queued finals */
   auto lock = WorkLock();
-  const std::vector<RelabelSegment> segs = diarizer_->Relabel();
+  const std::vector<RelabelSegment> segs = diarizer_->Relabel(num_speakers);
   EmitRelabel(segs, true);
   return static_cast<int32_t>(segs.size());
 }

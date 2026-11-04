@@ -251,6 +251,13 @@ ASR_API int asr_engine_relabel(AsrEngine* engine) {
   return Guarded(engine, -1, [&]() -> int { return engine->core.Relabel(); });
 }
 
+ASR_API int asr_engine_relabel_speakers(AsrEngine* engine, int32_t num_speakers) {
+  if (!engine) {
+    return -1;
+  }
+  return Guarded(engine, -1, [&]() -> int { return engine->core.Relabel(num_speakers); });
+}
+
 ASR_API int asr_engine_export(AsrEngine* engine, const char* format, char* out, int32_t out_len) {
   if (!engine || !format) return -1;
   return Guarded(engine, -1, [&]() -> int {

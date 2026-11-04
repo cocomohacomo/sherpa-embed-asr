@@ -174,6 +174,13 @@ code { font-size: 12px; word-break: break-all; }
       <div id="file-cards" class="cards"></div>
       <div id="file-warnings"></div>
       <details><summary>工程ごとの時間</summary><div class="table-wrap"><table id="file-stages"></table></div></details>
+      <div class="row" id="file-relabel-row" style="margin-top:10px">
+        <span class="muted">話者</span><span id="file-speakers">-</span>
+        <label class="muted">話者数を指定して振り直す
+          <input id="file-num-speakers" type="number" min="0" max="64" value="2" style="width:4.5em"></label>
+        <button id="file-relabel" title="声の特徴でこの人数にまとめ直す（0 = 自動）">振り直す</button>
+        <span id="file-relabel-status" class="muted"></span>
+      </div>
       <div class="row" style="margin-top:10px"><span class="muted">表示</span>
         <span class="view" data-target="file"><button data-mode="turns" class="on">発話（話者ごとにまとめる）</button><button data-mode="segments">区間</button></span>
         <span class="muted turn-summary"></span></div>
@@ -588,6 +595,23 @@ $("file-cancel").addEventListener("click", async () => {
   try { await post("/api/file/cancel"); } catch (error) { showError(error); }
   refresh();
 });
+$("file-relabel").addEventListener("click", async () => {
+  const n = Math.max(0, Math.min(64, parseInt($("file-num-speakers").value || "0", 10) || 0));
+  $("file-relabel").disabled = true;
+  $("file-relabel-status").textContent = "振り直しています…";
+  try {
+    const r = await post("/api/file/relabel", {num_speakers: n});
+    fileResult = r;
+    $("file-result").dataset.shown = r.started_at + r.name;
+    showSpeakers(r);
+    fillTranscript($("file-transcript"), r.segments, r.turns || [], views.file, null);
+    $("file-relabel-status").textContent = n ? `${n} 人指定で振り直しました（${r.speakers} 人）` : `自動で振り直しました（${r.speakers} 人）`;
+  } catch (error) { $("file-relabel-status").textContent = ""; showError(error); }
+  $("file-relabel").disabled = false;
+});
+function showSpeakers(r) {
+  $("file-speakers").textContent = r && r.speakers != null ? `${r.speakers} 人` + (r.num_speakers ? `（${r.num_speakers} 人指定）` : "（自動）") : "-";
+}
 function fileControls(job) {
   const running = !!job && job.state === "running" && job.controllable && !job.stopping;
   $("file-pause").disabled = !running;
@@ -783,6 +807,8 @@ function renderFile(st) {
   warningsBox($("file-warnings"), r.warnings);
   stagesTable($("file-stages"), r.stages);
   fileResult = r;
+  showSpeakers(r);
+  $("file-relabel-status").textContent = "";
   fillTranscript($("file-transcript"), r.segments, r.turns || [], views.file, null);
 }
 

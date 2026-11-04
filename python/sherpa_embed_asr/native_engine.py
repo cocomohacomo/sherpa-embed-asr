@@ -204,6 +204,8 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_version.restype = ctypes.c_char_p
         lib.asr_engine_stats_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
         lib.asr_engine_stats_json.restype = ctypes.c_int
+        lib.asr_engine_relabel_speakers.argtypes = [ctypes.c_void_p, ctypes.c_int32]
+        lib.asr_engine_relabel_speakers.restype = ctypes.c_int
         lib.asr_engine_reset_diarization.argtypes = [ctypes.c_void_p]
         lib.asr_engine_reset_diarization.restype = ctypes.c_int
         lib.asr_engine_drain.argtypes = [ctypes.c_void_p]
@@ -545,12 +547,12 @@ class NativeStreamingAsr:
             self._relabel_batch = []
             self._check(rc, "reset_diarization")
 
-    def relabel_speakers(self) -> list[dict]:
+    def relabel_speakers(self, num_speakers: int = 0) -> list[dict]:
         if self._handle is None:
             return []
         with self._lock:
             before = len(self._relabel)
-            n = self._lib.asr_engine_relabel(self._handle)  # number of events, -1 on error
+            n = self._lib.asr_engine_relabel_speakers(self._handle, int(num_speakers or 0))  # events, -1 = error
             self._check(-1 if n < 0 else 0, "relabel")
             return self._relabel[before:]
 

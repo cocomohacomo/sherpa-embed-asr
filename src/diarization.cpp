@@ -345,7 +345,13 @@ void OnlineSpeakerClusterer::Record(const std::vector<float>& emb, double t0, do
   history_.push_back({t0, t1, std::move(e), spk, micro, spk});
 }
 
-std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
+namespace {
+/* python RELABEL_K_MIN_GROUP_SEC */
+constexpr double kRelabelKMinGroupSec = 5.0;
+}  // namespace
+
+std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers) {
+  const size_t k = num_speakers > 0 ? static_cast<size_t>(num_speakers) : 0;
   std::vector<RelabelSegment> out;
   if (history_.empty()) return out;
   /* groups follow micro order (micro clusters are never empty) */
@@ -409,11 +415,35 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
     for (size_t b = 0; b < m; ++b) B[a][b] = dot(M[a], M[b]);
   std::vector<double> sizes(m);
   for (size_t a = 0; a < m; ++a) sizes[a] = static_cast<double>(groups[a].size());
-  std::vector<size_t> alive(m);
-  for (size_t a = 0; a < m; ++a) alive[a] = a;
+  std::vector<size_t> alive;
+  std::vector<bool> taken(m, true);
+  if (k > 0) {
+    /* python _relabel_merge_k: only groups with enough speech (the k
+     * largest when fewer) are merged to k clusters; the rest follow. */
+    std::vector<double> gdur(m, 0.0);
+    for (size_t g = 0; g < m; ++g)
+      for (size_t i : groups[g]) gdur[g] += history_[i].t1 - history_[i].t0;
+    std::vector<size_t> order(m);
+    for (size_t g = 0; g < m; ++g) order[g] = g;
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+      if (gdur[a] != gdur[b]) return gdur[a] > gdur[b];
+      return a < b;
+    });
+    std::vector<size_t> major;
+    for (size_t g : order)
+      if (gdur[g] >= kRelabelKMinGroupSec) major.push_back(g);
+    if (major.size() < k) major.assign(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(std::min(k, m)));
+    std::sort(major.begin(), major.end());
+    taken.assign(m, false);
+    for (size_t g : major) taken[g] = true;
+    alive = major;
+  } else {
+    alive.resize(m);
+    for (size_t a = 0; a < m; ++a) alive[a] = a;
+  }
   std::vector<std::vector<size_t>> members(m);
   for (size_t a = 0; a < m; ++a) members[a] = {a};
-  while (alive.size() > 1) {
+  while (alive.size() > std::max<size_t>(1, k)) {
     double best = -9.0;
     size_t ba = 0, bb = 0;
     for (size_t x = 0; x < alive.size(); ++x)
@@ -426,9 +456,9 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
           bb = b;
         }
       }
-    if (best < merge_thr) break;
-    for (size_t k = 0; k < m; ++k) B[ba][k] += B[bb][k];
-    for (size_t k = 0; k < m; ++k) B[k][ba] += B[k][bb];
+    if (k == 0 && best < merge_thr) break;
+    for (size_t q = 0; q < m; ++q) B[ba][q] += B[bb][q];
+    for (size_t q = 0; q < m; ++q) B[q][ba] += B[q][bb];
     sizes[ba] += sizes[bb];
     members[ba].insert(members[ba].end(), members[bb].begin(), members[bb].end());
     members[bb].clear();
@@ -437,6 +467,20 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
   std::vector<int32_t> cluster_of(m, 0);
   for (size_t c = 0; c < alive.size(); ++c)
     for (size_t g : members[alive[c]]) cluster_of[g] = static_cast<int32_t>(c);
+  for (size_t g = 0; g < m; ++g) {
+    if (taken[g]) continue;
+    int32_t bc = 0;
+    double bv = -9.0;
+    for (size_t c = 0; c < alive.size(); ++c) {
+      const size_t a = alive[c];
+      const double v = B[g][a] / (sizes[g] * sizes[a]); /* column a holds its members' sum */
+      if (v > bv) {
+        bv = v;
+        bc = static_cast<int32_t>(c);
+      }
+    }
+    cluster_of[g] = bc;
+  }
   const size_t n_cl = alive.size();
   const size_t dim = history_[groups[0][0]].emb.size();
   std::vector<std::vector<double>> cent(n_cl, std::vector<double>(dim, 0.0));
@@ -496,6 +540,34 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
       assign[i] = bi;
     }
   }
+  /* python relabel_absorb_sec: small clusters go to the nearest large one */
+  if (opt_.relabel_absorb_sec > 0 && k == 0) {
+    std::vector<double> size(n_cl, 0.0);
+    for (size_t i = 0; i < history_.size(); ++i) size[static_cast<size_t>(assign[i])] += history_[i].t1 - history_[i].t0;
+    std::vector<size_t> major;
+    for (size_t c = 0; c < n_cl; ++c)
+      if (size[c] >= opt_.relabel_absorb_sec) major.push_back(c);
+    if (!major.empty()) {
+      std::vector<int32_t> into(n_cl);
+      for (size_t c = 0; c < n_cl; ++c) {
+        if (std::find(major.begin(), major.end(), c) != major.end()) {
+          into[c] = static_cast<int32_t>(c);
+          continue;
+        }
+        size_t best = major[0];
+        double bv = -1e300;
+        for (size_t mj : major) {
+          const double v = dot(cent[c], cent[mj]);
+          if (v > bv || (v == bv && mj < best)) { /* python max(key=(sim, -m)) */
+            bv = v;
+            best = mj;
+          }
+        }
+        into[c] = static_cast<int32_t>(best);
+      }
+      for (auto& a : assign) a = into[static_cast<size_t>(a)];
+    }
+  }
   /* cluster -> id: keep the online id sharing the most speech (one-to-one) */
   std::vector<std::pair<std::pair<int32_t, std::string>, double>> share;
   for (size_t i = 0; i < history_.size(); ++i) {
@@ -522,7 +594,8 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel() {
   for (size_t i = 0; i < history_.size(); ++i)
     total[static_cast<size_t>(assign[i])] += history_[i].t1 - history_[i].t0;
   for (size_t c = 0; c < n_cl; ++c)
-    if (names[c].empty() && total[c] >= opt_.relabel_min_cluster_sec) names[c] = "spk_" + std::to_string(next_id_++);
+    if (names[c].empty() && (k > 0 || total[c] >= opt_.relabel_min_cluster_sec))
+      names[c] = "spk_" + std::to_string(next_id_++);
   for (size_t i = 0; i < history_.size(); ++i) {
     const std::string& nm = names[static_cast<size_t>(assign[i])];
     out.push_back({history_[i].t0, history_[i].t1, history_[i].spk, nm.empty() ? history_[i].current : nm});
@@ -936,6 +1009,10 @@ std::string OnlineSpeakerClusterer::AssignEmbedding(const std::vector<float>& in
       if (seed || ok) return UpdateProto(li, emb, t1, dur);
     }
   }
+  /* python expected_speakers: past it, a further voice needs a longer piece */
+  if (opt_.expected_speakers > 0 && best_i >= 0 &&
+      static_cast<int32_t>(prototypes_.size()) >= opt_.expected_speakers && dur < opt_.extra_speaker_min_sec)
+    return TouchProto(best_i, t1);
   return NewSpeaker(emb, t1, dur);
 }
 

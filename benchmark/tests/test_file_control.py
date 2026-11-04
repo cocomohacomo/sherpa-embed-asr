@@ -208,3 +208,41 @@ def test_real_pause_holds_the_feed(pipeline) -> None:  # noqa: ANN001
     th.join(120)
     assert not th.is_alive()
     assert not out["r"].stopped and np.isclose(out["r"].audio_seconds, out["r"].total_audio_seconds, atol=0.1)
+
+
+# --- re-labeling with a speaker count ------------------------------------------------
+
+
+class _RelabelPipeline(_ControlledPipeline):
+    def relabel_file(self, num_speakers: int = 0):  # noqa: ANN201
+        n = num_speakers or 3
+        return [TranscriptSegment(float(i), i + 1.0, f"t{i}", f"spk_{i % n}") for i in range(6)]
+
+
+def test_host_relabel_updates_the_result() -> None:
+    host = _ready(_host(pipeline_factory=lambda device: _RelabelPipeline(device)))
+    try:
+        with pytest.raises(Exception, match="ありません"):
+            host.relabel_file(2)
+        host.start_file(_wav(host.temp_dir / "e.wav"), "e.wav")
+        _wait(lambda: (host.state()["file"] or {}).get("result"))
+        run = host.relabel_file(2)
+        assert run["speakers"] == 2 and run["num_speakers"] == 2
+        assert host.state()["file"]["result"]["speakers"] == 2
+        assert {t["speaker"] for t in run["turns"]} == {"spk_0", "spk_1"}
+        with pytest.raises(ValueError):
+            host.relabel_file(-1)
+    finally:
+        host.close()
+
+
+def test_real_relabel_to_a_speaker_count(pipeline) -> None:  # noqa: ANN001
+    result, _ = _run(pipeline)
+    auto = {s.speaker for s in result.segments if s.speaker}
+    for n in (1, 2):
+        segs = pipeline.relabel_file(n)
+        got = {s.speaker for s in segs if s.speaker}
+        assert 1 <= len(got) <= n
+        assert [s.text for s in segs] == [s.text for s in result.segments]
+    assert {s.speaker for s in pipeline.relabel_file(0) if s.speaker}  # automatic again
+    assert auto

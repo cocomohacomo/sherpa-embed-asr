@@ -123,6 +123,19 @@ public sealed class AsrEngine : IDisposable
         return n;
     }
 
+    /// <summary>Re-cluster the session by voice features to exactly
+    /// <paramref name="numSpeakers"/> speakers (0 = automatic); emits Relabel events.</summary>
+    public int RelabelSpeakers(int numSpeakers)
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_relabel_speakers(_handle, numSpeakers);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_relabel_speakers failed: {LastError}");
+        }
+        return n;
+    }
+
     /// <summary>Session transcript: "json" (with char times), "srt", "vtt" or "txt".</summary>
     public string Export(string format = "json")
     {

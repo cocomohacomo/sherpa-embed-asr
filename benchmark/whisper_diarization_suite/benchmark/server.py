@@ -160,6 +160,9 @@ class _Handler(BaseHTTPRequestHandler):
                 host.load(str(body.get("device", "AUTO")))
             elif path == "/api/live/start":
                 host.start_live(_device(body.get("device")), record=bool(body.get("record")))
+            elif path == "/api/file/relabel":
+                self._json(host.relabel_file(int(body.get("num_speakers") or 0)))
+                return
             elif path == "/api/file/pause":
                 host.pause_file()
             elif path == "/api/file/resume":

@@ -270,6 +270,9 @@ class ZipformerRealtimePipeline:
         self._live_finals: list[TranscriptSegment] = []
         self._live_lock = threading.Lock()
         self._live_names = _SpeakerNames()
+        # Last file job, for relabel_file(): the finals (engine ids, speech
+        # spans) while the engine still holds that session's voices.
+        self._last_file: dict[str, Any] | None = None
         # Guards streaming_engine / _closed between warmup thread and close().
         self._engine_lock = threading.Lock()
         self._closed = False
@@ -492,6 +495,7 @@ class ZipformerRealtimePipeline:
             self._live_partials_armed = True
         engine.reset()
         self._reset_speakers(engine)
+        self._last_file = None
         with self._live_lock:
             self._live_names = _SpeakerNames()
         metrics = getattr(engine, "metrics", None)
@@ -621,6 +625,7 @@ class ZipformerRealtimePipeline:
         engine = self.streaming_engine
         engine.reset()
         self._reset_speakers(engine)
+        self._last_file = None
         metrics = getattr(engine, "metrics", None)
         clear_run = getattr(metrics, "clear_run", None)
         if callable(clear_run):
@@ -749,6 +754,7 @@ class ZipformerRealtimePipeline:
             for s, ev in zip(box, finals)
         ]
         segments = compact_speakers(_relabeled(finals, raw, relabel))
+        self._last_file = {"finals": finals, "raw": raw}
         text = "".join(s.text for s in segments)
         warnings: list[str] = []
         if stopped:
@@ -769,6 +775,23 @@ class ZipformerRealtimePipeline:
             stopped=stopped,
             total_audio_seconds=duration,
         )
+
+    def relabel_file(self, num_speakers: int = 0) -> list[TranscriptSegment]:
+        """Re-label the last file's speakers by voice features.
+
+        ``num_speakers`` > 0: exactly that many speakers (fewer only when the
+        recording has fewer voice groups); 0 = automatic. Uses the voices the
+        engine keeps from that file (until the next file / live start).
+        """
+        last = self._last_file
+        engine = self.streaming_engine
+        if last is None or engine is None:
+            raise RuntimeError("振り直せるファイルの結果がありません（次のファイルやリアルタイムを始めると消えます）。")
+        relabel = getattr(engine, "relabel_speakers", None)
+        if not callable(relabel):
+            raise RuntimeError("このエンジンは話者の振り直しに対応していません。")
+        segs = relabel(int(num_speakers or 0))
+        return compact_speakers(_relabeled(last["finals"], last["raw"], list(segs or [])))
 
     def close(self, timeout: float = 30.0) -> None:
         """Release the engine (parallel finalizer threads, LLM worker)."""
