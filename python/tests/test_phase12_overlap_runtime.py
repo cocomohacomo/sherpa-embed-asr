@@ -19,7 +19,7 @@ from sherpa_embed_asr.events import (
     TurnOptions,
     merge_speaker_turns,
 )
-from sherpa_embed_asr.pipeline import AsrHarnessConfig, build_diarizer
+from sherpa_embed_asr.pipeline import AsrHarnessConfig
 
 PYTHON_DIR = Path(__file__).resolve().parents[1]
 
@@ -50,15 +50,6 @@ class OrtCoexistenceTests(unittest.TestCase):
             res = native_runtime.ort_coexistence(platform="win32", sherpa_version="1.28.2")
         self.assertFalse(res["ok"])
 
-    def test_community1_falls_back_to_embedding_on_conflict(self) -> None:
-        cfg = AsrHarnessConfig(enable_diarization=True, diarization_backend="community1")
-        warnings: list[str] = []
-        bad = {"ok": False, "reason": "pip onnxruntime 1.29 vs sherpa 1.28 (DLL)"}
-        with mock.patch.object(native_runtime, "ort_coexistence", return_value=bad):
-            dia = build_diarizer(cfg, warnings)
-        self.assertIsInstance(dia, OnlineSpeakerClusterer)
-        self.assertTrue(any(w.startswith("community1_disabled") for w in warnings))
-
     def test_default_path_loads_no_optional_native(self) -> None:
         """CPU default import + engine construction: sherpa/numpy only."""
         code = textwrap.dedent(
@@ -82,40 +73,6 @@ def _onehot(i: int, dim: int = 8) -> np.ndarray:
     v = np.zeros(dim, dtype=np.float32)
     v[i] = 1.0
     return v
-
-
-class OverlapTests(unittest.TestCase):
-    def _clusterer(self) -> OnlineSpeakerClusterer:
-        c = OnlineSpeakerClusterer(
-            DiarizationConfig(enabled=True, overlap_detection=True)
-        )
-        # Two established voices A (axis 0) and B (axis 1).
-        c.assign_embedding(_onehot(0), 0.0, 3.0)
-        c.assign_embedding(_onehot(1), 3.5, 6.5)
-        self.assertEqual(c.speaker_count, 2)
-        return c
-
-    def test_mixed_voice_does_not_open_phantom_speaker(self) -> None:
-        c = self._clusterer()
-        mix = _onehot(0) + _onehot(1)  # cos 0.71 to both → above bar
-        weak = 0.3 * _onehot(0) + 0.3 * _onehot(1) + 0.9 * _onehot(2)
-        spk, partner = c._assign(weak, 10.0, 12.0)
-        self.assertEqual(c.speaker_count, 2)
-        self.assertIn(spk, ("spk_0", "spk_1"))
-        self.assertIsNotNone(partner)
-        self.assertNotEqual(spk, partner)
-        _ = mix
-
-    def test_distinct_new_voice_still_opens_speaker(self) -> None:
-        c = self._clusterer()
-        spk, partner = c._assign(_onehot(3), 10.0, 12.0)
-        self.assertEqual(spk, "spk_2")
-        self.assertIsNone(partner)
-
-    def test_short_aizuchi_goes_to_nearest_not_last(self) -> None:
-        c = self._clusterer()  # last speaker = spk_1 (B)
-        listener = c.assign_embedding(0.4 * _onehot(0) + 0.9 * _onehot(4), 6.8, 7.3)
-        self.assertEqual(listener, "spk_0")
 
 
 def _seg(t0: float, t1: float, spk: str, text: str = "x", bc: bool = False):

@@ -49,8 +49,10 @@ Python のハーネス（`AsrHarnessConfig.from_json` / `from_dict`）も C++ �
 Python / C++ / 部品の既定の食い違い・設定ファイルが既定を書き直していないこと・この一覧が最新であることを検出する。
 
 ## C++ が対応していない項目
-`parallel_workers`, `partial_growth`, `diarization_backend`, `community1_*`, `diarization_overlap_*`, `polish_residency`, `llm_context*`
-（Python ハーネス専用。テストの `PYTHON_ONLY` で管理）。
+`llm_context_reading` のみ（かな読みはホスト側で付ける。C++ は `reading: null` を出し、
+NativeStreamingAsr / C# ホストが埋める）。テストの `PYTHON_ONLY` で管理。
+`parallel_workers` は C++ では「1 = 呼び出し側スレッドで確定」「それ以外 = 確定用ワーカー 1 本（順序どおり）」。
+区間ごとの並列デコードは C++ には無い。
 
 ## 設定の一覧
 `—` はその言語に無い設定。真偽は `true` / `false`、`null` は無効（例: 短文フィルタ off）。
@@ -73,9 +75,6 @@ Python / C++ / 部品の既定の食い違い・設定ファイルが既定を�
 | `max_speech_sec` | max_speech_sec | AsrConfig.max_speech_sec | `20.0` |
 | `rtf_warn_threshold` | rtf_warn_threshold | AsrConfig.rtf_warn_threshold | `1.2` |
 | `enable_diarization` / `diarization.enabled` | enable_diarization | AsrConfig.enable_diarization | `false` |
-| `diarization.backend` | diarization_backend | — | `embedding` |
-| `diarization.community1_model_dir` | community1_model_dir | — | `models/diarization` |
-| `diarization.speaker_embedding` | community1_speaker_embedding | — | `encoder_mean` |
 | `max_speakers` / `diarization.max_speakers` | max_speakers | AsrConfig.max_speakers | `0` |
 | `diarization.soft_cap` | diarization_soft_cap | soft_cap | `32` |
 | `diarization.similarity_threshold` | diarization_similarity | similarity_threshold | `0.45` |
@@ -100,9 +99,6 @@ Python / C++ / 部品の既定の食い違い・設定ファイルが既定を�
 | `diarization.change_cut` | diarization_change_cut | change_cut | `pause_only` |
 | `diarization.change_snap_pause_sec` | diarization_change_snap_pause_sec | change_snap_pause_sec | `0.1` |
 | `diarization.change_snap_db` | diarization_change_snap_db | change_snap_db | `20.0` |
-| `diarization.overlap_detection` | diarization_overlap_detection | — | `false` |
-| `diarization.overlap_min_sim` | diarization_overlap_min_sim | — | `0.18` |
-| `diarization.overlap_margin` | diarization_overlap_margin | — | `0.3` |
 | `turns.absorb_backchannel` | turn_absorb_backchannel | absorb_backchannel | `true` |
 | `turns.backchannel_seconds` | turn_backchannel_seconds | backchannel_seconds | `1.0` |
 | `diarization.embedding_model` | embedding_model | embedding_model | `models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` |
@@ -110,7 +106,7 @@ Python / C++ / 部品の既定の食い違い・設定ファイルが既定を�
 | `diarization.seg_overlap` | diarization_seg_overlap | seg_overlap | `true` |
 | `diarization.seg_aizuchi` | diarization_seg_aizuchi | seg_aizuchi | `true` |
 | `polish_level` | polish_level | AsrConfig.polish_level | `off` |
-| `polish_residency` / `polish.residency` | polish_residency | — | `lazy_unload` |
+| `polish_residency` / `polish.residency` | polish_residency | polish_residency | `lazy_unload` |
 | `emit_partials` | emit_partials | emit_partials | `true` |
 | `early_commit_sec` | early_commit_sec | early_commit_sec | `8.0` |
 | `early_commit_guard_sec` | early_commit_guard_sec | early_commit_guard_sec | `1.0` |
@@ -121,7 +117,7 @@ Python / C++ / 部品の既定の食い違い・設定ファイルが既定を�
 | `early_commit_force_factor` | early_commit_force_factor | early_commit_force_factor | `1.5` |
 | `partial_interval_sec` | partial_interval_sec | partial_interval_sec | `0.2` |
 | `partial_clock` | partial_clock | partial_clock | `wall` |
-| `partial_growth` | partial_growth | — | `0.0` |
+| `partial_growth` | partial_growth | partial_growth | `0.0` |
 | `partial_max_duty` | partial_max_duty | partial_max_duty | `0.3` |
 | `short_text_min_logprob` | short_text_min_logprob | short_text_min_logprob | `-0.5` |
 | `short_text_max_chars` | short_text_max_chars | short_text_max_chars | `3` |
@@ -140,18 +136,19 @@ Python / C++ / 部品の既定の食い違い・設定ファイルが既定を�
 | `sentence_commit_guard_sec` | sentence_commit_guard_sec | sentence_commit_guard_sec | `0.6` |
 | `sentence_commit_logodds` | sentence_commit_logodds | sentence_commit_logodds | `2.0` |
 | `sentence_commit_min_evidence` | sentence_commit_min_evidence | sentence_commit_min_evidence | `30` |
-| `parallel_workers` | parallel_workers | — | `1` |
+| `parallel_workers` | parallel_workers | parallel_workers | `1` |
 | `punctuation` | punctuation | punctuation | `model` |
 | `punct_model_path` | punct_model_path | punct_model | `configs/punct_ja_conv.bin` |
 | `dictionary_path` | dictionary_path | dictionary | `""` |
 | `hotwords_score` | hotwords_score | hotwords_score | `4.0` |
 | `max_active_paths` | max_active_paths | max_active_paths | `8` |
 | `debug` | debug | AsrConfig.debug | `false` |
-| `llm.context` | llm_context | — | `false` |
-| `llm.low_logprob` | llm_context_low_logprob | — | `-1.0` |
+| `llm.context` | llm_context | llm_context | `false` |
+| `llm.low_logprob` | llm_context_low_logprob | llm_low_logprob | `-1.0` |
 | `llm.reading` | llm_context_reading | — | `auto` |
 | `diarization.pause_change_threshold` | — | pause_change_threshold | `0.0` |
 | `diarization.relabel_min_cluster_sec` | — | relabel_min_cluster_sec | `15.0` |
 | `diarization.trim_silence_db` | — | trim_silence_db | `30.0` |
 | `turns.max_gap_seconds` | — | max_gap_seconds | `3.0` |
 | `turns.max_turn_seconds` | — | max_turn_seconds | `60.0` |
+| `polish.idle_unload_sec` | — | polish_idle_unload_sec | `45.0` |

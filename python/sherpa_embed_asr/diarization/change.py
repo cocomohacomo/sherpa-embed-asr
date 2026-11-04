@@ -82,10 +82,8 @@ class _ChangeMixin:
         hop = max(1, int(cfg.change_hop_sec * sr))
         min_piece = int(cfg.min_piece_sec * sr)
         can_split = cfg.change_detection and n >= max(2 * min_piece, win + hop)
-        # Overlap windows only pay off once two partners exist.
         # Stateless (thread-safe): do not consult prototypes here.
-        want_ov = cfg.overlap_detection and n >= win + hop
-        if self._embedder is None or win <= 0 or not (can_split or want_ov):
+        if self._embedder is None or win <= 0 or not can_split:
             return [(0, n)], [None], [], None
 
         starts = list(range(0, n - win + 1, hop))

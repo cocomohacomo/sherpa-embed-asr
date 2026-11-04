@@ -5,7 +5,8 @@ LLM（ローカル GGUF / ONNX、クラウド API など）で書き起こしの
 **出力のみ**: エンジンへの戻り値・修正の受け口は無く、確定文・書き起こし（`engine.transcript`）はエンジン側では変わらない。
 LLM の実行・プロンプト・モデル選択・結果の扱い（表示・保存・差し替え）はすべて利用側が行う。
 
-既定は OFF（`llm_context=false`）。OFF のときイベントは一切変わらない。現在は Python 実装のみ（C ABI / C# は次段階）。
+既定は OFF（`llm_context=false`）。OFF のときイベントは一切変わらない。
+Python エンジンと C++ エンジン（C ABI / C#）の両方が同じレコードを出す（`tests/test_native_engine.py` で一致を確認）。
 
 ## 有効化
 ```json
@@ -80,6 +81,12 @@ ReazonSpeech 400 発話（CER 13.28 %）の誤り 1,229 字の内訳: 読みが�
 `t0`〜`t1` の音声を音声 LLM で聞き直す方式（欠落・聞き間違いにも届く）。自由な書き換えは CER を悪化させやすい。
 再現: `eval corpus run --dump <dir>` のあと `eval errors --dump <dir>/run_snrnone`（docs/EVAL.md）。
 
+## C ABI / C#
+- オプション `llm_context=1`、`llm_low_logprob=-1.0`（設定ファイルの `llm.context` / `llm.low_logprob`）。
+- `ASR_EVENT_LLM_CONTEXT`（= 10、C# `AsrEventType.LlmContext`）: 各 `final` の直後に 1 件、`text` に `llm_context` の JSON。
+  `id` は 1 から連番（`reset` でも戻らない）。出力のみで、修正を戻す関数は設けない。
+- `asr_engine_llm_session_json`（C# `AsrEngine.LlmSessionJson()`）: `llm_session` の JSON。ホストが最初に一度送る。
+- かな読み（`reading`）は C++ では `null`。ホストが付ける（Python の `NativeStreamingAsr` は `llm.reading` に従い pykakasi で付ける）。
+
 ## 次段階（未実装）
-- C ABI: `ASR_EVENT_LLM_CONTEXT`（`text` に上記 JSON。出力のみで、修正を戻す関数は設けない）、C# の同等イベント。
 - 会話の文脈（直前の確定）を含めた LLM 呼び出しの参照実装（`polish` の非同期ワーカーの流用）と、その評価コマンド。

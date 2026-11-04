@@ -61,6 +61,7 @@ add_library(sherpa_embed_asr SHARED
   src/engine.cpp
   src/engine_options.cpp
   src/c_api.cpp
+  src/llm_context.cpp
   src/config.cpp
   src/diarization.cpp
   src/segmentation.cpp

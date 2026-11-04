@@ -298,8 +298,10 @@ const char* PolishSystemPrompt(AsrPolishLevel level) {
 
 PolishRuntime::~PolishRuntime() { Shutdown(); }
 
-bool PolishRuntime::Init(Engine* engine) {
+bool PolishRuntime::Init(Engine* engine, bool lazy_unload, double idle_unload_sec) {
   engine_ = engine;
+  lazy_unload_ = lazy_unload;
+  idle_unload_sec_ = idle_unload_sec;
   const std::string root = DetectInstallRoot();
   server_bin_ = DetectLlamaServer(root);
   gguf_path_ = DetectGguf(root);
@@ -361,6 +363,13 @@ void PolishRuntime::WorkerMain() {
         break;
       }
       if (queue_.empty()) {
+        /* python _maybe_unload_idle: free the LLM's memory when unused */
+        if (lazy_unload_ && used_ &&
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - last_used_).count() >=
+                idle_unload_sec_) {
+          StopServerLocked();
+          used_ = false;
+        }
         continue;
       }
       job = std::move(queue_.front());
@@ -398,6 +407,11 @@ void PolishRuntime::WorkerMain() {
     (void)job;
     err = "polish runtime is Windows-primary in this build";
 #endif
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      last_used_ = std::chrono::steady_clock::now();
+      used_ = true;
+    }
     if (engine_) {
       engine_->EmitPolished(job.level, out, job.text, job.t0, job.t1, err);
     }

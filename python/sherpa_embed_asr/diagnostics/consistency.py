@@ -9,9 +9,10 @@ placed in the reference turn its time stamp falls in:
 * ``label_wrong_char_rate`` (live / after the final relabel): characters
   whose final's label, mapped to the reference speaker it most often covers
   in that file, differs from the turn they lie in;
-* ``zero_text_pieces``: decoded speaker pieces with no text (they still
-  register a speaker), ``speakers_without_text``: labels that never get any
-  text (phantom speakers).
+* ``zero_text_pieces``: decoded speaker pieces with no text (no events);
+  ``speakers``: speaker ids issued, ``speakers_without_text``: issued ids
+  that carry no text, live or after the final relabel (phantom speakers; a
+  speaker only text-less pieces created is retracted).
 
 Usage::
 
@@ -77,7 +78,6 @@ def run_file(wav: Path, cfg: Any) -> Counter:
     turns = json.loads(wav.with_suffix(".json").read_text(encoding="utf-8"))
     finals: list[dict] = []
     relabel: list[dict] = []
-    labeled, voiced = set(), set()
     c: Counter = Counter()
 
     def on_event(ev: dict) -> None:
@@ -88,17 +88,16 @@ def run_file(wav: Path, cfg: Any) -> Counter:
 
     def on_job(job: Any) -> None:
         for p in job.pieces:
-            labeled.add(p.speaker)
             c["pieces"] += 1
-            if (p.text or "").strip():
-                voiced.add(p.speaker)
-            else:
+            if not (p.text or "").strip():
                 c["zero_text_pieces"] += 1
 
-    stream(cfg, read_wav_mono(wav, cfg.sample_rate), on_event=on_event, on_job=on_job)
+    issued = stream(cfg, read_wav_mono(wav, cfg.sample_rate), on_event=on_event, on_job=on_job)
     c.update(score_file(turns, finals, relabel))
-    c["speakers"] += len(labeled - {None})
-    c["speakers_without_text"] += len((labeled - voiced) - {None})
+    voiced = {f.get("spk_id") for f in finals}
+    voiced |= {apply_relabel(f["speech_t0"], f["speech_t1"], f.get("spk_id"), relabel) for f in finals}
+    c["speakers"] += len(issued)
+    c["speakers_without_text"] += len(set(issued) - voiced)
     return c
 
 

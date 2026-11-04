@@ -19,25 +19,6 @@ from .audio import _clip_ov, _l2_normalize
 class _OverlapMixin:
     """Methods only; mixed into OnlineSpeakerClusterer."""
 
-    def _mixture(self, sims: np.ndarray) -> Optional[tuple[int, int]]:
-        """Indices (best, second) when ``sims`` looks like two voices."""
-        cfg = self.config
-        if not cfg.overlap_detection or sims.size < 2:
-            return None
-        ok = [
-            i
-            for i, p in enumerate(self._prototypes)
-            if p.weight >= cfg.overlap_min_speaker_sec and np.any(p.centroid)
-        ]
-        if len(ok) < 2:
-            return None
-        order = sorted(ok, key=lambda i: float(sims[i]), reverse=True)
-        i1, i2 = order[0], order[1]
-        s1, s2 = float(sims[i1]), float(sims[i2])
-        if s2 >= cfg.overlap_min_sim and (s1 - s2) <= cfg.overlap_margin:
-            return i1, i2
-        return None
-
     def try_load_segmentation_model(self, path: str | Path) -> bool:
         """Load pyannote segmentation-3.0 (NumPy forward; no extra deps)."""
         path = Path(path)
@@ -202,49 +183,4 @@ class _OverlapMixin:
             out.append(piece._replace(start=cursor, end=piece.end, overlaps=_clip_ov(piece.overlaps, cursor, piece.end)))
         if pi >= 0:
             self._touch_proto(pi, t0 + piece.end / sr)
-        return out
-
-    def _window_overlaps(
-        self,
-        pieces: list[SpeakerPiece],
-        starts: list[int],
-        w_embs: np.ndarray,
-        sr: int,
-    ) -> list[SpeakerPiece]:
-        """Flag windows whose embedding mixes the piece speaker + another."""
-        cfg = self.config
-        win = int(cfg.change_window_sec * sr)
-        hop = max(1, int(cfg.change_hop_sec * sr))
-        idx = {p.spk_id: i for i, p in enumerate(self._prototypes)}
-        found: dict[int, list[tuple[int, int, str]]] = {}
-        for s, emb in zip(starts, w_embs):
-            center = s + win // 2
-            k = next(
-                (j for j, p in enumerate(pieces) if p.start <= center < p.end),
-                -1,
-            )
-            if k < 0 or pieces[k].overlaps:
-                continue
-            primary = idx.get(pieces[k].speaker, -1)
-            pair = self._mixture(self._similarities(_l2_normalize(emb)))
-            if pair is None or primary not in pair:
-                continue
-            other = pair[1] if pair[0] == primary else pair[0]
-            lo = max(pieces[k].start, s + (win - hop) // 2)
-            hi = min(pieces[k].end, s + (win + hop) // 2)
-            if hi > lo:
-                found.setdefault(k, []).append(
-                    (lo, hi, self._prototypes[other].spk_id)
-                )
-        if not found:
-            return pieces
-        out = list(pieces)
-        for k, ranges in found.items():
-            merged: list[tuple[int, int, str]] = []
-            for lo, hi, spk in sorted(ranges):
-                if merged and merged[-1][2] == spk and lo <= merged[-1][1]:
-                    merged[-1] = (merged[-1][0], max(hi, merged[-1][1]), spk)
-                else:
-                    merged.append((lo, hi, spk))
-            out[k] = out[k]._replace(overlaps=tuple(merged))
         return out

@@ -57,6 +57,23 @@ struct EngineOptionsNative {
   /* wall clock: partial decodes <= this share of wall time (python
    * partial_max_duty); 0 or >= 1 = fixed partial_interval_sec cadence */
   double partial_max_duty{};
+  /* python partial_growth: > 0 = the next partial of the same open
+   * utterance also waits until it is (1 + growth) x as long */
+  double partial_growth{};
+  /* polish LLM server: lazy_unload = stop it after polish_idle_unload_sec
+   * without a request (python PolishConfig.residency / idle_unload_sec) */
+  bool polish_lazy_unload{};
+  double polish_idle_unload_sec{};
+  /* LLM interface (python llm_context / llm_context_low_logprob): one
+   * ASR_EVENT_LLM_CONTEXT JSON record after every final (output only;
+   * docs/LLM_INTERFACE.md). The kana reading is the host's. */
+  bool llm_context{};
+  /* python parallel_workers: 1 = finals on the caller's thread (push_pcm
+   * returns after them); anything else = one worker thread makes them in
+   * stream order (push_pcm returns at once, partials skip while finals
+   * wait). The C++ engine does not decode pieces in parallel. */
+  int32_t parallel_workers{};
+  double llm_low_logprob{};
   /* python short_text_min_logprob / short_text_max_chars: drop an ASR result
    * of <= max chars whose mean token log-prob is below min (noise heard as
    * 「うん」). Needs ys_log_probs in the sherpa C API; >= 0 = off. */

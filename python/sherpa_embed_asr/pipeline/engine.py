@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Callable, Optional
 
 import numpy as np
 
-from ..community1 import Community1OnlineLabeler
 from ..diarization import OnlineSpeakerClusterer
 from ..errors import (
     DIAGNOSTIC_CODES,
@@ -51,7 +50,7 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
     metrics: RtfAccumulator = field(init=False)
     provider_used: str = field(default="", init=False)
     fell_back_to_cpu: bool = field(default=False, init=False)
-    diarizer: Optional[OnlineSpeakerClusterer | Community1OnlineLabeler] = (
+    diarizer: Optional[OnlineSpeakerClusterer] = (
         field(default=None, init=False, repr=False)
     )
     polish_worker: Optional[LlmPolishWorker] = field(
@@ -97,6 +96,15 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
     _buffer_start: int = field(default=0, init=False)
     _vad_fed: int = field(default=0, init=False)
     _speech_started: bool = field(default=False, init=False)
+    # Forced VAD cuts (max_speech_sec, see _feed_vad): sherpa-onnx 2.x does not
+    # split long speech itself, its buffer only shrinks at a segment end.
+    _vad_seg_from: int = field(default=-1, init=False, repr=False)
+    _vad_cut_ends: list = field(default_factory=list, init=False, repr=False)
+    _vad_cut_watch: bool = field(default=False, init=False, repr=False)
+    _vad_cut_ended: int = field(default=-1, init=False, repr=False)
+    _vad_last_cut: int = field(default=-1, init=False, repr=False)
+    _continue_from: int = field(default=-1, init=False, repr=False)
+    _vad_hard_cut: int = field(default=-1, init=False, repr=False)
     _partial_t0: float = field(default=0.0, init=False)
     _last_partial_wall: float = field(default=0.0, init=False, repr=False)
     # Early commit (Phase 14): samples before this were already finalized.
@@ -123,6 +131,10 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         )
         self.turn_merger = SpeakerTurnMerger(self.config.turn_options())
         self.diarizer = build_diarizer(self.config, self.diarization_warnings)
+        if isinstance(self.diarizer, OnlineSpeakerClusterer):
+            # Merge for the soft cap after a job's text-less speakers are
+            # retracted (stages._retract_textless_speakers).
+            self.diarizer.defer_soft_cap = True
         for w in self.diarization_warnings:
             code, _, msg = w.partition(": ")
             self._record_diagnostic(Diagnostic(code, msg, "diarization"))
@@ -268,39 +280,30 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         seg_loaded = False
         dia_backend = "off"
         if self.diarizer is not None:
-            if isinstance(self.diarizer, Community1OnlineLabeler):
-                dia_backend = self.diarizer.backend_name
-                emb_loaded = bool(self.diarizer._ready)
-                if self.config.embedding_model:
-                    self.diarizer.try_load_embedding_model(
-                        self.config.embedding_model
-                    )
-            else:
-                dia_backend = "embedding"
-                if self.config.embedding_model:
-                    emb_loaded = self.diarizer.try_load_embedding_model(
-                        self.config.embedding_model
-                    )
-                cfg_d = self.diarizer.config
-                if (
+            dia_backend = "embedding"
+            if self.config.embedding_model:
+                emb_loaded = self.diarizer.try_load_embedding_model(
+                    self.config.embedding_model
+                )
+            cfg_d = self.diarizer.config
+            if (
+                self.config.segmentation_model
+                and (cfg_d.seg_overlap or cfg_d.seg_aizuchi)
+            ):
+                seg_loaded = self.diarizer.try_load_segmentation_model(
                     self.config.segmentation_model
-                    and (cfg_d.seg_overlap or cfg_d.seg_aizuchi)
-                ):
-                    seg_loaded = self.diarizer.try_load_segmentation_model(
-                        self.config.segmentation_model
+                )
+                if not seg_loaded:
+                    msg = (
+                        "overlap/aizuchi off "
+                        f"({self.config.segmentation_model})"
                     )
-                    if not seg_loaded:
-                        msg = (
-                            "overlap/aizuchi off "
-                            f"({self.config.segmentation_model})"
-                        )
-                        self.diarization_warnings.append(
-                            f"segmentation_missing: {msg}"
-                        )
-                        self._record_diagnostic(
-                            Diagnostic("segmentation_missing", msg, "diarization")
-                        )
-
+                    self.diarization_warnings.append(
+                        f"segmentation_missing: {msg}"
+                    )
+                    self._record_diagnostic(
+                        Diagnostic("segmentation_missing", msg, "diarization")
+                    )
         polish_ready = False
         polish_stages = resolve_stages(
             self.config.polish_level, self.config.polish.stages
@@ -342,12 +345,10 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
             self._emit(self.llm_session())
 
     def _workers(self) -> int:
-        """Effective pool size (community-1 labeler is not thread-safe)."""
+        """Effective pool size (0 = auto: cores - 1, at most 4)."""
         n = int(self.config.parallel_workers)
         if n <= 0:
             n = max(1, min(4, (os.cpu_count() or 2) - 1))
-        if isinstance(self.diarizer, Community1OnlineLabeler):
-            return 1
         return n
 
     @property
@@ -370,10 +371,19 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         return self._ring.end
 
     def _ring_capacity(self) -> int:
-        """Max utterance + both pads + pre-roll (bounded RSS)."""
-        pad = float(self.config.vad_speech_pad_sec)
-        sec = float(self.config.max_speech_sec) + 2.0 * pad + 2.0
-        return int(sec * float(self.config.sample_rate))
+        """Longest open utterance + both pads + pre-roll (bounded RSS).
+
+        The open utterance is bounded by the VAD cut (max_speech_sec) and,
+        when early commits run, by their forced cut (factor x
+        early_commit_sec, 12 s by default): with max_speech_sec below that
+        the ring dropped the head of long utterances."""
+        cfg = self.config
+        pad = float(cfg.vad_speech_pad_sec)
+        longest = float(cfg.max_speech_sec)
+        if float(cfg.early_commit_sec) > 0 and float(cfg.early_commit_force_factor) > 0:
+            longest = max(longest, float(cfg.early_commit_force_factor) * float(cfg.early_commit_sec))
+        sec = longest + 2.0 * pad + 2.0
+        return int(sec * float(cfg.sample_rate))
 
 
     def _decode(
@@ -501,14 +511,7 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         if chunk.size == 0:
             return
         sr = float(self.config.sample_rate)
-        abs_t0 = self._ring.end / sr
         self._ring.append(chunk)
-        # Feed community-1 streaming diarizer with absolute-time PCM.
-        if isinstance(self.diarizer, Community1OnlineLabeler):
-            try:
-                self.diarizer.accept_pcm(chunk, absolute_t0=abs_t0)
-            except Exception:  # noqa: BLE001 — fail-open like assign()
-                pass
         window = self.WINDOW
         end = self._ring.end
 
@@ -516,11 +519,13 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
             self._vad.accept_waveform(
                 self._ring.slice(self._vad_fed, self._vad_fed + window)
             )
-            if (not self._speech_started) and self._vad.is_speech_detected():
+            detected = self._vad.is_speech_detected()
+            if (not self._speech_started) and detected:
                 self._speech_started = True
                 self._partial_t0 = self._vad_fed / sr
                 self._last_partial_wall = 0.0
             self._vad_fed += window
+            self._limit_vad_segment(detected)
 
         if not self._speech_started:
             # Keep enough pre-roll for onset; old 10*window (~0.2s) clipped JA.
@@ -566,7 +571,29 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
             core_start = int(getattr(seg, "start", 0))
             core_end = core_start + raw.size
             self._vad.pop()
+            forced = core_end in self._vad_cut_ends
+            if forced:
+                self._vad_cut_ends.remove(core_end)
+                if self._continues_across_vad_cut():
+                    # Not an utterance end: the open utterance goes on (early
+                    # commits keep finalizing it); the next segment closes it.
+                    if self._continue_from < 0:
+                        self._continue_from = core_start
+                    continue
+            fallback = raw
+            if self._continue_from >= 0:
+                # Closes an utterance that began before a forced VAD cut: the
+                # ring holds it (early commits bound the open part).
+                core_start, fallback = self._continue_from, None
+                self._continue_from = -1
             pad_start = max(0, core_start - pad)
+            pad_end = core_end + pad
+            if core_start == self._vad_hard_cut:
+                pad_start = core_start  # the other side of a hard cut: no overlap
+                self._vad_hard_cut = -1
+            if forced:
+                pad_end = core_end  # hard cut (no early commit): no overlap either
+                self._vad_hard_cut = core_end
             if self._committed > core_start:
                 # Head already finalized by early commit: only the rest.
                 raw = raw[min(raw.size, self._committed - core_start) :]
@@ -578,11 +605,64 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
                     core_start,
                     core_end,
                     pad_start,
-                    core_end + pad,
-                    fallback=raw,
+                    pad_end,
+                    fallback=fallback,
                 )
             self._buffer_start = self._ring.end
             self._speech_started = False
+        if self._vad_cut_ended >= 0 and not self._vad_cut_ends:
+            cut, self._vad_cut_ended = self._vad_cut_ended, -1
+        else:
+            cut = -1
+        if cut >= 0 and self._continue_from >= 0:
+            # Speech stopped right at a forced cut: close the open utterance.
+            start, self._continue_from = self._continue_from, -1
+            pad_start = max(0, start - pad)
+            if self._committed > start:
+                start = self._committed
+                pad_start = self._take_preroll(start)
+            self._preroll_from = -1
+            if cut > start:
+                self._finalize_span(start, cut, pad_start, cut + pad)
+            self._buffer_start = self._ring.end
+            self._speech_started = False
+
+    def _continues_across_vad_cut(self) -> bool:
+        """Early commits (with a forced cut) bound the open utterance, so a
+        forced VAD cut need not end it; without them the cut is a hard split
+        (the documented max_speech_sec behaviour) so the ring keeps up."""
+        cfg = self.config
+        return float(cfg.early_commit_sec) > 0 and float(cfg.early_commit_force_factor) > 0
+
+    def _limit_vad_segment(self, detected: bool) -> None:
+        """Cut the VAD's open segment at max_speech_sec (after each window).
+
+        sherpa-onnx 2.x does not split long speech (past max_speech_duration
+        it only raises the threshold): its buffer, trimmed only at a segment
+        end, outgrew its capacity ("Overflow! ... Increase capacity", every
+        ~10th ReazonSpeech segment > 20 s, up to 47 s at SNR 10) and grows
+        without bound in endless speech-like noise, copying the whole segment
+        every 32 ms. flush() emits the segment so far and frees the buffer;
+        the next window starts a new segment exactly at the cut.
+        """
+        if self._vad_cut_watch:
+            # First window after a forced cut: does the speech go on?
+            self._vad_cut_watch = False
+            if not detected:
+                self._vad_cut_ended = self._vad_last_cut
+        if not detected:
+            self._vad_seg_from = -1
+            return
+        if self._vad_seg_from < 0:
+            self._vad_seg_from = self._vad_fed - self.WINDOW
+            return
+        limit = int(float(self.config.max_speech_sec) * float(self.config.sample_rate))
+        if limit > 0 and self._vad_fed - self._vad_seg_from >= limit:
+            self._vad.flush()
+            self._vad_cut_ends.append(self._vad_fed)  # a forced segment ends at the fed edge
+            self._vad_last_cut = self._vad_fed
+            self._vad_cut_watch = True
+            self._vad_seg_from = -1
 
     def _partial_decode(self, start: int, end: int) -> None:
         """Decode the open utterance; keep its tokens for sentence commit."""
@@ -678,11 +758,6 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
 
     def _flush_finish(self) -> None:
         if self.diarizer is not None:
-            if isinstance(self.diarizer, Community1OnlineLabeler):
-                try:
-                    self.diarizer.finalize()
-                except Exception:  # noqa: BLE001 — fail-open
-                    pass
             for turn_ev in self.turn_merger.close_open():
                 self._emit(turn_ev.to_dict())
             if self.config.relabel_on_flush:
@@ -720,6 +795,13 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         self._last_partial_len = 0
         self._vad_fed = 0
         self._speech_started = False
+        self._vad_seg_from = -1
+        self._vad_cut_ends = []
+        self._vad_cut_watch = False
+        self._vad_cut_ended = -1
+        self._vad_last_cut = -1
+        self._continue_from = -1
+        self._vad_hard_cut = -1
         self._partial_t0 = 0.0
         self._last_partial_wall = 0.0
         self._last_partial_cost = 0.0

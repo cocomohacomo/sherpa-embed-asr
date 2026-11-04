@@ -10,6 +10,7 @@
 #include "sherpa_embed_asr/install_root.hpp"
 #include "sherpa_embed_asr/config.hpp"
 #include "engine_options.hpp"
+#include "llm_context.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 
 #ifndef SHERPA_EMBED_ASR_HAS_SHERPA
@@ -56,6 +57,17 @@ std::string JoinPath(const std::string& dir, const std::string& name) {
 #else
   return dir + "/" + name;
 #endif
+}
+
+/* Characters the short-text filter counts: python len(normalize_for_cer(t))
+ * = NFKC, then without 、。「」『』・ whitespace , . ! ? ！ ？ … and - ー.
+ * PlainChars keeps the long-vowel mark and hyphens, so 「アウェー」 was 4
+ * here and 3 in python (dropped there, kept here). */
+int32_t ShortTextLength(const std::string& text) {
+  int32_t n = 0;
+  for (char32_t c : PlainChars(text))
+    if (c != U'ー' && c != U'ｰ' && c != U'-' && c != U'－') ++n;
+  return n;
 }
 
 bool FileExists(const std::string& path) {
@@ -139,6 +151,16 @@ struct Engine::Impl {
   std::u32string partial_chars;
   std::vector<float> partial_times;
   bool speech_started = false;
+  int64_t last_partial_start = -1; /* python _last_partial_start / _len */
+  double last_partial_len = 0.0;
+  /* Forced VAD cuts (python _limit_vad_segment / _vad_* fields). */
+  int64_t vad_seg_from = -1;
+  std::vector<int64_t> vad_cut_ends;
+  bool vad_cut_watch = false;
+  int64_t vad_cut_ended = -1;
+  int64_t vad_last_cut = -1;
+  int64_t continue_from = -1;
+  int64_t vad_hard_cut = -1;
   double partial_t0 = 0.0;
   std::chrono::steady_clock::time_point partial_clock{};
   float rtf_warn = 1.2f;
@@ -151,6 +173,7 @@ struct Engine::Impl {
 Engine::Engine() = default;
 
 Engine::~Engine() {
+  StopWorker();
   if (polish_) {
     polish_->Shutdown();
     polish_.reset();
@@ -173,6 +196,7 @@ double Engine::Rtf() const {
 }
 
 void Engine::SetCallback(AsrEventCallback callback, void* user_data) {
+  std::lock_guard<std::mutex> lock(emit_mu_); /* the worker may be emitting */
   callback_ = callback;
   user_data_ = user_data;
 }
@@ -191,6 +215,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   const char* options = prep.options.c_str();
   std::string unknown;
   ParseOptions(options, &impl_->opt, &unknown);
+  async_ = impl_->opt.parallel_workers != 1;
   /* Relative paths resolve against the install root, not the host cwd. */
   impl_->root = DiscoverInstallRoot(impl_->opt.root);
   auto R = [&](const std::string& p) { return ResolveUnder(impl_->root, p); };
@@ -209,8 +234,13 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   impl_->provider = (config.provider && config.provider[0] != '\0') ? config.provider : kDefaultProvider;
   impl_->rtf_warn = config.rtf_warn_threshold > 0.f ? config.rtf_warn_threshold : 1.2f;
   const float max_speech = config.max_speech_sec > 0.f ? config.max_speech_sec : 20.f;
+  /* Longest open utterance: the VAD cut, or the forced early commit
+   * (python _ring_capacity); max_speech_sec below it dropped the head. */
+  double longest = max_speech;
+  if (impl_->opt.early_commit_sec > 0.0 && impl_->opt.early_commit_force_factor > 0.0)
+    longest = std::max(longest, impl_->opt.early_commit_force_factor * impl_->opt.early_commit_sec);
   impl_->ring.SetCapacity(static_cast<int64_t>(
-      (max_speech + 2.0 * impl_->opt.speech_pad_sec + 2.0) * kSampleRate));
+      (longest + 2.0 * impl_->opt.speech_pad_sec + 2.0) * kSampleRate));
   impl_->merger = SpeakerTurnMergerNative(impl_->opt.turns);
 
   if (!FileExists(impl_->vad_path)) {
@@ -246,6 +276,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     dopt.embedding_model = impl_->opt.embedding_model;
     dopt.segmentation_model = impl_->opt.segmentation_model;
     diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
+    diarizer_->SetDeferSoftCap(true); /* merge after retraction (FinalizeAudio) */
     diarizer_->LoadModels(&warn);
   } else {
     diarizer_.reset();
@@ -314,7 +345,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
 
   if (config.polish_level != ASR_POLISH_OFF && PolishAssetsAvailable()) {
     polish_ = std::make_unique<PolishRuntime>();
-    if (!polish_->Init(this)) polish_.reset();
+    if (!polish_->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) polish_.reset();
   }
   AsrEvent ready{};
   ready.type = ASR_EVENT_METRICS;
@@ -341,7 +372,7 @@ bool Engine::RequestPolish(AsrPolishLevel level,
       return false;
     }
     polish_ = std::make_unique<PolishRuntime>();
-    if (!polish_->Init(this)) {
+    if (!polish_->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) {
       polish_.reset();
       return false;
     }
@@ -370,6 +401,7 @@ void Engine::EmitPolished(AsrPolishLevel level,
 }
 
 void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
+  auto lock = WorkLock();
   if (!diarizer_) {
     DiarizationOptions dopt;
     dopt.sample_rate = kSampleRate;
@@ -378,10 +410,29 @@ void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
   diarizer_->SetSoftCap(max_prototypes);
 }
 
-int32_t Engine::DiarizationSpeakerCount() const { return diarizer_ ? diarizer_->SpeakerCount() : 0; }
+int32_t Engine::DiarizationSpeakerCount() const {
+  std::unique_lock<std::recursive_mutex> lk(work_mu_, std::try_to_lock);
+  if (lk.owns_lock()) return diarizer_ ? diarizer_->SpeakerCount() : 0;
+  std::lock_guard<std::mutex> g(stats_mu_); /* the worker is inside a final */
+  return speakers_pub_;
+}
+
+EngineStats Engine::StatsSnapshot() const {
+  std::unique_lock<std::recursive_mutex> lk(work_mu_, std::try_to_lock);
+  if (lk.owns_lock()) return stats_;
+  std::lock_guard<std::mutex> g(stats_mu_);
+  return published_;
+}
+
+void Engine::PublishStats() {
+  std::lock_guard<std::mutex> g(stats_mu_);
+  published_ = stats_;
+  speakers_pub_ = diarizer_ ? diarizer_->SpeakerCount() : 0;
+}
 
 std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
-                           std::vector<float>* char_times) {
+                           std::vector<float>* char_times, std::vector<AsrToken>* tokens) {
+  if (tokens) tokens->clear();
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   (void)audio;
   (void)n;
@@ -420,8 +471,7 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
   bool dropped = false;
 #if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
   if (r && r->ys_log_probs && r->count > 0 && impl_->opt.short_text_min_logprob < 0.0 &&
-      static_cast<int32_t>(PlainChars(text).size()) <= impl_->opt.short_text_max_chars &&
-      !PlainChars(text).empty()) {
+      ShortTextLength(text) <= impl_->opt.short_text_max_chars && ShortTextLength(text) > 0) {
     double sum = 0.0;
     for (int32_t i = 0; i < r->count; ++i) sum += r->ys_log_probs[i];
     if (sum / r->count < impl_->opt.short_text_min_logprob) {
@@ -438,6 +488,22 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
       ts.push_back(std::max(0.f, r->timestamps[i] - lead_sec));
     }
     *char_times = CharStartTimes(toks, ts);
+  }
+  /* python _run_asr_detail tokens: (token, start - lead, logprob) */
+  if (tokens && !dropped && r && r->timestamps && r->tokens_arr) {
+    const double lead = static_cast<double>(lead_n) / kSampleRate;
+    for (int32_t i = 0; i < r->count; ++i) {
+      AsrToken t;
+      t.text = r->tokens_arr[i] ? r->tokens_arr[i] : "";
+      t.t = std::max(0.0, static_cast<double>(r->timestamps[i]) - lead);
+#if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
+      if (r->ys_log_probs) {
+        t.has_logprob = true;
+        t.logprob = r->ys_log_probs[i];
+      }
+#endif
+      tokens->push_back(std::move(t));
+    }
   }
   SherpaOnnxDestroyOfflineRecognizerResult(r);
   SherpaOnnxDestroyOfflineStream(stream);
@@ -500,19 +566,29 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   double wall = 0.0;
   std::vector<float> times;
   std::string raw;
+  const bool llm = impl_->opt.llm_context;
+  std::vector<AsrToken> own_tokens;
+  const std::vector<AsrToken>* tokens = &own_tokens;
   if (pre) {
     raw = pre->text;
     times = pre->times;
     wall = pre->wall;
+    tokens = &pre->tokens;
   } else {
-    raw = RunAsr(audio, n, &wall, &times);
+    raw = RunAsr(audio, n, &wall, &times, llm ? &own_tokens : nullptr);
   }
   std::string text;
   /* Same order as python _postprocess_text. */
   const TermDictionaryNative& dict = impl_->dictionary;
-  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end));
-  else if (impl_->opt.punctuation >= 1 && !cut_end) text = PunctuateRule(dict.Apply(raw));
-  else text = dict.Apply(TrimAscii(raw));
+  std::vector<DictEdit> edits;
+  std::vector<DictEdit>* ed = llm ? &edits : nullptr;
+  const auto punct_t0 = std::chrono::steady_clock::now();
+  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end), ed);
+  else if (impl_->opt.punctuation >= 1 && !cut_end) text = PunctuateRule(dict.Apply(raw, ed));
+  else text = dict.Apply(TrimAscii(raw), ed);
+  if (impl_->opt.punctuation >= 1)
+    stats_.punctuation_wall_sec +=
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - punct_t0).count();
   if (impl_->opt.numerals_digits) text = ConvertNumerals(text);
   const double audio_sec = static_cast<double>(n) / kSampleRate;
   stats_.audio_sec_total += audio_sec;
@@ -581,6 +657,39 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   tseg.backchannel = bc;
   transcript_.AddFinal(std::move(tseg));
   Emit(ev);
+  if (llm) {
+    /* python _emit_llm_context: right after its final (same id) */
+    LlmFinal f;
+    f.id = ++llm_final_id_;
+    f.t0 = t0;
+    f.t1 = t1;
+    f.speech_t0 = speech_t0;
+    f.speech_t1 = speech_t1;
+    f.speaker = diarizer_ ? &spk : nullptr;
+    f.overlapped = !ov_t.empty();
+    f.backchannel = bc;
+    f.cut_end = cut_end;
+    f.text = text;
+    f.raw_text = raw;
+    f.tokens = tokens;
+    f.token_t0 = t0;
+    f.low_logprob = impl_->opt.llm_low_logprob;
+    f.edits = std::move(edits);
+    f.punctuation = impl_->opt.punctuation == 2 ? "model" : (impl_->opt.punctuation == 1 ? "rule" : "off");
+    f.numerals = impl_->opt.numerals_digits ? "digits" : "kanji";
+    const std::string json = LlmContextJson(f);
+    AsrEvent le{};
+    le.type = ASR_EVENT_LLM_CONTEXT;
+    le.text = json.c_str();
+    le.t0_sec = t0;
+    le.t1_sec = t1;
+    le.speech_t0_sec = speech_t0;
+    le.speech_t1_sec = speech_t1;
+    le.spk_id = ev.spk_id;
+    le.turn_index = -1;
+    le.speaker_count = speaker_count;
+    Emit(le);
+  }
 
   if (diarizer_) {
     AsrEvent se = ev;
@@ -638,10 +747,14 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   };
   std::vector<P> pieces;
   int32_t count = 0;
+  std::vector<std::pair<std::string, int32_t>> created;
   if (diarizer_) {
     const double t_core = audio_t0 + c0 / sr;
+    const auto dia_t0 = std::chrono::steady_clock::now();
     const auto labeled = diarizer_->LabelSegment(audio.data() + c0, c1 - c0, t_core);
+    stats_.diarization_wall_sec += std::chrono::duration<double>(std::chrono::steady_clock::now() - dia_t0).count();
     count = diarizer_->SpeakerCount();
+    created = diarizer_->CreatedSpeakers();
     for (size_t k = 0; k < labeled.size(); ++k) {
       const auto& p = labeled[k];
       int32_t sa = p.speech_start, sb = p.speech_end;
@@ -665,7 +778,8 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   std::vector<Decoded> split;
   if (impl_->opt.segment_decode && pieces.size() > 1) {
     Decoded whole;
-    whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times);
+    whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
+                        impl_->opt.llm_context ? &whole.tokens : nullptr);
     if (whole.text.empty() || !whole.times.empty()) {
       split.resize(pieces.size());
       std::vector<std::u32string> texts(pieces.size());
@@ -693,9 +807,64 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
         split[i].text = U32ToUtf8(u.substr(a, b - a));
         split[i].wall = whole.wall * std::max(1, pieces[i].hi - pieces[i].lo) / total;
       }
+      /* tokens follow the characters' start-time rule (python _split_segment) */
+      k = 0;
+      for (const AsrToken& t : whole.tokens) {
+        while (k + 1 < pieces.size() && t.t + impl_->opt.asr_split_shift_sec >= pieces[k].hi / sr) ++k;
+        AsrToken u = t;
+        u.t = t.t - pieces[k].lo / sr;
+        split[k].tokens.push_back(std::move(u));
+      }
     }
   }
-  /* Phase 19 (python _label_job): periodic re-clustering → live prototypes */
+  /* python _retract_textless_speakers: a speaker this job created whose
+   * pieces all decode to nothing is undone before any event (decode the
+   * pieces first; text-less pieces emit nothing anyway). */
+  if (!created.empty()) {
+    if (split.empty()) {
+      split.resize(pieces.size());
+      for (size_t i = 0; i < pieces.size(); ++i)
+        split[i].text = RunAsr(audio.data() + pieces[i].lo, pieces[i].hi - pieces[i].lo, &split[i].wall,
+                               &split[i].times, impl_->opt.llm_context ? &split[i].tokens : nullptr);
+    }
+    int32_t retracted = 0;
+    std::vector<std::pair<std::string, int32_t>> movable = created;
+    for (size_t c = created.size(); c-- > 0;) {
+      const std::string spk = created[c].first;
+      bool voiced = false, partner = false;
+      for (size_t i = 0; i < pieces.size(); ++i) {
+        if (pieces[i].spk == spk && !TrimAscii(split[i].text).empty()) voiced = true;
+        for (const auto& o : pieces[i].ovs)
+          if (o.speaker == spk) partner = true;
+      }
+      if (voiced || partner) continue;
+      std::vector<std::pair<std::string, int32_t>> others;
+      for (const auto& m : movable)
+        if (m.first != spk) others.push_back(m);
+      std::vector<std::pair<std::string, std::string>> renames;
+      if (!diarizer_->Retract(spk, created[c].second, others, &renames)) continue;
+      ++retracted;
+      auto renamed = [&](const std::string& id) {
+        for (const auto& r : renames)
+          if (r.first == id) return r.second;
+        return id;
+      };
+      movable.clear();
+      for (const auto& m : others) movable.emplace_back(renamed(m.first), m.second);
+      for (auto& q : pieces) {
+        q.spk = renamed(q.spk);
+        for (auto& o : q.ovs) o.speaker = renamed(o.speaker);
+      }
+    }
+    count -= retracted;
+  }
+  if (diarizer_) {
+    /* deferred soft-cap merge; counts were taken at labeling */
+    diarizer_->EnforceSoftCapNow();
+    count = std::max(0, std::min(count, diarizer_->SpeakerCount()));
+  }
+  /* Phase 19 (python _live_relabel): periodic re-clustering → live
+   * prototypes, after the retraction (a rebuild makes them non-retractable) */
   std::vector<RelabelSegment> live;
   const bool relabeled = diarizer_ && diarizer_->MaybeLiveRelabel(audio_t0 + c1 / sr, &live);
   for (size_t i = 0; i < pieces.size(); ++i) {
@@ -705,6 +874,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
               split.empty() ? nullptr : &split[i], cut_end || i + 1 < pieces.size());
   }
   if (relabeled) EmitRelabel(live, false);
+  PublishStats();
 }
 
 void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_start,
@@ -718,8 +888,97 @@ void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_star
   } else {
     pad_start = std::max(pad_start, impl_->ring.Start());
   }
-  FinalizeAudio(audio, pad_start / sr, core_start / sr,
-                std::min(core_end, pad_start + static_cast<int64_t>(audio.size())) / sr, cut_end);
+  const double speech_t1 = std::min(core_end, pad_start + static_cast<int64_t>(audio.size())) / sr;
+  if (!async_) {
+    auto lock = WorkLock();
+    FinalizeAudio(audio, pad_start / sr, core_start / sr, speech_t1, cut_end);
+    return;
+  }
+  if (audio.empty()) return;
+  std::unique_lock<std::mutex> lk(q_mu_);
+  if (!worker_.joinable()) {
+    stop_ = false;
+    worker_ = std::thread(&Engine::WorkerMain, this);
+  }
+  /* back-pressure (python max_pending = 32): bounded RAM, nothing dropped */
+  q_cv_.wait(lk, [&] { return inflight_ < 32; });
+  ++inflight_;
+  inflight_samples_ += static_cast<int64_t>(audio.size());
+  FinalJob job;
+  job.audio = std::move(audio);
+  job.audio_t0 = pad_start / sr;
+  job.speech_t0 = core_start / sr;
+  job.speech_t1 = speech_t1;
+  job.cut_end = cut_end;
+  jobs_.push_back(std::move(job));
+  q_cv_.notify_all();
+}
+
+void Engine::WorkerMain() {
+  for (;;) {
+    FinalJob job;
+    {
+      std::unique_lock<std::mutex> lk(q_mu_);
+      q_cv_.wait(lk, [&] { return stop_ || !jobs_.empty(); });
+      if (jobs_.empty()) return; /* stop_ and nothing left */
+      job = std::move(jobs_.front());
+      jobs_.pop_front();
+    }
+    std::string err;
+    try {
+      auto lock = WorkLock();
+      FinalizeAudio(job.audio, job.audio_t0, job.speech_t0, job.speech_t1, job.cut_end);
+    } catch (const std::exception& e) {
+      err = std::string("async finalization: ") + e.what();
+    } catch (...) {
+      err = "async finalization: unknown exception";
+    }
+    std::lock_guard<std::mutex> lk(q_mu_);
+    if (!err.empty() && worker_error_.empty()) worker_error_ = err;
+    --inflight_;
+    inflight_samples_ -= static_cast<int64_t>(job.audio.size());
+    q_cv_.notify_all();
+  }
+}
+
+void Engine::StopWorker() {
+  {
+    std::lock_guard<std::mutex> lk(q_mu_);
+    stop_ = true;
+    q_cv_.notify_all();
+  }
+  if (worker_.joinable()) {
+    if (worker_.get_id() == std::this_thread::get_id()) worker_.detach();
+    else worker_.join();
+  }
+}
+
+bool Engine::WorkerFailed() {
+  std::lock_guard<std::mutex> lk(q_mu_);
+  if (worker_error_.empty()) return false;
+  last_error_ = worker_error_;
+  return true;
+}
+
+bool Engine::Drain() {
+  if (!async_) return true;
+  {
+    std::unique_lock<std::mutex> lk(q_mu_);
+    /* a host callback on the worker thread must not wait for itself */
+    if (!(worker_.joinable() && worker_.get_id() == std::this_thread::get_id()))
+      q_cv_.wait(lk, [&] { return inflight_ == 0; });
+  }
+  return !WorkerFailed();
+}
+
+double Engine::PendingSeconds() {
+  std::lock_guard<std::mutex> lk(q_mu_);
+  return static_cast<double>(inflight_samples_) / kSampleRate;
+}
+
+void Engine::ClearTranscript() {
+  auto lock = WorkLock();
+  transcript_.Clear();
 }
 
 void Engine::MaybeEarlyCommit(int64_t end) {
@@ -892,18 +1151,21 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     last_error_ = "Engine not initialized";
     return false;
   }
+  if (async_ && WorkerFailed()) return false; /* python: raised from submit() */
   const double sr = kSampleRate;
   impl_->ring.Append(samples, num_samples);
   const int64_t end = impl_->ring.End();
   while (impl_->vad_fed + kVadWindow <= end) {
     const std::vector<float> win = impl_->ring.Slice(impl_->vad_fed, impl_->vad_fed + kVadWindow);
     SherpaOnnxVoiceActivityDetectorAcceptWaveform(impl_->vad, win.data(), kVadWindow);
-    if (!impl_->speech_started && SherpaOnnxVoiceActivityDetectorDetected(impl_->vad)) {
+    const bool detected = SherpaOnnxVoiceActivityDetectorDetected(impl_->vad) != 0;
+    if (!impl_->speech_started && detected) {
       impl_->speech_started = true;
       impl_->partial_t0 = impl_->vad_fed / sr;
       impl_->partial_clock = std::chrono::steady_clock::time_point{};
     }
     impl_->vad_fed += kVadWindow;
+    LimitVadSegment(detected);
   }
   if (!impl_->speech_started) {
     const int64_t keep = std::max<int64_t>(10 * kVadWindow,
@@ -920,14 +1182,22 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     const double wait = (duty > 0.0 && duty < 1.0)
                             ? std::max(interval, impl_->partial_cost * (1.0 / duty - 1.0))
                             : interval;
-    const bool due = impl_->opt.partial_stream_clock
-                         ? end - impl_->last_partial_sample >= static_cast<int64_t>(interval * sr)
-                         : std::chrono::duration<double>(now - impl_->partial_clock).count() > wait;
+    bool due = impl_->opt.partial_stream_clock
+                   ? end - impl_->last_partial_sample >= static_cast<int64_t>(interval * sr)
+                   : std::chrono::duration<double>(now - impl_->partial_clock).count() > wait;
+    const double growth = impl_->opt.partial_growth;
+    if (due && growth > 0.0 && impl_->last_partial_start == impl_->buffer_start)
+      /* same open utterance: wait for geometric growth (python partial_growth) */
+      due = static_cast<double>(end - impl_->buffer_start) >= (1.0 + growth) * impl_->last_partial_len;
+    /* python submit_partial: partials are disposable, skipped while finals wait */
+    if (due && async_ && PendingSeconds() > 0.0) due = false;
     if (due) {
       DecodePartial(impl_->ring.Slice(impl_->buffer_start, end), impl_->partial_t0, end / sr,
                     impl_->buffer_start);
       impl_->partial_clock = std::chrono::steady_clock::now(); /* after the decode */
       impl_->last_partial_sample = end;
+      impl_->last_partial_start = impl_->buffer_start;
+      impl_->last_partial_len = static_cast<double>(end - impl_->buffer_start);
     }
     MaybeSentenceCommit(end);
   }
@@ -939,7 +1209,34 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     const int64_t core_end = core_start + seg->n;
     SherpaOnnxDestroySpeechSegment(seg);
     SherpaOnnxVoiceActivityDetectorPop(impl_->vad);
+    auto& cuts = impl_->vad_cut_ends;
+    const auto hit = std::find(cuts.begin(), cuts.end(), core_end);
+    const bool forced = hit != cuts.end();
+    if (forced) {
+      cuts.erase(hit);
+      if (ContinuesAcrossVadCut()) {
+        /* Not an utterance end: early commits keep finalizing it. */
+        if (impl_->continue_from < 0) impl_->continue_from = core_start;
+        continue;
+      }
+    }
+    const std::vector<float>* fallback = &raw;
+    if (impl_->continue_from >= 0) {
+      /* Closes an utterance that began before a forced VAD cut (in the ring). */
+      core_start = impl_->continue_from;
+      fallback = nullptr;
+      impl_->continue_from = -1;
+    }
     int64_t pad_start = std::max<int64_t>(0, core_start - pad);
+    int64_t pad_end = core_end + pad;
+    if (core_start == impl_->vad_hard_cut) {
+      pad_start = core_start; /* the other side of a hard cut: no overlap */
+      impl_->vad_hard_cut = -1;
+    }
+    if (forced) {
+      pad_end = core_end; /* hard cut (no early commit): no overlap either */
+      impl_->vad_hard_cut = core_end;
+    }
     if (impl_->committed > core_start) {
       const int64_t skip = std::min<int64_t>(static_cast<int64_t>(raw.size()), impl_->committed - core_start);
       raw.erase(raw.begin(), raw.begin() + static_cast<std::ptrdiff_t>(skip));
@@ -947,11 +1244,66 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
       pad_start = TakePreroll(core_start);
     }
     impl_->preroll_from = -1;
-    if (core_end > core_start) FinalizeSpan(core_start, core_end, pad_start, core_end + pad, &raw);
+    if (core_end > core_start) FinalizeSpan(core_start, core_end, pad_start, pad_end, fallback);
+    impl_->buffer_start = impl_->ring.End();
+    impl_->speech_started = false;
+  }
+  int64_t cut = -1;
+  if (impl_->vad_cut_ended >= 0 && impl_->vad_cut_ends.empty()) {
+    cut = impl_->vad_cut_ended;
+    impl_->vad_cut_ended = -1;
+  }
+  if (cut >= 0 && impl_->continue_from >= 0) {
+    /* Speech stopped right at a forced cut: close the open utterance. */
+    int64_t start = impl_->continue_from;
+    impl_->continue_from = -1;
+    int64_t pad_start = std::max<int64_t>(0, start - pad);
+    if (impl_->committed > start) {
+      start = impl_->committed;
+      pad_start = TakePreroll(start);
+    }
+    impl_->preroll_from = -1;
+    if (cut > start) FinalizeSpan(start, cut, pad_start, cut + pad, nullptr);
     impl_->buffer_start = impl_->ring.End();
     impl_->speech_started = false;
   }
   return true;
+#endif
+}
+
+bool Engine::ContinuesAcrossVadCut() const {
+  return impl_->opt.early_commit_sec > 0.0 && impl_->opt.early_commit_force_factor > 0.0;
+}
+
+/* sherpa-onnx 2.x does not split long speech (past max_speech_duration it
+ * only raises the threshold); its buffer, trimmed only at a segment end,
+ * outgrew its capacity on ~10 % of ReazonSpeech segments and grows without
+ * bound in endless speech-like noise. Flush at max_speech_sec; the next
+ * window starts a new segment exactly at the cut. */
+void Engine::LimitVadSegment(bool detected) {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  if (impl_->vad_cut_watch) {
+    impl_->vad_cut_watch = false;
+    if (!detected) impl_->vad_cut_ended = impl_->vad_last_cut;
+  }
+  if (!detected) {
+    impl_->vad_seg_from = -1;
+    return;
+  }
+  if (impl_->vad_seg_from < 0) {
+    impl_->vad_seg_from = impl_->vad_fed - kVadWindow;
+    return;
+  }
+  const int64_t limit = static_cast<int64_t>(static_cast<double>(impl_->config.max_speech_sec) * kSampleRate);
+  if (limit > 0 && impl_->vad_fed - impl_->vad_seg_from >= limit) {
+    SherpaOnnxVoiceActivityDetectorFlush(impl_->vad);
+    impl_->vad_cut_ends.push_back(impl_->vad_fed); /* a forced segment ends at the fed edge */
+    impl_->vad_last_cut = impl_->vad_fed;
+    impl_->vad_cut_watch = true;
+    impl_->vad_seg_from = -1;
+  }
+#else
+  (void)detected;
 #endif
 }
 
@@ -965,21 +1317,26 @@ bool Engine::Flush() {
     const int64_t pad_start = impl_->committed >= start ? start : std::max<int64_t>(0, start - pad);
     FinalizeSpan(start, end, std::max(pad_start, impl_->committed), end, nullptr);
   }
+  const bool ok = Drain();
   if (diarizer_) {
+    auto lock = WorkLock();
     EmitTurns(impl_->merger.CloseOpen());
     if (impl_->opt.relabel_on_flush) Relabel();
   }
-  return Reset();
+  return Reset() && ok;
 }
 
 int32_t Engine::Relabel() {
   if (!diarizer_) return 0;
+  Drain(); /* python relabel_speakers: after the queued finals */
+  auto lock = WorkLock();
   const std::vector<RelabelSegment> segs = diarizer_->Relabel();
   EmitRelabel(segs, true);
   return static_cast<int32_t>(segs.size());
 }
 
 bool Engine::ExportTranscript(const std::string& fmt, std::string* out) const {
+  auto lock = WorkLock();
   return transcript_.Export(fmt, out);
 }
 
@@ -1002,16 +1359,67 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_bat
   }
 }
 
+bool Engine::SetRuntimeOptions(const char* options) {
+  if (!impl_) return false;
+  static const char* kAllowed[] = {"emit_partials", "partial_interval_sec", "partial_clock", "partial_max_duty",
+                                   "partial_growth"};
+  const std::string text = options ? options : "";
+  size_t pos = 0;
+  while (pos <= text.size()) {
+    size_t end = text.find_first_of(";\n", pos);
+    if (end == std::string::npos) end = text.size();
+    const std::string item = TrimAscii(text.substr(pos, end - pos));
+    pos = end + 1;
+    if (item.empty()) continue;
+    std::string key = TrimAscii(item.substr(0, item.find('=')));
+    const std::string native = NativeOptionName(key);
+    if (!native.empty()) key = native;
+    bool ok = false;
+    for (const char* k : kAllowed) ok = ok || key == k;
+    if (!ok || item.find('=') == std::string::npos) {
+      last_error_ = "set_options: '" + key + "' cannot change at run time";
+      return false;
+    }
+  }
+  std::string unknown;
+  ParseOptions(text.c_str(), &impl_->opt, &unknown);
+  return true;
+}
+
+std::string Engine::LlmSessionJson() const {
+  if (!impl_) return {};
+  std::string name = impl_->model_dir;
+  while (!name.empty() && (name.back() == '/' || name.back() == '\\')) name.pop_back();
+  const size_t cut = name.find_last_of("/\\");
+  if (cut != std::string::npos) name = name.substr(cut + 1);
+  return sherpa_embed_asr::LlmSessionJson("ja", name, &impl_->dictionary, kSampleRate);
+}
+
 bool Engine::Reset() {
   if (!impl_) return false;
+  Drain(); /* python reset: drain, or replace a failed back-end */
+  {
+    std::lock_guard<std::mutex> lk(q_mu_);
+    worker_error_.clear();
+  }
+  auto lock = WorkLock();
   impl_->ring.Clear();
   impl_->buffer_start = 0;
   impl_->vad_fed = 0;
+  impl_->vad_seg_from = -1;
+  impl_->vad_cut_ends.clear();
+  impl_->vad_cut_watch = false;
+  impl_->vad_cut_ended = -1;
+  impl_->vad_last_cut = -1;
+  impl_->continue_from = -1;
+  impl_->vad_hard_cut = -1;
   impl_->committed = 0;
   impl_->last_commit_try = 0;
   impl_->speech_started = false;
   impl_->partial_t0 = 0.0;
   impl_->last_partial_sample = 0;
+  impl_->last_partial_start = -1;
+  impl_->last_partial_len = 0.0;
   impl_->partial_cost = 0.0;
   impl_->partial_origin = -1;
   impl_->last_turn_try = 0;

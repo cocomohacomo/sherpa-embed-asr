@@ -107,6 +107,14 @@ cd python; python -m pytest -q tests -rs   # -rs lists what was skipped and why
 Earlier versions looked only for `build/libsherpa_embed_asr.so`, so on Windows every parity test was skipped.
 Expected skips on Windows: the Linux distro / release archive / `cc` + `pkg-config` example tests.
 
+## ベンチを C++ エンジンで動かす（試験中）
+
+```powershell
+$env:ASR_ENGINE = "native"; .\asr-bench-console.cmd      # または asr-bench-web.cmd --engine native
+```
+`sherpa_embed_asr.dll` を配布パックの `bin\`（または `build\Release\`、`SHERPA_EMBED_ASR_LIB`）から読む。
+起動時の診断に「エンジン: C++」と出る。詳細は [ENGINE.md](ENGINE.md)。
+
 ## Capture note
 
 WASAPI shared 16 kHz mono is preferred for mic capture (Phase 1 ships file/PCM push; mic demo follows with PortAudio/WASAPI).

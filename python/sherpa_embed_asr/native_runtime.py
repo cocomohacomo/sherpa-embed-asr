@@ -16,8 +16,9 @@ sherpa-onnx (+ its bundled ORT) and numpy. Everything else is opt-in and
 is checked *before* it is imported, so the suite failures cannot recur
 silently:
 
-* :func:`ort_coexistence` — refuses pip ``onnxruntime`` (community-1
-  opt-in) when its API is newer than the sherpa-bundled ORT on Windows.
+* :func:`ort_coexistence` — refuses pip ``onnxruntime`` (diagnostics only,
+  e.g. host_info's provider list) when its API is newer than the
+  sherpa-bundled ORT on Windows.
 * :func:`audit_default_path` — which optional native modules are loaded.
 
 Versions are read without importing pip ``onnxruntime`` (package
@@ -150,8 +151,8 @@ def ort_coexistence(
                 f"sherpa-onnx bundled onnxruntime.dll {sherpa_v}; on Windows "
                 "both share one DLL name (first load wins) → "
                 "'DLL initialization routine failed'. Install "
-                f"onnxruntime=={sherpa_v} (or ≤ {s_mm[0]}.{s_mm[1]}.x) to use "
-                "community-1, or keep the embedding backend."
+                f"onnxruntime=={sherpa_v} (or ≤ {s_mm[0]}.{s_mm[1]}.x), or do "
+                "not install pip onnxruntime (the engine does not need it)."
             ),
         )
     return out

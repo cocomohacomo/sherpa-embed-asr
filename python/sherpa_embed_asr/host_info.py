@@ -106,7 +106,7 @@ def _native_audit() -> dict[str, Any]:
         from .native_runtime import audit_default_path, ort_coexistence
 
         out = audit_default_path()
-        out["community1_ort_coexistence"] = ort_coexistence()
+        out["pip_ort_coexistence"] = ort_coexistence()
         return out
     except Exception as exc:  # noqa: BLE001 — report only
         return {"error": f"{type(exc).__name__}: {exc}"}

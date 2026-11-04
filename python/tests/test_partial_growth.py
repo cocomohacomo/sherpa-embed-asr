@@ -43,6 +43,9 @@ class _AlwaysSpeechVad:
     def empty(self) -> bool:
         return True
 
+    def flush(self) -> None:
+        """The engine cuts at max_speech_sec; this fake never emits segments."""
+
     def reset(self) -> None:
         pass
 

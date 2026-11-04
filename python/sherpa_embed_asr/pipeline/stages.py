@@ -108,6 +108,8 @@ class JobStagesMixin:
                         spk = dia.assign(core, t_core, t_core + core.size / sr)
                         labeled = [(0, core.size, spk)]
                 job.dia_wall += timer.elapsed
+                if isinstance(dia, OnlineSpeakerClusterer):
+                    job.created = dia.created_speakers()
                 last = len(labeled) - 1
                 count = dia.speaker_count
                 for k, piece in enumerate(labeled):
@@ -137,14 +139,6 @@ class JobStagesMixin:
         if not pieces:
             pieces = [_JobPiece(0, audio.size, c0, c1, None, (), 0)]
         job.pieces = pieces
-        # Phase 19: periodic session re-clustering → live prototypes.
-        if isinstance(dia, OnlineSpeakerClusterer) and job.warning is None:
-            try:
-                segs = dia.maybe_live_relabel(job.audio_t0 + c1 / sr)
-            except Exception as exc:  # noqa: BLE001 — keep live labels
-                segs = None
-                job.warning = f"relabel_failed: {exc}"
-            job.relabel = segs
 
     def _emit_job(self, job: "_UtteranceJob") -> None:
         """Ordered: metrics + events for every piece of one utterance."""
@@ -153,6 +147,8 @@ class JobStagesMixin:
             self._emit({"type": "metrics", "text": code, "warning": msg})
         if job.dia_wall > 0:
             self.metrics.add_diarization_wall(job.dia_wall)
+        self._retract_textless_speakers(job)
+        self._live_relabel(job)
         sr = float(self.config.sample_rate)
         t0 = job.audio_t0
         last = len(job.pieces) - 1
@@ -178,6 +174,57 @@ class JobStagesMixin:
             )
         if job.relabel:
             self._emit_relabel(job.relabel, final=False)
+
+    def _live_relabel(self, job: "_UtteranceJob") -> None:
+        """Phase 19: periodic session re-clustering → live prototypes. Runs
+        after the retraction (it rebuilds the prototypes, which makes them
+        non-retractable) and before the job's events, as before."""
+        dia = self.diarizer
+        if not isinstance(dia, OnlineSpeakerClusterer) or job.warning is not None:
+            return
+        try:
+            job.relabel = dia.maybe_live_relabel(job.audio_t0 + job.c1 / float(self.config.sample_rate))
+        except Exception as exc:  # noqa: BLE001 — keep live labels
+            job.relabel = None
+            self._emit({"type": "metrics", "text": "relabel_failed", "warning": str(exc)})
+
+    def _retract_textless_speakers(self, job: "_UtteranceJob") -> None:
+        """A speaker this job created whose pieces all decoded to nothing
+        (noise heard as a voice) is undone before any event: no phantom id,
+        no gap in the numbering (the job's newer ids move down), no noise in
+        the session history. Text-less pieces produce no events anyway
+        (_emit_final). Then the deferred soft-cap merge runs."""
+        dia = self.diarizer
+        if not isinstance(dia, OnlineSpeakerClusterer):
+            return
+        if job.created:
+            voiced: dict = {}
+            partners = set()
+            for p in job.pieces:
+                voiced[p.speaker] = voiced.get(p.speaker, False) or bool((p.text or "").strip())
+                partners.update(o[2] for o in p.overlaps if o[2])
+            movable = dict(job.created)
+            retracted = 0
+            for spk, uses in reversed(job.created):  # newest first
+                if voiced.get(spk, False) or spk in partners:
+                    continue
+                del movable[spk]
+                renames = dia.retract(spk, uses, movable)
+                if renames is None:
+                    movable[spk] = uses
+                    continue
+                retracted += 1
+                movable = {renames.get(k, k): v for k, v in movable.items()}
+                for p in job.pieces:
+                    p.speaker = renames.get(p.speaker, p.speaker)
+                    p.overlaps = tuple((a, b, renames.get(o, o)) for a, b, o in p.overlaps)
+        else:
+            retracted = 0
+        dia.enforce_soft_cap()
+        # Counts were taken at labeling (before retraction / deferred merge).
+        for p in job.pieces:
+            if p.speaker_count is not None:
+                p.speaker_count = max(0, min(p.speaker_count - retracted, dia.speaker_count))
 
     def _emit_relabel(self, segs: list, *, final: bool) -> list[dict]:
         rows = [{"t0": t0, "t1": t1, "from": old, "to": new} for t0, t1, old, new in segs]

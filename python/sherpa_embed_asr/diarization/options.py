@@ -96,17 +96,6 @@ class DiarizationConfig:
     # Edge-silence trim for speaker-turn timing: frames quieter than the
     # segment's loud level (p90) minus this many dB. 0 disables.
     trim_silence_db: float = _default("diarization_trim_silence_db")
-    # --- Phase 12: overlap (cross-talk / overlapped aizuchi) ---------------
-    # A window (or piece) is "two voices" when its 2nd-best established
-    # speaker scores >= overlap_min_sim and is within overlap_margin of
-    # the best. Never opens a phantom speaker from mixed audio.
-    # Embedding-mixture heuristic (Phase 12 experiment: P≈0.1 / R≈0.05 on
-    # real-voice cross-talk → off; the segmentation model replaces it).
-    overlap_detection: bool = _default("diarization_overlap_detection")
-    overlap_min_sim: float = _default("diarization_overlap_min_sim")
-    overlap_margin: float = _default("diarization_overlap_margin")
-    # Only speakers with this much speech can be an overlap partner.
-    overlap_min_speaker_sec: float = 2.0
     # Pieces / overlap ranges up to this long are flagged as backchannel.
     backchannel_seconds: float = _default("turn_backchannel_seconds")
     # --- Phase 12: pyannote segmentation-3.0 (pure NumPy, no 2nd ORT) ------
@@ -156,3 +145,8 @@ class _Prototype:
     weight: float = 1.0
     last_end: float = 0.0
     touch: int = 0
+    # Pieces assigned to this id (new / update / touch / gap reuse / overlap
+    # partner); retract() undoes a speaker only while this is unchanged.
+    uses: int = 1
+    # False once the prototype was merged or rebuilt (not undoable).
+    retractable: bool = True

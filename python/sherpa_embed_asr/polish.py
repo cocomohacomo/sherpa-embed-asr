@@ -26,6 +26,8 @@ from typing import Any, Callable, Optional, Sequence
 
 from .metrics import rss_bytes
 
+from .config_schema import default as _default
+
 PolishDone = Callable[[dict[str, Any]], None]
 
 # Product stages (LLM post-process). ASR never waits on these.
@@ -165,12 +167,12 @@ class PolishConfig:
     # Empty → auto-discover tools/llama.cpp/llama-server(.exe)
     llama_cli_path: str = ""
     llama_server_path: str = ""
-    residency: str = "lazy_unload"
+    residency: str = _default("polish_residency")
     n_threads: int = 2
     n_ctx: int = 2048
     max_tokens: int = 256
     max_tokens_summarize: int = 512
-    idle_unload_sec: float = 45.0
+    idle_unload_sec: float = _default("polish_idle_unload_sec")
     # Soft RSS ceiling before load; 0 disables. Exceed → skip request.
     max_rss_bytes: int = 0
     temperature: float = 0.2
