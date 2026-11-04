@@ -94,7 +94,7 @@ NativeStreamingAsr / C# ホストが埋める）。テストの `PYTHON_ONLY` �
 | `diarization.min_new_speaker_sec` | diarization_min_new_speaker_sec | min_new_speaker_sec | `0.6` |
 | `diarization.expected_speakers` | diarization_expected_speakers | expected_speakers | `0` |
 | `diarization.extra_speaker_min_sec` | diarization_extra_speaker_min_sec | extra_speaker_min_sec | `3.0` |
-| `diarization.relabel_absorb_sec` | diarization_relabel_absorb_sec | relabel_absorb_sec | `0.0` |
+| `diarization.relabel_absorb_share` | diarization_relabel_absorb_share | relabel_absorb_share | `0.0` |
 | `diarization.change_detection` | diarization_change_detection | change_detection | `true` |
 | `diarization.change_threshold` | diarization_change_threshold | change_threshold | `0.35` |
 | `diarization.change_window_sec` | diarization_change_window_sec | change_window_sec | `1.5` |

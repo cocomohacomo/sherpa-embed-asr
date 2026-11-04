@@ -104,7 +104,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "min_new_speaker_sec") o->dia.min_new_speaker_sec = static_cast<float>(d);
     else if (k == "expected_speakers") o->dia.expected_speakers = static_cast<int32_t>(d);
     else if (k == "extra_speaker_min_sec") o->dia.extra_speaker_min_sec = static_cast<float>(d);
-    else if (k == "relabel_absorb_sec") o->dia.relabel_absorb_sec = static_cast<float>(d);
+    else if (k == "relabel_absorb_share") o->dia.relabel_absorb_share = static_cast<float>(d);
     else if (k == "asr_split_shift_sec") o->asr_split_shift_sec = d;
     else if (k == "turn_commit_window_sec") o->turn_commit_window_sec = d;
     else if (k == "turn_commit_threshold") o->turn_commit_threshold = static_cast<float>(d);
@@ -266,7 +266,7 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["min_new_speaker_sec"] = num(o.dia.min_new_speaker_sec);
   m["expected_speakers"] = num(o.dia.expected_speakers);
   m["extra_speaker_min_sec"] = num(o.dia.extra_speaker_min_sec);
-  m["relabel_absorb_sec"] = num(o.dia.relabel_absorb_sec);
+  m["relabel_absorb_share"] = num(o.dia.relabel_absorb_share);
   m["asr_split_shift_sec"] = num(o.asr_split_shift_sec);
   m["turn_commit_window_sec"] = num(o.turn_commit_window_sec);
   m["turn_commit_threshold"] = num(o.turn_commit_threshold);

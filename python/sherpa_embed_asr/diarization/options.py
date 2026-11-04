@@ -56,9 +56,9 @@ class DiarizationConfig:
     relabel_max_items: int = 20000
     relabel_short_follow: bool = True
     relabel_min_cluster_sec: float = _default("diarization_relabel_min_cluster_sec")
-    # Re-labeling: clusters with less speech go to the nearest larger one
-    # (0 = off).
-    relabel_absorb_sec: float = _default("diarization_relabel_absorb_sec")
+    # Final re-labeling: clusters with less than this share of the session's
+    # speech go to the nearest larger one (0 = off).
+    relabel_absorb_share: float = _default("diarization_relabel_absorb_share")
     # Phase 19: every live_relabel_sec of stream, re-cluster the session and
     # rebuild the live prototypes from the corrected clusters (0 = off).
     live_relabel_sec: float = _default("diarization_live_relabel_sec")

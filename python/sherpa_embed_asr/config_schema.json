@@ -36,7 +36,7 @@
     {"key": "diarization_min_new_speaker_sec", "json": ["diarization.min_new_speaker_sec"], "native": "min_new_speaker_sec", "default": 0.6},
     {"key": "diarization_expected_speakers", "json": ["diarization.expected_speakers"], "native": "expected_speakers", "default": 0},
     {"key": "diarization_extra_speaker_min_sec", "json": ["diarization.extra_speaker_min_sec"], "native": "extra_speaker_min_sec", "default": 3.0},
-    {"key": "diarization_relabel_absorb_sec", "json": ["diarization.relabel_absorb_sec"], "native": "relabel_absorb_sec", "default": 0.0},
+    {"key": "diarization_relabel_absorb_share", "json": ["diarization.relabel_absorb_share"], "native": "relabel_absorb_share", "default": 0.0},
     {"key": "diarization_change_detection", "json": ["diarization.change_detection"], "native": "change_detection", "default": true},
     {"key": "diarization_change_threshold", "json": ["diarization.change_threshold"], "native": "change_threshold", "default": 0.35},
     {"key": "diarization_change_window_sec", "json": ["diarization.change_window_sec"], "native": "change_window_sec", "default": 1.5},

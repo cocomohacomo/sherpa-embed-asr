@@ -83,15 +83,16 @@ class _RelabelMixin:
                 assign.append(target[h[5]])
             else:
                 assign.append(int(np.argmax(cent @ vec[i])))
-        # Small clusters (less speech than relabel_absorb_sec) are not
+        # Small clusters (less than relabel_absorb_share of the speech) are not
         # speakers of their own once larger ones exist: their pieces go to
         # the nearest large cluster (spurious voices from short / noisy
         # pieces; docs/DIAR_OVERCOUNT.md).
-        if cfg.relabel_absorb_sec > 0 and k == 0 and not live:
+        if cfg.relabel_absorb_share > 0 and k == 0 and not live:
             size: dict[int, float] = {}
             for h, c in zip(hist, assign):
                 size[c] = size.get(c, 0.0) + (h[1] - h[0])
-            major = [c for c in range(n_cl) if size.get(c, 0.0) >= cfg.relabel_absorb_sec]
+            floor = cfg.relabel_absorb_share * sum(size.values())
+            major = [c for c in range(n_cl) if size.get(c, 0.0) >= floor]
             if major:
                 into = {c: c if c in major else max(major, key=lambda m: (float(cent[c] @ cent[m]), -m))
                         for c in range(n_cl)}

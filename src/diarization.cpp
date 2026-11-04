@@ -540,13 +540,16 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers
       assign[i] = bi;
     }
   }
-  /* python relabel_absorb_sec: small clusters go to the nearest large one */
-  if (opt_.relabel_absorb_sec > 0 && k == 0 && !live) { /* final pass only */
+  /* python relabel_absorb_share: small clusters go to the nearest large one */
+  if (opt_.relabel_absorb_share > 0 && k == 0 && !live) { /* final pass only */
     std::vector<double> size(n_cl, 0.0);
     for (size_t i = 0; i < history_.size(); ++i) size[static_cast<size_t>(assign[i])] += history_[i].t1 - history_[i].t0;
+    double all = 0.0;
+    for (double v : size) all += v;
+    const double floor_sec = opt_.relabel_absorb_share * all;
     std::vector<size_t> major;
     for (size_t c = 0; c < n_cl; ++c)
-      if (size[c] >= opt_.relabel_absorb_sec) major.push_back(c);
+      if (size[c] >= floor_sec) major.push_back(c);
     if (!major.empty()) {
       std::vector<int32_t> into(n_cl);
       for (size_t c = 0; c < n_cl; ++c) {

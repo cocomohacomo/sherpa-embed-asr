@@ -59,9 +59,10 @@ struct DiarizationOptions {
   float relabel_min_sec = 1.0f;
   bool relabel_short_follow = true;
   float relabel_min_cluster_sec = SchemaFloat("relabel_min_cluster_sec");
-  /* python relabel_absorb_sec: clusters with less speech go to the nearest
-   * larger one once larger ones exist (0 = off; not with a speaker count). */
-  float relabel_absorb_sec = SchemaFloat("relabel_absorb_sec");
+  /* python relabel_absorb_share: in the final re-labeling, clusters with
+   * less than this share of the session's speech go to the nearest larger
+   * one (0 = off; not with a speaker count). */
+  float relabel_absorb_share = SchemaFloat("relabel_absorb_share");
   /* Phase 19: periodic re-clustering fed back into live prototypes. */
   float live_relabel_sec = SchemaFloat("live_relabel_sec");
   int32_t live_relabel_min_pieces = 6;
