@@ -162,6 +162,15 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
 
         if short:
             return self._touch_proto(best_i, t1), None
+        # Expected speaker count (a prior, not a cap): past it, a further
+        # voice needs a longer piece; shorter ones go to the nearest voice.
+        if (
+            cfg.expected_speakers > 0
+            and best_i >= 0
+            and len(self._prototypes) >= cfg.expected_speakers
+            and dur < cfg.extra_speaker_min_sec
+        ):
+            return self._touch_proto(best_i, t1), None
         return self._new_speaker(emb, t1, dur), None
 
     def _centred_similarities(self, emb: np.ndarray) -> Optional[np.ndarray]:
