@@ -585,47 +585,57 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers
     *assign_out = std::move(assign);
     return n_cl;
   };
+  /* python _relabel_names: label per history item; commit = false counts
+   * only (placeholders for new clusters, no id used up) */
+  auto label_all = [&](const std::vector<int32_t>& assign, const size_t n_cl, const size_t k,
+                       const bool commit) -> std::vector<std::string> {
+    /* cluster -> id: keep the online id sharing the most speech (one-to-one) */
+    std::vector<std::pair<std::pair<int32_t, std::string>, double>> share;
+    for (size_t i = 0; i < history_.size(); ++i) {
+      const std::pair<int32_t, std::string> key{assign[i], history_[i].current};
+      auto it = std::find_if(share.begin(), share.end(), [&](const auto& s) { return s.first == key; });
+      if (it == share.end()) share.push_back({key, history_[i].t1 - history_[i].t0});
+      else it->second += history_[i].t1 - history_[i].t0;
+    }
+    std::sort(share.begin(), share.end(), [](const auto& a, const auto& b) {
+      if (a.second != b.second) return a.second > b.second;
+      if (a.first.first != b.first.first) return a.first.first < b.first.first;
+      return a.first.second < b.first.second;
+    });
+    std::vector<std::string> names(n_cl);
+    std::vector<std::string> used;
+    for (const auto& s : share) {
+      const size_t c = static_cast<size_t>(s.first.first);
+      if (!names[c].empty() || std::find(used.begin(), used.end(), s.first.second) != used.end()) continue;
+      names[c] = s.first.second;
+      used.push_back(s.first.second);
+    }
+    /* a cluster may only introduce a new speaker with enough speech */
+    std::vector<double> total(n_cl, 0.0);
+    for (size_t i = 0; i < history_.size(); ++i)
+      total[static_cast<size_t>(assign[i])] += history_[i].t1 - history_[i].t0;
+    for (size_t c = 0; c < n_cl; ++c)
+      if (names[c].empty() && (k > 0 || total[c] >= opt_.relabel_min_cluster_sec))
+        names[c] = commit ? "spk_" + std::to_string(next_id_++) : std::string(1, '\0') + "new" + std::to_string(c);
+    std::vector<std::string> labels(history_.size());
+    for (size_t i = 0; i < history_.size(); ++i) {
+      const std::string& nm = names[static_cast<size_t>(assign[i])];
+      labels[i] = nm.empty() ? history_[i].current : nm;
+    }
+    return labels;
+  };
   std::vector<int32_t> assign;
   size_t n_cl = cluster(0, &assign);
   if (k > 0) {
-    std::vector<int32_t> distinct = assign;
-    std::sort(distinct.begin(), distinct.end());
-    distinct.erase(std::unique(distinct.begin(), distinct.end()), distinct.end());
-    if (distinct.size() == k) k = 0; /* the automatic result already has k speakers: keep it */
+    std::vector<std::string> labels = label_all(assign, n_cl, 0, false);
+    std::sort(labels.begin(), labels.end());
+    labels.erase(std::unique(labels.begin(), labels.end()), labels.end());
+    if (labels.size() == k) k = 0; /* the automatic result already has k speakers: keep it */
     else n_cl = cluster(k, &assign);
   }
-  /* cluster -> id: keep the online id sharing the most speech (one-to-one) */
-  std::vector<std::pair<std::pair<int32_t, std::string>, double>> share;
-  for (size_t i = 0; i < history_.size(); ++i) {
-    const std::pair<int32_t, std::string> key{assign[i], history_[i].current};
-    auto it = std::find_if(share.begin(), share.end(), [&](const auto& s) { return s.first == key; });
-    if (it == share.end()) share.push_back({key, history_[i].t1 - history_[i].t0});
-    else it->second += history_[i].t1 - history_[i].t0;
-  }
-  std::sort(share.begin(), share.end(), [](const auto& a, const auto& b) {
-    if (a.second != b.second) return a.second > b.second;
-    if (a.first.first != b.first.first) return a.first.first < b.first.first;
-    return a.first.second < b.first.second;
-  });
-  std::vector<std::string> names(n_cl);
-  std::vector<std::string> used;
-  for (const auto& s : share) {
-    const size_t c = static_cast<size_t>(s.first.first);
-    if (!names[c].empty() || std::find(used.begin(), used.end(), s.first.second) != used.end()) continue;
-    names[c] = s.first.second;
-    used.push_back(s.first.second);
-  }
-  /* a cluster may only introduce a new speaker with enough speech */
-  std::vector<double> total(n_cl, 0.0);
+  const std::vector<std::string> labels = label_all(assign, n_cl, k, true);
   for (size_t i = 0; i < history_.size(); ++i)
-    total[static_cast<size_t>(assign[i])] += history_[i].t1 - history_[i].t0;
-  for (size_t c = 0; c < n_cl; ++c)
-    if (names[c].empty() && (k > 0 || total[c] >= opt_.relabel_min_cluster_sec))
-      names[c] = "spk_" + std::to_string(next_id_++);
-  for (size_t i = 0; i < history_.size(); ++i) {
-    const std::string& nm = names[static_cast<size_t>(assign[i])];
-    out.push_back({history_[i].t0, history_[i].t1, history_[i].spk, nm.empty() ? history_[i].current : nm});
-  }
+    out.push_back({history_[i].t0, history_[i].t1, history_[i].spk, labels[i]});
   return out;
 }
 

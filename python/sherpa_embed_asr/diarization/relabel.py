@@ -58,10 +58,18 @@ class _RelabelMixin:
         k = max(0, int(num_speakers or 0))
         assign, n_cl = self._relabel_assign(hist, vec, groups, sums, gid, X, 0, live)
         if k > 0:
-            if len(set(assign)) == k:
+            labels = self._relabel_names(hist, assign, n_cl, 0, commit=False)
+            if len(set(labels)) == k:
                 k = 0  # the automatic result already has k speakers: keep it
             else:
                 assign, n_cl = self._relabel_assign(hist, vec, groups, sums, gid, X, k, live)
+        labels = self._relabel_names(hist, assign, n_cl, k, commit=True)
+        return [(h[0], h[1], h[3], lab) for h, lab in zip(hist, labels)]
+
+    def _relabel_names(self, hist: list, assign: list[int], n_cl: int, k: int, *, commit: bool) -> list[str]:
+        """Label per history item. ``commit`` False: count only (new clusters
+        get placeholders, no id is used up)."""
+        cfg = self.config
         # cluster -> id: keep the online id sharing the most speech
         share: dict[tuple[int, str], float] = {}
         for h, c in zip(hist, assign):
@@ -80,9 +88,12 @@ class _RelabelMixin:
             total[c] = total.get(c, 0.0) + (h[1] - h[0])
         for c in range(n_cl):
             if c not in names and (k > 0 or total.get(c, 0.0) >= cfg.relabel_min_cluster_sec):
-                names[c] = f"spk_{self._next_id}"
-                self._next_id += 1
-        return [(h[0], h[1], h[3], names.get(c, h[5])) for h, c in zip(hist, assign)]
+                if commit:
+                    names[c] = f"spk_{self._next_id}"
+                    self._next_id += 1
+                else:
+                    names[c] = f"\x00new{c}"
+        return [names.get(c, h[5]) for h, c in zip(hist, assign)]
 
     def _relabel_assign(
         self, hist: list, vec: list, groups: list[list[int]], sums: np.ndarray, gid: list[int],
