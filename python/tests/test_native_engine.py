@@ -2,13 +2,24 @@
 
 Step 1 of one product engine (the bench app runs it with ASR_ENGINE=native):
 the same AsrHarnessConfig in, the same event dicts out.
+
+Process isolation: the C++ engine never runs in the pytest process. The
+parity tests run each engine in its own child (``engine_child.py``) and
+compare the JSON events; the other tests re-run themselves in a child pytest
+(:func:`_isolated`). On Windows the sherpa_onnx wheel's onnxruntime (loaded
+by other tests / the Python engine) and the one next to sherpa_embed_asr.dll
+in one process gave access violations on the target PC.
 """
 
 from __future__ import annotations
 
 import ctypes
+import functools
 import importlib.util
+import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,9 +27,9 @@ from unittest import mock
 
 import numpy as np
 
-from native_build import has_sherpa, library
+from native_build import has_sherpa, library, subprocess_env
 from sherpa_embed_asr.errors import ModelNotReadyError
-from sherpa_embed_asr.native_engine import NativeStreamingAsr, find_library, load_library
+from sherpa_embed_asr.native_engine import NativeStreamingAsr, dll_dirs, find_library, load_library
 
 REPO = Path(__file__).resolve().parents[2]
 SR = 16000
@@ -33,6 +44,50 @@ READY = (
 DROP = {"rtf", "wall_sec", "provider_used", "audio_sec", "warning"}
 
 
+CHILD_ENV = "SHERPA_EMBED_ASR_TEST_CHILD"
+HERE = Path(__file__).resolve().parent
+
+
+def _child_env() -> dict[str, str]:
+    env = subprocess_env()
+    env[CHILD_ENV] = "1"
+    env["PYTHONPATH"] = os.pathsep.join([str(REPO / "python"), str(HERE), env.get("PYTHONPATH", "")])
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def _child_run(engine: str, config: str, audio: str = "burst", **over) -> dict:  # noqa: ANN003
+    """One engine on the test audio in its own process (engine_child.py)."""
+    spec = json.dumps({"engine": engine, "config": config, "over": over, "audio": audio}, ensure_ascii=False)
+    proc = subprocess.run(
+        [sys.executable, str(HERE / "engine_child.py"), spec],
+        env=_child_env(), capture_output=True, text=True, encoding="utf-8", timeout=900,
+    )
+    if proc.returncode != 0:
+        raise AssertionError(f"{engine} child failed ({proc.returncode}):\n{proc.stderr[-4000:]}")
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+def _isolated(test):  # noqa: ANN001, ANN202
+    """Run this test in a child pytest (the C++ engine stays out of this process)."""
+
+    @functools.wraps(test)
+    def wrapper(self):  # noqa: ANN001, ANN202
+        if os.environ.get(CHILD_ENV) == "1":
+            return test(self)
+        node = f"{Path(__file__).resolve()}::{type(self).__name__}::{test.__name__}"
+        proc = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", node],
+            cwd=str(REPO / "python"), env=_child_env(), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=900,
+        )
+        if proc.returncode != 0:
+            self.fail(f"child pytest failed ({proc.returncode}):\n{proc.stdout[-4000:]}\n{proc.stderr[-2000:]}")
+        return None
+
+    return wrapper
+
+
 def _norm(v):  # noqa: ANN001, ANN202
     if isinstance(v, float):
         return round(v, 2)
@@ -43,24 +98,12 @@ def _norm(v):  # noqa: ANN001, ANN202
     return v
 
 
-def _burst() -> np.ndarray:
-    """Speaker A, reversed speech (a text-less 'voice'), speaker B."""
-    from sherpa_embed_asr.audio_io import read_wav_mono
-
-    a1, a2, a4 = (read_wav_mono(WAVS / f"{k}.wav") for k in (1, 2, 4))
-    sil = np.zeros(SR, np.float32)
-    return np.concatenate([a1, sil, a4[8000:32000][::-1], sil, a2])
+from engine_child import burst as _burst  # noqa: E402
+from engine_child import config as _cfg  # noqa: E402
 
 
-def _cfg(name: str, **over):  # noqa: ANN003, ANN202
-    from sherpa_embed_asr.pipeline import AsrHarnessConfig
-
-    cfg = AsrHarnessConfig.from_json(REPO / "configs" / name)
-    cfg.parallel_workers = 1
-    cfg.partial_clock = "stream"
-    for k, v in over.items():
-        setattr(cfg, k, v)
-    return cfg.resolve(REPO)
+def _events(result: dict) -> list:
+    return [_norm(e) for e in result["events"] if e["type"] != "metrics"]
 
 
 def _run(engine_cls, cfg, pcm: np.ndarray, **kw) -> tuple[list[dict], object]:  # noqa: ANN001
@@ -74,6 +117,20 @@ def _run(engine_cls, cfg, pcm: np.ndarray, **kw) -> tuple[list[dict], object]:  
 
 
 class LibraryTests(unittest.TestCase):
+    def test_dll_dirs_of_a_dev_build(self) -> None:
+        """build/Release: the sherpa-onnx DLLs come from the configured SHERPA_ONNX_ROOT."""
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            (t / "build" / "Release").mkdir(parents=True)
+            (t / "ort" / "bin").mkdir(parents=True)
+            (t / "extra").mkdir()
+            (t / "build" / "CMakeCache.txt").write_text(f"SHERPA_ONNX_ROOT:PATH={t / 'ort'}\n", encoding="utf-8")
+            lib = t / "build" / "Release" / "sherpa_embed_asr.dll"
+            with mock.patch.dict(os.environ, {"SHERPA_EMBED_ASR_DLL_DIRS": str(t / "extra"), "SHERPA_ONNX_ROOT": ""}):
+                dirs = dll_dirs(lib)
+            self.assertEqual(dirs, [(t / "build" / "Release").resolve(), (t / "extra").resolve(),
+                                    (t / "ort" / "bin").resolve()])
+
     def test_missing_library_is_model_not_ready(self) -> None:
         with mock.patch.dict(os.environ, {"SHERPA_EMBED_ASR_LIB": "/nope/libsherpa_embed_asr.so"}):
             self.assertIsNone(find_library(REPO))
@@ -84,43 +141,30 @@ class LibraryTests(unittest.TestCase):
 @unittest.skipUnless(READY, "native ASR build or models missing")
 class NativeEngineTests(unittest.TestCase):
     def test_same_events_as_the_python_engine(self) -> None:
-        from sherpa_embed_asr.pipeline import SimulateStreamingAsr
-
-        pcm = _burst()
         for name, partials, growth in (
             ("asr_diarization.json", True, 0.0),
             ("asr_default.json", False, 0.0),
             ("asr_default.json", True, 1.0),  # partial_growth (ported to C++)
         ):
             with self.subTest(config=name, partials=partials, growth=growth):
-                cfg = _cfg(name, emit_partials=partials, partial_growth=growth)
-                py, e1 = _run(SimulateStreamingAsr, cfg, pcm)
-                nat, e2 = _run(NativeStreamingAsr, cfg, pcm, root=REPO)
-                e1.close()
-                e2.close()
-                py = [_norm(e) for e in py if e["type"] != "metrics"]
-                nat = [_norm(e) for e in nat if e["type"] != "metrics"]
+                over = {"emit_partials": partials, "partial_growth": growth}
+                py = _events(_child_run("python", name, **over))
+                nat = _events(_child_run("native", name, **over))
                 self.assertTrue(any(e["type"] == "final" for e in py))
                 self.assertEqual(nat, py)
 
     def test_same_llm_records_as_the_python_engine(self) -> None:
         """llm_session / llm_context (ported to C++): same records, same ids."""
-        from sherpa_embed_asr.pipeline import SimulateStreamingAsr
-
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "terms.csv"
             # 「です」→「デス」: a dictionary edit in most finals
             path.write_text("用語,読み,別名\nデス,です,です\n", encoding="utf-8")
             for name in ("asr_diarization.json", "asr_default.json"):
                 with self.subTest(config=name):
-                    cfg = _cfg(name, llm_context=True, llm_context_reading="off", dictionary_path=str(path),
-                               llm_context_low_logprob=-0.3)
-                    py, e1 = _run(SimulateStreamingAsr, cfg, _burst())
-                    nat, e2 = _run(NativeStreamingAsr, cfg, _burst(), root=REPO)
-                    e1.close()
-                    e2.close()
-                    py = [_norm(e) for e in py if e["type"] != "metrics"]
-                    nat = [_norm(e) for e in nat if e["type"] != "metrics"]
+                    over = {"llm_context": True, "llm_context_reading": "off", "dictionary_path": str(path),
+                            "llm_context_low_logprob": -0.3}
+                    py = _events(_child_run("python", name, **over))
+                    nat = _events(_child_run("native", name, **over))
                     ctx = [e for e in py if e["type"] == "llm_context"]
                     self.assertTrue(ctx and ctx[0]["tokens"])
                     self.assertTrue(any(e["dictionary_edits"] for e in ctx))
@@ -130,37 +174,18 @@ class NativeEngineTests(unittest.TestCase):
         """parallel_workers != 1 (ported to C++): finals on a worker thread,
         same events as the serial engine (partials off: they are skipped
         while finals wait, as in python)."""
-        import threading
-
-        pcm = _burst()
         for name in ("asr_diarization.json", "asr_default.json"):
             with self.subTest(config=name):
-                serial, e1 = _run(NativeStreamingAsr, _cfg(name, emit_partials=False, llm_context=True,
-                                                           llm_context_reading="off"), pcm, root=REPO)
-                e1.close()
-                threads: set = set()
-                events: list[dict] = []
-                cfg = _cfg(name, emit_partials=False, llm_context=True, llm_context_reading="off",
-                           parallel_workers=0)
+                over = {"emit_partials": False, "llm_context": True, "llm_context_reading": "off"}
+                serial = _child_run("native", name, **over)
+                par = _child_run("native", name, parallel_workers=0, **over)
+                self.assertTrue(par["caller_thread_events"])  # engine_ready / llm_session
+                self.assertGreater(par["threads"], 1)  # finals came from the worker
+                self.assertEqual(serial["threads"], 1)
+                self.assertEqual(par["pending_after_drain"], 0.0)
+                self.assertEqual(_events(par), _events(serial))
 
-                def on_event(ev: dict) -> None:
-                    threads.add(threading.get_ident())
-                    events.append(ev)
-
-                eng = NativeStreamingAsr(cfg, on_event=on_event, root=REPO)
-                eng.init()
-                for i in range(0, pcm.size, 1600):
-                    eng.push_pcm(pcm[i : i + 1600])
-                self.assertGreaterEqual(eng.pending_seconds, 0.0)
-                eng.drain()
-                self.assertEqual(eng.pending_seconds, 0.0)
-                eng.flush()
-                eng.close()
-                self.assertIn(threading.get_ident(), threads)  # engine_ready / llm_session
-                self.assertGreater(len(threads), 1)  # finals came from the worker
-                strip = lambda evs: [_norm(e) for e in evs if e["type"] != "metrics"]  # noqa: E731
-                self.assertEqual(strip(events), strip(serial))
-
+    @_isolated
     def test_ready_event_metrics_and_stage_times(self) -> None:
         events, eng = _run(NativeStreamingAsr, _cfg("asr_diarization.json", emit_partials=True), _burst(), root=REPO)
         ready = next(e for e in events if e.get("text") == "engine_ready")
@@ -177,6 +202,7 @@ class NativeEngineTests(unittest.TestCase):
         self.assertIn('"segments"', eng.export("json"))
         eng.close()
 
+    @_isolated
     def test_partials_switch_at_run_time(self) -> None:
         cfg = _cfg("asr_default.json", emit_partials=True)
         events, eng = _run(NativeStreamingAsr, cfg, _burst()[: 8 * SR], root=REPO)
@@ -195,6 +221,7 @@ class NativeEngineTests(unittest.TestCase):
         self.assertIn(b"vad_threshold", eng._lib.asr_engine_last_error(eng._handle))
         eng.close()
 
+    @_isolated
     def test_dictionary_is_the_cpp_one(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "terms.csv"
@@ -205,6 +232,7 @@ class NativeEngineTests(unittest.TestCase):
             self.assertTrue(eng._hotwords.startswith("クバネティス"))  # same line as the python engine builds
             eng.close()
 
+    @_isolated
     def test_library_handle_is_shared(self) -> None:
         path = find_library(REPO)
         self.assertIs(load_library(path), load_library(path))

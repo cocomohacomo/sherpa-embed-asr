@@ -106,6 +106,38 @@ def find_library(root: Optional[Path | str] = None) -> Optional[Path]:
     return None
 
 
+def dll_dirs(path: Path) -> list[Path]:
+    """Folders the library's sherpa-onnx / onnxruntime DLLs are looked up in.
+
+    Distro: next to the library (``bin``). Dev build (``build/Release``):
+    ``SHERPA_EMBED_ASR_DLL_DIRS`` (``os.pathsep`` list), ``SHERPA_ONNX_ROOT``
+    (``bin`` / ``lib``) and the ``SHERPA_ONNX_ROOT`` the build was configured
+    with (``CMakeCache.txt``). The ``sherpa_onnx`` wheel's ``lib`` is not
+    added (unless the build was configured against it): its onnxruntime is
+    a different build (docs/ENGINE.md).
+    """
+    path = Path(path)
+    out = [path.parent, path.parent.parent / "bin"]
+    env = os.environ.get("SHERPA_EMBED_ASR_DLL_DIRS", "")
+    out += [Path(d) for d in env.split(os.pathsep) if d.strip()]
+    roots = [os.environ.get("SHERPA_ONNX_ROOT", "")]
+    for d in (path.parent, path.parent.parent):
+        cache = d / "CMakeCache.txt"
+        if cache.is_file():
+            for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("SHERPA_ONNX_ROOT:"):
+                    roots.append(line.split("=", 1)[1].strip())
+            break
+    for r in roots:
+        if r:
+            out += [Path(r) / "bin", Path(r) / "lib"]
+    seen: list[Path] = []
+    for d in out:
+        if d.is_dir() and d.resolve() not in seen:
+            seen.append(d.resolve())
+    return seen
+
+
 _LIB_LOCK = threading.Lock()
 _LIBS: dict[str, ctypes.CDLL] = {}
 
@@ -116,10 +148,18 @@ def load_library(path: Path) -> ctypes.CDLL:
         if key in _LIBS:
             return _LIBS[key]
         if WINDOWS:
-            for d in (Path(path).parent, Path(path).parent.parent / "bin"):
-                if d.is_dir():
-                    os.add_dll_directory(str(d))
-        lib = ctypes.CDLL(key)
+            for d in dll_dirs(Path(path)):
+                os.add_dll_directory(str(d))
+        try:
+            lib = ctypes.CDLL(key)
+        except OSError as exc:
+            from .errors import ModelNotReadyError
+
+            dirs = ", ".join(str(d) for d in dll_dirs(Path(path))) or "-"
+            raise ModelNotReadyError(
+                f"{key}: cannot load ({exc}). Its sherpa-onnx / onnxruntime DLLs are looked up in: {dirs} "
+                "(set SHERPA_ONNX_ROOT or SHERPA_EMBED_ASR_DLL_DIRS)"
+            ) from exc
         lib.asr_config_init_defaults.argtypes = [ctypes.POINTER(_AsrConfig)]
         lib.asr_engine_create_ex.restype = ctypes.c_void_p
         lib.asr_engine_create_ex.argtypes = [ctypes.POINTER(_AsrConfig), ctypes.c_char_p]

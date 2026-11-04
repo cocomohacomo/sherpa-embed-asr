@@ -29,6 +29,11 @@
 - Windows: native では、ベンチ起動時の `sherpa_onnx` wheel の onnxruntime の先読み（`dll_guard`）をしない。
   `sherpa_embed_asr.dll` が同じフォルダの sherpa-onnx / onnxruntime を読む（同名 DLL は先に読んだ方が勝つため）。
 - ライブラリの場所: `SHERPA_EMBED_ASR_LIB`、無ければインストール先の `bin` / `lib`、開発中は `build/`。
+  sherpa-onnx / onnxruntime の DLL は、ライブラリの隣、`SHERPA_EMBED_ASR_DLL_DIRS`、`SHERPA_ONNX_ROOT` の `bin` / `lib`、
+  ビルド時の `SHERPA_ONNX_ROOT`（`CMakeCache.txt`）から探す（開発用の `build/Release` に DLL をコピーしなくてよい）。
+  読めないときは探した場所を添えた `ModelNotReadyError`。
+- テスト: C++ エンジンは pytest のプロセスでは動かさない（`tests/engine_child.py` / 子 pytest）。
+  Windows では wheel の onnxruntime と同じプロセスに載せると、目標機でアクセス違反が出たため。
 
 ## 確認
 - Python エンジンとイベントが一致: 話者分離 ON / OFF、途中経過 ON / OFF、重なりのある 13 人の会議
