@@ -16,8 +16,10 @@ from .options import _Prototype
 from .audio import _l2_normalize
 
 
-# relabel(num_speakers=k): groups with less speech only follow the k clusters.
-RELABEL_K_MIN_GROUP_SEC = 5.0
+# relabel(num_speakers=k): a cluster counts as a speaker with at least this
+# much speech (seconds, share of the session); smaller ones follow.
+RELABEL_K_MIN_SEC = 3.0
+RELABEL_K_SHARE = 0.02
 
 
 class _RelabelMixin:
@@ -182,25 +184,32 @@ class _RelabelMixin:
     def _relabel_merge_k(
         self, groups: list[list[int]], M: np.ndarray, hist: list, k: int
     ) -> tuple[list[int], int]:
-        """Average-linkage AHC down to ``k`` clusters (no threshold).
+        """Average-linkage AHC of all groups until ``k`` clusters are "big".
 
-        Only groups with at least ``RELABEL_K_MIN_GROUP_SEC`` of speech take
-        part (the ``k`` largest when fewer are that long): a small outlier
-        group would otherwise keep a cluster of its own while two real voices
-        merge. The other groups then join the cluster with the highest
-        average similarity.
+        A cluster is big with at least max(RELABEL_K_MIN_SEC, RELABEL_K_SHARE
+        of the speech). Merging goes on (no threshold) until no more than
+        ``k`` clusters are big; the small ones then join the big cluster with
+        the highest average similarity. Small outlier groups thus cannot take
+        a speaker slot, and the result for k = the automatic count stays
+        close to the automatic one. Fewer than ``k`` clusters only when the
+        session has fewer groups.
         """
         m = len(groups)
         dur = [sum(hist[i][1] - hist[i][0] for i in g) for g in groups]
-        order = sorted(range(m), key=lambda g: (-dur[g], g))
-        major = [g for g in order if dur[g] >= RELABEL_K_MIN_GROUP_SEC]
-        if len(major) < k:
-            major = order[:k]
+        total = 0.0
+        for d in dur:  # sequential sum (same as C++)
+            total += d
+        big_sec = max(RELABEL_K_MIN_SEC, RELABEL_K_SHARE * total)
         sizes = np.array([len(g) for g in groups], dtype=np.float64)
         B = M @ M.T
-        alive = sorted(major)
-        members = {a: [a] for a in alive}
-        while len(alive) > k:
+        alive = list(range(m))
+        members = {a: [a] for a in range(m)}
+        cdur = {a: float(dur[a]) for a in range(m)}
+
+        def n_big() -> int:
+            return sum(1 for a in alive if cdur[a] >= big_sec)
+
+        while len(alive) > k and n_big() > k:
             best, ba, bb = -9.0, -1, -1
             for x in range(len(alive)):
                 a = alive[x]
@@ -212,23 +221,27 @@ class _RelabelMixin:
             B[ba, :] += B[bb, :]
             B[:, ba] += B[:, bb]
             sizes[ba] += sizes[bb]
+            cdur[ba] += cdur.pop(bb)
             members[ba] += members.pop(bb)
             alive.remove(bb)
+        # the k largest clusters keep a slot (big ones first), the rest follow
+        keep = sorted(alive, key=lambda a: (-cdur[a], a))[: max(1, k)]
+        keep.sort()
         cluster_of_group = [0] * m
-        for c, a in enumerate(alive):
+        for c, a in enumerate(keep):
             for g in members[a]:
                 cluster_of_group[g] = c
-        taken = set(major)
-        for g in range(m):
-            if g in taken:
+        for a in alive:
+            if a in keep:
                 continue
             best_c, best_v = 0, -9.0
-            for c, a in enumerate(alive):
-                v = float(B[g, a]) / (sizes[g] * sizes[a])  # column a holds its members' sum
+            for c, kk in enumerate(keep):
+                v = float(B[a, kk]) / (sizes[a] * sizes[kk])
                 if v > best_v:
                     best_c, best_v = c, v
-            cluster_of_group[g] = best_c
-        return cluster_of_group, len(alive)
+            for g in members[a]:
+                cluster_of_group[g] = best_c
+        return cluster_of_group, len(keep)
 
     def _relabel_centred(self, hist: list) -> bool:
         """Centring applies (on, and one embedding dimension: C++ the same)."""

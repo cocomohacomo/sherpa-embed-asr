@@ -346,8 +346,9 @@ void OnlineSpeakerClusterer::Record(const std::vector<float>& emb, double t0, do
 }
 
 namespace {
-/* python RELABEL_K_MIN_GROUP_SEC */
-constexpr double kRelabelKMinGroupSec = 5.0;
+/* python RELABEL_K_MIN_SEC / RELABEL_K_SHARE */
+constexpr double kRelabelKMinSec = 3.0;
+constexpr double kRelabelKShare = 0.02;
 }  // namespace
 
 std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers, bool live) {
@@ -415,35 +416,28 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers
     for (size_t b = 0; b < m; ++b) B[a][b] = dot(M[a], M[b]);
   std::vector<double> sizes(m);
   for (size_t a = 0; a < m; ++a) sizes[a] = static_cast<double>(groups[a].size());
-  std::vector<size_t> alive;
-  std::vector<bool> taken(m, true);
-  if (k > 0) {
-    /* python _relabel_merge_k: only groups with enough speech (the k
-     * largest when fewer) are merged to k clusters; the rest follow. */
-    std::vector<double> gdur(m, 0.0);
-    for (size_t g = 0; g < m; ++g)
-      for (size_t i : groups[g]) gdur[g] += history_[i].t1 - history_[i].t0;
-    std::vector<size_t> order(m);
-    for (size_t g = 0; g < m; ++g) order[g] = g;
-    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-      if (gdur[a] != gdur[b]) return gdur[a] > gdur[b];
-      return a < b;
-    });
-    std::vector<size_t> major;
-    for (size_t g : order)
-      if (gdur[g] >= kRelabelKMinGroupSec) major.push_back(g);
-    if (major.size() < k) major.assign(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(std::min(k, m)));
-    std::sort(major.begin(), major.end());
-    taken.assign(m, false);
-    for (size_t g : major) taken[g] = true;
-    alive = major;
-  } else {
-    alive.resize(m);
-    for (size_t a = 0; a < m; ++a) alive[a] = a;
-  }
+  std::vector<size_t> alive(m);
+  for (size_t a = 0; a < m; ++a) alive[a] = a;
   std::vector<std::vector<size_t>> members(m);
   for (size_t a = 0; a < m; ++a) members[a] = {a};
-  while (alive.size() > std::max<size_t>(1, k)) {
+  /* python _relabel_merge_k: with a speaker count, merge (no threshold)
+   * until no more than k clusters are big; small ones follow. */
+  std::vector<double> cdur(m, 0.0);
+  double big_sec = 0.0;
+  if (k > 0) {
+    double total = 0.0;
+    for (size_t g = 0; g < m; ++g) {
+      for (size_t i : groups[g]) cdur[g] += history_[i].t1 - history_[i].t0;
+      total += cdur[g];
+    }
+    big_sec = std::max(kRelabelKMinSec, kRelabelKShare * total);
+  }
+  auto n_big = [&]() {
+    size_t n = 0;
+    for (size_t a : alive) n += cdur[a] >= big_sec ? 1 : 0;
+    return n;
+  };
+  while (k > 0 ? (alive.size() > k && n_big() > k) : alive.size() > 1) {
     double best = -9.0;
     size_t ba = 0, bb = 0;
     for (size_t x = 0; x < alive.size(); ++x)
@@ -460,26 +454,40 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers
     for (size_t q = 0; q < m; ++q) B[ba][q] += B[bb][q];
     for (size_t q = 0; q < m; ++q) B[q][ba] += B[q][bb];
     sizes[ba] += sizes[bb];
+    cdur[ba] += cdur[bb];
     members[ba].insert(members[ba].end(), members[bb].begin(), members[bb].end());
     members[bb].clear();
     alive.erase(std::find(alive.begin(), alive.end(), bb));
   }
   std::vector<int32_t> cluster_of(m, 0);
-  for (size_t c = 0; c < alive.size(); ++c)
-    for (size_t g : members[alive[c]]) cluster_of[g] = static_cast<int32_t>(c);
-  for (size_t g = 0; g < m; ++g) {
-    if (taken[g]) continue;
-    int32_t bc = 0;
-    double bv = -9.0;
-    for (size_t c = 0; c < alive.size(); ++c) {
-      const size_t a = alive[c];
-      const double v = B[g][a] / (sizes[g] * sizes[a]); /* column a holds its members' sum */
-      if (v > bv) {
-        bv = v;
-        bc = static_cast<int32_t>(c);
+  if (k > 0) {
+    /* the k largest clusters keep a slot; the others join the most similar */
+    std::vector<size_t> keep = alive;
+    std::sort(keep.begin(), keep.end(), [&](size_t a, size_t b) {
+      if (cdur[a] != cdur[b]) return cdur[a] > cdur[b];
+      return a < b;
+    });
+    keep.resize(std::min(keep.size(), std::max<size_t>(1, k)));
+    std::sort(keep.begin(), keep.end());
+    for (size_t c = 0; c < keep.size(); ++c)
+      for (size_t g : members[keep[c]]) cluster_of[g] = static_cast<int32_t>(c);
+    for (size_t a : alive) {
+      if (std::find(keep.begin(), keep.end(), a) != keep.end()) continue;
+      int32_t bc = 0;
+      double bv = -9.0;
+      for (size_t c = 0; c < keep.size(); ++c) {
+        const double v = B[a][keep[c]] / (sizes[a] * sizes[keep[c]]);
+        if (v > bv) {
+          bv = v;
+          bc = static_cast<int32_t>(c);
+        }
       }
+      for (size_t g : members[a]) cluster_of[g] = bc;
     }
-    cluster_of[g] = bc;
+    alive = keep;
+  } else {
+    for (size_t c = 0; c < alive.size(); ++c)
+      for (size_t g : members[alive[c]]) cluster_of[g] = static_cast<int32_t>(c);
   }
   const size_t n_cl = alive.size();
   const size_t dim = history_[groups[0][0]].emb.size();
