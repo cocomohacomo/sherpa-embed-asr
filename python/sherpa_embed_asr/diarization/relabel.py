@@ -23,12 +23,14 @@ RELABEL_K_MIN_GROUP_SEC = 5.0
 class _RelabelMixin:
     """Methods only; mixed into OnlineSpeakerClusterer."""
 
-    def relabel(self, num_speakers: int = 0) -> list[tuple[float, float, str, str]]:
+    def relabel(self, num_speakers: int = 0, *, live: bool = False) -> list[tuple[float, float, str, str]]:
         """Re-cluster the whole session offline → (t0, t1, old, new) per piece.
 
         ``num_speakers`` > 0: the host knows the speaker count — the groups
         are merged to exactly that many clusters (fewer only when the session
         has fewer voice groups), see :meth:`_relabel_merge_k`.
+        ``live``: the periodic in-session pass (no small-cluster absorption:
+        folding then rebuilds the live prototypes too early).
 
         Live labels come from single-pass online clustering, which merges
         similar voices (same-gender, emotional speech) once a centroid has
@@ -85,7 +87,7 @@ class _RelabelMixin:
         # speakers of their own once larger ones exist: their pieces go to
         # the nearest large cluster (spurious voices from short / noisy
         # pieces; docs/DIAR_OVERCOUNT.md).
-        if cfg.relabel_absorb_sec > 0 and k == 0:
+        if cfg.relabel_absorb_sec > 0 and k == 0 and not live:
             size: dict[int, float] = {}
             for h, c in zip(hist, assign):
                 size[c] = size.get(c, 0.0) + (h[1] - h[0])
@@ -263,7 +265,7 @@ class _RelabelMixin:
         if sum(1 for h in self._history if h[4] >= 0) < cfg.live_relabel_min_pieces:
             return None
         self._last_live_relabel = t_now
-        segs = self.relabel()
+        segs = self.relabel(live=True)
         self._apply_relabel(segs)
         return segs
 

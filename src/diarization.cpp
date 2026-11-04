@@ -350,7 +350,7 @@ namespace {
 constexpr double kRelabelKMinGroupSec = 5.0;
 }  // namespace
 
-std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers) {
+std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers, bool live) {
   const size_t k = num_speakers > 0 ? static_cast<size_t>(num_speakers) : 0;
   std::vector<RelabelSegment> out;
   if (history_.empty()) return out;
@@ -541,7 +541,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers
     }
   }
   /* python relabel_absorb_sec: small clusters go to the nearest large one */
-  if (opt_.relabel_absorb_sec > 0 && k == 0) {
+  if (opt_.relabel_absorb_sec > 0 && k == 0 && !live) { /* final pass only */
     std::vector<double> size(n_cl, 0.0);
     for (size_t i = 0; i < history_.size(); ++i) size[static_cast<size_t>(assign[i])] += history_[i].t1 - history_[i].t0;
     std::vector<size_t> major;
@@ -609,7 +609,7 @@ bool OnlineSpeakerClusterer::MaybeLiveRelabel(double t_now, std::vector<RelabelS
   for (const auto& h : history_) long_pieces += h.micro >= 0 ? 1 : 0;
   if (long_pieces < opt_.live_relabel_min_pieces) return false;
   last_live_relabel_ = t_now;
-  *out = Relabel();
+  *out = Relabel(0, true);
   ApplyRelabel(*out);
   return true;
 }

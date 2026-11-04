@@ -169,7 +169,7 @@ class OnlineSpeakerClusterer {
   /** Offline re-clustering of every labeled piece (python relabel()).
    *  num_speakers > 0: merge to exactly that many clusters (python
    *  relabel(num_speakers)). */
-  std::vector<RelabelSegment> Relabel(int32_t num_speakers = 0);
+  std::vector<RelabelSegment> Relabel(int32_t num_speakers = 0, bool live = false);
   /** python maybe_live_relabel: every live_relabel_sec, relabel and rebuild
    *  the live prototypes from the corrected clusters. */
   bool MaybeLiveRelabel(double t_now, std::vector<RelabelSegment>* out);
