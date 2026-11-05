@@ -432,8 +432,8 @@ class ZipformerRealtimePipeline:
                 else:
                     self._emit(
                         "diarization",
-                        "話者ラベル OFF（--diarization または "
-                        "ASR_ENABLE_DIARIZATION=1 で有効）",
+                        "話者ラベル OFF（画面の「話者分離」、起動時の --diarization "
+                        "または ASR_ENABLE_DIARIZATION=1 で有効）",
                     )
                 punct_mode = (cfg.punctuation or "off").lower()
                 if punct_mode != "off":

@@ -158,6 +158,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/engine":
                 host.load(str(body.get("device", "AUTO")))
+            elif path == "/api/diarization":
+                self._json(host.set_diarization(bool(body.get("on"))))
+                return
             elif path == "/api/live/start":
                 host.start_live(_device(body.get("device")), record=bool(body.get("record")))
             elif path == "/api/file/relabel":

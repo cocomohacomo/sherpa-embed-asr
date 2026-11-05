@@ -136,6 +136,13 @@ Expected skips on Windows: the Linux distro / release archive / `cc` + `pkg-conf
 ```
 詳細は [ENGINE.md](ENGINE.md)。
 
+## ベンチの話者分離 ON / OFF
+
+起動後に切り替えられる: ブラウザ版はヘッダーの「話者分離」、ウィンドウ版も同じ位置のチェック、コンソール版はメニュー `d`
+（Web API `POST /api/diarization {"on": true|false}`）。切り替えるとモデルを読み直す（数秒〜十数秒）。
+ファイル処理中・リアルタイム中・読み込み中は切り替えられない。起動時の既定は従来どおり `--diarization` /
+`--no-diarization` / `ASR_ENABLE_DIARIZATION`。
+
 ## ベンチのファイル処理：話者と操作
 
 - **ファイルごとに新しい会議**として扱う。話者は毎回 spk_0 から（前のファイルの話者は引き継がない）。

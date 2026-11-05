@@ -102,6 +102,8 @@ code { font-size: 12px; word-break: break-all; }
     <select id="engine-device"><option value="CPU">CPU（既定）</option></select>
   </label>
   <button id="engine-reload">読み直し</button>
+  <label class="row muted" title="切り替えるとモデルを読み直します（処理中は切り替えられません）">
+    <input id="engine-diar" type="checkbox"> 話者分離</label>
   <span class="spacer"></span>
   <button id="quit">終了</button>
 </header>
@@ -447,6 +449,12 @@ function renderEngine(engine) {
     if ([...select.options].some((o) => o.value === want)) select.value = want;
   }
 }
+$("engine-diar").addEventListener("change", async () => {
+  const on = $("engine-diar").checked;
+  $("engine-diar").disabled = true;
+  try { await post("/api/diarization", {on}); } catch (error) { showError(error); $("engine-diar").checked = !on; }
+  refresh();
+});
 $("engine-reload").addEventListener("click", async () => {
   try { await post("/api/engine", {device: $("engine-device").value}); refresh(); } catch (error) { showError(error); }
 });
@@ -849,6 +857,10 @@ function updateButtons() {
   $("mictest").disabled = !micOk || busy === "live" || busy === "file";
   $("mictest").textContent = busy === "mictest" ? "マイクテストを止める" : "マイクテスト";
   $("engine-reload").disabled = busy === "file" || busy === "live" || (state && state.engine.loading);
+  const eng = state ? state.engine : null;
+  const diar = $("engine-diar");
+  diar.checked = !!(eng && eng.diarization);
+  diar.disabled = !eng || !eng.diarization_switchable || busy === "file" || busy === "live" || eng.loading;
 }
 function renderLevel(level) {
   const meter = $("meter");

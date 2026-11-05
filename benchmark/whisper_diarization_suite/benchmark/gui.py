@@ -128,11 +128,15 @@ class BenchmarkFrame(wx.Frame):
         self.device_choice.Enable(len(_choices) > 1)
         reload_button = wx.Button(root, label="読み直し")
         reload_button.Bind(wx.EVT_BUTTON, self._on_reload)
+        self.diar_check = wx.CheckBox(root, label="話者分離")
+        self.diar_check.SetToolTip("切り替えるとモデルを読み直します（処理中は切り替えられません）")
+        self.diar_check.Bind(wx.EVT_CHECKBOX, self._on_diarization)
         top = wx.BoxSizer(wx.HORIZONTAL)
         top.Add(self.engine_label, 1, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 12)
         top.Add(wx.StaticText(root, label="ASR 実行"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
         top.Add(self.device_choice, 0, wx.RIGHT, 6)
-        top.Add(reload_button, 0)
+        top.Add(reload_button, 0, wx.RIGHT, 12)
+        top.Add(self.diar_check, 0, wx.ALIGN_CENTER_VERTICAL)
 
         self.notebook = wx.Notebook(root)
         self.notebook.AddPage(self._build_system(self.notebook), "環境")
@@ -430,6 +434,19 @@ class BenchmarkFrame(wx.Frame):
             self._file_shown = None
             self.file_status.SetLabel(f"{path.name} を処理中…")
 
+    def _on_diarization(self, _event: wx.CommandEvent) -> None:
+        on = self.diar_check.GetValue()
+        if not self._guard(lambda: self.host.set_diarization(on)):
+            self.diar_check.SetValue(not on)
+
+    def _show_diarization(self, state: dict[str, Any]) -> None:
+        engine = state.get("engine") or {}
+        busy = state.get("busy")
+        self.diar_check.SetValue(bool(engine.get("diarization")))
+        self.diar_check.Enable(
+            bool(engine.get("diarization_switchable")) and busy not in ("file", "live") and not engine.get("loading")
+        )
+
     def _on_file_relabel(self, _event: wx.CommandEvent) -> None:
         n = int(self.file_num_speakers.GetValue())
         holder: dict[str, Any] = {}
@@ -628,6 +645,7 @@ class BenchmarkFrame(wx.Frame):
         self.mictest_button.Enable(busy in (None, "mictest"))
         self.start_button.Enable(ready and busy in (None, "mictest"))
         self._poll_file(state)
+        self._show_diarization(state)
         self._poll_live()
         self._show_runs(state.get("runs") or [])
         if ready != self._dict_ready:  # 読み込みが終わるたびに辞書の状態を出し直す

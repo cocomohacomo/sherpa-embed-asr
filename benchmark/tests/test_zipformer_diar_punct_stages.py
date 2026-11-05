@@ -96,9 +96,10 @@ def test_asr_bench_defaults_diarization_off(monkeypatch: pytest.MonkeyPatch) -> 
     seen: dict[str, object] = {}
 
     class _Host:
-        def __init__(self, pipeline_factory, idle_stop_seconds=60.0):  # noqa: ANN001
+        def __init__(self, pipeline_factory, idle_stop_seconds=60.0, diarization=None):  # noqa: ANN001
             seen["factory"] = pipeline_factory
             seen["idle"] = idle_stop_seconds
+            seen["host_diarization"] = diarization
             pipe = pipeline_factory("CPU")
             seen["enable"] = pipe.enable_diarization
 
@@ -119,6 +120,7 @@ def test_asr_bench_defaults_diarization_off(monkeypatch: pytest.MonkeyPatch) -> 
     rc = asr_bench.main(["--console"])
     assert rc == 0
     assert seen.get("enable") is False
+    assert seen.get("host_diarization") is False  # the screen toggle starts OFF
 
     seen.clear()
     rc = asr_bench.main(["--console", "--diarization"])
