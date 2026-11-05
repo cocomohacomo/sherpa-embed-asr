@@ -161,12 +161,15 @@ class EngineHost:
         system_info: Callable[[], dict[str, Any]] | None = None,
         idle_stop_seconds: float = IDLE_STOP_SECONDS,
         sample_rate: int = 16000,
+        diarization: bool | None = None,
     ) -> None:
         if system_info is None:
             from whisper_diarization_suite.benchmark.sysinfo import collect_system_info
 
             system_info = collect_system_info
         self._pipeline_factory = pipeline_factory
+        # 話者分離 ON / OFF（None = パイプライン任せ）。切り替えると読み直す。
+        self._diarization = diarization
         self._stream_factory = stream_factory
         # None ならマイク（LiveTranscriber が開く）。テストでは偽の音源を渡す。
         self._live_stream_factory = live_stream_factory
@@ -311,12 +314,33 @@ class EngineHost:
             with self._lock:
                 self._switching = False
 
+    @property
+    def diarization_switchable(self) -> bool:
+        return _accepts(self._pipeline_factory, "enable_diarization")
+
+    def set_diarization(self, on: bool) -> dict[str, Any]:
+        """話者分離を ON / OFF にしてエンジンを読み直す（すぐ戻る。読み込みは裏で進む）。"""
+        if not self.diarization_switchable:
+            raise BusyError("このエンジンは話者分離の切り替えに対応していません。")
+        with self._lock:
+            self._refuse_if_transcribing()
+            if self._switching or (self._loading is not None and not self._loading.done()):
+                raise BusyError("モデルを読み込んでいます。終わってから切り替えてください。")
+            self._diarization = bool(on)
+            device = self._device
+        self._event("diarization", "話者分離 " + ("ON" if on else "OFF") + " で読み直します。", "benchmark")
+        self.load(device)
+        return {"ok": True, "diarization": bool(on)}
+
     def _switch(self, old: RealtimePipeline | None, device: str) -> None:
         if old is not None:
             old.close()
         started = self._load_started
         try:
-            pipeline = self._pipeline_factory(device)
+            if self._diarization is not None and _accepts(self._pipeline_factory, "enable_diarization"):
+                pipeline = self._pipeline_factory(device, enable_diarization=self._diarization)  # type: ignore[call-arg]
+            else:
+                pipeline = self._pipeline_factory(device)
         except Exception as exc:  # noqa: BLE001 - 欠落なども画面に出す
             with self._lock:
                 self._load_error = f"{type(exc).__name__}: {exc}"
@@ -860,6 +884,8 @@ class EngineHost:
                     "load_seconds": None if self._load_seconds is None else round(self._load_seconds, 2),
                     "breakdown": {key: round(value, 2) for key, value in self._warmup_breakdown.items()},
                     "error": self._load_error,
+                    "diarization": self._diarization,
+                    "diarization_switchable": self.diarization_switchable,
                 },
                 "busy": busy,
                 "file": None if file_job is None else self._file_state(file_job),
@@ -1007,6 +1033,15 @@ class EngineHost:
             finisher.join(_FINISH_RECORD_SECONDS)
         shutil.rmtree(self._temp, ignore_errors=True)
         return released
+
+
+def _accepts(factory: Callable[..., Any], name: str) -> bool:
+    """factory がキーワード引数 ``name`` を受け取るか。"""
+    try:
+        params = inspect.signature(factory).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
 def _close_quietly(pipeline: RealtimePipeline, timeout: float) -> bool:

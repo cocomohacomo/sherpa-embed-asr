@@ -261,3 +261,45 @@ def test_live_relabel_rewrites_shown_labels() -> None:
     assert _apply_live_relabel(track, seg, names) is True
     assert [a.speaker, b.speaker] == ["spk_0", "spk_0"]
     assert _apply_live_relabel(track, seg, names) is False  # nothing new
+
+
+# --- diarization on / off after start -------------------------------------------------
+
+
+class _DiarFactory:
+    def __init__(self) -> None:
+        self.calls: list = []
+
+    def __call__(self, device: str, enable_diarization: bool | None = None):  # noqa: ANN204
+        self.calls.append(enable_diarization)
+        return _FakePipeline(device)
+
+
+def test_host_switches_diarization_and_reloads() -> None:
+    factory = _DiarFactory()
+    host = _ready(_host(pipeline_factory=factory, diarization=False))
+    try:
+        st = host.state()["engine"]
+        assert st["diarization"] is False and st["diarization_switchable"] is True
+        assert factory.calls == [False]
+        assert host.set_diarization(True) == {"ok": True, "diarization": True}
+        _wait(lambda: host.state()["engine"]["ready"])
+        assert factory.calls == [False, True]
+        assert host.state()["engine"]["diarization"] is True
+        host.start_file(_wav(host.temp_dir / "f.wav", seconds=3.0), "f.wav")
+        if host.state()["file"]["state"] == "running":
+            with pytest.raises(Exception):
+                host.set_diarization(False)  # not while transcribing
+        _wait(lambda: (host.state()["file"] or {}).get("result"))
+    finally:
+        host.close()
+
+
+def test_factory_without_the_switch_is_reported() -> None:
+    host = _ready(_host())
+    try:
+        assert host.state()["engine"]["diarization_switchable"] is False
+        with pytest.raises(Exception, match="対応していません"):
+            host.set_diarization(True)
+    finally:
+        host.close()

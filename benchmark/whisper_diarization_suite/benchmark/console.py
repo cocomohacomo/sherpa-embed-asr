@@ -109,6 +109,7 @@ class ConsoleApp:
             "7": ("レポートを保存", self.save_report),
             "8": ("用語辞書を指定 / 解除", self.choose_dictionary),
             "9": ("直前のファイルの話者を、人数を指定して振り直す", self.relabel_file),
+            "d": ("話者分離 ON / OFF を切り替える（モデルを読み直す）", self.toggle_diarization),
         }
         while True:
             self._say("")
@@ -125,7 +126,7 @@ class ConsoleApp:
                 return 0
             action = actions.get(choice)
             if action is None:
-                self._say("0〜9 の番号を入れてください。")
+                self._say("0〜9 の番号か d を入れてください。")
                 continue
             try:
                 action[1]()
@@ -254,6 +255,13 @@ class ConsoleApp:
             self._say("  " + turn_line(turn))
         if not turns:
             self._say("  （文字は出ませんでした）")
+
+    def toggle_diarization(self) -> None:
+        engine = self._host.state()["engine"]
+        on = not bool(engine.get("diarization"))
+        self._host.set_diarization(on)
+        self._say(f"話者分離を {'ON' if on else 'OFF'} にして読み直しています…")
+        self._wait_ready()
 
     def relabel_file(self) -> None:
         raw = self._ask("話者数（0 = 自動）: ").strip()
@@ -552,7 +560,9 @@ def engine_text(engine: dict[str, Any]) -> str:
     if engine.get("loading"):
         return f"読み込み中（{engine.get('requested_device')}、{seconds_text(engine.get('load_elapsed'))}）"
     if engine.get("ready"):
-        return f"準備完了（ASR: {engine.get('asr_device')}、読み込み {seconds_text(engine.get('load_seconds'))}）"
+        dia = engine.get("diarization")
+        tail = "" if dia is None else f"、話者分離 {'ON' if dia else 'OFF'}"
+        return f"準備完了（ASR: {engine.get('asr_device')}、読み込み {seconds_text(engine.get('load_seconds'))}{tail}）"
     return "未読み込み"
 
 

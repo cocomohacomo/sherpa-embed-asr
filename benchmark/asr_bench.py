@@ -162,11 +162,13 @@ def main(argv: list[str] | None = None) -> int:
         # Runtime setting: the web / console screens can replace it later.
         set_dictionary(args.dictionary, args.hotwords_score)
 
-    def _factory(dev: str):
-        return zipformer_pipeline_factory(dev, enable_diarization=enable_dia)
+    def _factory(dev: str, enable_diarization: bool | None = None):
+        on = enable_dia if enable_diarization is None else enable_diarization
+        return zipformer_pipeline_factory(dev, enable_diarization=on)
 
     host = EngineHost(
         pipeline_factory=_factory,
+        diarization=enable_dia,  # 画面から ON / OFF を切り替えられる（読み直し）
         idle_stop_seconds=float("inf") if args.console else 60.0,
     )
 
