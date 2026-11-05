@@ -248,7 +248,7 @@ const MAX_UPLOAD = 1024 * 1024 * 1024;
 let state = null, system = null, liveNext = 0, liveShown = false, liveFinal = null;
 // 表示（発話 / 区間）と、受け取った区間・発話。発話は最後の 1 つだけが伸びる。
 const views = {file: "turns", live: "turns"};
-let fileResult = null, liveSegs = [], liveTurns = [], liveTurnStable = 0;
+let fileResult = null, liveSegs = [], liveTurns = [], liveTurnStable = 0, liveRev = null;
 // 発話のまとめ方（サーバの設定。変えると、ファイルとリアルタイムの発話を作り直す）。
 let turnOptions = null, turnDefaults = null, turnGeneration = 0;
 let quietSince = null, levelSince = null, selectedFile = null, closed = false;
@@ -824,7 +824,7 @@ $("mictest").addEventListener("click", async () => {
 $("live-start").addEventListener("click", async () => {
   try {
     await post("/api/live/start", {device: micDevice(), record: $("live-record").checked});
-    liveNext = 0; liveFinal = null;
+    liveNext = 0; liveFinal = null; liveRev = null;
     liveSegs = []; liveTurns = []; liveTurnStable = 0;
     $("live-transcript").replaceChildren();
     $("live-verdict").replaceChildren();
@@ -886,6 +886,12 @@ async function pollLive() {
   const generation = turnGeneration;
   try { live = await api(`/api/live?since=${liveNext}&turn_since=${liveTurnStable}`); } catch (e) { liveTimer = setTimeout(pollLive, 1000); return; }
   if (generation !== turnGeneration) { liveTimer = setTimeout(pollLive, 0); return; }  // まとめ方が変わった
+  if (live.relabel_rev !== undefined && liveRev !== null && live.relabel_rev !== liveRev && (liveNext || liveTurnStable)) {
+    // 話者の振り直しで表示済みの区間のラベルが変わった: 最初から受け取り直す
+    liveRev = live.relabel_rev; liveNext = 0; liveSegs = []; liveTurns = []; liveTurnStable = 0;
+    liveTimer = setTimeout(pollLive, 0); return;
+  }
+  if (live.relabel_rev !== undefined) liveRev = live.relabel_rev;
   renderLevel(live.level);
   if (live.state !== "idle") renderLive(live);
   const active = live.state === "running" || live.state === "stopping" || live.mictest;

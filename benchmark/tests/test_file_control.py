@@ -246,3 +246,18 @@ def test_real_relabel_to_a_speaker_count(pipeline) -> None:  # noqa: ANN001
         assert [s.text for s in segs] == [s.text for s in result.segments]
     assert {s.speaker for s in pipeline.relabel_file(0) if s.speaker}  # automatic again
     assert auto
+
+
+def test_live_relabel_rewrites_shown_labels() -> None:
+    from zipformer_pipeline import _SpeakerNames, _apply_live_relabel
+
+    names = _SpeakerNames()
+    a = TranscriptSegment(0.0, 2.0, "a", names("spk_0"))
+    b = TranscriptSegment(2.0, 4.0, "b", names("spk_3"))
+    track = [(a, "spk_0", 0.0, 2.0), (b, "spk_3", 2.0, 4.0)]
+    assert [a.speaker, b.speaker] == ["spk_0", "spk_1"]
+    # periodic re-labeling: the piece emitted as spk_3 belongs to spk_0
+    seg = [{"t0": 0.0, "t1": 2.0, "from": "spk_0", "to": "spk_0"}, {"t0": 2.0, "t1": 4.0, "from": "spk_3", "to": "spk_0"}]
+    assert _apply_live_relabel(track, seg, names) is True
+    assert [a.speaker, b.speaker] == ["spk_0", "spk_0"]
+    assert _apply_live_relabel(track, seg, names) is False  # nothing new

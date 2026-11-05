@@ -744,6 +744,9 @@ class EngineHost:
             "turns_total": len(turns),
             "turns_stable": stable,
             "status": status,
+            # Bumped when shown segments got corrected speaker labels: the
+            # screen then fetches the transcript again from the start.
+            "relabel_rev": 0 if pipeline is None else int(getattr(pipeline, "relabel_rev", 0) or 0),
             "lag_seconds": None if pipeline is None else round(pipeline.realtime_lag_seconds, 1),
             "shedding_level": None if pipeline is None else pipeline.shedding_level,
             "max_lag_seconds": round(live.max_lag, 1),

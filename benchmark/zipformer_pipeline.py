@@ -208,6 +208,22 @@ class _SpeakerNames:
         return self._map[spk]
 
 
+def _apply_live_relabel(track: list, relabel: list[dict], names: "_SpeakerNames") -> bool:
+    """Rewrite shown segments with a re-labeling (in place): each entry of
+    ``track`` is (segment, engine id at emission, speech t0, speech t1)."""
+    from sherpa_embed_asr.meeting_eval import apply_relabel
+
+    changed = False
+    for seg, raw, a, b in track:
+        if raw is None:
+            continue
+        new = names(apply_relabel(a, b, raw, relabel))
+        if new != seg.speaker:
+            seg.speaker = new
+            changed = True
+    return changed
+
+
 def _relabeled(finals: list[dict], segments: list[TranscriptSegment], relabel: list[dict]) -> list[TranscriptSegment]:
     """Apply the session's final re-labeling (``speaker_relabel`` final) to
     the file result: each final takes the corrected id of its speech span."""
@@ -270,6 +286,11 @@ class ZipformerRealtimePipeline:
         self._live_finals: list[TranscriptSegment] = []
         self._live_lock = threading.Lock()
         self._live_names = _SpeakerNames()
+        # Shown segments with their engine ids / speech spans: the periodic
+        # re-labeling rewrites their labels; relabel_rev counts rewrites so a
+        # screen knows to fetch the transcript again.
+        self._live_track: list = []
+        self.relabel_rev = 0
         # Last file job, for relabel_file(): the finals (engine ids, speech
         # spans) while the engine still holds that session's voices.
         self._last_file: dict[str, Any] | None = None
@@ -453,11 +474,19 @@ class ZipformerRealtimePipeline:
 
     def _on_live_event(self, ev: dict) -> None:
         """Stable callback: live path drains via ``drain_live_finals``."""
-        if ev.get("type") != "final":
+        kind = ev.get("type")
+        if kind == "speaker_relabel":
+            with self._live_lock:
+                if _apply_live_relabel(self._live_track, list(ev.get("segments") or []), self._live_names):
+                    self.relabel_rev += 1
+            return
+        if kind != "final":
             return
         seg = segment_from_final_event(ev)
         with self._live_lock:
-            seg.speaker = self._live_names(seg.speaker)
+            raw = seg.speaker
+            seg.speaker = self._live_names(raw)
+            self._live_track.append((seg, raw, float(ev.get("speech_t0", seg.start)), float(ev.get("speech_t1", seg.end))))
             self._live_finals.append(seg)
 
     def drain_live_finals(self) -> list[TranscriptSegment]:
@@ -498,6 +527,7 @@ class ZipformerRealtimePipeline:
         self._last_file = None
         with self._live_lock:
             self._live_names = _SpeakerNames()
+            self._live_track = []
         metrics = getattr(engine, "metrics", None)
         clear_run = getattr(metrics, "clear_run", None)
         if callable(clear_run):
@@ -635,6 +665,7 @@ class ZipformerRealtimePipeline:
         finals: list[dict] = []
         relabel: list[dict] = []
         names = _SpeakerNames()
+        track: list = []
         duration = len(pcm) / 16000.0
         fed = 0
         # Interim refreshes only when a UI listens, on a bounded schedule
@@ -670,7 +701,9 @@ class ZipformerRealtimePipeline:
                 return  # finals still queued in the engine: discarded
             if kind == "final":
                 seg = segment_from_final_event(ev)
-                seg.speaker = names(seg.speaker)
+                raw_id = seg.speaker
+                seg.speaker = names(raw_id)
+                track.append((seg, raw_id, float(ev.get("speech_t0", seg.start)), float(ev.get("speech_t1", seg.end))))
                 finals.append(ev)
                 box.append(seg)
                 _notify("final", seg.text, seg.start, seg.end)
@@ -683,8 +716,11 @@ class ZipformerRealtimePipeline:
                         float(ev.get("t0", 0.0) or 0.0),
                         float(ev.get("t1", 0.0) or 0.0),
                     )
-            elif kind == "speaker_relabel" and ev.get("final"):
-                relabel[:] = list(ev.get("segments") or [])
+            elif kind == "speaker_relabel":
+                if ev.get("final"):
+                    relabel[:] = list(ev.get("segments") or [])
+                elif _apply_live_relabel(track, list(ev.get("segments") or []), names):
+                    self.relabel_rev += 1  # the preview shows the corrected labels
 
         previous = engine.on_event
         engine.on_event = on_event
