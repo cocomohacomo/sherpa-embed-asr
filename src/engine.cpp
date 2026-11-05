@@ -222,6 +222,20 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   impl_->model_dir = R(config.model_dir ? config.model_dir : SchemaDefault("model_dir").c_str());
   impl_->vad_path = R(config.vad_model_path ? config.vad_model_path : SchemaDefault("vad_model_path").c_str());
   impl_->opt.embedding_model = R(impl_->opt.embedding_model);
+  {
+    /* python embedding_with_fallback: the default ERes2NetV2 file, else
+     * CAM++ beside it (installs fetched before the switch) */
+    const std::string def_name = "3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx";
+    std::string& emb = impl_->opt.embedding_model;
+    if (emb.size() >= def_name.size() && emb.compare(emb.size() - def_name.size(), def_name.size(), def_name) == 0) {
+      std::ifstream probe(FsPath(emb), std::ios::binary);
+      if (!probe) {
+        const std::string alt = emb.substr(0, emb.size() - def_name.size()) + "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx";
+        std::ifstream probe_alt(FsPath(alt), std::ios::binary);
+        if (probe_alt) emb = alt;
+      }
+    }
+  }
   impl_->opt.segmentation_model = R(impl_->opt.segmentation_model);
   impl_->opt.punct_model = R(impl_->opt.punct_model);
   impl_->encoder = config.encoder_path ? R(config.encoder_path)

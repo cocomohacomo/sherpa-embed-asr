@@ -80,7 +80,7 @@ if (-not $NoModels) {
     $Asr = "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
     $Seg = "sherpa-onnx-pyannote-segmentation-3-0"
     New-Item -ItemType Directory -Force -Path @("$Out\models\$Asr", "$Out\models\$Seg") | Out-Null
-    Copy-Item "$M\silero_vad.int8.onnx", "$M\3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$Out\models\"
+    Copy-Item "$M\silero_vad.int8.onnx", "$M\3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx", "$M\3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$Out\models\"
     foreach ($f in @("encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt", "README.md")) {
         Copy-Item "$M\$Asr\$f" "$Out\models\$Asr\"
     }
