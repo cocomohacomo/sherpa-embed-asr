@@ -5,7 +5,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 | | |
 |--|--|
 | Product path | `D:\DX\sherpa-embed-asr` ↔ GitHub repo currently **`sherpa-embed-asr`** (product rename target still `sherpa-embed-asr`) |
-| Targets | RTF ≤ 1.2 · CER < 0.1 · ~3.8 GB laptop (i5-10310U / UHD / OpenVINO) |
+| Targets | RTF ≤ 0.2 · CER < 0.1 · ~3.8 GB laptop (i5-10310U / UHD / OpenVINO) |
 | Baseline compare | [whisper-diarization-suite](https://github.com/cocomohacomo/whisper-diarization-suite) |
 
 ## Phases (this tree)
