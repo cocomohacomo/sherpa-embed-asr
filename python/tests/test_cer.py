@@ -57,6 +57,8 @@ class DiarizationSoftCapTests(unittest.TestCase):
             max_speakers=0,
             soft_cap=16,
             similarity_threshold=0.99,  # force new speakers
+            # this test is about the count, not the over-count guards
+            min_new_speaker_sec=0.6, expected_speakers=0,
         )
         clusterer = OnlineSpeakerClusterer(cfg)
         rng = np.random.default_rng(0)

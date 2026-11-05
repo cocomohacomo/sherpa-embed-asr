@@ -57,6 +57,12 @@ internal static class NativeMethods
         int outputLen);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_reset_diarization(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_relabel_speakers(IntPtr engine, int numSpeakers);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_drain(IntPtr engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

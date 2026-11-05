@@ -123,6 +123,19 @@ public sealed class AsrEngine : IDisposable
         return n;
     }
 
+    /// <summary>Re-cluster the session by voice features to exactly
+    /// <paramref name="numSpeakers"/> speakers (0 = automatic); emits Relabel events.</summary>
+    public int RelabelSpeakers(int numSpeakers)
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_relabel_speakers(_handle, numSpeakers);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_relabel_speakers failed: {LastError}");
+        }
+        return n;
+    }
+
     /// <summary>Session transcript: "json" (with char times), "srt", "vtt" or "txt".</summary>
     public string Export(string format = "json")
     {
@@ -147,6 +160,17 @@ public sealed class AsrEngine : IDisposable
                 return Encoding.UTF8.GetString(buf, 0, m);
             }
             n = m;
+        }
+    }
+
+    /// <summary>New meeting: speakers restart at spk_0; the session transcript and open
+    /// turns are cleared (Reset alone keeps the speakers so a live session can go on).</summary>
+    public void ResetDiarization()
+    {
+        ThrowIfDisposed();
+        if (NativeMethods.asr_engine_reset_diarization(_handle) != 0)
+        {
+            throw new InvalidOperationException($"asr_engine_reset_diarization failed: {LastError}");
         }
     }
 

@@ -59,6 +59,10 @@ struct DiarizationOptions {
   float relabel_min_sec = 1.0f;
   bool relabel_short_follow = true;
   float relabel_min_cluster_sec = SchemaFloat("relabel_min_cluster_sec");
+  /* python relabel_absorb_share: in the final re-labeling, clusters with
+   * less than this share of the session's speech go to the nearest larger
+   * one (0 = off; not with a speaker count). */
+  float relabel_absorb_share = SchemaFloat("relabel_absorb_share");
   /* Phase 19: periodic re-clustering fed back into live prototypes. */
   float live_relabel_sec = SchemaFloat("live_relabel_sec");
   int32_t live_relabel_min_pieces = 6;
@@ -80,7 +84,12 @@ struct DiarizationOptions {
   std::string change_cut = SchemaDefault("change_cut");
   float change_snap_pause_sec = SchemaFloat("change_snap_pause_sec");
   float change_snap_db = SchemaFloat("change_snap_db");
-  float min_new_speaker_sec = 0.6f;
+  float min_new_speaker_sec = SchemaFloat("min_new_speaker_sec");
+  /* python expected_speakers / extra_speaker_min_sec: a prior, not a cap —
+   * past expected_speakers a new speaker needs a piece of at least
+   * extra_speaker_min_sec (0 = no prior). */
+  int32_t expected_speakers = SchemaInt("expected_speakers");
+  float extra_speaker_min_sec = SchemaFloat("extra_speaker_min_sec");
   float min_update_sec = 0.8f;
   float trim_silence_db = SchemaFloat("trim_silence_db");
   /* segmentation-3.0 */
@@ -158,8 +167,10 @@ class OnlineSpeakerClusterer {
                       int32_t after, int32_t* checked, int32_t* pause_lo,
                       int32_t* pause_hi) const;
 
-  /** Offline re-clustering of every labeled piece (python relabel()). */
-  std::vector<RelabelSegment> Relabel();
+  /** Offline re-clustering of every labeled piece (python relabel()).
+   *  num_speakers > 0: merge to exactly that many clusters (python
+   *  relabel(num_speakers)). */
+  std::vector<RelabelSegment> Relabel(int32_t num_speakers = 0, bool live = false);
   /** python maybe_live_relabel: every live_relabel_sec, relabel and rebuild
    *  the live prototypes from the corrected clusters. */
   bool MaybeLiveRelabel(double t_now, std::vector<RelabelSegment>* out);

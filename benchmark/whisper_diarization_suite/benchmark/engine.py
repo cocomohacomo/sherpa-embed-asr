@@ -36,7 +36,7 @@ from whisper_diarization_suite.turns import (
     TurnOptions,
     merge_speaker_turns,
 )
-from whisper_diarization_suite.types import TranscriptResult, TranscriptSegment
+from whisper_diarization_suite.types import FileCancelled, FileControl, TranscriptResult, TranscriptSegment
 
 _log = logging.getLogger(__name__)
 
@@ -105,7 +105,7 @@ def _stages(times: StageTimes) -> dict[str, float]:
 @dataclass
 class _FileJob:
     name: str
-    state: str = "running"  # running / done / failed
+    state: str = "running"  # running / done / failed / cancelled
     started: float = field(default_factory=time.monotonic)
     error: str | None = None
     run: dict[str, Any] | None = None
@@ -114,6 +114,11 @@ class _FileJob:
     partial_text: str = ""
     partial_t0: float | None = None
     partial_t1: float | None = None
+    # 中断・再開・停止・キャンセル（パイプラインが対応しているときだけ有効）。
+    control: FileControl = field(default_factory=FileControl)
+    controllable: bool = False
+    position: float = 0.0
+    duration: float = 0.0
 
 
 @dataclass
@@ -389,6 +394,7 @@ class EngineHost:
                     path.unlink(missing_ok=True)
                 raise
             job = _FileJob(name=name)
+            job.controllable = "control" in inspect.signature(pipeline.transcribe_file).parameters
             self._file = job
         threading.Thread(
             target=self._run_file, args=(pipeline, job, path, remove), name="wds-bench-file", daemon=True
@@ -399,6 +405,11 @@ class EngineHost:
         kind = str(event.get("type") or "")
         with self._lock:
             if job is not self._file or job.state != "running":
+                return
+            if event.get("duration") is not None:
+                job.position = float(event.get("position") or 0.0)
+                job.duration = float(event.get("duration") or 0.0)
+            if kind == "position":
                 return
             segs = event.get("segments")
             if isinstance(segs, list):
@@ -421,10 +432,20 @@ class EngineHost:
                 self._file_progress(job, ev)
 
             # Prefer keyword when the pipeline advertises ``on_progress``.
-            if "on_progress" in inspect.signature(transcribe).parameters:
-                result = transcribe(path, on_progress=progress)  # type: ignore[call-arg]
-            else:
-                result = transcribe(path)
+            params = inspect.signature(transcribe).parameters
+            kwargs: dict[str, Any] = {}
+            if "on_progress" in params:
+                kwargs["on_progress"] = progress
+            if "control" in params:
+                kwargs["control"] = job.control
+            result = transcribe(path, **kwargs)  # type: ignore[call-arg]
+        except FileCancelled as exc:
+            with self._lock:
+                job.state, job.error = "cancelled", f"{job.name}: {exc}"
+                job.partial_text = ""
+                job.segments = []
+            self._event("file_cancelled", job.error or str(exc), "benchmark")
+            return
         except Exception as exc:  # noqa: BLE001 - 失敗も画面とレポートに出す
             with self._lock:
                 job.state, job.error = "failed", f"{type(exc).__name__}: {exc}"
@@ -453,11 +474,74 @@ class EngineHost:
                 "meets_realtime_budget": result.meets_realtime_budget,
                 "stages": _stages(stats),
                 "warnings": list(result.warnings),
+                "stopped": bool(getattr(result, "stopped", False)),
+                "speakers": len({s.speaker for s in result.segments if s.speaker}),
+                "num_speakers": 0,
+                "total_audio_seconds": round(float(getattr(result, "total_audio_seconds", 0.0) or 0.0), 2),
                 "segments": [segment.to_dict() for segment in result.segments],
                 "turns": _turn_dicts(merge_speaker_turns(result.segments, self._turn_options)),
                 "text": result.text,
             }
             self._runs.append(job.run)
+
+    def _running_file(self) -> _FileJob:
+        job = self._file
+        if job is None or job.state != "running":
+            raise BusyError("ファイルを文字起こししていません。")
+        if not job.controllable:
+            raise BusyError("このエンジンはファイル処理の中断・停止に対応していません。")
+        return job
+
+    def pause_file(self) -> None:
+        """ファイル処理を一時停止する（再開すると続きから）。"""
+        with self._lock:
+            self._running_file().control.pause()
+
+    def resume_file(self) -> None:
+        with self._lock:
+            self._running_file().control.resume()
+
+    def stop_file(self) -> None:
+        """ここまでで止める（処理した部分の結果を残す）。"""
+        with self._lock:
+            self._running_file().control.stop()
+
+    def cancel_file(self) -> None:
+        """取り消す（結果を残さない）。"""
+        with self._lock:
+            self._running_file().control.cancel()
+
+    def relabel_file(self, num_speakers: int = 0) -> dict[str, Any]:
+        """直前のファイル結果の話者を、声の特徴で振り直す（num_speakers 人。0 = 自動）。"""
+        n = int(num_speakers or 0)
+        if n < 0 or n > 64:
+            raise ValueError("話者数は 0（自動）〜 64 で指定してください。")
+        with self._lock:
+            job = self._file
+            if job is None or job.state != "done" or job.run is None:
+                raise BusyError("振り直せるファイルの結果がありません。")
+            self._refuse_if_transcribing()
+            pipeline = self._ready_pipeline()
+            relabel = getattr(pipeline, "relabel_file", None)
+            if not callable(relabel):
+                raise BusyError("このエンジンは話者の振り直しに対応していません。")
+            try:
+                segments = relabel(n)
+            except RuntimeError as exc:
+                raise BusyError(str(exc)) from exc
+            job.segments = list(segments)
+            run = job.run
+            run["segments"] = [segment.to_dict() for segment in segments]
+            run["turns"] = _turn_dicts(merge_speaker_turns(segments, self._turn_options))
+            run["text"] = "".join(s.text for s in segments)
+            run["num_speakers"] = n
+            run["speakers"] = len({s.speaker for s in segments if s.speaker})
+            self._event(
+                "file_relabel",
+                f"話者を振り直しました（{'自動' if n == 0 else f'{n} 人指定'} → {run['speakers']} 人）",
+                "benchmark",
+            )
+            return dict(run)
 
     # --- リアルタイム --------------------------------------------------------------
 
@@ -660,6 +744,9 @@ class EngineHost:
             "turns_total": len(turns),
             "turns_stable": stable,
             "status": status,
+            # Bumped when shown segments got corrected speaker labels: the
+            # screen then fetches the transcript again from the start.
+            "relabel_rev": 0 if pipeline is None else int(getattr(pipeline, "relabel_rev", 0) or 0),
             "lag_seconds": None if pipeline is None else round(pipeline.realtime_lag_seconds, 1),
             "shedding_level": None if pipeline is None else pipeline.shedding_level,
             "max_lag_seconds": round(live.max_lag, 1),
@@ -789,6 +876,11 @@ class EngineHost:
             "state": job.state,
             "elapsed_seconds": round(time.monotonic() - job.started, 1),
             "error": job.error,
+            "controllable": job.controllable,
+            "paused": job.state == "running" and job.control.paused,
+            "stopping": job.state == "running" and job.control.ended,
+            "position_seconds": round(job.position, 1),
+            "duration_seconds": round(job.duration, 1),
         }
         if job.run is not None:
             data["result"] = job.run
@@ -891,6 +983,9 @@ class EngineHost:
         with self._lock:
             self._closing = True
             live = self._live
+            file_job = self._file
+        if file_job is not None and file_job.state == "running":
+            file_job.control.cancel()  # 終了時は取り消す（一時停止中でも待たない）
         self.stop_mictest()
         if live is not None and live.state == "running":
             try:

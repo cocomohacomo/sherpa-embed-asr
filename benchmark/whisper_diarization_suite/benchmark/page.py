@@ -163,6 +163,9 @@ code { font-size: 12px; word-break: break-all; }
         <input id="file-input" type="file" accept=".wav,.flac,.ogg,.oga,.opus,.mp3,.m4a,.mp4,.aac,.aiff,.aif,.caf,.w64,audio/*"></div>
       <div class="row" style="margin-top:10px">
         <button id="file-start" class="primary" disabled>文字起こし</button>
+        <button id="file-pause" disabled title="続きは「再開」で">一時停止</button>
+        <button id="file-stop" disabled title="ここまでの結果を残して終える">停止</button>
+        <button id="file-cancel" disabled title="結果を残さずに取り消す">キャンセル</button>
         <span id="file-status" class="muted"></span>
       </div>
     </div>
@@ -171,6 +174,13 @@ code { font-size: 12px; word-break: break-all; }
       <div id="file-cards" class="cards"></div>
       <div id="file-warnings"></div>
       <details><summary>工程ごとの時間</summary><div class="table-wrap"><table id="file-stages"></table></div></details>
+      <div class="row" id="file-relabel-row" style="margin-top:10px">
+        <span class="muted">話者</span><span id="file-speakers">-</span>
+        <label class="muted">話者数を指定して振り直す
+          <input id="file-num-speakers" type="number" min="0" max="64" value="2" style="width:4.5em"></label>
+        <button id="file-relabel" title="声の特徴でこの人数にまとめ直す（0 = 自動）">振り直す</button>
+        <span id="file-relabel-status" class="muted"></span>
+      </div>
       <div class="row" style="margin-top:10px"><span class="muted">表示</span>
         <span class="view" data-target="file"><button data-mode="turns" class="on">発話（話者ごとにまとめる）</button><button data-mode="segments">区間</button></span>
         <span class="muted turn-summary"></span></div>
@@ -238,7 +248,7 @@ const MAX_UPLOAD = 1024 * 1024 * 1024;
 let state = null, system = null, liveNext = 0, liveShown = false, liveFinal = null;
 // 表示（発話 / 区間）と、受け取った区間・発話。発話は最後の 1 つだけが伸びる。
 const views = {file: "turns", live: "turns"};
-let fileResult = null, liveSegs = [], liveTurns = [], liveTurnStable = 0;
+let fileResult = null, liveSegs = [], liveTurns = [], liveTurnStable = 0, liveRev = null;
 // 発話のまとめ方（サーバの設定。変えると、ファイルとリアルタイムの発話を作り直す）。
 let turnOptions = null, turnDefaults = null, turnGeneration = 0;
 let quietSince = null, levelSince = null, selectedFile = null, closed = false;
@@ -571,6 +581,46 @@ $("file-start").addEventListener("click", async () => {
   } catch (error) { showError(error); }
   refresh();
 });
+$("file-pause").addEventListener("click", async () => {
+  const paused = $("file-pause").dataset.paused === "1";
+  try { await post(paused ? "/api/file/resume" : "/api/file/pause"); } catch (error) { showError(error); }
+  refresh();
+});
+$("file-stop").addEventListener("click", async () => {
+  try { await post("/api/file/stop"); } catch (error) { showError(error); }
+  refresh();
+});
+$("file-cancel").addEventListener("click", async () => {
+  if (!confirm("このファイルの文字起こしを取り消しますか？（結果は残りません）")) return;
+  try { await post("/api/file/cancel"); } catch (error) { showError(error); }
+  refresh();
+});
+$("file-relabel").addEventListener("click", async () => {
+  const n = Math.max(0, Math.min(64, parseInt($("file-num-speakers").value || "0", 10) || 0));
+  $("file-relabel").disabled = true;
+  $("file-relabel-status").textContent = "振り直しています…";
+  try {
+    const r = await post("/api/file/relabel", {num_speakers: n});
+    fileResult = r;
+    $("file-result").dataset.shown = r.started_at + r.name;
+    showSpeakers(r);
+    fillTranscript($("file-transcript"), r.segments, r.turns || [], views.file, null);
+    $("file-relabel-status").textContent = n ? `${n} 人指定で振り直しました（${r.speakers} 人）` : `自動で振り直しました（${r.speakers} 人）`;
+  } catch (error) { $("file-relabel-status").textContent = ""; showError(error); }
+  $("file-relabel").disabled = false;
+});
+function showSpeakers(r) {
+  $("file-speakers").textContent = r && r.speakers != null ? `${r.speakers} 人` + (r.num_speakers ? `（${r.num_speakers} 人指定）` : "（自動）") : "-";
+}
+function fileControls(job) {
+  const running = !!job && job.state === "running" && job.controllable && !job.stopping;
+  $("file-pause").disabled = !running;
+  $("file-stop").disabled = !running;
+  $("file-cancel").disabled = !running;
+  const paused = running && job.paused;
+  $("file-pause").dataset.paused = paused ? "1" : "0";
+  $("file-pause").textContent = paused ? "再開" : "一時停止";
+}
 function segmentLine(s) {
   return el("div", {class: "seg"},
     el("span", {class: "time"}, `${clock(s.start)} – ${clock(s.end)}`),
@@ -716,23 +766,39 @@ function renderFilePreview(job) {
     box.scrollTop = box.scrollHeight;
   }
   const n = segs.length;
+  const pos = job.duration_seconds
+    ? `・${fmtSec(job.position_seconds)} / ${fmtSec(job.duration_seconds)}（${Math.floor(100 * job.position_seconds / job.duration_seconds)}%）`
+    : "";
+  const what = job.stopping ? "を止めています" : job.paused ? "を一時停止中" : "を処理中";
   $("file-status").textContent =
-    `${job.name} を処理中… ${fmtSec(job.elapsed_seconds)}` +
+    `${job.name} ${what}… ${fmtSec(job.elapsed_seconds)}` + pos +
     (n ? `（確定 ${n} 区間）` : "") +
     (partial ? "・途中テキストあり" : "");
 }
 function renderFile(st) {
   const job = st.file;
+  fileControls(job);
   if (!job) return;
   if (job.state === "running") {
     renderFilePreview(job);
     return;
   }
   if (job.state === "failed") { $("file-status").textContent = "失敗: " + job.error; return; }
+  if (job.state === "cancelled") {
+    if ($("file-result").dataset.shown !== "cancelled:" + job.name + job.error) {
+      $("file-result").dataset.shown = "cancelled:" + job.name + job.error;
+      $("file-status").textContent = job.error || `${job.name} を取り消しました。`;
+      $("file-result").classList.add("hidden");
+      fileResult = null;
+    }
+    return;
+  }
   const r = job.result;
   if (!r || $("file-result").dataset.shown === r.started_at + r.name) return;
   $("file-result").dataset.shown = r.started_at + r.name;
-  $("file-status").textContent = `${job.name} の処理が終わりました。`;
+  $("file-status").textContent = r.stopped
+    ? `${job.name} を途中で停止しました（${fmtSec(r.audio_seconds)} / ${fmtSec(r.total_audio_seconds)} を処理）。`
+    : `${job.name} の処理が終わりました。`;
   $("file-result").classList.remove("hidden");
   $("file-cards").replaceChildren(
     card("音声の長さ", fmtSec(r.audio_seconds)), card("処理時間", fmtSec(r.processing_seconds)),
@@ -741,6 +807,8 @@ function renderFile(st) {
   warningsBox($("file-warnings"), r.warnings);
   stagesTable($("file-stages"), r.stages);
   fileResult = r;
+  showSpeakers(r);
+  $("file-relabel-status").textContent = "";
   fillTranscript($("file-transcript"), r.segments, r.turns || [], views.file, null);
 }
 
@@ -756,7 +824,7 @@ $("mictest").addEventListener("click", async () => {
 $("live-start").addEventListener("click", async () => {
   try {
     await post("/api/live/start", {device: micDevice(), record: $("live-record").checked});
-    liveNext = 0; liveFinal = null;
+    liveNext = 0; liveFinal = null; liveRev = null;
     liveSegs = []; liveTurns = []; liveTurnStable = 0;
     $("live-transcript").replaceChildren();
     $("live-verdict").replaceChildren();
@@ -818,6 +886,12 @@ async function pollLive() {
   const generation = turnGeneration;
   try { live = await api(`/api/live?since=${liveNext}&turn_since=${liveTurnStable}`); } catch (e) { liveTimer = setTimeout(pollLive, 1000); return; }
   if (generation !== turnGeneration) { liveTimer = setTimeout(pollLive, 0); return; }  // まとめ方が変わった
+  if (live.relabel_rev !== undefined && liveRev !== null && live.relabel_rev !== liveRev && (liveNext || liveTurnStable)) {
+    // 話者の振り直しで表示済みの区間のラベルが変わった: 最初から受け取り直す
+    liveRev = live.relabel_rev; liveNext = 0; liveSegs = []; liveTurns = []; liveTurnStable = 0;
+    liveTimer = setTimeout(pollLive, 0); return;
+  }
+  if (live.relabel_rev !== undefined) liveRev = live.relabel_rev;
   renderLevel(live.level);
   if (live.state !== "idle") renderLive(live);
   const active = live.state === "running" || live.state === "stopping" || live.mictest;

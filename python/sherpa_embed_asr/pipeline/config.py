@@ -86,6 +86,15 @@ class AsrHarnessConfig:
     diarization_live_center_min_pieces: int
     diarization_relabel_micro_threshold: float
     diarization_live_relabel_sec: float
+    # Over-count guards (docs/DIAR_OVERCOUNT.md): pieces shorter than
+    # min_new_speaker_sec never open a speaker; past expected_speakers (a
+    # prior, not a cap) a new one needs extra_speaker_min_sec; re-labeling
+    # folds clusters with less than relabel_absorb_share of the session's
+    # speech into the nearest larger one.
+    diarization_min_new_speaker_sec: float
+    diarization_expected_speakers: int
+    diarization_extra_speaker_min_sec: float
+    diarization_relabel_absorb_share: float
     # Phase 11: split VAD segments at speaker changes (embedding backend).
     diarization_change_detection: bool
     diarization_change_threshold: float
@@ -310,6 +319,10 @@ class AsrHarnessConfig:
             live_center_min_pieces=self.diarization_live_center_min_pieces,
             relabel_micro_threshold=self.diarization_relabel_micro_threshold,
             live_relabel_sec=self.diarization_live_relabel_sec,
+            min_new_speaker_sec=self.diarization_min_new_speaker_sec,
+            expected_speakers=self.diarization_expected_speakers,
+            extra_speaker_min_sec=self.diarization_extra_speaker_min_sec,
+            relabel_absorb_share=self.diarization_relabel_absorb_share,
             embedding_model=self.embedding_model,
             sample_rate=self.sample_rate,
             change_detection=self.diarization_change_detection,

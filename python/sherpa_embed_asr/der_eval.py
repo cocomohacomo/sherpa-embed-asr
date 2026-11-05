@@ -23,7 +23,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 
@@ -86,14 +86,19 @@ def collect_hyp_turns(
     engine: SimulateStreamingAsr,
     audio: np.ndarray,
     sample_rate: int,
+    relabel_out: Optional[list] = None,
 ) -> list[tuple[float, float, str]]:
     """Push PCM through simulate-streaming; collect hypothesis turns
-    (speaker / overlap events; finals when there are none)."""
+    (speaker / overlap events; finals when there are none). The live labels;
+    ``relabel_out`` receives the end-of-session re-labeling segments."""
     speaker_turns: list[tuple[float, float, str]] = []
     final_turns: list[tuple[float, float, str]] = []
 
     def on_event(ev: dict) -> None:
         et = ev.get("type")
+        if et == "speaker_relabel" and ev.get("final") and relabel_out is not None:
+            relabel_out[:] = list(ev.get("segments") or [])
+            return
         t0 = float(ev.get("t0") or 0.0)
         t1 = float(ev.get("t1") or 0.0)
         if et == "overlap" and not ev.get("spk_id"):
@@ -230,6 +235,7 @@ def main(argv: list[str] | None = None) -> int:
         help="suite slice width; 0=whole file, 30≈product",
     )
     args = parser.parse_args(argv)
+    relabel: list = []  # end-of-session re-labeling (embedding backend)
 
     if args.rttm is None and args.reference_json is None:
         print(
@@ -328,8 +334,10 @@ def main(argv: list[str] | None = None) -> int:
             cfg.diarization_change_detection = False
         if args.early_commit_sec is not None:
             cfg.early_commit_sec = float(args.early_commit_sec)
-        if args.parallel_workers is not None:
-            cfg.parallel_workers = int(args.parallel_workers)
+        # Serial by default: the parallel back-end skips partials while
+        # finals wait, which moves commit cuts run to run (DER varied by
+        # +-0.06 on one file); --parallel-workers N to measure it anyway.
+        cfg.parallel_workers = 1 if args.parallel_workers is None else int(args.parallel_workers)
         cfg.emit_partials = False
         try:
             apply_overrides(cfg, args.overrides)  # --set wins over the flags
@@ -358,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
             sr = cfg.sample_rate
         audio_duration_sec = float(len(audio)) / float(sr)
         t0 = time.perf_counter()
-        hyp = collect_hyp_turns(engine, audio, sr)
+        hyp = collect_hyp_turns(engine, audio, sr, relabel)
         pipeline_wall_sec = time.perf_counter() - t0
         asr_summary = engine.metrics.summary()
         asr_summary["backend"] = "embedding"
@@ -375,6 +383,10 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     score = score_diarization(ref, hyp)
+    # What hosts show / export: the end-of-meeting re-labeling applied.
+    from .meeting_eval import apply_relabel
+
+    hyp_final = [(a, b, apply_relabel(a, b, s, relabel)) for a, b, s in hyp] if relabel else list(hyp)
     out: dict[str, Any] = {
         "mode": mode,
         "backend": args.backend if not args.text_only else "text_only",
@@ -386,6 +398,12 @@ def main(argv: list[str] | None = None) -> int:
         "n_hyp_turns": len(hyp),
         "embedding_loaded": emb_loaded,
         "score": score.to_dict(),
+        # score = live labels (as before); score_final = after the
+        # end-of-meeting re-labeling (what the bench result / export shows);
+        # *_collar = 0.25 s around reference boundaries not scored.
+        "score_final": score_diarization(ref, hyp_final).to_dict(),
+        "score_collar": score_diarization(ref, hyp, collar=0.25).to_dict(),
+        "score_final_collar": score_diarization(ref, hyp_final, collar=0.25).to_dict(),
         "normalize": "suite_frame_der",
         "suite_scoring_note": _SUITE_SCORING_NOTE,
         "suite_refs": _SUITE_DER_URLS,

@@ -108,6 +108,7 @@ class ConsoleApp:
             "6": ("ASR 実行デバイスを切り替えて読み直す", self.switch_device),
             "7": ("レポートを保存", self.save_report),
             "8": ("用語辞書を指定 / 解除", self.choose_dictionary),
+            "9": ("直前のファイルの話者を、人数を指定して振り直す", self.relabel_file),
         }
         while True:
             self._say("")
@@ -124,7 +125,7 @@ class ConsoleApp:
                 return 0
             action = actions.get(choice)
             if action is None:
-                self._say("0〜8 の番号を入れてください。")
+                self._say("0〜9 の番号を入れてください。")
                 continue
             try:
                 action[1]()
@@ -187,7 +188,20 @@ class ConsoleApp:
         printed = 0
         last_partial = ""
         self._say("== 途中結果（確定区間は随時、…は暫定）")
+        self._say("p で一時停止 / 再開、s で停止（ここまでの結果を残す）、c でキャンセル（結果を残さない）。")
         while True:
+            key = self._keys.poll()
+            try:
+                if key == "p":
+                    current = self._host.state()["file"] or {}
+                    (self._host.resume_file if current.get("paused") else self._host.pause_file)()
+                elif key == "s":
+                    self._host.stop_file()
+                elif key == "c":
+                    self._host.cancel_file()
+            except BusyError as exc:
+                self._end_status()
+                self._say(f"  {exc}")
             job = self._host.state()["file"] or {}
             segs = job.get("segments") or []
             for seg in segs[printed:]:
@@ -205,14 +219,21 @@ class ConsoleApp:
                     f" / …{preview}（Ctrl+C で画面だけ戻る）"
                 )
             else:
+                what = "を一時停止中" if job.get("paused") else ("を止めています" if job.get("stopping") else "を処理中")
+                pos = ""
+                if job.get("duration_seconds"):
+                    pos = f"・{job.get('position_seconds', 0):.0f} / {job.get('duration_seconds'):.0f} 秒"
                 self._status(
-                    f"{path.name} を処理中… {time.monotonic() - started:.1f} 秒"
+                    f"{path.name} {what}… {time.monotonic() - started:.1f} 秒{pos}"
                     f"（Ctrl+C で画面だけ戻る）"
                 )
             self._sleep(self._interval)
         self._end_status()
         if job.get("state") == "failed":
             self._say(f"失敗しました: {job.get('error')}")
+            return
+        if job.get("state") == "cancelled":
+            self._say(job.get("error") or "取り消しました。")
             return
         result = job.get("result") or {}
         rtf = float(result.get("rtf") or 0.0)
@@ -233,6 +254,18 @@ class ConsoleApp:
             self._say("  " + turn_line(turn))
         if not turns:
             self._say("  （文字は出ませんでした）")
+
+    def relabel_file(self) -> None:
+        raw = self._ask("話者数（0 = 自動）: ").strip()
+        try:
+            n = int(raw or "0")
+        except ValueError:
+            self._say("数字を入れてください。")
+            return
+        run = self._host.relabel_file(n)
+        self._say(f"== 話者を振り直しました（{'自動' if n == 0 else f'{n} 人指定'} → {run.get('speakers')} 人）")
+        for turn in run.get("turns") or []:
+            self._say("  " + turn_line(turn))
 
     # --- マイク ---------------------------------------------------------------------
 

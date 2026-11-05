@@ -191,16 +191,39 @@ class BenchmarkFrame(wx.Frame):
             page,
             label="WAV / FLAC / OGG / MP3 など（任意 Hz）を選ぶと、16 kHz に変換して RTF を測ります。",
         )
+        self.file_pause_button = wx.Button(page, label="一時停止")
+        self.file_stop_button = wx.Button(page, label="停止")
+        self.file_cancel_button = wx.Button(page, label="キャンセル")
+        self.file_pause_button.SetToolTip("続きは「再開」で")
+        self.file_stop_button.SetToolTip("ここまでの結果を残して終える")
+        self.file_cancel_button.SetToolTip("結果を残さずに取り消す")
+        self.file_pause_button.Bind(wx.EVT_BUTTON, self._on_file_pause)
+        self.file_stop_button.Bind(wx.EVT_BUTTON, lambda _event: self._guard(self.host.stop_file))
+        self.file_cancel_button.Bind(wx.EVT_BUTTON, self._on_file_cancel)
+        self._file_paused = False
         head = wx.BoxSizer(wx.HORIZONTAL)
         head.Add(choose, 0, wx.RIGHT, 8)
-        head.Add(self.file_status, 1, wx.ALIGN_CENTER_VERTICAL)
+        for button in (self.file_pause_button, self.file_stop_button, self.file_cancel_button):
+            button.Disable()
+            head.Add(button, 0, wx.RIGHT, 4)
+        head.Add(self.file_status, 1, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 4)
         self.file_summary = wx.StaticText(page, label="")
+        relabel_row = wx.BoxSizer(wx.HORIZONTAL)
+        relabel_row.Add(wx.StaticText(page, label="話者数を指定して振り直す（0 = 自動）:"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 4)
+        self.file_num_speakers = wx.SpinCtrl(page, min=0, max=64, initial=2)
+        relabel_row.Add(self.file_num_speakers, 0, wx.RIGHT, 4)
+        self.file_relabel_button = wx.Button(page, label="振り直す")
+        self.file_relabel_button.Bind(wx.EVT_BUTTON, self._on_file_relabel)
+        relabel_row.Add(self.file_relabel_button, 0, wx.RIGHT, 8)
+        self.file_speakers = wx.StaticText(page, label="")
+        relabel_row.Add(self.file_speakers, 1, wx.ALIGN_CENTER_VERTICAL)
         self.file_view = wx.RadioBox(page, label="表示", choices=["発話（話者ごとにまとめる）", "区間"])
         self.file_view.Bind(wx.EVT_RADIOBOX, lambda _event: self._show_file_text())
         self.file_text = wx.TextCtrl(page, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.HSCROLL)
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(head, 0, wx.EXPAND | wx.ALL, 8)
         sizer.Add(self.file_summary, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+        sizer.Add(relabel_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
         sizer.Add(self.file_view, 0, wx.ALL, 8)
         sizer.Add(self.file_text, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         page.SetSizer(sizer)
@@ -407,6 +430,35 @@ class BenchmarkFrame(wx.Frame):
             self._file_shown = None
             self.file_status.SetLabel(f"{path.name} を処理中…")
 
+    def _on_file_relabel(self, _event: wx.CommandEvent) -> None:
+        n = int(self.file_num_speakers.GetValue())
+        holder: dict[str, Any] = {}
+        if self._guard(lambda: holder.setdefault("run", self.host.relabel_file(n))):
+            self._file_result = holder["run"]
+            self._show_speakers(self._file_result)
+            self._show_file_text()
+
+    def _show_speakers(self, result: dict[str, Any]) -> None:
+        n = result.get("speakers")
+        k = int(result.get("num_speakers") or 0)
+        self.file_speakers.SetLabel("" if n is None else f"話者 {n} 人" + (f"（{k} 人指定）" if k else "（自動）"))
+
+    def _on_file_pause(self, _event: wx.CommandEvent) -> None:
+        self._guard(self.host.resume_file if self._file_paused else self.host.pause_file)
+
+    def _on_file_cancel(self, _event: wx.CommandEvent) -> None:
+        if wx.MessageBox(
+            "このファイルの文字起こしを取り消しますか？（結果は残りません）", "キャンセル", wx.YES_NO | wx.ICON_QUESTION, self
+        ) == wx.YES:
+            self._guard(self.host.cancel_file)
+
+    def _file_buttons(self, job: dict[str, Any] | None) -> None:
+        running = bool(job) and job.get("state") == "running" and job.get("controllable") and not job.get("stopping")
+        self._file_paused = bool(running and job.get("paused"))
+        for button in (self.file_pause_button, self.file_stop_button, self.file_cancel_button):
+            button.Enable(bool(running))
+        self.file_pause_button.SetLabel("再開" if self._file_paused else "一時停止")
+
     def _on_mictest(self, _event: wx.CommandEvent) -> None:
         if self.host.state()["busy"] == "mictest":
             self.host.stop_mictest()
@@ -584,7 +636,11 @@ class BenchmarkFrame(wx.Frame):
 
     def _poll_file(self, state: dict[str, Any]) -> None:
         job = state.get("file")
+        self._file_buttons(job)
         if not job:
+            return
+        if job["state"] == "cancelled":
+            self.file_status.SetLabel(job.get("error") or f"{job['name']} を取り消しました。")
             return
         if job["state"] == "running":
             n = len(job.get("segments") or [])
@@ -593,8 +649,11 @@ class BenchmarkFrame(wx.Frame):
             if partial:
                 preview = partial if len(partial) <= 40 else partial[:37] + "…"
                 extra += f"・…{preview}"
+            what = "を一時停止中" if job.get("paused") else ("を止めています" if job.get("stopping") else "を処理中")
+            if job.get("duration_seconds"):
+                extra = f"・{job.get('position_seconds', 0):.0f} / {job['duration_seconds']:.0f} 秒" + extra
             self.file_status.SetLabel(
-                f"{job['name']} を処理中… {seconds_text(job.get('elapsed_seconds'))}{extra}"
+                f"{job['name']} {what}… {seconds_text(job.get('elapsed_seconds'))}{extra}"
             )
             self._show_file_progress(job)
             return
@@ -608,7 +667,12 @@ class BenchmarkFrame(wx.Frame):
         self._file_shown = key
         self._file_result = result
         rtf = float(result.get("rtf") or 0.0)
-        self.file_status.SetLabel(f"{job['name']} の処理が終わりました。")
+        self.file_status.SetLabel(
+            f"{job['name']} を途中で停止しました（{seconds_text(result.get('audio_seconds'))} / "
+            f"{seconds_text(result.get('total_audio_seconds'))} を処理）。"
+            if result.get("stopped")
+            else f"{job['name']} の処理が終わりました。"
+        )
         lines = [
             f"音声 {seconds_text(result.get('audio_seconds'))}・処理 {seconds_text(result.get('processing_seconds'))}"
             f"・RTF {rtf:.2f}（{'実時間より速い' if rtf <= 1 else '実時間より遅い'}）・ASR デバイス {result.get('asr_device', '-')}",
@@ -618,6 +682,7 @@ class BenchmarkFrame(wx.Frame):
         lines.extend(f"警告: {warning}" for warning in result.get("warnings") or [])
         self.file_summary.SetLabel("\n".join(lines))
         self.file_summary.Wrap(max(400, self.file_summary.GetParent().GetClientSize().width - 20))
+        self._show_speakers(result)
         self._show_file_text()
         self.file_summary.GetParent().Layout()
 

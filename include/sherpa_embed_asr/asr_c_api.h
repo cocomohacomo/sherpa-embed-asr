@@ -219,6 +219,12 @@ ASR_API int asr_engine_flush(AsrEngine* engine);
  * events, or -1.
  */
 ASR_API int asr_engine_relabel(AsrEngine* engine);
+/** asr_engine_relabel with a known speaker count: the session is re-clustered
+ *  by voice features to exactly num_speakers speakers (fewer only when the
+ *  session has fewer voice groups); num_speakers <= 0 = automatic (same as
+ *  asr_engine_relabel). Emits one final ASR_EVENT_RELABEL batch; returns the
+ *  event count, -1 on error. Call after flush, before reset_diarization. */
+ASR_API int asr_engine_relabel_speakers(AsrEngine* engine, int32_t num_speakers);
 
 /**
  * Phase 19: export the session transcript (finals since the last
@@ -236,6 +242,12 @@ ASR_API void asr_engine_transcript_clear(AsrEngine* engine);
 ASR_API int asr_engine_drain(AsrEngine* engine);
 /** Audio (s) queued for the finalization worker and not yet emitted. */
 ASR_API double asr_engine_pending_sec(AsrEngine* engine);
+
+/** New meeting: forget the speakers (numbering restarts at spk_0), the
+ *  session transcript and open turns; keeps models and audio state. Call it
+ *  between unrelated recordings / files (reset alone keeps the speakers so a
+ *  live session can continue). 0 ok, -1 when a queued final failed. */
+ASR_API int asr_engine_reset_diarization(AsrEngine* engine);
 
 /** Reset VAD/ASR buffers; keeps loaded models (waits for queued finals). */
 ASR_API int asr_engine_reset(AsrEngine* engine);

@@ -56,6 +56,9 @@ class DiarizationConfig:
     relabel_max_items: int = 20000
     relabel_short_follow: bool = True
     relabel_min_cluster_sec: float = _default("diarization_relabel_min_cluster_sec")
+    # Final re-labeling: clusters with less than this share of the session's
+    # speech go to the nearest larger one (0 = off).
+    relabel_absorb_share: float = _default("diarization_relabel_absorb_share")
     # Phase 19: every live_relabel_sec of stream, re-cluster the session and
     # rebuild the live prototypes from the corrected clusters (0 = off).
     live_relabel_sec: float = _default("diarization_live_relabel_sec")
@@ -87,7 +90,11 @@ class DiarizationConfig:
     change_snap_pause_sec: float = _default("diarization_change_snap_pause_sec")
     change_snap_db: float = _default("diarization_change_snap_db")
     # Pieces shorter than this cannot open a new speaker (noisy emb).
-    min_new_speaker_sec: float = 0.6
+    min_new_speaker_sec: float = _default("diarization_min_new_speaker_sec")
+    # Expected number of speakers (0 = none): a prior, not a cap. Past it a
+    # new speaker needs a piece of at least extra_speaker_min_sec.
+    expected_speakers: int = _default("diarization_expected_speakers")
+    extra_speaker_min_sec: float = _default("diarization_extra_speaker_min_sec")
     # Pieces shorter than this do not update centroids.
     min_update_sec: float = 0.8
     # Short pieces: True = Phase 11 order (sticky to last speaker first),

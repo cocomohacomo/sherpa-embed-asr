@@ -237,6 +237,35 @@ class NativeEngineTests(unittest.TestCase):
         eng.close()
 
     @_isolated
+    def test_reset_diarization_starts_a_new_meeting(self) -> None:
+        cfg = _cfg("asr_diarization.json", emit_partials=False)
+        first, eng = _run(NativeStreamingAsr, cfg, _burst(), root=REPO)
+        self.assertEqual(eng.diarizer.speaker_count, 2)
+        ids = [e["spk_id"] for e in first if e["type"] == "final"]
+        eng.reset_diarization()
+        self.assertEqual(eng.diarizer.speaker_count, 0)
+        self.assertEqual(json.loads(eng.export("json"))["segments"], [])  # transcript cleared
+        events: list[dict] = []
+        eng.on_event = events.append
+        pcm = _burst()
+        for i in range(0, pcm.size, 1600):
+            eng.push_pcm(pcm[i : i + 1600])
+        eng.flush()
+        self.assertEqual([e["spk_id"] for e in events if e["type"] == "final"], ids)  # spk_0 again, same ids
+        eng.close()
+
+    @_isolated
+    def test_relabel_to_the_automatic_count_keeps_the_automatic_result(self) -> None:
+        cfg = _cfg("asr_diarization.json", emit_partials=False)
+        _events, eng = _run(NativeStreamingAsr, cfg, _burst(), root=REPO)
+        auto = [(round(x["t0"], 2), x["to"]) for x in eng.relabel_speakers(0)]
+        n = len({to for _t, to in auto})
+        self.assertEqual([(round(x["t0"], 2), x["to"]) for x in eng.relabel_speakers(n)], auto)
+        one = eng.relabel_speakers(1)
+        self.assertEqual(len({x["to"] for x in one}), 1)
+        eng.close()
+
+    @_isolated
     def test_dictionary_is_the_cpp_one(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "terms.csv"

@@ -62,7 +62,7 @@ def _close(a: dict, b: dict) -> bool:
 
 class RetractTests(unittest.TestCase):
     def _clusterer(self) -> OnlineSpeakerClusterer:
-        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, change_detection=False, trim_silence_db=0))
+        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, change_detection=False, trim_silence_db=0, min_new_speaker_sec=0.6, expected_speakers=0, relabel_absorb_share=0.0))
         for k in range(4):  # one established voice, long pieces (micro-cluster + session mean)
             self.assertEqual(_label(c, _unit(1), 2.5 * k), "spk_0")
         return c
@@ -105,7 +105,7 @@ class RetractTests(unittest.TestCase):
         self.assertEqual(_label(c, -_unit(1), 30.0), "spk_1")  # the voice keeps its (new) id
 
     def test_deferred_soft_cap_keeps_real_voices_apart(self) -> None:
-        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, change_detection=False, trim_silence_db=0, soft_cap=2))
+        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, change_detection=False, trim_silence_db=0, soft_cap=2, min_new_speaker_sec=0.6, expected_speakers=0, relabel_absorb_share=0.0))
         c.defer_soft_cap = True
         _label(c, _unit(1), 0.0)
         _label(c, -_unit(1), 3.0)
@@ -164,13 +164,16 @@ class EngineTests(unittest.TestCase):
     def test_no_gap_in_the_numbering(self) -> None:
         self.assertEqual(sorted(set(self._speakers())), ["spk_0", "spk_1"])
 
-    def test_without_retraction_the_noise_takes_an_id(self) -> None:
+    def test_without_retraction_the_noise_still_takes_no_id(self) -> None:
+        """The 1.5 s noise piece is below min_new_speaker_sec (2 s,
+        docs/DIAR_OVERCOUNT.md): it never opens a speaker, retraction or
+        not (the retraction itself: RetractTests)."""
         from sherpa_embed_asr.pipeline.stages import JobStagesMixin
 
         real = JobStagesMixin._retract_textless_speakers
         JobStagesMixin._retract_textless_speakers = lambda self, job: None
         try:
-            self.assertEqual(sorted(set(self._speakers())), ["spk_0", "spk_2"])
+            self.assertEqual(sorted(set(self._speakers())), ["spk_0", "spk_1"])
         finally:
             JobStagesMixin._retract_textless_speakers = real
 

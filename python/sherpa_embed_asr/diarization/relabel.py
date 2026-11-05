@@ -16,11 +16,23 @@ from .options import _Prototype
 from .audio import _l2_normalize
 
 
+# relabel(num_speakers=k): a cluster counts as a speaker with at least this
+# much speech (seconds, share of the session); smaller ones follow.
+RELABEL_K_MIN_SEC = 3.0
+RELABEL_K_SHARE = 0.02
+
+
 class _RelabelMixin:
     """Methods only; mixed into OnlineSpeakerClusterer."""
 
-    def relabel(self) -> list[tuple[float, float, str, str]]:
+    def relabel(self, num_speakers: int = 0, *, live: bool = False) -> list[tuple[float, float, str, str]]:
         """Re-cluster the whole session offline → (t0, t1, old, new) per piece.
+
+        ``num_speakers`` > 0: the host knows the speaker count — the groups
+        are merged to exactly that many clusters (fewer only when the session
+        has fewer voice groups), see :meth:`_relabel_merge_k`.
+        ``live``: the periodic in-session pass (no small-cluster absorption:
+        folding then rebuilds the live prototypes too early).
 
         Live labels come from single-pass online clustering, which merges
         similar voices (same-gender, emotional speech) once a centroid has
@@ -43,7 +55,56 @@ class _RelabelMixin:
             for i in members_:
                 gid[i] = g
         X = np.stack([hist[i][2] for g in groups for i in g])
-        cluster_of_group, n_cl = self._relabel_merge(groups, sums, hist)
+        k = max(0, int(num_speakers or 0))
+        assign, n_cl = self._relabel_assign(hist, vec, groups, sums, gid, X, 0, live)
+        if k > 0:
+            labels = self._relabel_names(hist, assign, n_cl, 0, commit=False)
+            if len(set(labels)) == k:
+                k = 0  # the automatic result already has k speakers: keep it
+            else:
+                assign, n_cl = self._relabel_assign(hist, vec, groups, sums, gid, X, k, live)
+        labels = self._relabel_names(hist, assign, n_cl, k, commit=True)
+        return [(h[0], h[1], h[3], lab) for h, lab in zip(hist, labels)]
+
+    def _relabel_names(self, hist: list, assign: list[int], n_cl: int, k: int, *, commit: bool) -> list[str]:
+        """Label per history item. ``commit`` False: count only (new clusters
+        get placeholders, no id is used up)."""
+        cfg = self.config
+        # cluster -> id: keep the online id sharing the most speech
+        share: dict[tuple[int, str], float] = {}
+        for h, c in zip(hist, assign):
+            share[c, h[5]] = share.get((c, h[5]), 0.0) + (h[1] - h[0])
+        names: dict[int, str] = {}
+        used: set[str] = set()
+        for (c, spk), _dur in sorted(share.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1])):
+            if c in names or spk in used:
+                continue
+            names[c] = spk
+            used.add(spk)
+        # A cluster may only introduce a new speaker with enough speech;
+        # smaller unmatched clusters keep their live labels.
+        total: dict[int, float] = {}
+        for h, c in zip(hist, assign):
+            total[c] = total.get(c, 0.0) + (h[1] - h[0])
+        for c in range(n_cl):
+            if c not in names and (k > 0 or total.get(c, 0.0) >= cfg.relabel_min_cluster_sec):
+                if commit:
+                    names[c] = f"spk_{self._next_id}"
+                    self._next_id += 1
+                else:
+                    names[c] = f"\x00new{c}"
+        return [names.get(c, h[5]) for h, c in zip(hist, assign)]
+
+    def _relabel_assign(
+        self, hist: list, vec: list, groups: list[list[int]], sums: np.ndarray, gid: list[int],
+        X: np.ndarray, k: int, live: bool,
+    ) -> tuple[list[int], int]:
+        """Cluster per history item (automatic, or ``k`` speakers) → (assign, n)."""
+        cfg = self.config
+        if k > 0:
+            cluster_of_group, n_cl = self._relabel_merge_k(groups, sums, hist, k)
+        else:
+            cluster_of_group, n_cl = self._relabel_merge(groups, sums, hist)
         cent = np.zeros((n_cl, X.shape[1]))
         for gi, g in enumerate(groups):
             for i in g:
@@ -69,27 +130,21 @@ class _RelabelMixin:
                 assign.append(target[h[5]])
             else:
                 assign.append(int(np.argmax(cent @ vec[i])))
-        # cluster -> id: keep the online id sharing the most speech
-        share: dict[tuple[int, str], float] = {}
-        for h, c in zip(hist, assign):
-            share[c, h[5]] = share.get((c, h[5]), 0.0) + (h[1] - h[0])
-        names: dict[int, str] = {}
-        used: set[str] = set()
-        for (c, spk), _dur in sorted(share.items(), key=lambda kv: (-kv[1], kv[0][0], kv[0][1])):
-            if c in names or spk in used:
-                continue
-            names[c] = spk
-            used.add(spk)
-        # A cluster may only introduce a new speaker with enough speech;
-        # smaller unmatched clusters keep their live labels.
-        total: dict[int, float] = {}
-        for h, c in zip(hist, assign):
-            total[c] = total.get(c, 0.0) + (h[1] - h[0])
-        for c in range(n_cl):
-            if c not in names and total.get(c, 0.0) >= cfg.relabel_min_cluster_sec:
-                names[c] = f"spk_{self._next_id}"
-                self._next_id += 1
-        return [(h[0], h[1], h[3], names.get(c, h[5])) for h, c in zip(hist, assign)]
+        # Small clusters (less than relabel_absorb_share of the speech) are not
+        # speakers of their own once larger ones exist: their pieces go to
+        # the nearest large cluster (spurious voices from short / noisy
+        # pieces; docs/DIAR_OVERCOUNT.md).
+        if cfg.relabel_absorb_share > 0 and k == 0 and not live:
+            size: dict[int, float] = {}
+            for h, c in zip(hist, assign):
+                size[c] = size.get(c, 0.0) + (h[1] - h[0])
+            floor = cfg.relabel_absorb_share * sum(size.values())
+            major = [c for c in range(n_cl) if size.get(c, 0.0) >= floor]
+            if major:
+                into = {c: c if c in major else max(major, key=lambda m: (float(cent[c] @ cent[m]), -m))
+                        for c in range(n_cl)}
+                assign = [into[c] for c in assign]
+        return assign, n_cl
 
     def _relabel_groups(self, hist: list, vec: list) -> tuple[list[list[int]], np.ndarray]:
         """Long pieces grouped by streaming micro-cluster → (members, sums).
@@ -151,6 +206,68 @@ class _RelabelMixin:
                 cluster_of_group[g] = c
         return cluster_of_group, len(alive)
 
+    def _relabel_merge_k(
+        self, groups: list[list[int]], M: np.ndarray, hist: list, k: int
+    ) -> tuple[list[int], int]:
+        """Average-linkage AHC of all groups until ``k`` clusters are "big".
+
+        A cluster is big with at least max(RELABEL_K_MIN_SEC, RELABEL_K_SHARE
+        of the speech). Merging goes on (no threshold) until no more than
+        ``k`` clusters are big; the small ones then join the big cluster with
+        the highest average similarity. Small outlier groups thus cannot take
+        a speaker slot, and the result for k = the automatic count stays
+        close to the automatic one. Fewer than ``k`` clusters only when the
+        session has fewer groups.
+        """
+        m = len(groups)
+        dur = [sum(hist[i][1] - hist[i][0] for i in g) for g in groups]
+        total = 0.0
+        for d in dur:  # sequential sum (same as C++)
+            total += d
+        big_sec = max(RELABEL_K_MIN_SEC, RELABEL_K_SHARE * total)
+        sizes = np.array([len(g) for g in groups], dtype=np.float64)
+        B = M @ M.T
+        alive = list(range(m))
+        members = {a: [a] for a in range(m)}
+        cdur = {a: float(dur[a]) for a in range(m)}
+
+        def n_big() -> int:
+            return sum(1 for a in alive if cdur[a] >= big_sec)
+
+        while len(alive) > k and n_big() > k:
+            best, ba, bb = -9.0, -1, -1
+            for x in range(len(alive)):
+                a = alive[x]
+                for y in range(x + 1, len(alive)):
+                    b = alive[y]
+                    v = B[a, b] / (sizes[a] * sizes[b])
+                    if v > best:
+                        best, ba, bb = v, a, b
+            B[ba, :] += B[bb, :]
+            B[:, ba] += B[:, bb]
+            sizes[ba] += sizes[bb]
+            cdur[ba] += cdur.pop(bb)
+            members[ba] += members.pop(bb)
+            alive.remove(bb)
+        # the k largest clusters keep a slot (big ones first), the rest follow
+        keep = sorted(alive, key=lambda a: (-cdur[a], a))[: max(1, k)]
+        keep.sort()
+        cluster_of_group = [0] * m
+        for c, a in enumerate(keep):
+            for g in members[a]:
+                cluster_of_group[g] = c
+        for a in alive:
+            if a in keep:
+                continue
+            best_c, best_v = 0, -9.0
+            for c, kk in enumerate(keep):
+                v = float(B[a, kk]) / (sizes[a] * sizes[kk])
+                if v > best_v:
+                    best_c, best_v = c, v
+            for g in members[a]:
+                cluster_of_group[g] = best_c
+        return cluster_of_group, len(keep)
+
     def _relabel_centred(self, hist: list) -> bool:
         """Centring applies (on, and one embedding dimension: C++ the same)."""
         if not self.config.relabel_center or not hist:
@@ -187,7 +304,7 @@ class _RelabelMixin:
         if sum(1 for h in self._history if h[4] >= 0) < cfg.live_relabel_min_pieces:
             return None
         self._last_live_relabel = t_now
-        segs = self.relabel()
+        segs = self.relabel(live=True)
         self._apply_relabel(segs)
         return segs
 
