@@ -115,9 +115,24 @@ def score_diarization(
     hypothesis: Sequence[Turn],
     *,
     step: float = _STEP,
+    collar: float = 0.0,
 ) -> DiarizationScore:
-    """Compare turn lists at ``step``-second frames (suite mapping)."""
-    return _Frames.build(reference, hypothesis, step).score()
+    """Compare turn lists at ``step``-second frames (suite mapping).
+
+    ``collar`` > 0: frames within that many seconds of a reference turn
+    start / end are not scored (the usual 0.25 s forgiveness for boundary
+    timing, so the remaining error is about who spoke, not when exactly).
+    """
+    frames = _Frames.build(reference, hypothesis, step)
+    if collar <= 0:
+        return frames.score()
+    mask = np.ones(frames.ref.shape[1], dtype=bool)
+    for start, stop, _spk in reference:
+        for t in (start, stop):
+            a = max(0, int(np.floor((t - collar) / step)))
+            b = min(mask.size, int(np.ceil((t + collar) / step)) + 1)
+            mask[a:b] = False
+    return frames.score(mask)
 
 
 def score_regions(
