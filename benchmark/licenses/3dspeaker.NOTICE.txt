@@ -1,10 +1,8 @@
 3D-Speaker speaker embedding (optional)
 
-Default (opt-in fetch, not vendored; docs/DIAR_EMBEDDING.md):
-  models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx   (ERes2NetV2)
-Fallback when the default file is missing / previous default:
+Default since Phase 14 (opt-in fetch, not vendored):
   models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx   (CAM++)
-Older default (still selectable via config "embedding_model"):
+Previous default (still selectable via config "embedding_model"):
   models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx
 
 Upstream release (sherpa-onnx packaging):

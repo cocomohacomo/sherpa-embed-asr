@@ -47,7 +47,7 @@
     {"key": "diarization_change_snap_db", "json": ["diarization.change_snap_db"], "native": "change_snap_db", "default": 20.0},
     {"key": "turn_absorb_backchannel", "json": ["turns.absorb_backchannel"], "native": "absorb_backchannel", "default": true},
     {"key": "turn_backchannel_seconds", "json": ["turns.backchannel_seconds"], "native": "backchannel_seconds", "default": 1.0},
-    {"key": "embedding_model", "json": ["diarization.embedding_model"], "native": "embedding_model", "default": "models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx"},
+    {"key": "embedding_model", "json": ["diarization.embedding_model"], "native": "embedding_model", "default": "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"},
     {"key": "segmentation_model", "json": ["diarization.segmentation_model"], "native": "segmentation_model", "default": "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"},
     {"key": "diarization_seg_overlap", "json": ["diarization.seg_overlap"], "native": "seg_overlap", "default": true},
     {"key": "diarization_seg_aizuchi", "json": ["diarization.seg_aizuchi"], "native": "seg_aizuchi", "default": true},

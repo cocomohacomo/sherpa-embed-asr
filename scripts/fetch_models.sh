@@ -28,13 +28,9 @@ fi
 
 # Phase 7: speaker embedding is opt-in (ASR_FETCH_EMBEDDING=1).
 # Band-energy fingerprint remains the fallback when the file is missing.
-# Default ERes2NetV2 (docs/DIAR_EMBEDDING.md); CAM++ is fetched too (fallback
-# of older configs / installs).
-EMB_BASE="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models"
-EMB_DEFAULT_URL="$EMB_BASE/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx"
+EMB_DEFAULT_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 EMB_URL="${ASR_EMB_URL:-$EMB_DEFAULT_URL}"
 EMB_NAME="$(basename "$EMB_URL")"
-EMB_ALT="3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 FETCH_EMB="${ASR_FETCH_EMBEDDING:-0}"
 if [[ "$FETCH_EMB" == "1" || "$FETCH_EMB" == "true" || "$FETCH_EMB" == "yes" ]]; then
   if [[ ! -f "$EMB_NAME" ]]; then
@@ -42,10 +38,6 @@ if [[ "$FETCH_EMB" == "1" || "$FETCH_EMB" == "true" || "$FETCH_EMB" == "yes" ]];
     curl -L -o "$EMB_NAME" "$EMB_URL"
   else
     echo "$EMB_NAME present"
-  fi
-  if [[ -z "${ASR_EMB_URL:-}" && ! -f "$EMB_ALT" ]]; then
-    echo "Fetching speaker embedding fallback: $EMB_ALT"
-    curl -L -o "$EMB_ALT" "$EMB_BASE/$EMB_ALT"
   fi
 else
   if [[ -f "$EMB_NAME" ]]; then

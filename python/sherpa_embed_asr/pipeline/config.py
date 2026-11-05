@@ -33,21 +33,6 @@ def resolve_provider_string(provider: str, root: Path) -> str:
     return f"openvino:{cfg_path}"
 
 
-
-# Default speaker embedding since docs/DIAR_EMBEDDING.md; installs fetched
-# before then only have CAM++ next to it.
-EMBEDDING_DEFAULT_NAME = "3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx"
-EMBEDDING_FALLBACK_NAME = "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
-
-
-def embedding_with_fallback(path: str) -> str:
-    """The default ERes2NetV2 file when present, else CAM++ beside it (older
-    installs); any other path unchanged. Same rule in C++ (engine.cpp)."""
-    if not path or Path(path).name != EMBEDDING_DEFAULT_NAME or Path(path).is_file():
-        return path
-    alt = Path(path).with_name(EMBEDDING_FALLBACK_NAME)
-    return str(alt) if alt.is_file() else path
-
 @dataclass
 @schema_defaults
 class AsrHarnessConfig:
@@ -307,7 +292,7 @@ class AsrHarnessConfig:
             joiner=_model_file(self.joiner),
             tokens=_model_file(self.tokens),
             provider=resolve_provider_string(self.provider, root),
-            embedding_model=embedding_with_fallback(_p(self.embedding_model)),
+            embedding_model=_p(self.embedding_model),
             segmentation_model=_p(self.segmentation_model),
             dictionary_path=_p(self.dictionary_path),
             punct_model_path=_p(self.punct_model_path),

@@ -90,10 +90,8 @@ if (-not (Test-Path $AsrDir)) {
 $EmbUrl = if ($env:ASR_EMB_URL) {
     $env:ASR_EMB_URL
 } else {
-    # Default ERes2NetV2 (docs/DIAR_EMBEDDING.md); CAM++ is fetched too below.
-    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx"
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 }
-$EmbAlt = "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 $EmbName = Split-Path -Leaf $EmbUrl
 $FetchEmb = ($env:ASR_FETCH_EMBEDDING -eq '1') -or
     ($env:ASR_FETCH_EMBEDDING -eq 'true') -or
@@ -104,10 +102,6 @@ if ($FetchEmb) {
         Get-RemoteFile -Uri $EmbUrl -OutFile $EmbName
     } else {
         Write-Host "$EmbName present"
-    }
-    if (-not $env:ASR_EMB_URL -and -not (Test-Path $EmbAlt)) {
-        Write-Host "Fetching speaker embedding fallback $EmbAlt..."
-        Get-RemoteFile -Uri "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/$EmbAlt" -OutFile $EmbAlt
     }
 } else {
     if (Test-Path $EmbName) {

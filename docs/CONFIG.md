@@ -105,7 +105,7 @@ NativeStreamingAsr / C# ホストが埋める）。テストの `PYTHON_ONLY` �
 | `diarization.change_snap_db` | diarization_change_snap_db | change_snap_db | `20.0` |
 | `turns.absorb_backchannel` | turn_absorb_backchannel | absorb_backchannel | `true` |
 | `turns.backchannel_seconds` | turn_backchannel_seconds | backchannel_seconds | `1.0` |
-| `diarization.embedding_model` | embedding_model | embedding_model | `models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx` |
+| `diarization.embedding_model` | embedding_model | embedding_model | `models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` |
 | `diarization.segmentation_model` | segmentation_model | segmentation_model | `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` |
 | `diarization.seg_overlap` | diarization_seg_overlap | seg_overlap | `true` |
 | `diarization.seg_aizuchi` | diarization_seg_aizuchi | seg_aizuchi | `true` |
