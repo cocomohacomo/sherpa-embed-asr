@@ -1,0 +1,16 @@
+{
+ "beta": [
+  14.818544870264025,
+  5.9518246889815,
+  -4.5389186852432095,
+  -5.834597936301211
+ ],
+ "model_id": "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx@28281138",
+ "model_file": "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+ "fit": {
+  "data": "VoxCeleb1 test, 30 enrolled (20 s, 1 session) + 10 unknown, crops 1-5 s + full",
+  "n_scores": 287100,
+  "n_target": 7170,
+  "frontend": "sherpa-onnx SpeakerEmbeddingExtractor"
+ }
+}

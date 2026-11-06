@@ -30,6 +30,13 @@ MODEL_FILES = ("encoder", "decoder", "joiner", "tokens")
 PYTHON_ONLY = {
     # Kana reading of llm_context: the host's job (pykakasi / MeCab).
     "llm_context_reading",
+    # Phase 20 DER/RTF (Python reference path; C++ port pending).
+    "diarization_frame_refine",
+    "diarization_pause_split_sec",
+    "diarization_seg_change_split",
+    "diarization_seg_change_min_sec",
+    "diarization_embedder",
+    "diarization_backend",
 }
 
 

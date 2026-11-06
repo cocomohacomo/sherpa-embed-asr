@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib
 import json
+import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Optional
@@ -120,6 +122,13 @@ class AsrHarnessConfig:
     segmentation_model: str
     diarization_seg_overlap: bool
     diarization_seg_aizuchi: bool
+    # Phase 20: file DER refine / training-exact embedder / oed opt-in.
+    diarization_frame_refine: bool
+    diarization_pause_split_sec: float
+    diarization_seg_change_split: bool
+    diarization_seg_change_min_sec: float
+    diarization_embedder: str
+    diarization_backend: str
     polish_level: str
     polish_residency: str
     polish: PolishConfig = field(default_factory=PolishConfig)
@@ -337,6 +346,11 @@ class AsrHarnessConfig:
             segmentation_model=self.segmentation_model,
             seg_overlap=self.diarization_seg_overlap,
             seg_aizuchi=self.diarization_seg_aizuchi,
+            frame_refine=self.diarization_frame_refine,
+            pause_split_sec=self.diarization_pause_split_sec,
+            seg_change_split=self.diarization_seg_change_split,
+            seg_change_min_sec=self.diarization_seg_change_min_sec,
+            embedder=self.diarization_embedder,
         )
 
     def turn_options(self) -> TurnOptions:
@@ -346,12 +360,68 @@ class AsrHarnessConfig:
         )
 
 
+def default_oed_calibration_path(root: Optional[Path] = None) -> Path:
+    """Product CAM++ host calibration (Vox-fitted).
+
+    ``sherpa-campp-zh-host-ja.json`` is opt-in via ``OED_CALIBRATION``:
+    JVS read-aloud fit did not beat Vox on JVNV coverage / meeting
+    identified-rate (docs/PHASE20_DER_RTF_OED.md).
+    """
+    if root is None:
+        root = Path(__file__).resolve().parents[3]
+    return Path(root) / "configs" / "calibration" / (
+        "sherpa-campp-zh-host-default.json"
+    )
+
+
+def _oed_options_from_config(config: AsrHarnessConfig):
+    """Build ``OedOptions`` from env + Phase 20 refine/embedder fields."""
+    from oed.integrations.sherpa_embed_asr import OedOptions
+
+    o = OedOptions.from_env()
+    if not o.calibration:
+        cal = default_oed_calibration_path()
+        if cal.is_file():
+            o.calibration = str(cal)
+    if config.diarization_embedder:
+        o.embedder = str(config.diarization_embedder)
+    o.frame_refine = bool(config.diarization_frame_refine)
+    o.pause_split_sec = float(config.diarization_pause_split_sec)
+    o.seg_change_split = bool(config.diarization_seg_change_split)
+    o.seg_change_min_sec = float(config.diarization_seg_change_min_sec)
+    return o
+
+
 def build_diarizer(
     config: AsrHarnessConfig,
     warnings: Optional[list[str]] = None,
 ) -> Optional[OnlineSpeakerClusterer]:
-    """The online speaker clusterer for ``config`` (None when off)."""
-    del warnings  # kept for callers; no backend fallbacks any more
+    """The online speaker clusterer for ``config`` (None when off).
+
+    ``SHERPA_EMBED_ASR_DIARIZER_FACTORY=module[:function]`` swaps in another
+    clusterer with this signature (e.g. ``oed.integrations.sherpa_embed_asr``).
+    ``diarization.backend=oed`` (Phase 20 opt-in) selects that factory when
+    the env is unset. Falls back to the host clusterer if oed is missing.
+    """
     if not config.enable_diarization:
         return None
+    factory = os.environ.get("SHERPA_EMBED_ASR_DIARIZER_FACTORY", "").strip()
+    if not factory and str(config.diarization_backend).strip().lower() == "oed":
+        factory = "oed.integrations.sherpa_embed_asr"
+    if factory:
+        try:
+            mod, _, fn = factory.partition(":")
+            builder = getattr(
+                importlib.import_module(mod), fn or "build_diarizer"
+            )
+            if factory.startswith("oed."):
+                return builder(
+                    config, warnings, options=_oed_options_from_config(config)
+                )
+            return builder(config, warnings)
+        except Exception as exc:  # noqa: BLE001 — product fallback
+            if warnings is not None:
+                warnings.append(f"oed_unavailable: {exc}")
+            return OnlineSpeakerClusterer(config.diarization_config())
+    del warnings  # kept for callers; no backend fallbacks any more
     return OnlineSpeakerClusterer(config.diarization_config())

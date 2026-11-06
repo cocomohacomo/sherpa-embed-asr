@@ -29,8 +29,9 @@ Phase 11 (pipeline optimisation):
 
 Package layout (was one module): :mod:`.options` (settings / result types),
 :mod:`.online` (live assignment, embeddings, prototypes), :mod:`.relabel`,
-:mod:`.change`, :mod:`.overlap` (mixins of the clusterer), :mod:`.audio`
-(signal helpers). Every name of the old module is re-exported here.
+:mod:`.change`, :mod:`.overlap`, :mod:`.refine` (mixins of the clusterer),
+:mod:`.audio` (signal helpers). Every name of the old module is re-exported
+here.
 """
 
 from __future__ import annotations

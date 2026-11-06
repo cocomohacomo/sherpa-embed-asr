@@ -409,6 +409,23 @@ def main(argv: list[str] | None = None) -> int:
         "suite_refs": _SUITE_DER_URLS,
         "timing": asr_summary,
     }
+    # Phase 20: fair DER (speech-trimmed reference + collar) — primary gate.
+    try:
+        from .der_fair import score_fair
+
+        wav_path = args.wav if Path(args.wav).is_absolute() else args.root / args.wav
+        if "audio" in locals() and audio is not None:
+            pcm_fair, sr_fair = audio, int(sr)
+        else:
+            pcm_fair, sr_fair = read_wav(wav_path)
+        out["score_fair"] = score_fair(
+            ref, hyp, pcm_fair, sr=int(sr_fair)
+        ).to_dict()
+        out["score_fair_final"] = score_fair(
+            ref, hyp_final, pcm_fair, sr=int(sr_fair)
+        ).to_dict()
+    except Exception as exc:  # noqa: BLE001 — keep classic scores
+        out["score_fair_error"] = str(exc)
     if args.regions:
         out["regions"] = score_regions(ref, hyp).to_dict()
 

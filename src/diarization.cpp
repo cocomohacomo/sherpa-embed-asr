@@ -125,6 +125,26 @@ std::vector<float> MeanNormalized(const std::vector<std::vector<float>>& w,
   return m;
 }
 
+bool WindowsMissing(const std::vector<std::vector<float>>& w,
+                    const std::vector<int>& idx) {
+  if (idx.empty()) return true;
+  for (int i : idx)
+    if (w[static_cast<size_t>(i)].empty()) return true;
+  return false;
+}
+
+void ContextWindows(const std::vector<int32_t>& starts, int32_t b, int32_t win,
+                    std::vector<int>* left, std::vector<int>* right) {
+  left->clear();
+  right->clear();
+  for (size_t j = 0; j < starts.size(); ++j) {
+    if (starts[j] + win <= b) left->push_back(static_cast<int>(j));
+    if (starts[j] >= b) right->push_back(static_cast<int>(j));
+  }
+  if (left->size() > 2) left->erase(left->begin(), left->end() - 2);
+  if (right->size() > 2) right->resize(2);
+}
+
 /* python _pause_mask: frames inside quiet runs of >= min_sec. */
 std::vector<bool> PauseMask(const float* audio, int32_t n, int32_t sr, float min_sec, float rel_db) {
   const int32_t frame = std::max(1, static_cast<int32_t>(0.02 * sr));
@@ -275,6 +295,13 @@ int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32
   const std::vector<bool> mask = PauseMask(audio, n, sr, pause_sec, opt_.pause_db);
   const int32_t frame = std::max(1, static_cast<int32_t>(0.02 * sr));
   const int32_t nf = static_cast<int32_t>(mask.size());
+  std::map<int32_t, std::vector<float>> cache;
+  auto cached = [&](int32_t start) -> const std::vector<float>& {
+    auto it = cache.find(start);
+    if (it == cache.end())
+      it = cache.emplace(start, Embed(audio + start, win)).first;
+    return it->second;
+  };
   int32_t i = 0;
   while (i < nf) {
     if (!mask[static_cast<size_t>(i)]) {
@@ -287,8 +314,8 @@ int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32
     if (c > hi) break;
     if (c >= lo && c > after && c - win >= 0 && c + win <= n) {
       *checked = c;
-      const std::vector<float> left = Embed(audio + (c - win), win);
-      const std::vector<float> right = Embed(audio + c, win);
+      const std::vector<float>& left = cached(c - win);
+      const std::vector<float>& right = cached(c);
       if (Dot(left, right) < threshold) {
         *pause_lo = i * frame;
         *pause_hi = j * frame;
@@ -1076,9 +1103,33 @@ void OnlineSpeakerClusterer::Plan(const float* audio, int32_t n,
   std::vector<int32_t> starts;
   for (int32_t s = 0; s + win <= n; s += hop) starts.push_back(s);
   if (starts.back() + win < n) starts.push_back(n - win);
-  std::vector<std::vector<float>> w;
-  w.reserve(starts.size());
-  for (int32_t s : starts) w.push_back(Embed(audio + s, win));
+  std::set<int> needed;
+  if (opt_.change_cut == "pause_only") {
+    const int32_t frame = std::max(1, static_cast<int32_t>(0.02 * sr));
+    const std::vector<bool> snap_mask =
+        PauseMask(audio, n, sr, opt_.change_snap_pause_sec, opt_.change_snap_db);
+    std::vector<int> left, right;
+    for (int32_t s : starts) {
+      const int32_t b = s + win;
+      if (b < min_piece || n - b < min_piece) continue;
+      if (PauseCenter(snap_mask, b, hop / 2, frame) < 0) continue;
+      ContextWindows(starts, b, win, &left, &right);
+      needed.insert(left.begin(), left.end());
+      needed.insert(right.begin(), right.end());
+    }
+  } else {
+    for (int i = 0; i < static_cast<int>(starts.size()); ++i) needed.insert(i);
+  }
+  if (needed.empty()) {
+    spans->emplace_back(0, n);
+    embs->push_back({});
+    return;
+  }
+  std::vector<std::vector<float>> w(starts.size());
+  for (int i : needed) {
+    const int32_t s = starts[static_cast<size_t>(i)];
+    w[static_cast<size_t>(i)] = Embed(audio + s, win);
+  }
   const std::vector<int32_t> cuts = ChangePoints(audio, n, starts, win, w, min_piece);
   std::vector<int32_t> bounds{0};
   bounds.insert(bounds.end(), cuts.begin(), cuts.end());
@@ -1089,7 +1140,7 @@ void OnlineSpeakerClusterer::Plan(const float* audio, int32_t n,
     for (size_t j = 0; j < starts.size(); ++j)
       if (starts[j] >= a && starts[j] + win <= b) inside.push_back(static_cast<int>(j));
     spans->emplace_back(a, b);
-    embs->push_back(inside.empty() ? std::vector<float>() : MeanNormalized(w, inside));
+    embs->push_back(WindowsMissing(w, inside) ? std::vector<float>() : MeanNormalized(w, inside));
   }
 }
 
@@ -1105,13 +1156,8 @@ std::vector<int32_t> OnlineSpeakerClusterer::ChangePoints(
     const int32_t b = starts[i] + win;
     if (b < min_piece || n - b < min_piece) continue;
     std::vector<int> left, right;
-    for (size_t j = 0; j < starts.size(); ++j) {
-      if (starts[j] + win <= b) left.push_back(static_cast<int>(j));
-      if (starts[j] >= b) right.push_back(static_cast<int>(j));
-    }
-    if (left.size() > 2) left.erase(left.begin(), left.end() - 2);
-    if (right.size() > 2) right.resize(2);
-    if (left.empty() || right.empty()) continue;
+    ContextWindows(starts, b, win, &left, &right);
+    if (WindowsMissing(w, left) || WindowsMissing(w, right)) continue;
     const float sim = Dot(MeanNormalized(w, left), MeanNormalized(w, right));
     float bar = opt_.change_threshold;
     if (!paused.empty()) {

@@ -297,6 +297,10 @@ class JobStagesMixin:
             final_ev["backchannel"] = self._is_backchannel(
                 text, speech_t1 - speech_t0
             )
+            # Optional per-segment speaker identification (custom diarizer).
+            info = getattr(self.diarizer, "speaker_info", None)
+            if info is not None:
+                final_ev.update(info(speech_t0, speech_t1, spk_id))
         if llm:
             final_ev["id"] = self._next_final_id()
         self._emit(final_ev)

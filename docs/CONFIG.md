@@ -109,6 +109,12 @@ NativeStreamingAsr / C# ホストが埋める）。テストの `PYTHON_ONLY` �
 | `diarization.segmentation_model` | segmentation_model | segmentation_model | `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` |
 | `diarization.seg_overlap` | diarization_seg_overlap | seg_overlap | `true` |
 | `diarization.seg_aizuchi` | diarization_seg_aizuchi | seg_aizuchi | `true` |
+| `diarization.frame_refine` | diarization_frame_refine | — | `false` |
+| `diarization.pause_split_sec` | diarization_pause_split_sec | — | `0.3` |
+| `diarization.seg_change_split` | diarization_seg_change_split | — | `false` |
+| `diarization.seg_change_min_sec` | diarization_seg_change_min_sec | — | `1.0` |
+| `diarization.embedder` | diarization_embedder | — | `host` |
+| `diarization.backend` | diarization_backend | — | `host` |
 | `polish_level` | polish_level | AsrConfig.polish_level | `off` |
 | `polish_residency` / `polish.residency` | polish_residency | polish_residency | `lazy_unload` |
 | `emit_partials` | emit_partials | emit_partials | `true` |

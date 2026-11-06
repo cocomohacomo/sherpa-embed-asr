@@ -181,6 +181,72 @@ class ChangeCutPlacementTests(unittest.TestCase):
         quiet, _ = self._split(0.0, "quietest")
         self.assertEqual(len(quiet), 2)  # the old placement still splits
 
+    def test_pause_only_skips_hop_embeds_without_a_pause(self) -> None:
+        calls: list[int] = []
+
+        def counting(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+            calls.append(int(audio.size))
+            return _freq_embedder(audio, sample_rate)
+
+        c = _clusterer(change_cut="pause_only")
+        c._embedder = counting
+        pcm = _tone(250, 6.0)
+        pieces = c.label_segment(pcm, 0.0, SR)
+        self.assertEqual(len(pieces), 1)
+        self.assertEqual(calls, [pcm.size])
+
+    def test_pause_only_embeds_fewer_windows_than_the_hop_grid(self) -> None:
+        calls: list[int] = []
+
+        def counting(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+            calls.append(int(audio.size))
+            return _freq_embedder(audio, sample_rate)
+
+        c = _clusterer(
+            change_cut="pause_only",
+            change_snap_pause_sec=0.1,
+            change_snap_db=20.0,
+        )
+        c._embedder = counting
+        gap = np.zeros(int(0.3 * SR), np.float32)
+        pcm = np.concatenate([_tone(250, 3.0), gap, _tone(850, 3.0)])
+        pieces = c.label_segment(pcm, 0.0, SR)
+        self.assertEqual(len(pieces), 2)
+        win = int(c.config.change_window_sec * SR)
+        hop = max(1, int(c.config.change_hop_sec * SR))
+        n_grid = len(range(0, pcm.size - win + 1, hop))
+        if (n_grid - 1) * hop + win < pcm.size:
+            n_grid += 1
+        window_calls = sum(1 for n in calls if n == win)
+        self.assertLess(window_calls, n_grid)
+        self.assertGreater(window_calls, 0)
+
+
+class TurnCutReuseTests(unittest.TestCase):
+    def test_find_turn_cut_reuses_a_shared_window(self) -> None:
+        calls: list[tuple[int, int]] = []
+
+        def counting(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+            calls.append(int(audio.size))
+            return _freq_embedder(audio, sample_rate)
+
+        c = _clusterer(change_cut="pause_only")
+        c._embedder = counting
+        win = int(1.5 * SR)
+        pause = np.zeros(int(0.3 * SR), np.float32)
+        # Pause centres ~1.5 s apart so right of the first == left of the second.
+        pcm = np.concatenate(
+            [_tone(250, 2.0), pause, _tone(250, 1.2), pause, _tone(850, 2.0)]
+        )
+        cut, checked, p_lo, p_hi = c.find_turn_cut(
+            pcm, SR, win, pcm.size - win, win, 0.5, 0.25, 30.0, -1
+        )
+        self.assertGreaterEqual(cut, 0)
+        self.assertGreater(checked, 0)
+        self.assertGreaterEqual(p_hi, p_lo)
+        self.assertLess(len(calls), 4)
+        self.assertGreaterEqual(len(calls), 2)
+
 
 class PipelineSplitTests(unittest.TestCase):
     def test_product_default_cuts_only_in_pauses(self) -> None:
