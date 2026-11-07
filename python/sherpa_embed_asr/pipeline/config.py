@@ -122,13 +122,23 @@ class AsrHarnessConfig:
     segmentation_model: str
     diarization_seg_overlap: bool
     diarization_seg_aizuchi: bool
-    # Phase 20: file DER refine / training-exact embedder / oed opt-in.
+    # Python eval only. Host clusterer never loads a second ORT.
     diarization_frame_refine: bool
     diarization_pause_split_sec: float
     diarization_seg_change_split: bool
     diarization_seg_change_min_sec: float
     diarization_embedder: str
+    # host = anonymous spk_N; native = C++ identification; oed = alias.
     diarization_backend: str
+    voiceprint_bundle: str
+    voiceprint_store: str
+    voiceprint_calibration: str
+    voiceprint_policy: str
+    voiceprint_pin_identified: bool
+    voiceprint_link_unverified: bool
+    voiceprint_promote_min_sec: float
+    voiceprint_promote_every_sec: float
+    voiceprint_create_store: bool
     polish_level: str
     polish_residency: str
     polish: PolishConfig = field(default_factory=PolishConfig)
@@ -400,13 +410,16 @@ def build_diarizer(
 
     ``SHERPA_EMBED_ASR_DIARIZER_FACTORY=module[:function]`` swaps in another
     clusterer with this signature (e.g. ``oed.integrations.sherpa_embed_asr``).
-    ``diarization.backend=oed`` (Phase 20 opt-in) selects that factory when
-    the env is unset. Falls back to the host clusterer if oed is missing.
+    ``diarization.backend=native`` (and compat alias ``oed``) selects that
+    Python reference factory when the env is unset. The C++ engine implements
+    the same overlay itself. Falls back to the host clusterer if oed is
+    missing.
     """
     if not config.enable_diarization:
         return None
     factory = os.environ.get("SHERPA_EMBED_ASR_DIARIZER_FACTORY", "").strip()
-    if not factory and str(config.diarization_backend).strip().lower() == "oed":
+    backend = str(config.diarization_backend).strip().lower()
+    if not factory and backend in ("oed", "native"):
         factory = "oed.integrations.sherpa_embed_asr"
     if factory:
         try:

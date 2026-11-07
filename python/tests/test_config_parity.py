@@ -26,17 +26,23 @@ REPO = Path(__file__).resolve().parents[2]
 LIB = library() or REPO / "build" / "libsherpa_embed_asr.so"
 CONFIGS = sorted((REPO / "configs").glob("asr_*.json"))
 MODEL_FILES = ("encoder", "decoder", "joiner", "tokens")
-# Python-only knobs (no C++ counterpart yet); adding a field forces a choice.
+# Python-only knobs (no C++ counterpart); adding a field forces a choice.
 PYTHON_ONLY = {
     # Kana reading of llm_context: the host's job (pykakasi / MeCab).
     "llm_context_reading",
-    # Phase 20 DER/RTF (Python reference path; C++ port pending).
+    # Phase 20 Python-eval only (native ignores; not a C++ port queue).
     "diarization_frame_refine",
     "diarization_pause_split_sec",
     "diarization_seg_change_split",
     "diarization_seg_change_min_sec",
     "diarization_embedder",
-    "diarization_backend",
+}
+EVAL_ONLY = {
+    "diarization_frame_refine",
+    "diarization_pause_split_sec",
+    "diarization_seg_change_split",
+    "diarization_seg_change_min_sec",
+    "diarization_embedder",
 }
 
 
@@ -69,6 +75,11 @@ class SchemaTests(unittest.TestCase):
     def test_python_only_fields_are_declared(self) -> None:
         only = {e["key"] for e in entries() if e.get("python", True) and not e.get("native") and not e.get("struct")}
         self.assertEqual(only, PYTHON_ONLY)
+
+    def test_eval_only_fields_are_declared(self) -> None:
+        marked = {e["key"] for e in entries() if e.get("eval")}
+        self.assertEqual(marked, EVAL_ONLY)
+        self.assertTrue(EVAL_ONLY <= PYTHON_ONLY)
 
     def test_canonical_names_map_to_native(self) -> None:
         self.assertEqual(native_name("vad_min_silence_duration"), "vad_min_silence")

@@ -27,7 +27,13 @@ body { margin: 0; background: var(--bg); color: var(--text);
 header { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line);
   padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
 header h1 { font-size: 16px; margin: 0 8px 0 0; }
-main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+header .modes { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; flex: 1 1 28em; }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; background: var(--meter);
+  max-width: min(100%, 48em); white-space: normal; line-height: 1.4; }
+main { max-width: 1280px; margin: 0 auto; padding: 16px; }
+.columns { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.9fr); gap: 14px; align-items: start; }
+.pane-left, .pane-right { min-width: 0; }
+@media (max-width: 900px) { .columns { grid-template-columns: 1fr; } }
 nav { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 12px; }
 nav button { background: transparent; color: var(--muted); border: 1px solid transparent; }
 nav button.active { background: var(--panel); color: var(--text); border-color: var(--line); }
@@ -40,7 +46,6 @@ button, select, a.button { font: inherit; text-decoration: none; display: inline
   background: var(--panel); color: var(--text); cursor: pointer; }
 button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 button:disabled { opacity: .45; cursor: not-allowed; }
-.badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; background: var(--meter); }
 .badge.ok { background: var(--ok-bg); color: var(--ok); }
 .badge.warn { background: var(--warn-bg); color: var(--warn); }
 .badge.bad { background: var(--bad-bg); color: var(--bad); }
@@ -70,6 +75,11 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .seg:last-child { border-bottom: 0; }
 .seg .time { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; margin-right: 6px; }
 .seg .spk { font-weight: 600; margin-right: 6px; }
+.seg.picked { background: var(--ok-bg); cursor: pointer; }
+.seg { cursor: pointer; }
+.spk.identified { color: var(--ok); }
+.spk.pending { color: var(--warn); }
+.spk.unknown { color: var(--muted); }
 .seg.open { border-left: 3px solid var(--accent); padding-left: 6px; }
 .seg .parts { color: var(--muted); font-size: 12px; margin-left: 6px; }
 .view { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
@@ -79,6 +89,8 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .turn-settings summary { cursor: pointer; color: var(--muted); }
 .turn-settings .row { margin-top: 8px; }
 .turn-settings input[type=number] { font: inherit; width: 84px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); }
+#vp-name { font: inherit; min-width: 12em; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line);
   background: var(--bg); color: var(--text); }
 .meter { position: relative; height: 18px; background: var(--meter); border-radius: 4px; overflow: hidden; min-width: 220px; flex: 1; }
 .meter .rms { position: absolute; inset: 0 auto 0 0; background: var(--ok); width: 0; }
@@ -98,12 +110,18 @@ code { font-size: 12px; word-break: break-all; }
 <header>
   <h1>sherpa-embed-asr ベンチマーク</h1>
   <span id="engine-badge" class="badge">起動中…</span>
-  <label class="row muted">ASR 実行
-    <select id="engine-device"><option value="CPU">CPU（既定）</option></select>
-  </label>
-  <button id="engine-reload">読み直し</button>
-  <label class="row muted" title="切り替えるとモデルを読み直します（処理中は切り替えられません）">
-    <input id="engine-diar" type="checkbox"> 話者分離</label>
+  <div class="modes">
+    <label class="row muted">ASR 実行
+      <select id="engine-device"><option value="CPU">CPU（既定）</option></select>
+    </label>
+    <button id="engine-reload">読み直し</button>
+    <label class="row muted" title="切り替えるとモデルを読み直します（処理中は切り替えられません）">
+      <input id="engine-diar" type="checkbox"> 話者分離</label>
+    <label class="row muted" title="Phase 20: 会議向け DER 閾値（change 0.40 / absorb 0.08）。読み直します。">
+      <input id="engine-der" type="checkbox"> 会議向け閾値</label>
+    <label class="row muted" title="声紋を事前登録するか、文字起こし中の発話に名前を付けると次回から氏名で出ます。">
+      <input id="engine-vp" type="checkbox"> 声紋識別</label>
+  </div>
   <span class="spacer"></span>
   <button id="quit">終了</button>
 </header>
@@ -115,6 +133,7 @@ code { font-size: 12px; word-break: break-all; }
     <button data-tab="live">リアルタイム</button>
     <button data-tab="report">レポート</button>
   </nav>
+  <div id="vp-holder" class="hidden"><div id="voiceprint-panel" class="panel hidden"></div></div>
 
   <section id="tab-system" class="tab active">
     <div class="panel">
@@ -127,6 +146,11 @@ code { font-size: 12px; word-break: break-all; }
       <h2>この PC</h2>
       <div id="bundle-missing"></div>
       <div class="table-wrap"><table id="system-table"></table></div>
+    </div>
+    <div class="panel">
+      <h2>いまのエンジン</h2>
+      <p class="muted">ヘッダーのチェックで切り替わります（処理中は切り替えられません）。ブラウザ版は話者分離と声紋が既定 ON です。声紋は C++ native（無いときだけ Python / oed）です。ファイルとリアルタイムの処理中に発話をクリックして名前を付けられます。確定後は保留にするか、別の人として付け直せます。</p>
+      <div class="table-wrap"><table id="engine-now-table"></table></div>
     </div>
     <div class="panel">
       <h2>エンジンの読み込み</h2>
@@ -159,69 +183,95 @@ code { font-size: 12px; word-break: break-all; }
   </section>
 
   <section id="tab-file" class="tab">
-    <div class="panel">
-      <h2>音声ファイルの文字起こし</h2>
-      <div id="drop" class="drop">ここに音声ファイル（WAV / FLAC / OGG / MP3 / AIFF など・任意サンプリングレート）をドロップ、または
-        <input id="file-input" type="file" accept=".wav,.flac,.ogg,.oga,.opus,.mp3,.m4a,.mp4,.aac,.aiff,.aif,.caf,.w64,audio/*"></div>
-      <div class="row" style="margin-top:10px">
-        <button id="file-start" class="primary" disabled>文字起こし</button>
-        <button id="file-pause" disabled title="続きは「再開」で">一時停止</button>
-        <button id="file-stop" disabled title="ここまでの結果を残して終える">停止</button>
-        <button id="file-cancel" disabled title="結果を残さずに取り消す">キャンセル</button>
-        <span id="file-status" class="muted"></span>
+    <div class="columns">
+      <div class="pane-left">
+        <div class="panel">
+          <h2>処理状況</h2>
+          <div id="file-status" class="muted">右の設定からファイルを選ぶと、進行状況がここに出ます。</div>
+        </div>
+        <div id="file-result" class="panel hidden">
+          <h2>結果</h2>
+          <div id="file-cards" class="cards"></div>
+          <div id="file-warnings"></div>
+          <details><summary>工程ごとの時間</summary><div class="table-wrap"><table id="file-stages"></table></div></details>
+          <div class="row" style="margin-top:10px"><span class="muted">表示</span>
+            <span class="view" data-target="file"><button data-mode="turns" class="on">発話（話者ごとにまとめる）</button><button data-mode="segments">区間</button></span>
+            <span class="muted turn-summary"></span></div>
+          <div class="turn-settings-slot"></div>
+          <div id="file-transcript" class="transcript" style="margin-top:8px"></div>
+        </div>
       </div>
-    </div>
-    <div id="file-result" class="panel hidden">
-      <h2>結果</h2>
-      <div id="file-cards" class="cards"></div>
-      <div id="file-warnings"></div>
-      <details><summary>工程ごとの時間</summary><div class="table-wrap"><table id="file-stages"></table></div></details>
-      <div class="row" id="file-relabel-row" style="margin-top:10px">
-        <span class="muted">話者</span><span id="file-speakers">-</span>
-        <label class="muted">話者数を指定して振り直す
-          <input id="file-num-speakers" type="number" min="0" max="64" value="2" style="width:4.5em"></label>
-        <button id="file-relabel" title="声の特徴でこの人数にまとめ直す（0 = 自動）">振り直す</button>
-        <span id="file-relabel-status" class="muted"></span>
+      <div class="pane-right">
+        <div class="panel">
+          <h2>設定</h2>
+          <div id="drop" class="drop">ここに音声ファイル（WAV / FLAC / OGG / MP3 / AIFF など・任意サンプリングレート）をドロップ、または
+            <input id="file-input" type="file" accept=".wav,.flac,.ogg,.oga,.opus,.mp3,.m4a,.mp4,.aac,.aiff,.aif,.caf,.w64,audio/*"></div>
+          <div class="row" style="margin-top:10px">
+            <button id="file-start" class="primary" disabled>文字起こし</button>
+            <button id="file-pause" disabled title="続きは「再開」で">一時停止</button>
+            <button id="file-stop" disabled title="ここまでの結果を残して終える">停止</button>
+            <button id="file-cancel" disabled title="結果を残さずに取り消す">キャンセル</button>
+          </div>
+          <div class="row" id="file-relabel-row" style="margin-top:10px">
+            <span class="muted">話者</span><span id="file-speakers">-</span>
+            <label class="muted">話者数を指定して振り直す
+              <input id="file-num-speakers" type="number" min="0" max="64" value="2" style="width:4.5em"></label>
+            <button id="file-relabel" title="声の特徴でこの人数にまとめ直す（0 = 自動）">振り直す</button>
+            <span id="file-relabel-status" class="muted"></span>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <button id="file-clear" type="button">文字起こし結果を削除</button>
+          </div>
+        </div>
+        <div id="file-vp-slot"></div>
       </div>
-      <div class="row" style="margin-top:10px"><span class="muted">表示</span>
-        <span class="view" data-target="file"><button data-mode="turns" class="on">発話（話者ごとにまとめる）</button><button data-mode="segments">区間</button></span>
-        <span class="muted turn-summary"></span></div>
-      <div class="turn-settings-slot"></div>
-      <div id="file-transcript" class="transcript" style="margin-top:8px"></div>
     </div>
   </section>
 
   <section id="tab-live" class="tab">
-    <div class="panel">
-      <h2>マイク</h2>
-      <div class="row">
-        <select id="mic-device"><option value="">既定のマイク</option></select>
-        <button id="mictest">マイクテスト</button>
-        <label class="row"><input id="live-record" type="checkbox"> 原本の WAV とジャーナルを残す</label>
+    <div class="columns">
+      <div class="pane-left">
+        <div class="panel">
+          <h2>処理状況</h2>
+          <div id="live-status" class="muted">右の設定から開始すると、進行状況がここに出ます。</div>
+          <div class="row" style="margin-top:10px">
+            <div class="meter" id="meter"><div class="rms"></div><div class="peak"></div></div>
+            <span id="meter-text" class="muted" style="min-width:150px">-- dBFS</span>
+          </div>
+          <div id="meter-warning" class="notice warn hidden"></div>
+          <div id="live-cards" class="cards" style="margin-top:10px"></div>
+          <div id="live-verdict"></div>
+          <div id="live-recording" class="row"></div>
+        </div>
+        <div class="panel">
+          <h2>文字起こし</h2>
+          <div class="row"><span class="muted">表示</span>
+            <span class="view" data-target="live"><button data-mode="turns" class="on">発話（話者ごとにまとめる）</button><button data-mode="segments">区間</button></span>
+            <span class="muted"><span class="turn-summary"></span>枠線付きはまだ伸びる発話。</span></div>
+          <div class="turn-settings-slot"></div>
+          <div id="live-transcript" class="transcript" style="margin-top:8px"><span class="muted">開始すると、確定した文がここに出ます（1 窓 30 秒ごと）。声紋 ON なら処理中に発話をクリックして名前を付けられます。確定後は保留にするか、別の人として付け直せます。</span></div>
+        </div>
       </div>
-      <div id="mic-unavailable" class="notice warn hidden"></div>
-      <div class="row" style="margin-top:10px">
-        <div class="meter" id="meter"><div class="rms"></div><div class="peak"></div></div>
-        <span id="meter-text" class="muted" style="min-width:150px">-- dBFS</span>
+      <div class="pane-right">
+        <div class="panel">
+          <h2>設定</h2>
+          <div class="row">
+            <select id="mic-device"><option value="">既定のマイク</option></select>
+            <button id="mictest">マイクテスト</button>
+          </div>
+          <div id="mic-unavailable" class="notice warn hidden"></div>
+          <label class="row" style="margin-top:10px"><input id="live-record" type="checkbox"> 原本の WAV とジャーナルを残す</label>
+          <div class="row" style="margin-top:10px">
+            <button id="live-start" class="primary">開始</button>
+            <button id="live-pause" disabled>一時停止</button>
+            <button id="live-stop" disabled>停止</button>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <button id="live-clear" type="button">文字起こし結果を削除</button>
+          </div>
+        </div>
+        <div id="live-vp-slot"></div>
       </div>
-      <div id="meter-warning" class="notice warn hidden"></div>
-    </div>
-    <div class="panel">
-      <h2>リアルタイム文字起こし</h2>
-      <div class="row">
-        <button id="live-start" class="primary">開始</button>
-        <button id="live-pause" disabled>一時停止</button>
-        <button id="live-stop" disabled>停止</button>
-        <span id="live-status" class="muted"></span>
-      </div>
-      <div id="live-cards" class="cards" style="margin-top:10px"></div>
-      <div id="live-verdict"></div>
-      <div id="live-recording" class="row"></div>
-      <div class="row" style="margin-top:10px"><span class="muted">表示</span>
-        <span class="view" data-target="live"><button data-mode="turns" class="on">発話（話者ごとにまとめる）</button><button data-mode="segments">区間</button></span>
-        <span class="muted"><span class="turn-summary"></span>枠線付きはまだ伸びる発話。</span></div>
-      <div class="turn-settings-slot"></div>
-      <div id="live-transcript" class="transcript" style="margin-top:8px"><span class="muted">開始すると、確定した文がここに出ます（1 窓 30 秒ごと）。</span></div>
     </div>
   </section>
 
@@ -254,7 +304,13 @@ let fileResult = null, liveSegs = [], liveTurns = [], liveTurnStable = 0, liveRe
 // 発話のまとめ方（サーバの設定。変えると、ファイルとリアルタイムの発話を作り直す）。
 let turnOptions = null, turnDefaults = null, turnGeneration = 0;
 let quietSince = null, levelSince = null, selectedFile = null, closed = false;
+let refreshTimer = null, liveAbort = null, refreshAbort = null;
 let lastDictReady = null;
+let selectedSeg = null;
+let enrollBusy = false;
+let pendingSegs = [];
+let fileCleared = false;
+let liveCleared = false;
 
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
@@ -298,8 +354,15 @@ document.querySelectorAll("nav button").forEach((button) => {
   button.addEventListener("click", () => {
     document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b === button));
     document.querySelectorAll("section.tab").forEach((s) => s.classList.toggle("active", s.id === "tab-" + button.dataset.tab));
+    placeVoiceprint(button.dataset.tab);
   });
 });
+function placeVoiceprint(tab) {
+  const box = $("voiceprint-panel");
+  const holder = $("vp-holder");
+  const slot = (tab === "file") ? $("file-vp-slot") : (tab === "live") ? $("live-vp-slot") : holder;
+  if (box && slot && box.parentElement !== slot) slot.appendChild(box);
+}
 
 // --- 環境 ---
 function rows(table, entries) {
@@ -328,7 +391,9 @@ function renderSystem(info) {
   }
   const product = info.product || {};
   out.push(["製品", `${product.name || "sherpa-embed-asr"}（${product.asr || "zipformer-ja"}、ASR ${product.asr_default_device || "CPU"} 既定）`]);
-  out.push(["話者分離", product.diarization_default === false ? "既定 OFF（--diarization / ASR_ENABLE_DIARIZATION=1 で ON）" : "–"]);
+  out.push(["話者分離", "ブラウザ版は既定 ON（画面の「話者分離」で切替。ライブラリ自体の既定は OFF）"]);
+  out.push(["声紋識別", "ブラウザ版は既定 ON（登録した名前は会議をまたぐ）"]);
+  out.push(["会議向け閾値", "画面の「会議向け閾値」で ON（change 0.40 / absorb 0.08。--der-profile でも可）"]);
   const adapters = info.display_adapters;
   if (Array.isArray(adapters)) {
     adapters.forEach((a, i) => out.push([`ディスプレイ ${i + 1}`, `${a.name}（ドライバ ${a.driver_version || "–"}、${a.driver_date || "–"}）`]));
@@ -431,6 +496,42 @@ function fillAsrDevices(product) {
   select.value = devices.includes(current) ? current : (devices.includes("CPU") ? "CPU" : devices[0]);
   select.disabled = devices.length <= 1;
 }
+function engineKindLabel(kind) {
+  return kind === "native" ? "C++" : kind === "python" ? "Python" : "";
+}
+function engineFlagList(engine) {
+  const bits = [];
+  const kind = engineKindLabel(engine.engine_kind);
+  if (kind) bits.push(kind);
+  if (engine.diarization) bits.push("話者分離");
+  if (engine.der_profile) bits.push("会議向け閾値");
+  if (engine.voiceprint) bits.push("声紋");
+  return bits;
+}
+function renderEngineNow(engine) {
+  const table = $("engine-now-table");
+  if (!table) return;
+  const vp = engine.voiceprint_state || {};
+  const profiles = vp.profiles || [];
+  let vpText = "OFF";
+  if (engine.voiceprint) {
+    vpText = (vp.available === false && vp.reason)
+      ? `ON（使えていません: ${vp.reason}）`
+      : `ON（登録 ${profiles.length} 人）`;
+  }
+  const kind = engine.engine_kind === "native" ? "C++（native）"
+    : engine.engine_kind === "python" ? "Python" : "–";
+  const status = engine.error ? ("エラー: " + engine.error)
+    : engine.loading ? "読み込み中" : engine.ready ? "準備完了" : "未読み込み";
+  rows(table, [
+    ["状態", status],
+    ["実装", kind],
+    ["ASR デバイス", engine.asr_device || engine.requested_device || "–"],
+    ["話者分離", engine.diarization ? "ON" : "OFF"],
+    ["会議向け閾値", engine.der_profile ? "ON（change 0.40 / absorb 0.08）" : "OFF"],
+    ["声紋識別", vpText],
+  ]);
+}
 function renderEngine(engine) {
   const badge = $("engine-badge");
   if (engine.error) { badge.className = "badge bad"; badge.textContent = "エラー: " + engine.error; }
@@ -440,14 +541,17 @@ function renderEngine(engine) {
     const ovOptIn = !!(system && system.product && system.product.openvino_ep_opt_in);
     const fallback = ((state && state.events) || []).some((e) => e.code === "asr_device_fallback" || e.code === "ov_fallback");
     const fell = ovOptIn && engine.asr_device === "CPU" && (fallback || engine.requested_device === "GPU");
+    const flags = engineFlagList(engine);
+    const flagText = flags.length ? "・" + flags.join("・") : "";
     badge.className = "badge " + (fell ? "warn" : "ok");
-    badge.textContent = `準備完了（ASR: ${engine.asr_device || "CPU"}${fell ? "・OpenVINO から CPU へフォールバック" : ""}、読み込み ${fmtSec(engine.load_seconds)}）`;
+    badge.textContent = `準備完了（ASR: ${engine.asr_device || "CPU"}${fell ? "・OpenVINO から CPU へフォールバック" : ""}${flagText}、読み込み ${fmtSec(engine.load_seconds)}）`;
   } else { badge.className = "badge"; badge.textContent = "準備中…"; }
   const select = $("engine-device");
   if (document.activeElement !== select) {
     const want = engine.requested_device || "CPU";
     if ([...select.options].some((o) => o.value === want)) select.value = want;
   }
+  renderEngineNow(engine);
 }
 $("engine-diar").addEventListener("change", async () => {
   const on = $("engine-diar").checked;
@@ -455,13 +559,44 @@ $("engine-diar").addEventListener("change", async () => {
   try { await post("/api/diarization", {on}); } catch (error) { showError(error); $("engine-diar").checked = !on; }
   refresh();
 });
+$("engine-der").addEventListener("change", async () => {
+  const on = $("engine-der").checked;
+  $("engine-der").disabled = true;
+  try { await post("/api/der-profile", {on}); } catch (error) { showError(error); $("engine-der").checked = !on; }
+  refresh();
+});
+$("engine-vp").addEventListener("change", async () => {
+  const on = $("engine-vp").checked;
+  $("engine-vp").disabled = true;
+  try { await post("/api/voiceprint", {on}); } catch (error) { showError(error); $("engine-vp").checked = !on; }
+  refresh();
+});
 $("engine-reload").addEventListener("click", async () => {
   try { await post("/api/engine", {device: $("engine-device").value}); refresh(); } catch (error) { showError(error); }
 });
+function stopPolling() {
+  closed = true;
+  if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+  clearTimeout(liveTimer);
+  if (liveAbort) { try { liveAbort.abort(); } catch (e) { /* 無視 */ } }
+  if (refreshAbort) { try { refreshAbort.abort(); } catch (e) { /* 無視 */ } }
+}
 $("quit").addEventListener("click", async () => {
   if (!confirm("アプリを終了しますか？（マイクを止め、モデルを解放します）")) return;
-  closed = true;
-  try { await post("/api/shutdown"); } catch (e) { /* 止まった */ }
+  stopPolling();
+  $("quit").disabled = true;
+  document.body.replaceChildren(el("main", {}, el("div", {class: "panel"}, "終了しています…")));
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 4000);
+  try {
+    await fetch("/api/shutdown", {
+      method: "POST",
+      headers: {...HEADERS, "Content-Type": "application/json", "Connection": "close"},
+      body: "{}",
+      signal: ctrl.signal,
+    });
+  } catch (e) { /* サーバが先に止まった */ }
+  clearTimeout(timer);
   document.body.replaceChildren(el("main", {}, el("div", {class: "panel"}, "終了しました。このタブは閉じてかまいません。")));
 });
 
@@ -539,10 +674,13 @@ function renderRuns(runs) {
 }
 async function refresh() {
   if (closed) return;
+  refreshAbort = new AbortController();
   try {
-    state = await api("/api/state");
+    state = await api("/api/state", {signal: refreshAbort.signal});
+    if (closed) return;
     $("fatal").classList.add("hidden");
   } catch (error) {
+    if (closed) return;
     $("fatal").textContent = "アプリに接続できません（終了したかもしれません）: " + error.message;
     $("fatal").classList.remove("hidden");
     return;
@@ -603,6 +741,23 @@ $("file-cancel").addEventListener("click", async () => {
   try { await post("/api/file/cancel"); } catch (error) { showError(error); }
   refresh();
 });
+$("file-clear").addEventListener("click", () => {
+  const job = state && state.file;
+  if (job && job.state === "running") {
+    showError(new Error("処理中は結果を消せません。"));
+    return;
+  }
+  const r = job && job.result;
+  if (r) $("file-result").dataset.shown = r.started_at + r.name;
+  fileCleared = true;
+  fileResult = null;
+  selectedSeg = null;
+  $("file-result").classList.add("hidden");
+  $("file-transcript").replaceChildren();
+  $("file-cards").replaceChildren();
+  $("file-warnings").replaceChildren();
+  $("file-status").textContent = "結果を消しました。";
+});
 $("file-relabel").addEventListener("click", async () => {
   const n = Math.max(0, Math.min(64, parseInt($("file-num-speakers").value || "0", 10) || 0));
   $("file-relabel").disabled = true;
@@ -629,17 +784,58 @@ function fileControls(job) {
   $("file-pause").dataset.paused = paused ? "1" : "0";
   $("file-pause").textContent = paused ? "再開" : "一時停止";
 }
+function speechSpan(s) {
+  const t0 = s.speech_t0 != null ? s.speech_t0 : ((s.parts && s.parts[0] && s.parts[0].speech_t0 != null) ? s.parts[0].speech_t0 : s.start);
+  const last = s.parts && s.parts.length ? s.parts[s.parts.length - 1] : s;
+  const t1 = last.speech_t1 != null ? last.speech_t1 : s.end;
+  return [t0, t1];
+}
+function spanKey(t0, t1) {
+  return Math.round(Number(t0) * 100) + ":" + Math.round(Number(t1) * 100);
+}
+function isPending(t0, t1) {
+  const key = spanKey(t0, t1);
+  return pendingSegs.some((p) => spanKey(p.t0, p.t1) === key);
+}
+function markPending(t0, t1) {
+  if (!isPending(t0, t1)) pendingSegs.push({t0: Number(t0), t1: Number(t1)});
+}
+function clearPending(t0, t1) {
+  const key = spanKey(t0, t1);
+  pendingSegs = pendingSegs.filter((p) => spanKey(p.t0, p.t1) !== key);
+}
+function speakerBadge(s) {
+  const [t0, t1] = speechSpan(s);
+  const held = isPending(t0, t1);
+  const status = held ? "pending" : (s.speaker_status || (s.speaker_enrolled ? "identified" : ""));
+  const label = held ? (s.speaker_name || s.speaker || "保留") : (s.speaker_name || s.speaker || "話者なし");
+  const cls = status === "identified" || s.speaker_enrolled ? "spk identified"
+    : status === "pending" ? "spk pending"
+    : (status ? "spk unknown" : "spk");
+  const title = status ? `${status}${s.speaker_confidence != null ? " " + Number(s.speaker_confidence).toFixed(2) : ""}` : "";
+  const node = el("span", {class: cls, title}, label);
+  if (held || status === "pending") node.append(" ", el("span", {class: "status warn"}, "保留"));
+  else if (status === "identified") node.append(" ", el("span", {class: "status ok"}, "確定"));
+  else if (status === "unidentifiable") node.append(" ", el("span", {class: "status warn"}, "保留"));
+  else if (status === "unknown") node.append(" ", el("span", {class: "status unknown"}, "不明"));
+  return node;
+}
+function isPicked(t0, t1) {
+  return selectedSeg && Math.abs(selectedSeg.t0 - t0) < 0.05 && Math.abs(selectedSeg.t1 - t1) < 0.05;
+}
 function segmentLine(s) {
-  return el("div", {class: "seg"},
+  const [t0, t1] = speechSpan(s);
+  return el("div", {class: "seg" + (isPicked(t0, t1) ? " picked" : ""), "data-t0": String(t0), "data-t1": String(t1), "data-speaker": s.speaker || ""},
     el("span", {class: "time"}, `${clock(s.start)} – ${clock(s.end)}`),
-    el("span", {class: "spk"}, s.speaker || "話者なし"),
+    speakerBadge(s),
     s.text, s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null);
 }
 function turnLine(t, open) {
   const parts = (t.parts || []).length;
-  return el("div", {class: "seg" + (open ? " open" : "")},
+  const [t0, t1] = speechSpan(t);
+  return el("div", {class: "seg" + (open ? " open" : "") + (isPicked(t0, t1) ? " picked" : ""), "data-t0": String(t0), "data-t1": String(t1), "data-speaker": t.speaker || ""},
     el("span", {class: "time"}, `${clock(t.start)} – ${clock(t.end)}`),
-    el("span", {class: "spk"}, t.speaker || "話者なし"),
+    speakerBadge(t),
     t.text, t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
     parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null);
 }
@@ -650,6 +846,239 @@ function fillTranscript(box, segments, turns, mode, openFrom) {
     : segments.map(segmentLine);
   box.replaceChildren(...(lines.length ? lines : [el("span", {class: "muted"}, "文字は出ませんでした。")]));
   if (atBottom) box.scrollTop = box.scrollHeight;
+}
+function bindTranscriptClicks(id) {
+  const box = $(id);
+  if (!box || box.dataset.vpBound) return;
+  box.dataset.vpBound = "1";
+  box.addEventListener("click", (event) => {
+    const row = event.target.closest(".seg");
+    if (!row || row.dataset.t0 == null) return;
+    selectedSeg = {t0: Number(row.dataset.t0), t1: Number(row.dataset.t1), speaker: row.dataset.speaker || ""};
+    box.querySelectorAll(".seg").forEach((s) => s.classList.toggle("picked", s === row));
+    const other = id === "file-transcript" ? $("live-transcript") : $("file-transcript");
+    if (other) other.querySelectorAll(".seg.picked").forEach((s) => s.classList.remove("picked"));
+    renderVoiceprint();
+  });
+}
+function vpState() {
+  return (state && state.engine && state.engine.voiceprint_state) || {};
+}
+function renderVoiceprint() {
+  const box = $("voiceprint-panel");
+  if (!box) return;
+  const vp = vpState();
+  const on = !!(state && state.engine && state.engine.voiceprint);
+  box.classList.toggle("hidden", !on);
+  if (!on) { box.replaceChildren(); return; }
+  const keepIds = ["vp-name", "vp-enroll-file"];
+  if (enrollBusy || (document.activeElement && keepIds.includes(document.activeElement.id))) {
+    const status = $("vp-status");
+    if (status && !enrollBusy) {
+      status.textContent = vp.reason || (selectedSeg
+        ? `選択 ${clock(selectedSeg.t0)}–${clock(selectedSeg.t1)} ${selectedSeg.speaker || ""}`
+        : "ファイル / リアルタイムの発話をクリックして名前を付けるか、先に声紋を登録します");
+    }
+    return;
+  }
+  const keep = ($("vp-name") && $("vp-name").value) || "";
+  const profiles = vp.profiles || [];
+  const suggestions = vp.suggestions || [];
+  const selected = selectedSeg
+    ? `選択 ${clock(selectedSeg.t0)}–${clock(selectedSeg.t1)} ${selectedSeg.speaker || ""}`
+    : "ファイル / リアルタイムの発話をクリックして名前を付けるか、先に声紋を登録します";
+  const list = profiles.length
+    ? profiles.map((p) => `${p.name || p.id}（${p.samples} 本 / ${p.seconds} 秒）`).join("、")
+    : "まだ登録がありません（話者あたり合計 20 秒以上を推奨）";
+  const chips = suggestions.map((sg) => {
+    const b = el("button", {type: "button", title: sg.why || ""}, `${clock(sg.t0)} ${sg.speaker || "？"}`);
+    b.addEventListener("click", () => {
+      selectedSeg = {t0: sg.t0, t1: sg.t1, speaker: sg.speaker || ""};
+      renderVoiceprint();
+      const input = $("vp-name");
+      if (input && sg.speaker && !String(sg.speaker).startsWith("spk_")) input.value = sg.speaker;
+    });
+    return b;
+  });
+  const name = el("input", {id: "vp-name", placeholder: "表示名（例: 田中）"});
+  name.value = keep;
+  const labeled = !!(selectedSeg && selectedSeg.speaker && !String(selectedSeg.speaker).startsWith("spk_") && !isPending(selectedSeg.t0, selectedSeg.t1));
+  const labelBtn = el("button", {class: "primary", type: "button"}, "この人にする");
+  const rejectBtn = el("button", {type: "button"}, "この人ではない");
+  const holdBtn = el("button", {type: "button"}, "保留にする");
+  const reassignBtn = el("button", {type: "button"}, "別の人にする");
+  const saveBtn = el("button", {type: "button"}, "声紋を保存");
+  const status = el("span", {id: "vp-status", class: "muted"}, selected);
+  holdBtn.disabled = !labeled;
+  reassignBtn.disabled = !labeled;
+  labelBtn.addEventListener("click", () => voiceprintLabel());
+  rejectBtn.addEventListener("click", () => voiceprintReject());
+  holdBtn.addEventListener("click", () => voiceprintHold());
+  reassignBtn.addEventListener("click", () => voiceprintReassign());
+  saveBtn.addEventListener("click", () => voiceprintSave());
+  const enrollFile = el("input", {id: "vp-enroll-file", type: "file", accept: "audio/*,.wav,.flac,.ogg,.mp3,.m4a,.webm"});
+  const enrollFileBtn = el("button", {type: "button"}, "ファイルから事前登録");
+  const enrollMicBtn = el("button", {type: "button"}, "マイクで 20 秒登録");
+  enrollFileBtn.addEventListener("click", () => voiceprintEnrollFile());
+  enrollMicBtn.addEventListener("click", () => voiceprintEnrollMic());
+  const busy = state && state.busy;
+  enrollMicBtn.disabled = busy === "live";
+  const notice = (vp.available === false)
+    ? el("p", {class: "notice warn"}, vp.reason || "声紋エンジンが使えていません。C++ ライブラリをビルドするか、隣接の onnx-embed-diarization を入れてください。")
+    : el("p", {class: "muted"}, "会議の前に 20 秒ほど登録するか、処理中の発話をクリックして名前を付けます。確定した区間は「保留にする」で声紋から外すか、「別の人にする」で付け直せます。");
+  const kids = [
+    el("h2", {}, "声紋"),
+    notice,
+    el("div", {class: "muted"}, "登録: " + list),
+    el("div", {class: "row", style: "margin-top:6px"}, name, labelBtn, rejectBtn, holdBtn, reassignBtn, saveBtn, status),
+    el("div", {class: "row", style: "margin-top:6px"},
+      el("span", {class: "muted"}, "事前登録"), enrollFile, enrollFileBtn, enrollMicBtn),
+  ];
+  if (chips.length) {
+    kids.push(el("div", {class: "row", style: "margin-top:6px"}, el("span", {class: "muted"}, "確認するとよい発話"), ...chips));
+  }
+  box.replaceChildren(...kids);
+}
+function applyVoiceprintFile(r) {
+  if (!(r && r.file && fileResult)) return;
+  fileResult.segments = r.file.segments;
+  fileResult.turns = r.file.turns;
+  if (r.file.speakers != null) fileResult.speakers = r.file.speakers;
+  if (r.file.identified_segments != null) fileResult.identified_segments = r.file.identified_segments;
+  showSpeakers(fileResult);
+  fillTranscript($("file-transcript"), fileResult.segments, fileResult.turns || [], views.file, null);
+}
+async function voiceprintLabel() {
+  if (!selectedSeg) { showError(new Error("先に発話をクリックしてください。")); return; }
+  const name = ($("vp-name") && $("vp-name").value.trim()) || selectedSeg.speaker;
+  if (!name || String(name).startsWith("spk_")) { showError(new Error("表示名を入れてください。")); return; }
+  try {
+    const r = await post("/api/voiceprint/label", {t0: selectedSeg.t0, t1: selectedSeg.t1, speaker_id: name, display_name: name});
+    clearPending(selectedSeg.t0, selectedSeg.t1);
+    selectedSeg.speaker = name;
+    applyVoiceprintFile(r);
+    liveRev = null;
+    liveNext = 0; liveSegs = []; liveTurns = []; liveTurnStable = 0;
+    await refresh();
+    renderVoiceprint();
+  } catch (error) { showError(error); }
+}
+async function voiceprintUnlabel() {
+  if (!selectedSeg) { showError(new Error("先に発話をクリックしてください。")); return; }
+  try {
+    const r = await post("/api/voiceprint/unlabel", {t0: selectedSeg.t0, t1: selectedSeg.t1});
+    applyVoiceprintFile(r);
+    liveRev = null; liveNext = 0; liveSegs = []; liveTurns = []; liveTurnStable = 0;
+    await refresh();
+    renderVoiceprint();
+  } catch (error) { showError(error); }
+}
+async function voiceprintReject() {
+  if (!selectedSeg) { showError(new Error("先に発話をクリックしてください。")); return; }
+  const name = ($("vp-name") && $("vp-name").value.trim()) || selectedSeg.speaker;
+  if (!name || String(name).startsWith("spk_")) { showError(new Error("対象の表示名を入れてください。")); return; }
+  try {
+    const r = await post("/api/voiceprint/reject", {t0: selectedSeg.t0, t1: selectedSeg.t1, speaker_id: name});
+    applyVoiceprintFile(r);
+    liveRev = null; liveNext = 0; liveSegs = []; liveTurns = []; liveTurnStable = 0;
+    await refresh();
+    renderVoiceprint();
+  } catch (error) { showError(error); }
+}
+async function voiceprintSave() {
+  try {
+    const r = await post("/api/voiceprint/save", {});
+    if ($("vp-status")) $("vp-status").textContent = r.saved ? `保存しました（${r.saved}）` : "保存しました";
+  } catch (error) { showError(error); }
+}
+async function voiceprintHold() {
+  if (!selectedSeg) { showError(new Error("先に発話をクリックしてください。")); return; }
+  try {
+    const r = await post("/api/voiceprint/unlabel", {t0: selectedSeg.t0, t1: selectedSeg.t1});
+    markPending(selectedSeg.t0, selectedSeg.t1);
+    selectedSeg.speaker = "";
+    applyVoiceprintFile(r);
+    liveRev = null; liveNext = 0; liveSegs = []; liveTurns = []; liveTurnStable = 0;
+    await refresh();
+    renderVoiceprint();
+  } catch (error) { showError(error); }
+}
+async function voiceprintReassign() {
+  if (!selectedSeg) { showError(new Error("先に発話をクリックしてください。")); return; }
+  const name = ($("vp-name") && $("vp-name").value.trim()) || "";
+  const cur = selectedSeg.speaker || "";
+  if (!name || String(name).startsWith("spk_")) { showError(new Error("別の表示名を入れてください。")); return; }
+  if (name === cur) { showError(new Error("今と違う表示名を入れてください。")); return; }
+  try {
+    await post("/api/voiceprint/unlabel", {t0: selectedSeg.t0, t1: selectedSeg.t1});
+    await voiceprintLabel();
+  } catch (error) { showError(error); }
+}
+function enrollName() {
+  const name = ($("vp-name") && $("vp-name").value.trim()) || "";
+  if (!name || String(name).startsWith("spk_")) {
+    throw new Error("表示名を入れてください。");
+  }
+  return name;
+}
+async function postEnroll(blob, filename, name) {
+  const body = new FormData();
+  body.append("speaker_id", name);
+  body.append("display_name", name);
+  body.append("file", blob, filename);
+  return api("/api/voiceprint/enroll", {method: "POST", headers: HEADERS, body});
+}
+async function voiceprintEnrollFile() {
+  const input = $("vp-enroll-file");
+  const file = input && input.files && input.files[0];
+  try {
+    const name = enrollName();
+    if (!file) throw new Error("登録する音声ファイルを選んでください。");
+    enrollBusy = true;
+    if ($("vp-status")) $("vp-status").textContent = `事前登録しています（${name}）…`;
+    const r = await postEnroll(file, file.name || "enroll.wav", name);
+    if ($("vp-status")) $("vp-status").textContent =
+      `事前登録しました（${name}${r.seconds != null ? "、" + r.seconds + " 秒" : ""}）`;
+    await refresh();
+  } catch (error) { showError(error); }
+  finally { enrollBusy = false; renderVoiceprint(); }
+}
+async function voiceprintEnrollMic() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showError(new Error("このブラウザではマイク登録できません。WAV を選んでください。"));
+    return;
+  }
+  let stream = null;
+  try {
+    const name = enrollName();
+    enrollBusy = true;
+    renderVoiceprint();
+    stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const rec = new MediaRecorder(stream);
+    const chunks = [];
+    rec.ondataavailable = (ev) => { if (ev.data && ev.data.size) chunks.push(ev.data); };
+    const stopped = new Promise((resolve, reject) => {
+      rec.onstop = () => resolve();
+      rec.onerror = () => reject(new Error("録音に失敗しました。"));
+    });
+    rec.start();
+    for (let left = 20; left > 0; left--) {
+      if ($("vp-status")) $("vp-status").textContent = `マイク登録中… 残り ${left} 秒（${name}）`;
+      await new Promise((done) => setTimeout(done, 1000));
+    }
+    rec.stop();
+    await stopped;
+    const blob = new Blob(chunks, {type: rec.mimeType || "audio/webm"});
+    const r = await postEnroll(blob, "enroll.webm", name);
+    if ($("vp-status")) $("vp-status").textContent =
+      `事前登録しました（${name}${r.seconds != null ? "、" + r.seconds + " 秒" : ""}）`;
+    await refresh();
+  } catch (error) { showError(error); }
+  finally {
+    if (stream) stream.getTracks().forEach((t) => t.stop());
+    enrollBusy = false;
+    renderVoiceprint();
+  }
 }
 document.querySelectorAll(".view").forEach((group) => {
   group.addEventListener("click", (event) => {
@@ -788,6 +1217,7 @@ function renderFile(st) {
   fileControls(job);
   if (!job) return;
   if (job.state === "running") {
+    fileCleared = false;
     renderFilePreview(job);
     return;
   }
@@ -801,6 +1231,7 @@ function renderFile(st) {
     }
     return;
   }
+  if (fileCleared) return;
   const r = job.result;
   if (!r || $("file-result").dataset.shown === r.started_at + r.name) return;
   $("file-result").dataset.shown = r.started_at + r.name;
@@ -808,10 +1239,13 @@ function renderFile(st) {
     ? `${job.name} を途中で停止しました（${fmtSec(r.audio_seconds)} / ${fmtSec(r.total_audio_seconds)} を処理）。`
     : `${job.name} の処理が終わりました。`;
   $("file-result").classList.remove("hidden");
-  $("file-cards").replaceChildren(
+  const fileCards = [
     card("音声の長さ", fmtSec(r.audio_seconds)), card("処理時間", fmtSec(r.processing_seconds)),
     card("RTF", r.rtf.toFixed(2)), card("ASR デバイス", r.asr_device),
-    card("判定", r.rtf <= 1 ? "実時間より速い" : "実時間より遅い"));
+    card("判定", r.rtf <= 1 ? "実時間より速い" : "実時間より遅い")];
+  if (r.speakers != null) fileCards.push(card("話者", r.speakers + " 人"));
+  if (r.identified_segments) fileCards.push(card("声紋で確定", r.identified_segments + " 区間"));
+  $("file-cards").replaceChildren(...fileCards);
   warningsBox($("file-warnings"), r.warnings);
   stagesTable($("file-stages"), r.stages);
   fileResult = r;
@@ -832,13 +1266,28 @@ $("mictest").addEventListener("click", async () => {
 $("live-start").addEventListener("click", async () => {
   try {
     await post("/api/live/start", {device: micDevice(), record: $("live-record").checked});
-    liveNext = 0; liveFinal = null; liveRev = null;
+    liveNext = 0; liveFinal = null; liveRev = null; liveCleared = false;
     liveSegs = []; liveTurns = []; liveTurnStable = 0;
     $("live-transcript").replaceChildren();
     $("live-verdict").replaceChildren();
     $("live-recording").replaceChildren();
   } catch (error) { showError(error); }
   refresh(); pollLive();
+});
+$("live-clear").addEventListener("click", () => {
+  if (state && state.busy === "live") {
+    showError(new Error("処理中は結果を消せません。"));
+    return;
+  }
+  liveCleared = true;
+  liveSegs = []; liveTurns = []; liveTurnStable = 0; liveNext = 0;
+  liveFinal = true;
+  selectedSeg = null;
+  $("live-transcript").replaceChildren(el("span", {class: "muted"}, "結果を消しました。"));
+  $("live-cards").replaceChildren();
+  $("live-verdict").replaceChildren();
+  $("live-recording").replaceChildren();
+  $("live-status").textContent = "結果を消しました。";
 });
 $("live-pause").addEventListener("click", async () => {
   const paused = $("live-pause").dataset.paused === "1";
@@ -852,6 +1301,8 @@ function updateButtons() {
   const ready = state && state.engine.ready;
   const busy = state ? state.busy : null;
   $("file-start").disabled = !(ready && selectedFile && !busy);
+  $("file-clear").disabled = busy === "file";
+  $("live-clear").disabled = busy === "live";
   const micOk = !system || (system.audio && system.audio.available);
   $("live-start").disabled = !(ready && micOk && (!busy || busy === "mictest"));
   $("mictest").disabled = !micOk || busy === "live" || busy === "file";
@@ -861,6 +1312,21 @@ function updateButtons() {
   const diar = $("engine-diar");
   diar.checked = !!(eng && eng.diarization);
   diar.disabled = !eng || !eng.diarization_switchable || busy === "file" || busy === "live" || eng.loading;
+  const der = $("engine-der");
+  der.checked = !!(eng && eng.der_profile);
+  der.disabled = !eng || !eng.der_profile_switchable || busy === "file" || busy === "live" || eng.loading;
+  const vp = $("engine-vp");
+  vp.checked = !!(eng && eng.voiceprint);
+  vp.disabled = !eng || !eng.voiceprint_switchable || busy === "file" || busy === "live" || eng.loading;
+  vp.title = "声紋を事前登録するか、文字起こし中の発話に名前を付けると次回から氏名で出ます。";
+  renderVoiceprint();
+}
+function identificationCounts(segments) {
+  const segs = segments || [];
+  const speakers = new Set(segs.map((s) => s.speaker).filter(Boolean));
+  const identified = segs.filter((s) => s.speaker_enrolled || s.speaker_status === "identified");
+  const ids = new Set(identified.map((s) => s.speaker).filter(Boolean));
+  return {speakers: speakers.size, identified_segments: identified.length, identified_speakers: ids.size};
 }
 function renderLevel(level) {
   const meter = $("meter");
@@ -896,7 +1362,14 @@ async function pollLive() {
   if (closed) return;
   let live;
   const generation = turnGeneration;
-  try { live = await api(`/api/live?since=${liveNext}&turn_since=${liveTurnStable}`); } catch (e) { liveTimer = setTimeout(pollLive, 1000); return; }
+  liveAbort = new AbortController();
+  try {
+    live = await api(`/api/live?since=${liveNext}&turn_since=${liveTurnStable}`, {signal: liveAbort.signal});
+  } catch (e) {
+    if (closed) return;
+    liveTimer = setTimeout(pollLive, 1000);
+    return;
+  }
   if (generation !== turnGeneration) { liveTimer = setTimeout(pollLive, 0); return; }  // まとめ方が変わった
   if (live.relabel_rev !== undefined && liveRev !== null && live.relabel_rev !== liveRev && (liveNext || liveTurnStable)) {
     // 話者の振り直しで表示済みの区間のラベルが変わった: 最初から受け取り直す
@@ -914,6 +1387,12 @@ function renderLiveTranscript(stable) {
   fillTranscript($("live-transcript"), liveSegs, liveTurns, views.live, open !== null && open < liveTurns.length ? open : null);
 }
 function renderLive(live) {
+  const activeLive = live.state === "running" || live.state === "stopping";
+  if (liveCleared && !activeLive) {
+    $("live-pause").disabled = true;
+    $("live-stop").disabled = true;
+    return;
+  }
   // 区間は増えるだけ。発話は turn_since から後を受け取り直す（最後の 1 つが伸びる）。
   const sentFrom = liveTurnStable;
   const changed = live.segments.length > 0 || (live.turns || []).length > 0 && JSON.stringify(liveTurns.slice(sentFrom)) !== JSON.stringify(live.turns);
@@ -931,12 +1410,17 @@ function renderLive(live) {
   const labels = {running: live.paused ? "一時停止中" : "文字起こし中", stopping: "停止中（残りを処理しています）…", done: "停止しました", failed: "失敗: " + (live.error || "")};
   $("live-status").textContent = (labels[live.state] || live.state) + (live.device ? "・" + live.device : "");
   const lag = live.lag_seconds ?? 0;
-  $("live-cards").replaceChildren(
+  const liveCards = [
     card("経過", clock(live.elapsed_seconds)), card("受け取った音声", clock(live.heard_seconds)),
     card("遅れ（最大）", `${fmtSec(lag)}（${fmtSec(live.max_lag_seconds)}）`, lag > 30 ? "warn" : ""),
     card("未処理", fmtSec(st.backlog_seconds)), card("取りこぼし", fmtSec(st.dropped_seconds)),
     card("縮退", ["なし", "部分処理を省略", "話者分離も省略"][live.shedding_level || 0] || "–"),
-    card("ASR デバイス", st.asr_device || "–"));
+    card("ASR デバイス", st.asr_device || "–")];
+  const speakers = live.speakers ?? identificationCounts(liveSegs).speakers;
+  const identified = live.identified_segments ?? identificationCounts(liveSegs).identified_segments;
+  if (speakers) liveCards.push(card("話者", speakers + " 人"));
+  if (identified) liveCards.push(card("声紋で確定", identified + " 区間"));
+  $("live-cards").replaceChildren(...liveCards);
   if ((live.state === "done" || live.state === "failed") && !liveFinal) {
     liveFinal = true;
     renderLiveTranscript(null);  // 最後の発話も確定（伸びる印を外す）
@@ -962,8 +1446,10 @@ $("report-text").addEventListener("change", (e) => { $("report-link").href = "/a
 
 loadSystem(false);
 refresh();
-setInterval(refresh, 1000);
+refreshTimer = setInterval(refresh, 1000);
 pollLive();
+bindTranscriptClicks("file-transcript");
+bindTranscriptClicks("live-transcript");
 </script>
 </body>
 </html>

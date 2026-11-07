@@ -113,13 +113,13 @@ class DiarizationConfig:
     # Exclusive run of another local speaker inside a piece → aizuchi piece.
     seg_aizuchi: bool = _default("diarization_seg_aizuchi")
     seg_min_aizuchi_sec: float = 0.25
-    # Phase 20 DER: segmentation-3.0 frame refine (file mode; live off).
+    # Python eval only (file DER). Native and the live product leave off.
     frame_refine: bool = _default("diarization_frame_refine")
     pause_split_sec: float = _default("diarization_pause_split_sec")
     seg_change_split: bool = _default("diarization_seg_change_split")
     seg_change_min_sec: float = _default("diarization_seg_change_min_sec")
-    # host = sherpa-onnx extractor; ort = training-exact frontend (oed /
-    # onnxruntime) when ort_coexistence allows it.
+    # Product host always uses the sherpa-onnx extractor. ``ort`` is an
+    # eval hint for the oed factory only; this clusterer ignores it.
     embedder: str = _default("diarization_embedder")
 
 

@@ -204,8 +204,10 @@ class OnlineSpeakerClusterer(
         t0: float,
         sample_rate: Optional[int] = None,
     ) -> list[SpeakerPiece]:
-        """Split a VAD segment at speaker changes and label each piece.
+        """Split PCM at speaker changes and label each piece (tests / tools).
 
+        This is **not** user voiceprint naming. The live pipeline calls
+        :meth:`analyze` then :meth:`label_analyzed` and never this method.
         ``t0`` is the absolute start time of ``pcm``. Returned sample
         offsets are relative to ``pcm`` and tile it contiguously.
         """
@@ -216,7 +218,7 @@ class OnlineSpeakerClusterer(
         pcm: Sequence[float] | np.ndarray,
         sample_rate: Optional[int] = None,
     ) -> "SegmentAnalysis":
-        """Stateless half of :meth:`label_segment` (thread-safe).
+        """Stateless half of live labeling (thread-safe).
 
         Window embeddings, change points, piece embeddings and the
         segmentation frames depend only on the audio, so they can run on a
@@ -340,14 +342,10 @@ class OnlineSpeakerClusterer(
         return [self.embed(clip) for clip in clips]
 
     def try_load_embedding_model(self, path: str | Path) -> bool:
-        """Best-effort load speaker embedding model (sherpa or ORT frontend)."""
+        """Load CAM++ via sherpa-onnx (one ORT). ``embedder=ort`` is ignored."""
         path = Path(path)
         if not path.is_file():
             return False
-        want_ort = str(self.config.embedder).strip().lower() == "ort"
-        if want_ort and self._try_ort_embedder(path):
-            self.config.embedding_model = str(path)
-            return True
         try:
             import sherpa_onnx
 
@@ -383,26 +381,6 @@ class OnlineSpeakerClusterer(
         except Exception:  # noqa: BLE001
             self._embedder = None
             self._embedder_many = None
-            return False
-
-    def _try_ort_embedder(self, path: Path) -> bool:
-        """Training-exact fbank via oed/onnxruntime when DLL coexistence allows."""
-        try:
-            from ..native_runtime import ort_coexistence
-
-            if not ort_coexistence().get("ok"):
-                return False
-            from oed.embedder import Embedder
-
-            emb = Embedder.from_path(str(path))
-
-            def _run(audio: np.ndarray, sample_rate: int) -> np.ndarray:
-                del sample_rate
-                return np.asarray(emb.embed(audio), dtype=np.float32)
-
-            self._embedder = _run
-            return True
-        except Exception:  # noqa: BLE001 — fall back to sherpa-onnx
             return False
 
     def _similarities(self, emb: np.ndarray) -> np.ndarray:

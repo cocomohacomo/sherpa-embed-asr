@@ -96,10 +96,19 @@ def test_asr_bench_defaults_diarization_off(monkeypatch: pytest.MonkeyPatch) -> 
     seen: dict[str, object] = {}
 
     class _Host:
-        def __init__(self, pipeline_factory, idle_stop_seconds=60.0, diarization=None):  # noqa: ANN001
+        def __init__(  # noqa: ANN001
+            self,
+            pipeline_factory,
+            idle_stop_seconds=60.0,
+            diarization=None,
+            voiceprint=None,
+            der_profile=None,
+        ):
             seen["factory"] = pipeline_factory
             seen["idle"] = idle_stop_seconds
             seen["host_diarization"] = diarization
+            seen["host_voiceprint"] = voiceprint
+            seen["host_der_profile"] = der_profile
             pipe = pipeline_factory("CPU")
             seen["enable"] = pipe.enable_diarization
 
@@ -134,3 +143,66 @@ def test_asr_bench_defaults_diarization_off(monkeypatch: pytest.MonkeyPatch) -> 
     assert rc == 0
     assert seen.get("enable") is False
     assert os.environ.get("ASR_ENABLE_DIARIZATION") == "0"
+
+    seen.clear()
+    monkeypatch.delenv("ASR_VOICEPRINT", raising=False)
+    monkeypatch.delenv("ASR_DER_PROFILE", raising=False)
+    rc = asr_bench.main(["--console", "--voiceprint"])
+    assert rc == 0
+    assert seen.get("host_voiceprint") is True
+    assert seen.get("host_diarization") is True
+    assert seen.get("enable") is True
+    os.environ.pop("ASR_VOICEPRINT", None)
+    os.environ.pop("ASR_DER_PROFILE", None)
+
+
+def test_asr_bench_web_defaults_diarization_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Browser bench turns speaker labels and voiceprint ON by default."""
+    import asr_bench
+
+    seen: dict[str, object] = {}
+
+    class _Host:
+        def __init__(  # noqa: ANN001
+            self,
+            pipeline_factory,
+            idle_stop_seconds=60.0,
+            diarization=None,
+            voiceprint=None,
+            der_profile=None,
+        ):
+            seen["factory"] = pipeline_factory
+            seen["idle"] = idle_stop_seconds
+            seen["host_diarization"] = diarization
+            seen["host_voiceprint"] = voiceprint
+            seen["host_der_profile"] = der_profile
+            pipe = pipeline_factory("CPU")
+            seen["enable"] = pipe.enable_diarization
+
+    monkeypatch.delenv("ASR_ENABLE_DIARIZATION", raising=False)
+    monkeypatch.delenv("ASR_VOICEPRINT", raising=False)
+    monkeypatch.delenv("ASR_DER_PROFILE", raising=False)
+    monkeypatch.setattr(
+        "whisper_diarization_suite.benchmark.engine.EngineHost",
+        _Host,
+    )
+    monkeypatch.setattr(
+        "whisper_diarization_suite.benchmark.serve",
+        lambda **kwargs: 0,  # noqa: ARG005
+    )
+
+    rc = asr_bench.main(["--web", "--no-browser"])
+    assert rc == 0
+    assert seen.get("host_diarization") is True
+    assert seen.get("host_voiceprint") is True
+    assert seen.get("enable") is True
+
+    seen.clear()
+    monkeypatch.delenv("ASR_VOICEPRINT", raising=False)
+    rc = asr_bench.main(["--web", "--no-browser", "--no-diarization"])
+    assert rc == 0
+    assert seen.get("host_diarization") is False
+    assert seen.get("host_voiceprint") is False
+    assert seen.get("enable") is False

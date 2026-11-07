@@ -521,6 +521,24 @@ def test_live_session_collects_segments_and_verdict() -> None:
         host.close()
 
 
+def test_live_elapsed_freezes_after_stop() -> None:
+    host = _ready(_host())
+    try:
+        host.start_live(None)
+        _wait(lambda: host.live_state()["state"] == "running")
+        host.stop_live()
+        first = host.live_state()["elapsed_seconds"]
+        assert host.live_state()["state"] in ("stopping", "done")
+        time.sleep(0.4)
+        second = host.live_state()["elapsed_seconds"]
+        assert second == first
+        _wait(lambda: host.live_state()["state"] == "done")
+        time.sleep(0.3)
+        assert host.live_state()["elapsed_seconds"] == second
+    finally:
+        host.close()
+
+
 def test_file_and_live_are_mutually_exclusive() -> None:
     host = _ready(_host())
     try:
@@ -689,6 +707,9 @@ def test_page_is_self_contained(served: tuple[EngineHost, _Client, BenchmarkServ
     # オフラインの実行機で動くよう、外部の読み込みを持たない。
     assert "http://" not in html and "https://" not in html
     assert "default-src 'none'" in headers["Content-Security-Policy"]
+    assert "stopPolling" in html
+    assert "終了しています…" in html
+    assert 'id="quit"' in html
 
 
 def test_foreign_hosts_and_untagged_posts_are_refused(
@@ -761,6 +782,48 @@ def test_shutdown_stops_the_server(served: tuple[EngineHost, _Client, BenchmarkS
     _, client, server = served
     assert client.request("POST", "/api/shutdown", {})[0] == 200
     _wait(lambda: not server.test_thread.is_alive())  # type: ignore[attr-defined]
+
+
+def test_shutdown_unblocks_when_a_browser_keeps_the_socket() -> None:
+    """HTTP/1.1 keep-alive (the browser) must not pin serve_forever."""
+    host = _ready(_host())
+    server = BenchmarkServer(("127.0.0.1", 0), host)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+    )
+    thread.start()
+    sticky: http.client.HTTPConnection | None = None
+    try:
+        port = int(server.server_address[1])
+        sticky = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        sticky.request(
+            "GET",
+            "/api/state",
+            headers={"Host": f"127.0.0.1:{port}"},
+        )
+        sticky.getresponse().read()
+        client = _Client(server)
+        status, payload, headers = client.request("POST", "/api/shutdown", {})
+        assert status == 200 and payload.get("ok") is True
+        header_map = {str(k).lower(): v for k, v in headers.items()}
+        assert header_map.get("connection") == "close"
+        thread.join(5.0)
+        assert not thread.is_alive()
+    finally:
+        if sticky is not None:
+            try:
+                sticky.close()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            server.shutdown()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            server.server_close()
+        except Exception:  # noqa: BLE001
+            pass
+        host.close()
 
 
 # --- 発話（同じ話者が続く区間のまとめ） ----------------------------------------------

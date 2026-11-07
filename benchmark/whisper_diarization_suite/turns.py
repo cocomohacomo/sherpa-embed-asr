@@ -25,6 +25,9 @@ class MergedTurn:
     text: str
     speaker: str | None = None
     parts: list[dict[str, Any]] = field(default_factory=list)
+    speaker_status: str | None = None
+    speaker_name: str | None = None
+    speaker_enrolled: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -43,6 +46,12 @@ class SpeakerTurnMerger:
             "end": segment.end,
             "text": segment.text,
             "speaker": spk,
+            "speaker_status": segment.speaker_status,
+            "speaker_confidence": segment.speaker_confidence,
+            "speaker_name": segment.speaker_name,
+            "speaker_enrolled": segment.speaker_enrolled,
+            "speech_t0": segment.speech_t0,
+            "speech_t1": segment.speech_t1,
         }
         same_speaker = bool(self.turns) and self.turns[-1].speaker == spk
         if spk is None and not self.options.merge_unknown:
@@ -59,6 +68,7 @@ class SpeakerTurnMerger:
             last.end = segment.end
             last.text = (last.text + segment.text).strip()
             last.parts.append(part)
+            _promote_turn_identity(last, segment)
             self.open_index = len(self.turns) - 1
             return
         self.turns.append(
@@ -68,12 +78,40 @@ class SpeakerTurnMerger:
                 text=segment.text,
                 speaker=spk,
                 parts=[part],
+                speaker_status=segment.speaker_status,
+                speaker_name=segment.speaker_name,
+                speaker_enrolled=bool(segment.speaker_enrolled),
             )
         )
         self.open_index = len(self.turns) - 1
 
     def close(self) -> None:
         self.open_index = None
+
+
+_STATUS_RANK = {
+    "identified": 3,
+    "unidentifiable": 2,
+    "unknown": 1,
+}
+
+
+def _promote_turn_identity(
+    turn: MergedTurn, segment: TranscriptSegment
+) -> None:
+    """Keep the strongest voiceprint label when merging parts."""
+    if segment.speaker_enrolled:
+        turn.speaker_enrolled = True
+    if segment.speaker_name:
+        turn.speaker_name = segment.speaker_name
+    incoming = segment.speaker_status or (
+        "identified" if segment.speaker_enrolled else None
+    )
+    if not incoming:
+        return
+    current = turn.speaker_status
+    if _STATUS_RANK.get(incoming, 0) >= _STATUS_RANK.get(current or "", 0):
+        turn.speaker_status = incoming
 
 
 def merge_speaker_turns(

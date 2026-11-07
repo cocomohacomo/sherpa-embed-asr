@@ -127,10 +127,19 @@ struct SpeakerPiece {
   std::vector<OverlapRange> overlaps;
 };
 
+/** Identification fields for a final (empty = anonymous, same as today). */
+struct SpeakerIdentity {
+  std::string status;      /* identified | unknown | unidentifiable */
+  std::string assignment;  /* user | voiceprint | cluster | promotion | none */
+  std::string name;        /* display name */
+  double confidence = 0.0;
+  std::string candidates_json; /* JSON array; empty = omit */
+};
+
 class OnlineSpeakerClusterer {
  public:
   explicit OnlineSpeakerClusterer(DiarizationOptions opt = {});
-  ~OnlineSpeakerClusterer();
+  virtual ~OnlineSpeakerClusterer();
   OnlineSpeakerClusterer(const OnlineSpeakerClusterer&) = delete;
   OnlineSpeakerClusterer& operator=(const OnlineSpeakerClusterer&) = delete;
 
@@ -139,9 +148,9 @@ class OnlineSpeakerClusterer {
   bool EmbeddingLoaded() const;
   bool SegmentationLoaded() const { return segmenter_.Loaded(); }
 
-  void Reset();
+  virtual void Reset();
   void SetSoftCap(int32_t max_prototypes);
-  int32_t SpeakerCount() const {
+  virtual int32_t SpeakerCount() const {
     return static_cast<int32_t>(prototypes_.size());
   }
 
@@ -170,10 +179,51 @@ class OnlineSpeakerClusterer {
   /** Offline re-clustering of every labeled piece (python relabel()).
    *  num_speakers > 0: merge to exactly that many clusters (python
    *  relabel(num_speakers)). */
-  std::vector<RelabelSegment> Relabel(int32_t num_speakers = 0, bool live = false);
+  virtual std::vector<RelabelSegment> Relabel(int32_t num_speakers = 0,
+                                              bool live = false);
   /** python maybe_live_relabel: every live_relabel_sec, relabel and rebuild
    *  the live prototypes from the corrected clusters. */
-  bool MaybeLiveRelabel(double t_now, std::vector<RelabelSegment>* out);
+  virtual bool MaybeLiveRelabel(double t_now, std::vector<RelabelSegment>* out);
+
+  /** Identification overlay (empty when off / anonymous). */
+  virtual SpeakerIdentity SpeakerInfo(double /*t0*/, double /*t1*/,
+                                      const std::string& /*spk*/) const {
+    return {};
+  }
+  virtual bool VoiceprintEnabled() const { return false; }
+  virtual std::vector<RelabelSegment> LabelSpeaker(double /*t0*/, double /*t1*/,
+                                                   const std::string& /*id*/,
+                                                   const std::string& /*name*/,
+                                                   std::string* err) {
+    if (err) *err = "voiceprint not enabled";
+    return {};
+  }
+  virtual std::vector<RelabelSegment> RejectSpeaker(double /*t0*/, double /*t1*/,
+                                                    const std::string& /*id*/,
+                                                    std::string* err) {
+    if (err) *err = "voiceprint not enabled";
+    return {};
+  }
+  virtual std::vector<RelabelSegment> UnlabelSpeaker(double /*t0*/, double /*t1*/,
+                                                     std::string* err) {
+    if (err) *err = "voiceprint not enabled";
+    return {};
+  }
+  virtual std::string SuggestJson(int32_t /*k*/) const { return "[]"; }
+  virtual bool SaveVoiceprint(const std::string& /*path*/, std::string* err) {
+    if (err) *err = "voiceprint not enabled";
+    return false;
+  }
+  virtual std::string ProfilesJson() const { return "[]"; }
+  /** Pre-enroll from PCM (energy-trimmed 2–6 s windows). Returns the
+   *  number of store samples, or -1. */
+  virtual int32_t EnrollSpeaker(const float* /*samples*/, int32_t /*n*/,
+                                const std::string& /*id*/,
+                                const std::string& /*name*/,
+                                std::string* err) {
+    if (err) *err = "voiceprint not enabled";
+    return -1;
+  }
 
   /** Record one labeled piece for relabel() without audio (parity tests:
    *  apps/asr_parity_tool "relabel"; python OnlineSpeakerClusterer._record). */
@@ -206,7 +256,7 @@ class OnlineSpeakerClusterer {
   /** Engine flow: merge for the soft cap only after retraction. */
   void SetDeferSoftCap(bool on) { defer_soft_cap_ = on; }
 
- private:
+ protected:
   struct Prototype {
     std::string spk_id;
     std::vector<float> centroid;
@@ -249,8 +299,6 @@ class OnlineSpeakerClusterer {
   std::unique_ptr<Extractor> extractor_;
   PyannoteSegmenter segmenter_;
 
-  std::string AssignEmbedding(const std::vector<float>& emb, double t0,
-                              double t1, bool allow_sticky);
   void Plan(const float* audio, int32_t n,
             std::vector<std::pair<int32_t, int32_t>>* spans,
             std::vector<std::vector<float>>* embs) const;
@@ -262,8 +310,6 @@ class OnlineSpeakerClusterer {
   std::vector<SpeakerPiece> ApplySegmentation(
       const float* audio, int32_t n, double t0,
       std::vector<SpeakerPiece> pieces);
-  std::string Partner(const std::vector<float>& emb,
-                      const std::string& primary) const;
   std::vector<float> Similarities(const std::vector<float>& emb) const;
   int IndexOf(const std::string& id) const;
   std::string TouchProto(int index, double t1);
@@ -271,7 +317,11 @@ class OnlineSpeakerClusterer {
                           double dur);
   std::string NewSpeaker(const std::vector<float>& emb, double t1, double dur);
   std::string GapOrNew(double t0, double t1);
-  void EnforceSoftCap();
+  virtual void EnforceSoftCap();
+  virtual std::string AssignEmbedding(const std::vector<float>& emb, double t0,
+                                      double t1, bool allow_sticky);
+  virtual std::string Partner(const std::vector<float>& emb,
+                              const std::string& primary) const;
   std::vector<float> BandFingerprint(const float* samples, int32_t n) const;
 };
 

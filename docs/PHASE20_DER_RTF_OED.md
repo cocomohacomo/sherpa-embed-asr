@@ -6,14 +6,14 @@
 
 | 施策 | RTF | DER | 既定 |
 |---|---|---|---|
-| 識別層（`diarization.backend=oed`） | ±0 | 声紋ありで改善 | opt-in |
-| ORT 学習時フロント（`diarization.embedder=ort`） | ±0（同モデル） | 取り違え減少 | ファイルプロファイルで ON |
-| frame refine / seg change split | 軽微 | ファイルで改善 | ファイルプロファイルで ON |
+| 識別層（`diarization.backend=oed`） | ±0 | 声紋ありで改善 | Python 評価の opt-in（native 非対応） |
+| ORT 学習時フロント（`diarization.embedder=ort`） | 第二 ORT | 本機 JVNV では悪化 | 製品ホストでは無視 |
+| frame refine / seg change split | 軽微 | ファイルで改善 | Python 評価専用（既定 OFF） |
 | ERes2NetV2 常時 | **破壊的**（目標機 ~1.3） | ↑ | しない |
 
-Windows では pip `onnxruntime` を sherpa 同梱 ORT の minor 以下に揃える
-（例: sherpa ORT 1.28.2 → `onnxruntime==1.28.0`）。`ort_coexistence()` が false のときは
-自動で sherpa-onnx 抽出器にフォールバックする。
+製品ホストの埋め込みは sherpa-onnx の CAM++（ORT 1 本）のみ。`embedder=ort` は
+ホスト `OnlineSpeakerClusterer` では読まない。診断の `ort_coexistence()` は
+残る（pip ORT を誤って載せていないかの確認用）。
 
 ## ホスト変更
 
@@ -29,7 +29,7 @@ Windows では pip `onnxruntime` を sherpa 同梱 ORT の minor 以下に揃え
 # 依存（oed は隣接クローンを想定・任意）
 python -m pip install -e ./python
 python -m pip install -e "../onnx-embed-diarization[sherpa,ort,eval]"
-# Windows: sherpa 同梱 ORT と minor を揃える（例 1.28.x）。揃わないと embedder=ort は無効化される。
+# oed 評価で pip ORT を使うときだけ。ホスト製品経路は sherpa 同梱 ORT のみ。
 python -m pip install "onnxruntime==1.28.0"
 
 # 一括（JVNV取得 → 会議合成 seed=42 → ゲート）
@@ -48,7 +48,8 @@ bash scripts/run_der_rtf_gate.sh
 - `frame_refine` は miss を増やす例があり、本ゲートでは OFF。
 - seed=17 の meet03 は fair DER≈0.24 の外れ値。ゲート公式セットは seed=42。
 
-声紋識別を足す場合: `"backend": "oed"` + `OED_PROFILES` / `OED_CALIBRATION`。
+声紋識別（Python 評価）: `"backend": "oed"` + `OED_PROFILES` / `OED_CALIBRATION`。
+native / C# 製品経路にはまだ出ない。
 oed 既定の校正は `configs/calibration/sherpa-campp-zh-host-default.json`（Vox フィット）。
 日本語 JVS フィット `sherpa-campp-zh-host-ja.json` は opt-in（下表）。
 
@@ -84,6 +85,5 @@ opt-in: `OED_CALIBRATION=configs/calibration/sherpa-campp-zh-host-ja.json`。
 
 ## 残作業
 
-- C++ `OnlineSpeakerClusterer` への frame refine / ORT 相当の移植
-- ライブ経路での frame refine 再測
 - 会議に近い日本語多話者（読み上げ以外）での校正再フィット（JVS では ECE 目標 0.03 とカバレッジを同時に満たせない）
+- 声紋のホスト統合はロードマップ（native C ABI）。frame refine / `embedder=ort` は製品 native へ移植しない

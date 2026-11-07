@@ -85,6 +85,12 @@ public struct AsrEventNative
     // ---- Phase 19 (appended) ----
     public IntPtr CharTimes; // const double*
     public int CharCount;
+    // ---- Voiceprint (appended) ----
+    public IntPtr SpeakerStatus;
+    public IntPtr SpeakerAssignment;
+    public IntPtr SpeakerName;
+    public double SpeakerConfidence;
+    public IntPtr SpeakerCandidates;
 }
 
 /// <summary>Managed mirror of a native ASR event.</summary>
@@ -114,6 +120,13 @@ public sealed class AsrEventArgs : EventArgs
     public string OtherSpkId { get; init; } = "";
     /// <summary>Final: absolute start time of each non-punctuation character of RawText.</summary>
     public double[] CharTimes { get; init; } = Array.Empty<double>();
+    /// <summary>identified | unknown | unidentifiable (empty when identification is off).</summary>
+    public string SpeakerStatus { get; init; } = "";
+    public string SpeakerAssignment { get; init; } = "";
+    public string SpeakerName { get; init; } = "";
+    public double SpeakerConfidence { get; init; }
+    /// <summary>JSON array of candidates; empty when unused.</summary>
+    public string SpeakerCandidates { get; init; } = "";
 
     internal static AsrEventArgs FromNative(ref AsrEventNative ev)
     {
@@ -139,6 +152,11 @@ public sealed class AsrEventArgs : EventArgs
             RawText = NativeMethods.PtrToUtf8(ev.RawText),
             OtherSpkId = NativeMethods.PtrToUtf8(ev.OtherSpkId),
             CharTimes = CopyTimes(ev.CharTimes, ev.CharCount),
+            SpeakerStatus = NativeMethods.PtrToUtf8(ev.SpeakerStatus),
+            SpeakerAssignment = NativeMethods.PtrToUtf8(ev.SpeakerAssignment),
+            SpeakerName = NativeMethods.PtrToUtf8(ev.SpeakerName),
+            SpeakerConfidence = ev.SpeakerConfidence,
+            SpeakerCandidates = NativeMethods.PtrToUtf8(ev.SpeakerCandidates),
         };
     }
 

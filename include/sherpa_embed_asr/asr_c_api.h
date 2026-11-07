@@ -120,6 +120,14 @@ typedef struct AsrEvent {
                                whitespace; NULL / 0 when unavailable. Valid
                                only during the callback. */
   int32_t char_count;
+  /* ---- Voiceprint (appended; older readers ignore). NULL / 0 when the
+   *  engine has no identification overlay (backend=host or unset). Credit
+   *  a user-facing name only when speaker_status is "identified". -------- */
+  const char* speaker_status;     /* identified | unknown | unidentifiable */
+  const char* speaker_assignment; /* user | voiceprint | cluster | promotion */
+  const char* speaker_name;       /* display name */
+  double speaker_confidence;
+  const char* speaker_candidates; /* JSON array of {speaker,llr,posterior} */
 } AsrEvent;
 
 typedef void (*AsrEventCallback)(const AsrEvent* event, void* user_data);
@@ -162,6 +170,10 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   change_detection=1 seg_overlap=1 seg_aizuchi=1
  *   absorb_backchannel=1 backchannel_seconds=1 max_gap_seconds=3
  *   max_turn_seconds=60 emit_partials=1
+ *   diarization_backend=host|native|oed  (oed = native alias; default host)
+ *   voiceprint_bundle=<OEDBNDL1> voiceprint_store=<OEDSTOR2>
+ *   voiceprint_policy=strict voiceprint_pin_identified=1
+ *   voiceprint_link_unverified=1 voiceprint_create_store=1
  */
 ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config,
                                         const char* options);
@@ -284,6 +296,39 @@ ASR_API int asr_diarization_available(void);
 ASR_API void asr_diarization_set_soft_cap(AsrEngine* engine,
                                           int32_t max_prototypes);
 ASR_API int32_t asr_diarization_speaker_count(const AsrEngine* engine);
+
+/**
+ * Live voiceprint (user naming). Distinct from host PCM
+ * OnlineSpeakerClusterer::LabelSegment: asr_engine_label_speaker names the
+ * piece overlapping [t0, t1] as speaker_id and emits ASR_EVENT_RELABEL.
+ * Returns the relabel event count, or -1 (last_error). display_name may be
+ * NULL. Identification is off unless diarization_backend=native|oed.
+ */
+ASR_API int asr_engine_voiceprint_available(const AsrEngine* engine);
+ASR_API int asr_engine_label_speaker(AsrEngine* engine, double t0, double t1,
+                                     const char* speaker_id,
+                                     const char* display_name);
+ASR_API int asr_engine_reject_speaker(AsrEngine* engine, double t0, double t1,
+                                      const char* speaker_id);
+ASR_API int asr_engine_unlabel_speaker(AsrEngine* engine, double t0, double t1);
+/** JSON array of {t0,t1,speaker,why,score}. Same buffer rules as stats_json. */
+ASR_API int asr_engine_voiceprint_suggest(AsrEngine* engine, int32_t k,
+                                          char* out, int32_t out_len);
+/** Persist the OEDSTOR2 store. path NULL/"" uses voiceprint_store / OED_PROFILES. */
+ASR_API int asr_engine_voiceprint_save(AsrEngine* engine, const char* path);
+/** JSON array of {id,name,samples,seconds,status}. */
+ASR_API int asr_engine_voiceprint_profiles(const AsrEngine* engine, char* out,
+                                           int32_t out_len);
+/**
+ * Pre-enroll from mono PCM (engine sample rate, typically 16 kHz).
+ * Energy-trims and cuts 2–6 s windows into the OEDSTOR2 store.
+ * Returns the number of samples added, or -1 (last_error).
+ * display_name may be NULL.
+ */
+ASR_API int asr_engine_enroll_speaker(AsrEngine* engine, const float* samples,
+                                      int32_t num_samples,
+                                      const char* speaker_id,
+                                      const char* display_name);
 
 /* Phase 4: async LLM polish (llama-server). Never blocks push_pcm. */
 ASR_API int asr_polish_available(void);

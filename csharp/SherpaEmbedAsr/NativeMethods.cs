@@ -107,6 +107,56 @@ internal static class NativeMethods
     public static extern int asr_diarization_speaker_count(IntPtr engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_voiceprint_available(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_label_speaker(
+        IntPtr engine,
+        double t0,
+        double t1,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? displayName);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_reject_speaker(
+        IntPtr engine,
+        double t0,
+        double t1,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_unlabel_speaker(
+        IntPtr engine,
+        double t0,
+        double t1);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_enroll_speaker(
+        IntPtr engine,
+        float[] samples,
+        int numSamples,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? displayName);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_voiceprint_suggest(
+        IntPtr engine,
+        int k,
+        byte[]? output,
+        int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_voiceprint_save(
+        IntPtr engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? path);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_voiceprint_profiles(
+        IntPtr engine,
+        byte[]? output,
+        int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_polish_available();
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

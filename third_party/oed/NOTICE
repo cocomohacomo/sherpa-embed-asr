@@ -1,0 +1,10 @@
+Vendored identification / labeling / store C++ from onnx-embed-diarization
+(cpp/include/oed and cpp/src: identify.hpp, decision, labeling, store).
+
+The product path of sherpa-embed-asr does not require an adjacent
+onnx-embed-diarization clone. Formulae stay in these files; they are not
+reimplemented in the host engine.
+
+Copied as-is for ABI/behavior parity with python oed.scoring / oed.labeling /
+oed.store_io. identify.hpp is header-only (OEDBNDL1). The oed C API is not
+vendored; sherpa-embed-asr exposes asr_engine_label_speaker and friends.

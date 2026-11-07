@@ -102,6 +102,17 @@ struct EngineOptionsNative {
   /* Diarization / turn knobs: component structs, also schema defaults. */
   DiarizationOptions dia;
   TurnOptionsNative turns;
+  /* Voiceprint (native identification). backend=host keeps anonymous spk_N. */
+  std::string diarization_backend{};
+  std::string voiceprint_bundle{};
+  std::string voiceprint_store{};
+  std::string voiceprint_calibration{};
+  std::string voiceprint_policy{};
+  bool voiceprint_pin_identified{};
+  bool voiceprint_link_unverified{};
+  bool voiceprint_create_store{};
+  float voiceprint_promote_min_sec{};
+  float voiceprint_promote_every_sec{};
 };
 
 bool ParseBool(const std::string& v);

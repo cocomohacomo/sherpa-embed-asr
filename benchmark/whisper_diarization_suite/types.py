@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import asdict, dataclass, field
-from typing import Any
+from dataclasses import asdict, dataclass, field, replace
+from typing import Any, Sequence
+
+
+def is_anonymous_speaker(spk: str | None) -> bool:
+    """True for engine-assigned ``spk_N`` (not a user voiceprint name)."""
+    return bool(spk) and str(spk).startswith("spk_")
 
 
 @dataclass
@@ -15,6 +20,14 @@ class TranscriptSegment:
     speaker: str | None = None
     overlapped: bool = False
     overlap_ranges: tuple[tuple[float, float], ...] = ()
+    # Phase 20 voiceprint (empty when identification is off).
+    speaker_status: str | None = None
+    speaker_confidence: float | None = None
+    speaker_name: str | None = None
+    speaker_enrolled: bool = False
+    speech_t0: float | None = None
+    speech_t1: float | None = None
+    engine_speaker: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -25,6 +38,7 @@ class TranscriptSegment:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "TranscriptSegment":
         ranges = data.get("overlap_ranges") or ()
+        conf = data.get("speaker_confidence")
         return cls(
             start=float(data.get("start", 0)),
             end=float(data.get("end", 0)),
@@ -34,7 +48,44 @@ class TranscriptSegment:
             overlap_ranges=tuple(
                 (float(a), float(b)) for a, b in ranges
             ),
+            speaker_status=data.get("speaker_status"),
+            speaker_confidence=(
+                None if conf is None or conf == "" else float(conf)
+            ),
+            speaker_name=data.get("speaker_name"),
+            speaker_enrolled=bool(data.get("speaker_enrolled", False)),
+            speech_t0=(
+                None
+                if data.get("speech_t0") is None
+                else float(data["speech_t0"])
+            ),
+            speech_t1=(
+                None
+                if data.get("speech_t1") is None
+                else float(data["speech_t1"])
+            ),
+            engine_speaker=data.get("engine_speaker"),
         )
+
+
+def identification_counts(
+    segments: Sequence[TranscriptSegment],
+) -> dict[str, int]:
+    """Count distinct speakers and voiceprint-identified pieces."""
+    speakers = {seg.speaker for seg in segments if seg.speaker}
+    identified = [
+        seg
+        for seg in segments
+        if seg.speaker_enrolled or seg.speaker_status == "identified"
+    ]
+    identified_speakers = {
+        seg.speaker for seg in identified if seg.speaker
+    }
+    return {
+        "speakers": len(speakers),
+        "identified_segments": len(identified),
+        "identified_speakers": len(identified_speakers),
+    }
 
 
 @dataclass
@@ -116,18 +167,19 @@ class FileControl:
 
 
 def compact_speakers(segments: list[TranscriptSegment]) -> list[TranscriptSegment]:
-    """Speakers renumbered spk_0, spk_1, ... in order of first appearance.
+    """Anonymous ``spk_N`` renumbered in order of first appearance.
 
     Engine ids are internal: merged or retracted speakers leave gaps and are
-    not reused. For display the labels that actually carry text are numbered
-    without gaps (same speaker → same label)."""
+    not reused. Enrolled / user-named ids (Phase 20 voiceprints) stay as
+    typed so the screen can show a real name.
+    """
     order: dict[str, str] = {}
     out = []
     for seg in segments:
         spk = seg.speaker
-        if spk is not None:
+        if spk is not None and is_anonymous_speaker(spk):
             if spk not in order:
                 order[spk] = f"spk_{len(order)}"
             spk = order[spk]
-        out.append(TranscriptSegment(seg.start, seg.end, seg.text, spk, seg.overlapped, seg.overlap_ranges))
+        out.append(replace(seg, speaker=spk))
     return out

@@ -88,6 +88,9 @@ public sealed class AsrEngine : IDisposable
     public int SpeakerCount =>
         NativeMethods.asr_diarization_speaker_count(_handle);
 
+    public bool VoiceprintAvailable =>
+        NativeMethods.asr_engine_voiceprint_available(_handle) != 0;
+
     public void SetDiarizationSoftCap(int maxPrototypes)
     {
         ThrowIfDisposed();
@@ -134,6 +137,97 @@ public sealed class AsrEngine : IDisposable
             throw new InvalidOperationException($"asr_engine_relabel_speakers failed: {LastError}");
         }
         return n;
+    }
+
+    /// <summary>Name the piece overlapping [t0, t1] (not PCM split). Emits Relabel events.</summary>
+    public int LabelSpeaker(double t0, double t1, string speakerId, string? displayName = null)
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_label_speaker(_handle, t0, t1, speakerId, displayName);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_label_speaker failed: {LastError}");
+        }
+        return n;
+    }
+
+    /// <summary>This piece is not <paramref name="speakerId"/>.</summary>
+    public int RejectSpeaker(double t0, double t1, string speakerId)
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_reject_speaker(_handle, t0, t1, speakerId);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_reject_speaker failed: {LastError}");
+        }
+        return n;
+    }
+
+    /// <summary>Drop the user name on the piece overlapping [t0, t1].</summary>
+    public int UnlabelSpeaker(double t0, double t1)
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_unlabel_speaker(_handle, t0, t1);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_unlabel_speaker failed: {LastError}");
+        }
+        return n;
+    }
+
+    /// <summary>Pre-enroll from mono PCM (engine sample rate). Returns samples added.</summary>
+    public int EnrollSpeaker(float[] samples, string speakerId, string? displayName = null)
+    {
+        ThrowIfDisposed();
+        if (samples is null || samples.Length == 0)
+        {
+            throw new ArgumentException("enroll requires pcm", nameof(samples));
+        }
+        var n = NativeMethods.asr_engine_enroll_speaker(
+            _handle, samples, samples.Length, speakerId, displayName);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_enroll_speaker failed: {LastError}");
+        }
+        return n;
+    }
+
+    /// <summary>JSON suggestions for pieces whose label would help most.</summary>
+    public string VoiceprintSuggest(int k = 3)
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_voiceprint_suggest(_handle, k, null, 0);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_voiceprint_suggest failed: {LastError}");
+        }
+        var buf = new byte[n + 1];
+        NativeMethods.asr_engine_voiceprint_suggest(_handle, k, buf, buf.Length);
+        return Encoding.UTF8.GetString(buf, 0, n);
+    }
+
+    /// <summary>Persist the OEDSTOR2 store (empty path uses the configured store).</summary>
+    public void SaveVoiceprint(string? path = null)
+    {
+        ThrowIfDisposed();
+        if (NativeMethods.asr_engine_voiceprint_save(_handle, path) != 0)
+        {
+            throw new InvalidOperationException($"asr_engine_voiceprint_save failed: {LastError}");
+        }
+    }
+
+    /// <summary>JSON array of enrolled profiles.</summary>
+    public string VoiceprintProfiles()
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_voiceprint_profiles(_handle, null, 0);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_voiceprint_profiles failed: {LastError}");
+        }
+        var buf = new byte[n + 1];
+        NativeMethods.asr_engine_voiceprint_profiles(_handle, buf, buf.Length);
+        return Encoding.UTF8.GetString(buf, 0, n);
     }
 
     /// <summary>Session transcript: "json" (with char times), "srt", "vtt" or "txt".</summary>

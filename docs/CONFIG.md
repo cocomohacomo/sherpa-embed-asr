@@ -49,8 +49,15 @@ Python のハーネス（`AsrHarnessConfig.from_json` / `from_dict`）も C++ �
 Python / C++ / 部品の既定の食い違い・設定ファイルが既定を書き直していないこと・この一覧が最新であることを検出する。
 
 ## C++ が対応していない項目
-`llm_context_reading` のみ（かな読みはホスト側で付ける。C++ は `reading: null` を出し、
-NativeStreamingAsr / C# ホストが埋める）。テストの `PYTHON_ONLY` で管理。
+`llm_context_reading`（かな読みはホスト側で付ける。C++ は `reading: null` を出し、
+NativeStreamingAsr / C# ホストが埋める）。
+Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）:
+`diarization.frame_refine` / `pause_split_sec` / `seg_change_split` /
+`seg_change_min_sec` / `embedder`。
+ホストのクラスタは常に sherpa-onnx の CAM++（`embedder=ort` でも第二 ORT は立たない）。
+`diarization.backend=native` が C++ の声紋識別（未設定時は今と同じ匿名 `spk_N`）。
+`backend=oed` は互換エイリアス（Python 参照ファクトリも同じ値で選ぶ）。
+テストの `PYTHON_ONLY` / `EVAL_ONLY` で管理。
 `parallel_workers` は C++ では「1 = 呼び出し側スレッドで確定」「それ以外 = 確定用ワーカー 1 本（順序どおり）」。
 区間ごとの並列デコードは C++ には無い。
 
@@ -114,7 +121,16 @@ NativeStreamingAsr / C# ホストが埋める）。テストの `PYTHON_ONLY` �
 | `diarization.seg_change_split` | diarization_seg_change_split | — | `false` |
 | `diarization.seg_change_min_sec` | diarization_seg_change_min_sec | — | `1.0` |
 | `diarization.embedder` | diarization_embedder | — | `host` |
-| `diarization.backend` | diarization_backend | — | `host` |
+| `diarization.backend` | diarization_backend | diarization_backend | `host` |
+| `voiceprint.bundle` | voiceprint_bundle | voiceprint_bundle | `""` |
+| `voiceprint.store` | voiceprint_store | voiceprint_store | `""` |
+| `voiceprint.calibration` | voiceprint_calibration | voiceprint_calibration | `""` |
+| `voiceprint.policy` | voiceprint_policy | voiceprint_policy | `strict` |
+| `voiceprint.pin_identified` | voiceprint_pin_identified | voiceprint_pin_identified | `true` |
+| `voiceprint.link_unverified` | voiceprint_link_unverified | voiceprint_link_unverified | `true` |
+| `voiceprint.promote_min_sec` | voiceprint_promote_min_sec | voiceprint_promote_min_sec | `4.0` |
+| `voiceprint.promote_every_sec` | voiceprint_promote_every_sec | voiceprint_promote_every_sec | `5.0` |
+| `voiceprint.create_store` | voiceprint_create_store | voiceprint_create_store | `true` |
 | `polish_level` | polish_level | AsrConfig.polish_level | `off` |
 | `polish_residency` / `polish.residency` | polish_residency | polish_residency | `lazy_unload` |
 | `emit_partials` | emit_partials | emit_partials | `true` |

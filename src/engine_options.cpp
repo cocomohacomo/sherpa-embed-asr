@@ -135,6 +135,16 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "backchannel_seconds") o->turns.backchannel_seconds = d;
     else if (k == "max_gap_seconds") o->turns.max_gap_seconds = d;
     else if (k == "max_turn_seconds") o->turns.max_turn_seconds = d;
+    else if (k == "diarization_backend") o->diarization_backend = v;
+    else if (k == "voiceprint_bundle") o->voiceprint_bundle = v;
+    else if (k == "voiceprint_store") o->voiceprint_store = v;
+    else if (k == "voiceprint_calibration") o->voiceprint_calibration = v;
+    else if (k == "voiceprint_policy") o->voiceprint_policy = v;
+    else if (k == "voiceprint_pin_identified") o->voiceprint_pin_identified = ParseBool(v);
+    else if (k == "voiceprint_link_unverified") o->voiceprint_link_unverified = ParseBool(v);
+    else if (k == "voiceprint_create_store") o->voiceprint_create_store = ParseBool(v);
+    else if (k == "voiceprint_promote_min_sec") o->voiceprint_promote_min_sec = static_cast<float>(d);
+    else if (k == "voiceprint_promote_every_sec") o->voiceprint_promote_every_sec = static_cast<float>(d);
     else *unknown += k + " ";
   }
 }
@@ -298,6 +308,16 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["backchannel_seconds"] = num(o.turns.backchannel_seconds);
   m["max_gap_seconds"] = num(o.turns.max_gap_seconds);
   m["max_turn_seconds"] = num(o.turns.max_turn_seconds);
+  m["diarization_backend"] = o.diarization_backend;
+  m["voiceprint_bundle"] = o.voiceprint_bundle;
+  m["voiceprint_store"] = o.voiceprint_store;
+  m["voiceprint_calibration"] = o.voiceprint_calibration;
+  m["voiceprint_policy"] = o.voiceprint_policy;
+  m["voiceprint_pin_identified"] = flag(o.voiceprint_pin_identified);
+  m["voiceprint_link_unverified"] = flag(o.voiceprint_link_unverified);
+  m["voiceprint_create_store"] = flag(o.voiceprint_create_store);
+  m["voiceprint_promote_min_sec"] = num(o.voiceprint_promote_min_sec);
+  m["voiceprint_promote_every_sec"] = num(o.voiceprint_promote_every_sec);
   /* AsrConfig (struct:<field>) */
   auto cs = [](const char* p) { return std::string(p ? p : ""); };
   m["struct:model_dir"] = cs(c.model_dir);

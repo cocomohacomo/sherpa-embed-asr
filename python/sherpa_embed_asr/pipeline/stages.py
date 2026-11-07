@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Protocol, Sequence
 
 import numpy as np
 
@@ -11,6 +11,26 @@ from ..events import TranscriptSegment
 from ..metrics import WallTimer
 from .jobs import _JobPiece, _UtteranceJob
 from .text import _char_stamps
+
+
+class _SpeakerClusterer(Protocol):
+    """Host pipeline contract (PCM split, not user naming).
+
+    User voiceprint APIs (oed ``label_segment(t0, t1, speaker_id)``) must
+    not be reached from these stages.
+    """
+
+    speaker_count: int
+
+    def analyze(
+        self,
+        pcm: np.ndarray,
+        sample_rate: Optional[int] = None,
+    ) -> object:
+        ...
+
+    def label_analyzed(self, analysis: object, t0: float) -> Sequence:
+        ...
 
 
 class JobStagesMixin:
@@ -33,8 +53,9 @@ class JobStagesMixin:
 
         Each character goes to the piece containing its start time (+
         ``asr_split_shift_sec``; snapping boundaries to token gaps or
-        shifting gave no gain, docs/PHASE17). Punctuation / spaces follow the previous
-        character. Without timestamps the text falls back to piece decoding.
+        shifting gave no gain, docs/PHASE17). Punctuation / spaces follow
+        the previous character. Without timestamps the text falls back to
+        piece decoding.
         """
         from ..punct_model import _STRIP
 
@@ -77,8 +98,8 @@ class JobStagesMixin:
 
     def _analyze_job(self, job: "_UtteranceJob") -> None:
         """Stateless: embeddings / change points / segmentation frames."""
-        dia = self.diarizer
-        if dia is None or not hasattr(dia, "analyze"):
+        dia: Optional[_SpeakerClusterer] = self.diarizer
+        if dia is None:
             return
         try:
             with WallTimer() as timer:
@@ -93,20 +114,18 @@ class JobStagesMixin:
         """Ordered: clustering (stateful) → pieces with speaker ids."""
         sr = float(self.config.sample_rate)
         audio, c0, c1 = job.audio, job.c0, job.c1
-        dia = self.diarizer
+        dia: Optional[_SpeakerClusterer] = self.diarizer
         pieces: list[_JobPiece] = []
         if dia is not None and job.warning is None:
             core = audio[c0:c1]
             t_core = job.audio_t0 + c0 / sr
             try:
                 with WallTimer() as timer:
-                    if job.analysis is not None:
-                        labeled = dia.label_analyzed(job.analysis, t_core)
-                    elif hasattr(dia, "label_segment"):
-                        labeled = dia.label_segment(core, t_core, int(sr))
-                    else:
-                        spk = dia.assign(core, t_core, t_core + core.size / sr)
-                        labeled = [(0, core.size, spk)]
+                    analysis = job.analysis
+                    if analysis is None:
+                        analysis = dia.analyze(core, int(sr))
+                        job.analysis = analysis
+                    labeled = dia.label_analyzed(analysis, t_core)
                 job.dia_wall += timer.elapsed
                 if isinstance(dia, OnlineSpeakerClusterer):
                     job.created = dia.created_speakers()

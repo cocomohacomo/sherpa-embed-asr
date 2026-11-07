@@ -83,6 +83,16 @@ class Engine {
 
   void SetDiarizationSoftCap(int32_t max_prototypes);
   int32_t DiarizationSpeakerCount() const;
+  bool VoiceprintAvailable() const;
+  int32_t LabelSpeaker(double t0, double t1, const char* speaker_id,
+                       const char* display_name);
+  int32_t RejectSpeaker(double t0, double t1, const char* speaker_id);
+  int32_t UnlabelSpeaker(double t0, double t1);
+  std::string VoiceprintSuggestJson(int32_t k) const;
+  bool SaveVoiceprint(const std::string& path);
+  std::string VoiceprintProfilesJson() const;
+  int32_t EnrollSpeaker(const float* samples, int32_t n,
+                        const char* speaker_id, const char* display_name);
 
   bool RequestPolish(AsrPolishLevel level,
                      const char* text,
@@ -181,6 +191,11 @@ class Engine {
   void LimitVadSegment(bool detected);
   bool ContinuesAcrossVadCut() const;
   void EmitTurns(const std::vector<TurnEventNative>& evs);
+  void FillIdentity(AsrEvent* ev, double t0, double t1, const std::string& spk);
+  std::string ev_spk_status_;
+  std::string ev_spk_assign_;
+  std::string ev_spk_name_;
+  std::string ev_spk_cands_;
 };
 
 }  // namespace sherpa_embed_asr

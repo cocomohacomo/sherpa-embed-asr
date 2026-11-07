@@ -146,3 +146,45 @@ def test_zipformer_pipeline_close_releases_the_engine() -> None:
     pipe.close()  # idempotent
     assert eng.closed == 1
     assert pipe.streaming_engine is None and not pipe.ready
+
+
+def test_state_releases_lock_before_voiceprint_query() -> None:
+    """File progress (native callback) must not wait on state()'s voiceprint.
+
+    Web / console poll ``state()`` while a C++ worker emits finals. If
+    ``state()`` holds the host lock during ``voiceprint_state()`` (C++
+    WorkLock), the two wait on each other and both transcription and 終了
+    freeze.
+    """
+    entered = threading.Event()
+    release = threading.Event()
+    armed = threading.Event()
+
+    class _SlowVoiceprint(fake._FakePipeline):
+        def voiceprint_state(self) -> dict:  # noqa: ANN401
+            if not armed.is_set():
+                return {"enabled": True, "profiles": [], "suggestions": []}
+            entered.set()
+            release.wait(5.0)
+            return {"enabled": True, "profiles": [], "suggestions": []}
+
+    host = fake._ready(
+        fake._host(pipeline_factory=lambda device: _SlowVoiceprint(device))
+    )
+    armed.set()
+    waiter = threading.Thread(target=host.state, name="state-vp", daemon=True)
+    try:
+        waiter.start()
+        assert entered.wait(2.0)
+        job = engine_module._FileJob(name="hang.wav")
+        host._file = job
+        started = time.monotonic()
+        host._file_progress(
+            job, {"type": "position", "position": 1.0, "duration": 2.0}
+        )
+        assert time.monotonic() - started < 1.0
+        assert job.position == pytest.approx(1.0)
+    finally:
+        release.set()
+        waiter.join(2.0)
+        host.close()

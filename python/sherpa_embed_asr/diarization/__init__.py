@@ -17,10 +17,13 @@ Phase 11 (pipeline optimisation):
   turns separated by short pauses, so one VAD segment frequently holds
   several speakers (real-voice eval: 31 turns → 6–11 segments). Labeling
   the whole segment with one id was the dominant DER term.
-  :meth:`OnlineSpeakerClusterer.label_segment` slides ``change_window_sec``
-  windows, splits where left/right context similarity drops below
-  ``change_threshold``, snaps each cut to the quietest frame and labels
-  each piece.
+  The live pipeline calls :meth:`OnlineSpeakerClusterer.analyze` then
+  :meth:`OnlineSpeakerClusterer.label_analyzed`. The convenience wrapper
+  :meth:`OnlineSpeakerClusterer.label_segment` (PCM in, pieces out) is
+  for tests and tools, not user voiceprint naming. It slides
+  ``change_window_sec`` windows, splits where left/right context
+  similarity drops below ``change_threshold``, snaps each cut to the
+  quietest frame and labels each piece.
 * **Duration-aware clustering.** Short pieces neither open a new
   speaker (``min_new_speaker_sec``) nor move centroids
   (``min_update_sec``); centroid updates are weighted by speech seconds.

@@ -31,6 +31,7 @@ from whisper_diarization_suite.types import (
     TranscriptResult,
     TranscriptSegment,
     compact_speakers,
+    is_anonymous_speaker,
 )
 
 
@@ -60,10 +61,13 @@ def resolve_harness_config_path(
     root: Path,
     *,
     enable_diarization: bool | None = None,
+    der_profile: bool | None = None,
 ) -> Path:
     """Pick ASR JSON: ``ASR_CONFIG`` → diarization profile → default.
 
     Product default remains ``asr_default.json`` (diarization OFF).
+    ``der_profile`` selects the Phase 20 meeting knobs
+    (``configs/asr_diarization_der.json``).
     """
     env_cfg = os.environ.get("ASR_CONFIG", "").strip()
     if env_cfg:
@@ -75,12 +79,46 @@ def resolve_harness_config_path(
         if enable_diarization is not None
         else _env_truthy("ASR_ENABLE_DIARIZATION")
     )
+    want_der = (
+        der_profile
+        if der_profile is not None
+        else _env_truthy("ASR_DER_PROFILE")
+    )
+    if want_dia and want_der:
+        der = root / "configs" / "asr_diarization_der.json"
+        if der.is_file():
+            return der
     if want_dia:
         dia = root / "configs" / "asr_diarization.json"
         if dia.is_file():
             return dia
     default = root / "configs" / "asr_default.json"
     return default
+
+
+def voiceprint_available() -> dict[str, Any]:
+    """Native identification, or Python oed when the C++ library is absent."""
+    try:
+        from sherpa_embed_asr.native_engine import resolve_engine
+
+        kind, _why = resolve_engine(
+            os.environ.get("ASR_ENGINE"),
+            os.environ.get("SHERPA_EMBED_ASR_ROOT") or None,
+        )
+        if kind == "native":
+            return {"ok": True, "reason": None, "backend": "native"}
+    except Exception:  # noqa: BLE001 — try the Python layer
+        pass
+    try:
+        import oed.integrations.sherpa_embed_asr  # noqa: F401
+    except Exception as exc:  # noqa: BLE001 — UI must stay up
+        return {"ok": False, "reason": str(exc)}
+    return {"ok": True, "reason": None, "backend": "oed"}
+
+
+def default_voiceprint_store(root: Path) -> Path:
+    """Persistent bench profile store (survives meetings and restarts)."""
+    return root / ".cache" / "bench" / "voiceprints.oed"
 
 
 # ---------------------------------------------------------------------------
@@ -182,20 +220,37 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
     ranges: tuple[tuple[float, float], ...] = tuple(
         (float(a), float(b)) for a, b in ranges_raw
     )
+    t0 = float(ev.get("t0", 0))
+    t1 = float(ev.get("t1", 0))
+    speech_t0 = float(ev.get("speech_t0", t0) or t0)
+    speech_t1 = float(ev.get("speech_t1", t1) or t1)
+    engine_spk = _speaker_from_event(ev)
+    conf = ev.get("speaker_confidence")
     return TranscriptSegment(
-        start=float(ev.get("t0", 0)),
-        end=float(ev.get("t1", 0)),
+        start=t0,
+        end=t1,
         text=str(ev.get("text") or ""),
-        speaker=_speaker_from_event(ev),
+        speaker=engine_spk,
         overlapped=bool(ev.get("overlapped", False) or ranges),
         overlap_ranges=ranges,
+        speaker_status=ev.get("speaker_status"),
+        speaker_confidence=(
+            None if conf is None or conf == "" else float(conf)
+        ),
+        speaker_name=ev.get("speaker_name"),
+        speaker_enrolled=bool(ev.get("speaker_enrolled", False)),
+        speech_t0=speech_t0,
+        speech_t1=speech_t1,
+        engine_speaker=engine_spk,
     )
 
 
 class _SpeakerNames:
-    """Engine speaker id → display label (spk_0, spk_1, ... in order of first
-    appearance). Engine ids keep gaps (merged / retracted speakers are not
-    renumbered); the screen shows the speakers that carry text without gaps."""
+    """Engine speaker id → display label.
+
+    Anonymous ``spk_N`` are compacted in order of first appearance.
+    Enrolled / user-named ids (Phase 20 voiceprints) are shown as typed.
+    """
 
     def __init__(self) -> None:
         self._map: dict[str, str] = {}
@@ -203,8 +258,12 @@ class _SpeakerNames:
     def __call__(self, spk: str | None) -> str | None:
         if spk is None:
             return None
+        if not is_anonymous_speaker(spk):
+            self._map[spk] = spk
+            return spk
         if spk not in self._map:
-            self._map[spk] = f"spk_{len(self._map)}"
+            n = sum(1 for v in self._map.values() if is_anonymous_speaker(v))
+            self._map[spk] = f"spk_{n}"
         return self._map[spk]
 
 
@@ -214,12 +273,20 @@ def _apply_live_relabel(track: list, relabel: list[dict], names: "_SpeakerNames"
     from sherpa_embed_asr.meeting_eval import apply_relabel
 
     changed = False
-    for seg, raw, a, b in track:
+    for i, (seg, raw, a, b) in enumerate(track):
         if raw is None:
             continue
-        new = names(apply_relabel(a, b, raw, relabel))
+        engine_new = apply_relabel(a, b, raw, relabel)
+        new = names(engine_new)
+        if engine_new != raw:
+            track[i] = (seg, engine_new, a, b)
+            changed = True
         if new != seg.speaker:
             seg.speaker = new
+            if new and not is_anonymous_speaker(new):
+                seg.speaker_name = new
+                seg.speaker_enrolled = True
+                seg.speaker_status = "identified"
             changed = True
     return changed
 
@@ -238,7 +305,9 @@ def _relabeled(finals: list[dict], segments: list[TranscriptSegment], relabel: l
             t0 = float(ev.get("speech_t0", seg.start))
             t1 = float(ev.get("speech_t1", seg.end))
             spk = apply_relabel(t0, t1, str(spk), relabel)
-        out.append(TranscriptSegment(seg.start, seg.end, seg.text, spk or None, seg.overlapped, seg.overlap_ranges))
+        from dataclasses import replace as _replace
+
+        out.append(_replace(seg, speaker=spk or None, engine_speaker=spk or None))
     return out
 
 
@@ -262,6 +331,8 @@ class ZipformerRealtimePipeline:
         *,
         root: Path | None = None,
         enable_diarization: bool | None = None,
+        enable_voiceprint: bool | None = None,
+        der_profile: bool | None = None,
         dictionary: str | Path | None = None,
         hotwords_score: float | None = None,
     ) -> None:
@@ -278,6 +349,18 @@ class ZipformerRealtimePipeline:
         self._root = root or install_root()
         # None = follow ASR_CONFIG / ASR_ENABLE_DIARIZATION / asr_default.
         self.enable_diarization = enable_diarization
+        self.enable_voiceprint = (
+            enable_voiceprint
+            if enable_voiceprint is not None
+            else _env_truthy("ASR_VOICEPRINT")
+        )
+        self.der_profile = (
+            der_profile
+            if der_profile is not None
+            else _env_truthy("ASR_DER_PROFILE")
+        )
+        if self.enable_voiceprint and self.enable_diarization is None:
+            self.enable_diarization = True
         self._dictionary_arg = dictionary
         self._hotwords_arg = hotwords_score
         self.dictionary_info: dict[str, Any] = {"enabled": False, "path": None, "error": None}
@@ -294,6 +377,10 @@ class ZipformerRealtimePipeline:
         # Last file job, for relabel_file(): the finals (engine ids, speech
         # spans) while the engine still holds that session's voices.
         self._last_file: dict[str, Any] | None = None
+        # In-flight file track (same objects the progress UI shows) so a
+        # user name during ASR rewrites the preview immediately.
+        self._file_track: list = []
+        self._file_names = _SpeakerNames()
         # Guards streaming_engine / _closed between warmup thread and close().
         self._engine_lock = threading.Lock()
         self._closed = False
@@ -314,6 +401,7 @@ class ZipformerRealtimePipeline:
                 cfg_path = resolve_harness_config_path(
                     self._root,
                     enable_diarization=self.enable_diarization,
+                    der_profile=self.der_profile,
                 )
                 self.config_path = cfg_path
                 if cfg_path.is_file():
@@ -324,6 +412,17 @@ class ZipformerRealtimePipeline:
                     cfg.enable_diarization = True
                 elif self.enable_diarization is False:
                     cfg.enable_diarization = False
+                if self.enable_voiceprint:
+                    cfg.enable_diarization = True
+                    self._prepare_voiceprint_env()
+                    store = default_voiceprint_store(self._root)
+                    cfg.voiceprint_store = str(store)
+                    cfg.voiceprint_create_store = True
+                    cfg.diarization_backend = (
+                        "native"
+                        if engine_kind(self._root) == "native"
+                        else "oed"
+                    )
                 cfg.provider = _map_device(self._requested)
                 # Prefer env model dirs when pack sets them.
                 model_env = os.environ.get("ASR_ZIPFORMER_MODEL_DIR") or os.environ.get(
@@ -419,10 +518,19 @@ class ZipformerRealtimePipeline:
                     emb_ok = bool(
                         getattr(engine, "diarizer", None) is not None
                     )
+                    extra = ""
+                    if self.enable_voiceprint:
+                        extra = (
+                            "・声紋 ON（native）"
+                            if kind == "native"
+                            else "・声紋 ON（Python / oed）"
+                        )
+                    if self.der_profile:
+                        extra += "・会議向け閾値"
                     self._emit(
                         "diarization",
                         "話者ラベル ON"
-                        f"（config={cfg_path.name}）",
+                        f"（config={cfg_path.name}{extra}）",
                     )
                     if not emb_ok:
                         self._emit(
@@ -484,9 +592,17 @@ class ZipformerRealtimePipeline:
             return
         seg = segment_from_final_event(ev)
         with self._live_lock:
-            raw = seg.speaker
-            seg.speaker = self._live_names(raw)
-            self._live_track.append((seg, raw, float(ev.get("speech_t0", seg.start)), float(ev.get("speech_t1", seg.end))))
+            raw = seg.engine_speaker or seg.speaker
+            shown = seg.speaker_name or self._live_names(raw)
+            seg.speaker = shown
+            self._live_track.append(
+                (
+                    seg,
+                    raw,
+                    float(ev.get("speech_t0", seg.start)),
+                    float(ev.get("speech_t1", seg.end)),
+                )
+            )
             self._live_finals.append(seg)
 
     def drain_live_finals(self) -> list[TranscriptSegment]:
@@ -666,6 +782,8 @@ class ZipformerRealtimePipeline:
         relabel: list[dict] = []
         names = _SpeakerNames()
         track: list = []
+        self._file_names = names
+        self._file_track = track
         duration = len(pcm) / 16000.0
         fed = 0
         # Interim refreshes only when a UI listens, on a bounded schedule
@@ -701,9 +819,16 @@ class ZipformerRealtimePipeline:
                 return  # finals still queued in the engine: discarded
             if kind == "final":
                 seg = segment_from_final_event(ev)
-                raw_id = seg.speaker
-                seg.speaker = names(raw_id)
-                track.append((seg, raw_id, float(ev.get("speech_t0", seg.start)), float(ev.get("speech_t1", seg.end))))
+                raw_id = seg.engine_speaker or seg.speaker
+                seg.speaker = seg.speaker_name or names(raw_id)
+                track.append(
+                    (
+                        seg,
+                        raw_id,
+                        float(ev.get("speech_t0", seg.start)),
+                        float(ev.get("speech_t1", seg.end)),
+                    )
+                )
                 finals.append(ev)
                 box.append(seg)
                 _notify("final", seg.text, seg.start, seg.end)
@@ -761,6 +886,7 @@ class ZipformerRealtimePipeline:
                 setattr(cfg, key, value)
             self.drain_live_finals()
         if cancelled:
+            self._file_track = []
             raise FileCancelled(f"キャンセルしました（{fed / 16000.0:.1f} / {duration:.1f} 秒の時点）")
         stopped = control is not None and control.stopped and fed < len(pcm)
         wall = time.monotonic() - t0 - paused_wall
@@ -784,13 +910,23 @@ class ZipformerRealtimePipeline:
             asr_calls=max(1, len(box)),
             slices=len(box),
         )
-        # Raw engine ids → final re-labeling → gap-free display numbering.
+        # Engine ids → final re-labeling → display (enrolled names kept).
+        from dataclasses import replace as _replace
+
         raw = [
-            TranscriptSegment(s.start, s.end, s.text, _speaker_from_event(ev), s.overlapped, s.overlap_ranges)
+            _replace(
+                s,
+                speaker=_speaker_from_event(ev),
+                engine_speaker=_speaker_from_event(ev),
+            )
             for s, ev in zip(box, finals)
         ]
         segments = compact_speakers(_relabeled(finals, raw, relabel))
+        segments = [
+            _replace(s, speaker=s.speaker_name or s.speaker) for s in segments
+        ]
         self._last_file = {"finals": finals, "raw": raw}
+        self._file_track = []
         text = "".join(s.text for s in segments)
         warnings: list[str] = []
         if stopped:
@@ -827,7 +963,290 @@ class ZipformerRealtimePipeline:
         if not callable(relabel):
             raise RuntimeError("このエンジンは話者の振り直しに対応していません。")
         segs = relabel(int(num_speakers or 0))
-        return compact_speakers(_relabeled(last["finals"], last["raw"], list(segs or [])))
+        from dataclasses import replace as _replace
+
+        out = compact_speakers(
+            _relabeled(last["finals"], last["raw"], list(segs or []))
+        )
+        return [
+            _replace(s, speaker=s.speaker_name or s.speaker) for s in out
+        ]
+
+    def _prepare_voiceprint_env(self) -> None:
+        """Point oed at the bench store + product Vox calibration."""
+        store = default_voiceprint_store(self._root)
+        store.parent.mkdir(parents=True, exist_ok=True)
+        os.environ.setdefault("OED_PROFILES", str(store))
+        os.environ.setdefault("OED_CREATE_STORE", "1")
+        if not os.environ.get("OED_CALIBRATION", "").strip():
+            try:
+                from sherpa_embed_asr.pipeline.config import (
+                    default_oed_calibration_path,
+                )
+
+                cal = default_oed_calibration_path(self._root)
+                if cal.is_file():
+                    os.environ["OED_CALIBRATION"] = str(cal)
+            except Exception:  # noqa: BLE001 — oed has its own default
+                pass
+
+    def _diarizer(self) -> Any:
+        engine = self.streaming_engine
+        return None if engine is None else getattr(engine, "diarizer", None)
+
+    def voiceprint_state(self) -> dict[str, Any]:
+        """Profiles / suggestions for the bench UI."""
+        avail = voiceprint_available()
+        dia = self._diarizer()
+        identifying = bool(dia is not None and hasattr(dia, "reject_segment"))
+        profiles: list[dict[str, Any]] = []
+        suggestions: list[dict[str, Any]] = []
+        store_path = os.environ.get("OED_PROFILES") or str(
+            default_voiceprint_store(self._root)
+        )
+        warning = None if avail["ok"] else avail["reason"]
+        if identifying:
+            store = getattr(dia, "store", None)
+            if store is not None:
+                model = getattr(store, "main", None)
+                for sid, prof in store.profiles.items():
+                    active = prof.active(model)
+                    profiles.append(
+                        {
+                            "id": sid,
+                            "name": prof.display_name,
+                            "samples": len(active),
+                            "seconds": round(
+                                sum(float(s.duration) for s in active), 1
+                            ),
+                            "status": prof.status,
+                        }
+                    )
+            try:
+                suggestions = list(dia.suggest_labels(3) or [])
+            except Exception as exc:  # noqa: BLE001 — UI still works
+                warning = str(exc)
+        return {
+            "enabled": bool(self.enable_voiceprint) and identifying,
+            "available": bool(avail["ok"]),
+            "reason": warning,
+            "engine_kind": self.engine_kind,
+            "store": store_path,
+            "profiles": profiles,
+            "suggestions": suggestions,
+            "der_profile": bool(self.der_profile),
+        }
+
+    def _relabel_dicts(self, rows: list) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for row in rows or []:
+            if isinstance(row, dict):
+                out.append(row)
+                continue
+            t0, t1, old, new = row
+            out.append({"t0": t0, "t1": t1, "from": old, "to": new})
+        return out
+
+    def _apply_voiceprint_relabel(self, rows: list[dict[str, Any]]) -> None:
+        """Rewrite live / in-flight-file / last-file labels after a name."""
+        if not rows:
+            return
+        with self._live_lock:
+            if _apply_live_relabel(self._live_track, rows, self._live_names):
+                self.relabel_rev += 1
+            for seg, raw, _a, _b in self._live_track:
+                if seg.speaker_name:
+                    seg.speaker = seg.speaker_name
+            if self._file_track:
+                _apply_live_relabel(
+                    self._file_track, rows, self._file_names
+                )
+        last = self._last_file
+        if last is None:
+            return
+        from dataclasses import replace as _replace
+        from sherpa_embed_asr.meeting_eval import apply_relabel
+
+        updated = []
+        for seg in last["raw"]:
+            spk = seg.engine_speaker or seg.speaker
+            t0 = float(seg.speech_t0 if seg.speech_t0 is not None else seg.start)
+            t1 = float(seg.speech_t1 if seg.speech_t1 is not None else seg.end)
+            if spk:
+                spk = apply_relabel(t0, t1, str(spk), rows)
+            updated.append(_replace(seg, speaker=spk, engine_speaker=spk))
+        last["raw"] = updated
+
+    def file_segments(self) -> list[TranscriptSegment] | None:
+        """Current display segments of the in-flight or last file."""
+        from dataclasses import replace as _replace
+
+        if self._file_track:
+            segs = [item[0] for item in self._file_track]
+            segs = compact_speakers(list(segs))
+            return [
+                _replace(s, speaker=s.speaker_name or s.speaker) for s in segs
+            ]
+        last = self._last_file
+        if last is None:
+            return None
+        segs = compact_speakers(list(last["raw"]))
+        return [
+            _replace(s, speaker=s.speaker_name or s.speaker) for s in segs
+        ]
+
+    def label_speaker(
+        self,
+        t0: float,
+        t1: float,
+        speaker_id: str,
+        display_name: str | None = None,
+        consent_ref: str = "bench-ui",
+    ) -> dict[str, Any]:
+        """Name the piece overlapping ``[t0, t1]`` (oed ``label_segment``)."""
+        dia = self._diarizer()
+        if dia is None or not hasattr(dia, "reject_segment"):
+            raise RuntimeError(
+                "声紋識別が有効ではありません。"
+                "ヘッダーの「声紋識別」を ON にしてください。"
+            )
+        name = display_name or speaker_id
+        result = dia.label_segment(
+            float(t0), float(t1), str(speaker_id), name, consent_ref
+        )
+        rows = self._relabel_dicts(result.get("relabel") or [])
+        engine = self.streaming_engine
+        emit = getattr(engine, "_emit_relabel", None)
+        tuples = result.get("relabel") or []
+        if tuples and callable(emit):
+            emit(tuples, final=False)
+        self._apply_voiceprint_relabel(rows)
+        saved = self._save_voiceprints_quietly()
+        state = self.voiceprint_state()
+        state.update(
+            ok=True,
+            warning=result.get("warning"),
+            relabel=len(rows),
+            saved=saved,
+        )
+        return state
+
+    def reject_speaker(self, t0: float, t1: float, speaker_id: str) -> dict[str, Any]:
+        """This piece is not ``speaker_id``."""
+        dia = self._diarizer()
+        if dia is None or not hasattr(dia, "reject_segment"):
+            raise RuntimeError("声紋識別が有効ではありません。")
+        result = dia.reject_segment(float(t0), float(t1), str(speaker_id))
+        rows = self._relabel_dicts(result.get("relabel") or [])
+        emit = getattr(self.streaming_engine, "_emit_relabel", None)
+        tuples = result.get("relabel") or []
+        if tuples and callable(emit):
+            emit(tuples, final=False)
+        self._apply_voiceprint_relabel(rows)
+        self._save_voiceprints_quietly()
+        state = self.voiceprint_state()
+        state.update(ok=True, warning=result.get("warning"), relabel=len(rows))
+        return state
+
+    def unlabel_speaker(self, t0: float, t1: float) -> dict[str, Any]:
+        """Drop the user name on the piece overlapping ``[t0, t1]``."""
+        dia = self._diarizer()
+        if dia is None or not hasattr(dia, "unlabel_segment"):
+            raise RuntimeError("声紋識別が有効ではありません。")
+        result = dia.unlabel_segment(float(t0), float(t1))
+        rows = self._relabel_dicts(result.get("relabel") or [])
+        emit = getattr(self.streaming_engine, "_emit_relabel", None)
+        tuples = result.get("relabel") or []
+        if tuples and callable(emit):
+            emit(tuples, final=False)
+        self._apply_voiceprint_relabel(rows)
+        self._save_voiceprints_quietly()
+        state = self.voiceprint_state()
+        state.update(ok=True, warning=result.get("warning"), relabel=len(rows))
+        return state
+
+    def enroll_speaker(
+        self,
+        pcm: Any,
+        speaker_id: str,
+        display_name: str | None = None,
+        sample_rate: int = 16000,
+    ) -> dict[str, Any]:
+        """Pre-enroll one speaker from mono PCM (before or during ASR)."""
+        sid = str(speaker_id or "").strip()
+        if not sid:
+            raise RuntimeError("話者の名前を入れてください。")
+        name = display_name or sid
+        samples = np.ascontiguousarray(
+            np.asarray(pcm, dtype=np.float32).reshape(-1)
+        )
+        if samples.size == 0:
+            raise RuntimeError("登録する音声が空です。")
+        dia = self._diarizer()
+        if dia is None or not hasattr(dia, "reject_segment"):
+            raise RuntimeError(
+                "声紋識別が有効ではありません。"
+                "ヘッダーの「声紋識別」を ON にしてください。"
+            )
+        engine = self.streaming_engine
+        native = getattr(engine, "enroll_speaker", None)
+        result: dict[str, Any]
+        if callable(native):
+            result = native(samples, sid, name)
+        elif dia is not None and callable(getattr(dia, "enroll", None)):
+            store = getattr(dia, "store", None)
+            if store is None:
+                raise RuntimeError("声紋ストアがありません。")
+            raw = dia.enroll(
+                store,
+                sid,
+                samples,
+                display_name=name,
+                sample_rate=int(sample_rate),
+            )
+            result = raw if isinstance(raw, dict) else {"samples": 0}
+        else:
+            raise RuntimeError("このエンジンは声紋の事前登録に対応していません。")
+        saved = self._save_voiceprints_quietly()
+        state = self.voiceprint_state()
+        state.update(
+            ok=True,
+            enrolled=sid,
+            samples=result.get("samples"),
+            seconds=round(float(samples.size) / float(sample_rate or 16000), 1),
+            saved=saved,
+        )
+        return state
+
+    def enroll_file(
+        self,
+        path: Path | str,
+        speaker_id: str,
+        display_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Pre-enroll from a WAV / other audio file (16 kHz mono)."""
+        pcm, _meta = load_audio_mono_16k(path)
+        return self.enroll_speaker(pcm, speaker_id, display_name)
+
+    def save_voiceprints(self) -> dict[str, Any]:
+        """Write the profile store to disk."""
+        dia = self._diarizer()
+        if dia is None or not hasattr(dia, "save_store"):
+            raise RuntimeError("声紋識別が有効ではありません。")
+        path = dia.save_store()
+        state = self.voiceprint_state()
+        state.update(ok=True, saved=str(path))
+        return state
+
+    def _save_voiceprints_quietly(self) -> str | None:
+        dia = self._diarizer()
+        save = getattr(dia, "save_store", None)
+        if not callable(save):
+            return None
+        try:
+            return str(save())
+        except Exception:  # noqa: BLE001 — labeling still applied
+            return None
 
     def close(self, timeout: float = 30.0) -> None:
         """Release the engine (parallel finalizer threads, LLM worker)."""
@@ -835,11 +1254,23 @@ class ZipformerRealtimePipeline:
             self._closed = True
             self.ready = False
             engine, self.streaming_engine = self.streaming_engine, None
-        if engine is not None:
+        if engine is None:
+            return
+        done = threading.Event()
+
+        def work() -> None:
             try:
                 engine.close()
             except Exception:  # noqa: BLE001 — shutdown must not raise
                 pass
+            finally:
+                done.set()
+
+        threading.Thread(target=work, name="zipformer-close", daemon=True).start()
+        if not done.wait(max(0.1, float(timeout))):
+            raise TimeoutError(
+                f"エンジンの解放が {timeout:.0f} 秒以内に終わりませんでした。"
+            )
 
 
 # File runs feed PCM much faster than real time, so the engine's default
@@ -872,6 +1303,8 @@ def zipformer_pipeline_factory(
     device: str,
     *,
     enable_diarization: bool | None = None,
+    enable_voiceprint: bool | None = None,
+    der_profile: bool | None = None,
     dictionary: str | Path | None = None,
     hotwords_score: float | None = None,
 ) -> ZipformerRealtimePipeline:
@@ -880,11 +1313,15 @@ def zipformer_pipeline_factory(
     ``enable_diarization``: ``True`` / ``False`` force; ``None`` follows
     ``ASR_CONFIG`` / ``ASR_ENABLE_DIARIZATION`` (unset → OFF; library and
     bench share this default).
+    ``enable_voiceprint``: Phase 20 identification (native, or oed).
+    ``der_profile``: Phase 20 meeting knobs (change 0.40 / absorb 0.08).
     """
     return ZipformerRealtimePipeline(
         device=device,
         root=install_root(),
         enable_diarization=enable_diarization,
+        enable_voiceprint=enable_voiceprint,
+        der_profile=der_profile,
         dictionary=dictionary,
         hotwords_score=hotwords_score,
     )

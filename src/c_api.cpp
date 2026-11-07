@@ -392,6 +392,67 @@ ASR_API int32_t asr_diarization_speaker_count(const AsrEngine* engine) {
   return engine->core.DiarizationSpeakerCount();
 }
 
+ASR_API int asr_engine_voiceprint_available(const AsrEngine* engine) {
+  if (!engine) return 0;
+  return engine->core.VoiceprintAvailable() ? 1 : 0;
+}
+
+ASR_API int asr_engine_label_speaker(AsrEngine* engine, double t0, double t1,
+                                     const char* speaker_id,
+                                     const char* display_name) {
+  if (!engine || !speaker_id) return -1;
+  return Guarded(engine, -1, [&]() -> int {
+    return engine->core.LabelSpeaker(t0, t1, speaker_id, display_name);
+  });
+}
+
+ASR_API int asr_engine_reject_speaker(AsrEngine* engine, double t0, double t1,
+                                      const char* speaker_id) {
+  if (!engine || !speaker_id) return -1;
+  return Guarded(engine, -1, [&]() -> int {
+    return engine->core.RejectSpeaker(t0, t1, speaker_id);
+  });
+}
+
+ASR_API int asr_engine_unlabel_speaker(AsrEngine* engine, double t0, double t1) {
+  if (!engine) return -1;
+  return Guarded(engine, -1, [&]() -> int {
+    return engine->core.UnlabelSpeaker(t0, t1);
+  });
+}
+
+ASR_API int asr_engine_voiceprint_suggest(AsrEngine* engine, int32_t k,
+                                          char* out, int32_t out_len) {
+  if (!engine) return -1;
+  return Guarded(engine, -1, [&]() -> int {
+    return CopyOut(engine->core.VoiceprintSuggestJson(k), out, out_len);
+  });
+}
+
+ASR_API int asr_engine_voiceprint_save(AsrEngine* engine, const char* path) {
+  if (!engine) return -1;
+  return Guarded(engine, -1, [&] {
+    return engine->core.SaveVoiceprint(path ? path : "") ? 0 : -1;
+  });
+}
+
+ASR_API int asr_engine_voiceprint_profiles(const AsrEngine* engine, char* out,
+                                           int32_t out_len) {
+  if (!engine) return -1;
+  return CopyOut(engine->core.VoiceprintProfilesJson(), out, out_len);
+}
+
+ASR_API int asr_engine_enroll_speaker(AsrEngine* engine, const float* samples,
+                                      int32_t num_samples,
+                                      const char* speaker_id,
+                                      const char* display_name) {
+  if (!engine || !speaker_id || !samples) return -1;
+  return Guarded(engine, -1, [&]() -> int {
+    return engine->core.EnrollSpeaker(samples, num_samples, speaker_id,
+                                      display_name);
+  });
+}
+
 ASR_API int asr_polish_request(AsrEngine* engine,
                                AsrPolishLevel level,
                                const char* text) {

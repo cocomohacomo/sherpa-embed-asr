@@ -110,6 +110,12 @@ class ConsoleApp:
             "8": ("用語辞書を指定 / 解除", self.choose_dictionary),
             "9": ("直前のファイルの話者を、人数を指定して振り直す", self.relabel_file),
             "d": ("話者分離 ON / OFF を切り替える（モデルを読み直す）", self.toggle_diarization),
+            "v": ("声紋識別 ON / OFF（処理中の名前付けと事前登録）", self.toggle_voiceprint),
+            "p": ("会議向け閾値 ON / OFF（読み直す）", self.toggle_der_profile),
+            "n": ("直前の発話に声紋の名前を付ける（ファイル / リアルタイム処理中も可）", self.label_last),
+            "x": ("直前の発話は、この人ではないと記録する", self.reject_last),
+            "e": ("WAV から声紋を事前登録する", self.enroll_file),
+            "E": ("マイクで 20 秒、声紋を事前登録する", self.enroll_mic),
         }
         while True:
             self._say("")
@@ -126,12 +132,20 @@ class ConsoleApp:
                 return 0
             action = actions.get(choice)
             if action is None:
-                self._say("0〜9 の番号か d を入れてください。")
+                self._say("0〜9 の番号か d / v / p / n / x / e / E を入れてください。")
                 continue
             try:
                 action[1]()
             except KeyboardInterrupt:
                 self._end_status()
+                try:
+                    self._host.cancel_file()
+                except BusyError:
+                    pass
+                try:
+                    self._host.stop_live()
+                except BusyError:
+                    pass
                 self._say("中断しました。")
             except (SuiteError, BusyError, ValueError, OSError) as exc:
                 self._end_status()
@@ -244,6 +258,15 @@ class ConsoleApp:
             f"・RTF {rtf:.2f}（{'実時間より速い' if rtf <= 1 else '実時間より遅い'}）"
             f"・ASR デバイス {result.get('asr_device', '-')}"
         )
+        speakers = result.get("speakers")
+        identified = result.get("identified_segments")
+        extra = []
+        if speakers:
+            extra.append(f"話者 {speakers} 人")
+        if identified:
+            extra.append(f"声紋で確定 {identified} 区間")
+        if extra:
+            self._say("  " + "・".join(extra))
         for warning in result.get("warnings") or []:
             self._say(f"  警告: {warning}")
         stages = result.get("stages") or {}
@@ -262,6 +285,112 @@ class ConsoleApp:
         self._host.set_diarization(on)
         self._say(f"話者分離を {'ON' if on else 'OFF'} にして読み直しています…")
         self._wait_ready()
+
+    def toggle_voiceprint(self) -> None:
+        engine = self._host.state()["engine"]
+        on = not bool(engine.get("voiceprint"))
+        self._host.set_voiceprint(on)
+        self._say(f"声紋識別を {'ON' if on else 'OFF'} にして読み直しています…")
+        self._wait_ready()
+
+    def toggle_der_profile(self) -> None:
+        engine = self._host.state()["engine"]
+        on = not bool(engine.get("der_profile"))
+        self._host.set_der_profile(on)
+        self._say(f"会議向け閾値を {'ON' if on else 'OFF'} にして読み直しています…")
+        self._wait_ready()
+
+    def label_last(self) -> None:
+        """Name the last file or live segment (Phase 20 voiceprint)."""
+        name = self._ask("表示名: ").strip()
+        if not name:
+            self._say("名前が空です。")
+            return
+        state = self._host.state()
+        segs = []
+        file_job = state.get("file") or {}
+        live = None
+        if file_job.get("segments"):
+            segs = file_job.get("segments") or []
+        else:
+            try:
+                live = self._host.live_state(0, 0)
+                segs = live.get("segments") or []
+            except Exception:  # noqa: BLE001
+                segs = []
+        if not segs:
+            self._say("名前を付ける発話がありません。")
+            return
+        last = segs[-1]
+        t0 = last.get("speech_t0", last.get("start", 0))
+        t1 = last.get("speech_t1", last.get("end", 0))
+        result = self._host.label_speaker(float(t0), float(t1), name, name)
+        self._say(
+            f"登録しました（{name}、relabel {result.get('relabel', 0)}）"
+        )
+
+    def reject_last(self) -> None:
+        """直前の発話はこの人ではない（声紋の負例）。"""
+        name = self._ask("この人ではない名前: ").strip()
+        if not name:
+            self._say("名前が空です。")
+            return
+        span = self._last_speech_span()
+        if span is None:
+            self._say("対象の発話がありません。")
+            return
+        t0, t1 = span
+        result = self._host.reject_speaker(float(t0), float(t1), name)
+        self._say(
+            f"負例にしました（{name}、relabel {result.get('relabel', 0)}）"
+        )
+
+    def enroll_file(self) -> None:
+        """Pre-enroll a speaker from a WAV / audio file."""
+        path_text = self._ask("音声ファイルのパス: ").strip().strip('"')
+        if not path_text:
+            self._say("パスが空です。")
+            return
+        name = self._ask("表示名: ").strip()
+        if not name:
+            self._say("名前が空です。")
+            return
+        result = self._host.enroll_file(Path(path_text), name, name)
+        sec = result.get("seconds")
+        extra = f"、{sec} 秒" if sec is not None else ""
+        self._say(f"事前登録しました（{name}{extra}）")
+
+    def enroll_mic(self) -> None:
+        """Record 20 s from the mic and pre-enroll."""
+        name = self._ask("表示名: ").strip()
+        if not name:
+            self._say("名前が空です。")
+            return
+        self._say("マイクで 20 秒録音します。話してください…")
+        result = self._host.enroll_from_mic(
+            name, seconds=20.0, device=self._mic
+        )
+        sec = result.get("seconds")
+        extra = f"、{sec} 秒" if sec is not None else ""
+        self._say(f"事前登録しました（{name}{extra}）")
+
+    def _last_speech_span(self) -> tuple[float, float] | None:
+        segs: list[dict[str, Any]] = []
+        file_job = self._host.state().get("file") or {}
+        if file_job.get("segments"):
+            segs = list(file_job.get("segments") or [])
+        else:
+            try:
+                live = self._host.live_state(0, 0)
+                segs = list(live.get("segments") or [])
+            except Exception:  # noqa: BLE001
+                segs = []
+        if not segs:
+            return None
+        last = segs[-1]
+        t0 = last.get("speech_t0", last.get("start", 0))
+        t1 = last.get("speech_t1", last.get("end", 0))
+        return float(t0), float(t1)
 
     def relabel_file(self) -> None:
         raw = self._ask("話者数（0 = 自動）: ").strip()
@@ -513,6 +642,14 @@ def describe_system(info: dict[str, Any]) -> list[tuple[str, str]]:
             if product.get("diarization_default") is False
             else "-",
         ))
+        rows.append((
+            "声紋識別",
+            "画面の v / 「声紋識別」で ON（登録した名前は会議をまたぐ）",
+        ))
+        rows.append((
+            "会議向け閾値",
+            "画面の p / 「会議向け閾値」で ON（change 0.40 / absorb 0.08）",
+        ))
     openvino = info.get("openvino") or {}
     if openvino.get("error"):
         rows.append(("OpenVINO", str(openvino.get("error"))))
@@ -553,6 +690,60 @@ def describe_system(info: dict[str, Any]) -> list[tuple[str, str]]:
     return rows
 
 
+def engine_kind_label(kind: Any) -> str:
+    """``native`` → ``C++``、``python`` → ``Python``。"""
+    if kind == "native":
+        return "C++"
+    if kind == "python":
+        return "Python"
+    return ""
+
+
+def engine_flags(engine: dict[str, Any]) -> list[str]:
+    """準備完了時の 1 行に付ける旗（実装・話者分離・閾値・声紋）。"""
+    flags: list[str] = []
+    kind = engine_kind_label(engine.get("engine_kind"))
+    if kind:
+        flags.append(kind)
+    dia = engine.get("diarization")
+    if dia is True:
+        flags.append("話者分離 ON")
+    elif dia is False:
+        flags.append("話者分離 OFF")
+    if engine.get("der_profile"):
+        flags.append("会議向け閾値 ON")
+    if engine.get("voiceprint"):
+        flags.append("声紋 ON")
+    return flags
+
+
+def describe_engine(engine: dict[str, Any]) -> list[tuple[str, str]]:
+    """環境タブ向けのいまのエンジン設定。"""
+    kind = engine_kind_label(engine.get("engine_kind")) or "–"
+    if engine.get("engine_kind") == "native":
+        kind = "C++（native）"
+    vp = engine.get("voiceprint_state") or {}
+    profiles = vp.get("profiles") or []
+    if not engine.get("voiceprint"):
+        vp_text = "OFF"
+    elif vp.get("available") is False and vp.get("reason"):
+        vp_text = f"ON（使えていません: {vp.get('reason')}）"
+    else:
+        n = len(profiles)
+        vp_text = f"ON（登録 {n} 人）"
+    der = (
+        "ON（change 0.40 / absorb 0.08）"
+        if engine.get("der_profile")
+        else "OFF"
+    )
+    return [
+        ("実装", kind),
+        ("話者分離", "ON" if engine.get("diarization") else "OFF"),
+        ("会議向け閾値", der),
+        ("声紋識別", vp_text),
+    ]
+
+
 def engine_text(engine: dict[str, Any]) -> str:
     """エンジンの状態の 1 行（``EngineHost.state()["engine"]`` から）。"""
     if engine.get("error"):
@@ -560,9 +751,12 @@ def engine_text(engine: dict[str, Any]) -> str:
     if engine.get("loading"):
         return f"読み込み中（{engine.get('requested_device')}、{seconds_text(engine.get('load_elapsed'))}）"
     if engine.get("ready"):
-        dia = engine.get("diarization")
-        tail = "" if dia is None else f"、話者分離 {'ON' if dia else 'OFF'}"
-        return f"準備完了（ASR: {engine.get('asr_device')}、読み込み {seconds_text(engine.get('load_seconds'))}{tail}）"
+        flags = engine_flags(engine)
+        tail = ("、" + "、".join(flags)) if flags else ""
+        return (
+            f"準備完了（ASR: {engine.get('asr_device')}、"
+            f"読み込み {seconds_text(engine.get('load_seconds'))}{tail}）"
+        )
     return "未読み込み"
 
 
@@ -589,7 +783,13 @@ def default_report_name(report: dict[str, Any]) -> str:
 
 
 def turn_line(turn: dict[str, Any]) -> str:
-    speaker = turn.get("speaker") or "話者なし"
+    speaker = turn.get("speaker_name") or turn.get("speaker") or "話者なし"
+    status = turn.get("speaker_status") or ""
+    mark = {"identified": "確定", "unidentifiable": "保留", "unknown": "不明"}.get(
+        status, ""
+    )
+    if mark:
+        speaker = f"{speaker}[{mark}]"
     overlap = "（重なり）" if turn.get("overlapped") else ""
     return f"[{clock(turn.get('start'))} - {clock(turn.get('end'))}] {speaker}: {turn.get('text', '')}{overlap}"
 
@@ -618,6 +818,12 @@ def live_status(state: dict[str, Any]) -> str:
     level = state.get("level") or {}
     if level.get("rms_dbfs") is not None and level.get("age_seconds") is not None:
         parts.append(f"入力 {float(level['rms_dbfs']):.0f} dBFS")
+    speakers = state.get("speakers")
+    if speakers:
+        parts.append(f"話者 {speakers}")
+    identified = state.get("identified_segments")
+    if identified:
+        parts.append(f"声紋確定 {identified}")
     return "  ".join(parts)
 
 
@@ -659,9 +865,8 @@ def _safe(text: str) -> str:
 
 
 def segment_line(segment: dict[str, Any]) -> str:
-    speaker = segment.get("speaker") or "話者なし"
-    overlap = "（重なり）" if segment.get("overlapped") else ""
-    return f"[{clock(segment.get('start'))} - {clock(segment.get('end'))}] {speaker}: {segment.get('text', '')}{overlap}"
+    """区間 1 行（声紋の確定 / 保留 / 不明を turn_line と同じ印で）。"""
+    return turn_line(segment)
 
 
 def default_report_dir() -> Path:
