@@ -63,6 +63,15 @@ def test_compact_speakers_numbers_in_order_of_first_text() -> None:
     assert [s.speaker for s in compact_speakers(segs)] == ["spk_0", "spk_1", "spk_0", None]
 
 
+def test_compact_speakers_keeps_enrolled_names() -> None:
+    segs = [
+        TranscriptSegment(0, 1, "a", "田中"),
+        TranscriptSegment(1, 2, "b", "spk_9"),
+        TranscriptSegment(2, 3, "c", "田中"),
+    ]
+    assert [s.speaker for s in compact_speakers(segs)] == ["田中", "spk_0", "田中"]
+
+
 def test_file_control_flags() -> None:
     c = FileControl()
     assert not c.paused and c.wait(0)

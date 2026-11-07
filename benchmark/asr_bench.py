@@ -39,6 +39,15 @@ for _i, _a in enumerate(sys.argv):
         os.environ["ASR_ENGINE"] = _a.split("=", 1)[1]
     elif _a == "--engine" and _i + 1 < len(sys.argv):
         os.environ["ASR_ENGINE"] = sys.argv[_i + 1]
+# Voiceprint (Phase 20 oed) needs the Python engine in this process.
+# Scan argv before resolve_engine so native ORT is never loaded first.
+if "--voiceprint" in sys.argv:
+    os.environ["ASR_ENGINE"] = "python"
+    os.environ["ASR_ENABLE_DIARIZATION"] = "1"
+    os.environ["ASR_VOICEPRINT"] = "1"
+if "--der-profile" in sys.argv:
+    os.environ["ASR_ENABLE_DIARIZATION"] = "1"
+    os.environ["ASR_DER_PROFILE"] = "1"
 try:
     from sherpa_embed_asr.native_engine import resolve_engine
 
@@ -124,6 +133,16 @@ def main(argv: list[str] | None = None) -> int:
         help="話者ラベル OFF（既定。asr_default.json / CER 比較用）",
     )
     parser.add_argument(
+        "--voiceprint",
+        action="store_true",
+        help="Phase 20 声紋識別 ON（native。無いとき Python / oed。話者分離も ON）",
+    )
+    parser.add_argument(
+        "--der-profile",
+        action="store_true",
+        help="Phase 20 会議向け閾値 ON（asr_diarization_der.json。話者分離も ON）",
+    )
+    parser.add_argument(
         "--dictionary",
         metavar="JSON",
         help="用語辞書（suite 形式 [{term, reading, aliases}]）。既定: ASR_DICTIONARY → configs/terms.json",
@@ -142,10 +161,14 @@ def main(argv: list[str] | None = None) -> int:
 
     # ライブラリ仕様に合わせ話者分離は既定 OFF。ON は --diarization か
     # ASR_ENABLE_DIARIZATION=1（ランチャが明示設定した場合を含む）。
+    # Web 版だけ話者分離と声紋を既定 ON（--no-diarization で両方 OFF）。
     if args.no_diarization:
         enable_dia = False
         os.environ["ASR_ENABLE_DIARIZATION"] = "0"
-    elif args.diarization:
+    elif args.diarization or args.voiceprint or args.der_profile:
+        enable_dia = True
+        os.environ["ASR_ENABLE_DIARIZATION"] = "1"
+    elif args.web:
         enable_dia = True
         os.environ["ASR_ENABLE_DIARIZATION"] = "1"
     else:
@@ -155,6 +178,20 @@ def main(argv: list[str] | None = None) -> int:
             "yes",
             "on",
         )
+    enable_vp = bool(args.voiceprint) or os.environ.get(
+        "ASR_VOICEPRINT", ""
+    ).strip().lower() in ("1", "true", "yes", "on")
+    if args.web and not args.no_diarization and not enable_vp:
+        enable_vp = True
+    if args.web and args.no_diarization and not args.voiceprint:
+        enable_vp = False
+    enable_der = bool(args.der_profile) or os.environ.get(
+        "ASR_DER_PROFILE", ""
+    ).strip().lower() in ("1", "true", "yes", "on")
+    if enable_vp:
+        os.environ["ASR_VOICEPRINT"] = "1"
+    if enable_der:
+        os.environ["ASR_DER_PROFILE"] = "1"
 
     if args.dictionary or args.hotwords_score is not None:
         from zipformer_pipeline import set_dictionary
@@ -162,13 +199,27 @@ def main(argv: list[str] | None = None) -> int:
         # Runtime setting: the web / console screens can replace it later.
         set_dictionary(args.dictionary, args.hotwords_score)
 
-    def _factory(dev: str, enable_diarization: bool | None = None):
+    def _factory(
+        dev: str,
+        enable_diarization: bool | None = None,
+        enable_voiceprint: bool | None = None,
+        der_profile: bool | None = None,
+    ):
         on = enable_dia if enable_diarization is None else enable_diarization
-        return zipformer_pipeline_factory(dev, enable_diarization=on)
+        vp = enable_vp if enable_voiceprint is None else enable_voiceprint
+        der = enable_der if der_profile is None else der_profile
+        return zipformer_pipeline_factory(
+            dev,
+            enable_diarization=on,
+            enable_voiceprint=vp,
+            der_profile=der,
+        )
 
     host = EngineHost(
         pipeline_factory=_factory,
         diarization=enable_dia,  # 画面から ON / OFF を切り替えられる（読み直し）
+        voiceprint=enable_vp,
+        der_profile=enable_der,
         idle_stop_seconds=float("inf") if args.console else 60.0,
     )
 

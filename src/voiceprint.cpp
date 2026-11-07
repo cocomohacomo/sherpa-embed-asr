@@ -1,0 +1,715 @@
+/**
+ * @file voiceprint.cpp
+ * @brief IdentifyingClusterer: oed LabelingSession glued onto the host
+ *        clusterer (python IdentifyingSpeakerClusterer).
+ */
+#include "sherpa_embed_asr/voiceprint.hpp"
+
+#include "oed/labeling.hpp"
+#include "oed/store.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <initializer_list>
+#include <iterator>
+#include <map>
+#include <set>
+#include <sstream>
+#include <tuple>
+
+namespace sherpa_embed_asr {
+namespace {
+
+std::string Env(const char* key) {
+  const char* v = std::getenv(key);
+  return (v && *v) ? std::string(v) : std::string();
+}
+
+std::pair<int64_t, int64_t> Key(double t0, double t1) {
+  return {std::llround(t0 * 1000.0), std::llround(t1 * 1000.0)};
+}
+
+bool AnyNonZero(const std::vector<float>& v) {
+  for (float x : v)
+    if (x != 0.f) return true;
+  return false;
+}
+
+std::string Jesc(const std::string& in) {
+  std::string v;
+  for (unsigned char ch : in) {
+    if (ch == '"' || ch == '\\') {
+      v.push_back('\\');
+      v.push_back(static_cast<char>(ch));
+    } else if (ch < 0x20) {
+      char buf[8];
+      std::snprintf(buf, sizeof(buf), "\\u%04x", ch);
+      v += buf;
+    } else {
+      v.push_back(static_cast<char>(ch));
+    }
+  }
+  return v;
+}
+
+std::string JsonNum(double x) {
+  if (x != x) return "null"; /* NaN */
+  char buf[64];
+  std::snprintf(buf, sizeof(buf), "%.6g", x);
+  return buf;
+}
+
+bool LoadBetaJson(const std::string& path, double beta[4], std::string* err) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    if (err) *err = "calibration not found: " + path;
+    return false;
+  }
+  std::string t((std::istreambuf_iterator<char>(in)),
+                std::istreambuf_iterator<char>());
+  const auto p = t.find("\"beta\"");
+  if (p == std::string::npos) {
+    if (err) *err = "calibration has no beta";
+    return false;
+  }
+  const char* s = std::strchr(t.c_str() + p, '[');
+  double a = 0, b = 0, c = 0, d = 0;
+  if (!s || std::sscanf(s, "[%lf ,%lf ,%lf ,%lf", &a, &b, &c, &d) != 4) {
+    if (err) *err = "calibration beta is not 4 numbers";
+    return false;
+  }
+  beta[0] = a;
+  beta[1] = b;
+  beta[2] = c;
+  beta[3] = d;
+  return true;
+}
+
+std::vector<float> ToFloat(const std::vector<double>& v) {
+  return std::vector<float>(v.begin(), v.end());
+}
+
+std::vector<double> ToDouble(const std::vector<float>& v) {
+  return std::vector<double>(v.begin(), v.end());
+}
+
+}  // namespace
+
+struct IdentifyingClusterer::Impl {
+  oed::Store store;
+  oed::LabelingConfig cfg;
+  std::unique_ptr<oed::LabelingSession> session;
+};
+
+IdentifyingClusterer::IdentifyingClusterer(DiarizationOptions dia,
+                                           VoiceprintOptions vp,
+                                           std::string* warn)
+    : OnlineSpeakerClusterer(std::move(dia)),
+      impl_(std::make_unique<Impl>()),
+      vp_(std::move(vp)) {
+  impl_->store = oed::Store("campplus", "campplus");
+  if (vp_.store.empty()) vp_.store = Env("OED_PROFILES");
+  if (vp_.calibration.empty()) vp_.calibration = Env("OED_CALIBRATION");
+  impl_->cfg.policy = vp_.policy.empty() ? "strict" : vp_.policy;
+  impl_->cfg.cluster = false;
+  impl_->cfg.session_id = "session";
+
+  if (!vp_.bundle.empty()) {
+    VoiceprintBundle b;
+    std::string err;
+    if (LoadVoiceprintBundle(vp_.bundle, &b, &err)) {
+      for (int i = 0; i < 4; ++i) impl_->cfg.calibrator.beta[i] = b.beta[i];
+      impl_->cfg.prior_unknown = b.prior_unknown;
+      if (!b.model_id.empty())
+        impl_->store = oed::Store("campplus", b.model_id);
+      for (const auto& s : b.speakers) {
+        /* Bundle quality is either speech seconds or a 0–1 score. */
+        const double dur = s.quality >= 0.5f
+                               ? static_cast<double>(s.quality)
+                               : (s.quality >= 0.3f ? 6.0 : 0.5);
+        impl_->store.AddUserSample(s.id, ToDouble(s.centroid), dur, "bundle",
+                                   1.0, "enroll", s.name, "");
+      }
+    } else if (warn) {
+      *warn += "voiceprint_bundle: " + err + "; ";
+    }
+  }
+
+  if (!vp_.store.empty()) {
+    std::ifstream probe(vp_.store, std::ios::binary);
+    if (probe) {
+      std::string err;
+      oed::Store loaded;
+      if (loaded.Load(vp_.store, &err)) {
+        impl_->store = std::move(loaded);
+      } else if (warn) {
+        *warn += "voiceprint_store: " + err + "; ";
+      }
+    }
+  }
+
+  if (!vp_.calibration.empty()) {
+    std::string err;
+    if (!LoadBetaJson(vp_.calibration, impl_->cfg.calibrator.beta, &err) &&
+        warn) {
+      *warn += "voiceprint_calibration: " + err + "; ";
+    }
+  }
+
+  impl_->session =
+      std::make_unique<oed::LabelingSession>(&impl_->store, impl_->cfg);
+  SeedEnrolled();
+}
+
+IdentifyingClusterer::~IdentifyingClusterer() = default;
+
+void IdentifyingClusterer::Reset() {
+  OnlineSpeakerClusterer::Reset();
+  pinned_.clear();
+  enrolled_uses_.clear();
+  infos_.clear();
+  last_promote_ = -1e9;
+  if (impl_) {
+    impl_->session =
+        std::make_unique<oed::LabelingSession>(&impl_->store, impl_->cfg);
+  }
+  SeedEnrolled();
+}
+
+int32_t IdentifyingClusterer::SpeakerCount() const {
+  const auto enrolled = EnrolledIds();
+  int32_t n = 0;
+  for (const auto& p : prototypes_)
+    if (!enrolled.count(p.spk_id)) ++n;
+  return n + static_cast<int32_t>(enrolled_uses_.size());
+}
+
+std::set<std::string> IdentifyingClusterer::EnrolledIds() const {
+  std::set<std::string> ids;
+  if (!impl_) return ids;
+  for (const auto& p : impl_->store.Profiles()) ids.insert(p.id);
+  return ids;
+}
+
+void IdentifyingClusterer::SeedEnrolled() {
+  if (!impl_ || !vp_.link_unverified) return;
+  const std::set<std::string> enrolled = EnrolledIds();
+  prototypes_.erase(
+      std::remove_if(prototypes_.begin(), prototypes_.end(),
+                     [&](const Prototype& p) {
+                       return enrolled.count(p.spk_id) &&
+                              !enrolled_uses_.count(p.spk_id);
+                     }),
+      prototypes_.end());
+  std::set<std::string> have;
+  for (const auto& p : prototypes_) have.insert(p.spk_id);
+  for (const auto& prof : impl_->store.Profiles()) {
+    if (!prof.active || !impl_->store.HasActive(prof) || have.count(prof.id))
+      continue;
+    const std::vector<double> c = impl_->store.Centroid(prof);
+    if (c.empty()) continue;
+    Prototype p;
+    p.spk_id = prof.id;
+    p.centroid = ToFloat(c);
+    L2Normalize(&p.centroid);
+    p.weight = static_cast<float>(
+        std::min(impl_->store.ActiveSpeech(prof),
+                 static_cast<double>(std::max(1, opt_.speaker_memory))));
+    p.last_end = -1e9;
+    p.touch = 0;
+    p.uses = 0;
+    p.retractable = false;
+    if (!dim_ && AnyNonZero(p.centroid)) dim_ = p.centroid.size();
+    prototypes_.push_back(std::move(p));
+  }
+}
+
+void IdentifyingClusterer::Remember(double t0, double t1,
+                                    const std::string& spk,
+                                    SpeakerIdentity info) {
+  infos_.emplace_back(t0, t1, spk, std::move(info));
+}
+
+SpeakerIdentity IdentifyingClusterer::SpeakerInfo(
+    double t0, double t1, const std::string& spk) const {
+  const SpeakerIdentity* best = nullptr;
+  double key = -1.0;
+  for (auto it = infos_.rbegin(); it != infos_.rend(); ++it) {
+    const double a = std::get<0>(*it), b = std::get<1>(*it);
+    if (!spk.empty() && std::get<2>(*it) != spk) continue;
+    const double o = std::min(b, t1) - std::max(a, t0);
+    if (o <= 0.0) continue;
+    const double k = o / std::max({b - a, t1 - t0, 1e-6});
+    if (best == nullptr || k > key + 1e-9) {
+      best = &std::get<3>(*it);
+      key = k;
+    }
+  }
+  return best ? *best : SpeakerIdentity{};
+}
+
+std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
+                                                  double t0, double t1,
+                                                  bool allow_sticky) {
+  oed::Decision d;
+  bool have = false;
+  std::string assignment = "cluster";
+  try {
+    if (impl_ && impl_->session && !in.empty()) {
+      const int sid = impl_->session->Observe(in, t0, t1);
+      const oed::Segment& seg = impl_->session->Get(sid);
+      d = seg.decision;
+      assignment = seg.assignment;
+      have = true;
+    }
+  } catch (const std::exception& exc) {
+    (void)exc; /* fail-open to anonymous clustering */
+  }
+  if (have && d.status == "identified") {
+    enrolled_uses_[d.speaker] += 1;
+    const int idx = IndexOf(d.speaker);
+    std::vector<float> emb = in;
+    L2Normalize(&emb);
+    const double dur = std::max(0.0, t1 - t0);
+    if (idx >= 0) UpdateProto(idx, emb, t1, dur);
+    else {
+      last_spk_ = d.speaker;
+      last_end_ = t1;
+      ++touch_;
+    }
+    pinned_[Key(t0, t1)] = d.speaker;
+    SpeakerIdentity info;
+    info.status = d.status;
+    info.assignment = assignment.empty() ? "voiceprint" : assignment;
+    info.confidence = d.confidence;
+    if (const oed::Profile* p = impl_->store.Find(d.speaker))
+      info.name = p->name;
+    {
+      std::string js = "[";
+      for (size_t i = 0; i < d.candidates.size(); ++i) {
+        const auto& c = d.candidates[i];
+        if (i) js += ",";
+        js += "{\"speaker\":\"" + Jesc(c.speaker) + "\",\"llr\":" +
+              JsonNum(c.llr) + ",\"posterior\":" + JsonNum(c.posterior);
+        if (const oed::Profile* p = impl_->store.Find(c.speaker))
+          js += ",\"name\":\"" + Jesc(p->name) + "\"";
+        js += "}";
+      }
+      js += "]";
+      info.candidates_json = std::move(js);
+    }
+    Remember(t0, t1, d.speaker, info);
+    return d.speaker;
+  }
+  const std::set<std::string> enrolled = EnrolledIds();
+  std::string spk;
+  if (vp_.link_unverified) {
+    spk = OnlineSpeakerClusterer::AssignEmbedding(in, t0, t1, allow_sticky);
+    if (enrolled.count(spk)) {
+      enrolled_uses_[spk] += 1;
+      if (have && d.status == "unknown") {
+        d.status = "unidentifiable";
+        d.reasons = {"cluster_conflict"};
+      }
+    }
+  } else {
+    std::vector<Prototype> keep;
+    std::vector<Prototype> rest;
+    for (auto& p : prototypes_) {
+      if (enrolled.count(p.spk_id)) keep.push_back(std::move(p));
+      else rest.push_back(std::move(p));
+    }
+    prototypes_ = std::move(rest);
+    const std::string last = last_spk_;
+    if (enrolled.count(last_spk_)) last_spk_.clear();
+    spk = OnlineSpeakerClusterer::AssignEmbedding(in, t0, t1, allow_sticky);
+    prototypes_.insert(prototypes_.begin(), keep.begin(), keep.end());
+    if (last_spk_.empty()) last_spk_ = last;
+  }
+  SpeakerIdentity info;
+  if (have) {
+    info.status = d.status;
+    info.assignment = "cluster";
+    info.confidence = d.confidence;
+    std::string js = "[";
+    for (size_t i = 0; i < d.candidates.size(); ++i) {
+      const auto& c = d.candidates[i];
+      if (i) js += ",";
+      js += "{\"speaker\":\"" + Jesc(c.speaker) + "\",\"llr\":" + JsonNum(c.llr) +
+            ",\"posterior\":" + JsonNum(c.posterior) + "}";
+    }
+    js += "]";
+    info.candidates_json = std::move(js);
+  }
+  Remember(t0, t1, spk, info);
+  return spk;
+}
+
+std::string IdentifyingClusterer::Partner(const std::vector<float>& emb,
+                                          const std::string& primary) const {
+  if (vp_.identify_partner && impl_ && impl_->session && !emb.empty()) {
+    try {
+      const oed::Decision d = impl_->session->Peek(emb, 1.0);
+      if (d.status == "identified" && d.speaker != primary) return d.speaker;
+    } catch (...) {
+    }
+  }
+  return OnlineSpeakerClusterer::Partner(emb, primary);
+}
+
+void IdentifyingClusterer::EnforceSoftCap() {
+  const std::set<std::string> enrolled = EnrolledIds();
+  if (enrolled.empty()) {
+    OnlineSpeakerClusterer::EnforceSoftCap();
+    return;
+  }
+  std::vector<Prototype> keep;
+  std::vector<Prototype> rest;
+  for (auto& p : prototypes_) {
+    if (enrolled.count(p.spk_id)) keep.push_back(std::move(p));
+    else rest.push_back(std::move(p));
+  }
+  prototypes_ = std::move(rest);
+  OnlineSpeakerClusterer::EnforceSoftCap();
+  prototypes_.insert(prototypes_.begin(), keep.begin(), keep.end());
+}
+
+std::vector<RelabelSegment> IdentifyingClusterer::Pin(
+    std::vector<RelabelSegment> segs) const {
+  if (!vp_.pin_identified || pinned_.empty()) return segs;
+  for (auto& s : segs) {
+    const auto it = pinned_.find(Key(s.t0, s.t1));
+    if (it != pinned_.end()) s.to = it->second;
+  }
+  return segs;
+}
+
+std::vector<RelabelSegment> IdentifyingClusterer::Promote(double t_now) {
+  (void)t_now;
+  std::vector<RelabelSegment> out;
+  if (!impl_ || !impl_->session) return out;
+  std::vector<Prototype> left;
+  for (auto& p : prototypes_) {
+    if (p.spk_id.size() < 4 || p.spk_id.compare(0, 4, "spk_") != 0 ||
+        p.weight < vp_.promote_min_sec || !AnyNonZero(p.centroid)) {
+      left.push_back(std::move(p));
+      continue;
+    }
+    oed::Decision d;
+    try {
+      d = impl_->session->Peek(p.centroid, std::min(static_cast<double>(p.weight),
+                                                    10.0));
+    } catch (...) {
+      left.push_back(std::move(p));
+      continue;
+    }
+    if (d.status != "identified") {
+      left.push_back(std::move(p));
+      continue;
+    }
+    const std::string target = d.speaker;
+    const std::string from_id = p.spk_id;
+    enrolled_uses_[target] += p.uses;
+    if (last_spk_ == from_id) last_spk_ = target;
+    SpeakerIdentity info;
+    info.status = "identified";
+    info.assignment = "promotion";
+    info.confidence = d.confidence;
+    if (const oed::Profile* pr = impl_->store.Find(target)) info.name = pr->name;
+    for (auto& h : history_) {
+      if (h.current != from_id && h.spk != from_id) continue;
+      const std::string emitted = h.spk;
+      h.current = target;
+      pinned_[Key(h.t0, h.t1)] = target;
+      Remember(h.t0, h.t1, target, info);
+      out.push_back({h.t0, h.t1, emitted, target});
+    }
+  }
+  prototypes_ = std::move(left);
+  return out;
+}
+
+std::vector<RelabelSegment> IdentifyingClusterer::Relabel(int32_t num_speakers,
+                                                          bool live) {
+  std::vector<RelabelSegment> segs =
+      Pin(OnlineSpeakerClusterer::Relabel(num_speakers, live));
+  if (!live) {
+    const auto promo = Promote(1e300);
+    std::map<std::pair<int64_t, int64_t>, std::string> ch;
+    for (const auto& r : promo) ch[Key(r.t0, r.t1)] = r.to;
+    for (auto& s : segs) {
+      const auto it = ch.find(Key(s.t0, s.t1));
+      if (it != ch.end()) s.to = it->second;
+    }
+  }
+  return segs;
+}
+
+bool IdentifyingClusterer::MaybeLiveRelabel(double t_now,
+                                            std::vector<RelabelSegment>* out) {
+  const bool did = OnlineSpeakerClusterer::MaybeLiveRelabel(t_now, out);
+  if (t_now - last_promote_ < vp_.promote_every_sec && did) return true;
+  if (t_now - last_promote_ < vp_.promote_every_sec) return did;
+  last_promote_ = t_now;
+  const auto promo = Promote(t_now);
+  if (promo.empty()) return did;
+  if (!did || !out) {
+    if (out) *out = promo;
+    ApplyRelabel(promo);
+    return true;
+  }
+  std::map<std::pair<int64_t, int64_t>, std::string> ch;
+  for (const auto& r : promo) ch[Key(r.t0, r.t1)] = r.to;
+  for (auto& s : *out) {
+    const auto it = ch.find(Key(s.t0, s.t1));
+    if (it != ch.end()) s.to = it->second;
+  }
+  ApplyRelabel(*out);
+  return true;
+}
+
+int IdentifyingClusterer::FindSegment(double t0, double t1,
+                                      std::string* err) const {
+  if (!impl_ || !impl_->session) {
+    if (err) *err = "no voiceprint store attached";
+    return -1;
+  }
+  int best = -1;
+  double ov = 0.0;
+  for (const auto& s : impl_->session->Segments()) {
+    const double o = std::min(s.t1, t1) - std::max(s.t0, t0);
+    if (o > ov) {
+      best = s.seg_id;
+      ov = o;
+    }
+  }
+  if (best < 0) {
+    if (err) *err = "no labeled piece overlaps the requested span";
+    return -1;
+  }
+  return best;
+}
+
+std::vector<RelabelSegment> IdentifyingClusterer::ToRows() {
+  std::vector<RelabelSegment> rows;
+  if (!impl_ || !impl_->session) return rows;
+  const auto revs = impl_->session->DrainRevisions();
+  const std::set<std::string> enrolled = EnrolledIds();
+  for (const auto& r : revs) {
+    const oed::Segment& seg = impl_->session->Get(r.seg_id);
+    HistoryItem* hist = nullptr;
+    for (auto& h : history_) {
+      if (Key(h.t0, h.t1) == Key(seg.t0, seg.t1)) {
+        hist = &h;
+        break;
+      }
+    }
+    const std::string cur = hist ? hist->current : std::string();
+    const std::string emitted = hist ? hist->spk : std::string();
+    std::string neu;
+    if (seg.decision.status == "identified") {
+      neu = seg.decision.speaker;
+      pinned_[Key(seg.t0, seg.t1)] = neu;
+      enrolled_uses_[neu] += 1;
+    } else if (enrolled.count(cur)) {
+      pinned_.erase(Key(seg.t0, seg.t1));
+      neu = NewSpeaker(ToFloat(seg.emb), seg.t1, seg.Dur());
+    } else {
+      neu = cur;
+    }
+    if (hist) hist->current = neu;
+    SpeakerIdentity info;
+    info.status = seg.decision.status;
+    info.assignment = seg.assignment;
+    info.confidence = seg.decision.confidence;
+    std::string js = "[";
+    for (size_t i = 0; i < seg.decision.candidates.size(); ++i) {
+      const auto& c = seg.decision.candidates[i];
+      if (i) js += ",";
+      js += "{\"speaker\":\"" + Jesc(c.speaker) + "\",\"llr\":" + JsonNum(c.llr) +
+            ",\"posterior\":" + JsonNum(c.posterior) + "}";
+    }
+    js += "]";
+    info.candidates_json = std::move(js);
+    if (seg.decision.status == "identified") {
+      if (const oed::Profile* p = impl_->store.Find(neu)) info.name = p->name;
+    }
+    Remember(seg.t0, seg.t1, neu, info);
+    if (hist && neu != emitted)
+      rows.push_back({seg.t0, seg.t1, emitted, neu});
+  }
+  SeedEnrolled();
+  return rows;
+}
+
+std::vector<RelabelSegment> IdentifyingClusterer::LabelSpeaker(
+    double t0, double t1, const std::string& speaker_id,
+    const std::string& display_name, std::string* err) {
+  const int sid = FindSegment(t0, t1, err);
+  if (sid < 0) return {};
+  try {
+    impl_->session->Label(sid, speaker_id, display_name, "");
+  } catch (const std::exception& exc) {
+    if (err) *err = exc.what();
+    return {};
+  }
+  return ToRows();
+}
+
+std::vector<RelabelSegment> IdentifyingClusterer::RejectSpeaker(
+    double t0, double t1, const std::string& speaker_id, std::string* err) {
+  const int sid = FindSegment(t0, t1, err);
+  if (sid < 0) return {};
+  try {
+    impl_->session->Reject(sid, speaker_id);
+  } catch (const std::exception& exc) {
+    if (err) *err = exc.what();
+    return {};
+  }
+  return ToRows();
+}
+
+std::vector<RelabelSegment> IdentifyingClusterer::UnlabelSpeaker(
+    double t0, double t1, std::string* err) {
+  const int sid = FindSegment(t0, t1, err);
+  if (sid < 0) return {};
+  try {
+    impl_->session->Unlabel(sid);
+  } catch (const std::exception& exc) {
+    if (err) *err = exc.what();
+    return {};
+  }
+  return ToRows();
+}
+
+std::string IdentifyingClusterer::SuggestJson(int32_t k) const {
+  if (!impl_ || !impl_->session) return "[]";
+  const size_t n = k > 0 ? static_cast<size_t>(k) : 3;
+  const auto sug = impl_->session->Suggest(n);
+  std::string js = "[";
+  for (size_t i = 0; i < sug.size(); ++i) {
+    const auto& g = sug[i];
+    const oed::Segment& seg = impl_->session->Get(g.seg_id);
+    std::string spk;
+    for (const auto& h : history_) {
+      if (Key(h.t0, h.t1) == Key(seg.t0, seg.t1)) {
+        spk = h.current;
+        break;
+      }
+    }
+    if (i) js += ",";
+    js += "{\"t0\":" + JsonNum(seg.t0) + ",\"t1\":" + JsonNum(seg.t1) +
+          ",\"speaker\":" +
+          (spk.empty() ? std::string("null")
+                       : ("\"" + Jesc(spk) + "\"")) +
+          ",\"why\":\"" + Jesc(g.why) + "\",\"score\":" + JsonNum(g.score) + "}";
+  }
+  js += "]";
+  return js;
+}
+
+bool IdentifyingClusterer::SaveVoiceprint(const std::string& path,
+                                          std::string* err) {
+  if (!impl_) {
+    if (err) *err = "no voiceprint store";
+    return false;
+  }
+  const std::string dest = path.empty() ? vp_.store : path;
+  if (dest.empty()) {
+    if (err) *err = "no voiceprint store path";
+    return false;
+  }
+  return impl_->store.Save(dest, err);
+}
+
+int32_t IdentifyingClusterer::EnrollSpeaker(const float* samples, int32_t n,
+                                            const std::string& speaker_id,
+                                            const std::string& display_name,
+                                            std::string* err) {
+  if (!impl_ || samples == nullptr || n <= 0 || speaker_id.empty()) {
+    if (err) *err = "enroll requires pcm and speaker_id";
+    return -1;
+  }
+  const int32_t sr = opt_.sample_rate > 0 ? opt_.sample_rate : 16000;
+  const int32_t hop = std::max(1, sr / 100); /* 10 ms */
+  const int32_t n_frames = n / hop;
+  if (n_frames <= 0) {
+    if (err) *err = "speech too short to enroll";
+    return -1;
+  }
+  std::vector<float> rms(static_cast<size_t>(n_frames));
+  float peak = 0.f;
+  for (int32_t f = 0; f < n_frames; ++f) {
+    double acc = 0.0;
+    const float* p = samples + static_cast<int64_t>(f) * hop;
+    for (int32_t i = 0; i < hop; ++i)
+      acc += static_cast<double>(p[i]) * p[i];
+    const float v = static_cast<float>(std::sqrt(acc / hop));
+    rms[static_cast<size_t>(f)] = v;
+    if (v > peak) peak = v;
+  }
+  const float thr = peak * std::pow(10.f, -30.f / 20.f);
+  std::vector<float> speech;
+  speech.reserve(static_cast<size_t>(n));
+  for (int32_t f = 0; f < n_frames; ++f) {
+    if (rms[static_cast<size_t>(f)] < thr) continue;
+    const float* p = samples + static_cast<int64_t>(f) * hop;
+    speech.insert(speech.end(), p, p + hop);
+  }
+  const int32_t min_win = std::max(sr / 2, 1); /* 0.5 s */
+  const int32_t win = sr * 3;                  /* 3 s */
+  if (static_cast<int32_t>(speech.size()) < min_win) {
+    if (err) *err = "speech too short to enroll";
+    return -1;
+  }
+  int32_t added = 0;
+  int32_t off = 0;
+  const int32_t total = static_cast<int32_t>(speech.size());
+  while (off + min_win <= total) {
+    int32_t take = std::min(win, total - off);
+    const int32_t rest = total - off - take;
+    if (rest > 0 && rest < min_win) take += rest;
+    const std::vector<float> emb = Embed(speech.data() + off, take);
+    off += take;
+    if (emb.empty() || !AnyNonZero(emb)) continue;
+    const double dur = static_cast<double>(take) / static_cast<double>(sr);
+    impl_->store.AddUserSample(speaker_id, ToDouble(emb), dur, "enroll", 1.0,
+                               "default", display_name, "bench-enroll");
+    ++added;
+  }
+  if (added <= 0) {
+    if (err) *err = "no usable embeddings";
+    return -1;
+  }
+  SeedEnrolled();
+  return added;
+}
+
+std::string IdentifyingClusterer::ProfilesJson() const {
+  if (!impl_) return "[]";
+  std::string js = "[";
+  bool first = true;
+  for (const auto& p : impl_->store.Profiles()) {
+    int samples = 0;
+    double sec = 0.0;
+    for (const auto& s : p.samples) {
+      if (s.state != oed::SampleState::kActive) continue;
+      ++samples;
+      sec += static_cast<double>(s.duration) * static_cast<double>(s.weight);
+    }
+    if (!first) js += ",";
+    first = false;
+    js += "{\"id\":\"" + Jesc(p.id) + "\",\"name\":\"" + Jesc(p.name) +
+          "\",\"samples\":" + std::to_string(samples) +
+          ",\"seconds\":" + JsonNum(sec) + ",\"status\":\"" +
+          (p.active ? "active" : "inactive") + "\"}";
+  }
+  js += "]";
+  return js;
+}
+
+}  // namespace sherpa_embed_asr

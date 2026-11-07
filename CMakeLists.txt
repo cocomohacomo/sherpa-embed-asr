@@ -64,6 +64,8 @@ add_library(sherpa_embed_asr SHARED
   src/llm_context.cpp
   src/config.cpp
   src/diarization.cpp
+  src/voiceprint.cpp
+  src/voiceprint_bundle.cpp
   src/segmentation.cpp
   src/turns.cpp
   src/textpost.cpp
@@ -71,6 +73,9 @@ add_library(sherpa_embed_asr SHARED
   src/transcript.cpp
   src/install_root.cpp
   src/polish.cpp
+  third_party/oed/src/decision.cpp
+  third_party/oed/src/labeling.cpp
+  third_party/oed/src/store.cpp
 )
 add_library(sherpa_embed_asr::sherpa_embed_asr ALIAS sherpa_embed_asr)
 
@@ -80,9 +85,17 @@ target_include_directories(sherpa_embed_asr
     $<INSTALL_INTERFACE:include>
   PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/oed/include"
 )
 target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_BUILD
   SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}-phase19")
+if(MSVC)
+  set_source_files_properties(
+    third_party/oed/src/decision.cpp
+    third_party/oed/src/labeling.cpp
+    third_party/oed/src/store.cpp
+    PROPERTIES COMPILE_OPTIONS "/W3")
+endif()
 
 if(SHERPA_EMBED_ASR_HAS_SHERPA)
   target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_SHERPA=1)

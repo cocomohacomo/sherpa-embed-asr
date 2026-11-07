@@ -1,0 +1,111 @@
+{
+ "beta": [
+  14.478071326013552,
+  5.454069508124691,
+  -5.488286373746033,
+  -6.8984786439259445
+ ],
+ "model_id": "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx@28281138",
+ "model_file": "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+ "fit": {
+  "corpus": "JVS parallel100, 50 speakers, 8 utt/spk, 16 kHz (disjoint from JVNV); ridge toward Vox, 0.8\u2013full crops",
+  "speakers": 40,
+  "val_speakers": 10,
+  "n_scores": 25600,
+  "backend": "sherpa",
+  "lambda_ridge_to_vox": 300.0,
+  "selection": "strongest ridge that still beats Vox ECE on held-out JVS (unregularized JVS over-claims on emotional speech)",
+  "ece_val": 0.0469,
+  "ece_val_vox": 0.1369,
+  "lambda_grid": [
+   {
+    "lambda": 0.0,
+    "ece_val": 0.0194,
+    "ece_train": 0.0379,
+    "beta": [
+     22.3837178165635,
+     16.770917712407037,
+     -15.369952014383646,
+     -11.362891879038012
+    ]
+   },
+   {
+    "lambda": 0.3,
+    "ece_val": 0.02,
+    "ece_train": 0.0392,
+    "beta": [
+     21.49167748846232,
+     13.550335625548234,
+     -13.026220359586844,
+     -10.795927371806757
+    ]
+   },
+   {
+    "lambda": 1.0,
+    "ece_val": 0.0222,
+    "ece_train": 0.0413,
+    "beta": [
+     20.503298552130083,
+     10.891760347313902,
+     -10.998019208629024,
+     -10.205834712585668
+    ]
+   },
+   {
+    "lambda": 3.0,
+    "ece_val": 0.0256,
+    "ece_train": 0.0449,
+    "beta": [
+     19.141958460486087,
+     8.604002062773443,
+     -9.099506012858921,
+     -9.449274649494123
+    ]
+   },
+   {
+    "lambda": 10.0,
+    "ece_val": 0.0304,
+    "ece_train": 0.0513,
+    "beta": [
+     17.317853130189707,
+     6.831684665134357,
+     -7.436392772952693,
+     -8.485774697412335
+    ]
+   },
+   {
+    "lambda": 30.0,
+    "ece_val": 0.0355,
+    "ece_train": 0.0584,
+    "beta": [
+     15.831650934282248,
+     5.925537657618477,
+     -6.448132688493732,
+     -7.714973088676583
+    ]
+   },
+   {
+    "lambda": 100.0,
+    "ece_val": 0.0405,
+    "ece_train": 0.0663,
+    "beta": [
+     14.832315493713649,
+     5.50199337936189,
+     -5.838199577491907,
+     -7.175843939414675
+    ]
+   },
+   {
+    "lambda": 300.0,
+    "ece_val": 0.0469,
+    "ece_train": 0.0766,
+    "beta": [
+     14.478071326013552,
+     5.454069508124691,
+     -5.488286373746033,
+     -6.8984786439259445
+    ]
+   }
+  ]
+ }
+}

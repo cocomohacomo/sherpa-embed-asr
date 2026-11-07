@@ -47,6 +47,9 @@ class BenchmarkServer(ThreadingHTTPServer):
     """``EngineHost`` を持つ HTTP サーバ。"""
 
     daemon_threads = True
+    # ブラウザは HTTP/1.1 keep-alive でソケットを残す。既定の True だと
+    # ``server_close()`` がその受信スレッドを待ち、画面の「終了」が返らない。
+    block_on_close = False
 
     def __init__(
         self,
@@ -138,6 +141,9 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/api/transcribe":
                 self._upload()
                 return
+            if path == "/api/voiceprint/enroll":
+                self._enroll_upload()
+                return
             # Term dictionaries can be large (thousands of entries).
             body = self._read_json(4 * 1024 * 1024 if path == "/api/dictionary" else 64 * 1024)
             if path == "/api/turns/options":
@@ -160,6 +166,44 @@ class _Handler(BaseHTTPRequestHandler):
                 host.load(str(body.get("device", "AUTO")))
             elif path == "/api/diarization":
                 self._json(host.set_diarization(bool(body.get("on"))))
+                return
+            elif path == "/api/voiceprint":
+                self._json(host.set_voiceprint(bool(body.get("on"))))
+                return
+            elif path == "/api/der-profile":
+                self._json(host.set_der_profile(bool(body.get("on"))))
+                return
+            elif path == "/api/voiceprint/label":
+                self._json(
+                    host.label_speaker(
+                        float(body.get("t0") or 0),
+                        float(body.get("t1") or 0),
+                        str(body.get("speaker_id") or body.get("name") or ""),
+                        None
+                        if not body.get("display_name")
+                        else str(body.get("display_name")),
+                    )
+                )
+                return
+            elif path == "/api/voiceprint/reject":
+                self._json(
+                    host.reject_speaker(
+                        float(body.get("t0") or 0),
+                        float(body.get("t1") or 0),
+                        str(body.get("speaker_id") or body.get("name") or ""),
+                    )
+                )
+                return
+            elif path == "/api/voiceprint/unlabel":
+                self._json(
+                    host.unlabel_speaker(
+                        float(body.get("t0") or 0),
+                        float(body.get("t1") or 0),
+                    )
+                )
+                return
+            elif path == "/api/voiceprint/save":
+                self._json(host.save_voiceprints())
                 return
             elif path == "/api/live/start":
                 host.start_live(_device(body.get("device")), record=bool(body.get("record")))
@@ -185,6 +229,7 @@ class _Handler(BaseHTTPRequestHandler):
             elif path == "/api/mictest/stop":
                 host.stop_mictest()
             elif path == "/api/shutdown":
+                self.close_connection = True
                 self._json({"ok": True})
                 self.server.stop_soon()
                 return
@@ -197,6 +242,107 @@ class _Handler(BaseHTTPRequestHandler):
             self._failure(exc)
 
     # --- 処理 -------------------------------------------------------------------
+
+    def _enroll_upload(self) -> None:
+        """Pre-enroll from raw audio or multipart (name + file)."""
+        length = _int(self.headers.get("Content-Length", ""), -1)
+        if length <= 0:
+            self._error(HTTPStatus.LENGTH_REQUIRED, "音声が空です。")
+            return
+        if length > self.server.max_upload_bytes:
+            self._discard(length)
+            self._error(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                f"ファイルが大きすぎます（上限 {self.server.max_upload_bytes // (1024 * 1024)} MB）。",
+            )
+            return
+        speaker = unquote(self.headers.get("X-Speaker-Id", "") or "").strip()
+        display = unquote(self.headers.get("X-Display-Name", "") or "").strip()
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype == "multipart/form-data":
+            name, payload, fields = self._read_multipart_enroll(length)
+            speaker = speaker or fields.get("speaker_id") or fields.get("name") or ""
+            display = display or fields.get("display_name") or speaker
+        else:
+            name = unquote(self.headers.get("X-Filename", "enroll.wav") or "enroll.wav")
+            payload = self.rfile.read(length)
+            if len(payload) != length:
+                self._error(HTTPStatus.BAD_REQUEST, "ファイルを最後まで受け取れませんでした。")
+                return
+        speaker = str(speaker).strip()
+        if not speaker:
+            raise ValueError("話者の名前を入れてください。")
+        if not payload:
+            raise ValueError("音声が空です。")
+        target = self.server.host.temp_dir / (
+            f"enroll-{threading.get_ident()}{_suffix(name)}"
+        )
+        target.write_bytes(payload)
+        self._json(
+            self.server.host.enroll_file(
+                target,
+                speaker,
+                display or speaker,
+                remove=True,
+            )
+        )
+
+    def _read_multipart_enroll(
+        self, length: int
+    ) -> tuple[str, bytes, dict[str, str]]:
+        """Parse one file part plus text fields from multipart/form-data."""
+        raw = self.rfile.read(length)
+        if len(raw) != length:
+            raise ValueError("ファイルを最後まで受け取れませんでした。")
+        content_type = self.headers.get("Content-Type", "")
+        match = re.search(r'boundary=(?:"([^"]+)"|([^;\s]+))', content_type, re.I)
+        if not match:
+            raise ValueError("multipart の boundary がありません。")
+        boundary = (match.group(1) or match.group(2)).encode("ascii", "ignore")
+        delim = b"--" + boundary
+        fields: dict[str, str] = {}
+        filename = "enroll.wav"
+        payload = b""
+        for part in raw.split(delim):
+            if not part or part.startswith(b"--"):
+                continue
+            if part.startswith(b"\r\n"):
+                part = part[2:]
+            elif part.startswith(b"\n"):
+                part = part[1:]
+            if part.endswith(b"\r\n"):
+                part = part[:-2]
+            elif part.endswith(b"\n"):
+                part = part[:-1]
+            header_blob, sep, body = part.partition(b"\r\n\r\n")
+            if not sep:
+                header_blob, sep, body = part.partition(b"\n\n")
+            if not sep:
+                continue
+            headers = header_blob.decode("utf-8", "replace")
+            name_m = re.search(r'name="([^"]+)"', headers, re.I)
+            field = name_m.group(1) if name_m else ""
+            if "filename=" in headers.lower():
+                fname_m = re.search(
+                    r'filename\*=(?:UTF-8\'\')?([^;\r\n]+)|filename="([^"]*)"|filename=([^;\r\n]+)',
+                    headers,
+                    re.I,
+                )
+                if fname_m:
+                    filename = unquote(
+                        (
+                            fname_m.group(1)
+                            or fname_m.group(2)
+                            or fname_m.group(3)
+                            or "enroll.wav"
+                        ).strip()
+                    ) or "enroll.wav"
+                payload = body
+            elif field:
+                fields[field] = body.decode("utf-8", "replace").strip()
+        if not payload:
+            raise ValueError("multipart にファイルがありません。")
+        return filename, payload, fields
 
     def _upload(self) -> None:
         """Accept raw octet-stream (UI) or multipart/form-data (curl -F)."""
@@ -344,10 +490,16 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self._headers(kind, len(body), attachment=attachment)
         self.wfile.write(body)
+        try:
+            self.wfile.flush()
+        except Exception:  # noqa: BLE001 - 切断後は書けない
+            pass
 
     def _headers(self, kind: str, length: int, *, attachment: str | None = None) -> None:
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(length))
+        if getattr(self, "close_connection", False):
+            self.send_header("Connection", "close")
         for key, value in _SECURITY_HEADERS.items():
             self.send_header(key, value)
         if attachment:
@@ -414,7 +566,10 @@ def serve(
     except KeyboardInterrupt:
         pass
     finally:
-        server.server_close()
+        try:
+            server.server_close()
+        except Exception:  # noqa: BLE001 - モデル解放を優先
+            _log.debug("HTTP サーバを閉じられなかった", exc_info=True)
         print("終了しています（マイクを止め、モデルを解放します）…", flush=True)
         exit_if_not_released(engine.close())
     return 0

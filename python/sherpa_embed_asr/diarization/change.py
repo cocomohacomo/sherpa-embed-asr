@@ -8,7 +8,7 @@ Mixin of :class:`~sherpa_embed_asr.diarization.OnlineSpeakerClusterer`
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 
@@ -45,6 +45,7 @@ class _ChangeMixin:
         frame = max(1, int(0.02 * sr))
         nf = int(mask.size)
         checked = after
+        cache: dict[int, np.ndarray] = {}
         i = 0
         while i < nf:
             if not mask[i]:
@@ -58,8 +59,8 @@ class _ChangeMixin:
                 break
             if c >= lo and c > after and c - win >= 0 and c + win <= audio.size:
                 checked = c
-                left = self.embed(audio[c - win : c])
-                right = self.embed(audio[c : c + win])
+                left = self._cached_window(audio, c - win, win, cache)
+                right = self._cached_window(audio, c, win, cache)
                 if float(np.dot(left, right)) < threshold:
                     radius = (j - i) * frame // 2
                     cut = _quietest(audio, c, radius, frame)
@@ -89,7 +90,18 @@ class _ChangeMixin:
         starts = list(range(0, n - win + 1, hop))
         if starts[-1] + win < n:
             starts.append(n - win)  # tail-aligned last window
-        w_embs = np.stack([self.embed(audio[s : s + win]) for s in starts])
+        needed = self._needed_change_windows(
+            audio, sr, starts, win, hop, min_piece
+        )
+        if not needed:
+            # pause_only with no snappable pause: one full-clip embed later.
+            return [(0, n)], [None], starts, None
+        clips = [audio[starts[i] : starts[i] + win] for i in needed]
+        vecs = self.embed_many(clips)
+        dim = int(vecs[0].size)
+        w_embs = np.full((len(starts), dim), np.nan, dtype=np.float32)
+        for i, vec in zip(needed, vecs):
+            w_embs[i] = vec
 
         cuts = (
             self._change_points(audio, sr, starts, win, w_embs, min_piece)
@@ -103,9 +115,13 @@ class _ChangeMixin:
             inside = [
                 i for i, s in enumerate(starts) if s >= a and s + win <= b
             ]
-            embs.append(
-                _l2_normalize(w_embs[inside].mean(axis=0)) if inside else None
-            )
+            valid = [i for i in inside if np.isfinite(w_embs[i, 0])]
+            # Partial coverage (sparse pause_only windows) would bias the
+            # piece toward the cut; fall back to a full-piece embed later.
+            if valid and len(valid) == len(inside):
+                embs.append(_l2_normalize(w_embs[valid].mean(axis=0)))
+            else:
+                embs.append(None)
         return spans, embs, starts, w_embs
 
     def _change_points(
@@ -129,7 +145,12 @@ class _ChangeMixin:
                 continue
             left = [j for j, sj in enumerate(starts) if sj + win <= b][-2:]
             right = [j for j, sj in enumerate(starts) if sj >= b][:2]
-            if not left or not right:
+            ctx = left + right
+            if (
+                not left
+                or not right
+                or not np.all(np.isfinite(w_embs[ctx, 0]))
+            ):
                 continue
             lv = _l2_normalize(w_embs[left].mean(axis=0))
             rv = _l2_normalize(w_embs[right].mean(axis=0))
@@ -172,3 +193,57 @@ class _ChangeMixin:
                 out.append(c)
                 prev = c
         return out
+
+    def _cached_window(
+        self,
+        audio: np.ndarray,
+        start: int,
+        win: int,
+        cache: dict[int, np.ndarray],
+    ) -> np.ndarray:
+        """Embed ``audio[start:start+win]``, reusing ``cache`` by start."""
+        got = cache.get(start)
+        if got is None:
+            got = self.embed(audio[start : start + win])
+            cache[start] = got
+        return got
+
+    def _needed_change_windows(
+        self,
+        audio: np.ndarray,
+        sr: int,
+        starts: Sequence[int],
+        win: int,
+        hop: int,
+        min_piece: int,
+    ) -> list[int]:
+        """Window indices that can affect a cut (all hops, or pause_only).
+
+        Product ``change_cut=pause_only`` drops any hop that cannot snap
+        into a pause, so those CAM++ forwards are skipped. Other modes
+        still embed the full hop grid (cut placement without a pause).
+        """
+        n_win = len(starts)
+        mode = (self.config.change_cut or "quietest").strip().lower()
+        if mode != "pause_only":
+            return list(range(n_win))
+        n = int(audio.size)
+        frame = max(1, int(0.02 * sr))
+        snap_mask = _pause_mask(
+            audio,
+            sr,
+            self.config.change_snap_pause_sec,
+            self.config.change_snap_db,
+        )
+        needed: set[int] = set()
+        for s in starts:
+            b = s + win
+            if b < min_piece or n - b < min_piece:
+                continue
+            if _pause_center(snap_mask, b, hop // 2, frame) < 0:
+                continue
+            left = [j for j, sj in enumerate(starts) if sj + win <= b][-2:]
+            right = [j for j, sj in enumerate(starts) if sj >= b][:2]
+            needed.update(left)
+            needed.update(right)
+        return sorted(needed)

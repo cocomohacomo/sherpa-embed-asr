@@ -131,12 +131,24 @@ class BenchmarkFrame(wx.Frame):
         self.diar_check = wx.CheckBox(root, label="話者分離")
         self.diar_check.SetToolTip("切り替えるとモデルを読み直します（処理中は切り替えられません）")
         self.diar_check.Bind(wx.EVT_CHECKBOX, self._on_diarization)
+        self.der_check = wx.CheckBox(root, label="会議向け閾値")
+        self.der_check.SetToolTip(
+            "Phase 20 DER プロファイル（change 0.40 / absorb 0.08）。読み直します。"
+        )
+        self.der_check.Bind(wx.EVT_CHECKBOX, self._on_der_profile)
+        self.vp_check = wx.CheckBox(root, label="声紋識別")
+        self.vp_check.SetToolTip(
+            "声紋を事前登録するか、文字起こし中の発話に名前を付けると次回から氏名で出ます。"
+        )
+        self.vp_check.Bind(wx.EVT_CHECKBOX, self._on_voiceprint)
         top = wx.BoxSizer(wx.HORIZONTAL)
         top.Add(self.engine_label, 1, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 12)
         top.Add(wx.StaticText(root, label="ASR 実行"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
         top.Add(self.device_choice, 0, wx.RIGHT, 6)
         top.Add(reload_button, 0, wx.RIGHT, 12)
-        top.Add(self.diar_check, 0, wx.ALIGN_CENTER_VERTICAL)
+        top.Add(self.diar_check, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 8)
+        top.Add(self.der_check, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 8)
+        top.Add(self.vp_check, 0, wx.ALIGN_CENTER_VERTICAL)
 
         self.notebook = wx.Notebook(root)
         self.notebook.AddPage(self._build_system(self.notebook), "環境")
@@ -221,6 +233,42 @@ class BenchmarkFrame(wx.Frame):
         relabel_row.Add(self.file_relabel_button, 0, wx.RIGHT, 8)
         self.file_speakers = wx.StaticText(page, label="")
         relabel_row.Add(self.file_speakers, 1, wx.ALIGN_CENTER_VERTICAL)
+        vp_row = wx.BoxSizer(wx.HORIZONTAL)
+        vp_row.Add(
+            wx.StaticText(page, label="声紋の名前:"),
+            0,
+            wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
+            4,
+        )
+        self.vp_name = wx.TextCtrl(page, size=wx.Size(160, -1))
+        vp_row.Add(self.vp_name, 0, wx.RIGHT, 4)
+        self.vp_label_button = wx.Button(page, label="直前の発話をこの人にする")
+        self.vp_label_button.Bind(wx.EVT_BUTTON, self._on_voiceprint_label)
+        vp_row.Add(self.vp_label_button, 0, wx.RIGHT, 4)
+        self.vp_reject_button = wx.Button(page, label="この人ではない")
+        self.vp_reject_button.Bind(wx.EVT_BUTTON, self._on_voiceprint_reject)
+        vp_row.Add(self.vp_reject_button, 0, wx.RIGHT, 4)
+        self.vp_unlabel_button = wx.Button(page, label="名前を外す")
+        self.vp_unlabel_button.Bind(wx.EVT_BUTTON, self._on_voiceprint_unlabel)
+        vp_row.Add(self.vp_unlabel_button, 0, wx.RIGHT, 4)
+        self.vp_save_button = wx.Button(page, label="声紋を保存")
+        self.vp_save_button.Bind(wx.EVT_BUTTON, self._on_voiceprint_save)
+        vp_row.Add(self.vp_save_button, 0, wx.RIGHT, 8)
+        self.vp_status = wx.StaticText(page, label="")
+        vp_row.Add(self.vp_status, 1, wx.ALIGN_CENTER_VERTICAL)
+        enroll_row = wx.BoxSizer(wx.HORIZONTAL)
+        enroll_row.Add(
+            wx.StaticText(page, label="事前登録:"),
+            0,
+            wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
+            4,
+        )
+        self.vp_enroll_file_button = wx.Button(page, label="WAV から登録")
+        self.vp_enroll_file_button.Bind(wx.EVT_BUTTON, self._on_enroll_file)
+        enroll_row.Add(self.vp_enroll_file_button, 0, wx.RIGHT, 4)
+        self.vp_enroll_mic_button = wx.Button(page, label="マイクで 20 秒登録")
+        self.vp_enroll_mic_button.Bind(wx.EVT_BUTTON, self._on_enroll_mic)
+        enroll_row.Add(self.vp_enroll_mic_button, 0, wx.RIGHT, 8)
         self.file_view = wx.RadioBox(page, label="表示", choices=["発話（話者ごとにまとめる）", "区間"])
         self.file_view.Bind(wx.EVT_RADIOBOX, lambda _event: self._show_file_text())
         self.file_text = wx.TextCtrl(page, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.HSCROLL)
@@ -228,6 +276,8 @@ class BenchmarkFrame(wx.Frame):
         sizer.Add(head, 0, wx.EXPAND | wx.ALL, 8)
         sizer.Add(self.file_summary, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
         sizer.Add(relabel_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        sizer.Add(vp_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        sizer.Add(enroll_row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
         sizer.Add(self.file_view, 0, wx.ALL, 8)
         sizer.Add(self.file_text, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         page.SetSizer(sizer)
@@ -269,6 +319,44 @@ class BenchmarkFrame(wx.Frame):
         self.live_view = wx.RadioBox(page, label="表示", choices=["発話（話者ごとにまとめる）", "区間"])
         self.live_view.Bind(wx.EVT_RADIOBOX, lambda _event: self._show_live_text(self._live_running(), True))
         self.live_text = wx.TextCtrl(page, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.HSCROLL)
+        live_vp = wx.BoxSizer(wx.HORIZONTAL)
+        live_vp.Add(
+            wx.StaticText(page, label="声紋の名前:"),
+            0,
+            wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
+            4,
+        )
+        self.live_vp_name = wx.TextCtrl(page, size=wx.Size(160, -1))
+        live_vp.Add(self.live_vp_name, 0, wx.RIGHT, 4)
+        self.live_vp_label_button = wx.Button(page, label="直前の発話をこの人にする")
+        self.live_vp_label_button.Bind(wx.EVT_BUTTON, self._on_voiceprint_label)
+        live_vp.Add(self.live_vp_label_button, 0, wx.RIGHT, 4)
+        self.live_vp_reject_button = wx.Button(page, label="この人ではない")
+        self.live_vp_reject_button.Bind(wx.EVT_BUTTON, self._on_voiceprint_reject)
+        live_vp.Add(self.live_vp_reject_button, 0, wx.RIGHT, 4)
+        self.live_vp_unlabel_button = wx.Button(page, label="名前を外す")
+        self.live_vp_unlabel_button.Bind(wx.EVT_BUTTON, self._on_voiceprint_unlabel)
+        live_vp.Add(self.live_vp_unlabel_button, 0, wx.RIGHT, 4)
+        self.live_vp_save_button = wx.Button(page, label="声紋を保存")
+        self.live_vp_save_button.Bind(wx.EVT_BUTTON, self._on_voiceprint_save)
+        live_vp.Add(self.live_vp_save_button, 0, wx.RIGHT, 8)
+        self.live_vp_status = wx.StaticText(page, label="")
+        live_vp.Add(self.live_vp_status, 1, wx.ALIGN_CENTER_VERTICAL)
+        live_enroll = wx.BoxSizer(wx.HORIZONTAL)
+        live_enroll.Add(
+            wx.StaticText(page, label="事前登録:"),
+            0,
+            wx.ALIGN_CENTER_VERTICAL | wx.RIGHT,
+            4,
+        )
+        self.live_vp_enroll_file_button = wx.Button(page, label="WAV から登録")
+        self.live_vp_enroll_file_button.Bind(wx.EVT_BUTTON, self._on_enroll_file)
+        live_enroll.Add(self.live_vp_enroll_file_button, 0, wx.RIGHT, 4)
+        self.live_vp_enroll_mic_button = wx.Button(page, label="マイクで 20 秒登録")
+        self.live_vp_enroll_mic_button.Bind(wx.EVT_BUTTON, self._on_enroll_mic)
+        live_enroll.Add(self.live_vp_enroll_mic_button, 0, wx.RIGHT, 8)
+        self.live_speakers = wx.StaticText(page, label="")
+        live_enroll.Add(self.live_speakers, 1, wx.ALIGN_CENTER_VERTICAL)
 
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(mic_row, 0, wx.EXPAND | wx.ALL, 8)
@@ -277,6 +365,8 @@ class BenchmarkFrame(wx.Frame):
         sizer.Add(buttons, 0, wx.ALL, 8)
         sizer.Add(self.live_status_label, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
         sizer.Add(self.live_verdict, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        sizer.Add(live_vp, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        sizer.Add(live_enroll, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
         sizer.Add(self.live_view, 0, wx.ALL, 8)
         sizer.Add(self.live_text, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         page.SetSizer(sizer)
@@ -439,13 +529,214 @@ class BenchmarkFrame(wx.Frame):
         if not self._guard(lambda: self.host.set_diarization(on)):
             self.diar_check.SetValue(not on)
 
+    def _on_der_profile(self, _event: wx.CommandEvent) -> None:
+        on = self.der_check.GetValue()
+        if not self._guard(lambda: self.host.set_der_profile(on)):
+            self.der_check.SetValue(not on)
+
+    def _on_voiceprint(self, _event: wx.CommandEvent) -> None:
+        on = self.vp_check.GetValue()
+        if not self._guard(lambda: self.host.set_voiceprint(on)):
+            self.vp_check.SetValue(not on)
+
+    def _last_speech_span(self) -> tuple[float, float] | None:
+        segs: list[dict[str, Any]] = []
+        if self._file_result:
+            segs = list(self._file_result.get("segments") or [])
+        if not segs:
+            segs = list(self._live_segments)
+        if not segs:
+            return None
+        last = segs[-1]
+        t0 = float(last.get("speech_t0", last.get("start") or 0))
+        t1 = float(last.get("speech_t1", last.get("end") or 0))
+        return t0, t1
+
+    def _apply_voiceprint_file(self, result: dict[str, Any]) -> None:
+        run = result.get("file")
+        if run and self._file_result:
+            self._file_result["segments"] = run.get("segments")
+            self._file_result["turns"] = run.get("turns")
+            if run.get("speakers") is not None:
+                self._file_result["speakers"] = run.get("speakers")
+            if run.get("identified_segments") is not None:
+                self._file_result["identified_segments"] = run.get(
+                    "identified_segments"
+                )
+            self._show_speakers(self._file_result)
+            self._show_file_text()
+
+    def _vp_name_value(self) -> str:
+        for widget in (self.live_vp_name, self.vp_name):
+            text = widget.GetValue().strip()
+            if text:
+                return text
+        return ""
+
+    def _set_vp_status(self, text: str) -> None:
+        self.vp_status.SetLabel(text)
+        self.live_vp_status.SetLabel(text)
+
+    def _refresh_voiceprint_views(self, result: dict[str, Any]) -> None:
+        self._apply_voiceprint_file(result)
+        job = self.host.state().get("file")
+        if job and job.get("state") == "running":
+            self._show_file_progress(job)
+        self._live_segments = []
+        self._live_turns = []
+        self._live_stable = 0
+        self._poll_live(force=True)
+
+    def _on_voiceprint_label(self, _event: wx.CommandEvent) -> None:
+        name = self._vp_name_value()
+        if not name:
+            self._set_vp_status("名前を入れてください")
+            return
+        span = self._last_speech_span()
+        if span is None:
+            self._set_vp_status("発話がありません")
+            return
+        t0, t1 = span
+        holder: dict[str, Any] = {}
+        if self._guard(
+            lambda: holder.setdefault(
+                "r", self.host.label_speaker(t0, t1, name, name)
+            )
+        ):
+            self._refresh_voiceprint_views(holder.get("r") or {})
+            self._set_vp_status(f"登録しました（{name}）")
+
+    def _on_voiceprint_reject(self, _event: wx.CommandEvent) -> None:
+        name = self._vp_name_value()
+        if not name:
+            self._set_vp_status("対象の名前を入れてください")
+            return
+        span = self._last_speech_span()
+        if span is None:
+            self._set_vp_status("発話がありません")
+            return
+        t0, t1 = span
+        holder: dict[str, Any] = {}
+        if self._guard(
+            lambda: holder.setdefault(
+                "r", self.host.reject_speaker(t0, t1, name)
+            )
+        ):
+            self._refresh_voiceprint_views(holder.get("r") or {})
+            self._set_vp_status(f"負例にしました（{name}）")
+
+    def _on_voiceprint_unlabel(self, _event: wx.CommandEvent) -> None:
+        span = self._last_speech_span()
+        if span is None:
+            self._set_vp_status("発話がありません")
+            return
+        t0, t1 = span
+        holder: dict[str, Any] = {}
+        if self._guard(
+            lambda: holder.setdefault("r", self.host.unlabel_speaker(t0, t1))
+        ):
+            self._refresh_voiceprint_views(holder.get("r") or {})
+            self._set_vp_status("名前を外しました")
+
+    def _on_voiceprint_save(self, _event: wx.CommandEvent) -> None:
+        holder: dict[str, Any] = {}
+        if self._guard(
+            lambda: holder.setdefault("r", self.host.save_voiceprints())
+        ):
+            saved = (holder.get("r") or {}).get("saved")
+            self._set_vp_status(
+                f"保存しました（{saved}）" if saved else "保存しました"
+            )
+
+    def _on_enroll_file(self, _event: wx.CommandEvent) -> None:
+        name = self._vp_name_value()
+        if not name:
+            self._set_vp_status("名前を入れてください")
+            return
+        with wx.FileDialog(
+            self,
+            "声紋を登録する音声",
+            wildcard=_AUDIO_WILDCARD,
+            style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST,
+        ) as dialog:
+            if dialog.ShowModal() != wx.ID_OK:
+                return
+            path = Path(dialog.GetPath())
+        holder: dict[str, Any] = {}
+        if self._guard(
+            lambda: holder.setdefault(
+                "r", self.host.enroll_file(path, name, name)
+            )
+        ):
+            result = holder.get("r") or {}
+            sec = result.get("seconds")
+            extra = f"、{sec} 秒" if sec is not None else ""
+            self._set_vp_status(f"事前登録しました（{name}{extra}）")
+
+    def _on_enroll_mic(self, _event: wx.CommandEvent) -> None:
+        name = self._vp_name_value()
+        if not name:
+            self._set_vp_status("名前を入れてください")
+            return
+        self._set_vp_status("マイクで 20 秒録音しています…")
+
+        def work() -> None:
+            try:
+                result = self.host.enroll_from_mic(
+                    name, seconds=20.0, device=self._mic()
+                )
+                sec = result.get("seconds")
+                extra = f"、{sec} 秒" if sec is not None else ""
+                msg = f"事前登録しました（{name}{extra}）"
+                self._call_after(lambda: self._set_vp_status(msg))
+            except _HANDLED as exc:
+                message = str(exc)
+                self._call_after(lambda: self.alert(message))
+            except Exception as exc:  # noqa: BLE001
+                message = f"{type(exc).__name__}: {exc}"
+                self._call_after(lambda: self.alert(message))
+
+        threading.Thread(
+            target=work, name="wds-bench-enroll", daemon=True
+        ).start()
+
     def _show_diarization(self, state: dict[str, Any]) -> None:
         engine = state.get("engine") or {}
         busy = state.get("busy")
+        idle = busy not in ("file", "live") and not engine.get("loading")
         self.diar_check.SetValue(bool(engine.get("diarization")))
         self.diar_check.Enable(
-            bool(engine.get("diarization_switchable")) and busy not in ("file", "live") and not engine.get("loading")
+            bool(engine.get("diarization_switchable")) and idle
         )
+        self.der_check.SetValue(bool(engine.get("der_profile")))
+        self.der_check.Enable(
+            bool(engine.get("der_profile_switchable")) and idle
+        )
+        self.vp_check.SetValue(bool(engine.get("voiceprint")))
+        self.vp_check.Enable(
+            bool(engine.get("voiceprint_switchable")) and idle
+        )
+        vp_on = bool(engine.get("voiceprint"))
+        for widget in (
+            self.vp_name,
+            self.vp_label_button,
+            self.vp_reject_button,
+            self.vp_unlabel_button,
+            self.vp_save_button,
+            self.vp_enroll_file_button,
+            self.live_vp_name,
+            self.live_vp_label_button,
+            self.live_vp_reject_button,
+            self.live_vp_unlabel_button,
+            self.live_vp_save_button,
+            self.live_vp_enroll_file_button,
+        ):
+            widget.Enable(vp_on)
+        mic_ok = vp_on and busy != "live"
+        self.vp_enroll_mic_button.Enable(mic_ok)
+        self.live_vp_enroll_mic_button.Enable(mic_ok)
+        if not engine.get("voiceprint"):
+            self._set_vp_status("声紋識別が OFF です")
 
     def _on_file_relabel(self, _event: wx.CommandEvent) -> None:
         n = int(self.file_num_speakers.GetValue())
@@ -458,7 +749,13 @@ class BenchmarkFrame(wx.Frame):
     def _show_speakers(self, result: dict[str, Any]) -> None:
         n = result.get("speakers")
         k = int(result.get("num_speakers") or 0)
-        self.file_speakers.SetLabel("" if n is None else f"話者 {n} 人" + (f"（{k} 人指定）" if k else "（自動）"))
+        identified = int(result.get("identified_segments") or 0)
+        text = ""
+        if n is not None:
+            text = f"話者 {n} 人" + (f"（{k} 人指定）" if k else "（自動）")
+            if identified:
+                text += f"・声紋で確定 {identified} 区間"
+        self.file_speakers.SetLabel(text)
 
     def _on_file_pause(self, _event: wx.CommandEvent) -> None:
         self._guard(self.host.resume_file if self._file_paused else self.host.pause_file)
@@ -691,9 +988,15 @@ class BenchmarkFrame(wx.Frame):
             if result.get("stopped")
             else f"{job['name']} の処理が終わりました。"
         )
+        extra = []
+        if result.get("speakers"):
+            extra.append(f"話者 {result.get('speakers')} 人")
+        if result.get("identified_segments"):
+            extra.append(f"声紋で確定 {result.get('identified_segments')} 区間")
         lines = [
             f"音声 {seconds_text(result.get('audio_seconds'))}・処理 {seconds_text(result.get('processing_seconds'))}"
-            f"・RTF {rtf:.2f}（{'実時間より速い' if rtf <= 1 else '実時間より遅い'}）・ASR デバイス {result.get('asr_device', '-')}",
+            f"・RTF {rtf:.2f}（{'実時間より速い' if rtf <= 1 else '実時間より遅い'}）・ASR デバイス {result.get('asr_device', '-')}"
+            + (("・" + "・".join(extra)) if extra else ""),
         ]
         if result.get("stages"):
             lines.append("工程ごとの時間: " + stage_summary(result["stages"]))
@@ -746,6 +1049,14 @@ class BenchmarkFrame(wx.Frame):
         self.pause_button.SetLabel("再開" if self._live_paused else "一時停止")
         labels = {"done": "停止しました", "failed": f"失敗しました: {state.get('error') or ''}"}
         self.live_status_label.SetLabel(labels.get(str(live), "") or live_status(state))
+        speakers = state.get("speakers")
+        identified = state.get("identified_segments")
+        bits = []
+        if speakers:
+            bits.append(f"話者 {speakers} 人")
+        if identified:
+            bits.append(f"声紋で確定 {identified} 区間")
+        self.live_speakers.SetLabel("・".join(bits))
         self._show_live_text(running, force)
         if live in ("done", "failed"):
             self._show_live_verdict()

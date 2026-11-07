@@ -12,6 +12,7 @@
 #include "engine_options.hpp"
 #include "llm_context.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
+#include "sherpa_embed_asr/voiceprint.hpp"
 
 #ifndef SHERPA_EMBED_ASR_HAS_SHERPA
 #define SHERPA_EMBED_ASR_HAS_SHERPA 0
@@ -275,7 +276,31 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     dopt.sample_rate = kSampleRate;
     dopt.embedding_model = impl_->opt.embedding_model;
     dopt.segmentation_model = impl_->opt.segmentation_model;
-    diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
+    VoiceprintOptions vp;
+    vp.backend = impl_->opt.diarization_backend;
+    vp.bundle = impl_->opt.voiceprint_bundle;
+    vp.store = impl_->opt.voiceprint_store;
+    vp.calibration = impl_->opt.voiceprint_calibration;
+    vp.policy = impl_->opt.voiceprint_policy.empty() ? "strict"
+                                                     : impl_->opt.voiceprint_policy;
+    vp.pin_identified = impl_->opt.voiceprint_pin_identified;
+    vp.link_unverified = impl_->opt.voiceprint_link_unverified;
+    vp.create_store = impl_->opt.voiceprint_create_store;
+    vp.promote_min_sec = impl_->opt.voiceprint_promote_min_sec;
+    vp.promote_every_sec = impl_->opt.voiceprint_promote_every_sec;
+    const char* oed_prof = std::getenv("OED_PROFILES");
+    const bool have_files =
+        !vp.bundle.empty() || !vp.store.empty() || (oed_prof && *oed_prof);
+    if (VoiceprintBackendOn(vp.backend) && (have_files || vp.create_store)) {
+      try {
+        diarizer_ = std::make_unique<IdentifyingClusterer>(dopt, vp, &warn);
+      } catch (const std::exception& exc) {
+        warn += std::string("voiceprint_failed: ") + exc.what() + "; ";
+        diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
+      }
+    } else {
+      diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
+    }
     diarizer_->SetDeferSoftCap(true); /* merge after retraction (FinalizeAudio) */
     diarizer_->LoadModels(&warn);
   } else {
@@ -649,6 +674,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   }
   ev.char_times = abs_times.empty() ? nullptr : abs_times.data();
   ev.char_count = static_cast<int32_t>(abs_times.size());
+  FillIdentity(&ev, speech_t0, speech_t1, spk);
   tseg.start = speech_t0;
   tseg.end = speech_t1;
   tseg.text = text;
@@ -1344,6 +1370,128 @@ int32_t Engine::Relabel(int32_t num_speakers) {
   const std::vector<RelabelSegment> segs = diarizer_->Relabel(num_speakers);
   EmitRelabel(segs, true);
   return static_cast<int32_t>(segs.size());
+}
+
+void Engine::FillIdentity(AsrEvent* ev, double t0, double t1,
+                          const std::string& spk) {
+  ev->speaker_status = nullptr;
+  ev->speaker_assignment = nullptr;
+  ev->speaker_name = nullptr;
+  ev->speaker_confidence = 0.0;
+  ev->speaker_candidates = nullptr;
+  if (!diarizer_ || !diarizer_->VoiceprintEnabled()) return;
+  const SpeakerIdentity id = diarizer_->SpeakerInfo(t0, t1, spk);
+  ev_spk_status_ = id.status;
+  ev_spk_assign_ = id.assignment;
+  ev_spk_name_ = id.name;
+  ev_spk_cands_ = id.candidates_json;
+  if (!ev_spk_status_.empty()) ev->speaker_status = ev_spk_status_.c_str();
+  if (!ev_spk_assign_.empty()) ev->speaker_assignment = ev_spk_assign_.c_str();
+  if (!ev_spk_name_.empty()) ev->speaker_name = ev_spk_name_.c_str();
+  ev->speaker_confidence = id.confidence;
+  if (!ev_spk_cands_.empty()) ev->speaker_candidates = ev_spk_cands_.c_str();
+}
+
+bool Engine::VoiceprintAvailable() const {
+  return diarizer_ && diarizer_->VoiceprintEnabled();
+}
+
+int32_t Engine::LabelSpeaker(double t0, double t1, const char* speaker_id,
+                             const char* display_name) {
+  if (!diarizer_) {
+    last_error_ = "diarization off";
+    return -1;
+  }
+  Drain();
+  auto lock = WorkLock();
+  std::string err;
+  const auto segs = diarizer_->LabelSpeaker(
+      t0, t1, speaker_id ? speaker_id : "",
+      display_name ? display_name : "", &err);
+  if (!err.empty() && segs.empty()) {
+    last_error_ = err;
+    return -1;
+  }
+  EmitRelabel(segs, false);
+  return static_cast<int32_t>(segs.size());
+}
+
+int32_t Engine::RejectSpeaker(double t0, double t1, const char* speaker_id) {
+  if (!diarizer_) {
+    last_error_ = "diarization off";
+    return -1;
+  }
+  Drain();
+  auto lock = WorkLock();
+  std::string err;
+  const auto segs =
+      diarizer_->RejectSpeaker(t0, t1, speaker_id ? speaker_id : "", &err);
+  if (!err.empty() && segs.empty()) {
+    last_error_ = err;
+    return -1;
+  }
+  EmitRelabel(segs, false);
+  return static_cast<int32_t>(segs.size());
+}
+
+int32_t Engine::UnlabelSpeaker(double t0, double t1) {
+  if (!diarizer_) {
+    last_error_ = "diarization off";
+    return -1;
+  }
+  Drain();
+  auto lock = WorkLock();
+  std::string err;
+  const auto segs = diarizer_->UnlabelSpeaker(t0, t1, &err);
+  if (!err.empty() && segs.empty()) {
+    last_error_ = err;
+    return -1;
+  }
+  EmitRelabel(segs, false);
+  return static_cast<int32_t>(segs.size());
+}
+
+std::string Engine::VoiceprintSuggestJson(int32_t k) const {
+  auto lock = WorkLock();
+  return diarizer_ ? diarizer_->SuggestJson(k) : "[]";
+}
+
+bool Engine::SaveVoiceprint(const std::string& path) {
+  if (!diarizer_) {
+    last_error_ = "diarization off";
+    return false;
+  }
+  auto lock = WorkLock();
+  std::string err;
+  if (!diarizer_->SaveVoiceprint(path, &err)) {
+    last_error_ = err.empty() ? "voiceprint save failed" : err;
+    return false;
+  }
+  return true;
+}
+
+std::string Engine::VoiceprintProfilesJson() const {
+  auto lock = WorkLock();
+  return diarizer_ ? diarizer_->ProfilesJson() : "[]";
+}
+
+int32_t Engine::EnrollSpeaker(const float* samples, int32_t n,
+                              const char* speaker_id,
+                              const char* display_name) {
+  if (!diarizer_) {
+    last_error_ = "diarization off";
+    return -1;
+  }
+  auto lock = WorkLock();
+  std::string err;
+  const int32_t added = diarizer_->EnrollSpeaker(
+      samples, n, speaker_id ? speaker_id : "",
+      display_name ? display_name : "", &err);
+  if (added < 0) {
+    last_error_ = err.empty() ? "enroll failed" : err;
+    return -1;
+  }
+  return added;
 }
 
 bool Engine::ExportTranscript(const std::string& fmt, std::string* out) const {

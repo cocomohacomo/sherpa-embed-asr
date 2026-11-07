@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 
@@ -16,11 +16,14 @@ from .options import Embedder, DiarizationConfig, SpeakerPiece, SegmentAnalysis,
 from .audio import _trim_pieces, _merge_adjacent, _l2_normalize, _band_energy_fingerprint
 from .change import _ChangeMixin
 from .overlap import _OverlapMixin
+from .refine import _RefineMixin
 from .relabel import _RelabelMixin
 
 
 @dataclass
-class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
+class OnlineSpeakerClusterer(
+    _RelabelMixin, _ChangeMixin, _OverlapMixin, _RefineMixin
+):
     """Cosine online clustering → anonymous ``spk_N`` (unbounded)."""
 
     config: DiarizationConfig = field(default_factory=DiarizationConfig)
@@ -31,6 +34,9 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
     _last_end: float = field(default=-1e9, init=False)
     _dim: int = field(default=0, init=False)
     _embedder: Optional[Embedder] = field(default=None, init=False, repr=False)
+    _embedder_many: Optional[
+        Callable[[Sequence[np.ndarray], int], Sequence[np.ndarray]]
+    ] = field(default=None, init=False, repr=False)
     _segmenter: Optional[object] = field(default=None, init=False, repr=False)
     # Phase 17: labeled pieces [t0, t1, emb, spk, micro] + micro-cluster sums.
     _history: list = field(default_factory=list, init=False, repr=False)
@@ -198,8 +204,10 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
         t0: float,
         sample_rate: Optional[int] = None,
     ) -> list[SpeakerPiece]:
-        """Split a VAD segment at speaker changes and label each piece.
+        """Split PCM at speaker changes and label each piece (tests / tools).
 
+        This is **not** user voiceprint naming. The live pipeline calls
+        :meth:`analyze` then :meth:`label_analyzed` and never this method.
         ``t0`` is the absolute start time of ``pcm``. Returned sample
         offsets are relative to ``pcm`` and tile it contiguously.
         """
@@ -210,7 +218,7 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
         pcm: Sequence[float] | np.ndarray,
         sample_rate: Optional[int] = None,
     ) -> "SegmentAnalysis":
-        """Stateless half of :meth:`label_segment` (thread-safe).
+        """Stateless half of live labeling (thread-safe).
 
         Window embeddings, change points, piece embeddings and the
         segmentation frames depend only on the audio, so they can run on a
@@ -269,6 +277,10 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
                 pass
         if self.config.trim_silence_db > 0:
             out = _trim_pieces(audio, sr, out, self.config.trim_silence_db)
+        if analysis.seg_classes is not None and (
+            self.config.frame_refine or self.config.seg_change_split
+        ):
+            out = self._frame_refine(analysis, t0, out)
         return out
 
     def _record(self, emb: Optional[np.ndarray], t0: float, t1: float, spk: str) -> None:
@@ -313,8 +325,24 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
             return np.zeros(0, dtype=np.float32)
         return _band_energy_fingerprint(audio, self.config.sample_rate)
 
+    def embed_many(
+        self, clips: Sequence[np.ndarray]
+    ) -> list[np.ndarray]:
+        """L2-normalized embedding for each clip (empty → skip)."""
+        many = self._embedder_many
+        if many is not None and clips:
+            try:
+                raw = many(clips, self.config.sample_rate)
+                return [
+                    _l2_normalize(np.asarray(vec, dtype=np.float32))
+                    for vec in raw
+                ]
+            except Exception:  # noqa: BLE001
+                pass
+        return [self.embed(clip) for clip in clips]
+
     def try_load_embedding_model(self, path: str | Path) -> bool:
-        """Best-effort load sherpa-onnx speaker embedding model."""
+        """Load CAM++ via sherpa-onnx (one ORT). ``embedder=ort`` is ignored."""
         path = Path(path)
         if not path.is_file():
             return False
@@ -328,17 +356,31 @@ class OnlineSpeakerClusterer(_RelabelMixin, _ChangeMixin, _OverlapMixin):
             )
             extractor = sherpa_onnx.SpeakerEmbeddingExtractor(config)
 
-            def _run(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+            def _run_one(
+                stream_audio: np.ndarray, sample_rate: int
+            ) -> np.ndarray:
                 stream = extractor.create_stream()
-                stream.accept_waveform(sample_rate, audio)
+                stream.accept_waveform(sample_rate, stream_audio)
                 stream.input_finished()
-                return np.asarray(extractor.compute(stream), dtype=np.float32)
+                return np.asarray(
+                    extractor.compute(stream), dtype=np.float32
+                )
 
-            self._embedder = _run
+            def _run_many(
+                clips: Sequence[np.ndarray], sample_rate: int
+            ) -> list[np.ndarray]:
+                # sherpa-onnx has no compute_batch; keep one extractor and
+                # create_stream+compute per window (true ONNX batch would
+                # need a second ORT session).
+                return [_run_one(clip, sample_rate) for clip in clips]
+
+            self._embedder = _run_one
+            self._embedder_many = _run_many
             self.config.embedding_model = str(path)
             return True
         except Exception:  # noqa: BLE001
             self._embedder = None
+            self._embedder_many = None
             return False
 
     def _similarities(self, emb: np.ndarray) -> np.ndarray:

@@ -62,7 +62,7 @@ def test_menu_shows_requirements_then_quits(host: EngineHost) -> None:
     text = out.getvalue()
     assert "sherpa-embed-asr ベンチマーク（コンソール版）" in text
     assert "== 動作条件:" in text and "== この PC" in text
-    assert "0〜9 の番号か d を入れてください。" in text
+    assert "0〜9 の番号か d / v / p / n を入れてください。" in text
     assert "終了しています" in text
 
 

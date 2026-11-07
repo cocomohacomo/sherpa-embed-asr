@@ -36,7 +36,13 @@ from whisper_diarization_suite.turns import (
     TurnOptions,
     merge_speaker_turns,
 )
-from whisper_diarization_suite.types import FileCancelled, FileControl, TranscriptResult, TranscriptSegment
+from whisper_diarization_suite.types import (
+    FileCancelled,
+    FileControl,
+    TranscriptResult,
+    TranscriptSegment,
+    identification_counts,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -56,6 +62,8 @@ _CLOSE_WHILE_LOADING_SECONDS = 2.0
 MAX_EVENTS = 200
 # リアルタイムの判定: 遅れがこれを超えたら「追いついていない」。
 LAG_LIMIT_SECONDS = 30.0
+# 事前の声紋登録（マイク）の推奨秒数。
+ENROLL_SECONDS = 20.0
 # 画面から変えられる発話のまとめ方（TurnOptions の項目）と、秒の上限。
 _TURN_NUMBERS = ("max_gap_seconds", "max_turn_seconds", "backchannel_seconds")
 _TURN_FLAGS = ("merge_unknown", "absorb_backchannel")
@@ -70,12 +78,26 @@ PipelineFactory = Callable[[str], RealtimePipeline]
 StreamFactory = Callable[[int | str | None], CaptureStream]
 
 
-def default_pipeline_factory(device: str) -> RealtimePipeline:
-    """sherpa-embed-asr 既定: JA Zipformer (+ OpenVINO EP when available)."""
+def default_pipeline_factory(
+    device: str,
+    *,
+    enable_diarization: bool | None = None,
+    enable_voiceprint: bool | None = None,
+    der_profile: bool | None = None,
+) -> RealtimePipeline:
+    """sherpa-embed-asr 既定: JA Zipformer (+ OpenVINO EP when available).
+
+    Phase 20 の声紋 / 会議向け閾値もキーワードで渡す（画面の切替用）。
+    """
     # Import from distro benchmark root (sibling of whisper_diarization_suite/).
     from zipformer_pipeline import zipformer_pipeline_factory
 
-    return zipformer_pipeline_factory(device)
+    return zipformer_pipeline_factory(
+        device,
+        enable_diarization=enable_diarization,
+        enable_voiceprint=enable_voiceprint,
+        der_profile=der_profile,
+    )
 
 
 def default_stream_factory(device: int | str | None) -> CaptureStream:
@@ -87,6 +109,13 @@ def default_stream_factory(device: int | str | None) -> CaptureStream:
 
 def _now() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def _attach_identification(
+    run: dict[str, Any], segments: Sequence[TranscriptSegment]
+) -> None:
+    """Copy speaker / voiceprint counts onto a file or live run dict."""
+    run.update(identification_counts(segments))
 
 
 def _stages(times: StageTimes) -> dict[str, float]:
@@ -127,6 +156,7 @@ class _Live:
     device: int | str | None
     started_at: str
     started: float = field(default_factory=time.monotonic)
+    ended: float | None = None
     state: str = "running"  # running / stopping / done / failed
     error: str | None = None
     segments: list[TranscriptSegment] = field(default_factory=list)
@@ -162,6 +192,8 @@ class EngineHost:
         idle_stop_seconds: float = IDLE_STOP_SECONDS,
         sample_rate: int = 16000,
         diarization: bool | None = None,
+        voiceprint: bool | None = None,
+        der_profile: bool | None = None,
     ) -> None:
         if system_info is None:
             from whisper_diarization_suite.benchmark.sysinfo import collect_system_info
@@ -170,6 +202,10 @@ class EngineHost:
         self._pipeline_factory = pipeline_factory
         # 話者分離 ON / OFF（None = パイプライン任せ）。切り替えると読み直す。
         self._diarization = diarization
+        self._voiceprint = voiceprint
+        self._der_profile = der_profile
+        if self._voiceprint:
+            self._diarization = True
         self._stream_factory = stream_factory
         # None ならマイク（LiveTranscriber が開く）。テストでは偽の音源を渡す。
         self._live_stream_factory = live_stream_factory
@@ -188,6 +224,7 @@ class EngineHost:
         self._warmup_breakdown: dict[str, float] = {}
         self._loads: list[dict[str, Any]] = []
         self._file: _FileJob | None = None
+        self._file_thread: threading.Thread | None = None
         self._live: _Live | None = None
         self._mictest: _MicTest | None = None
         self._runs: list[dict[str, Any]] = []
@@ -327,18 +364,124 @@ class EngineHost:
             if self._switching or (self._loading is not None and not self._loading.done()):
                 raise BusyError("モデルを読み込んでいます。終わってから切り替えてください。")
             self._diarization = bool(on)
+            if not on:
+                self._voiceprint = False
             device = self._device
         self._event("diarization", "話者分離 " + ("ON" if on else "OFF") + " で読み直します。", "benchmark")
         self.load(device)
         return {"ok": True, "diarization": bool(on)}
+
+    @property
+    def voiceprint_switchable(self) -> bool:
+        return _accepts(self._pipeline_factory, "enable_voiceprint")
+
+    @property
+    def der_profile_switchable(self) -> bool:
+        return _accepts(self._pipeline_factory, "der_profile")
+
+    def _current_engine_kind(self) -> str:
+        pipeline = self._pipeline
+        if pipeline is None:
+            return ""
+        return str(getattr(pipeline, "engine_kind", "") or "")
+
+    def set_voiceprint(self, on: bool) -> dict[str, Any]:
+        """声紋識別を ON / OFF にしてエンジンを読み直す。
+
+        native のまま ``backend=native``。C++ ライブラリが無いときだけ
+        Python / oed になる。
+        """
+        if not self.voiceprint_switchable:
+            raise BusyError("このエンジンは声紋識別の切り替えに対応していません。")
+        if on:
+            try:
+                from zipformer_pipeline import voiceprint_available
+
+                avail = voiceprint_available()
+            except Exception as exc:  # noqa: BLE001
+                avail = {"ok": False, "reason": str(exc)}
+            if not avail.get("ok"):
+                raise BusyError(
+                    "声紋識別を使えません"
+                    + (f"（{avail.get('reason')}）" if avail.get("reason") else "。")
+                    + " C++ ライブラリをビルドするか、隣接の"
+                    " onnx-embed-diarization を入れてください。"
+                )
+        with self._lock:
+            self._refuse_if_transcribing()
+            if self._switching or (
+                self._loading is not None and not self._loading.done()
+            ):
+                raise BusyError(
+                    "モデルを読み込んでいます。終わってから切り替えてください。"
+                )
+            self._voiceprint = bool(on)
+            if on:
+                self._diarization = True
+            device = self._device
+        message = (
+            "声紋識別を " + ("ON" if on else "OFF") + " にして読み直します。"
+        )
+        self._event("voiceprint", message, "benchmark")
+        self.load(device)
+        return {
+            "ok": True,
+            "voiceprint": bool(on),
+            "diarization": bool(self._diarization),
+        }
+
+    def set_der_profile(self, on: bool) -> dict[str, Any]:
+        """Phase 20 会議向け閾値（change 0.40 / absorb 0.08）で読み直す。"""
+        if not self.der_profile_switchable:
+            raise BusyError("このエンジンは会議向け閾値の切り替えに対応していません。")
+        with self._lock:
+            self._refuse_if_transcribing()
+            if self._switching or (
+                self._loading is not None and not self._loading.done()
+            ):
+                raise BusyError(
+                    "モデルを読み込んでいます。終わってから切り替えてください。"
+                )
+            self._der_profile = bool(on)
+            if on:
+                self._diarization = True
+            device = self._device
+        self._event(
+            "der_profile",
+            "会議向け閾値を " + ("ON" if on else "OFF") + " にして読み直します。",
+            "benchmark",
+        )
+        self.load(device)
+        return {
+            "ok": True,
+            "der_profile": bool(on),
+            "diarization": bool(self._diarization),
+        }
+
+    def _factory_kwargs(self) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {}
+        if self._diarization is not None and _accepts(
+            self._pipeline_factory, "enable_diarization"
+        ):
+            kwargs["enable_diarization"] = self._diarization
+        if self._voiceprint is not None and _accepts(
+            self._pipeline_factory, "enable_voiceprint"
+        ):
+            kwargs["enable_voiceprint"] = self._voiceprint
+        if self._der_profile is not None and _accepts(
+            self._pipeline_factory, "der_profile"
+        ):
+            kwargs["der_profile"] = self._der_profile
+        return kwargs
 
     def _switch(self, old: RealtimePipeline | None, device: str) -> None:
         if old is not None:
             old.close()
         started = self._load_started
         try:
-            if self._diarization is not None and _accepts(self._pipeline_factory, "enable_diarization"):
-                pipeline = self._pipeline_factory(device, enable_diarization=self._diarization)  # type: ignore[call-arg]
+            kwargs = self._factory_kwargs()
+            if kwargs:
+                pipeline = self._pipeline_factory(device, **kwargs)  # type: ignore[call-arg]
             else:
                 pipeline = self._pipeline_factory(device)
         except Exception as exc:  # noqa: BLE001 - 欠落なども画面に出す
@@ -420,9 +563,14 @@ class EngineHost:
             job = _FileJob(name=name)
             job.controllable = "control" in inspect.signature(pipeline.transcribe_file).parameters
             self._file = job
-        threading.Thread(
-            target=self._run_file, args=(pipeline, job, path, remove), name="wds-bench-file", daemon=True
-        ).start()
+            thread = threading.Thread(
+                target=self._run_file,
+                args=(pipeline, job, path, remove),
+                name="wds-bench-file",
+                daemon=True,
+            )
+            self._file_thread = thread
+        thread.start()
 
     def _file_progress(self, job: _FileJob, event: Mapping[str, Any]) -> None:
         """Apply one partial/final progress event onto the active file job."""
@@ -499,13 +647,13 @@ class EngineHost:
                 "stages": _stages(stats),
                 "warnings": list(result.warnings),
                 "stopped": bool(getattr(result, "stopped", False)),
-                "speakers": len({s.speaker for s in result.segments if s.speaker}),
                 "num_speakers": 0,
                 "total_audio_seconds": round(float(getattr(result, "total_audio_seconds", 0.0) or 0.0), 2),
                 "segments": [segment.to_dict() for segment in result.segments],
                 "turns": _turn_dicts(merge_speaker_turns(result.segments, self._turn_options)),
                 "text": result.text,
             }
+            _attach_identification(job.run, result.segments)
             self._runs.append(job.run)
 
     def _running_file(self) -> _FileJob:
@@ -559,13 +707,241 @@ class EngineHost:
             run["turns"] = _turn_dicts(merge_speaker_turns(segments, self._turn_options))
             run["text"] = "".join(s.text for s in segments)
             run["num_speakers"] = n
-            run["speakers"] = len({s.speaker for s in segments if s.speaker})
+            _attach_identification(run, segments)
             self._event(
                 "file_relabel",
                 f"話者を振り直しました（{'自動' if n == 0 else f'{n} 人指定'} → {run['speakers']} 人）",
                 "benchmark",
             )
             return dict(run)
+
+    def _voiceprint_from_pipeline(self) -> dict[str, Any]:
+        pipeline = self._pipeline
+        fn = getattr(pipeline, "voiceprint_state", None)
+        if not callable(fn):
+            return {
+                "enabled": bool(self._voiceprint),
+                "available": False,
+                "profiles": [],
+                "suggestions": [],
+            }
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 — UI still polls
+            return {
+                "enabled": bool(self._voiceprint),
+                "available": False,
+                "reason": str(exc),
+                "profiles": [],
+                "suggestions": [],
+            }
+
+    def _refresh_file_from_pipeline(
+        self, pipeline: RealtimePipeline
+    ) -> dict[str, Any] | None:
+        shown = getattr(pipeline, "file_segments", None)
+        if not callable(shown):
+            return None
+        segs = shown()
+        if segs is None:
+            return None
+        job = self._file
+        if job is None:
+            return None
+        job.segments = list(segs)
+        payload: dict[str, Any] = {
+            "segments": [segment.to_dict() for segment in segs],
+            "turns": _turn_dicts(
+                merge_speaker_turns(segs, self._turn_options)
+            ),
+        }
+        _attach_identification(payload, segs)
+        run = job.run
+        if run is not None:
+            run["segments"] = payload["segments"]
+            run["turns"] = payload["turns"]
+            _attach_identification(run, segs)
+            return dict(run)
+        return payload
+
+    def _file_voiceprint_payload(
+        self, run: dict[str, Any]
+    ) -> dict[str, Any]:
+        return {
+            "speakers": run.get("speakers"),
+            "identified_segments": run.get("identified_segments"),
+            "identified_speakers": run.get("identified_speakers"),
+            "segments": run.get("segments"),
+            "turns": run.get("turns"),
+        }
+
+    def label_speaker(
+        self,
+        t0: float,
+        t1: float,
+        speaker_id: str,
+        display_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Name the piece overlapping ``[t0, t1]`` (Phase 20 voiceprint)."""
+        sid = str(speaker_id or "").strip()
+        if not sid:
+            raise ValueError("話者の名前を入れてください。")
+        with self._lock:
+            pipeline = self._ready_pipeline()
+            label = getattr(pipeline, "label_speaker", None)
+            if not callable(label):
+                raise BusyError("声紋の登録に対応していません。")
+        try:
+            result = label(t0, t1, sid, display_name)
+        except RuntimeError as exc:
+            raise BusyError(str(exc)) from exc
+        with self._lock:
+            run = self._refresh_file_from_pipeline(pipeline)
+            if run is not None:
+                result["file"] = self._file_voiceprint_payload(run)
+            self._event("voiceprint_label", f"声紋を登録しました（{sid}）", "benchmark")
+        return result
+
+    def reject_speaker(
+        self, t0: float, t1: float, speaker_id: str
+    ) -> dict[str, Any]:
+        """This piece is not ``speaker_id``."""
+        with self._lock:
+            pipeline = self._ready_pipeline()
+            reject = getattr(pipeline, "reject_speaker", None)
+            if not callable(reject):
+                raise BusyError("声紋の訂正に対応していません。")
+        try:
+            result = reject(t0, t1, speaker_id)
+        except RuntimeError as exc:
+            raise BusyError(str(exc)) from exc
+        with self._lock:
+            run = self._refresh_file_from_pipeline(pipeline)
+            if run is not None:
+                result["file"] = self._file_voiceprint_payload(run)
+        return result
+
+    def unlabel_speaker(self, t0: float, t1: float) -> dict[str, Any]:
+        """Drop the user name on the piece overlapping ``[t0, t1]``."""
+        with self._lock:
+            pipeline = self._ready_pipeline()
+            unlabel = getattr(pipeline, "unlabel_speaker", None)
+            if not callable(unlabel):
+                raise BusyError("声紋の取り消しに対応していません。")
+        try:
+            result = unlabel(t0, t1)
+        except RuntimeError as exc:
+            raise BusyError(str(exc)) from exc
+        with self._lock:
+            run = self._refresh_file_from_pipeline(pipeline)
+            if run is not None:
+                result["file"] = self._file_voiceprint_payload(run)
+        return result
+
+    def save_voiceprints(self) -> dict[str, Any]:
+        """Persist enrolled voiceprints to disk."""
+        with self._lock:
+            pipeline = self._ready_pipeline()
+            save = getattr(pipeline, "save_voiceprints", None)
+            if not callable(save):
+                raise BusyError("声紋の保存に対応していません。")
+        try:
+            return save()
+        except RuntimeError as exc:
+            raise BusyError(str(exc)) from exc
+
+    def enroll_file(
+        self,
+        path: Path,
+        speaker_id: str,
+        display_name: str | None = None,
+        *,
+        remove: bool = False,
+    ) -> dict[str, Any]:
+        """Pre-enroll from an audio file (allowed during file / live ASR)."""
+        sid = str(speaker_id or "").strip()
+        if not sid:
+            raise ValueError("話者の名前を入れてください。")
+        with self._lock:
+            pipeline = self._ready_pipeline()
+            enroll = getattr(pipeline, "enroll_file", None)
+            if not callable(enroll):
+                raise BusyError("声紋の事前登録に対応していません。")
+        try:
+            result = enroll(path, sid, display_name or sid)
+        except RuntimeError as exc:
+            raise BusyError(str(exc)) from exc
+        finally:
+            if remove:
+                path.unlink(missing_ok=True)
+        self._event(
+            "voiceprint_enroll",
+            f"声紋を事前登録しました（{sid}）",
+            "benchmark",
+        )
+        return result
+
+    def enroll_from_mic(
+        self,
+        speaker_id: str,
+        *,
+        seconds: float = ENROLL_SECONDS,
+        device: int | str | None = None,
+        display_name: str | None = None,
+    ) -> dict[str, Any]:
+        """Record ``seconds`` of mic audio and pre-enroll that speaker."""
+        sid = str(speaker_id or "").strip()
+        if not sid:
+            raise ValueError("話者の名前を入れてください。")
+        sec = float(seconds)
+        if sec < 0.5:
+            raise ValueError("登録時間は 0.5 秒以上にしてください。")
+        self.stop_mictest()
+        with self._lock:
+            if self._live is not None and self._live.state in (
+                "running",
+                "stopping",
+            ):
+                raise BusyError(
+                    "リアルタイムの最中はマイク登録できません。"
+                )
+            pipeline = self._ready_pipeline()
+            enroll = getattr(pipeline, "enroll_speaker", None)
+            if not callable(enroll):
+                raise BusyError("声紋の事前登録に対応していません。")
+            stream = self._stream_factory(device)
+        import numpy as np
+
+        chunks: list[Any] = []
+        stream.__enter__()
+        try:
+            stop = threading.Event()
+            deadline = time.monotonic() + sec
+            for frame in stream.frames(stop):
+                chunks.append(
+                    np.asarray(frame, dtype=np.float32).reshape(-1)
+                )
+                if time.monotonic() >= deadline:
+                    stop.set()
+                    break
+        finally:
+            try:
+                stream.__exit__(None, None, None)
+            except Exception as exc:  # noqa: BLE001
+                _log.warning("マイクを閉じられない: %r", exc)
+        if not chunks:
+            raise BusyError("マイクから音声を取れませんでした。")
+        pcm = np.concatenate(chunks)
+        try:
+            result = enroll(pcm, sid, display_name or sid)
+        except RuntimeError as exc:
+            raise BusyError(str(exc)) from exc
+        self._event(
+            "voiceprint_enroll",
+            f"マイクから声紋を事前登録しました（{sid}）",
+            "benchmark",
+        )
+        return result
 
     # --- リアルタイム --------------------------------------------------------------
 
@@ -652,6 +1028,8 @@ class EngineHost:
         with self._lock:
             live = self._running_live()
             live.state = "stopping"
+            if live.ended is None:
+                live.ended = time.monotonic()
             live.finisher = threading.Thread(
                 target=self._finish_live, args=(live,), name="wds-bench-stop", daemon=True
             )
@@ -687,6 +1065,8 @@ class EngineHost:
             result = None
         stats = None if pipeline is None else pipeline.stats
         with self._lock:
+            if live.ended is None:
+                live.ended = time.monotonic()
             live.state, live.error = ("failed" if error else "done"), error
             heard = live.transcriber.heard_seconds
             compute_rtf = None if stats is None else round(stats.rtf, 3)
@@ -720,6 +1100,7 @@ class EngineHost:
                     "text": "" if result is None else result.text,
                 }
             )
+            _attach_identification(self._runs[-1], live.segments)
 
     def live_state(self, since: int = 0, turn_since: int = 0) -> dict[str, Any]:
         """画面の問い合わせ（区間は ``since`` 番目から、発話は ``turn_since`` 番目から後だけ）。
@@ -744,6 +1125,8 @@ class EngineHost:
             confirmed = list(live.segments)
             options = self._turn_options
             running = live.state in ("running", "stopping")
+            ended_at = live.ended
+            started_at = live.started
         status = None
         try:
             status = asdict(transcriber.status())
@@ -754,10 +1137,18 @@ class EngineHost:
         # 発話は確定した区間から毎回作り直す（まとめ方を途中で変えても揃う）。
         # 録音中は、まだ伸びうる発話から後を「未確定」として送り直す。
         turns, stable = _live_turns(confirmed, options, running=running)
+        counts = identification_counts(confirmed)
         return {
             "state": live.state,
             "error": live.error,
-            "elapsed_seconds": round(time.monotonic() - live.started, 1),
+            "speakers": counts["speakers"],
+            "identified_segments": counts["identified_segments"],
+            "identified_speakers": counts["identified_speakers"],
+            "elapsed_seconds": round(
+                (ended_at if ended_at is not None else time.monotonic())
+                - started_at,
+                1,
+            ),
             "heard_seconds": round(transcriber.heard_seconds, 1),
             "paused": transcriber.paused,
             "capturing": transcriber.capturing,
@@ -874,7 +1265,7 @@ class EngineHost:
                 busy = "live"
             elif self._mictest is not None:
                 busy = "mictest"
-            return {
+            payload = {
                 "engine": {
                     "requested_device": self._device,
                     "asr_device": None if pipeline is None else pipeline.asr_device,
@@ -886,6 +1277,13 @@ class EngineHost:
                     "error": self._load_error,
                     "diarization": self._diarization,
                     "diarization_switchable": self.diarization_switchable,
+                    "voiceprint": self._voiceprint,
+                    "voiceprint_switchable": self.voiceprint_switchable,
+                    "der_profile": self._der_profile,
+                    "der_profile_switchable": self.der_profile_switchable,
+                    "engine_kind": None
+                    if pipeline is None
+                    else getattr(pipeline, "engine_kind", None),
                 },
                 "busy": busy,
                 "file": None if file_job is None else self._file_state(file_job),
@@ -895,6 +1293,12 @@ class EngineHost:
                 "turn_options": asdict(self._turn_options),
                 "turn_defaults": asdict(TurnOptions()),
             }
+        # Native voiceprint (WorkLock) must not run while holding ``_lock``:
+        # a file/live callback takes ``_lock`` from the C++ worker, and that
+        # worker already holds WorkLock — the two waits deadlock, hanging
+        # transcription and making 終了 / Ctrl+C unusable.
+        payload["engine"]["voiceprint_state"] = self._voiceprint_from_pipeline()
+        return payload
 
     def _file_state(self, job: _FileJob) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -1012,6 +1416,9 @@ class EngineHost:
             file_job = self._file
         if file_job is not None and file_job.state == "running":
             file_job.control.cancel()  # 終了時は取り消す（一時停止中でも待たない）
+        file_thread = self._file_thread
+        if file_thread is not None and file_thread.is_alive():
+            file_thread.join(min(5.0, timeout))
         self.stop_mictest()
         if live is not None and live.state == "running":
             try:

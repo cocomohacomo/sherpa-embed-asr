@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import unittest
 
 import numpy as np
@@ -9,9 +10,12 @@ import numpy as np
 from sherpa_embed_asr.diarization import (
     DiarizationConfig,
     OnlineSpeakerClusterer,
+    SegmentAnalysis,
+    SpeakerPiece,
     _l2_normalize,
 )
 from sherpa_embed_asr.pipeline import AsrHarnessConfig, PcmRing, SimulateStreamingAsr
+from sherpa_embed_asr.pipeline.jobs import _UtteranceJob
 
 SR = 16000
 
@@ -181,6 +185,72 @@ class ChangeCutPlacementTests(unittest.TestCase):
         quiet, _ = self._split(0.0, "quietest")
         self.assertEqual(len(quiet), 2)  # the old placement still splits
 
+    def test_pause_only_skips_hop_embeds_without_a_pause(self) -> None:
+        calls: list[int] = []
+
+        def counting(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+            calls.append(int(audio.size))
+            return _freq_embedder(audio, sample_rate)
+
+        c = _clusterer(change_cut="pause_only")
+        c._embedder = counting
+        pcm = _tone(250, 6.0)
+        pieces = c.label_segment(pcm, 0.0, SR)
+        self.assertEqual(len(pieces), 1)
+        self.assertEqual(calls, [pcm.size])
+
+    def test_pause_only_embeds_fewer_windows_than_the_hop_grid(self) -> None:
+        calls: list[int] = []
+
+        def counting(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+            calls.append(int(audio.size))
+            return _freq_embedder(audio, sample_rate)
+
+        c = _clusterer(
+            change_cut="pause_only",
+            change_snap_pause_sec=0.1,
+            change_snap_db=20.0,
+        )
+        c._embedder = counting
+        gap = np.zeros(int(0.3 * SR), np.float32)
+        pcm = np.concatenate([_tone(250, 3.0), gap, _tone(850, 3.0)])
+        pieces = c.label_segment(pcm, 0.0, SR)
+        self.assertEqual(len(pieces), 2)
+        win = int(c.config.change_window_sec * SR)
+        hop = max(1, int(c.config.change_hop_sec * SR))
+        n_grid = len(range(0, pcm.size - win + 1, hop))
+        if (n_grid - 1) * hop + win < pcm.size:
+            n_grid += 1
+        window_calls = sum(1 for n in calls if n == win)
+        self.assertLess(window_calls, n_grid)
+        self.assertGreater(window_calls, 0)
+
+
+class TurnCutReuseTests(unittest.TestCase):
+    def test_find_turn_cut_reuses_a_shared_window(self) -> None:
+        calls: list[tuple[int, int]] = []
+
+        def counting(audio: np.ndarray, sample_rate: int) -> np.ndarray:
+            calls.append(int(audio.size))
+            return _freq_embedder(audio, sample_rate)
+
+        c = _clusterer(change_cut="pause_only")
+        c._embedder = counting
+        win = int(1.5 * SR)
+        pause = np.zeros(int(0.3 * SR), np.float32)
+        # Pause centres ~1.5 s apart so right of the first == left of the second.
+        pcm = np.concatenate(
+            [_tone(250, 2.0), pause, _tone(250, 1.2), pause, _tone(850, 2.0)]
+        )
+        cut, checked, p_lo, p_hi = c.find_turn_cut(
+            pcm, SR, win, pcm.size - win, win, 0.5, 0.25, 30.0, -1
+        )
+        self.assertGreaterEqual(cut, 0)
+        self.assertGreater(checked, 0)
+        self.assertGreaterEqual(p_hi, p_lo)
+        self.assertLess(len(calls), 4)
+        self.assertGreaterEqual(len(calls), 2)
+
 
 class PipelineSplitTests(unittest.TestCase):
     def test_product_default_cuts_only_in_pauses(self) -> None:
@@ -236,6 +306,94 @@ class PipelineSplitTests(unittest.TestCase):
         self.assertEqual(
             sum(int(e["raw_text"]) for e in finals), audio.size
         )
+
+
+class _UserLabelClusterer:
+    """oed-style clusterer: label_segment is user naming, not PCM split."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[object, ...]] = []
+        self.speaker_count = 1
+
+    def analyze(
+        self,
+        pcm: np.ndarray,
+        sample_rate: int | None = None,
+    ) -> SegmentAnalysis:
+        audio = np.asarray(pcm, dtype=np.float32).reshape(-1)
+        self.calls.append(("analyze", int(audio.size), sample_rate))
+        n = int(audio.size)
+        return SegmentAnalysis(
+            audio, int(sample_rate or SR), [(0, n)], [None], [], None, None
+        )
+
+    def label_analyzed(
+        self, analysis: SegmentAnalysis, t0: float
+    ) -> list[SpeakerPiece]:
+        self.calls.append(("label_analyzed", t0))
+        n = int(analysis.audio.size)
+        return [SpeakerPiece(0, n, "spk_0")]
+
+    def label_segment(
+        self,
+        t0: float,
+        t1: float,
+        speaker_id: str,
+        display_name: str | None = None,
+        consent_ref: str | None = None,
+    ) -> dict:
+        del display_name, consent_ref
+        self.calls.append(("label_segment", t0, t1, speaker_id))
+        raise AssertionError("pipeline must not call user-label API")
+
+    def created_speakers(self) -> list:
+        return []
+
+
+class PipelineLabelContractTests(unittest.TestCase):
+    """Live jobs use analyze + label_analyzed, never label_segment."""
+
+    def _engine(self) -> SimulateStreamingAsr:
+        cfg = AsrHarnessConfig(enable_diarization=True, emit_partials=False)
+        return SimulateStreamingAsr(config=cfg, on_event=lambda *_: None)
+
+    def test_label_job_skips_user_label_api_without_analysis(self) -> None:
+        eng = self._engine()
+        fake = _UserLabelClusterer()
+        eng.diarizer = fake
+        pcm = _tone(250, 0.5)
+        job = _UtteranceJob(1, pcm, 0.0, 0, int(pcm.size))
+        eng._label_job(job)
+        names = [c[0] for c in fake.calls]
+        self.assertEqual(names, ["analyze", "label_analyzed"])
+        self.assertEqual(job.pieces[0].speaker, "spk_0")
+
+    def test_analyze_job_then_label_job_still_skips_user_api(self) -> None:
+        eng = self._engine()
+        fake = _UserLabelClusterer()
+        eng.diarizer = fake
+        pcm = _tone(250, 0.5)
+        job = _UtteranceJob(1, pcm, 1.0, 0, int(pcm.size))
+        eng._analyze_job(job)
+        eng._label_job(job)
+        self.assertEqual(
+            [c[0] for c in fake.calls],
+            ["analyze", "label_analyzed"],
+        )
+
+
+class HostEmbedderTests(unittest.TestCase):
+    def test_ort_flag_does_not_load_second_runtime(self) -> None:
+        """Product clusterer never imports oed Embedder for embedder=ort."""
+        c = OnlineSpeakerClusterer(DiarizationConfig(embedder="ort"))
+        self.assertFalse(hasattr(c, "_try_ort_embedder"))
+        src = inspect.getsource(
+            OnlineSpeakerClusterer.try_load_embedding_model
+        )
+        self.assertNotIn("oed", src)
+        self.assertNotIn("_try_ort_embedder", src)
+        self.assertFalse(c.try_load_embedding_model("no_such.onnx"))
+        self.assertIsNone(c._embedder)
 
 
 if __name__ == "__main__":

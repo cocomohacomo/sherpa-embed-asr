@@ -78,6 +78,9 @@ class _AsrEvent(ctypes.Structure):
         ("overlapped", ctypes.c_int32), ("backchannel", ctypes.c_int32),
         ("raw_text", ctypes.c_char_p), ("other_spk_id", ctypes.c_char_p),
         ("char_times", ctypes.POINTER(ctypes.c_double)), ("char_count", ctypes.c_int32),
+        ("speaker_status", ctypes.c_char_p), ("speaker_assignment", ctypes.c_char_p),
+        ("speaker_name", ctypes.c_char_p), ("speaker_confidence", ctypes.c_double),
+        ("speaker_candidates", ctypes.c_char_p),
     ]
 
 
@@ -212,6 +215,38 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_engine_drain.restype = ctypes.c_int
         lib.asr_engine_pending_sec.argtypes = [ctypes.c_void_p]
         lib.asr_engine_pending_sec.restype = ctypes.c_double
+        lib.asr_engine_voiceprint_available.argtypes = [ctypes.c_void_p]
+        lib.asr_engine_voiceprint_available.restype = ctypes.c_int
+        lib.asr_engine_label_speaker.argtypes = [
+            ctypes.c_void_p, ctypes.c_double, ctypes.c_double, ctypes.c_char_p, ctypes.c_char_p,
+        ]
+        lib.asr_engine_label_speaker.restype = ctypes.c_int
+        lib.asr_engine_reject_speaker.argtypes = [
+            ctypes.c_void_p, ctypes.c_double, ctypes.c_double, ctypes.c_char_p,
+        ]
+        lib.asr_engine_reject_speaker.restype = ctypes.c_int
+        lib.asr_engine_unlabel_speaker.argtypes = [
+            ctypes.c_void_p, ctypes.c_double, ctypes.c_double,
+        ]
+        lib.asr_engine_unlabel_speaker.restype = ctypes.c_int
+        lib.asr_engine_voiceprint_suggest.argtypes = [
+            ctypes.c_void_p, ctypes.c_int32, ctypes.c_char_p, ctypes.c_int32,
+        ]
+        lib.asr_engine_voiceprint_suggest.restype = ctypes.c_int
+        lib.asr_engine_voiceprint_save.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.asr_engine_voiceprint_save.restype = ctypes.c_int
+        lib.asr_engine_voiceprint_profiles.argtypes = [
+            ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32,
+        ]
+        lib.asr_engine_voiceprint_profiles.restype = ctypes.c_int
+        lib.asr_engine_enroll_speaker.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.c_int32,
+            ctypes.c_char_p,
+            ctypes.c_char_p,
+        ]
+        lib.asr_engine_enroll_speaker.restype = ctypes.c_int
         lib.asr_engine_llm_session_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
         lib.asr_engine_llm_session_json.restype = ctypes.c_int
         lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
@@ -248,6 +283,31 @@ class NativeDictionary:
             size = n + 1
 
 
+class _NativeProfile:
+    """Duck-type of python ``oed.profiles.Profile`` for the bench UI."""
+
+    def __init__(self, row: dict[str, Any]) -> None:
+        self.display_name = str(row.get("name") or row.get("id") or "")
+        self.status = str(row.get("status") or "active")
+        self._samples = int(row.get("samples") or 0)
+        self._seconds = float(row.get("seconds") or 0.0)
+
+    def active(self, _model: Any = None) -> list[Any]:
+        n = max(self._samples, 0)
+        if n <= 0:
+            return []
+        dur = self._seconds / float(n)
+        return [type("S", (), {"duration": dur})() for _ in range(n)]
+
+
+class _NativeStoreView:
+    """Duck-type of python ``ProfileStore`` (profiles listing only)."""
+
+    def __init__(self, profiles: dict[str, _NativeProfile]) -> None:
+        self.main = None
+        self.profiles = profiles
+
+
 class _NativeDiarizer:
     """Stands for the C++ clusterer (the bench checks ``diarizer is not None``)."""
 
@@ -258,6 +318,50 @@ class _NativeDiarizer:
     def speaker_count(self) -> int:
         h = self._owner._handle
         return int(self._owner._lib.asr_diarization_speaker_count(h)) if h else 0
+
+
+class _NativeVoiceprintDiarizer(_NativeDiarizer):
+    """C ABI voiceprint: same method names the bench calls on oed."""
+
+    def label_segment(
+        self,
+        t0: float,
+        t1: float,
+        speaker_id: str,
+        display_name: Optional[str] = None,
+        consent_ref: Optional[str] = None,
+    ) -> dict[str, Any]:
+        del consent_ref
+        return self._owner.label_speaker(t0, t1, speaker_id, display_name)
+
+    def reject_segment(self, t0: float, t1: float, speaker_id: str) -> dict[str, Any]:
+        return self._owner.reject_speaker(t0, t1, speaker_id)
+
+    def unlabel_segment(self, t0: float, t1: float) -> dict[str, Any]:
+        return self._owner.unlabel_speaker(t0, t1)
+
+    def suggest_labels(self, k: int = 3) -> list[dict[str, Any]]:
+        return self._owner.suggest_labels(k)
+
+    def save_store(self, path: Optional[str] = None) -> str:
+        return self._owner.save_voiceprint(path)
+
+    def enroll(
+        self,
+        store: Any,
+        speaker_id: str,
+        pcm: Any,
+        display_name: Optional[str] = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        del store, kwargs
+        return self._owner.enroll_speaker(pcm, speaker_id, display_name)
+
+    @property
+    def store(self) -> _NativeStoreView:
+        rows = self._owner.voiceprint_profiles()
+        profs = {str(r["id"]): _NativeProfile(r) for r in rows if r.get("id")}
+        return _NativeStoreView(profs)
 
 
 class NativeStreamingAsr:
@@ -384,7 +488,8 @@ class NativeStreamingAsr:
             code, _, msg = w.partition(": ")
             self._emit({"type": "metrics", "text": code.strip(), "warning": msg.strip()})
         if self.config.enable_diarization:
-            self.diarizer = _NativeDiarizer(self)
+            vp = int(self._lib.asr_engine_voiceprint_available(handle))
+            self.diarizer = _NativeVoiceprintDiarizer(self) if vp else _NativeDiarizer(self)
         codes = {w.partition(":")[0].strip() for w in warnings}
         if (self.config.punctuation or "off").lower() == "model" and "punct_model_missing" not in codes:
             self._punct_model = object()  # loaded (the bench only checks for None)
@@ -547,6 +652,113 @@ class NativeStreamingAsr:
             self._relabel_batch = []
             self._check(rc, "reset_diarization")
 
+    def label_speaker(
+        self,
+        t0: float,
+        t1: float,
+        speaker_id: str,
+        display_name: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Name the piece overlapping ``[t0, t1]`` (C ABI ``asr_engine_label_speaker``)."""
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        name = (display_name or "").encode("utf-8")
+        with self._lock:
+            before = len(self._relabel)
+            n = self._lib.asr_engine_label_speaker(
+                self._handle, float(t0), float(t1), str(speaker_id).encode("utf-8"),
+                name if display_name else None,
+            )
+            self._check(-1 if n < 0 else 0, "label_speaker")
+            rows = self._relabel[before:]
+        return {"relabel": [(r["t0"], r["t1"], r["from"], r["to"]) for r in rows], "warning": None}
+
+    def reject_speaker(self, t0: float, t1: float, speaker_id: str) -> dict[str, Any]:
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        with self._lock:
+            before = len(self._relabel)
+            n = self._lib.asr_engine_reject_speaker(
+                self._handle, float(t0), float(t1), str(speaker_id).encode("utf-8"),
+            )
+            self._check(-1 if n < 0 else 0, "reject_speaker")
+            rows = self._relabel[before:]
+        return {"relabel": [(r["t0"], r["t1"], r["from"], r["to"]) for r in rows], "warning": None}
+
+    def unlabel_speaker(self, t0: float, t1: float) -> dict[str, Any]:
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        with self._lock:
+            before = len(self._relabel)
+            n = self._lib.asr_engine_unlabel_speaker(self._handle, float(t0), float(t1))
+            self._check(-1 if n < 0 else 0, "unlabel_speaker")
+            rows = self._relabel[before:]
+        return {"relabel": [(r["t0"], r["t1"], r["from"], r["to"]) for r in rows], "warning": None}
+
+    def suggest_labels(self, k: int = 3) -> list[dict[str, Any]]:
+        if self._handle is None:
+            return []
+        text = self._read_text(self._lib.asr_engine_voiceprint_suggest, int(k))
+        if not text:
+            return []
+        try:
+            rows = json.loads(text)
+        except json.JSONDecodeError:
+            return []
+        return list(rows) if isinstance(rows, list) else []
+
+    def enroll_speaker(
+        self,
+        pcm: Any,
+        speaker_id: str,
+        display_name: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Pre-enroll from mono PCM (C ABI ``asr_engine_enroll_speaker``)."""
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        samples = np.ascontiguousarray(
+            np.asarray(pcm, dtype=np.float32).reshape(-1)
+        )
+        if samples.size == 0:
+            raise RuntimeError("enroll requires pcm")
+        name = (display_name or "").encode("utf-8")
+        with self._lock:
+            n = self._lib.asr_engine_enroll_speaker(
+                self._handle,
+                samples.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+                int(samples.size),
+                str(speaker_id).encode("utf-8"),
+                name if display_name else None,
+            )
+            self._check(-1 if n < 0 else 0, "enroll_speaker")
+        return {
+            "samples": int(n),
+            "speaker_id": str(speaker_id),
+            "display_name": display_name or speaker_id,
+        }
+
+    def save_voiceprint(self, path: Optional[str] = None) -> str:
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        dest = (path or "").encode("utf-8")
+        self._check(
+            self._lib.asr_engine_voiceprint_save(self._handle, dest if path else None),
+            "voiceprint_save",
+        )
+        return path or str(getattr(self.config, "voiceprint_store", "") or "")
+
+    def voiceprint_profiles(self) -> list[dict[str, Any]]:
+        if self._handle is None:
+            return []
+        text = self._read_text(self._lib.asr_engine_voiceprint_profiles)
+        if not text:
+            return []
+        try:
+            rows = json.loads(text)
+        except json.JSONDecodeError:
+            return []
+        return list(rows) if isinstance(rows, list) else []
+
     def relabel_speakers(self, num_speakers: int = 0) -> list[dict]:
         if self._handle is None:
             return []
@@ -570,8 +782,14 @@ class NativeStreamingAsr:
         any more, and destroy waits for it."""
         with self._lock:
             if self._handle is not None:
-                if sys.is_finalizing():
-                    self._lib.asr_engine_set_callback(self._handle, _CALLBACK(), None)
+                # Drop the callback first so destroy does not wait on a
+                # worker that needs the GIL / host lock (file hang + 終了).
+                try:
+                    self._lib.asr_engine_set_callback(
+                        self._handle, _CALLBACK(), None
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
                 self._lib.asr_engine_destroy(self._handle)
                 self._handle = None
             self.diarizer = None
@@ -624,6 +842,18 @@ class NativeStreamingAsr:
                 spk = _s(e.spk_id) or None
                 ev.update(speaker=spk, spk_id=spk, overlapped=bool(e.overlapped), overlap_ranges=[],
                           overlap_speakers=[], backchannel=bool(e.backchannel))
+                status = _s(e.speaker_status)
+                if status:
+                    ev["speaker_status"] = status
+                    ev["speaker_assignment"] = _s(e.speaker_assignment) or None
+                    ev["speaker_name"] = _s(e.speaker_name) or None
+                    ev["speaker_confidence"] = float(e.speaker_confidence)
+                    cands = _s(e.speaker_candidates)
+                    if cands:
+                        try:
+                            ev["speaker_candidates"] = json.loads(cands)
+                        except json.JSONDecodeError:
+                            ev["speaker_candidates"] = cands
             if dia or self.config.llm_context:
                 self._pending = [ev]  # llm_context / speaker / overlap events follow
             else:
