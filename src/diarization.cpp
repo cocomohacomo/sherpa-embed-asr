@@ -356,6 +356,31 @@ std::vector<float> OnlineSpeakerClusterer::EmbedCached(int64_t abs_start,
   return out;
 }
 
+void OnlineSpeakerClusterer::SeedPlanWindows(int64_t stream_origin,
+                                             const float* audio, int32_t n,
+                                             int32_t center) const {
+  if (!opt_.embed_cache || !audio || n <= 0 || center < 0) return;
+  const int32_t sr = opt_.sample_rate;
+  const int32_t win = static_cast<int32_t>(opt_.change_window_sec * sr);
+  const int32_t hop = std::max(1, static_cast<int32_t>(opt_.change_hop_sec * sr));
+  if (win <= 0 || n < win) return;
+  /* Same hop grid and ContextWindows(… ≤2 left, ≤2 right) as Plan. */
+  std::vector<int32_t> starts;
+  for (int32_t s = 0; s + win <= n; s += hop) starts.push_back(s);
+  if (!starts.empty() && starts.back() + win < n) starts.push_back(n - win);
+  if (starts.empty()) return;
+  std::vector<int> left, right;
+  ContextWindows(starts, center, win, &left, &right);
+  for (int idx : left) {
+    const int32_t s = starts[static_cast<size_t>(idx)];
+    (void)EmbedCached(stream_origin + s, audio + s, win);
+  }
+  for (int idx : right) {
+    const int32_t s = starts[static_cast<size_t>(idx)];
+    (void)EmbedCached(stream_origin + s, audio + s, win);
+  }
+}
+
 int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32_t lo,
                                             int32_t hi, int32_t win, float threshold,
                                             float pause_sec, int32_t after,
@@ -387,6 +412,8 @@ int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32
       const std::vector<float> left = cached(c - win);
       const std::vector<float> right = cached(c);
       if (Dot(left, right) < threshold) {
+        /* Seed only when we cut: LabelSegment/Plan runs next. */
+        SeedPlanWindows(stream_origin, audio, n, c);
         *pause_lo = i * frame;
         *pause_hi = j * frame;
         return Quietest(audio, n, c, (j - i) * frame / 2, frame);

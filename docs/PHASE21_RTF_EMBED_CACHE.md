@@ -184,7 +184,7 @@ INT8 は QInt8 で 8.6 MB、ランダム fbank の cos(fp32, int8)=0.893。
 
 ## 次段
 
-- 埋め込みキャッシュはヒット 0。キーが揃う条件を直してから RTF を取り直す
+- 埋め込みキャッシュのヒット修正 → [PHASE22_EMBED_CACHE_HITS.md](PHASE22_EMBED_CACHE_HITS.md)
 - trunk を既定にするなら、meet02 の +0.013 を見て閾値を再キャリブし、ネイティブ経路で Reazon CER を取る
 - INT8 は速度も DER も不通過。量子化方式を変えない限り製品にしない
 - P5: 識別層（C3–C5）/ P6: flush 時のみ ERes2NetV2

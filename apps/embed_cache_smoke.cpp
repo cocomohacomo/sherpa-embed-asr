@@ -87,8 +87,29 @@ int main() {
     return 7;
   }
 
+  /* Phase 22: SeedPlanWindows fills hop-aligned keys; second seed hits. */
+  DiarizationOptions seed_opt = opt;
+  OnlineSpeakerClusterer c3(seed_opt);
+  const int32_t n = static_cast<int32_t>(pcm.size());
+  const int32_t center = win;
+  c3.SeedPlanWindows(/*stream_origin=*/5000, pcm.data(), n, center);
+  const int64_t calls_seed = c3.EmbedCalls();
+  const int64_t hits_seed = c3.EmbedCacheHits();
+  if (calls_seed <= 0 || hits_seed != 0) {
+    std::cerr << "first SeedPlanWindows: calls=" << calls_seed
+              << " hits=" << hits_seed << "\n";
+    return 8;
+  }
+  c3.SeedPlanWindows(5000, pcm.data(), n, center);
+  if (c3.EmbedCacheHits() <= hits_seed) {
+    std::cerr << "second SeedPlanWindows should hit cache, hits="
+              << c3.EmbedCacheHits() << "\n";
+    return 9;
+  }
+
   std::cout << "ok calls=" << c.EmbedCalls() << " hits=" << c.EmbedCacheHits()
             << " size=" << c.EmbedCacheSize() << " pieces=" << pieces.size()
-            << "\n";
+            << " seed_calls=" << c3.EmbedCalls()
+            << " seed_hits=" << c3.EmbedCacheHits() << "\n";
   return 0;
 }
