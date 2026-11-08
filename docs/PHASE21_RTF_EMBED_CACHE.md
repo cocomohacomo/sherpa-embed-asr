@@ -115,7 +115,53 @@ python scripts/quantize_campplus_int8.py \
 # 利用時: diarization.embedding_model=...int8.onnx
 ```
 
+## 目標機実測（2026-11-09 JST）
+
+この PC（Intel Core i5-10310U、4 コア / 8 スレッド、メモリ 7.8 GiB）で
+`ec00fb3` の Release DLL を `provider=cpu` で測った。
+設定は `configs/asr_diarization_der.json`、`parallel_workers=1`、
+`num_threads_asr=2`。会議の話者数は RTTM のラベル数。
+fair DER は `score_fair_final`（発話詰め参照 + collar 0.25 + flush の振り直し）。
+
+Windows ビルドは `embed_cache_smoke` / `seg_skip_smoke` を作らない
+（C++ シンボルを DLL から出していない）。カウンタは `asr_engine_stats_json`。
+共有トランクは sherpa の `onnxruntime.lib` が `bin/` にあり、CMake が
+`lib/` だけを見るため、このビルドでは未リンク（`embed_backend` は `host`）。
+INT8 は既定外のため未計測。
+
+### JVNV 会議 6 本（seed=42、合計 699.4 秒）
+
+| 条件 | e2e RTF（時間加重 / 最大） | fair DER（時間加重 / 最大） | embed calls / hits | seg calls / skips |
+|---|---|---|---|---|
+| Phase 21 既定（cache ON、seg_skip ON） | **0.352 / 0.386** | **0.0915 / 0.197** | 763 / **0** | 12 / 158 |
+| `embed_cache=false` | 0.326 / 0.360 | **0.0915 / 0.197** | 763 / 0 | 12 / 158 |
+| `seg_skip_no_change=false` | 0.486 / 0.505 | 0.0915 / 0.197 | 778 / 0 | 170 / 0 |
+
+- cache ON/OFF で fair DER と確定文字数は 6 本とも一致。ヒットは 0 のまま。
+  窓の再利用は起きておらず、RTF は ON の方が約 +0.026（探索の分）。
+- seg_skip ON で e2e RTF は 0.486 → 0.352。
+- fair DER の時間加重差（ON − OFF）は **+0.00001**。ファイル差は
+  meet03 **+0.011**、meet02 **+0.006**、meet05 **−0.019**、ほかは ±0.0002 以内。
+  セットの時間加重はゲート（悪化 ≤ +0.005）の内側。最悪ファイルは外れる。
+
+### ReazonSpeech test（400 発話、38.4 分、雑音なし、話者分離 ON）
+
+datasets-server の rows API は 502 だった。Hub の parquet（5,263 行）から
+`fetch` と同じ offset/block（20 発話 × 20 か所）で切り、合計 38.4 分は
+従来の公式セットと一致する。採点は `python -m sherpa_embed_asr.eval corpus run`
+（Python。seg_skip の既定は DLL と同じ）。
+
+| 条件 | 文字 CER | RTF |
+|---|---|---|
+| Phase 21 既定 | **12.65%** | **0.331** |
+| `seg_skip_no_change=false` | 13.62% | 0.458 |
+
+CER 差（ON − OFF）は **−0.0097**。ゲート（悪化 +0.002 以内）は通過し、
+悪化ではなく改善。既定 `seg_skip_no_change=true` は維持する。
+
 ## 次段
 
-- 目標機で P2 trunk / P4 seg_skip / INT8 の RTF・DER・CER ゲート
+- 埋め込みキャッシュはヒット 0。キーが揃う条件を直してから RTF を取り直す
+- P2 trunk は `bin/onnxruntime.lib` をリンクしてから RTF・DER
+- INT8 は DER / 閾値の再キャリブ後
 - P5: 識別層（C3–C5）/ P6: flush 時のみ ERes2NetV2
