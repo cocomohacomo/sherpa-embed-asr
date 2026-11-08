@@ -10,6 +10,10 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #ifndef SHERPA_EMBED_ASR_HAS_TRUNK
 #define SHERPA_EMBED_ASR_HAS_TRUNK 0
 #endif
@@ -41,7 +45,10 @@ void L2NormalizeLocal(std::vector<float>* v) {
 const OrtApi* OrtApiOrNull() {
   const OrtApiBase* base = OrtGetApiBase();
   if (!base || !base->GetApi) return nullptr;
-  return base->GetApi(ORT_API_VERSION);
+  if (const OrtApi* api = base->GetApi(ORT_API_VERSION)) return api;
+  // sherpa's Windows onnxruntime.dll here is 1.24 (API 24). The vendored
+  // header asks for a newer version; the appended ABI prefix still matches.
+  return base->GetApi(24);
 }
 
 std::string OrtErr(const OrtApi* api, OrtStatus* st) {
@@ -71,7 +78,17 @@ bool CreateOrtSession(const OrtApi* api, OrtEnv* env, const std::string& path,
   api->SetIntraOpNumThreads(opts, threads > 0 ? threads : 1);
   api->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL);
   OrtSession* sess = nullptr;
+#ifdef _WIN32
+  // This ORT build's CreateSession takes a wide path.
+  int nchars = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+  std::wstring wpath(nchars > 0 ? static_cast<size_t>(nchars) : 0, L'\0');
+  if (nchars > 0) {
+    MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, wpath.data(), nchars);
+  }
+  st = api->CreateSession(env, wpath.c_str(), opts, &sess);
+#else
   st = api->CreateSession(env, path.c_str(), opts, &sess);
+#endif
   api->ReleaseSessionOptions(opts);
   if (st) {
     if (err) *err = path + ": " + OrtErr(api, st);
