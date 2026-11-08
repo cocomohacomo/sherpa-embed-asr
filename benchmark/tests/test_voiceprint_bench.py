@@ -160,20 +160,22 @@ def test_page_has_phase20_controls() -> None:
     assert "処理中に発話をクリック" in PAGE
     assert "会議向け閾値" in PAGE
     assert "声紋識別" in PAGE
-    assert "engine_kind !== \"native\"" not in PAGE
+    assert 'engine_kind !== "native"' not in PAGE
     assert "声紋で確定" in PAGE
-    assert "const kids =" in PAGE
     assert "engine-now-table" in PAGE
     assert 'class="columns"' in PAGE
     assert 'id="file-vp-slot"' in PAGE
     assert 'id="live-vp-slot"' in PAGE
+    assert 'id="tab-voiceprint"' in PAGE
+    assert "function controlFlags(" in PAGE
+    assert 'id="vp-enroll-cancel"' in PAGE
     assert PAGE.count("文字起こし結果を削除") == 2
     assert "保留にする" in PAGE
     assert "別の人にする" in PAGE
-    assert "placeVoiceprint" in PAGE
     assert "voiceprintHold" in PAGE
     assert "fileCleared" in PAGE
     assert "liveCleared" in PAGE
+    assert "alert(" not in PAGE
 
 
 def test_der_profile_picks_phase20_json() -> None:
