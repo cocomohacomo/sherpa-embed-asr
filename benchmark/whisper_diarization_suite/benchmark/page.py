@@ -102,6 +102,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .hidden { display: none !important; }
 code { font-size: 12px; word-break: break-all; }
 #toast { position: sticky; top: 52px; z-index: 3; }
+#quit-dialog { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.4);
+  display: flex; align-items: center; justify-content: center; padding: 16px; }
+#quit-dialog .panel { max-width: 28em; margin: 0; }
 .progress { height: 8px; background: var(--meter); border-radius: 4px; overflow: hidden; flex: 1; min-width: 160px; }
 .progress > span { display: block; height: 100%; width: 0; background: var(--accent); }
 .pane-left > .panel { min-height: 5.5em; }
@@ -125,6 +128,16 @@ _BODY = r"""
   <button id="events-toggle" type="button" title="警告とできごと">できごと <span id="events-count">0</span></button>
   <button id="quit">終了</button>
 </header>
+<div id="quit-dialog" class="hidden" role="dialog" aria-modal="true" aria-labelledby="quit-title">
+  <div class="panel">
+    <h2 id="quit-title">アプリを終了しますか？</h2>
+    <p class="muted">マイクを止め、モデルを解放します。</p>
+    <div class="row">
+      <button id="quit-yes" class="primary" type="button">終了する</button>
+      <button id="quit-no" type="button">キャンセル</button>
+    </div>
+  </div>
+</div>
 <main>
   <div id="toast" class="notice bad hidden" role="alert"></div>
   <div id="fatal" class="notice bad hidden"></div>
@@ -754,23 +767,37 @@ function stopPolling() {
   if (liveAbort) { try { liveAbort.abort(); } catch (e) { /* 無視 */ } }
   if (refreshAbort) { try { refreshAbort.abort(); } catch (e) { /* 無視 */ } }
 }
-$("quit").addEventListener("click", async () => {
-  if (!confirm("アプリを終了しますか？（マイクを止め、モデルを解放します）")) return;
+function showQuitDialog() {
+  $("quit-dialog").classList.remove("hidden");
+  $("quit-yes").focus();
+}
+function hideQuitDialog() {
+  const box = $("quit-dialog");
+  if (box) box.classList.add("hidden");
+}
+async function requestQuit() {
   stopPolling();
-  $("quit").disabled = true;
   document.body.replaceChildren(el("main", {}, el("div", {class: "panel"}, "終了しています…")));
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 4000);
+  // keepalive: ポーリング切断や画面差し替えで POST が消えない。
+  // abort しない: 打ち切るとサーバが終了要求を受け取らない。
   try {
-    await fetch("/api/shutdown", {
-      method: "POST",
-      headers: {...HEADERS, "Content-Type": "application/json", "Connection": "close"},
-      body: "{}",
-      signal: ctrl.signal,
-    });
-  } catch (e) { /* サーバが先に止まった */ }
-  clearTimeout(timer);
+    await Promise.race([
+      fetch("/api/shutdown", {
+        method: "POST",
+        headers: {...HEADERS, "Content-Type": "application/json"},
+        body: "{}",
+        keepalive: true,
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 4000)),
+    ]);
+  } catch (e) { /* サーバが先に止まった / 応答待ち */ }
   document.body.replaceChildren(el("main", {}, el("div", {class: "panel"}, "終了しました。このタブは閉じてかまいません。")));
+}
+$("quit").addEventListener("click", showQuitDialog);
+$("quit-no").addEventListener("click", hideQuitDialog);
+$("quit-yes").addEventListener("click", requestQuit);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") hideQuitDialog();
 });
 
 function renderDictionary(info) {
