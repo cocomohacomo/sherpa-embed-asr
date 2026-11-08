@@ -242,7 +242,15 @@ class OnlineSpeakerClusterer(
                     emb = None
             filled.append(emb)
         seg_cls = None
-        if self._segmenter is not None and n >= int(0.5 * sr):
+        cfg = self.config
+        want_seg = bool(cfg.seg_overlap or cfg.seg_aizuchi)
+        skip_no_change = bool(cfg.seg_skip_no_change and len(spans) <= 1)
+        if (
+            self._segmenter is not None
+            and n >= int(0.5 * sr)
+            and want_seg
+            and not skip_no_change
+        ):
             try:
                 seg_cls = np.asarray(self._segmenter.frames(audio))  # type: ignore[union-attr]
             except Exception:  # noqa: BLE001 — fail-open: no overlap pass

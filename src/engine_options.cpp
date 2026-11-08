@@ -82,6 +82,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "sentence_commit") o->sentence_commit = ParseBool(v);
     else if (k == "turn_commit") o->turn_commit = ParseBool(v);
     else if (k == "asr_unit") o->segment_decode = v == "segment";
+    else if (k == "diar_asr_parallel") o->diar_asr_parallel = ParseBool(v);
     else if (k == "change_cut") {
       std::string m;
       for (char ch : v)
@@ -121,6 +122,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "change_detection") o->dia.change_detection = ParseBool(v);
     else if (k == "seg_overlap") o->dia.seg_overlap = ParseBool(v);
     else if (k == "seg_aizuchi") o->dia.seg_aizuchi = ParseBool(v);
+    else if (k == "seg_skip_no_change") o->dia.seg_skip_no_change = ParseBool(v);
     else if (k == "speaker_gap_seconds") o->dia.speaker_gap_seconds = static_cast<float>(d);
     else if (k == "sticky_max_sec") o->dia.sticky_max_sec = static_cast<float>(d);
     else if (k == "trim_silence_db") o->dia.trim_silence_db = static_cast<float>(d);
@@ -131,6 +133,12 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "min_piece_sec") o->dia.min_piece_sec = static_cast<float>(d);
     else if (k == "change_snap_pause_sec") o->dia.change_snap_pause_sec = static_cast<float>(d);
     else if (k == "change_snap_db") o->dia.change_snap_db = static_cast<float>(d);
+    else if (k == "embed_cache") o->dia.embed_cache = ParseBool(v);
+    else if (k == "embed_cache_max") o->dia.embed_cache_max = static_cast<int32_t>(d);
+    else if (k == "embed_backend") o->dia.embed_backend = v;
+    else if (k == "trunk_model") o->dia.trunk_model = v;
+    else if (k == "head_model") o->dia.head_model = v;
+    else if (k == "embed_trunk_share") o->dia.embed_trunk_share = ParseBool(v);
     else if (k == "absorb_backchannel") o->turns.absorb_backchannel = ParseBool(v);
     else if (k == "backchannel_seconds") o->turns.backchannel_seconds = d;
     else if (k == "max_gap_seconds") o->turns.max_gap_seconds = d;
@@ -260,6 +268,7 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["sentence_commit"] = flag(o.sentence_commit);
   m["turn_commit"] = flag(o.turn_commit);
   m["asr_unit"] = o.segment_decode ? "segment" : "piece";
+  m["diar_asr_parallel"] = o.diar_asr_parallel ? "true" : "false";
   m["numerals"] = o.numerals_digits ? "digits" : "kanji";
   m["punct_cut_end_threshold"] = num(o.punct_cut_end_threshold);
   m["relabel_on_flush"] = flag(o.relabel_on_flush);
@@ -293,6 +302,7 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["change_detection"] = flag(o.dia.change_detection);
   m["seg_overlap"] = flag(o.dia.seg_overlap);
   m["seg_aizuchi"] = flag(o.dia.seg_aizuchi);
+  m["seg_skip_no_change"] = flag(o.dia.seg_skip_no_change);
   m["speaker_gap_seconds"] = num(o.dia.speaker_gap_seconds);
   m["sticky_max_sec"] = num(o.dia.sticky_max_sec);
   m["trim_silence_db"] = num(o.dia.trim_silence_db);
@@ -304,6 +314,12 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["change_cut"] = o.dia.change_cut;
   m["change_snap_pause_sec"] = num(o.dia.change_snap_pause_sec);
   m["change_snap_db"] = num(o.dia.change_snap_db);
+  m["embed_cache"] = o.dia.embed_cache ? "true" : "false";
+  m["embed_cache_max"] = num(o.dia.embed_cache_max);
+  m["embed_backend"] = o.dia.embed_backend;
+  m["trunk_model"] = o.dia.trunk_model;
+  m["head_model"] = o.dia.head_model;
+  m["embed_trunk_share"] = o.dia.embed_trunk_share ? "true" : "false";
   m["absorb_backchannel"] = flag(o.turns.absorb_backchannel);
   m["backchannel_seconds"] = num(o.turns.backchannel_seconds);
   m["max_gap_seconds"] = num(o.turns.max_gap_seconds);

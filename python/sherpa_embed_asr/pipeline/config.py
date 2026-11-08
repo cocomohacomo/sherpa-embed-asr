@@ -111,6 +111,16 @@ class AsrHarnessConfig:
     diarization_change_cut: str
     diarization_change_snap_pause_sec: float
     diarization_change_snap_db: float
+    # Phase 21: native session window-embedding cache (C++ FindTurnCut/Plan).
+    diarization_embed_cache: bool
+    diarization_embed_cache_max: int
+    # Phase 21 P2: host = sherpa extractor; trunk = knf+ORT split CAM++.
+    diarization_embed_backend: str
+    diarization_trunk_model: str
+    diarization_head_model: str
+    diarization_embed_trunk_share: bool
+    # Phase 21 P3: native overlaps whole-utterance ASR with LabelSegment.
+    diarization_asr_parallel: bool
     # Turn merging: keep the speaker's turn open across aizuchi.
     turn_absorb_backchannel: bool
     turn_backchannel_seconds: float
@@ -122,6 +132,8 @@ class AsrHarnessConfig:
     segmentation_model: str
     diarization_seg_overlap: bool
     diarization_seg_aizuchi: bool
+    # Phase 21 P4: skip pyannote seg when Plan has a single span.
+    diarization_seg_skip_no_change: bool
     # Python eval only. Host clusterer never loads a second ORT.
     diarization_frame_refine: bool
     diarization_pause_split_sec: float
@@ -313,6 +325,8 @@ class AsrHarnessConfig:
             provider=resolve_provider_string(self.provider, root),
             embedding_model=_p(self.embedding_model),
             segmentation_model=_p(self.segmentation_model),
+            diarization_trunk_model=_p(self.diarization_trunk_model),
+            diarization_head_model=_p(self.diarization_head_model),
             dictionary_path=_p(self.dictionary_path),
             punct_model_path=_p(self.punct_model_path),
             polish=self.polish.resolve(root),
@@ -352,10 +366,17 @@ class AsrHarnessConfig:
             change_cut=self.diarization_change_cut,
             change_snap_pause_sec=self.diarization_change_snap_pause_sec,
             change_snap_db=self.diarization_change_snap_db,
+            embed_cache=self.diarization_embed_cache,
+            embed_cache_max=self.diarization_embed_cache_max,
+            embed_backend=self.diarization_embed_backend,
+            trunk_model=self.diarization_trunk_model,
+            head_model=self.diarization_head_model,
+            embed_trunk_share=self.diarization_embed_trunk_share,
             backchannel_seconds=self.turn_backchannel_seconds,
             segmentation_model=self.segmentation_model,
             seg_overlap=self.diarization_seg_overlap,
             seg_aizuchi=self.diarization_seg_aizuchi,
+            seg_skip_no_change=self.diarization_seg_skip_no_change,
             frame_refine=self.diarization_frame_refine,
             pause_split_sec=self.diarization_pause_split_sec,
             seg_change_split=self.diarization_seg_change_split,

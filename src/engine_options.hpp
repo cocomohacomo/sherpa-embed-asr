@@ -86,6 +86,9 @@ struct EngineOptionsNative {
    * decode split by char time (late sentence-final stamps moved 「ます」 to
    * the next speaker; docs/SPEAKER_SPLIT_PUNCT.md). */
   bool segment_decode{};
+  /* Overlap whole-utterance ASR with LabelSegment (python segment_future).
+   * Only when asr_unit=segment; kill switch: diar_asr_parallel=false. */
+  bool diar_asr_parallel{};
   bool numerals_digits{}; /* numerals=digits|kanji (python convert_numerals) */
   double punct_cut_end_threshold{};
   bool relabel_on_flush{};

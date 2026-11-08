@@ -89,6 +89,17 @@ class DiarizationConfig:
     change_cut: str = _default("diarization_change_cut")
     change_snap_pause_sec: float = _default("diarization_change_snap_pause_sec")
     change_snap_db: float = _default("diarization_change_snap_db")
+    # Native session window-embedding cache (C++ PHASE21). Python keeps a
+    # per-call cache in find_turn_cut only; these knobs mirror the schema
+    # so config files round-trip.
+    embed_cache: bool = _default("diarization_embed_cache")
+    embed_cache_max: int = _default("diarization_embed_cache_max")
+    # Phase 21 P2 (native): host = sherpa; trunk = knf+ORT split CAM++.
+    # Python OnlineSpeakerClusterer stays on sherpa; these mirror schema.
+    embed_backend: str = _default("diarization_embed_backend")
+    trunk_model: str = _default("diarization_trunk_model")
+    head_model: str = _default("diarization_head_model")
+    embed_trunk_share: bool = _default("diarization_embed_trunk_share")
     # Pieces shorter than this cannot open a new speaker (noisy emb).
     min_new_speaker_sec: float = _default("diarization_min_new_speaker_sec")
     # Expected number of speakers (0 = none): a prior, not a cap. Past it a
@@ -113,6 +124,8 @@ class DiarizationConfig:
     # Exclusive run of another local speaker inside a piece → aizuchi piece.
     seg_aizuchi: bool = _default("diarization_seg_aizuchi")
     seg_min_aizuchi_sec: float = 0.25
+    # Phase 21 P4: skip segmentation-3.0 when Plan found no change cut.
+    seg_skip_no_change: bool = _default("diarization_seg_skip_no_change")
     # Python eval only (file DER). Native and the live product leave off.
     frame_refine: bool = _default("diarization_frame_refine")
     pause_split_sec: float = _default("diarization_pause_split_sec")

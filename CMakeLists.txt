@@ -9,6 +9,8 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 option(SHERPA_EMBED_ASR_BUILD_APPS "Build demo apps" ON)
 option(SHERPA_EMBED_ASR_FETCH_SHERPA "Fetch sherpa-onnx via FetchContent" OFF)
+option(SHERPA_EMBED_ASR_WITH_TRUNK
+  "Opt-in CAM++ trunk embedder (kaldi-native-fbank + sherpa's onnxruntime)" ON)
 
 # Locate sherpa-onnx C API (preferred: SHERPA_ONNX_ROOT or find_package).
 set(SHERPA_EMBED_ASR_HAS_SHERPA 0)
@@ -64,6 +66,7 @@ add_library(sherpa_embed_asr SHARED
   src/llm_context.cpp
   src/config.cpp
   src/diarization.cpp
+  src/campplus_trunk.cpp
   src/voiceprint.cpp
   src/voiceprint_bundle.cpp
   src/segmentation.cpp
@@ -114,6 +117,55 @@ else()
   target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_SHERPA=0)
 endif()
 
+# Phase 21 P2: CAM++ trunk/head (same ORT .so as sherpa; knf fbank).
+set(SHERPA_EMBED_ASR_HAS_TRUNK 0)
+if(SHERPA_EMBED_ASR_WITH_TRUNK AND SHERPA_EMBED_ASR_HAS_SHERPA)
+  set(_ort_lib_dirs "")
+  if(SHERPA_ONNX_ROOT)
+    list(APPEND _ort_lib_dirs "${SHERPA_ONNX_ROOT}/lib")
+  endif()
+  get_filename_component(_sherpa_lib_parent "${SHERPA_ONNX_C_API_LIB}" DIRECTORY)
+  list(APPEND _ort_lib_dirs "${_sherpa_lib_parent}")
+  find_library(SHERPA_EMBED_ASR_ONNXRUNTIME_LIB
+    NAMES onnxruntime libonnxruntime
+    PATHS ${_ort_lib_dirs}
+    NO_DEFAULT_PATH
+    NO_CMAKE_FIND_ROOT_PATH)
+  if(SHERPA_EMBED_ASR_ONNXRUNTIME_LIB AND
+     EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ort_c_api/include/onnxruntime_c_api.h")
+    include(FetchContent)
+    set(KALDI_NATIVE_FBANK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(KALDI_NATIVE_FBANK_BUILD_PYTHON OFF CACHE BOOL "" FORCE)
+    set(_saved_build_shared_libs ${BUILD_SHARED_LIBS})
+    set(BUILD_SHARED_LIBS OFF)
+    FetchContent_Declare(kaldi_native_fbank
+      GIT_REPOSITORY https://github.com/csukuangfj/kaldi-native-fbank.git
+      GIT_TAG v1.23.0
+      GIT_SHALLOW TRUE)
+    FetchContent_GetProperties(kaldi_native_fbank)
+    if(NOT kaldi_native_fbank_POPULATED)
+      FetchContent_Populate(kaldi_native_fbank)
+      add_subdirectory(${kaldi_native_fbank_SOURCE_DIR} ${kaldi_native_fbank_BINARY_DIR}
+                       EXCLUDE_FROM_ALL)
+    endif()
+    set(BUILD_SHARED_LIBS ${_saved_build_shared_libs})
+    target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_TRUNK=1)
+    target_include_directories(sherpa_embed_asr PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ort_c_api/include"
+      "${kaldi_native_fbank_SOURCE_DIR}")
+    target_link_libraries(sherpa_embed_asr PRIVATE
+      kaldi-native-fbank-core
+      ${SHERPA_EMBED_ASR_ONNXRUNTIME_LIB})
+    set(SHERPA_EMBED_ASR_HAS_TRUNK 1)
+    message(STATUS "CAM++ trunk embedder: ON (ORT ${SHERPA_EMBED_ASR_ONNXRUNTIME_LIB})")
+  else()
+    message(STATUS "CAM++ trunk embedder: OFF (need onnxruntime next to sherpa + vendored headers)")
+  endif()
+endif()
+if(NOT SHERPA_EMBED_ASR_HAS_TRUNK)
+  target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_TRUNK=0)
+endif()
+
 if(MSVC)
   target_compile_options(sherpa_embed_asr PRIVATE /W4 /utf-8)
   if(TARGET asr_demo_file)
@@ -141,6 +193,12 @@ if(SHERPA_EMBED_ASR_BUILD_APPS)
     # Dev tool: C++ text stages on stdin for python/tests/test_native_text_parity.py.
     add_executable(asr_parity_tool apps/asr_parity_tool.cpp)
     target_link_libraries(asr_parity_tool PRIVATE sherpa_embed_asr)
+    add_executable(embed_cache_smoke apps/embed_cache_smoke.cpp)
+    target_link_libraries(embed_cache_smoke PRIVATE sherpa_embed_asr)
+    add_executable(campplus_trunk_smoke apps/campplus_trunk_smoke.cpp)
+    target_link_libraries(campplus_trunk_smoke PRIVATE sherpa_embed_asr)
+    add_executable(seg_skip_smoke apps/seg_skip_smoke.cpp)
+    target_link_libraries(seg_skip_smoke PRIVATE sherpa_embed_asr)
   endif()
   if(MSVC)
     target_compile_options(asr_demo_file PRIVATE /utf-8)

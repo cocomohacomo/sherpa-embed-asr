@@ -43,6 +43,12 @@ struct EngineStats {
   /* stage wall times (python RtfAccumulator.diarization_wall_sec / ...) */
   double diarization_wall_sec = 0.0;
   double punctuation_wall_sec = 0.0;
+  /* diarization Embed() accounting (session window cache; PHASE21) */
+  int64_t embed_calls = 0;
+  int64_t embed_cache_hits = 0;
+  /* Phase 21 P4: segmentation-3.0 calls vs no-change skips */
+  int64_t seg_calls = 0;
+  int64_t seg_skips = 0;
 };
 
 class Engine {

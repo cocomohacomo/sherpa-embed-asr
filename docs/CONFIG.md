@@ -54,7 +54,8 @@ NativeStreamingAsr / C# ホストが埋める）。
 Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）:
 `diarization.frame_refine` / `pause_split_sec` / `seg_change_split` /
 `seg_change_min_sec` / `embedder`。
-ホストのクラスタは常に sherpa-onnx の CAM++（`embedder=ort` でも第二 ORT は立たない）。
+ホストのクラスタ既定は sherpa-onnx の CAM++（`embedder=ort` は製品では無視）。
+opt-in の `diarization.embed_backend=trunk` だけが sherpa 同梱 ORT + knf fbank の共有トランクを使う。
 `diarization.backend=native` が C++ の声紋識別（未設定時は今と同じ匿名 `spk_N`）。
 `backend=oed` は互換エイリアス（Python 参照ファクトリも同じ値で選ぶ）。
 テストの `PYTHON_ONLY` / `EVAL_ONLY` で管理。
@@ -110,12 +111,20 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `diarization.change_cut` | diarization_change_cut | change_cut | `pause_only` |
 | `diarization.change_snap_pause_sec` | diarization_change_snap_pause_sec | change_snap_pause_sec | `0.1` |
 | `diarization.change_snap_db` | diarization_change_snap_db | change_snap_db | `20.0` |
+| `diarization.embed_cache` | diarization_embed_cache | embed_cache | `true` |
+| `diarization.embed_cache_max` | diarization_embed_cache_max | embed_cache_max | `512` |
+| `diarization.embed_backend` | diarization_embed_backend | embed_backend | `host` |
+| `diarization.trunk_model` | diarization_trunk_model | trunk_model | `models/campplus_split/campplus_trunk.onnx` |
+| `diarization.head_model` | diarization_head_model | head_model | `models/campplus_split/campplus_head.onnx` |
+| `diarization.embed_trunk_share` | diarization_embed_trunk_share | embed_trunk_share | `true` |
+| `diarization.asr_parallel` | diarization_asr_parallel | diar_asr_parallel | `true` |
 | `turns.absorb_backchannel` | turn_absorb_backchannel | absorb_backchannel | `true` |
 | `turns.backchannel_seconds` | turn_backchannel_seconds | backchannel_seconds | `1.0` |
 | `diarization.embedding_model` | embedding_model | embedding_model | `models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` |
 | `diarization.segmentation_model` | segmentation_model | segmentation_model | `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` |
 | `diarization.seg_overlap` | diarization_seg_overlap | seg_overlap | `true` |
 | `diarization.seg_aizuchi` | diarization_seg_aizuchi | seg_aizuchi | `true` |
+| `diarization.seg_skip_no_change` | diarization_seg_skip_no_change | seg_skip_no_change | `true` |
 | `diarization.frame_refine` | diarization_frame_refine | — | `false` |
 | `diarization.pause_split_sec` | diarization_pause_split_sec | — | `0.3` |
 | `diarization.seg_change_split` | diarization_seg_change_split | — | `false` |
