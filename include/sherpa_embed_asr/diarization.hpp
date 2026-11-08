@@ -109,6 +109,9 @@ struct DiarizationOptions {
   float seg_min_overlap_sec = 0.2f;
   bool seg_aizuchi = SchemaBool("seg_aizuchi");
   float seg_min_aizuchi_sec = 0.25f;
+  /* Phase 21 P4: skip segmentation-3.0 when Plan found no speaker-change
+   * cut (single span). Kill switch: false. DER gate before relying on it. */
+  bool seg_skip_no_change = SchemaBool("seg_skip_no_change");
   /* models (empty → fallback / feature off) */
   std::string embedding_model;
   std::string segmentation_model;
@@ -263,6 +266,8 @@ class OnlineSpeakerClusterer {
   int64_t EmbedCacheSize() const {
     return static_cast<int64_t>(embed_cache_.size());
   }
+  int64_t SegCalls() const { return seg_calls_; }
+  int64_t SegSkips() const { return seg_skips_; }
 
   /** Speakers the last LabelSegment created, with their use counts
    *  (python created_speakers). */
@@ -349,6 +354,8 @@ class OnlineSpeakerClusterer {
   mutable std::map<EmbedCacheKey, std::vector<float>> embed_cache_;
   mutable int64_t embed_calls_ = 0;
   mutable int64_t embed_cache_hits_ = 0;
+  mutable int64_t seg_calls_ = 0;
+  mutable int64_t seg_skips_ = 0;
   std::vector<float> Similarities(const std::vector<float>& emb) const;
   int IndexOf(const std::string& id) const;
   std::string TouchProto(int index, double t1);

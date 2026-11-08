@@ -124,6 +124,7 @@ opt-in の `diarization.embed_backend=trunk` だけが sherpa 同梱 ORT + knf f
 | `diarization.segmentation_model` | segmentation_model | segmentation_model | `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` |
 | `diarization.seg_overlap` | diarization_seg_overlap | seg_overlap | `true` |
 | `diarization.seg_aizuchi` | diarization_seg_aizuchi | seg_aizuchi | `true` |
+| `diarization.seg_skip_no_change` | diarization_seg_skip_no_change | seg_skip_no_change | `true` |
 | `diarization.frame_refine` | diarization_frame_refine | — | `false` |
 | `diarization.pause_split_sec` | diarization_pause_split_sec | — | `0.3` |
 | `diarization.seg_change_split` | diarization_seg_change_split | — | `false` |

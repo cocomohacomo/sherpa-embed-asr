@@ -58,6 +58,7 @@
     {"key": "segmentation_model", "json": ["diarization.segmentation_model"], "native": "segmentation_model", "default": "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"},
     {"key": "diarization_seg_overlap", "json": ["diarization.seg_overlap"], "native": "seg_overlap", "default": true},
     {"key": "diarization_seg_aizuchi", "json": ["diarization.seg_aizuchi"], "native": "seg_aizuchi", "default": true},
+    {"key": "diarization_seg_skip_no_change", "json": ["diarization.seg_skip_no_change"], "native": "seg_skip_no_change", "default": true},
     {"key": "diarization_frame_refine", "json": ["diarization.frame_refine"], "default": false, "eval": true},
     {"key": "diarization_pause_split_sec", "json": ["diarization.pause_split_sec"], "default": 0.3, "eval": true},
     {"key": "diarization_seg_change_split", "json": ["diarization.seg_change_split"], "default": false, "eval": true},

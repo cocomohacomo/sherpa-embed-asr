@@ -191,7 +191,13 @@ class _FakeSeg:
 
 class SegmentationDrivenTests(unittest.TestCase):
     def _clusterer(self, pattern) -> OnlineSpeakerClusterer:  # noqa: ANN001
-        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, change_detection=False))
+        # Force segmentation on (P4 seg_skip_no_change would skip the
+        # single-span Plan from change_detection=False).
+        c = OnlineSpeakerClusterer(
+            DiarizationConfig(
+                enabled=True, change_detection=False, seg_skip_no_change=False
+            )
+        )
         c.assign_embedding(_onehot(0), 0.0, 3.0)  # spk_0 (A)
         c.assign_embedding(_onehot(1), 3.5, 6.5)  # spk_1 (B)
         # Embedding: B-ish only where the scripted local speaker 1 talks.
@@ -229,7 +235,11 @@ class SegmentationDrivenTests(unittest.TestCase):
         self.assertEqual(pieces[-1].end, audio.size)
 
     def test_unknown_partner_still_flags_overlap(self) -> None:
-        c = OnlineSpeakerClusterer(DiarizationConfig(enabled=True, change_detection=False))
+        c = OnlineSpeakerClusterer(
+            DiarizationConfig(
+                enabled=True, change_detection=False, seg_skip_no_change=False
+            )
+        )
         c._embedder = lambda a, sr: _onehot(0)
         c._segmenter = _FakeSeg(lambda t: 4 if 1.0 <= t < 1.6 else 1)
         (piece,) = c.label_segment(np.zeros(3 * 16000, np.float32), 0.0, 16000)

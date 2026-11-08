@@ -124,6 +124,8 @@ class DiarizationConfig:
     # Exclusive run of another local speaker inside a piece → aizuchi piece.
     seg_aizuchi: bool = _default("diarization_seg_aizuchi")
     seg_min_aizuchi_sec: float = 0.25
+    # Phase 21 P4: skip segmentation-3.0 when Plan found no change cut.
+    seg_skip_no_change: bool = _default("diarization_seg_skip_no_change")
     # Python eval only (file DER). Native and the live product leave off.
     frame_refine: bool = _default("diarization_frame_refine")
     pause_split_sec: float = _default("diarization_pause_split_sec")

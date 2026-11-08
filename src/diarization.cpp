@@ -314,6 +314,8 @@ void OnlineSpeakerClusterer::Reset() {
   ClearEmbedCache();
   embed_calls_ = 0;
   embed_cache_hits_ = 0;
+  seg_calls_ = 0;
+  seg_skips_ = 0;
 }
 
 void OnlineSpeakerClusterer::SetSoftCap(int32_t max_prototypes) {
@@ -1486,10 +1488,18 @@ std::vector<SpeakerPiece> OnlineSpeakerClusterer::LabelSegment(const float* audi
       merged.push_back(p);
     }
   }
-  /* E4 micro: skip segmentation-3.0 when overlap and aizuchi are both off. */
-  if (segmenter_.Loaded() && n >= static_cast<int32_t>(0.5 * sr) &&
-      (opt_.seg_overlap || opt_.seg_aizuchi))
+  /* E4 micro: skip when overlap and aizuchi are both off.
+   * P4: also skip when Plan found no speaker-change cut (single span). */
+  const bool want_seg =
+      segmenter_.Loaded() && n >= static_cast<int32_t>(0.5 * sr) &&
+      (opt_.seg_overlap || opt_.seg_aizuchi);
+  const bool skip_no_change = opt_.seg_skip_no_change && spans.size() <= 1;
+  if (want_seg && !skip_no_change) {
+    ++seg_calls_;
     merged = ApplySegmentation(audio, n, t0, origin, std::move(merged));
+  } else if (want_seg && skip_no_change) {
+    ++seg_skips_;
+  }
   if (opt_.trim_silence_db > 0) TrimPieces(audio, n, sr, &merged, opt_.trim_silence_db);
   return merged;
 }

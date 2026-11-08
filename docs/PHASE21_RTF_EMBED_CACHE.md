@@ -39,7 +39,8 @@ cmake --build build -j
 
 ```json
 {"audio_sec":...,"asr_wall_sec":...,"diarization_wall_sec":...,
- "punctuation_wall_sec":...,"segments":...,"embed_calls":...,"embed_cache_hits":...}
+ "punctuation_wall_sec":...,"segments":...,"embed_calls":...,"embed_cache_hits":...,
+ "seg_calls":...,"seg_skips":...}
 ```
 
 ## P3（実装済み）: diar ∥ ASR 並行化
@@ -82,7 +83,39 @@ python scripts/split_campplus_trunk.py \
 
 `seg_overlap` と `seg_aizuchi` が両方オフのとき segmentation-3.0 を呼ばない。
 
+## P4: segmentation 間引き + CAM++ INT8（opt-in 準備）
+
+### R4 — 変化点なし区間の間引き
+
+Plan が話者変化カットを出さず **span が 1 本**のとき、segmentation-3.0 を飛ばす。
+
+| 設定 | 既定 | 意味 |
+|---|---|---|
+| `diarization.seg_skip_no_change` | `true` | 無変化なら seg スキップ。`false` で常時実行 |
+
+計測: `asr_engine_stats_json` の `seg_calls` / `seg_skips`。
+
+```bash
+./build/seg_skip_smoke
+# → ok skips=… calls_off=…
+```
+
+**ゲート（目標機）**: fair DER 悪化 ≤ +0.005、Reazon CER +0.002 以内。悪化したら `seg_skip_no_change=false`。
+
+### R5 — CAM++ INT8（準備）
+
+動的量子化スクリプトのみ（QInt8、~28 MB → ~8.6 MB）。fp32 との cos ≈ 0.89
+のため **opt-in**。製品既定の埋め込みは fp32 のまま。DER / 閾値の再キャリブ必須。
+
+```bash
+python scripts/quantize_campplus_int8.py \
+  --model models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx \
+  --out models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.int8.onnx \
+  --check
+# 利用時: diarization.embedding_model=...int8.onnx
+```
+
 ## 次段
 
-- P4: 変化点なし区間の segmentation 間引き（DER ゲート付き）/ CAM++ INT8
-- 目標機で `embed_backend=trunk` の RTF / DER ゲート
+- 目標機で P2 trunk / P4 seg_skip / INT8 の RTF・DER・CER ゲート
+- P5: 識別層（C3–C5）/ P6: flush 時のみ ERes2NetV2

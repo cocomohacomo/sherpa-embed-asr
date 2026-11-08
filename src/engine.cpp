@@ -803,6 +803,8 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
           std::chrono::duration<double>(std::chrono::steady_clock::now() - dia_t0).count();
       stats_.embed_calls = diarizer_->EmbedCalls();
       stats_.embed_cache_hits = diarizer_->EmbedCacheHits();
+      stats_.seg_calls = diarizer_->SegCalls();
+      stats_.seg_skips = diarizer_->SegSkips();
       count = diarizer_->SpeakerCount();
       created = diarizer_->CreatedSpeakers();
       for (size_t k = 0; k < labeled.size(); ++k) {
@@ -1147,6 +1149,8 @@ void Engine::MaybeTurnCommit(int64_t end) {
       &checked, &p_lo, &p_hi);
   stats_.embed_calls = diarizer_->EmbedCalls();
   stats_.embed_cache_hits = diarizer_->EmbedCacheHits();
+  stats_.seg_calls = diarizer_->SegCalls();
+  stats_.seg_skips = diarizer_->SegSkips();
   impl_->turn_checked = start + checked;
   if (cut < 0) return;
   const int64_t abs_cut = start + cut;

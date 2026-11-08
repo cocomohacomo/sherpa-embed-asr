@@ -122,6 +122,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "change_detection") o->dia.change_detection = ParseBool(v);
     else if (k == "seg_overlap") o->dia.seg_overlap = ParseBool(v);
     else if (k == "seg_aizuchi") o->dia.seg_aizuchi = ParseBool(v);
+    else if (k == "seg_skip_no_change") o->dia.seg_skip_no_change = ParseBool(v);
     else if (k == "speaker_gap_seconds") o->dia.speaker_gap_seconds = static_cast<float>(d);
     else if (k == "sticky_max_sec") o->dia.sticky_max_sec = static_cast<float>(d);
     else if (k == "trim_silence_db") o->dia.trim_silence_db = static_cast<float>(d);
@@ -301,6 +302,7 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["change_detection"] = flag(o.dia.change_detection);
   m["seg_overlap"] = flag(o.dia.seg_overlap);
   m["seg_aizuchi"] = flag(o.dia.seg_aizuchi);
+  m["seg_skip_no_change"] = flag(o.dia.seg_skip_no_change);
   m["speaker_gap_seconds"] = num(o.dia.speaker_gap_seconds);
   m["sticky_max_sec"] = num(o.dia.sticky_max_sec);
   m["trim_silence_db"] = num(o.dia.trim_silence_db);

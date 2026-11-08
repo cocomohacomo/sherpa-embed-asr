@@ -132,6 +132,8 @@ class AsrHarnessConfig:
     segmentation_model: str
     diarization_seg_overlap: bool
     diarization_seg_aizuchi: bool
+    # Phase 21 P4: skip pyannote seg when Plan has a single span.
+    diarization_seg_skip_no_change: bool
     # Python eval only. Host clusterer never loads a second ORT.
     diarization_frame_refine: bool
     diarization_pause_split_sec: float
@@ -374,6 +376,7 @@ class AsrHarnessConfig:
             segmentation_model=self.segmentation_model,
             seg_overlap=self.diarization_seg_overlap,
             seg_aizuchi=self.diarization_seg_aizuchi,
+            seg_skip_no_change=self.diarization_seg_skip_no_change,
             frame_refine=self.diarization_frame_refine,
             pause_split_sec=self.diarization_pause_split_sec,
             seg_change_split=self.diarization_seg_change_split,
