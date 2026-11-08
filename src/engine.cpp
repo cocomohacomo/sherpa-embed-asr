@@ -779,6 +779,8 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
     const auto dia_t0 = std::chrono::steady_clock::now();
     const auto labeled = diarizer_->LabelSegment(audio.data() + c0, c1 - c0, t_core);
     stats_.diarization_wall_sec += std::chrono::duration<double>(std::chrono::steady_clock::now() - dia_t0).count();
+    stats_.embed_calls = diarizer_->EmbedCalls();
+    stats_.embed_cache_hits = diarizer_->EmbedCacheHits();
     count = diarizer_->SpeakerCount();
     created = diarizer_->CreatedSpeakers();
     for (size_t k = 0; k < labeled.size(); ++k) {
@@ -1105,7 +1107,10 @@ void Engine::MaybeTurnCommit(int64_t end) {
   const int32_t cut = diarizer_->FindTurnCut(
       audio.data(), n, static_cast<int32_t>(win), static_cast<int32_t>(n - win - guard),
       static_cast<int32_t>(win), impl_->opt.turn_commit_threshold, impl_->opt.turn_commit_pause_sec,
-      static_cast<int32_t>(std::max<int64_t>(after, std::numeric_limits<int32_t>::min())), &checked, &p_lo, &p_hi);
+      static_cast<int32_t>(std::max<int64_t>(after, std::numeric_limits<int32_t>::min())), start,
+      &checked, &p_lo, &p_hi);
+  stats_.embed_calls = diarizer_->EmbedCalls();
+  stats_.embed_cache_hits = diarizer_->EmbedCacheHits();
   impl_->turn_checked = start + checked;
   if (cut < 0) return;
   const int64_t abs_cut = start + cut;

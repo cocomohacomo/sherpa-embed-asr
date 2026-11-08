@@ -111,6 +111,9 @@ class AsrHarnessConfig:
     diarization_change_cut: str
     diarization_change_snap_pause_sec: float
     diarization_change_snap_db: float
+    # Phase 21: native session window-embedding cache (C++ FindTurnCut/Plan).
+    diarization_embed_cache: bool
+    diarization_embed_cache_max: int
     # Turn merging: keep the speaker's turn open across aizuchi.
     turn_absorb_backchannel: bool
     turn_backchannel_seconds: float
@@ -352,6 +355,8 @@ class AsrHarnessConfig:
             change_cut=self.diarization_change_cut,
             change_snap_pause_sec=self.diarization_change_snap_pause_sec,
             change_snap_db=self.diarization_change_snap_db,
+            embed_cache=self.diarization_embed_cache,
+            embed_cache_max=self.diarization_embed_cache_max,
             backchannel_seconds=self.turn_backchannel_seconds,
             segmentation_model=self.segmentation_model,
             seg_overlap=self.diarization_seg_overlap,

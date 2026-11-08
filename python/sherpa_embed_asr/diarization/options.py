@@ -89,6 +89,11 @@ class DiarizationConfig:
     change_cut: str = _default("diarization_change_cut")
     change_snap_pause_sec: float = _default("diarization_change_snap_pause_sec")
     change_snap_db: float = _default("diarization_change_snap_db")
+    # Native session window-embedding cache (C++ PHASE21). Python keeps a
+    # per-call cache in find_turn_cut only; these knobs mirror the schema
+    # so config files round-trip.
+    embed_cache: bool = _default("diarization_embed_cache")
+    embed_cache_max: int = _default("diarization_embed_cache_max")
     # Pieces shorter than this cannot open a new speaker (noisy emb).
     min_new_speaker_sec: float = _default("diarization_min_new_speaker_sec")
     # Expected number of speakers (0 = none): a prior, not a cap. Past it a

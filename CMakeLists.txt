@@ -141,6 +141,8 @@ if(SHERPA_EMBED_ASR_BUILD_APPS)
     # Dev tool: C++ text stages on stdin for python/tests/test_native_text_parity.py.
     add_executable(asr_parity_tool apps/asr_parity_tool.cpp)
     target_link_libraries(asr_parity_tool PRIVATE sherpa_embed_asr)
+    add_executable(embed_cache_smoke apps/embed_cache_smoke.cpp)
+    target_link_libraries(embed_cache_smoke PRIVATE sherpa_embed_asr)
   endif()
   if(MSVC)
     target_compile_options(asr_demo_file PRIVATE /utf-8)

@@ -20,6 +20,7 @@
 #define SHERPA_EMBED_ASR_DIARIZATION_HPP_
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -84,6 +85,10 @@ struct DiarizationOptions {
   std::string change_cut = SchemaDefault("change_cut");
   float change_snap_pause_sec = SchemaFloat("change_snap_pause_sec");
   float change_snap_db = SchemaFloat("change_snap_db");
+  /* Session window-embedding cache shared by FindTurnCut and Plan
+   * (docs/PHASE21_RTF_EMBED_CACHE.md). Off → every Embed() recomputes. */
+  bool embed_cache = SchemaBool("embed_cache");
+  int32_t embed_cache_max = SchemaInt("embed_cache_max");
   float min_new_speaker_sec = SchemaFloat("min_new_speaker_sec");
   /* python expected_speakers / extra_speaker_min_sec: a prior, not a cap —
    * past expected_speakers a new speaker needs a piece of at least
@@ -169,12 +174,13 @@ class OnlineSpeakerClusterer {
    * [lo, hi], c > after, whose win-sample neighbours embed with cosine
    * < threshold → quietest frame of that pause; else -1. *checked = last
    * pause centre examined (or after); *pause_lo / *pause_hi = the pause.
-   * Stateless; needs the embedding model.
+   * stream_origin = absolute sample index of audio[0] (ring position) so
+   * window embeddings can be reused by LabelSegment/Plan.
    */
   int32_t FindTurnCut(const float* audio, int32_t n, int32_t lo, int32_t hi,
                       int32_t win, float threshold, float pause_sec,
-                      int32_t after, int32_t* checked, int32_t* pause_lo,
-                      int32_t* pause_hi) const;
+                      int32_t after, int64_t stream_origin, int32_t* checked,
+                      int32_t* pause_lo, int32_t* pause_hi) const;
 
   /** Offline re-clustering of every labeled piece (python relabel()).
    *  num_speakers > 0: merge to exactly that many clusters (python
@@ -241,6 +247,16 @@ class OnlineSpeakerClusterer {
   /** L2-normalized embedding (model, else band fingerprint). */
   std::vector<float> Embed(const float* samples, int32_t n) const;
 
+  /** Embed with optional session cache keyed by absolute sample start. */
+  std::vector<float> EmbedCached(int64_t abs_start, const float* samples,
+                                 int32_t n) const;
+  void ClearEmbedCache() const;
+  int64_t EmbedCalls() const { return embed_calls_; }
+  int64_t EmbedCacheHits() const { return embed_cache_hits_; }
+  int64_t EmbedCacheSize() const {
+    return static_cast<int64_t>(embed_cache_.size());
+  }
+
   /** Speakers the last LabelSegment created, with their use counts
    *  (python created_speakers). */
   std::vector<std::pair<std::string, int32_t>> CreatedSpeakers() const;
@@ -299,7 +315,7 @@ class OnlineSpeakerClusterer {
   std::unique_ptr<Extractor> extractor_;
   PyannoteSegmenter segmenter_;
 
-  void Plan(const float* audio, int32_t n,
+  void Plan(const float* audio, int32_t n, int64_t stream_origin,
             std::vector<std::pair<int32_t, int32_t>>* spans,
             std::vector<std::vector<float>>* embs) const;
   std::vector<int32_t> ChangePoints(const float* audio, int32_t n,
@@ -308,8 +324,21 @@ class OnlineSpeakerClusterer {
                                     const std::vector<std::vector<float>>& w,
                                     int32_t min_piece) const;
   std::vector<SpeakerPiece> ApplySegmentation(
-      const float* audio, int32_t n, double t0,
+      const float* audio, int32_t n, double t0, int64_t stream_origin,
       std::vector<SpeakerPiece> pieces);
+  void PruneEmbedCache(int64_t keep_after_abs) const;
+  struct EmbedCacheKey {
+    int64_t abs_start = 0;
+    int32_t n = 0;
+    bool operator<(const EmbedCacheKey& o) const {
+      return abs_start < o.abs_start ||
+             (abs_start == o.abs_start && n < o.n);
+    }
+  };
+  /* mutable: FindTurnCut / Plan are const but may fill the cache. */
+  mutable std::map<EmbedCacheKey, std::vector<float>> embed_cache_;
+  mutable int64_t embed_calls_ = 0;
+  mutable int64_t embed_cache_hits_ = 0;
   std::vector<float> Similarities(const std::vector<float>& emb) const;
   int IndexOf(const std::string& id) const;
   std::string TouchProto(int index, double t1);

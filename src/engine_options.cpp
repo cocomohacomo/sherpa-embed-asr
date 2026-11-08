@@ -131,6 +131,8 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "min_piece_sec") o->dia.min_piece_sec = static_cast<float>(d);
     else if (k == "change_snap_pause_sec") o->dia.change_snap_pause_sec = static_cast<float>(d);
     else if (k == "change_snap_db") o->dia.change_snap_db = static_cast<float>(d);
+    else if (k == "embed_cache") o->dia.embed_cache = ParseBool(v);
+    else if (k == "embed_cache_max") o->dia.embed_cache_max = static_cast<int32_t>(d);
     else if (k == "absorb_backchannel") o->turns.absorb_backchannel = ParseBool(v);
     else if (k == "backchannel_seconds") o->turns.backchannel_seconds = d;
     else if (k == "max_gap_seconds") o->turns.max_gap_seconds = d;
@@ -304,6 +306,8 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["change_cut"] = o.dia.change_cut;
   m["change_snap_pause_sec"] = num(o.dia.change_snap_pause_sec);
   m["change_snap_db"] = num(o.dia.change_snap_db);
+  m["embed_cache"] = o.dia.embed_cache ? "true" : "false";
+  m["embed_cache_max"] = num(o.dia.embed_cache_max);
   m["absorb_backchannel"] = flag(o.turns.absorb_backchannel);
   m["backchannel_seconds"] = num(o.turns.backchannel_seconds);
   m["max_gap_seconds"] = num(o.turns.max_gap_seconds);

@@ -316,12 +316,15 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
     return -1;
   }
   const sherpa_embed_asr::EngineStats s = engine->core.StatsSnapshot();
-  char buf[256];
+  char buf[384];
   std::snprintf(buf, sizeof(buf),
                 "{\"audio_sec\":%.9g,\"asr_wall_sec\":%.9g,\"diarization_wall_sec\":%.9g,"
-                "\"punctuation_wall_sec\":%.9g,\"segments\":%lld}",
+                "\"punctuation_wall_sec\":%.9g,\"segments\":%lld,"
+                "\"embed_calls\":%lld,\"embed_cache_hits\":%lld}",
                 s.audio_sec_total, s.wall_sec_total, s.diarization_wall_sec, s.punctuation_wall_sec,
-                static_cast<long long>(s.segment_count));
+                static_cast<long long>(s.segment_count),
+                static_cast<long long>(s.embed_calls),
+                static_cast<long long>(s.embed_cache_hits));
   return CopyOut(buf, out, out_len);
 }
 

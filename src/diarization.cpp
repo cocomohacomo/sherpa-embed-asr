@@ -275,6 +275,9 @@ void OnlineSpeakerClusterer::Reset() {
   mu_sum_.clear();
   mu_w_ = 0.0;
   mu_n_ = 0;
+  ClearEmbedCache();
+  embed_calls_ = 0;
+  embed_cache_hits_ = 0;
 }
 
 void OnlineSpeakerClusterer::SetSoftCap(int32_t max_prototypes) {
@@ -283,24 +286,53 @@ void OnlineSpeakerClusterer::SetSoftCap(int32_t max_prototypes) {
 }
 
 /* ------------------------------------------------------------------ */
+void OnlineSpeakerClusterer::ClearEmbedCache() const { embed_cache_.clear(); }
+
+void OnlineSpeakerClusterer::PruneEmbedCache(int64_t keep_after_abs) const {
+  for (auto it = embed_cache_.begin(); it != embed_cache_.end();) {
+    if (it->first.abs_start + it->first.n <= keep_after_abs)
+      it = embed_cache_.erase(it);
+    else
+      ++it;
+  }
+}
+
+std::vector<float> OnlineSpeakerClusterer::EmbedCached(int64_t abs_start,
+                                                       const float* samples,
+                                                       int32_t n) const {
+  ++embed_calls_;
+  if (!opt_.embed_cache || !samples || n <= 0) return Embed(samples, n);
+  const EmbedCacheKey key{abs_start, n};
+  auto it = embed_cache_.find(key);
+  if (it != embed_cache_.end()) {
+    ++embed_cache_hits_;
+    return it->second;
+  }
+  std::vector<float> out = Embed(samples, n);
+  if (out.empty()) return out;
+  const int32_t cap = std::max(1, opt_.embed_cache_max);
+  while (static_cast<int32_t>(embed_cache_.size()) >= cap) {
+    embed_cache_.erase(embed_cache_.begin());
+  }
+  embed_cache_.emplace(key, out);
+  return out;
+}
+
 int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32_t lo,
                                             int32_t hi, int32_t win, float threshold,
                                             float pause_sec, int32_t after,
-                                            int32_t* checked, int32_t* pause_lo,
-                                            int32_t* pause_hi) const {
+                                            int64_t stream_origin, int32_t* checked,
+                                            int32_t* pause_lo, int32_t* pause_hi) const {
   *checked = after;
   *pause_lo = *pause_hi = -1;
   if (!EmbeddingLoaded() || hi <= lo || win <= 0) return -1;
+  PruneEmbedCache(stream_origin);
   const int32_t sr = opt_.sample_rate;
   const std::vector<bool> mask = PauseMask(audio, n, sr, pause_sec, opt_.pause_db);
   const int32_t frame = std::max(1, static_cast<int32_t>(0.02 * sr));
   const int32_t nf = static_cast<int32_t>(mask.size());
-  std::map<int32_t, std::vector<float>> cache;
-  auto cached = [&](int32_t start) -> const std::vector<float>& {
-    auto it = cache.find(start);
-    if (it == cache.end())
-      it = cache.emplace(start, Embed(audio + start, win)).first;
-    return it->second;
+  auto cached = [&](int32_t start) {
+    return EmbedCached(stream_origin + start, audio + start, win);
   };
   int32_t i = 0;
   while (i < nf) {
@@ -314,8 +346,8 @@ int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32
     if (c > hi) break;
     if (c >= lo && c > after && c - win >= 0 && c + win <= n) {
       *checked = c;
-      const std::vector<float>& left = cached(c - win);
-      const std::vector<float>& right = cached(c);
+      const std::vector<float> left = cached(c - win);
+      const std::vector<float> right = cached(c);
       if (Dot(left, right) < threshold) {
         *pause_lo = i * frame;
         *pause_hi = j * frame;
@@ -1085,7 +1117,7 @@ std::string OnlineSpeakerClusterer::Assign(const float* samples, int32_t n, doub
 }
 
 /* ------------------------------------------------------------------ */
-void OnlineSpeakerClusterer::Plan(const float* audio, int32_t n,
+void OnlineSpeakerClusterer::Plan(const float* audio, int32_t n, int64_t stream_origin,
                                   std::vector<std::pair<int32_t, int32_t>>* spans,
                                   std::vector<std::vector<float>>* embs) const {
   const int32_t sr = opt_.sample_rate;
@@ -1128,7 +1160,7 @@ void OnlineSpeakerClusterer::Plan(const float* audio, int32_t n,
   std::vector<std::vector<float>> w(starts.size());
   for (int i : needed) {
     const int32_t s = starts[static_cast<size_t>(i)];
-    w[static_cast<size_t>(i)] = Embed(audio + s, win);
+    w[static_cast<size_t>(i)] = EmbedCached(stream_origin + s, audio + s, win);
   }
   const std::vector<int32_t> cuts = ChangePoints(audio, n, starts, win, w, min_piece);
   std::vector<int32_t> bounds{0};
@@ -1224,7 +1256,8 @@ std::string OnlineSpeakerClusterer::Partner(const std::vector<float>& emb,
 }
 
 std::vector<SpeakerPiece> OnlineSpeakerClusterer::ApplySegmentation(
-    const float* audio, int32_t n, double t0, std::vector<SpeakerPiece> pieces) {
+    const float* audio, int32_t n, double t0, int64_t stream_origin,
+    std::vector<SpeakerPiece> pieces) {
   const int32_t sr = opt_.sample_rate;
   const std::vector<int32_t> cls = segmenter_.Frames(audio, n);
   const int32_t nf = static_cast<int32_t>(cls.size());
@@ -1274,11 +1307,13 @@ std::vector<SpeakerPiece> OnlineSpeakerClusterer::ApplySegmentation(
             for (int32_t f = 0; f < nf; ++f)
               if (PowersetSingle(cls[static_cast<size_t>(f)]) == pl)
                 clip.insert(clip.end(), audio + f_lo[static_cast<size_t>(f)], audio + f_hi[static_cast<size_t>(f)]);
+            /* Clip is reassembled frames — not a contiguous ring span. */
             emb = Embed(clip.data(), static_cast<int32_t>(clip.size()));
           }
         }
         const int32_t lo = f_lo[static_cast<size_t>(a)], hi = f_hi[static_cast<size_t>(b - 1)];
-        if (emb.empty()) emb = Embed(audio + lo, hi - lo);
+        if (emb.empty())
+          emb = EmbedCached(stream_origin + lo, audio + lo, hi - lo);
         piece.overlaps.push_back({lo, hi, Partner(emb, piece.speaker)});
       }
     }
@@ -1307,7 +1342,8 @@ std::vector<SpeakerPiece> OnlineSpeakerClusterer::ApplySegmentation(
       if (lo - cursor < frag) lo = cursor;
       if (piece.end - hi < frag) hi = piece.end;
       if (hi - lo > static_cast<int32_t>(opt_.min_piece_sec * sr) * 2) continue;
-      std::vector<float> emb = Embed(audio + lo, hi - lo);
+      std::vector<float> emb =
+          EmbedCached(stream_origin + lo, audio + lo, hi - lo);
       std::vector<float> sims;
       if (!emb.empty()) {
         std::vector<float> e = emb;
@@ -1355,13 +1391,15 @@ std::vector<SpeakerPiece> OnlineSpeakerClusterer::LabelSegment(const float* audi
   created_.clear();
   if (!audio || n <= 0) return out;
   const int32_t sr = opt_.sample_rate;
+  const int64_t origin = static_cast<int64_t>(std::llround(t0 * sr));
+  PruneEmbedCache(origin);
   std::vector<std::pair<int32_t, int32_t>> spans;
   std::vector<std::vector<float>> embs;
-  Plan(audio, n, &spans, &embs);
+  Plan(audio, n, origin, &spans, &embs);
   for (size_t k = 0; k < spans.size(); ++k) {
     const int32_t a = spans[k].first, b = spans[k].second;
     std::vector<float> emb = embs[k];
-    if (emb.empty()) emb = Embed(audio + a, b - a);
+    if (emb.empty()) emb = EmbedCached(origin + a, audio + a, b - a);
     SpeakerPiece p;
     p.start = a;
     p.end = b;
@@ -1381,7 +1419,7 @@ std::vector<SpeakerPiece> OnlineSpeakerClusterer::LabelSegment(const float* audi
     }
   }
   if (segmenter_.Loaded() && n >= static_cast<int32_t>(0.5 * sr))
-    merged = ApplySegmentation(audio, n, t0, std::move(merged));
+    merged = ApplySegmentation(audio, n, t0, origin, std::move(merged));
   if (opt_.trim_silence_db > 0) TrimPieces(audio, n, sr, &merged, opt_.trim_silence_db);
   return merged;
 }
