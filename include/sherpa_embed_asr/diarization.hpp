@@ -260,6 +260,13 @@ class OnlineSpeakerClusterer {
   /** Embed with optional session cache keyed by absolute sample start. */
   std::vector<float> EmbedCached(int64_t abs_start, const float* samples,
                                  int32_t n) const;
+  /**
+   * Phase 22: fill hop-aligned change windows around ``center`` so Plan
+   * can reuse FindTurnCut work (pause centres are not on the hop grid).
+   * Uses ``change_window_sec`` / ``change_hop_sec``. No-op if cache off.
+   */
+  void SeedPlanWindows(int64_t stream_origin, const float* audio, int32_t n,
+                       int32_t center) const;
   void ClearEmbedCache() const;
   int64_t EmbedCalls() const { return embed_calls_; }
   int64_t EmbedCacheHits() const { return embed_cache_hits_; }

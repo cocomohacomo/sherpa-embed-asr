@@ -30,6 +30,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - **Phase 19**: 会議中の話者自動修正（17.6 分の日本語会議で会議中 DER 0.54→0.24）・書き起こしの JSON/SRT/VTT/テキスト書き出しと文字ごとの時刻（Python・C ABI・C#）・配布パッケージ（tar.gz+sha256、CMake/pkg-config、C 利用例、wheel）([docs/PHASE19_LIVE_RELABEL_EXPORT_PACKAGE.md](docs/PHASE19_LIVE_RELABEL_EXPORT_PACKAGE.md)、配布物の使い方は [docs/QUICKSTART.md](docs/QUICKSTART.md))
 - **Phase 20**: DER/RTF 改善 — oed 差し込みフック・frame refine・fair DER ゲート（JVNV 会議 6 本で fair DER 平均 0.095 / RTF 0.189、ゲート DER&lt;0.2・RTF&lt;0.2）([docs/PHASE20_DER_RTF_OED.md](docs/PHASE20_DER_RTF_OED.md))
 - **Phase 21**: RTF — 埋め込みキャッシュ（P0/P1）・CAM++ 共有トランク opt-in（P2）・diar∥ASR（P3）・変化点なし seg 間引き + CAM++ INT8 準備（P4）([docs/PHASE21_RTF_EMBED_CACHE.md](docs/PHASE21_RTF_EMBED_CACHE.md))
+- **Phase 22**: 埋め込みキャッシュのヒット — FindTurnCut から Plan の hop 格子をシード ([docs/PHASE22_EMBED_CACHE_HITS.md](docs/PHASE22_EMBED_CACHE_HITS.md))
 
 ## Quick start
 
