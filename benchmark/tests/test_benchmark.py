@@ -710,6 +710,10 @@ def test_page_is_self_contained(served: tuple[EngineHost, _Client, BenchmarkServ
     assert "stopPolling" in html
     assert "終了しています…" in html
     assert 'id="quit"' in html
+    assert 'id="quit-yes"' in html
+    assert "keepalive: true" in html
+    assert 'confirm("アプリを終了' not in html
+    assert "signal: ctrl.signal" not in html
 
 
 def test_foreign_hosts_and_untagged_posts_are_refused(
@@ -781,6 +785,16 @@ def test_bad_requests_are_400(served: tuple[EngineHost, _Client, BenchmarkServer
 def test_shutdown_stops_the_server(served: tuple[EngineHost, _Client, BenchmarkServer]) -> None:
     _, client, server = served
     assert client.request("POST", "/api/shutdown", {})[0] == 200
+    _wait(lambda: not server.test_thread.is_alive())  # type: ignore[attr-defined]
+
+
+def test_shutdown_accepts_empty_body(
+    served: tuple[EngineHost, _Client, BenchmarkServer],
+) -> None:
+    _, client, server = served
+    assert server.force_exit_after == 0
+    status, payload, _ = client.request("POST", "/api/shutdown", b"")
+    assert status == 200 and payload.get("ok") is True
     _wait(lambda: not server.test_thread.is_alive())  # type: ignore[attr-defined]
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import shutil
 import threading
@@ -50,6 +51,9 @@ class BenchmarkServer(ThreadingHTTPServer):
     # ブラウザは HTTP/1.1 keep-alive でソケットを残す。既定の True だと
     # ``server_close()`` がその受信スレッドを待ち、画面の「終了」が返らない。
     block_on_close = False
+    # ``serve()`` がセットする。テストの BenchmarkServer は 0 のまま
+    # （``os._exit`` で pytest を殺さない）。
+    force_exit_after: float = 0.0
 
     def __init__(
         self,
@@ -75,6 +79,12 @@ class BenchmarkServer(ThreadingHTTPServer):
     def stop_soon(self) -> None:
         """要求に応えてから止める（``shutdown()`` は応答中のスレッドから呼べない）。"""
         threading.Thread(target=self.shutdown, name="wds-bench-shutdown", daemon=True).start()
+        delay = float(self.force_exit_after or 0)
+        if delay > 0:
+            timer = threading.Timer(delay, os._exit, args=(0,))
+            timer.daemon = True
+            timer.name = "wds-bench-force-exit"
+            timer.start()
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -138,6 +148,12 @@ class _Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         host = self.server.host
         try:
+            if path == "/api/shutdown":
+                self._discard(_int(self.headers.get("Content-Length", "0")))
+                self.close_connection = True
+                self._json({"ok": True})
+                self.server.stop_soon()
+                return
             if path == "/api/transcribe":
                 self._upload()
                 return
@@ -228,11 +244,6 @@ class _Handler(BaseHTTPRequestHandler):
                 host.start_mictest(_device(body.get("device")))
             elif path == "/api/mictest/stop":
                 host.stop_mictest()
-            elif path == "/api/shutdown":
-                self.close_connection = True
-                self._json({"ok": True})
-                self.server.stop_soon()
-                return
             else:
                 self._discard(_int(self.headers.get("Content-Length", "0")))
                 self._error(HTTPStatus.NOT_FOUND, "見つかりません。")
@@ -556,6 +567,7 @@ def serve(
     """エンジンの読み込みを始め、ブラウザを開いて、止めるまで応答する。"""
     engine = host or EngineHost()
     server = make_server(engine, port)
+    server.force_exit_after = 15.0
     print(f"ベンチマークアプリ: {server.url}", flush=True)
     print("終了するには画面の「終了」を押すか、この画面で Ctrl+C を押してください。", flush=True)
     threading.Thread(target=engine.load, args=(device,), name="wds-bench-load", daemon=True).start()
@@ -571,5 +583,18 @@ def serve(
         except Exception:  # noqa: BLE001 - モデル解放を優先
             _log.debug("HTTP サーバを閉じられなかった", exc_info=True)
         print("終了しています（マイクを止め、モデルを解放します）…", flush=True)
-        exit_if_not_released(engine.close())
-    return 0
+        done = threading.Event()
+
+        def _close() -> None:
+            try:
+                engine.close()
+            except Exception:  # noqa: BLE001 - プロセス終了を優先
+                _log.debug("エンジンを閉じられなかった", exc_info=True)
+            finally:
+                done.set()
+
+        threading.Thread(target=_close, name="wds-bench-close", daemon=True).start()
+        if not done.wait(8.0):
+            exit_if_not_released(False)
+        # Native ORT / C++ スレッドがインタプリタを止めないよう、ここで切る。
+        os._exit(0)

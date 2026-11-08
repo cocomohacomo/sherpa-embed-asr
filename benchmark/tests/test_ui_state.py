@@ -217,6 +217,9 @@ def test_page_wires_every_control_and_api() -> None:
     assert "function controlFlags(" in PAGE
     assert "function applyControls(" in PAGE
     assert "function stopPolling(" in PAGE
+    assert "function requestQuit(" in PAGE
+    assert 'id="quit-yes"' in PAGE
+    assert 'id="quit-no"' in PAGE
     assert "登録を中止" in PAGE
     assert 'id="toast"' in PAGE
     assert 'id="events-toggle"' in PAGE

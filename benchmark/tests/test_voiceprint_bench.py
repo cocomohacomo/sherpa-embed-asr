@@ -176,6 +176,9 @@ def test_page_has_phase20_controls() -> None:
     assert "fileCleared" in PAGE
     assert "liveCleared" in PAGE
     assert "alert(" not in PAGE
+    assert 'id="quit-yes"' in PAGE
+    assert "keepalive: true" in PAGE
+    assert "function requestQuit(" in PAGE
 
 
 def test_der_profile_picks_phase20_json() -> None:
