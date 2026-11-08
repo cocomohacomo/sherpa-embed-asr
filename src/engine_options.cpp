@@ -82,6 +82,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "sentence_commit") o->sentence_commit = ParseBool(v);
     else if (k == "turn_commit") o->turn_commit = ParseBool(v);
     else if (k == "asr_unit") o->segment_decode = v == "segment";
+    else if (k == "diar_asr_parallel") o->diar_asr_parallel = ParseBool(v);
     else if (k == "change_cut") {
       std::string m;
       for (char ch : v)
@@ -262,6 +263,7 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["sentence_commit"] = flag(o.sentence_commit);
   m["turn_commit"] = flag(o.turn_commit);
   m["asr_unit"] = o.segment_decode ? "segment" : "piece";
+  m["diar_asr_parallel"] = o.diar_asr_parallel ? "true" : "false";
   m["numerals"] = o.numerals_digits ? "digits" : "kanji";
   m["punct_cut_end_threshold"] = num(o.punct_cut_end_threshold);
   m["relabel_on_flush"] = flag(o.relabel_on_flush);

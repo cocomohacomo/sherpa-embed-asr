@@ -1418,7 +1418,9 @@ std::vector<SpeakerPiece> OnlineSpeakerClusterer::LabelSegment(const float* audi
       merged.push_back(p);
     }
   }
-  if (segmenter_.Loaded() && n >= static_cast<int32_t>(0.5 * sr))
+  /* E4 micro: skip segmentation-3.0 when overlap and aizuchi are both off. */
+  if (segmenter_.Loaded() && n >= static_cast<int32_t>(0.5 * sr) &&
+      (opt_.seg_overlap || opt_.seg_aizuchi))
     merged = ApplySegmentation(audio, n, t0, origin, std::move(merged));
   if (opt_.trim_silence_db > 0) TrimPieces(audio, n, sr, &merged, opt_.trim_silence_db);
   return merged;

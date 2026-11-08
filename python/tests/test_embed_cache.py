@@ -18,6 +18,7 @@ class EmbedCacheSchemaTests(unittest.TestCase):
     def test_schema_defaults(self) -> None:
         self.assertIs(schema_default("diarization_embed_cache"), True)
         self.assertEqual(schema_default("diarization_embed_cache_max"), 512)
+        self.assertIs(schema_default("diarization_asr_parallel"), True)
         cfg = DiarizationConfig()
         self.assertTrue(cfg.embed_cache)
         self.assertEqual(cfg.embed_cache_max, 512)

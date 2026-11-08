@@ -114,6 +114,8 @@ class AsrHarnessConfig:
     # Phase 21: native session window-embedding cache (C++ FindTurnCut/Plan).
     diarization_embed_cache: bool
     diarization_embed_cache_max: int
+    # Phase 21 P3: native overlaps whole-utterance ASR with LabelSegment.
+    diarization_asr_parallel: bool
     # Turn merging: keep the speaker's turn open across aizuchi.
     turn_absorb_backchannel: bool
     turn_backchannel_seconds: float

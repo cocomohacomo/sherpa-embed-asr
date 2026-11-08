@@ -33,6 +33,7 @@
 #include <map>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 #if SHERPA_EMBED_ASR_HAS_SHERPA
@@ -774,41 +775,74 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   std::vector<P> pieces;
   int32_t count = 0;
   std::vector<std::pair<std::string, int32_t>> created;
+  /* Phase 21 P3: overlap whole-utterance ASR with LabelSegment when
+   * asr_unit=segment (python jobs._ParallelFinalizer.segment_future). */
+  Decoded whole;
+  std::exception_ptr asr_err;
+  std::thread asr_thread;
+  const bool want_parallel =
+      diarizer_ && impl_->opt.segment_decode && impl_->opt.diar_asr_parallel;
+  if (want_parallel) {
+    asr_thread = std::thread([this, &audio, n, &whole, &asr_err] {
+      try {
+        whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
+                            impl_->opt.llm_context ? &whole.tokens : nullptr);
+      } catch (...) {
+        asr_err = std::current_exception();
+      }
+    });
+  }
   if (diarizer_) {
     const double t_core = audio_t0 + c0 / sr;
     const auto dia_t0 = std::chrono::steady_clock::now();
-    const auto labeled = diarizer_->LabelSegment(audio.data() + c0, c1 - c0, t_core);
-    stats_.diarization_wall_sec += std::chrono::duration<double>(std::chrono::steady_clock::now() - dia_t0).count();
-    stats_.embed_calls = diarizer_->EmbedCalls();
-    stats_.embed_cache_hits = diarizer_->EmbedCacheHits();
-    count = diarizer_->SpeakerCount();
-    created = diarizer_->CreatedSpeakers();
-    for (size_t k = 0; k < labeled.size(); ++k) {
-      const auto& p = labeled[k];
-      int32_t sa = p.speech_start, sb = p.speech_end;
-      if (sa < 0 || sb <= sa) {
-        sa = p.start;
-        sb = p.end;
+    try {
+      const auto labeled = diarizer_->LabelSegment(audio.data() + c0, c1 - c0, t_core);
+      stats_.diarization_wall_sec +=
+          std::chrono::duration<double>(std::chrono::steady_clock::now() - dia_t0).count();
+      stats_.embed_calls = diarizer_->EmbedCalls();
+      stats_.embed_cache_hits = diarizer_->EmbedCacheHits();
+      count = diarizer_->SpeakerCount();
+      created = diarizer_->CreatedSpeakers();
+      for (size_t k = 0; k < labeled.size(); ++k) {
+        const auto& p = labeled[k];
+        int32_t sa = p.speech_start, sb = p.speech_end;
+        if (sa < 0 || sb <= sa) {
+          sa = p.start;
+          sb = p.end;
+        }
+        P q;
+        q.lo = k == 0 ? 0 : c0 + p.start;
+        q.hi = k + 1 == labeled.size() ? n : c0 + p.end;
+        q.s_lo = c0 + sa;
+        q.s_hi = c0 + sb;
+        q.spk = p.speaker;
+        for (const auto& o : p.overlaps) q.ovs.push_back({c0 + o.start, c0 + o.end, o.speaker});
+        pieces.push_back(std::move(q));
       }
-      P q;
-      q.lo = k == 0 ? 0 : c0 + p.start;
-      q.hi = k + 1 == labeled.size() ? n : c0 + p.end;
-      q.s_lo = c0 + sa;
-      q.s_hi = c0 + sb;
-      q.spk = p.speaker;
-      for (const auto& o : p.overlaps) q.ovs.push_back({c0 + o.start, c0 + o.end, o.speaker});
-      pieces.push_back(std::move(q));
+    } catch (...) {
+      if (asr_thread.joinable()) asr_thread.join();
+      throw;
     }
+  }
+  if (asr_thread.joinable()) {
+    asr_thread.join();
+    if (asr_err) std::rethrow_exception(asr_err);
   }
   if (pieces.empty()) pieces.push_back({0, n, c0, c1, std::string(), {}});
   /* Phase 17 (python _split_segment): decode the utterance once and give
    * each piece the characters whose start time falls inside it. */
   std::vector<Decoded> split;
-  if (impl_->opt.segment_decode && pieces.size() > 1) {
-    Decoded whole;
-    whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
-                        impl_->opt.llm_context ? &whole.tokens : nullptr);
-    if (whole.text.empty() || !whole.times.empty()) {
+  const bool use_whole =
+      impl_->opt.segment_decode && (pieces.size() > 1 || want_parallel);
+  if (use_whole) {
+    if (!want_parallel) {
+      whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
+                          impl_->opt.llm_context ? &whole.tokens : nullptr);
+    }
+    if (pieces.size() == 1) {
+      /* python: segment_future covers the one piece that spans the job. */
+      split.push_back(whole);
+    } else if (whole.text.empty() || !whole.times.empty()) {
       split.resize(pieces.size());
       std::vector<std::u32string> texts(pieces.size());
       size_t k = 0, ti = 0;

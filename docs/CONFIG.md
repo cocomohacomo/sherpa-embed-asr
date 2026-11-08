@@ -112,6 +112,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `diarization.change_snap_db` | diarization_change_snap_db | change_snap_db | `20.0` |
 | `diarization.embed_cache` | diarization_embed_cache | embed_cache | `true` |
 | `diarization.embed_cache_max` | diarization_embed_cache_max | embed_cache_max | `512` |
+| `diarization.asr_parallel` | diarization_asr_parallel | diar_asr_parallel | `true` |
 | `turns.absorb_backchannel` | turn_absorb_backchannel | absorb_backchannel | `true` |
 | `turns.backchannel_seconds` | turn_backchannel_seconds | backchannel_seconds | `1.0` |
 | `diarization.embedding_model` | embedding_model | embedding_model | `models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` |

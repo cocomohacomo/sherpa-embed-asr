@@ -47,6 +47,7 @@
     {"key": "diarization_change_snap_db", "json": ["diarization.change_snap_db"], "native": "change_snap_db", "default": 20.0},
     {"key": "diarization_embed_cache", "json": ["diarization.embed_cache"], "native": "embed_cache", "default": true},
     {"key": "diarization_embed_cache_max", "json": ["diarization.embed_cache_max"], "native": "embed_cache_max", "default": 512},
+    {"key": "diarization_asr_parallel", "json": ["diarization.asr_parallel"], "native": "diar_asr_parallel", "default": true},
     {"key": "turn_absorb_backchannel", "json": ["turns.absorb_backchannel"], "native": "absorb_backchannel", "default": true},
     {"key": "turn_backchannel_seconds", "json": ["turns.backchannel_seconds"], "native": "backchannel_seconds", "default": 1.0},
     {"key": "embedding_model", "json": ["diarization.embedding_model"], "native": "embedding_model", "default": "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"},

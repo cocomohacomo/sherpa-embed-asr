@@ -42,8 +42,32 @@ cmake --build build -j
  "punctuation_wall_sec":...,"segments":...,"embed_calls":...,"embed_cache_hits":...}
 ```
 
-## 次段（未着手）
+## P3（実装済み）: diar ∥ ASR 並行化
 
-- P2: CAM++ 共有トランク（窓埋め込み −35% 前後）
-- P3: diar ∥ ASR 並行化
-- P4: segmentation 間引き / INT8
+`asr_unit=segment` のとき、C++ `FinalizeAudio` が **LabelSegment と全区間 ASR を別スレッドで重ねる**
+（Python `_ParallelFinalizer.segment_future` と同じ）。ピースが 1 つでもその ASR 結果を再利用する。
+
+- 設定: `diarization.asr_parallel` / native `diar_asr_parallel`（既定 `true`）
+- 認識器と埋め込み抽出器は別 ORT セッション。結果は直列時と同一であるべき（イベント一致テストで確認）
+
+## P2（準備のみ・製品未結線）: CAM++ 共有トランク
+
+フル結線には学習時 fbank＋ORT 二重経路が要る（OED 計画 B/E1）。Phase 20 で `embedder=ort` は
+製品ホストでは無視と決めたため、本段では **分割スクリプトだけ**置く。
+
+```bash
+python scripts/split_campplus_trunk.py \
+  --model models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx \
+  --out-dir models/campplus_split --check
+```
+
+`campplus_trunk.onnx`（〜stats 直前）と `campplus_head.onnx`（stats+dense）を出す。エンジンへの結線は次段以降。
+
+## E4 微修正
+
+`seg_overlap` と `seg_aizuchi` が両方オフのとき segmentation-3.0 を呼ばない。
+
+## 次段
+
+- P2 結線（fbank フロント＋トランク共有、opt-in ゲート後）
+- P4: 変化点なし区間の segmentation 間引き（DER ゲート付き）/ CAM++ INT8
