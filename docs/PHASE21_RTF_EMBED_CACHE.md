@@ -159,9 +159,32 @@ datasets-server の rows API は 502 だった。Hub の parquet（5,263 行）�
 CER 差（ON − OFF）は **−0.0097**。ゲート（悪化 +0.002 以内）は通過し、
 悪化ではなく改善。既定 `seg_skip_no_change=true` は維持する。
 
+### P2 trunk と CAM++ INT8（同じ 6 本、2026-11-09 JST）
+
+trunk を測るため、Windows では `bin/onnxruntime.lib` をリンクし、
+`CreateSession` のワイドパスと ORT API 24（この PC の DLL は 1.24.1。
+ヘッダは 28 を要求し、無いので 24 に戻す）でビルドした。
+分割モデルのランダムフレーム一致は max 誤差 0。
+INT8 は QInt8 で 8.6 MB、ランダム fbank の cos(fp32, int8)=0.893。
+比較の host は同じ DLL の `embed_backend=host`。
+
+| 条件 | e2e RTF（時間加重 / 最大） | fair DER（時間加重 / 最大） | 対 host の DER 差 |
+|---|---|---|---|
+| host（同じ DLL） | 0.314 / 0.352 | **0.0915 / 0.197** | — |
+| `embed_backend=trunk` | **0.273 / 0.281** | **0.0886 / 0.197** | **−0.0029** |
+| `embedding_model=*.int8.onnx` | 1.822 / 1.975 | 0.1286 / 0.315 | +0.037 |
+
+- trunk は 6 本とも host より速い。時間加重 fair DER は改善。
+  ファイル差の悪化最大は meet02 **+0.013**（meet05 は −0.028）。
+  既定は host のまま。閾値を触らずに既定化しない。
+- INT8 は RTF が約 6 倍になり、meet05 の fair DER が 0.104 → **0.315**。
+  ゲート（DER 悪化 ≤ +0.005）は不通過。製品の埋め込みは fp32 のまま。
+- どちらも embed cache のヒットは 0。Reazon CER は未計測
+  （corpus は Python で trunk を通らない。INT8 は 38 分の音声で RTF 1.8）。
+
 ## 次段
 
 - 埋め込みキャッシュはヒット 0。キーが揃う条件を直してから RTF を取り直す
-- P2 trunk は `bin/onnxruntime.lib` をリンクしてから RTF・DER
-- INT8 は DER / 閾値の再キャリブ後
+- trunk を既定にするなら、meet02 の +0.013 を見て閾値を再キャリブし、ネイティブ経路で Reazon CER を取る
+- INT8 は速度も DER も不通過。量子化方式を変えない限り製品にしない
 - P5: 識別層（C3–C5）/ P6: flush 時のみ ERes2NetV2
