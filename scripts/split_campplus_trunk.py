@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Split CAM++ ONNX at stats-pooling for a future shared-trunk path (P2).
+"""Split CAM++ ONNX at stats-pooling for the shared-trunk path (Phase 21 P2).
 
-Product embedding still goes through sherpa-onnx SpeakerEmbeddingExtractor.
-This script only prepares ``campplus_trunk.onnx`` (fbank frames → frame
-features) and ``campplus_head.onnx`` (stats pool + dense → 192-d). Wire-up
-needs a Kaldi-compatible fbank frontend in-process (OED plan B/E1) and is
-intentionally not enabled in the C++ engine yet.
+Prepares ``campplus_trunk.onnx`` (fbank frames → frame features) and
+``campplus_head.onnx`` (stats pool + dense → 192-d). The C++ engine loads
+them when ``diarization.embed_backend=trunk`` (default remains ``host`` /
+sherpa-onnx SpeakerEmbeddingExtractor). See docs/PHASE21_RTF_EMBED_CACHE.md.
 
 Usage:
   python scripts/split_campplus_trunk.py \\
     --model models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx \\
-    --out-dir models/campplus_split
+    --out-dir models/campplus_split --check
 """
 
 from __future__ import annotations

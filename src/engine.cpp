@@ -225,6 +225,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   impl_->vad_path = R(config.vad_model_path ? config.vad_model_path : SchemaDefault("vad_model_path").c_str());
   impl_->opt.embedding_model = R(impl_->opt.embedding_model);
   impl_->opt.segmentation_model = R(impl_->opt.segmentation_model);
+  impl_->opt.dia.trunk_model = R(impl_->opt.dia.trunk_model);
+  impl_->opt.dia.head_model = R(impl_->opt.dia.head_model);
   impl_->opt.punct_model = R(impl_->opt.punct_model);
   impl_->encoder = config.encoder_path ? R(config.encoder_path)
                                        : JoinPath(impl_->model_dir, SchemaDefault("encoder"));

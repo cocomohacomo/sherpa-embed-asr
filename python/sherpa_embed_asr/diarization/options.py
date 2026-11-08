@@ -94,6 +94,12 @@ class DiarizationConfig:
     # so config files round-trip.
     embed_cache: bool = _default("diarization_embed_cache")
     embed_cache_max: int = _default("diarization_embed_cache_max")
+    # Phase 21 P2 (native): host = sherpa; trunk = knf+ORT split CAM++.
+    # Python OnlineSpeakerClusterer stays on sherpa; these mirror schema.
+    embed_backend: str = _default("diarization_embed_backend")
+    trunk_model: str = _default("diarization_trunk_model")
+    head_model: str = _default("diarization_head_model")
+    embed_trunk_share: bool = _default("diarization_embed_trunk_share")
     # Pieces shorter than this cannot open a new speaker (noisy emb).
     min_new_speaker_sec: float = _default("diarization_min_new_speaker_sec")
     # Expected number of speakers (0 = none): a prior, not a cap. Past it a

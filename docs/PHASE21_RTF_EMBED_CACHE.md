@@ -50,18 +50,33 @@ cmake --build build -j
 - 設定: `diarization.asr_parallel` / native `diar_asr_parallel`（既定 `true`）
 - 認識器と埋め込み抽出器は別 ORT セッション。結果は直列時と同一であるべき（イベント一致テストで確認）
 
-## P2（準備のみ・製品未結線）: CAM++ 共有トランク
+## P2（opt-in）: CAM++ 共有トランク
 
-フル結線には学習時 fbank＋ORT 二重経路が要る（OED 計画 B/E1）。Phase 20 で `embedder=ort` は
-製品ホストでは無視と決めたため、本段では **分割スクリプトだけ**置く。
+Phase 20 の `embedder=ort`（pip ORT・別 fbank）とは別物。製品ホストは **sherpa 同梱の
+`libonnxruntime.so`（1.28.x）** と vendored C API ヘッダ、`kaldi-native-fbank`
+（`snip_edges=false`, `high_freq=-400`, 大域平均）で trunk/head を動かす。
 
 ```bash
 python scripts/split_campplus_trunk.py \
   --model models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx \
   --out-dir models/campplus_split --check
+
+# ビルド後
+./build/campplus_trunk_smoke
 ```
 
-`campplus_trunk.onnx`（〜stats 直前）と `campplus_head.onnx`（stats+dense）を出す。エンジンへの結線は次段以降。
+| 設定 | 既定 | 意味 |
+|---|---|---|
+| `diarization.embed_backend` | `host` | `trunk` で共有トランク経路 |
+| `diarization.trunk_model` | `models/campplus_split/campplus_trunk.onnx` | fbank → (1,512,T/2) |
+| `diarization.head_model` | `models/campplus_split/campplus_head.onnx` | stats+dense → 192-d |
+| `diarization.embed_trunk_share` | `true` | Plan で発話全体 1 回 trunk＋窓 crop |
+
+- `Embed()` / 可変長ピース: 窓ごとに trunk+head（同一 fbank 上ではフル CAM++ と一致）
+- Plan の固定窓: `embed_trunk_share=true` なら 1 trunk + crop（per-window との cos ≈ 0.97）
+- 既定は `host` のまま。DER/閾値の再キャリブ後にのみ既定化を検討
+
+ビルド: `SHERPA_EMBED_ASR_WITH_TRUNK=ON`（既定）かつ sherpa 横の `libonnxruntime` が必要。
 
 ## E4 微修正
 
@@ -69,5 +84,5 @@ python scripts/split_campplus_trunk.py \
 
 ## 次段
 
-- P2 結線（fbank フロント＋トランク共有、opt-in ゲート後）
 - P4: 変化点なし区間の segmentation 間引き（DER ゲート付き）/ CAM++ INT8
+- 目標機で `embed_backend=trunk` の RTF / DER ゲート

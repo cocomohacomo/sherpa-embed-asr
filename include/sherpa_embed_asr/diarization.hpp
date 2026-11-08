@@ -89,6 +89,13 @@ struct DiarizationOptions {
    * (docs/PHASE21_RTF_EMBED_CACHE.md). Off → every Embed() recomputes. */
   bool embed_cache = SchemaBool("embed_cache");
   int32_t embed_cache_max = SchemaInt("embed_cache_max");
+  /* Phase 21 P2: host = sherpa extractor (default); trunk = knf+ORT
+   * split CAM++ (opt-in; docs/PHASE21_RTF_EMBED_CACHE.md). */
+  std::string embed_backend = SchemaDefault("embed_backend");
+  std::string trunk_model = SchemaDefault("trunk_model");
+  std::string head_model = SchemaDefault("head_model");
+  /* One trunk forward over the utterance inside Plan (RTF). */
+  bool embed_trunk_share = SchemaBool("embed_trunk_share");
   float min_new_speaker_sec = SchemaFloat("min_new_speaker_sec");
   /* python expected_speakers / extra_speaker_min_sec: a prior, not a cap —
    * past expected_speakers a new speaker needs a piece of at least
@@ -313,11 +320,14 @@ class OnlineSpeakerClusterer {
    * live_center is off / not warmed up / dimension mismatch */
   std::vector<double> CentredSimilarities(const std::vector<float>& emb) const;
   std::unique_ptr<Extractor> extractor_;
+  struct TrunkEmbedder;
+  std::unique_ptr<TrunkEmbedder> trunk_;
   PyannoteSegmenter segmenter_;
 
   void Plan(const float* audio, int32_t n, int64_t stream_origin,
             std::vector<std::pair<int32_t, int32_t>>* spans,
             std::vector<std::vector<float>>* embs) const;
+  bool UseTrunk() const;
   std::vector<int32_t> ChangePoints(const float* audio, int32_t n,
                                     const std::vector<int32_t>& starts,
                                     int32_t win,

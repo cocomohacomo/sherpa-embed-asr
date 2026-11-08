@@ -9,12 +9,15 @@
 #include "sherpa_embed_asr/diarization.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <map>
 #include <set>
 #include <sstream>
+
+#include "sherpa_embed_asr/campplus_trunk.hpp"
 
 #ifndef SHERPA_EMBED_ASR_HAS_SHERPA
 #define SHERPA_EMBED_ASR_HAS_SHERPA 0
@@ -219,6 +222,10 @@ struct OnlineSpeakerClusterer::Extractor {
 #endif
 };
 
+struct OnlineSpeakerClusterer::TrunkEmbedder {
+  CampplusTrunkEmbedder emb;
+};
+
 OnlineSpeakerClusterer::OnlineSpeakerClusterer(DiarizationOptions opt)
     : opt_(std::move(opt)) {
   if (opt_.soft_cap <= 0) opt_.soft_cap = 32;
@@ -226,20 +233,48 @@ OnlineSpeakerClusterer::OnlineSpeakerClusterer(DiarizationOptions opt)
 
 OnlineSpeakerClusterer::~OnlineSpeakerClusterer() = default;
 
+bool OnlineSpeakerClusterer::UseTrunk() const {
+  return trunk_ && trunk_->emb.Loaded();
+}
+
 bool OnlineSpeakerClusterer::LoadModels(std::string* warning) {
   bool ok = true;
-#if SHERPA_EMBED_ASR_HAS_SHERPA
-  if (!opt_.embedding_model.empty()) {
-    SherpaOnnxSpeakerEmbeddingExtractorConfig c{};
-    c.model = opt_.embedding_model.c_str();
-    c.num_threads = opt_.num_threads > 0 ? opt_.num_threads : 1;
-    c.provider = "cpu";
-    extractor_ = std::make_unique<Extractor>();
-    extractor_->ex = SherpaOnnxCreateSpeakerEmbeddingExtractor(&c);
-    if (!extractor_->ex) {
-      extractor_.reset();
+  std::string backend = opt_.embed_backend;
+  for (char& ch : backend)
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  const bool want_trunk = (backend == "trunk");
+
+  if (want_trunk) {
+    CampplusTrunkOptions to;
+    to.trunk_model = opt_.trunk_model;
+    to.head_model = opt_.head_model;
+    to.sample_rate = opt_.sample_rate;
+    to.num_threads = opt_.num_threads > 0 ? opt_.num_threads : 1;
+    to.share_trunk = opt_.embed_trunk_share;
+    trunk_ = std::make_unique<TrunkEmbedder>();
+    std::string err;
+    if (!trunk_->emb.Load(to, &err)) {
+      trunk_.reset();
       ok = false;
-      if (warning) *warning += "embedding_missing: " + opt_.embedding_model + "; ";
+      if (warning) *warning += "trunk_embed_missing: " + err + "; ";
+    }
+  }
+
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  /* Product default (host) and trunk fallback both use sherpa CAM++. */
+  if (!want_trunk || !UseTrunk()) {
+    if (!opt_.embedding_model.empty()) {
+      SherpaOnnxSpeakerEmbeddingExtractorConfig c{};
+      c.model = opt_.embedding_model.c_str();
+      c.num_threads = opt_.num_threads > 0 ? opt_.num_threads : 1;
+      c.provider = "cpu";
+      extractor_ = std::make_unique<Extractor>();
+      extractor_->ex = SherpaOnnxCreateSpeakerEmbeddingExtractor(&c);
+      if (!extractor_->ex) {
+        extractor_.reset();
+        ok = false;
+        if (warning) *warning += "embedding_missing: " + opt_.embedding_model + "; ";
+      }
     }
   }
 #endif
@@ -254,6 +289,7 @@ bool OnlineSpeakerClusterer::LoadModels(std::string* warning) {
 }
 
 bool OnlineSpeakerClusterer::EmbeddingLoaded() const {
+  if (UseTrunk()) return true;
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   return extractor_ && extractor_->ex;
 #else
@@ -765,6 +801,10 @@ void OnlineSpeakerClusterer::ApplyRelabel(const std::vector<RelabelSegment>& seg
 
 std::vector<float> OnlineSpeakerClusterer::Embed(const float* samples,
                                                  int32_t n) const {
+  if (UseTrunk() && samples && n > 0) {
+    std::vector<float> out = trunk_->emb.Embed(samples, n);
+    if (!out.empty()) return out;
+  }
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   if (extractor_ && extractor_->ex && samples && n > 0) {
     const SherpaOnnxOnlineStream* s =
@@ -1158,9 +1198,37 @@ void OnlineSpeakerClusterer::Plan(const float* audio, int32_t n, int64_t stream_
     return;
   }
   std::vector<std::vector<float>> w(starts.size());
-  for (int i : needed) {
-    const int32_t s = starts[static_cast<size_t>(i)];
-    w[static_cast<size_t>(i)] = EmbedCached(stream_origin + s, audio + s, win);
+  /* P2: shared-trunk path embeds every needed window in one trunk forward. */
+  if (UseTrunk() && opt_.embed_trunk_share) {
+    std::vector<int32_t> need_starts;
+    need_starts.reserve(needed.size());
+    std::vector<int> need_idx;
+    need_idx.reserve(needed.size());
+    for (int i : needed) {
+      need_idx.push_back(i);
+      need_starts.push_back(starts[static_cast<size_t>(i)]);
+    }
+    const auto batch =
+        trunk_->emb.EmbedWindows(audio, n, need_starts, win);
+    for (size_t k = 0; k < need_idx.size(); ++k) {
+      const int i = need_idx[k];
+      const int32_t s = need_starts[k];
+      w[static_cast<size_t>(i)] = batch[k];
+      ++embed_calls_;
+      if (opt_.embed_cache && !batch[k].empty()) {
+        const EmbedCacheKey key{stream_origin + s, win};
+        const int32_t cap = std::max(1, opt_.embed_cache_max);
+        while (static_cast<int32_t>(embed_cache_.size()) >= cap)
+          embed_cache_.erase(embed_cache_.begin());
+        embed_cache_[key] = batch[k];
+      }
+    }
+  } else {
+    for (int i : needed) {
+      const int32_t s = starts[static_cast<size_t>(i)];
+      w[static_cast<size_t>(i)] =
+          EmbedCached(stream_origin + s, audio + s, win);
+    }
   }
   const std::vector<int32_t> cuts = ChangePoints(audio, n, starts, win, w, min_piece);
   std::vector<int32_t> bounds{0};

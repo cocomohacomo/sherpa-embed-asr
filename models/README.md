@@ -8,6 +8,7 @@ Large ONNX / archives are gitignored — never commit them.
 | `silero_vad.int8.onnx` | Silero VAD |
 | `sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/` | JA Zipformer INT8 (+ decoder fp32) |
 | `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` | Speaker embedding (diarization) |
+| `campplus_split/campplus_{trunk,head}.onnx` | Opt-in shared trunk (Phase 21 P2; from `scripts/split_campplus_trunk.py`) |
 | `sherpa-onnx-pyannote-segmentation-3-0/` | Overlap / aizuchi (segmentation-3.0) |
 
 ## Fetch (Windows)
