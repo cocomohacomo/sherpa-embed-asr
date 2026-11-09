@@ -92,6 +92,8 @@ struct DiarizationOptions {
    * (docs/PHASE21_RTF_EMBED_CACHE.md). Off → every Embed() recomputes. */
   bool embed_cache = SchemaBool("embed_cache");
   int32_t embed_cache_max = SchemaInt("embed_cache_max");
+  /* shared-trunk Plan reads windows the turn-cut search cached (P3) */
+  bool embed_share_use_cache = true;
   /* Phase 21 P2: host = sherpa extractor (default); trunk = knf+ORT
    * split CAM++ (opt-in; docs/PHASE21_RTF_EMBED_CACHE.md). */
   std::string embed_backend = SchemaDefault("embed_backend");

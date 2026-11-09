@@ -1243,23 +1243,28 @@ void OnlineSpeakerClusterer::Plan(const float* audio, int32_t n, int64_t stream_
   std::vector<std::vector<float>> w(starts.size());
   /* P2: shared-trunk path embeds every needed window in one trunk forward. */
   if (UseTrunk() && opt_.embed_trunk_share) {
+    /* Windows the turn-cut search already embedded come from the cache;
+     * the shared trunk runs only for the rest (skipped when none). */
     std::vector<int32_t> need_starts;
     need_starts.reserve(needed.size());
     std::vector<int> need_idx;
     need_idx.reserve(needed.size());
     for (int i : needed) {
+      const int32_t s = starts[static_cast<size_t>(i)];
+      if (opt_.embed_cache && opt_.embed_share_use_cache &&
+          embed_cache_.Find({stream_origin + s, win}, &w[static_cast<size_t>(i)]))
+        continue;
+      if (!(opt_.embed_cache && opt_.embed_share_use_cache)) embed_cache_.CountCall();
       need_idx.push_back(i);
-      need_starts.push_back(starts[static_cast<size_t>(i)]);
+      need_starts.push_back(s);
     }
-    const auto batch =
-        trunk_->emb.EmbedWindows(audio, n, need_starts, win);
-    for (size_t k = 0; k < need_idx.size(); ++k) {
-      const int i = need_idx[k];
-      const int32_t s = need_starts[k];
-      w[static_cast<size_t>(i)] = batch[k];
-      embed_cache_.CountCall();
-      if (opt_.embed_cache && !batch[k].empty())
-        embed_cache_.Put({stream_origin + s, win}, batch[k], opt_.embed_cache_max);
+    if (!need_starts.empty()) {
+      const auto batch = trunk_->emb.EmbedWindows(audio, n, need_starts, win);
+      for (size_t k = 0; k < need_idx.size(); ++k) {
+        w[static_cast<size_t>(need_idx[k])] = batch[k];
+        if (opt_.embed_cache && !batch[k].empty())
+          embed_cache_.Put({stream_origin + need_starts[k], win}, batch[k], opt_.embed_cache_max);
+      }
     }
   } else {
     for (int i : needed) {
