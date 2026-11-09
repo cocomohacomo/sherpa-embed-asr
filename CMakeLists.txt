@@ -65,6 +65,9 @@ add_library(sherpa_embed_asr SHARED
   src/engine_finalize.cpp
   src/finalize_split.cpp
   src/finalize_queue.cpp
+  src/llm_worker.cpp
+  src/correction.cpp
+  src/correction_text.cpp
   src/stream_cuts.cpp
   src/engine_options.cpp
   src/c_api.cpp
@@ -191,7 +194,7 @@ endif()
 
 # Model-free C++ unit tests (smoke CI; ctest).
 # Internal functions are not exported from the DLL: compile them in.
-add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp)
+add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp)
 target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 enable_testing()
 add_test(NAME unit_tests COMMAND sherpa_embed_asr_unit_tests)
@@ -235,7 +238,7 @@ endif()
 if(WIN32)
   # MinGW ignores MSVC `#pragma comment(lib, ...)`; link WinHTTP / Winsock
   # explicitly for polish.cpp (llama-server HTTP client).
-  target_link_libraries(sherpa_embed_asr PRIVATE winhttp ws2_32)
+  target_link_libraries(sherpa_embed_asr PRIVATE ws2_32)
   if(MINGW)
     # Append after objects so -Bstatic wins over the earlier -Bdynamic from
     # toolchain INIT flags; avoids a runtime dep on libwinpthread-1.dll.

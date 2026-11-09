@@ -68,6 +68,10 @@ struct EngineOptionsNative {
    * ASR_EVENT_LLM_CONTEXT JSON record after every final (output only;
    * docs/LLM_INTERFACE.md). The kana reading is the host's. */
   bool llm_context{};
+  /* correction suggestions (CorrectionRuntime): LLM rewrite of the
+   * low-confidence spans, offered as ASR_EVENT_CORRECTION */
+  bool correction_suggest{};
+  std::string correction_model{};
   /* python parallel_workers: 1 = finals on the caller's thread (push_pcm
    * returns after them); anything else = one worker thread makes them in
    * stream order (push_pcm returns at once, partials skip while finals

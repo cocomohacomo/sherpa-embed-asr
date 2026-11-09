@@ -19,6 +19,9 @@ public enum AsrEventType
     /// <summary>Option llm_context=1: right after each final, Text = llm_context JSON
     /// (docs/LLM_INTERFACE.md; "reading" is null, the host adds a kana reading).</summary>
     LlmContext = 10,
+    /// <summary>Option correction_suggest=1: Text = LLM suggestion, RawText = recognized
+    /// text, TurnIndex = suggestion id. Never applied; show it for the user to accept.</summary>
+    Correction = 11,
 }
 
 /// <summary>Async LLM polish levels (off Zipformer hot path).</summary>

@@ -17,6 +17,7 @@
 #include "finalize_split.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "stream_cuts.hpp"
+#include "sherpa_embed_asr/correction.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
 
 using namespace sherpa_embed_asr;
@@ -196,7 +197,19 @@ static void TestSentenceGap() {
   CHECK(!FindSentenceGap(ch, ts, 1000, 0, hi - 1, 16000.0, p, end_prob, &lo, &hi));
 }
 
+static void TestCorrectionHelpers() {
+  CHECK(CharEditDistance("見混み", "見込み") == 1);
+  CHECK(AcceptSuggestion("来週は回復に向かう見混みです", "来週は回復に向かう見込みです"));
+  CHECK(!AcceptSuggestion("一方一回の打ち上げ費用が高額です", "この文章は「そ」という単語の意味を説明しています"));
+  CHECK(!AcceptSuggestion("同じ", "同じ"));
+  std::vector<AsrToken> toks = {{"見", 0.0, true, -0.1}, {"混", 0.1, true, -2.0}, {"み", 0.2, true, -1.5},
+                                {"で", 0.3, true, -0.1}};
+  CHECK(MarkLowConfidence(toks, -1.0) == "見【混み】で");
+  CHECK(MarkLowConfidence(toks, -5.0).empty());
+}
+
 int main() {
+  TestCorrectionHelpers();
   TestQuietFrame();
   TestLowestEnergyFrame();
   TestSentenceGap();

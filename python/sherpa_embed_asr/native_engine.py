@@ -46,7 +46,7 @@ from .metrics import RtfAccumulator
 
 EVENT_NAMES = {
     1: "partial", 2: "final", 3: "speaker", 4: "polished", 5: "metrics",
-    6: "error", 7: "turn", 8: "overlap", 9: "relabel", 10: "llm_context",
+    6: "error", 7: "turn", 8: "overlap", 9: "relabel", 10: "llm_context", 11: "correction",
 }
 POLISH_LEVELS = {"off": 0, "keba": 1, "a": 1, "filler": 2, "b": 2, "normalize": 3, "c": 3, "seibun": 3,
                  "summarize": 4, "summary": 4, "clean": 5, "formal": 6}
@@ -893,6 +893,10 @@ class NativeStreamingAsr:
                 self._pending = [ev]  # llm_context / speaker / overlap events follow
             else:
                 self._emit(ev)
+        elif kind == "correction":
+            # option correction_suggest (C++ only): a suggestion, never applied
+            self._emit({"type": "correction", "id": int(e.turn_index), "text": _s(e.text),
+                        "original": _s(e.raw_text), "t0_unix": e.t0_unix, "t1_unix": e.t1_unix})
         elif kind == "llm_context":
             rec = json.loads(_s(e.text))
             if self._llm_reading is not None and rec.get("raw_text"):

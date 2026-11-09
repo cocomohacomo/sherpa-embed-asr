@@ -48,11 +48,19 @@ typedef enum AsrEventType {
                               id, other_spk_id = live id, turn_index = piece
                               index, speaker_count = pieces in this batch,
                               text = "live" (periodic, Phase 19) or "final" */
-  ASR_EVENT_LLM_CONTEXT = 10 /* option llm_context=1: right after each final,
+  ASR_EVENT_LLM_CONTEXT = 10, /* option llm_context=1: right after each final,
                               text = llm_context JSON record (schema
                               sherpa-embed-asr.llm-context/1, docs/
                               LLM_INTERFACE.md; "reading" is null, a host
                               adds the kana reading). Output only. */
+  ASR_EVENT_CORRECTION = 11 /* option correction_suggest=1: an LLM suggestion
+                              for a final with low-confidence characters
+                              (log-prob < llm_low_logprob), from a background
+                              worker. text = suggested sentence, raw_text =
+                              recognized text, turn_index = suggestion id,
+                              t0_unix / t1_unix = the final. Never applied by
+                              the engine: the host shows it for the user to
+                              accept. docs/CONTEXT_CORRECTION.md */
 } AsrEventType;
 
 /*

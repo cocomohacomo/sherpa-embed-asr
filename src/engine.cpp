@@ -49,6 +49,10 @@ Engine::Engine() = default;
 
 Engine::~Engine() {
   queue_.Stop();
+  if (correction_) {
+    correction_->Shutdown();
+    correction_.reset();
+  }
   if (polish_) {
     polish_->Shutdown();
     polish_.reset();
@@ -62,6 +66,22 @@ Engine::~Engine() {
 }
 
 bool Engine::InCallback() const { return sink_.InCallback(); }
+
+bool Engine::WantTokens() const { return impl_->opt.llm_context || impl_->opt.correction_suggest; }
+
+void Engine::EmitCorrection(int64_t id, const std::string& original, const std::string& suggestion,
+                            double t0_unix, double t1_unix) {
+  sink_.Batch([&](const EventSink::Deliver& deliver) {
+    AsrEvent ev{};
+    ev.type = ASR_EVENT_CORRECTION;
+    ev.text = suggestion.c_str();
+    ev.raw_text = original.c_str();
+    ev.turn_index = static_cast<int32_t>(id);
+    ev.t0_unix = t0_unix;
+    ev.t1_unix = t1_unix;
+    deliver(ev);
+  });
+}
 
 int32_t Engine::PoolAsrThreads(int32_t asr_threads) const {
   /* asr_pool_threads > 0: as given. 0 = auto: the cores shared by the pool
@@ -148,7 +168,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       async_ ? pool_size_ : 0, 32,
       [this](PreDecode& p) {
         p.whole.text = RunAsr(p.audio->data(), static_cast<int32_t>(p.audio->size()), &p.whole.wall, &p.whole.times,
-                              impl_->opt.llm_context ? &p.whole.tokens : nullptr);
+                              WantTokens() ? &p.whole.tokens : nullptr);
       },
       [this](FinalJob& job) {
         auto lock = WorkLock();
@@ -317,6 +337,14 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     init_warnings_ = warn;
   }
 
+  if (impl_->opt.correction_suggest) {
+    correction_ = std::make_unique<CorrectionRuntime>();
+    const std::string model = R(CorrectionModelPath(impl_->opt.correction_model));
+    if (!correction_->Init(this, model, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) {
+      warn += "correction_unavailable: llama-server or " + model + " not found; ";
+      correction_.reset();
+    }
+  }
   if (config.polish_level != ASR_POLISH_OFF && PolishAssetsAvailable()) {
     std::lock_guard<std::mutex> lock(polish_mu_);
     polish_ = std::make_unique<PolishRuntime>();

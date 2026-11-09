@@ -184,7 +184,9 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `max_active_paths` | max_active_paths | max_active_paths | `8` |
 | `debug` | debug | AsrConfig.debug | `false` |
 | `llm.context` | llm_context | llm_context | `false` |
-| `llm.low_logprob` | llm_context_low_logprob | llm_low_logprob | `-1.0` |
+| `llm.low_logprob` | llm_context_low_logprob | llm_low_logprob | `-0.5` |
+| `correction.suggest` | — | correction_suggest | `false` |
+| `correction.model` | — | correction_model | `models/correction/correction.gguf` |
 | `llm.reading` | llm_context_reading | — | `auto` |
 | `diarization.pause_change_threshold` | — | pause_change_threshold | `0.0` |
 | `diarization.relabel_min_cluster_sec` | — | relabel_min_cluster_sec | `15.0` |

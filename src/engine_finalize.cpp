@@ -123,7 +123,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     wall = pre->wall;
     tokens = &pre->tokens;
   } else {
-    raw = RunAsr(audio, n, &wall, &times, llm ? &own_tokens : nullptr);
+    raw = RunAsr(audio, n, &wall, &times, WantTokens() ? &own_tokens : nullptr);
   }
   std::string text;
   /* Same order as python _postprocess_text. */
@@ -207,6 +207,11 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   tseg.backchannel = bc;
   transcript_.AddFinal(std::move(tseg));
   Emit(ev);
+  if (correction_) {
+    /* off the ASR path: the LLM runs on the correction worker */
+    const std::string marked = MarkLowConfidence(*tokens, impl_->opt.llm_low_logprob);
+    if (!marked.empty()) correction_->Enqueue(++correction_id_, TrimAscii(raw), marked, ev.t0_unix, ev.t1_unix);
+  }
   if (llm) {
     /* python _emit_llm_context: right after its final (same id) */
     LlmFinal f;
@@ -313,7 +318,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
     asr_thread = std::thread([this, &audio, n, &whole, &asr_err] {
       try {
         whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
-                            impl_->opt.llm_context ? &whole.tokens : nullptr);
+                            WantTokens() ? &whole.tokens : nullptr);
       } catch (...) {
         asr_err = std::current_exception();
       }
@@ -370,7 +375,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   if (use_whole) {
     if (!have_whole) {
       whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
-                          impl_->opt.llm_context ? &whole.tokens : nullptr);
+                          WantTokens() ? &whole.tokens : nullptr);
     }
     if (pieces.size() == 1) {
       /* python: segment_future covers the one piece that spans the job. */
@@ -389,7 +394,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
       split.resize(pieces.size());
       for (size_t i = 0; i < pieces.size(); ++i)
         split[i].text = RunAsr(audio.data() + pieces[i].lo, pieces[i].hi - pieces[i].lo, &split[i].wall,
-                               &split[i].times, impl_->opt.llm_context ? &split[i].tokens : nullptr);
+                               &split[i].times, WantTokens() ? &split[i].tokens : nullptr);
     }
     int32_t retracted = 0;
     std::vector<std::pair<std::string, int32_t>> movable = created;

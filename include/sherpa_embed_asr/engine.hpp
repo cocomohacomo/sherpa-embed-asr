@@ -6,6 +6,7 @@
 #define SHERPA_EMBED_ASR_ENGINE_HPP_
 
 #include "sherpa_embed_asr/asr_c_api.h"
+#include "sherpa_embed_asr/correction.hpp"
 #include "sherpa_embed_asr/decoded.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
@@ -116,6 +117,9 @@ class Engine {
                      const char* text,
                      double t0_sec,
                      double t1_sec);
+  /** CorrectionRuntime result (worker thread): ASR_EVENT_CORRECTION. */
+  void EmitCorrection(int64_t id, const std::string& original, const std::string& suggestion, double t0_unix,
+                      double t1_unix);
   void EmitPolished(AsrPolishLevel level,
                     const std::string& text,
                     const std::string& original,
@@ -181,6 +185,9 @@ class Engine {
   std::unique_ptr<PolishRuntime> polish_;
   std::string last_polish_text_;  /* backing store for async event text */
   std::string last_polish_error_;
+  std::unique_ptr<CorrectionRuntime> correction_;
+  int64_t correction_id_ = 0;
+  bool WantTokens() const;
 
   void Emit(const AsrEvent& event);
   void EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch);
