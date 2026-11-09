@@ -224,7 +224,9 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
                 tokens=cfg.tokens,
                 # Parallel: concurrent Runs on 1 intra-op thread each scale
                 # better than one Run on N threads (measured 1.7x @ 2).
-                num_threads=1 if self._workers() > 1 else cfg.num_threads_asr,
+                num_threads=(cfg.asr_pool_threads if cfg.asr_pool_threads > 0 else cfg.num_threads_asr)
+                if self._workers() > 1
+                else cfg.num_threads_asr,
                 sample_rate=cfg.sample_rate,
                 feature_dim=80,
                 decoding_method=(

@@ -61,11 +61,15 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_schema_json}"
 
 add_library(sherpa_embed_asr SHARED
   src/engine.cpp
+  src/finalize_split.cpp
   src/engine_options.cpp
   src/c_api.cpp
   src/llm_context.cpp
   src/config.cpp
   src/diarization.cpp
+  src/diarization_turncut.cpp
+  src/diarization_relabel.cpp
+  src/diarization_segment.cpp
   src/campplus_trunk.cpp
   src/voiceprint.cpp
   src/voiceprint_bundle.cpp
@@ -180,6 +184,13 @@ else()
   # Segmentation / embedding loops are hot: optimise even in default builds.
   target_compile_options(sherpa_embed_asr PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O3>)
 endif()
+
+# Model-free C++ unit tests (smoke CI; ctest).
+# Internal functions are not exported from the DLL: compile them in.
+add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/finalize_split.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp)
+target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include "${CMAKE_CURRENT_BINARY_DIR}/generated")
+enable_testing()
+add_test(NAME unit_tests COMMAND sherpa_embed_asr_unit_tests)
 
 if(SHERPA_EMBED_ASR_BUILD_APPS)
   add_executable(asr_demo_file apps/asr_demo_file.cpp)

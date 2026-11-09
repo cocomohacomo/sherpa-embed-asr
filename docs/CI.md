@@ -21,6 +21,19 @@
 onnxruntime / sherpa-onnx は計装されていないので、その内部は `.github/tsan.supp` で除外している。
 REFACTOR_PLAN の B1（埋め込みキャッシュの競合）は、この入力の 6 回繰り返し版でリファクタ前のビルドが 70 件検出し、修正後は 0 件。
 
+## asan（`nightly.yml` の 3 つ目のジョブ）
+`-fsanitize=address,undefined` で C++ 単体テストと、話者分離・途中経過・llm_context をすべて有効にした
+`asr_events_jsonl` を実行する。範囲外アクセス・解放後の使用・未定義動作（UBSan）で失敗。リークは onnxruntime 側の
+常駐確保が多いので見ない（`detect_leaks=0`）。
+
+## smoke の C++ 単体テスト
+`tests/cpp/unit_tests.cpp`（モデル不要）を `ctest` で実行する。区間の文字配分（`SplitByPieces`）と埋め込みキャッシュ。
+
+## リファクタのゴールデン比較（手元）
+挙動を変えないリファクタは `scripts/golden_events.py` で前後のイベント列をバイト単位で比べる
+（`record <dir>` → 変更 → `compare <dir>`）。CI に固定のゴールデンを置かないのは、ランナーの CPU（AVX2 / AVX-512 / AMX）で
+浮動小数の結果がわずかに変わり認識文字が揺れうるため。CI では `test_asr_pool`（直列と並列の一致）が同じ役目を持つ。
+
 ## 基準の更新
 改善で数値が良くなったら `configs/ci_quality_gate.json` の基準を上げる（コメントに日付と新しい基準値を書く）。
 CI の CPU やパッケージの版で数値は 0.1 ポイント程度揺れるので、CER は +1 ポイント、F1 は −3 ポイントの余裕を取っている。

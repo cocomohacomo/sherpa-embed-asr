@@ -45,6 +45,268 @@ bool ParseBool(const std::string& v) {
   return v == "1" || v == "true" || v == "yes" || v == "on" || v == "rule";
 }
 
+namespace {
+
+std::string Fmt(double v) {
+  char buf[64];
+  std::snprintf(buf, sizeof(buf), "%.9g", v);
+  return std::string(buf);
+}
+std::string Flag(bool b) { return std::string(b ? "true" : "false"); }
+
+/* Strict number of the current value; a numeric setter that reads a bad
+ * value marks the option (ParseOptions then restores and reports it). */
+struct NumArg {
+  bool ok = false;
+  double value = 0.0;
+  mutable bool used_bad = false;
+  double operator()() const {
+    if (!ok) used_bad = true;
+    return ok ? value : 0.0;
+  }
+};
+
+/* One native option: parse into, and dump from, EngineOptionsNative. The
+ * single table replaces the parse if-chain and the dump list (R4). */
+struct OptionSpec {
+  const char* key;
+  void (*set)(EngineOptionsNative* o, const std::string& v, const NumArg& num);
+  std::string (*get)(const EngineOptionsNative& o); /* nullptr: not dumped */
+  bool runtime = false;                            /* asr_engine_set_options may change it */
+};
+
+const std::vector<OptionSpec>& OptionTable() {
+  static const std::vector<OptionSpec> table = {
+  {"embedding_model", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->embedding_model = v; },
+   [](const EngineOptionsNative& o) -> std::string { return o.embedding_model; }},
+  {"segmentation_model", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->segmentation_model = v; },
+   [](const EngineOptionsNative& o) -> std::string { return o.segmentation_model; }},
+  {"early_commit_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->early_commit_sec = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.early_commit_sec); }},
+  {"early_commit_guard_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->early_commit_guard_sec = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.early_commit_guard_sec); }},
+  {"early_commit_quiet_db", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->early_commit_quiet_db = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.early_commit_quiet_db); }},
+  {"early_commit_quiet_rel", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->early_commit_quiet_rel = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.early_commit_quiet_rel); }},
+  {"early_commit_force_factor", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->early_commit_force_factor = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.early_commit_force_factor); }},
+  {"pause_change_threshold", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.pause_change_threshold = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.pause_change_threshold); }},
+  {"vad_threshold", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->vad_threshold = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.vad_threshold); }},
+  {"vad_min_silence", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->vad_min_silence = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.vad_min_silence); }},
+  {"vad_min_speech", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->vad_min_speech = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.vad_min_speech); }},
+  {"speech_pad_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->speech_pad_sec = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.speech_pad_sec); }},
+  {"asr_lead_pad_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->asr_lead_pad_sec = num() < 0.0 ? 0.0 : num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.asr_lead_pad_sec); }},
+  {"punctuation", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->punctuation = v == "model" ? 2 : (v == "off" || v == "0" ? 0 : 1); },
+   [](const EngineOptionsNative& o) -> std::string { return o.punctuation == 2 ? "model" : (o.punctuation == 1 ? "rule" : "off"); }},
+  {"punct_model", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->punct_model = v; },
+   [](const EngineOptionsNative& o) -> std::string { return o.punct_model; }},
+  {"root", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->root = v; },
+   nullptr},
+  {"dictionary", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->dictionary = v; },
+   [](const EngineOptionsNative& o) -> std::string { return o.dictionary; }},
+  {"hotwords_score", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->hotwords_score = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.hotwords_score); }},
+  {"max_active_paths", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->max_active_paths = static_cast<int32_t>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.max_active_paths); }},
+  {"emit_partials", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->emit_partials = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.emit_partials); }, true},
+  {"partial_interval_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->partial_interval_sec = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.partial_interval_sec); }, true},
+  {"partial_clock", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->partial_stream_clock = v == "stream"; },
+   [](const EngineOptionsNative& o) -> std::string { return o.partial_stream_clock ? "stream" : "wall"; }, true},
+  {"partial_max_duty", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->partial_max_duty = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.partial_max_duty); }, true},
+  {"partial_growth", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->partial_growth = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.partial_growth); }, true},
+  {"polish_residency", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->polish_lazy_unload = v == "lazy_unload"; },
+   [](const EngineOptionsNative& o) -> std::string { return o.polish_lazy_unload ? "lazy_unload" : "resident"; }},
+  {"polish_idle_unload_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->polish_idle_unload_sec = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.polish_idle_unload_sec); }},
+  {"llm_context", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->llm_context = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.llm_context); }},
+  {"parallel_workers", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->parallel_workers = static_cast<int32_t>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.parallel_workers); }},
+  {"asr_pool_threads", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->asr_pool_threads = static_cast<int32_t>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.asr_pool_threads); }},
+  {"llm_low_logprob", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->llm_low_logprob = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.llm_low_logprob); }},
+  {"short_text_min_logprob", [](EngineOptionsNative* o, const std::string& v, const NumArg& num) { o->short_text_min_logprob = (v == "off" || v == "none") ? 1.0 : num(); },
+   [](const EngineOptionsNative& o) -> std::string { return o.short_text_min_logprob >= 0.0 ? "none" : Fmt(o.short_text_min_logprob); }},
+  {"short_text_max_chars", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->short_text_max_chars = static_cast<int32_t>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.short_text_max_chars); }},
+  {"sentence_commit", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->sentence_commit = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.sentence_commit); }},
+  {"turn_commit", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->turn_commit = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.turn_commit); }},
+  {"asr_unit", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->segment_decode = v == "segment"; },
+   [](const EngineOptionsNative& o) -> std::string { return o.segment_decode ? "segment" : "piece"; }},
+  {"diar_asr_parallel", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->diar_asr_parallel = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return o.diar_asr_parallel ? "true" : "false"; }},
+  {"change_cut", [](EngineOptionsNative* o, const std::string& v, const NumArg&) {
+      std::string m;
+      for (char ch : v)
+      if (ch != ' ' && ch != '\t') m.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
+      o->dia.change_cut = m.empty() ? "quietest" : m;
+    },
+   [](const EngineOptionsNative& o) -> std::string { return o.dia.change_cut; }},
+  {"numerals", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->numerals_digits = v != "kanji"; },
+   [](const EngineOptionsNative& o) -> std::string { return o.numerals_digits ? "digits" : "kanji"; }},
+  {"punct_cut_end_threshold", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->punct_cut_end_threshold = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.punct_cut_end_threshold); }},
+  {"relabel_on_flush", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->relabel_on_flush = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.relabel_on_flush); }},
+  {"relabel_threshold", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.relabel_threshold = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.relabel_threshold); }},
+  {"relabel_center", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->dia.relabel_center = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.dia.relabel_center); }},
+  {"relabel_center_threshold", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.relabel_center_threshold = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.relabel_center_threshold); }},
+  {"live_center", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->dia.live_center = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.dia.live_center); }},
+  {"live_center_threshold", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.live_center_threshold = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.live_center_threshold); }},
+  {"live_center_sticky", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.live_center_sticky = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.live_center_sticky); }},
+  {"live_center_min_pieces", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.live_center_min_pieces = static_cast<int32_t>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.live_center_min_pieces); }},
+  {"relabel_micro_threshold", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.relabel_micro_threshold = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.relabel_micro_threshold); }},
+  {"relabel_min_cluster_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.relabel_min_cluster_sec = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.relabel_min_cluster_sec); }},
+  {"live_relabel_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.live_relabel_sec = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.live_relabel_sec); }},
+  {"min_new_speaker_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.min_new_speaker_sec = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.min_new_speaker_sec); }},
+  {"expected_speakers", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.expected_speakers = static_cast<int32_t>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.expected_speakers); }},
+  {"extra_speaker_min_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.extra_speaker_min_sec = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.extra_speaker_min_sec); }},
+  {"relabel_absorb_share", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.relabel_absorb_share = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.relabel_absorb_share); }},
+  {"asr_split_shift_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->asr_split_shift_sec = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.asr_split_shift_sec); }},
+  {"turn_commit_window_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->turn_commit_window_sec = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.turn_commit_window_sec); }},
+  {"turn_commit_threshold", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->turn_commit_threshold = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.turn_commit_threshold); }},
+  {"turn_commit_pause_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->turn_commit_pause_sec = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.turn_commit_pause_sec); }},
+  {"turn_commit_guard_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->turn_commit_guard_sec = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.turn_commit_guard_sec); }},
+  {"turn_commit_interval_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->turn_commit_interval_sec = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.turn_commit_interval_sec); }},
+  {"sentence_commit_min_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->sentence_commit_min_sec = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.sentence_commit_min_sec); }},
+  {"sentence_commit_gap_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->sentence_commit_gap_sec = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.sentence_commit_gap_sec); }},
+  {"sentence_commit_guard_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->sentence_commit_guard_sec = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.sentence_commit_guard_sec); }},
+  {"sentence_commit_logodds", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->sentence_commit_logodds = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.sentence_commit_logodds); }},
+  {"sentence_commit_min_evidence", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->sentence_commit_min_evidence = static_cast<int32_t>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.sentence_commit_min_evidence); }},
+  {"similarity_threshold", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.similarity_threshold = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.similarity_threshold); }},
+  {"sticky_similarity", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.sticky_similarity = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.sticky_similarity); }},
+  {"change_threshold", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.change_threshold = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.change_threshold); }},
+  {"change_detection", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->dia.change_detection = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.dia.change_detection); }},
+  {"seg_overlap", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->dia.seg_overlap = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.dia.seg_overlap); }},
+  {"seg_aizuchi", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->dia.seg_aizuchi = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.dia.seg_aizuchi); }},
+  {"seg_skip_no_change", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->dia.seg_skip_no_change = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.dia.seg_skip_no_change); }},
+  {"speaker_gap_seconds", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.speaker_gap_seconds = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.speaker_gap_seconds); }},
+  {"sticky_max_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.sticky_max_sec = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.sticky_max_sec); }},
+  {"trim_silence_db", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.trim_silence_db = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.trim_silence_db); }},
+  {"soft_cap", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.soft_cap = static_cast<int32_t>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.soft_cap); }},
+  {"speaker_memory", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.speaker_memory = static_cast<int32_t>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.speaker_memory); }},
+  {"change_window_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.change_window_sec = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.change_window_sec); }},
+  {"change_hop_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.change_hop_sec = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.change_hop_sec); }},
+  {"min_piece_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.min_piece_sec = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.min_piece_sec); }},
+  {"change_snap_pause_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.change_snap_pause_sec = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.change_snap_pause_sec); }},
+  {"change_snap_db", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.change_snap_db = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.change_snap_db); }},
+  {"embed_cache", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->dia.embed_cache = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return o.dia.embed_cache ? "true" : "false"; }},
+  {"embed_cache_max", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->dia.embed_cache_max = static_cast<int32_t>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.dia.embed_cache_max); }},
+  {"embed_backend", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->dia.embed_backend = v; },
+   [](const EngineOptionsNative& o) -> std::string { return o.dia.embed_backend; }},
+  {"trunk_model", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->dia.trunk_model = v; },
+   [](const EngineOptionsNative& o) -> std::string { return o.dia.trunk_model; }},
+  {"head_model", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->dia.head_model = v; },
+   [](const EngineOptionsNative& o) -> std::string { return o.dia.head_model; }},
+  {"embed_trunk_share", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->dia.embed_trunk_share = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return o.dia.embed_trunk_share ? "true" : "false"; }},
+  {"absorb_backchannel", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->turns.absorb_backchannel = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.turns.absorb_backchannel); }},
+  {"backchannel_seconds", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->turns.backchannel_seconds = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.turns.backchannel_seconds); }},
+  {"max_gap_seconds", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->turns.max_gap_seconds = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.turns.max_gap_seconds); }},
+  {"max_turn_seconds", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->turns.max_turn_seconds = num(); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.turns.max_turn_seconds); }},
+  {"diarization_backend", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->diarization_backend = v; },
+   [](const EngineOptionsNative& o) -> std::string { return o.diarization_backend; }},
+  {"voiceprint_bundle", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->voiceprint_bundle = v; },
+   [](const EngineOptionsNative& o) -> std::string { return o.voiceprint_bundle; }},
+  {"voiceprint_store", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->voiceprint_store = v; },
+   [](const EngineOptionsNative& o) -> std::string { return o.voiceprint_store; }},
+  {"voiceprint_calibration", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->voiceprint_calibration = v; },
+   [](const EngineOptionsNative& o) -> std::string { return o.voiceprint_calibration; }},
+  {"voiceprint_policy", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->voiceprint_policy = v; },
+   [](const EngineOptionsNative& o) -> std::string { return o.voiceprint_policy; }},
+  {"voiceprint_pin_identified", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->voiceprint_pin_identified = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.voiceprint_pin_identified); }},
+  {"voiceprint_link_unverified", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->voiceprint_link_unverified = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.voiceprint_link_unverified); }},
+  {"voiceprint_create_store", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->voiceprint_create_store = ParseBool(v); },
+   [](const EngineOptionsNative& o) -> std::string { return Flag(o.voiceprint_create_store); }},
+  {"voiceprint_promote_min_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->voiceprint_promote_min_sec = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.voiceprint_promote_min_sec); }},
+  {"voiceprint_promote_every_sec", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->voiceprint_promote_every_sec = static_cast<float>(num()); },
+   [](const EngineOptionsNative& o) -> std::string { return Fmt(o.voiceprint_promote_every_sec); }},
+  };
+  return table;
+}
+
+const OptionSpec* FindOption(const std::string& key) {
+  static const std::map<std::string, const OptionSpec*> index = [] {
+    std::map<std::string, const OptionSpec*> m;
+    for (const auto& spec : OptionTable()) m[spec.key] = &spec;
+    return m;
+  }();
+  const auto it = index.find(key);
+  return it == index.end() ? nullptr : it->second;
+}
+
+}  // namespace
+
+bool IsRuntimeOption(const std::string& key) {
+  const OptionSpec* spec = FindOption(key);
+  return spec && spec->runtime;
+}
+
 void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown) {
   if (!text) return;
   std::string s(text);
@@ -66,125 +328,19 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     /* canonical (python) names map to the native option names */
     const std::string nk = NativeOptionName(k);
     if (!nk.empty()) k = nk;
-    double parsed = 0.0;
-    const bool number_ok = ParseNumber(v, &parsed);
-    bool bad_number = false;
-    /* numeric keys call num(); a bad value leaves the option unchanged */
-    auto num = [&]() {
-      if (!number_ok) bad_number = true;
-      return number_ok ? parsed : 0.0;
-    };
+    NumArg num;
+    num.ok = ParseNumber(v, &num.value);
+    const OptionSpec* spec = FindOption(k);
+    if (!spec) {
+      *unknown += k + " ";
+      continue;
+    }
     /* copy only when the value is not a number (rare): restored below if a
      * numeric key used it */
     std::unique_ptr<EngineOptionsNative> before;
-    if (!number_ok) before = std::make_unique<EngineOptionsNative>(*o);
-    if (k == "embedding_model") o->embedding_model = v;
-    else if (k == "segmentation_model") o->segmentation_model = v;
-    else if (k == "early_commit_sec") o->early_commit_sec = num();
-    else if (k == "early_commit_guard_sec") o->early_commit_guard_sec = num();
-    else if (k == "early_commit_quiet_db") o->early_commit_quiet_db = num();
-    else if (k == "early_commit_quiet_rel") o->early_commit_quiet_rel = num();
-    else if (k == "early_commit_force_factor") o->early_commit_force_factor = num();
-    else if (k == "pause_change_threshold") o->dia.pause_change_threshold = static_cast<float>(num());
-    else if (k == "vad_threshold") o->vad_threshold = static_cast<float>(num());
-    else if (k == "vad_min_silence") o->vad_min_silence = static_cast<float>(num());
-    else if (k == "vad_min_speech") o->vad_min_speech = static_cast<float>(num());
-    else if (k == "speech_pad_sec") o->speech_pad_sec = num();
-    else if (k == "asr_lead_pad_sec") o->asr_lead_pad_sec = num() < 0.0 ? 0.0 : num();
-    else if (k == "punctuation") o->punctuation = v == "model" ? 2 : (v == "off" || v == "0" ? 0 : 1);
-    else if (k == "punct_model") o->punct_model = v;
-    else if (k == "root") o->root = v;
-    else if (k == "dictionary") o->dictionary = v;
-    else if (k == "hotwords_score") o->hotwords_score = static_cast<float>(num());
-    else if (k == "max_active_paths") o->max_active_paths = static_cast<int32_t>(num());
-    else if (k == "emit_partials") o->emit_partials = ParseBool(v);
-    else if (k == "partial_interval_sec") o->partial_interval_sec = num();
-    else if (k == "partial_clock") o->partial_stream_clock = v == "stream";
-    else if (k == "partial_max_duty") o->partial_max_duty = num();
-    else if (k == "partial_growth") o->partial_growth = num();
-    else if (k == "polish_residency") o->polish_lazy_unload = v == "lazy_unload";
-    else if (k == "polish_idle_unload_sec") o->polish_idle_unload_sec = num();
-    else if (k == "llm_context") o->llm_context = ParseBool(v);
-    else if (k == "parallel_workers") o->parallel_workers = static_cast<int32_t>(num());
-    else if (k == "llm_low_logprob") o->llm_low_logprob = num();
-    else if (k == "short_text_min_logprob") o->short_text_min_logprob = (v == "off" || v == "none") ? 1.0 : num();
-    else if (k == "short_text_max_chars") o->short_text_max_chars = static_cast<int32_t>(num());
-    else if (k == "sentence_commit") o->sentence_commit = ParseBool(v);
-    else if (k == "turn_commit") o->turn_commit = ParseBool(v);
-    else if (k == "asr_unit") o->segment_decode = v == "segment";
-    else if (k == "diar_asr_parallel") o->diar_asr_parallel = ParseBool(v);
-    else if (k == "change_cut") {
-      std::string m;
-      for (char ch : v)
-        if (ch != ' ' && ch != '\t') m.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-      o->dia.change_cut = m.empty() ? "quietest" : m;
-    }
-    else if (k == "numerals") o->numerals_digits = v != "kanji";
-    else if (k == "punct_cut_end_threshold") o->punct_cut_end_threshold = num();
-    else if (k == "relabel_on_flush") o->relabel_on_flush = ParseBool(v);
-    else if (k == "relabel_threshold") o->dia.relabel_threshold = static_cast<float>(num());
-    else if (k == "relabel_center") o->dia.relabel_center = ParseBool(v);
-    else if (k == "relabel_center_threshold") o->dia.relabel_center_threshold = static_cast<float>(num());
-    else if (k == "live_center") o->dia.live_center = ParseBool(v);
-    else if (k == "live_center_threshold") o->dia.live_center_threshold = static_cast<float>(num());
-    else if (k == "live_center_sticky") o->dia.live_center_sticky = static_cast<float>(num());
-    else if (k == "live_center_min_pieces") o->dia.live_center_min_pieces = static_cast<int32_t>(num());
-    else if (k == "relabel_micro_threshold") o->dia.relabel_micro_threshold = static_cast<float>(num());
-    else if (k == "relabel_min_cluster_sec") o->dia.relabel_min_cluster_sec = static_cast<float>(num());
-    else if (k == "live_relabel_sec") o->dia.live_relabel_sec = static_cast<float>(num());
-    else if (k == "min_new_speaker_sec") o->dia.min_new_speaker_sec = static_cast<float>(num());
-    else if (k == "expected_speakers") o->dia.expected_speakers = static_cast<int32_t>(num());
-    else if (k == "extra_speaker_min_sec") o->dia.extra_speaker_min_sec = static_cast<float>(num());
-    else if (k == "relabel_absorb_share") o->dia.relabel_absorb_share = static_cast<float>(num());
-    else if (k == "asr_split_shift_sec") o->asr_split_shift_sec = num();
-    else if (k == "turn_commit_window_sec") o->turn_commit_window_sec = num();
-    else if (k == "turn_commit_threshold") o->turn_commit_threshold = static_cast<float>(num());
-    else if (k == "turn_commit_pause_sec") o->turn_commit_pause_sec = static_cast<float>(num());
-    else if (k == "turn_commit_guard_sec") o->turn_commit_guard_sec = num();
-    else if (k == "turn_commit_interval_sec") o->turn_commit_interval_sec = num();
-    else if (k == "sentence_commit_min_sec") o->sentence_commit_min_sec = num();
-    else if (k == "sentence_commit_gap_sec") o->sentence_commit_gap_sec = num();
-    else if (k == "sentence_commit_guard_sec") o->sentence_commit_guard_sec = num();
-    else if (k == "sentence_commit_logodds") o->sentence_commit_logodds = num();
-    else if (k == "sentence_commit_min_evidence") o->sentence_commit_min_evidence = static_cast<int32_t>(num());
-    else if (k == "similarity_threshold") o->dia.similarity_threshold = static_cast<float>(num());
-    else if (k == "sticky_similarity") o->dia.sticky_similarity = static_cast<float>(num());
-    else if (k == "change_threshold") o->dia.change_threshold = static_cast<float>(num());
-    else if (k == "change_detection") o->dia.change_detection = ParseBool(v);
-    else if (k == "seg_overlap") o->dia.seg_overlap = ParseBool(v);
-    else if (k == "seg_aizuchi") o->dia.seg_aizuchi = ParseBool(v);
-    else if (k == "seg_skip_no_change") o->dia.seg_skip_no_change = ParseBool(v);
-    else if (k == "speaker_gap_seconds") o->dia.speaker_gap_seconds = static_cast<float>(num());
-    else if (k == "sticky_max_sec") o->dia.sticky_max_sec = static_cast<float>(num());
-    else if (k == "trim_silence_db") o->dia.trim_silence_db = static_cast<float>(num());
-    else if (k == "soft_cap") o->dia.soft_cap = static_cast<int32_t>(num());
-    else if (k == "speaker_memory") o->dia.speaker_memory = static_cast<int32_t>(num());
-    else if (k == "change_window_sec") o->dia.change_window_sec = static_cast<float>(num());
-    else if (k == "change_hop_sec") o->dia.change_hop_sec = static_cast<float>(num());
-    else if (k == "min_piece_sec") o->dia.min_piece_sec = static_cast<float>(num());
-    else if (k == "change_snap_pause_sec") o->dia.change_snap_pause_sec = static_cast<float>(num());
-    else if (k == "change_snap_db") o->dia.change_snap_db = static_cast<float>(num());
-    else if (k == "embed_cache") o->dia.embed_cache = ParseBool(v);
-    else if (k == "embed_cache_max") o->dia.embed_cache_max = static_cast<int32_t>(num());
-    else if (k == "embed_backend") o->dia.embed_backend = v;
-    else if (k == "trunk_model") o->dia.trunk_model = v;
-    else if (k == "head_model") o->dia.head_model = v;
-    else if (k == "embed_trunk_share") o->dia.embed_trunk_share = ParseBool(v);
-    else if (k == "absorb_backchannel") o->turns.absorb_backchannel = ParseBool(v);
-    else if (k == "backchannel_seconds") o->turns.backchannel_seconds = num();
-    else if (k == "max_gap_seconds") o->turns.max_gap_seconds = num();
-    else if (k == "max_turn_seconds") o->turns.max_turn_seconds = num();
-    else if (k == "diarization_backend") o->diarization_backend = v;
-    else if (k == "voiceprint_bundle") o->voiceprint_bundle = v;
-    else if (k == "voiceprint_store") o->voiceprint_store = v;
-    else if (k == "voiceprint_calibration") o->voiceprint_calibration = v;
-    else if (k == "voiceprint_policy") o->voiceprint_policy = v;
-    else if (k == "voiceprint_pin_identified") o->voiceprint_pin_identified = ParseBool(v);
-    else if (k == "voiceprint_link_unverified") o->voiceprint_link_unverified = ParseBool(v);
-    else if (k == "voiceprint_create_store") o->voiceprint_create_store = ParseBool(v);
-    else if (k == "voiceprint_promote_min_sec") o->voiceprint_promote_min_sec = static_cast<float>(num());
-    else if (k == "voiceprint_promote_every_sec") o->voiceprint_promote_every_sec = static_cast<float>(num());
-    else *unknown += k + " ";
+    if (!num.ok) before = std::make_unique<EngineOptionsNative>(*o);
+    spec->set(o, v, num);
+    const bool bad_number = num.used_bad;
     if (bad_number) {
       *o = *before;
       *unknown += k + "=" + v + "(not a number) ";
@@ -265,112 +421,10 @@ bool PrepareConfig(const AsrConfig& in, const char* options, PreparedConfig* out
 
 std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, const AsrConfig& c) {
   std::map<std::string, std::string> m;
-  auto num = [](double v) {
-    char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.9g", v);
-    return std::string(buf);
-  };
-  auto flag = [](bool b) { return std::string(b ? "true" : "false"); };
-  m["embedding_model"] = o.embedding_model;
-  m["segmentation_model"] = o.segmentation_model;
-  m["early_commit_sec"] = num(o.early_commit_sec);
-  m["early_commit_guard_sec"] = num(o.early_commit_guard_sec);
-  m["early_commit_quiet_db"] = num(o.early_commit_quiet_db);
-  m["early_commit_quiet_rel"] = num(o.early_commit_quiet_rel);
-  m["early_commit_force_factor"] = num(o.early_commit_force_factor);
-  m["pause_change_threshold"] = num(o.dia.pause_change_threshold);
-  m["vad_threshold"] = num(o.vad_threshold);
-  m["vad_min_silence"] = num(o.vad_min_silence);
-  m["vad_min_speech"] = num(o.vad_min_speech);
-  m["speech_pad_sec"] = num(o.speech_pad_sec);
-  m["asr_lead_pad_sec"] = num(o.asr_lead_pad_sec);
-  m["punctuation"] = o.punctuation == 2 ? "model" : (o.punctuation == 1 ? "rule" : "off");
-  m["punct_model"] = o.punct_model;
-  m["dictionary"] = o.dictionary;
-  m["hotwords_score"] = num(o.hotwords_score);
-  m["max_active_paths"] = num(o.max_active_paths);
-  m["emit_partials"] = flag(o.emit_partials);
-  m["partial_interval_sec"] = num(o.partial_interval_sec);
-  m["partial_clock"] = o.partial_stream_clock ? "stream" : "wall";
-  m["partial_max_duty"] = num(o.partial_max_duty);
-  m["partial_growth"] = num(o.partial_growth);
-  m["polish_residency"] = o.polish_lazy_unload ? "lazy_unload" : "resident";
-  m["polish_idle_unload_sec"] = num(o.polish_idle_unload_sec);
-  m["llm_context"] = flag(o.llm_context);
-  m["parallel_workers"] = num(o.parallel_workers);
-  m["llm_low_logprob"] = num(o.llm_low_logprob);
-  m["short_text_min_logprob"] = o.short_text_min_logprob >= 0.0 ? "none" : num(o.short_text_min_logprob);
-  m["short_text_max_chars"] = num(o.short_text_max_chars);
-  m["sentence_commit"] = flag(o.sentence_commit);
-  m["turn_commit"] = flag(o.turn_commit);
-  m["asr_unit"] = o.segment_decode ? "segment" : "piece";
-  m["diar_asr_parallel"] = o.diar_asr_parallel ? "true" : "false";
-  m["numerals"] = o.numerals_digits ? "digits" : "kanji";
-  m["punct_cut_end_threshold"] = num(o.punct_cut_end_threshold);
-  m["relabel_on_flush"] = flag(o.relabel_on_flush);
-  m["relabel_threshold"] = num(o.dia.relabel_threshold);
-  m["relabel_center"] = flag(o.dia.relabel_center);
-  m["relabel_center_threshold"] = num(o.dia.relabel_center_threshold);
-  m["live_center"] = flag(o.dia.live_center);
-  m["live_center_threshold"] = num(o.dia.live_center_threshold);
-  m["live_center_sticky"] = num(o.dia.live_center_sticky);
-  m["live_center_min_pieces"] = num(o.dia.live_center_min_pieces);
-  m["relabel_micro_threshold"] = num(o.dia.relabel_micro_threshold);
-  m["relabel_min_cluster_sec"] = num(o.dia.relabel_min_cluster_sec);
-  m["live_relabel_sec"] = num(o.dia.live_relabel_sec);
-  m["min_new_speaker_sec"] = num(o.dia.min_new_speaker_sec);
-  m["expected_speakers"] = num(o.dia.expected_speakers);
-  m["extra_speaker_min_sec"] = num(o.dia.extra_speaker_min_sec);
-  m["relabel_absorb_share"] = num(o.dia.relabel_absorb_share);
-  m["asr_split_shift_sec"] = num(o.asr_split_shift_sec);
-  m["turn_commit_window_sec"] = num(o.turn_commit_window_sec);
-  m["turn_commit_threshold"] = num(o.turn_commit_threshold);
-  m["turn_commit_pause_sec"] = num(o.turn_commit_pause_sec);
-  m["turn_commit_guard_sec"] = num(o.turn_commit_guard_sec);
-  m["turn_commit_interval_sec"] = num(o.turn_commit_interval_sec);
-  m["sentence_commit_min_sec"] = num(o.sentence_commit_min_sec);
-  m["sentence_commit_gap_sec"] = num(o.sentence_commit_gap_sec);
-  m["sentence_commit_guard_sec"] = num(o.sentence_commit_guard_sec);
-  m["sentence_commit_logodds"] = num(o.sentence_commit_logodds);
-  m["sentence_commit_min_evidence"] = num(o.sentence_commit_min_evidence);
-  m["similarity_threshold"] = num(o.dia.similarity_threshold);
-  m["sticky_similarity"] = num(o.dia.sticky_similarity);
-  m["change_threshold"] = num(o.dia.change_threshold);
-  m["change_detection"] = flag(o.dia.change_detection);
-  m["seg_overlap"] = flag(o.dia.seg_overlap);
-  m["seg_aizuchi"] = flag(o.dia.seg_aizuchi);
-  m["seg_skip_no_change"] = flag(o.dia.seg_skip_no_change);
-  m["speaker_gap_seconds"] = num(o.dia.speaker_gap_seconds);
-  m["sticky_max_sec"] = num(o.dia.sticky_max_sec);
-  m["trim_silence_db"] = num(o.dia.trim_silence_db);
-  m["soft_cap"] = num(o.dia.soft_cap);
-  m["speaker_memory"] = num(o.dia.speaker_memory);
-  m["change_window_sec"] = num(o.dia.change_window_sec);
-  m["change_hop_sec"] = num(o.dia.change_hop_sec);
-  m["min_piece_sec"] = num(o.dia.min_piece_sec);
-  m["change_cut"] = o.dia.change_cut;
-  m["change_snap_pause_sec"] = num(o.dia.change_snap_pause_sec);
-  m["change_snap_db"] = num(o.dia.change_snap_db);
-  m["embed_cache"] = o.dia.embed_cache ? "true" : "false";
-  m["embed_cache_max"] = num(o.dia.embed_cache_max);
-  m["embed_backend"] = o.dia.embed_backend;
-  m["trunk_model"] = o.dia.trunk_model;
-  m["head_model"] = o.dia.head_model;
-  m["embed_trunk_share"] = o.dia.embed_trunk_share ? "true" : "false";
-  m["absorb_backchannel"] = flag(o.turns.absorb_backchannel);
-  m["backchannel_seconds"] = num(o.turns.backchannel_seconds);
-  m["max_gap_seconds"] = num(o.turns.max_gap_seconds);
-  m["max_turn_seconds"] = num(o.turns.max_turn_seconds);
-  m["diarization_backend"] = o.diarization_backend;
-  m["voiceprint_bundle"] = o.voiceprint_bundle;
-  m["voiceprint_store"] = o.voiceprint_store;
-  m["voiceprint_calibration"] = o.voiceprint_calibration;
-  m["voiceprint_policy"] = o.voiceprint_policy;
-  m["voiceprint_pin_identified"] = flag(o.voiceprint_pin_identified);
-  m["voiceprint_link_unverified"] = flag(o.voiceprint_link_unverified);
-  m["voiceprint_create_store"] = flag(o.voiceprint_create_store);
-  m["voiceprint_promote_min_sec"] = num(o.voiceprint_promote_min_sec);
-  m["voiceprint_promote_every_sec"] = num(o.voiceprint_promote_every_sec);
+  auto num = [](double v) { return Fmt(v); };
+  auto flag = [](bool b) { return Flag(b); };
+  for (const auto& spec : OptionTable())
+    if (spec.get) m[spec.key] = spec.get(o);
   /* AsrConfig (struct:<field>) */
   auto cs = [](const char* p) { return std::string(p ? p : ""); };
   m["struct:model_dir"] = cs(c.model_dir);

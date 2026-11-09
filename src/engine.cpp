@@ -10,6 +10,7 @@
 #include "sherpa_embed_asr/install_root.hpp"
 #include "sherpa_embed_asr/config.hpp"
 #include "engine_options.hpp"
+#include "finalize_split.hpp"
 #include "llm_context.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/voiceprint.hpp"
@@ -125,24 +126,14 @@ class PcmRingNative {
 
 }  // namespace
 
-struct Engine::Impl {
-  /* AsrConfig strings read from config=<json> (config points into these) */
-  std::map<std::string, std::string> owned_config;
-#if SHERPA_EMBED_ASR_HAS_SHERPA
-  const SherpaOnnxVoiceActivityDetector* vad = nullptr;
-  const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
-#endif
-  AsrConfig config{};
-  EngineOptionsNative opt;
-  std::string root, model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
-  PcmRingNative ring;
+/* Per-stream position state: everything Reset() puts back. Kept as one
+ * value so a new field cannot be missed by Reset (the hand-written list
+ * there had drifted from the fields). */
+struct StreamState {
   int64_t buffer_start = 0;
   int64_t vad_fed = 0;
   int64_t committed = 0;
   int64_t last_commit_try = 0;
-  int64_t early_commits = 0;
-  int64_t sentence_commits = 0;
-  int64_t turn_commits = 0;
   int64_t last_turn_try = 0;
   int64_t turn_checked = 0;
   int64_t preroll_from = -1; /* pause start before the last turn cut */
@@ -165,6 +156,19 @@ struct Engine::Impl {
   int64_t vad_hard_cut = -1;
   double partial_t0 = 0.0;
   std::chrono::steady_clock::time_point partial_clock{};
+};
+
+struct Engine::Impl : StreamState {
+  /* AsrConfig strings read from config=<json> (config points into these) */
+  std::map<std::string, std::string> owned_config;
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  const SherpaOnnxVoiceActivityDetector* vad = nullptr;
+  const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
+#endif
+  AsrConfig config{};
+  EngineOptionsNative opt;
+  std::string root, model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
+  PcmRingNative ring;
   float rtf_warn = 1.2f;
   SpeakerTurnMergerNative merger;
   PunctModelNative punct;
@@ -188,23 +192,9 @@ Engine::~Engine() {
 #endif
 }
 
-namespace {
-/* Engine whose event callback runs on this thread (re-entry guard). */
-thread_local const Engine* tls_emitting = nullptr;
-struct EmittingScope {
-  const Engine* prev;
-  explicit EmittingScope(const Engine* e) : prev(tls_emitting) { tls_emitting = e; }
-  ~EmittingScope() { tls_emitting = prev; }
-};
-}  // namespace
+bool Engine::InCallback() const { return sink_.InCallback(); }
 
-bool Engine::InCallback() const { return tls_emitting == this; }
-
-void Engine::Emit(const AsrEvent& event) {
-  std::lock_guard<std::mutex> lock(emit_mu_);
-  EmittingScope scope(this);
-  if (callback_) callback_(&event, user_data_);
-}
+void Engine::Emit(const AsrEvent& event) { sink_.Emit(event); }
 
 void Engine::SetLastError(std::string message) {
   std::lock_guard<std::mutex> lock(error_mu_);
@@ -225,9 +215,7 @@ double Engine::Rtf() const {
 }
 
 void Engine::SetCallback(AsrEventCallback callback, void* user_data) {
-  std::lock_guard<std::mutex> lock(emit_mu_); /* the worker may be emitting */
-  callback_ = callback;
-  user_data_ = user_data;
+  sink_.Set(callback, user_data); /* waits while the worker is emitting */
 }
 
 bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
@@ -247,6 +235,17 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   std::string unknown;
   ParseOptions(options, &impl_->opt, &unknown);
   async_ = impl_->opt.parallel_workers != 1;
+  /* python _workers(): 0 = auto (cores - 1, at most 4) */
+  pool_size_ = 0;
+  if (async_) {
+    int32_t n = impl_->opt.parallel_workers;
+    if (n <= 0) {
+      const int32_t cores = static_cast<int32_t>(std::thread::hardware_concurrency());
+      n = std::max(1, std::min(4, (cores > 0 ? cores : 2) - 1));
+    }
+    pool_size_ = n;
+  }
+  stats_.pool_workers = pool_size_;
   /* Relative paths resolve against the install root, not the host cwd. */
   impl_->root = DiscoverInstallRoot(impl_->opt.root);
   auto R = [&](const std::string& p) { return ResolveUnder(impl_->root, p); };
@@ -370,7 +369,12 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     asr_config.model_config.transducer.decoder = impl_->decoder.c_str();
     asr_config.model_config.transducer.joiner = impl_->joiner.c_str();
     asr_config.model_config.tokens = impl_->tokens.c_str();
-    asr_config.model_config.num_threads = config.num_threads_asr > 0 ? config.num_threads_asr : 2;
+    /* python: num_threads=1 when workers > 1 — N concurrent decodes with
+     * spinning ORT threads would oversubscribe the cores
+     * (docs/CPU_OVERSUBSCRIPTION.md) */
+    const int32_t asr_threads = config.num_threads_asr > 0 ? config.num_threads_asr : 2;
+    asr_config.model_config.num_threads =
+        pool_size_ > 1 && impl_->opt.asr_pool_threads > 0 ? impl_->opt.asr_pool_threads : asr_threads;
     asr_config.model_config.debug = config.debug ? 1 : 0;
     asr_config.model_config.provider = provider.c_str();
     asr_config.decoding_method = impl_->hotwords.empty() ? "greedy_search" : "modified_beam_search";
@@ -458,30 +462,29 @@ void Engine::EmitPolished(AsrPolishLevel level,
                           double t1_sec,
                           const std::string& error) {
   (void)level;
-  std::lock_guard<std::mutex> lock(emit_mu_);
-  if (!callback_) return;
-  EmittingScope scope(this);
-  if (!error.empty()) {
-    /* the POLISHED event below then carries the unchanged input */
-    last_polish_error_ = "polish_failed: " + error;
-    AsrEvent er{};
-    er.type = ASR_EVENT_ERROR;
-    er.text = last_polish_error_.c_str();
-    er.raw_text = original.c_str();
-    er.t0_sec = t0_sec;
-    er.t1_sec = t1_sec;
-    er.turn_index = -1;
-    callback_(&er, user_data_);
-  }
-  last_polish_text_ = text;
-  AsrEvent ev{};
-  ev.type = ASR_EVENT_POLISHED;
-  ev.text = last_polish_text_.c_str();
-  ev.raw_text = original.c_str();
-  ev.t0_sec = t0_sec;
-  ev.t1_sec = t1_sec;
-  ev.turn_index = -1;
-  callback_(&ev, user_data_);
+  sink_.Batch([&](const EventSink::Deliver& deliver) {
+    if (!error.empty()) {
+      /* the POLISHED event below then carries the unchanged input */
+      last_polish_error_ = "polish_failed: " + error;
+      AsrEvent er{};
+      er.type = ASR_EVENT_ERROR;
+      er.text = last_polish_error_.c_str();
+      er.raw_text = original.c_str();
+      er.t0_sec = t0_sec;
+      er.t1_sec = t1_sec;
+      er.turn_index = -1;
+      deliver(er);
+    }
+    last_polish_text_ = text;
+    AsrEvent ev{};
+    ev.type = ASR_EVENT_POLISHED;
+    ev.text = last_polish_text_.c_str();
+    ev.raw_text = original.c_str();
+    ev.t0_sec = t0_sec;
+    ev.t1_sec = t1_sec;
+    ev.turn_index = -1;
+    deliver(ev);
+  });
 }
 
 void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
@@ -830,8 +833,39 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   Emit(m);
 }
 
+const Engine::Decoded& Engine::PreDecode::Wait() {
+  std::unique_lock<std::mutex> lk(mu);
+  cv.wait(lk, [&] { return done; });
+  if (error) std::rethrow_exception(error);
+  return whole;
+}
+
+void Engine::AsrPoolMain() {
+  for (;;) {
+    std::shared_ptr<PreDecode> p;
+    {
+      std::unique_lock<std::mutex> lk(q_mu_);
+      asr_cv_.wait(lk, [&] { return stop_ || !asr_q_.empty(); });
+      if (asr_q_.empty()) return; /* stop_ and nothing left */
+      p = std::move(asr_q_.front());
+      asr_q_.pop_front();
+    }
+    try {
+      p->whole.text = RunAsr(p->audio->data(), static_cast<int32_t>(p->audio->size()), &p->whole.wall,
+                             &p->whole.times, impl_->opt.llm_context ? &p->whole.tokens : nullptr);
+    } catch (...) {
+      p->error = std::current_exception();
+    }
+    {
+      std::lock_guard<std::mutex> lk(p->mu);
+      p->done = true;
+    }
+    p->cv.notify_all();
+  }
+}
+
 void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, double speech_t0,
-                           double speech_t1, bool cut_end) {
+                           double speech_t1, bool cut_end, PreDecode* pre) {
   if (audio.empty()) return;
   const double sr = kSampleRate;
   const int32_t n = static_cast<int32_t>(audio.size());
@@ -854,8 +888,9 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   Decoded whole;
   std::exception_ptr asr_err;
   std::thread asr_thread;
+  /* With the ASR pool the decode is already running (pre). */
   const bool want_parallel =
-      diarizer_ && impl_->opt.segment_decode && impl_->opt.diar_asr_parallel;
+      !pre && diarizer_ && impl_->opt.segment_decode && impl_->opt.diar_asr_parallel;
   if (want_parallel) {
     asr_thread = std::thread([this, &audio, n, &whole, &asr_err] {
       try {
@@ -900,14 +935,22 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
     asr_thread.join();
     if (asr_err) std::rethrow_exception(asr_err);
   }
+  if (pre) { /* after the labeling: both ran at once */
+    const auto w0 = std::chrono::steady_clock::now();
+    whole = pre->Wait();
+    stats_.pool_wait_sec += std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
+  }
+  const bool have_whole = pre || want_parallel;
   if (pieces.empty()) pieces.push_back({0, n, c0, c1, std::string(), {}});
   /* Phase 17 (python _split_segment): decode the utterance once and give
-   * each piece the characters whose start time falls inside it. */
+   * each piece the characters whose start time falls inside it. One piece
+   * spans the job, so a decode of the whole job is its decode in either
+   * asr_unit. */
   std::vector<Decoded> split;
-  const bool use_whole =
-      impl_->opt.segment_decode && (pieces.size() > 1 || want_parallel);
+  const bool use_whole = (impl_->opt.segment_decode || pieces.size() == 1) &&
+                         (pieces.size() > 1 || have_whole);
   if (use_whole) {
-    if (!want_parallel) {
+    if (!have_whole) {
       whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
                           impl_->opt.llm_context ? &whole.tokens : nullptr);
     }
@@ -915,40 +958,9 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
       /* python: segment_future covers the one piece that spans the job. */
       split.push_back(whole);
     } else if (whole.text.empty() || !whole.times.empty()) {
-      split.resize(pieces.size());
-      std::vector<std::u32string> texts(pieces.size());
-      size_t k = 0, ti = 0;
-      for (char32_t ch : Utf8ToU32(whole.text)) {
-        if (IsPunctOrSpace(ch)) {
-          texts[k].push_back(ch);
-          continue;
-        }
-        const double t = ti < whole.times.size() ? static_cast<double>(whole.times[ti]) : pieces.back().hi / sr;
-        ++ti;
-        while (k + 1 < pieces.size() && t + impl_->opt.asr_split_shift_sec >= pieces[k].hi / sr) ++k;
-        texts[k].push_back(ch);
-        split[k].times.push_back(static_cast<float>(t - pieces[k].lo / sr));
-      }
-      double total = 0.0;
-      for (const auto& p : pieces) total += std::max(1, p.hi - p.lo);
-      for (size_t i = 0; i < pieces.size(); ++i) {
-        std::u32string& u = texts[i];
-        size_t a = 0, b = u.size();
-        while (a < b && (u[a] == ' ' || u[a] == '\t' || u[a] == '\n' || u[a] == '\r' || u[a] == 0x3000)) ++a;
-        while (b > a && (u[b - 1] == ' ' || u[b - 1] == '\t' || u[b - 1] == '\n' || u[b - 1] == '\r' ||
-                         u[b - 1] == 0x3000))
-          --b;
-        split[i].text = U32ToUtf8(u.substr(a, b - a));
-        split[i].wall = whole.wall * std::max(1, pieces[i].hi - pieces[i].lo) / total;
-      }
-      /* tokens follow the characters' start-time rule (python _split_segment) */
-      k = 0;
-      for (const AsrToken& t : whole.tokens) {
-        while (k + 1 < pieces.size() && t.t + impl_->opt.asr_split_shift_sec >= pieces[k].hi / sr) ++k;
-        AsrToken u = t;
-        u.t = t.t - pieces[k].lo / sr;
-        split[k].tokens.push_back(std::move(u));
-      }
+      std::vector<std::pair<int32_t, int32_t>> bounds;
+      for (const auto& p : pieces) bounds.emplace_back(p.lo, p.hi);
+      split = SplitByPieces(whole, bounds, sr, impl_->opt.asr_split_shift_sec);
     }
   }
   /* python _retract_textless_speakers: a speaker this job created whose
@@ -1033,17 +1045,25 @@ void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_star
   if (!worker_.joinable()) {
     stop_ = false;
     worker_ = std::thread(&Engine::WorkerMain, this);
+    for (int32_t i = 0; i < pool_size_; ++i) asr_pool_.emplace_back(&Engine::AsrPoolMain, this);
   }
   /* back-pressure (python max_pending = 32): bounded RAM, nothing dropped */
   q_cv_.wait(lk, [&] { return inflight_ < 32; });
   ++inflight_;
   inflight_samples_ += static_cast<int64_t>(audio.size());
   FinalJob job;
-  job.audio = std::move(audio);
+  job.audio = std::make_shared<const std::vector<float>>(std::move(audio));
   job.audio_t0 = pad_start / sr;
   job.speech_t0 = core_start / sr;
   job.speech_t1 = speech_t1;
   job.cut_end = cut_end;
+  /* asr_unit=piece with diarization decodes per speaker piece: no whole decode */
+  if (!asr_pool_.empty() && (impl_->opt.segment_decode || !diarizer_)) {
+    job.pre = std::make_shared<PreDecode>();
+    job.pre->audio = job.audio;
+    asr_q_.push_back(job.pre);
+    asr_cv_.notify_one();
+  }
   jobs_.push_back(std::move(job));
   q_cv_.notify_all();
 }
@@ -1061,7 +1081,7 @@ void Engine::WorkerMain() {
     std::string err;
     try {
       auto lock = WorkLock();
-      FinalizeAudio(job.audio, job.audio_t0, job.speech_t0, job.speech_t1, job.cut_end);
+      FinalizeAudio(*job.audio, job.audio_t0, job.speech_t0, job.speech_t1, job.cut_end, job.pre.get());
     } catch (const std::exception& e) {
       err = std::string("async finalization: ") + e.what();
     } catch (...) {
@@ -1070,7 +1090,7 @@ void Engine::WorkerMain() {
     std::lock_guard<std::mutex> lk(q_mu_);
     if (!err.empty() && worker_error_.empty()) worker_error_ = err;
     --inflight_;
-    inflight_samples_ -= static_cast<int64_t>(job.audio.size());
+    inflight_samples_ -= static_cast<int64_t>(job.audio->size());
     q_cv_.notify_all();
   }
 }
@@ -1080,11 +1100,16 @@ void Engine::StopWorker() {
     std::lock_guard<std::mutex> lk(q_mu_);
     stop_ = true;
     q_cv_.notify_all();
+    asr_cv_.notify_all();
   }
   if (worker_.joinable()) {
     if (worker_.get_id() == std::this_thread::get_id()) worker_.detach();
     else worker_.join();
   }
+  /* the pool exits once its queue is empty (the worker waited for all of it) */
+  for (auto& t : asr_pool_)
+    if (t.joinable()) t.join();
+  asr_pool_.clear();
 }
 
 bool Engine::WorkerFailed() {
@@ -1188,7 +1213,6 @@ void Engine::MaybeEarlyCommit(int64_t end) {
   impl_->committed = cut;
   impl_->buffer_start = cut;
   impl_->partial_t0 = cut / sr;
-  ++impl_->early_commits;
 }
 
 int64_t Engine::TakePreroll(int64_t start) {
@@ -1228,7 +1252,6 @@ void Engine::MaybeTurnCommit(int64_t end) {
   impl_->buffer_start = abs_cut;
   impl_->partial_t0 = abs_cut / sr;
   impl_->partial_origin = -1;
-  ++impl_->turn_commits;
 }
 
 void Engine::MaybeSentenceCommit(int64_t end) {
@@ -1284,7 +1307,6 @@ void Engine::MaybeSentenceCommit(int64_t end) {
   impl_->buffer_start = cut;
   impl_->partial_t0 = cut / sr;
   impl_->partial_origin = -1;
-  ++impl_->sentence_commits;
 }
 
 bool Engine::PushPcm(const float* samples, int32_t num_samples) {
@@ -1632,8 +1654,6 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_bat
 
 bool Engine::SetRuntimeOptions(const char* options) {
   if (!impl_) return false;
-  static const char* kAllowed[] = {"emit_partials", "partial_interval_sec", "partial_clock", "partial_max_duty",
-                                   "partial_growth"};
   const std::string text = options ? options : "";
   size_t pos = 0;
   while (pos <= text.size()) {
@@ -1645,9 +1665,7 @@ bool Engine::SetRuntimeOptions(const char* options) {
     std::string key = TrimAscii(item.substr(0, item.find('=')));
     const std::string native = NativeOptionName(key);
     if (!native.empty()) key = native;
-    bool ok = false;
-    for (const char* k : kAllowed) ok = ok || key == k;
-    if (!ok || item.find('=') == std::string::npos) {
+    if (!IsRuntimeOption(key) || item.find('=') == std::string::npos) {
       SetLastError("set_options: '" + key + "' cannot change at run time");
       return false;
     }
@@ -1674,28 +1692,8 @@ bool Engine::Reset() {
     worker_error_.clear();
   }
   auto lock = WorkLock();
+  static_cast<StreamState&>(*impl_) = StreamState{};
   impl_->ring.Clear();
-  impl_->buffer_start = 0;
-  impl_->vad_fed = 0;
-  impl_->vad_seg_from = -1;
-  impl_->vad_cut_ends.clear();
-  impl_->vad_cut_watch = false;
-  impl_->vad_cut_ended = -1;
-  impl_->vad_last_cut = -1;
-  impl_->continue_from = -1;
-  impl_->vad_hard_cut = -1;
-  impl_->committed = 0;
-  impl_->last_commit_try = 0;
-  impl_->speech_started = false;
-  impl_->partial_t0 = 0.0;
-  impl_->last_partial_sample = 0;
-  impl_->last_partial_start = -1;
-  impl_->last_partial_len = 0.0;
-  impl_->partial_cost = 0.0;
-  impl_->partial_origin = -1;
-  impl_->last_turn_try = 0;
-  impl_->turn_checked = 0;
-  impl_->preroll_from = -1;
   impl_->merger.Clear();
   /* The stream clock restarts at sample 0: window embeddings cached under the
    * old positions would hit for different audio. */

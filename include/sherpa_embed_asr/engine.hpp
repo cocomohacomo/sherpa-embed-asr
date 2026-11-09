@@ -7,6 +7,7 @@
 
 #include "sherpa_embed_asr/asr_c_api.h"
 #include "sherpa_embed_asr/diarization.hpp"
+#include "sherpa_embed_asr/event_sink.hpp"
 #include "sherpa_embed_asr/polish.hpp"
 #include "sherpa_embed_asr/turns.hpp"
 #include "sherpa_embed_asr/transcript.hpp"
@@ -14,6 +15,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -33,6 +35,15 @@ struct AsrToken {
   double logprob = 0.0;
 };
 
+/* One decode: text, char start times (s, on the decoded audio's clock), the
+ * decode wall and, for llm_context, the tokens. */
+struct DecodedUtterance {
+  std::string text;
+  std::vector<float> times;
+  double wall = 0.0;
+  std::vector<AsrToken> tokens; /* llm_context only (start on this audio's clock) */
+};
+
 struct EngineStats {
   double audio_sec_total = 0.0;
   double wall_sec_total = 0.0;
@@ -49,8 +60,24 @@ struct EngineStats {
   /* Phase 21 P4: segmentation-3.0 calls vs no-change skips */
   int64_t seg_calls = 0;
   int64_t seg_skips = 0;
+  /* ASR pool: threads, and wall the ordered worker spent waiting for a
+   * decode after labeling (0 = the pool kept ahead) */
+  int32_t pool_workers = 0;
+  double pool_wait_sec = 0.0;
 };
 
+/*
+ * Threads (parallel_workers != 1):
+ *  - push thread (push_pcm's caller): VAD, partials, the commit policies
+ *    (early / turn / sentence) and Impl's StreamState. The turn-cut search
+ *    stays here because a cut moves the stream position at once; it only
+ *    reads the diarizer (const) and its EmbedCache (locked).
+ *  - ASR pool (pool_size_ threads): RunAsr on queued utterances, nothing else.
+ *  - finalization worker: labeling (diarizer state), split / retract,
+ *    EmitFinal, transcript, stats_ — under WorkLock, in stream order.
+ *  - polish worker: LLM requests; events through EventSink.
+ * Host calls that read worker state take WorkLock (or the published copy).
+ */
 class Engine {
  public:
   Engine();
@@ -143,12 +170,24 @@ class Engine {
    * one worker thread makes the finals in stream order; push_pcm only runs
    * the VAD / partials and queues the utterance audio. Events of finals
    * then come from the worker thread. */
+  struct PreDecode;
   struct FinalJob {
-    std::vector<float> audio;
+    std::shared_ptr<const std::vector<float>> audio;
     double audio_t0 = 0, speech_t0 = 0, speech_t1 = 0;
     bool cut_end = false;
+    /* whole-utterance decode started by the ASR pool when the job was
+     * queued (null: decoded inside FinalizeAudio as before) */
+    std::shared_ptr<PreDecode> pre;
   };
   bool async_ = false;
+  /* ASR pool (python _ParallelFinalizer stage B): pool_size_ threads decode
+   * queued utterances ahead; worker_ labels and emits them in stream order
+   * (stages C/E), waiting for an utterance's decode only when it needs it. */
+  int32_t pool_size_ = 0;
+  std::vector<std::thread> asr_pool_;
+  std::deque<std::shared_ptr<PreDecode>> asr_q_;  /* guarded by q_mu_ */
+  std::condition_variable asr_cv_;
+  void AsrPoolMain();
   std::thread worker_;
   std::mutex q_mu_;
   std::condition_variable q_cv_;
@@ -165,9 +204,7 @@ class Engine {
   void WorkerMain();
   void StopWorker();
   bool WorkerFailed();
-  AsrEventCallback callback_ = nullptr;
-  void* user_data_ = nullptr;
-  std::mutex emit_mu_;
+  EventSink sink_;
   std::unique_ptr<OnlineSpeakerClusterer> diarizer_;
   std::mutex polish_mu_;           /* polish_ creation (lazy, any thread) */
   std::unique_ptr<PolishRuntime> polish_;
@@ -187,12 +224,18 @@ class Engine {
                     int64_t pad_end, const std::vector<float>* fallback,
                     bool cut_end = false);
   void FinalizeAudio(const std::vector<float>& audio, double audio_t0,
-                     double speech_t0, double speech_t1, bool cut_end = false);
-  struct Decoded {
-    std::string text;
-    std::vector<float> times;
-    double wall = 0.0;
-    std::vector<AsrToken> tokens; /* llm_context only (start on this audio's clock) */
+                     double speech_t0, double speech_t1, bool cut_end = false,
+                     PreDecode* pre = nullptr);
+  using Decoded = DecodedUtterance;
+  struct PreDecode {
+    std::shared_ptr<const std::vector<float>> audio;
+    Decoded whole;
+    std::exception_ptr error;
+    bool done = false;
+    std::mutex mu;
+    std::condition_variable cv;
+    /* The result (rethrows the decode's exception). */
+    const Decoded& Wait();
   };
   void EmitFinal(const float* audio, int32_t n, double t0, double t1,
                  double speech_t0, double speech_t1, const std::string& spk,

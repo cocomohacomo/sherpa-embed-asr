@@ -233,6 +233,10 @@ class AsrHarnessConfig:
     # Phase 13: utterances decoded on a thread pool sharing one recognizer
     # (sherpa releases the GIL). 1 = serial; 0 = auto (cores-1, max 4).
     parallel_workers: int
+    # ORT threads of the recognizer when parallel_workers > 1 (the pool and
+    # the partials share it). 1 = best throughput; 0 = num_threads_asr
+    # (faster partials: docs/ASR_PATH_PLAN.md §5).
+    asr_pool_threads: int
     # Text post-processing: "model" (pause-aware lexical 、/。, Phase 14),
     # "rule" (。/？ at utterance end only) or "off".
     punctuation: str
