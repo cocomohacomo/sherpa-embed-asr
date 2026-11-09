@@ -35,3 +35,22 @@ for _name in list(sys.modules):
 
 os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
+
+
+import pytest  # noqa: E402
+
+# asr_bench.main() and the GUI set these process-wide (e.g. ASR_VOICEPRINT=1
+# with --voiceprint); without a reset a later test that relies on the
+# defaults saw diarization forced on, depending on test order.
+_ENGINE_ENV = ("ASR_VOICEPRINT", "ASR_ENABLE_DIARIZATION", "ASR_DER_PROFILE", "ASR_ENGINE", "ASR_CONFIG")
+
+
+@pytest.fixture(autouse=True)
+def _restore_engine_env():
+    saved = {k: os.environ.get(k) for k in _ENGINE_ENV}
+    yield
+    for k, v in saved.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v

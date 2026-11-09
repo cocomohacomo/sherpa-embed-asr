@@ -28,7 +28,7 @@ namespace sherpa_embed_asr {
 
 namespace {
 
-void L2NormalizeLocal(std::vector<float>* v) {
+[[maybe_unused]] void L2NormalizeLocal(std::vector<float>* v) {
   double n2 = 0.0;
   for (float x : *v) n2 += static_cast<double>(x) * x;
   const double n = std::sqrt(n2);
@@ -59,6 +59,32 @@ std::string OrtErr(const OrtApi* api, OrtStatus* st) {
   return out;
 }
 
+/* OrtStatus → bool; a failure status is released (its message kept). */
+bool OrtOk(const OrtApi* api, OrtStatus* st, std::string* err = nullptr) {
+  if (!st) return true;
+  const std::string msg = OrtErr(api, st);
+  if (err) *err = msg;
+  return false;
+}
+
+/* emb_val (released here) → L2-normalised embedding. */
+bool TakeEmbedding(const OrtApi* api, OrtValue* emb_val, std::vector<float>* emb,
+                   std::string* err) {
+  float* data = nullptr;
+  OrtTensorTypeAndShapeInfo* info = nullptr;
+  size_t count = 0;
+  const bool ok = OrtOk(api, api->GetTensorMutableData(emb_val, reinterpret_cast<void**>(&data)), err) &&
+                  data && OrtOk(api, api->GetTensorTypeAndShape(emb_val, &info), err) &&
+                  OrtOk(api, api->GetTensorShapeElementCount(info, &count), err);
+  if (info) api->ReleaseTensorTypeAndShapeInfo(info);
+  if (ok) emb->assign(data, data + count);
+  else if (err && err->empty()) *err = "null embedding";
+  api->ReleaseValue(emb_val);
+  if (!ok) return false;
+  L2NormalizeLocal(emb);
+  return true;
+}
+
 struct OrtSessionHolder {
   const OrtApi* api = nullptr;
   OrtSession* session = nullptr;
@@ -75,8 +101,11 @@ bool CreateOrtSession(const OrtApi* api, OrtEnv* env, const std::string& path,
     if (err) *err = OrtErr(api, st);
     return false;
   }
-  api->SetIntraOpNumThreads(opts, threads > 0 ? threads : 1);
-  api->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL);
+  if (!OrtOk(api, api->SetIntraOpNumThreads(opts, threads > 0 ? threads : 1), err) ||
+      !OrtOk(api, api->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_ALL), err)) {
+    api->ReleaseSessionOptions(opts);
+    return false;
+  }
   OrtSession* sess = nullptr;
 #ifdef _WIN32
   // This ORT build's CreateSession takes a wide path.
@@ -201,22 +230,7 @@ bool RunTrunkHead(const OrtApi* api, OrtSession* trunk, OrtSession* head,
     return false;
   }
 
-  float* data = nullptr;
-  st = api->GetTensorMutableData(emb_val, reinterpret_cast<void**>(&data));
-  if (st || !data) {
-    api->ReleaseValue(emb_val);
-    if (err) *err = st ? OrtErr(api, st) : "null embedding";
-    return false;
-  }
-  OrtTensorTypeAndShapeInfo* info = nullptr;
-  api->GetTensorTypeAndShape(emb_val, &info);
-  size_t count = 0;
-  api->GetTensorShapeElementCount(info, &count);
-  api->ReleaseTensorTypeAndShapeInfo(info);
-  emb->assign(data, data + count);
-  api->ReleaseValue(emb_val);
-  L2NormalizeLocal(emb);
-  return true;
+  return TakeEmbedding(api, emb_val, emb, err);
 }
 
 bool RunHeadOnFeat(const OrtApi* api, OrtSession* head, OrtAllocator* alloc,
@@ -257,22 +271,7 @@ bool RunHeadOnFeat(const OrtApi* api, OrtSession* head, OrtAllocator* alloc,
     if (err) *err = OrtErr(api, st);
     return false;
   }
-  float* data = nullptr;
-  st = api->GetTensorMutableData(emb_val, reinterpret_cast<void**>(&data));
-  if (st || !data) {
-    api->ReleaseValue(emb_val);
-    if (err) *err = st ? OrtErr(api, st) : "null embedding";
-    return false;
-  }
-  OrtTensorTypeAndShapeInfo* info = nullptr;
-  api->GetTensorTypeAndShape(emb_val, &info);
-  size_t count = 0;
-  api->GetTensorShapeElementCount(info, &count);
-  api->ReleaseTensorTypeAndShapeInfo(info);
-  emb->assign(data, data + count);
-  api->ReleaseValue(emb_val);
-  L2NormalizeLocal(emb);
-  return true;
+  return TakeEmbedding(api, emb_val, emb, err);
 }
 
 #endif  /* SHERPA_EMBED_ASR_HAS_TRUNK */
@@ -507,10 +506,17 @@ std::vector<std::vector<float>> CampplusTrunkEmbedder::EmbedWindows(
     return out;
   }
   size_t rank = 0;
-  impl_->api->GetDimensionsCount(info, &rank);
-  std::vector<int64_t> feat_shape(rank);
-  impl_->api->GetDimensions(info, feat_shape.data(), rank);
+  std::vector<int64_t> feat_shape;
+  bool shape_ok = OrtOk(impl_->api, impl_->api->GetDimensionsCount(info, &rank));
+  if (shape_ok) {
+    feat_shape.resize(rank);
+    shape_ok = OrtOk(impl_->api, impl_->api->GetDimensions(info, feat_shape.data(), rank));
+  }
   impl_->api->ReleaseTensorTypeAndShapeInfo(info);
+  if (!shape_ok) {
+    impl_->api->ReleaseValue(feat_val);
+    return out;
+  }
   /* Expected (1, 512, T'). */
   if (rank != 3 || feat_shape[0] != 1 || feat_shape[1] <= 0) {
     impl_->api->ReleaseValue(feat_val);

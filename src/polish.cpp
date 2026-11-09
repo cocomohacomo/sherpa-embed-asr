@@ -2,13 +2,14 @@
  * @file polish.cpp
  * @brief Async LLM polish via official llama-server (Windows primary).
  *
- * Discovers tools/llama.cpp/llama-server(.exe) + models/polish/*.gguf,
+ * Discovers tools/llama.cpp/llama-server(.exe) + models/polish/<name>.gguf,
  * starts the server lazily, POSTs /v1/chat/completions, emits
  * ASR_EVENT_POLISHED without blocking Zipformer finals.
  */
 #include "sherpa_embed_asr/polish.hpp"
 #include "path_util.hpp"
 #include "sherpa_embed_asr/engine.hpp"
+#include "sherpa_embed_asr/json_lite.hpp"
 
 #include <chrono>
 #include <cstring>
@@ -104,7 +105,7 @@ std::string DetectGguf(const std::string& root) {
   return {};
 }
 
-std::string JsonEscape(const std::string& s) {
+[[maybe_unused]] std::string JsonEscape(const std::string& s) {
   std::ostringstream o;
   for (unsigned char c : s) {
     switch (c) {
@@ -136,52 +137,13 @@ std::string JsonEscape(const std::string& s) {
   return o.str();
 }
 
-std::string ExtractJsonStringField(const std::string& json,
-                                   const char* key) {
-  /* Minimal extractor for choices[0].message.content */
-  const std::string needle = std::string("\"") + key + "\"";
-  size_t pos = json.find(needle);
-  if (pos == std::string::npos) {
-    return {};
-  }
-  pos = json.find(':', pos + needle.size());
-  if (pos == std::string::npos) {
-    return {};
-  }
-  pos = json.find('"', pos + 1);
-  if (pos == std::string::npos) {
-    return {};
-  }
-  ++pos;
-  std::string out;
-  while (pos < json.size()) {
-    char c = json[pos++];
-    if (c == '\\' && pos < json.size()) {
-      char n = json[pos++];
-      if (n == 'n') {
-        out.push_back('\n');
-      } else if (n == 'r') {
-        out.push_back('\r');
-      } else if (n == 't') {
-        out.push_back('\t');
-      } else {
-        out.push_back(n);
-      }
-    } else if (c == '"') {
-      break;
-    } else {
-      out.push_back(c);
-    }
-  }
-  return out;
-}
-
 #if defined(_WIN32)
 int PickEphemeralPort() {
   WSADATA wsa;
   WSAStartup(MAKEWORD(2, 2), &wsa);
   SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (s == INVALID_SOCKET) {
+    WSACleanup();
     return 18770;
   }
   sockaddr_in addr{};
@@ -190,12 +152,14 @@ int PickEphemeralPort() {
   addr.sin_port = 0;
   if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
     closesocket(s);
+    WSACleanup();
     return 18770;
   }
   int len = sizeof(addr);
   getsockname(s, reinterpret_cast<sockaddr*>(&addr), &len);
   const int port = ntohs(addr.sin_port);
   closesocket(s);
+  WSACleanup();
   return port > 0 ? port : 18770;
 }
 
@@ -261,6 +225,18 @@ std::string WinHttpPostJson(const std::wstring& host,
 bool PolishAssetsAvailable() {
   const std::string root = DetectInstallRoot();
   return !DetectLlamaServer(root).empty() && !DetectGguf(root).empty();
+}
+
+std::string ChatContentFromResponse(const std::string& response) {
+  json::JsonValue root;
+  std::string err;
+  json::JsonReader reader(response);
+  if (!reader.Parse(&root, &err)) return {};
+  const json::JsonValue* choices = root.Get("choices");
+  if (!choices || choices->kind != json::JsonValue::kArray || choices->items.empty()) return {};
+  const json::JsonValue* msg = choices->items.front().Get("message");
+  const json::JsonValue* content = msg ? msg->Get("content") : nullptr;
+  return content && content->kind == json::JsonValue::kString ? content->str : std::string();
 }
 
 const char* PolishStageName(AsrPolishLevel level) {
@@ -331,7 +307,7 @@ void PolishRuntime::Shutdown() {
   if (worker_.joinable()) {
     worker_.join();
   }
-  std::lock_guard<std::mutex> lock(mu_);
+  std::lock_guard<std::mutex> lock(server_mu_);
   StopServerLocked();
 }
 
@@ -354,6 +330,7 @@ bool PolishRuntime::Enqueue(AsrPolishLevel level,
 void PolishRuntime::WorkerMain() {
   while (!stop_) {
     Job job;
+    bool idle_unload = false;
     {
       std::unique_lock<std::mutex> lock(mu_);
       cv_.wait_for(lock, std::chrono::milliseconds(500), [this] {
@@ -367,14 +344,20 @@ void PolishRuntime::WorkerMain() {
         if (lazy_unload_ && used_ &&
             std::chrono::duration<double>(std::chrono::steady_clock::now() - last_used_).count() >=
                 idle_unload_sec_) {
-          StopServerLocked();
           used_ = false;
+          idle_unload = true;
         }
-        continue;
+      } else {
+        job = std::move(queue_.front());
+        queue_.pop_front();
       }
-      job = std::move(queue_.front());
-      queue_.pop_front();
     }
+    if (idle_unload) {
+      std::lock_guard<std::mutex> lock(server_mu_);
+      StopServerLocked();
+      continue;
+    }
+    if (job.text.empty()) continue;
 
     std::string out = job.text;
     std::string err;
@@ -382,7 +365,8 @@ void PolishRuntime::WorkerMain() {
     int port = 0;
     bool server_ok = false;
     {
-      std::lock_guard<std::mutex> lock(mu_);
+      /* not mu_: Enqueue keeps accepting jobs while the server starts */
+      std::lock_guard<std::mutex> lock(server_mu_);
       server_ok = EnsureServerLocked();
       port = server_port_;
     }
@@ -404,7 +388,6 @@ void PolishRuntime::WorkerMain() {
       }
     }
 #else
-    (void)job;
     err = "polish runtime is Windows-primary in this build";
 #endif
     {
@@ -416,7 +399,7 @@ void PolishRuntime::WorkerMain() {
       engine_->EmitPolished(job.level, out, job.text, job.t0, job.t1, err);
     }
   }
-  std::lock_guard<std::mutex> lock(mu_);
+  std::lock_guard<std::mutex> lock(server_mu_);
   StopServerLocked();
 }
 
@@ -438,14 +421,17 @@ bool PolishRuntime::EnsureServerLocked() {
       << " -c " << n_ctx_ << " -t " << n_threads_
       << " --jinja --reasoning off --no-reasoning-preserve --log-disable";
 
-  STARTUPINFOA si{};
+  /* Paths are UTF-8 (asr_c_api.h); the A-API would read them in the ANSI
+   * code page and fail for e.g. a Japanese user folder. */
+  STARTUPINFOW si{};
   si.cb = sizeof(si);
   PROCESS_INFORMATION pi{};
-  std::string cmdline = cmd.str();
-  BOOL ok = CreateProcessA(
+  std::wstring cmdline = FsPath(cmd.str()).wstring();
+  const std::wstring dir = work_dir_.empty() ? std::wstring() : FsPath(work_dir_).wstring();
+  BOOL ok = CreateProcessW(
       nullptr, cmdline.data(), nullptr, nullptr, FALSE,
       CREATE_NO_WINDOW, nullptr,
-      work_dir_.empty() ? nullptr : work_dir_.c_str(), &si, &pi);
+      dir.empty() ? nullptr : dir.c_str(), &si, &pi);
   if (!ok) {
     return false;
   }
@@ -527,23 +513,7 @@ std::string PolishRuntime::ChatComplete(int port,
   if (resp.empty()) {
     return {};
   }
-  std::string content = ExtractJsonStringField(resp, "content");
-  /* Prefer last content field (message.content). */
-  size_t pos = 0;
-  std::string last;
-  while (true) {
-    const std::string key = "\"content\"";
-    pos = resp.find(key, pos);
-    if (pos == std::string::npos) {
-      break;
-    }
-    std::string piece = ExtractJsonStringField(resp.substr(pos), "content");
-    if (!piece.empty()) {
-      last = piece;
-    }
-    pos += key.size();
-  }
-  return last.empty() ? content : last;
+  return ChatContentFromResponse(resp);
 }
 #else
 bool PolishRuntime::EnsureServerLocked() { return false; }

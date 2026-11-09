@@ -53,5 +53,4 @@
 削除したもの（Python だけにあり、製品で使わない）: 埋め込みの混ざりによる重なり検出、community-1 バックエンド。
 
 ## 未対応（段階 2 以降）
-- C# の `AsrEngine` に `asr_engine_set_options` / `asr_engine_stats_json` を足す。
 - 区間ごとの並列デコード（Python の `parallel_workers` > 1 のプール）。C++ は確定ワーカー 1 本。

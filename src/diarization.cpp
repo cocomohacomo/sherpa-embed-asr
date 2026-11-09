@@ -312,8 +312,7 @@ void OnlineSpeakerClusterer::Reset() {
   mu_w_ = 0.0;
   mu_n_ = 0;
   ClearEmbedCache();
-  embed_calls_ = 0;
-  embed_cache_hits_ = 0;
+  embed_cache_.ResetCounters();
   seg_calls_ = 0;
   seg_skips_ = 0;
 }
@@ -324,35 +323,24 @@ void OnlineSpeakerClusterer::SetSoftCap(int32_t max_prototypes) {
 }
 
 /* ------------------------------------------------------------------ */
-void OnlineSpeakerClusterer::ClearEmbedCache() const { embed_cache_.clear(); }
+void OnlineSpeakerClusterer::ClearEmbedCache() const { embed_cache_.Clear(); }
 
 void OnlineSpeakerClusterer::PruneEmbedCache(int64_t keep_after_abs) const {
-  for (auto it = embed_cache_.begin(); it != embed_cache_.end();) {
-    if (it->first.abs_start + it->first.n <= keep_after_abs)
-      it = embed_cache_.erase(it);
-    else
-      ++it;
-  }
+  embed_cache_.Prune(keep_after_abs);
 }
 
 std::vector<float> OnlineSpeakerClusterer::EmbedCached(int64_t abs_start,
                                                        const float* samples,
                                                        int32_t n) const {
-  ++embed_calls_;
-  if (!opt_.embed_cache || !samples || n <= 0) return Embed(samples, n);
-  const EmbedCacheKey key{abs_start, n};
-  auto it = embed_cache_.find(key);
-  if (it != embed_cache_.end()) {
-    ++embed_cache_hits_;
-    return it->second;
+  if (!opt_.embed_cache || !samples || n <= 0) {
+    embed_cache_.CountCall();
+    return Embed(samples, n);
   }
-  std::vector<float> out = Embed(samples, n);
-  if (out.empty()) return out;
-  const int32_t cap = std::max(1, opt_.embed_cache_max);
-  while (static_cast<int32_t>(embed_cache_.size()) >= cap) {
-    embed_cache_.erase(embed_cache_.begin());
-  }
-  embed_cache_.emplace(key, out);
+  const EmbedCache::Key key{abs_start, n};
+  std::vector<float> out;
+  if (embed_cache_.Find(key, &out)) return out;
+  out = Embed(samples, n); /* outside the lock: the other thread keeps going */
+  if (!out.empty()) embed_cache_.Put(key, out, opt_.embed_cache_max);
   return out;
 }
 
@@ -1269,14 +1257,9 @@ void OnlineSpeakerClusterer::Plan(const float* audio, int32_t n, int64_t stream_
       const int i = need_idx[k];
       const int32_t s = need_starts[k];
       w[static_cast<size_t>(i)] = batch[k];
-      ++embed_calls_;
-      if (opt_.embed_cache && !batch[k].empty()) {
-        const EmbedCacheKey key{stream_origin + s, win};
-        const int32_t cap = std::max(1, opt_.embed_cache_max);
-        while (static_cast<int32_t>(embed_cache_.size()) >= cap)
-          embed_cache_.erase(embed_cache_.begin());
-        embed_cache_[key] = batch[k];
-      }
+      embed_cache_.CountCall();
+      if (opt_.embed_cache && !batch[k].empty())
+        embed_cache_.Put({stream_origin + s, win}, batch[k], opt_.embed_cache_max);
     }
   } else {
     for (int i : needed) {

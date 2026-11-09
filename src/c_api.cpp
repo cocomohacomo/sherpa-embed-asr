@@ -67,6 +67,14 @@ R Guarded(AsrEngine* engine, R on_error, F&& body) noexcept {
   return on_error;
 }
 
+/* Mutating calls from inside the event callback would deadlock (emit lock,
+ * finalization back-pressure) or re-enter the stream state. */
+bool RejectInCallback(AsrEngine* engine) {
+  if (!engine->core.InCallback()) return false;
+  engine->core.SetLastError("not allowed from inside the event callback");
+  return true;
+}
+
 }  // namespace
 
 extern "C" {
@@ -214,12 +222,29 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config) {
   return asr_engine_create_ex(config, nullptr);
 }
 
-ASR_API void asr_engine_destroy(AsrEngine* engine) { delete engine; }
+ASR_API void asr_engine_destroy(AsrEngine* engine) {
+  /* From inside its own callback the engine is still running on this
+   * thread: leak it rather than free the stack under the caller. */
+  if (!engine || RejectInCallback(engine)) return;
+  delete engine;
+}
+
+ASR_API int asr_engine_is_ready(const AsrEngine* engine) {
+  return engine && engine->core.Ready() ? 1 : 0;
+}
+
+ASR_API int asr_engine_init_warnings(const AsrEngine* engine, char* out, int32_t out_len) {
+  if (!engine) return -1;
+  return Guarded(const_cast<AsrEngine*>(engine), -1,
+                 [&]() -> int { return CopyOut(engine->core.InitWarnings(), out, out_len); });
+}
+
+ASR_API int32_t asr_event_struct_size(void) { return static_cast<int32_t>(sizeof(AsrEvent)); }
 
 ASR_API void asr_engine_set_callback(AsrEngine* engine,
                                      AsrEventCallback callback,
                                      void* user_data) {
-  if (!engine) {
+  if (!engine || RejectInCallback(engine)) {
     return;
   }
   Guarded(engine, 0, [&] {
@@ -234,6 +259,7 @@ ASR_API int asr_engine_push_pcm(AsrEngine* engine,
   if (!engine) {
     return -1;
   }
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&] { return engine->core.PushPcm(samples, num_samples) ? 0 : -1; });
 }
 
@@ -241,6 +267,7 @@ ASR_API int asr_engine_flush(AsrEngine* engine) {
   if (!engine) {
     return -1;
   }
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&] { return engine->core.Flush() ? 0 : -1; });
 }
 
@@ -248,6 +275,7 @@ ASR_API int asr_engine_relabel(AsrEngine* engine) {
   if (!engine) {
     return -1;
   }
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&]() -> int { return engine->core.Relabel(); });
 }
 
@@ -255,6 +283,7 @@ ASR_API int asr_engine_relabel_speakers(AsrEngine* engine, int32_t num_speakers)
   if (!engine) {
     return -1;
   }
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&]() -> int { return engine->core.Relabel(num_speakers); });
 }
 
@@ -280,6 +309,7 @@ ASR_API int asr_engine_drain(AsrEngine* engine) {
   if (!engine) {
     return -1;
   }
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&] { return engine->core.Drain() ? 0 : -1; });
 }
 
@@ -287,13 +317,14 @@ ASR_API double asr_engine_pending_sec(AsrEngine* engine) {
   if (!engine) {
     return 0.0;
   }
-  return engine->core.PendingSeconds();
+  return Guarded(engine, 0.0, [&] { return engine->core.PendingSeconds(); });
 }
 
 ASR_API int asr_engine_reset_diarization(AsrEngine* engine) {
   if (!engine) {
     return -1;
   }
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&] { return engine->core.ResetDiarization() ? 0 : -1; });
 }
 
@@ -301,6 +332,7 @@ ASR_API int asr_engine_reset(AsrEngine* engine) {
   if (!engine) {
     return -1;
   }
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&] { return engine->core.Reset() ? 0 : -1; });
 }
 
@@ -308,6 +340,7 @@ ASR_API int asr_engine_set_options(AsrEngine* engine, const char* options) {
   if (!engine) {
     return -1;
   }
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&] { return engine->core.SetRuntimeOptions(options) ? 0 : -1; });
 }
 
@@ -315,6 +348,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
   if (!engine) {
     return -1;
   }
+  return Guarded(const_cast<AsrEngine*>(engine), -1, [&]() -> int {
   const sherpa_embed_asr::EngineStats s = engine->core.StatsSnapshot();
   char buf[384];
   std::snprintf(buf, sizeof(buf),
@@ -329,13 +363,15 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 static_cast<long long>(s.seg_calls),
                 static_cast<long long>(s.seg_skips));
   return CopyOut(buf, out, out_len);
+  });
 }
 
 ASR_API int asr_engine_llm_session_json(const AsrEngine* engine, char* out, int32_t out_len) {
   if (!engine) {
     return -1;
   }
-  return CopyOut(engine->core.LlmSessionJson(), out, out_len);
+  return Guarded(const_cast<AsrEngine*>(engine), -1,
+                 [&]() -> int { return CopyOut(engine->core.LlmSessionJson(), out, out_len); });
 }
 
 ASR_API const char* asr_engine_last_error(const AsrEngine* engine) {
@@ -363,15 +399,18 @@ ASR_API double asr_engine_rtf(const AsrEngine* engine) {
   if (!engine) {
     return 0.0;
   }
-  const sherpa_embed_asr::EngineStats s = engine->core.StatsSnapshot();
-  return s.audio_sec_total <= 0.0 ? 0.0 : s.wall_sec_total / s.audio_sec_total;
+  return Guarded(const_cast<AsrEngine*>(engine), 0.0, [&] {
+    const sherpa_embed_asr::EngineStats s = engine->core.StatsSnapshot();
+    return s.audio_sec_total <= 0.0 ? 0.0 : s.wall_sec_total / s.audio_sec_total;
+  });
 }
 
 ASR_API int64_t asr_engine_segment_count(const AsrEngine* engine) {
   if (!engine) {
     return 0;
   }
-  return engine->core.StatsSnapshot().segment_count;
+  return Guarded(const_cast<AsrEngine*>(engine), static_cast<int64_t>(0),
+                 [&] { return engine->core.StatsSnapshot().segment_count; });
 }
 
 /* Built-in online clustering (an embedding model is optional: without it a
@@ -395,18 +434,19 @@ ASR_API int32_t asr_diarization_speaker_count(const AsrEngine* engine) {
   if (!engine) {
     return 0;
   }
-  return engine->core.DiarizationSpeakerCount();
+  return Guarded(const_cast<AsrEngine*>(engine), 0, [&] { return engine->core.DiarizationSpeakerCount(); });
 }
 
 ASR_API int asr_engine_voiceprint_available(const AsrEngine* engine) {
   if (!engine) return 0;
-  return engine->core.VoiceprintAvailable() ? 1 : 0;
+  return Guarded(const_cast<AsrEngine*>(engine), 0, [&] { return engine->core.VoiceprintAvailable() ? 1 : 0; });
 }
 
 ASR_API int asr_engine_label_speaker(AsrEngine* engine, double t0, double t1,
                                      const char* speaker_id,
                                      const char* display_name) {
   if (!engine || !speaker_id) return -1;
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&]() -> int {
     return engine->core.LabelSpeaker(t0, t1, speaker_id, display_name);
   });
@@ -415,6 +455,7 @@ ASR_API int asr_engine_label_speaker(AsrEngine* engine, double t0, double t1,
 ASR_API int asr_engine_reject_speaker(AsrEngine* engine, double t0, double t1,
                                       const char* speaker_id) {
   if (!engine || !speaker_id) return -1;
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&]() -> int {
     return engine->core.RejectSpeaker(t0, t1, speaker_id);
   });
@@ -422,6 +463,7 @@ ASR_API int asr_engine_reject_speaker(AsrEngine* engine, double t0, double t1,
 
 ASR_API int asr_engine_unlabel_speaker(AsrEngine* engine, double t0, double t1) {
   if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&]() -> int {
     return engine->core.UnlabelSpeaker(t0, t1);
   });
@@ -437,6 +479,7 @@ ASR_API int asr_engine_voiceprint_suggest(AsrEngine* engine, int32_t k,
 
 ASR_API int asr_engine_voiceprint_save(AsrEngine* engine, const char* path) {
   if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&] {
     return engine->core.SaveVoiceprint(path ? path : "") ? 0 : -1;
   });
@@ -445,7 +488,8 @@ ASR_API int asr_engine_voiceprint_save(AsrEngine* engine, const char* path) {
 ASR_API int asr_engine_voiceprint_profiles(const AsrEngine* engine, char* out,
                                            int32_t out_len) {
   if (!engine) return -1;
-  return CopyOut(engine->core.VoiceprintProfilesJson(), out, out_len);
+  return Guarded(const_cast<AsrEngine*>(engine), -1,
+                 [&]() -> int { return CopyOut(engine->core.VoiceprintProfilesJson(), out, out_len); });
 }
 
 ASR_API int asr_engine_enroll_speaker(AsrEngine* engine, const float* samples,
@@ -453,6 +497,7 @@ ASR_API int asr_engine_enroll_speaker(AsrEngine* engine, const float* samples,
                                       const char* speaker_id,
                                       const char* display_name) {
   if (!engine || !speaker_id || !samples) return -1;
+  if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&]() -> int {
     return engine->core.EnrollSpeaker(samples, num_samples, speaker_id,
                                       display_name);

@@ -6,8 +6,13 @@
 #include "engine_options.hpp"
 
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
+#include <locale>
+#include <memory>
+#include <sstream>
 #include <stdexcept>
 
 #include "sherpa_embed_asr/config.hpp"
@@ -20,6 +25,20 @@ EngineOptionsNative::EngineOptionsNative() {
   std::string unknown;
   ParseOptions(SchemaDefaultOptions().c_str(), this, &unknown);
   if (!unknown.empty()) throw std::logic_error("config_schema.json defaults: unknown native options: " + unknown);
+}
+
+bool ParseNumber(const std::string& v, double* out) {
+  /* locale-independent (a host may set a ',' decimal locale) and strict:
+   * "0.3x" or "" is an error, not 0.3 / 0 like atof */
+  std::istringstream in(v);
+  in.imbue(std::locale::classic());
+  double d = 0.0;
+  in >> d;
+  if (in.fail() || !std::isfinite(d)) return false;
+  in >> std::ws;
+  if (!in.eof()) return false;
+  *out = d;
+  return true;
 }
 
 bool ParseBool(const std::string& v) {
@@ -47,38 +66,49 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     /* canonical (python) names map to the native option names */
     const std::string nk = NativeOptionName(k);
     if (!nk.empty()) k = nk;
-    const double d = std::atof(v.c_str());
+    double parsed = 0.0;
+    const bool number_ok = ParseNumber(v, &parsed);
+    bool bad_number = false;
+    /* numeric keys call num(); a bad value leaves the option unchanged */
+    auto num = [&]() {
+      if (!number_ok) bad_number = true;
+      return number_ok ? parsed : 0.0;
+    };
+    /* copy only when the value is not a number (rare): restored below if a
+     * numeric key used it */
+    std::unique_ptr<EngineOptionsNative> before;
+    if (!number_ok) before = std::make_unique<EngineOptionsNative>(*o);
     if (k == "embedding_model") o->embedding_model = v;
     else if (k == "segmentation_model") o->segmentation_model = v;
-    else if (k == "early_commit_sec") o->early_commit_sec = d;
-    else if (k == "early_commit_guard_sec") o->early_commit_guard_sec = d;
-    else if (k == "early_commit_quiet_db") o->early_commit_quiet_db = d;
-    else if (k == "early_commit_quiet_rel") o->early_commit_quiet_rel = d;
-    else if (k == "early_commit_force_factor") o->early_commit_force_factor = d;
-    else if (k == "pause_change_threshold") o->dia.pause_change_threshold = static_cast<float>(d);
-    else if (k == "vad_threshold") o->vad_threshold = static_cast<float>(d);
-    else if (k == "vad_min_silence") o->vad_min_silence = static_cast<float>(d);
-    else if (k == "vad_min_speech") o->vad_min_speech = static_cast<float>(d);
-    else if (k == "speech_pad_sec") o->speech_pad_sec = d;
-    else if (k == "asr_lead_pad_sec") o->asr_lead_pad_sec = d < 0.0 ? 0.0 : d;
+    else if (k == "early_commit_sec") o->early_commit_sec = num();
+    else if (k == "early_commit_guard_sec") o->early_commit_guard_sec = num();
+    else if (k == "early_commit_quiet_db") o->early_commit_quiet_db = num();
+    else if (k == "early_commit_quiet_rel") o->early_commit_quiet_rel = num();
+    else if (k == "early_commit_force_factor") o->early_commit_force_factor = num();
+    else if (k == "pause_change_threshold") o->dia.pause_change_threshold = static_cast<float>(num());
+    else if (k == "vad_threshold") o->vad_threshold = static_cast<float>(num());
+    else if (k == "vad_min_silence") o->vad_min_silence = static_cast<float>(num());
+    else if (k == "vad_min_speech") o->vad_min_speech = static_cast<float>(num());
+    else if (k == "speech_pad_sec") o->speech_pad_sec = num();
+    else if (k == "asr_lead_pad_sec") o->asr_lead_pad_sec = num() < 0.0 ? 0.0 : num();
     else if (k == "punctuation") o->punctuation = v == "model" ? 2 : (v == "off" || v == "0" ? 0 : 1);
     else if (k == "punct_model") o->punct_model = v;
     else if (k == "root") o->root = v;
     else if (k == "dictionary") o->dictionary = v;
-    else if (k == "hotwords_score") o->hotwords_score = static_cast<float>(d);
-    else if (k == "max_active_paths") o->max_active_paths = static_cast<int32_t>(d);
+    else if (k == "hotwords_score") o->hotwords_score = static_cast<float>(num());
+    else if (k == "max_active_paths") o->max_active_paths = static_cast<int32_t>(num());
     else if (k == "emit_partials") o->emit_partials = ParseBool(v);
-    else if (k == "partial_interval_sec") o->partial_interval_sec = d;
+    else if (k == "partial_interval_sec") o->partial_interval_sec = num();
     else if (k == "partial_clock") o->partial_stream_clock = v == "stream";
-    else if (k == "partial_max_duty") o->partial_max_duty = d;
-    else if (k == "partial_growth") o->partial_growth = d;
+    else if (k == "partial_max_duty") o->partial_max_duty = num();
+    else if (k == "partial_growth") o->partial_growth = num();
     else if (k == "polish_residency") o->polish_lazy_unload = v == "lazy_unload";
-    else if (k == "polish_idle_unload_sec") o->polish_idle_unload_sec = d;
+    else if (k == "polish_idle_unload_sec") o->polish_idle_unload_sec = num();
     else if (k == "llm_context") o->llm_context = ParseBool(v);
-    else if (k == "parallel_workers") o->parallel_workers = static_cast<int32_t>(d);
-    else if (k == "llm_low_logprob") o->llm_low_logprob = d;
-    else if (k == "short_text_min_logprob") o->short_text_min_logprob = (v == "off" || v == "none") ? 1.0 : d;
-    else if (k == "short_text_max_chars") o->short_text_max_chars = static_cast<int32_t>(d);
+    else if (k == "parallel_workers") o->parallel_workers = static_cast<int32_t>(num());
+    else if (k == "llm_low_logprob") o->llm_low_logprob = num();
+    else if (k == "short_text_min_logprob") o->short_text_min_logprob = (v == "off" || v == "none") ? 1.0 : num();
+    else if (k == "short_text_max_chars") o->short_text_max_chars = static_cast<int32_t>(num());
     else if (k == "sentence_commit") o->sentence_commit = ParseBool(v);
     else if (k == "turn_commit") o->turn_commit = ParseBool(v);
     else if (k == "asr_unit") o->segment_decode = v == "segment";
@@ -90,60 +120,60 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
       o->dia.change_cut = m.empty() ? "quietest" : m;
     }
     else if (k == "numerals") o->numerals_digits = v != "kanji";
-    else if (k == "punct_cut_end_threshold") o->punct_cut_end_threshold = d;
+    else if (k == "punct_cut_end_threshold") o->punct_cut_end_threshold = num();
     else if (k == "relabel_on_flush") o->relabel_on_flush = ParseBool(v);
-    else if (k == "relabel_threshold") o->dia.relabel_threshold = static_cast<float>(d);
+    else if (k == "relabel_threshold") o->dia.relabel_threshold = static_cast<float>(num());
     else if (k == "relabel_center") o->dia.relabel_center = ParseBool(v);
-    else if (k == "relabel_center_threshold") o->dia.relabel_center_threshold = static_cast<float>(d);
+    else if (k == "relabel_center_threshold") o->dia.relabel_center_threshold = static_cast<float>(num());
     else if (k == "live_center") o->dia.live_center = ParseBool(v);
-    else if (k == "live_center_threshold") o->dia.live_center_threshold = static_cast<float>(d);
-    else if (k == "live_center_sticky") o->dia.live_center_sticky = static_cast<float>(d);
-    else if (k == "live_center_min_pieces") o->dia.live_center_min_pieces = static_cast<int32_t>(d);
-    else if (k == "relabel_micro_threshold") o->dia.relabel_micro_threshold = static_cast<float>(d);
-    else if (k == "relabel_min_cluster_sec") o->dia.relabel_min_cluster_sec = static_cast<float>(d);
-    else if (k == "live_relabel_sec") o->dia.live_relabel_sec = static_cast<float>(d);
-    else if (k == "min_new_speaker_sec") o->dia.min_new_speaker_sec = static_cast<float>(d);
-    else if (k == "expected_speakers") o->dia.expected_speakers = static_cast<int32_t>(d);
-    else if (k == "extra_speaker_min_sec") o->dia.extra_speaker_min_sec = static_cast<float>(d);
-    else if (k == "relabel_absorb_share") o->dia.relabel_absorb_share = static_cast<float>(d);
-    else if (k == "asr_split_shift_sec") o->asr_split_shift_sec = d;
-    else if (k == "turn_commit_window_sec") o->turn_commit_window_sec = d;
-    else if (k == "turn_commit_threshold") o->turn_commit_threshold = static_cast<float>(d);
-    else if (k == "turn_commit_pause_sec") o->turn_commit_pause_sec = static_cast<float>(d);
-    else if (k == "turn_commit_guard_sec") o->turn_commit_guard_sec = d;
-    else if (k == "turn_commit_interval_sec") o->turn_commit_interval_sec = d;
-    else if (k == "sentence_commit_min_sec") o->sentence_commit_min_sec = d;
-    else if (k == "sentence_commit_gap_sec") o->sentence_commit_gap_sec = d;
-    else if (k == "sentence_commit_guard_sec") o->sentence_commit_guard_sec = d;
-    else if (k == "sentence_commit_logodds") o->sentence_commit_logodds = d;
-    else if (k == "sentence_commit_min_evidence") o->sentence_commit_min_evidence = static_cast<int32_t>(d);
-    else if (k == "similarity_threshold") o->dia.similarity_threshold = static_cast<float>(d);
-    else if (k == "sticky_similarity") o->dia.sticky_similarity = static_cast<float>(d);
-    else if (k == "change_threshold") o->dia.change_threshold = static_cast<float>(d);
+    else if (k == "live_center_threshold") o->dia.live_center_threshold = static_cast<float>(num());
+    else if (k == "live_center_sticky") o->dia.live_center_sticky = static_cast<float>(num());
+    else if (k == "live_center_min_pieces") o->dia.live_center_min_pieces = static_cast<int32_t>(num());
+    else if (k == "relabel_micro_threshold") o->dia.relabel_micro_threshold = static_cast<float>(num());
+    else if (k == "relabel_min_cluster_sec") o->dia.relabel_min_cluster_sec = static_cast<float>(num());
+    else if (k == "live_relabel_sec") o->dia.live_relabel_sec = static_cast<float>(num());
+    else if (k == "min_new_speaker_sec") o->dia.min_new_speaker_sec = static_cast<float>(num());
+    else if (k == "expected_speakers") o->dia.expected_speakers = static_cast<int32_t>(num());
+    else if (k == "extra_speaker_min_sec") o->dia.extra_speaker_min_sec = static_cast<float>(num());
+    else if (k == "relabel_absorb_share") o->dia.relabel_absorb_share = static_cast<float>(num());
+    else if (k == "asr_split_shift_sec") o->asr_split_shift_sec = num();
+    else if (k == "turn_commit_window_sec") o->turn_commit_window_sec = num();
+    else if (k == "turn_commit_threshold") o->turn_commit_threshold = static_cast<float>(num());
+    else if (k == "turn_commit_pause_sec") o->turn_commit_pause_sec = static_cast<float>(num());
+    else if (k == "turn_commit_guard_sec") o->turn_commit_guard_sec = num();
+    else if (k == "turn_commit_interval_sec") o->turn_commit_interval_sec = num();
+    else if (k == "sentence_commit_min_sec") o->sentence_commit_min_sec = num();
+    else if (k == "sentence_commit_gap_sec") o->sentence_commit_gap_sec = num();
+    else if (k == "sentence_commit_guard_sec") o->sentence_commit_guard_sec = num();
+    else if (k == "sentence_commit_logodds") o->sentence_commit_logodds = num();
+    else if (k == "sentence_commit_min_evidence") o->sentence_commit_min_evidence = static_cast<int32_t>(num());
+    else if (k == "similarity_threshold") o->dia.similarity_threshold = static_cast<float>(num());
+    else if (k == "sticky_similarity") o->dia.sticky_similarity = static_cast<float>(num());
+    else if (k == "change_threshold") o->dia.change_threshold = static_cast<float>(num());
     else if (k == "change_detection") o->dia.change_detection = ParseBool(v);
     else if (k == "seg_overlap") o->dia.seg_overlap = ParseBool(v);
     else if (k == "seg_aizuchi") o->dia.seg_aizuchi = ParseBool(v);
     else if (k == "seg_skip_no_change") o->dia.seg_skip_no_change = ParseBool(v);
-    else if (k == "speaker_gap_seconds") o->dia.speaker_gap_seconds = static_cast<float>(d);
-    else if (k == "sticky_max_sec") o->dia.sticky_max_sec = static_cast<float>(d);
-    else if (k == "trim_silence_db") o->dia.trim_silence_db = static_cast<float>(d);
-    else if (k == "soft_cap") o->dia.soft_cap = static_cast<int32_t>(d);
-    else if (k == "speaker_memory") o->dia.speaker_memory = static_cast<int32_t>(d);
-    else if (k == "change_window_sec") o->dia.change_window_sec = static_cast<float>(d);
-    else if (k == "change_hop_sec") o->dia.change_hop_sec = static_cast<float>(d);
-    else if (k == "min_piece_sec") o->dia.min_piece_sec = static_cast<float>(d);
-    else if (k == "change_snap_pause_sec") o->dia.change_snap_pause_sec = static_cast<float>(d);
-    else if (k == "change_snap_db") o->dia.change_snap_db = static_cast<float>(d);
+    else if (k == "speaker_gap_seconds") o->dia.speaker_gap_seconds = static_cast<float>(num());
+    else if (k == "sticky_max_sec") o->dia.sticky_max_sec = static_cast<float>(num());
+    else if (k == "trim_silence_db") o->dia.trim_silence_db = static_cast<float>(num());
+    else if (k == "soft_cap") o->dia.soft_cap = static_cast<int32_t>(num());
+    else if (k == "speaker_memory") o->dia.speaker_memory = static_cast<int32_t>(num());
+    else if (k == "change_window_sec") o->dia.change_window_sec = static_cast<float>(num());
+    else if (k == "change_hop_sec") o->dia.change_hop_sec = static_cast<float>(num());
+    else if (k == "min_piece_sec") o->dia.min_piece_sec = static_cast<float>(num());
+    else if (k == "change_snap_pause_sec") o->dia.change_snap_pause_sec = static_cast<float>(num());
+    else if (k == "change_snap_db") o->dia.change_snap_db = static_cast<float>(num());
     else if (k == "embed_cache") o->dia.embed_cache = ParseBool(v);
-    else if (k == "embed_cache_max") o->dia.embed_cache_max = static_cast<int32_t>(d);
+    else if (k == "embed_cache_max") o->dia.embed_cache_max = static_cast<int32_t>(num());
     else if (k == "embed_backend") o->dia.embed_backend = v;
     else if (k == "trunk_model") o->dia.trunk_model = v;
     else if (k == "head_model") o->dia.head_model = v;
     else if (k == "embed_trunk_share") o->dia.embed_trunk_share = ParseBool(v);
     else if (k == "absorb_backchannel") o->turns.absorb_backchannel = ParseBool(v);
-    else if (k == "backchannel_seconds") o->turns.backchannel_seconds = d;
-    else if (k == "max_gap_seconds") o->turns.max_gap_seconds = d;
-    else if (k == "max_turn_seconds") o->turns.max_turn_seconds = d;
+    else if (k == "backchannel_seconds") o->turns.backchannel_seconds = num();
+    else if (k == "max_gap_seconds") o->turns.max_gap_seconds = num();
+    else if (k == "max_turn_seconds") o->turns.max_turn_seconds = num();
     else if (k == "diarization_backend") o->diarization_backend = v;
     else if (k == "voiceprint_bundle") o->voiceprint_bundle = v;
     else if (k == "voiceprint_store") o->voiceprint_store = v;
@@ -152,9 +182,13 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "voiceprint_pin_identified") o->voiceprint_pin_identified = ParseBool(v);
     else if (k == "voiceprint_link_unverified") o->voiceprint_link_unverified = ParseBool(v);
     else if (k == "voiceprint_create_store") o->voiceprint_create_store = ParseBool(v);
-    else if (k == "voiceprint_promote_min_sec") o->voiceprint_promote_min_sec = static_cast<float>(d);
-    else if (k == "voiceprint_promote_every_sec") o->voiceprint_promote_every_sec = static_cast<float>(d);
+    else if (k == "voiceprint_promote_min_sec") o->voiceprint_promote_min_sec = static_cast<float>(num());
+    else if (k == "voiceprint_promote_every_sec") o->voiceprint_promote_every_sec = static_cast<float>(num());
     else *unknown += k + " ";
+    if (bad_number) {
+      *o = *before;
+      *unknown += k + "=" + v + "(not a number) ";
+    }
   }
 }
 
@@ -213,7 +247,8 @@ bool PrepareConfig(const AsrConfig& in, const char* options, PreparedConfig* out
   for (const auto& f : fields) {
     const std::string& k = f.first;
     const std::string& v = f.second;
-    const double d = std::atof(v.c_str());
+    double d = 0.0;
+    if (!ParseNumber(v, &d)) d = 0.0; /* JSON numbers; non-numeric only for string fields */
     if (k == "sample_rate") out->cfg.sample_rate = static_cast<int32_t>(d);
     else if (k == "num_threads_asr") out->cfg.num_threads_asr = static_cast<int32_t>(d);
     else if (k == "enable_diarization") out->cfg.enable_diarization = ParseBool(v) ? 1 : 0;

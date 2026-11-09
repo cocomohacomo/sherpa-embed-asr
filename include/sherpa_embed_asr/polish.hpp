@@ -20,6 +20,9 @@ namespace sherpa_embed_asr {
 
 class Engine;
 
+/** choices[0].message.content of an OpenAI-style chat response ("" if absent). */
+std::string ChatContentFromResponse(const std::string& response);
+
 /** True when GGUF + llama-server binary are discoverable. */
 bool PolishAssetsAvailable();
 
@@ -70,7 +73,11 @@ class PolishRuntime {
   std::string gguf_path_;
   std::string work_dir_;
 
+  /* mu_: queue + idle clock only (Enqueue is called from the ASR threads and
+   * must never wait for llama-server). server_mu_: process / port state; it
+   * may be held for the whole server start (up to 120 s). */
   std::mutex mu_;
+  std::mutex server_mu_;
   std::condition_variable cv_;
   std::deque<Job> queue_;
   std::thread worker_;

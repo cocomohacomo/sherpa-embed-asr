@@ -31,11 +31,42 @@ public sealed class AsrEngine : IDisposable
         {
             throw new InvalidOperationException("asr_engine_create_ex returned null");
         }
+        var nativeSize = NativeMethods.asr_event_struct_size();
+        if (nativeSize != Marshal.SizeOf<AsrEventNative>())
+        {
+            NativeMethods.asr_engine_destroy(_handle);
+            _handle = IntPtr.Zero;
+            throw new InvalidOperationException(
+                $"AsrEvent layout mismatch: native {nativeSize} bytes, managed {Marshal.SizeOf<AsrEventNative>()}");
+        }
+        if (NativeMethods.asr_engine_is_ready(_handle) == 0)
+        {
+            var error = LastError;
+            NativeMethods.asr_engine_destroy(_handle);
+            _handle = IntPtr.Zero;
+            throw new InvalidOperationException($"engine init failed: {error}");
+        }
+        InitWarnings = ReadInitWarnings();
         _nativeCallback = OnNativeEvent;
         NativeMethods.asr_engine_set_callback(_handle, _nativeCallback, IntPtr.Zero);
     }
 
     public static string Version => NativeMethods.LibraryVersion();
+
+    /// <summary>Non-fatal init warnings (missing optional models, ...).</summary>
+    public string InitWarnings { get; private set; } = "";
+
+    private string ReadInitWarnings()
+    {
+        var n = NativeMethods.asr_engine_init_warnings(_handle, null, 0);
+        if (n <= 0)
+        {
+            return "";
+        }
+        var buf = new byte[n + 1];
+        NativeMethods.asr_engine_init_warnings(_handle, buf, buf.Length);
+        return NativeMethods.Utf8ZToString(buf);
+    }
 
     /// <summary>Files missing from the install bundle (empty = complete).</summary>
     public static string[] BundleCheck(string? root = null)
@@ -284,6 +315,33 @@ public sealed class AsrEngine : IDisposable
 
     /// <summary>llm_session record (JSON: schema, language, ASR model, term
     /// dictionary); send it once before the LlmContext events.</summary>
+    /// <summary>Change the partial cadence at run time ("emit_partials=0;partial_interval_sec=0.3").
+    /// Only emit_partials / partial_interval_sec / partial_clock / partial_max_duty /
+    /// partial_growth may change; any other key throws and nothing changes.</summary>
+    public void SetOptions(string options)
+    {
+        ThrowIfDisposed();
+        if (NativeMethods.asr_engine_set_options(_handle, options) != 0)
+        {
+            throw new ArgumentException($"asr_engine_set_options failed: {LastError}", nameof(options));
+        }
+    }
+
+    /// <summary>Cumulative counters as JSON: audio_sec, asr_wall_sec, diarization_wall_sec,
+    /// punctuation_wall_sec, segments, embed_calls, embed_cache_hits, seg_calls, seg_skips.</summary>
+    public string StatsJson()
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_stats_json(_handle, null, 0);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_stats_json failed: {LastError}");
+        }
+        var buf = new byte[n + 64]; // counters may grow between the two calls
+        var m = NativeMethods.asr_engine_stats_json(_handle, buf, buf.Length);
+        return Encoding.UTF8.GetString(buf, 0, Math.Min(m, buf.Length - 1));
+    }
+
     public string LlmSessionJson()
     {
         ThrowIfDisposed();

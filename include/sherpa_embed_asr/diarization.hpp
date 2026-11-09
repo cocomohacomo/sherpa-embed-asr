@@ -19,9 +19,12 @@
 #ifndef SHERPA_EMBED_ASR_DIARIZATION_HPP_
 #define SHERPA_EMBED_ASR_DIARIZATION_HPP_
 
+#include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -151,6 +154,67 @@ struct SpeakerIdentity {
   std::string candidates_json; /* JSON array; empty = omit */
 };
 
+/**
+ * Session window-embedding cache keyed by absolute stream sample (Phase 21/22).
+ * Thread-safe: the turn-cut search runs on the push thread while the
+ * finalization worker labels the previous utterance (parallel_workers != 1).
+ * Keys are stream positions, so the cache must be cleared whenever the stream
+ * clock restarts (Engine::Reset).
+ */
+class EmbedCache {
+ public:
+  struct Key {
+    int64_t abs_start = 0;
+    int32_t n = 0;
+    bool operator<(const Key& o) const {
+      return abs_start < o.abs_start || (abs_start == o.abs_start && n < o.n);
+    }
+  };
+  /** Copy of the cached embedding; counts a call and, on success, a hit. */
+  bool Find(const Key& key, std::vector<float>* out) {
+    calls_.fetch_add(1, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = map_.find(key);
+    if (it == map_.end()) return false;
+    *out = it->second;
+    hits_.fetch_add(1, std::memory_order_relaxed);
+    return true;
+  }
+  /** Count an embed that bypassed Find (shared-trunk batch). */
+  void CountCall() { calls_.fetch_add(1, std::memory_order_relaxed); }
+  void Put(const Key& key, const std::vector<float>& emb, int32_t cap) {
+    std::lock_guard<std::mutex> lk(mu_);
+    while (!map_.empty() && static_cast<int32_t>(map_.size()) >= std::max(1, cap)) map_.erase(map_.begin());
+    map_[key] = emb;
+  }
+  /** Drop windows that end at or before keep_after_abs. */
+  void Prune(int64_t keep_after_abs) {
+    std::lock_guard<std::mutex> lk(mu_);
+    for (auto it = map_.begin(); it != map_.end();)
+      it = it->first.abs_start + it->first.n <= keep_after_abs ? map_.erase(it) : std::next(it);
+  }
+  void Clear() {
+    std::lock_guard<std::mutex> lk(mu_);
+    map_.clear();
+  }
+  void ResetCounters() {
+    calls_ = 0;
+    hits_ = 0;
+  }
+  int64_t Size() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    return static_cast<int64_t>(map_.size());
+  }
+  int64_t Calls() const { return calls_.load(std::memory_order_relaxed); }
+  int64_t Hits() const { return hits_.load(std::memory_order_relaxed); }
+
+ private:
+  mutable std::mutex mu_;
+  std::map<Key, std::vector<float>> map_;
+  std::atomic<int64_t> calls_{0};
+  std::atomic<int64_t> hits_{0};
+};
+
 class OnlineSpeakerClusterer {
  public:
   explicit OnlineSpeakerClusterer(DiarizationOptions opt = {});
@@ -269,13 +333,11 @@ class OnlineSpeakerClusterer {
   void SeedPlanWindows(int64_t stream_origin, const float* audio, int32_t n,
                        int32_t center) const;
   void ClearEmbedCache() const;
-  int64_t EmbedCalls() const { return embed_calls_; }
-  int64_t EmbedCacheHits() const { return embed_cache_hits_; }
-  int64_t EmbedCacheSize() const {
-    return static_cast<int64_t>(embed_cache_.size());
-  }
-  int64_t SegCalls() const { return seg_calls_; }
-  int64_t SegSkips() const { return seg_skips_; }
+  int64_t EmbedCalls() const { return embed_cache_.Calls(); }
+  int64_t EmbedCacheHits() const { return embed_cache_.Hits(); }
+  int64_t EmbedCacheSize() const { return embed_cache_.Size(); }
+  int64_t SegCalls() const { return seg_calls_.load(std::memory_order_relaxed); }
+  int64_t SegSkips() const { return seg_skips_.load(std::memory_order_relaxed); }
 
   /** Speakers the last LabelSegment created, with their use counts
    *  (python created_speakers). */
@@ -350,20 +412,11 @@ class OnlineSpeakerClusterer {
       const float* audio, int32_t n, double t0, int64_t stream_origin,
       std::vector<SpeakerPiece> pieces);
   void PruneEmbedCache(int64_t keep_after_abs) const;
-  struct EmbedCacheKey {
-    int64_t abs_start = 0;
-    int32_t n = 0;
-    bool operator<(const EmbedCacheKey& o) const {
-      return abs_start < o.abs_start ||
-             (abs_start == o.abs_start && n < o.n);
-    }
-  };
-  /* mutable: FindTurnCut / Plan are const but may fill the cache. */
-  mutable std::map<EmbedCacheKey, std::vector<float>> embed_cache_;
-  mutable int64_t embed_calls_ = 0;
-  mutable int64_t embed_cache_hits_ = 0;
-  mutable int64_t seg_calls_ = 0;
-  mutable int64_t seg_skips_ = 0;
+  /* mutable: FindTurnCut / Plan are const but may fill the cache; both the
+   * push thread and the finalization worker use it (EmbedCache locks). */
+  mutable EmbedCache embed_cache_;
+  std::atomic<int64_t> seg_calls_{0};
+  std::atomic<int64_t> seg_skips_{0};
   std::vector<float> Similarities(const std::vector<float>& emb) const;
   int IndexOf(const std::string& id) const;
   std::string TouchProto(int index, double t1);

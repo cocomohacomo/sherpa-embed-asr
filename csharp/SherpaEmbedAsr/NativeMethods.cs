@@ -32,6 +32,23 @@ internal static class NativeMethods
     public static extern void asr_engine_destroy(IntPtr engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_is_ready(IntPtr engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_set_options(
+        IntPtr engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string options);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_stats_json(IntPtr engine, byte[]? output, int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_init_warnings(IntPtr engine, byte[]? output, int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_event_struct_size();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern void asr_engine_set_callback(
         IntPtr engine,
         AsrEventCallback callback,

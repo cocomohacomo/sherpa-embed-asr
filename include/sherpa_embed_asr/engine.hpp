@@ -111,9 +111,16 @@ class Engine {
                     double t1_sec,
                     const std::string& error);
 
-  const char* LastError() const { return last_error_.c_str(); }
-  /** C ABI guard: record a native exception for asr_engine_last_error(). */
-  void SetLastError(std::string message) { last_error_ = std::move(message); }
+  /** Thread-safe: a per-thread copy, valid until this thread's next call. */
+  const char* LastError() const;
+  /** Any thread (C ABI guard, worker failures, API calls). */
+  void SetLastError(std::string message);
+  /** True on the thread that is inside this engine's event callback. */
+  bool InCallback() const;
+  /** Init succeeded (models loaded); false keeps last_error. */
+  bool Ready() const { return ready_; }
+  /** Warnings collected by Init (missing optional models, ...). */
+  const std::string& InitWarnings() const { return init_warnings_; }
   const EngineStats& Stats() const { return stats_; }
   double Rtf() const;
   /** Stats for another thread: live when no final is being made (or on
@@ -126,7 +133,10 @@ class Engine {
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;
+  mutable std::mutex error_mu_;
   std::string last_error_;
+  bool ready_ = false;
+  std::string init_warnings_;
   EngineStats stats_;
   int64_t llm_final_id_ = 0; /* llm_context ids (python _final_id; not reset) */
   /* Async finalization (python _ParallelFinalizer, parallel_workers != 1):
@@ -159,8 +169,10 @@ class Engine {
   void* user_data_ = nullptr;
   std::mutex emit_mu_;
   std::unique_ptr<OnlineSpeakerClusterer> diarizer_;
+  std::mutex polish_mu_;           /* polish_ creation (lazy, any thread) */
   std::unique_ptr<PolishRuntime> polish_;
   std::string last_polish_text_;  /* backing store for async event text */
+  std::string last_polish_error_;
 
   void Emit(const AsrEvent& event);
   void EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch);

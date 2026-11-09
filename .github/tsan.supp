@@ -1,0 +1,9 @@
+# ThreadSanitizer suppressions for the nightly tsan job (docs/CI.md).
+# onnxruntime / sherpa-onnx are not instrumented: their internal thread pool
+# synchronisation is invisible to TSan and reported as false positives.
+race:libonnxruntime.so
+race:libsherpa-onnx-c-api.so
+called_from_lib:libonnxruntime.so
+called_from_lib:libsherpa-onnx-c-api.so
+deadlock:libonnxruntime.so
+mutex:libonnxruntime.so
