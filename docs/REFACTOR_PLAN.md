@@ -18,6 +18,45 @@
 4. **LLM ポリッシュが ASR を最大 120 秒止める。** これは「ASR をブロックしない」という契約に反する。さらにエラーが捨てられ、失敗が成功として通知される。
 5. メンテナンス性の主因は 3 つ。`Engine` が 1,600 行の神クラスであること。スレッドの所有関係が暗黙であること。オプション定義を 4〜5 か所で手作業で同期していること。Phase 25 で `EmitFinal` に段を足す前に、ここを分割しておくのが安全。
 
+## 実施結果（R0 / R1、2026-11-09）
+
+R0 と R1 を実施した。R2 以降（`Engine` の分割など）は挙動不変の保守性改善なので、下の「次のリファクタ候補」で順番を組み直した。
+
+### 検証（同じマシンで、リファクタ前の `main` e79bf37 のビルドと比較）
+
+| 項目 | リファクタ前 | リファクタ後 |
+|---|---|---|
+| smoke（Python 単体テスト） | 12 件失敗 | 全件成功（`python/tests` 276 件、実モデル込み） |
+| `benchmark/tests` | 2 件失敗（テスト順依存・古い文言） | 132 件成功 |
+| TSan（話者分離 on・`parallel_workers=3`、詰めた会話 6 分） | **データ競合 70 件**（埋め込みキャッシュ） | **0 件** |
+| flush 後の 2 本目でのキャッシュヒット（新規エンジンでは 0） | 1（前の録音の埋め込みを流用） | 0 |
+| 不正な数値オプション `vad_threshold=abc` | 黙って 0（VAD が全区間を音声扱い） | 既定 0.35 を保持し警告 |
+| 会議 DER_w（JVNV 6 本、isolated / continued） | 0.0954 / 0.0520 | 0.0954 / 0.0520（完全一致） |
+| e2e RTF_w（2 回平均、isolated / continued） | 0.039 / 0.043 | 0.039 / 0.037（差は計測揺れの範囲） |
+| ReazonSpeech 200 発話 CER（雑音なし / SNR 10） | 13.98% / 17.10% | 13.98% / 17.10%（完全一致） |
+
+精度と速度は変わらない（挙動を変えない修正なので狙いどおり）。向上したのは、未定義動作の除去、
+ライブセッションの正しさ、ホストへのエラー通知、CI で競合を検出できるようになったこと。
+
+### 実施内容
+
+| ID | 対応 |
+|---|---|
+| B5 / R0 | 既定値と重複する設定キーを削除し CI を緑に。警告ゼロ（`campplus_trunk.cpp` の無視していた `OrtStatus` も処理） |
+| B1 | `EmbedCache` クラス（mutex + atomic カウンタ）に分離。統計は話者分離器から直接読む |
+| B2 | `Engine::Reset` でキャッシュを消去 |
+| B3 / B4 | ポリッシュのサーバ起動ロックをキューのロックから分離。失敗は `ASR_EVENT_ERROR`、POLISHED の `raw_text` に入力。遅延生成をロック |
+| B6 / B7 / B8 | 全 C ABI を例外ガード。`last_error` をスレッド安全に。コールバック内からの変更系 API を拒否 |
+| B9 | `asr_engine_is_ready` / `asr_engine_init_warnings` / `asr_event_struct_size` を追加。C# と Python が使う |
+| B10 | `CreateProcessW`（日本語パス）、応答 JSON を `json_lite` で解析（`\uXXXX`）、WSA の対応 |
+| B11 | 数値オプションを C ロケールで厳密に解析 |
+| B12 | `RunAsr` の null チェック |
+| CI | nightly に TSan ジョブ（上の 70 → 0 を検出できる入力を CI 内で生成） |
+| ENGINE.md | C# に `SetOptions` / `StatsJson` |
+| テスト | `python/tests/test_refactor_r1.py`、`benchmark/tests/conftest.py`（環境変数の復元） |
+
+未着手: B13（Reset 後のタイムライン仕様）と B14（trunk のスレッド安全性。TSan では問題なし）は仕様判断として残す。
+
 ---
 
 ## 1. バグ・エラーリスク
@@ -27,7 +66,7 @@
 | ID | 内容 | 場所 | 確度 |
 |---|---|---|---|
 | B1 | **話者分離器へのデータ競合。** `MaybeTurnCommit` は push スレッドから `WorkLock` を取らずに `diarizer_->FindTurnCut` を呼ぶ。`FindTurnCut` は const だが `mutable embed_cache_`（`std::map`）を Prune・挿入し、カウンタも更新する。同じ時間にワーカーは `FinalizeAudio` → `LabelSegment` → `EmbedCached` で同じ map を変更する。どちらも `stats_.embed_*` / `seg_*` へロック無しで書く。既定の async 設定（`parallel_workers=3`）で話者分離を有効にすると、必ずこの経路を通る。 | `src/engine.cpp:1132-1157`, `:1261`, `:801-807` / `src/diarization.cpp:338-357`, `:392` | コード上確定 |
-| B2 | **Reset 後に古い埋め込みがキャッシュから返る。** キャッシュキーは `{abs_start, n}`。`Engine::Reset()`（`Flush()` からも呼ばれる）は `vad_fed` とリングを 0 に戻すが、キャッシュを消すのは `ResetDiarization()` だけ。`PruneEmbedCache(origin)` は origin より前を消すだけなので、時刻が巻き戻ると古いエントリが残る。2 本目のファイルや、flush 後のライブ再開で、別音声の埋め込みがキャッシュヒットする。Python 参照実装も同じ構造なので、parity テストでは検出できない。 | `src/engine.cpp:1605-1640` / `src/diarization.cpp:300-314`, `:329-336` | コード上確定 |
+| B2 | **Reset 後に古い埋め込みがキャッシュから返る。** キャッシュキーは `{abs_start, n}`。`Engine::Reset()`（`Flush()` からも呼ばれる）は `vad_fed` とリングを 0 に戻すが、キャッシュを消すのは `ResetDiarization()` だけ。`PruneEmbedCache(origin)` は origin より前を消すだけなので、時刻が巻き戻ると古いエントリが残る。2 本目のファイルや、flush 後のライブ再開で、別音声の埋め込みがキャッシュヒットする。（訂正: Python 参照実装にはキャッシュ実装が無く、ネイティブだけの問題。） | `src/engine.cpp:1605-1640` / `src/diarization.cpp:300-314`, `:329-336` | コード上確定 |
 | B3 | **ポリッシュの起動待ちが ASR を止める。** `PolishRuntime::WorkerMain` は `mu_` を保持したまま `EnsureServerLocked` → `WaitServerReady` を呼び、最大 120 秒待つ。その間、`EmitFinal` → `RequestPolish` → `Enqueue` が同じ `mu_` を待つ。`Enqueue` は final ワーカーまたは push スレッドから呼ばれるので、そこで止まる。Windows のみ。 | `src/polish.cpp:381-388`, `:431-455` / `src/engine.cpp:745` | コード上確定 |
 | B4 | **ポリッシュのエラーが失われる。** `EmitPolished` の `error.empty() ? text : text` で error を捨てている。失敗すると原文がそのまま `ASR_EVENT_POLISHED` として通知され、ホストは成功と区別できない。さらに `RequestPolish` の `polish_` 遅延生成は、ホストスレッド（`asr_polish_request`）とワーカー（`EmitFinal`）の両方から同期なしで走る（`unique_ptr` の競合）。 | `src/engine.cpp:391-429` | コード上確定 |
 | B5 | **main の CI が赤い。** `test_config_parity.test_config_files_state_only_overrides` が 12 件失敗する。`asr_diarization.json` / `asr_diarization_der.json` に、既定値と同じ `parallel_workers=3`、`asr_unit=segment`、`diarization.embed_backend=trunk`、`trunk_share`、`turn_commit_interval_sec=0.5`、`asr_parallel`、`embed_cache` が書かれている。 | `configs/asr_diarization*.json` | 確認済 |
@@ -159,3 +198,22 @@ Engine (façade: ABI 状態, last_error, callback 登録)
 4. R1-3（ポリッシュ）、R1-4〜6（ABI）
 5. R2（`EventSink` から順に）
 6. Phase 25α に着手。R3〜R5 は Phase 25 と並行して進める。
+
+---
+
+## 5. 次のリファクタ候補（Cursor 執筆の Phase ドキュメントの残課題を統合）
+
+R0 / R1 の後、残りを次の順で進める。Phase 21〜25 の「残課題」「次段」と `ENGINE.md` の「未対応」を出典として併記する。
+
+| 順 | 候補 | 種別 | 出典 | 理由 |
+|---|---|---|---|---|
+| 1 | **R2: `EventSink` / `Finalizer` 分離** | 保守性 | 本書 R2、PHASE25 §5 | Phase 25α の `correction_suggest` は `EmitFinal` に段を足す。先に分けないと 1 関数がさらに肥大化する |
+| 2 | **C++ の確定プール（複数ワーカー）** | 速度 | PHASE24 残課題、ENGINE.md 未対応 | C++ の確定ワーカーは 1 本。Python の `parallel_workers` > 1 相当で e2e RTF をさらに下げられる。R3（話者分離器の所有スレッド明確化）が前提 |
+| 3 | **R3: 話者分離器のスレッド所有** | 正しさ | 本書 R3 | 2 の前提。現在は `EmbedCache` のロックで安全だが、FindTurnCut を確定側へ移すと push スレッドがさらに軽くなる |
+| 4 | **trunk share の meet00 DER を host 並みに** | 精度 | PHASE24 残課題、PHASE21 次段 | 境界クロップ（cos≈0.97）の影響。trunk 既定化で時間加重 DER が +0.020 |
+| 5 | **R4: オプション表の単一ソース化** | 保守性 | 本書 R4 | 今回 `ParseNumber` で厳密化したが、分岐の連鎖は残っている |
+| 6 | flush 時 ERes2NetV2 | 精度 | PHASE22/23 残課題、PHASE21 P6 | 履歴に PCM が無く大きい変更。2〜4 の後 |
+| 7 | ノイズ耐性（前処理デノイズ／ASR 換装） | 精度 | 本依頼 | [NOISE_ROBUSTNESS.md](NOISE_ROBUSTNESS.md) の評価結果に従う |
+
+見送り（出典どおり）: CAM++ INT8 埋め込み（PHASE21: 速度・DER とも不通過）。
+
