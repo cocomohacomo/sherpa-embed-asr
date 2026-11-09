@@ -15,6 +15,10 @@ Selectors (``--selector``):
 
 * ``lfm:<gguf>`` — sentence log-likelihood under the LLM (one forward pass
   per candidate, no generation; llama-cpp-python), highest wins.
+* ``onnx:<model.onnx>`` — the same log-likelihood on an LFM2 ONNX export
+  (e.g. LiquidAI/LFM2.5-230M-ONNX model_q4.onnx) through onnxruntime,
+  prefill only with empty caches; tokenizer.json is looked up next to the
+  model or one directory up.
 * ``kev:<server URL>`` — a running Kev server (TypeSafe System One API,
   POST /v1/systemone) asked a ``choice`` question; needs the Kev repository
   and its weights, which this script does not install.
@@ -128,6 +132,47 @@ class LfmSelector:
         return list(p / p.sum())
 
 
+class OnnxSelector:
+    """Prefill-only LFM2 scoring on onnxruntime (no KV-cache loop, no server)."""
+
+    def __init__(self, path: str, threads: int) -> None:
+        import onnxruntime as ort
+        from tokenizers import Tokenizer
+
+        model = Path(path)
+        tok = next(p for p in (model.with_name("tokenizer.json"), model.parent.parent / "tokenizer.json")
+                   if p.is_file())
+        self.tok = Tokenizer.from_file(str(tok))
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = threads
+        so.inter_op_num_threads = 1
+        self.sess = ort.InferenceSession(str(model), so, providers=["CPUExecutionProvider"])
+        self.cache = {}
+        for i in self.sess.get_inputs():
+            if i.name.startswith(("past_conv", "past_key_values")):
+                shape = [1 if d == "batch_size" else 0 if isinstance(d, str) else d for d in i.shape]
+                self.cache[i.name] = np.zeros(shape, dtype=np.float32)
+        self.bos = 1
+        self.name = f"onnx:{model.name}"
+
+    def logprobs(self, text: str) -> tuple[list[int], np.ndarray]:
+        """Token ids of ``text`` and log P(token | prefix) for each."""
+        toks = self.tok.encode(text, add_special_tokens=False).ids
+        ids = np.array([[self.bos, *toks]], dtype=np.int64)
+        n = ids.shape[1]
+        feeds = {"input_ids": ids, "attention_mask": np.ones_like(ids),
+                 "position_ids": np.arange(n, dtype=np.int64)[None], **self.cache}
+        logits = self.sess.run(["logits"], feeds)[0][0, :-1]
+        m = logits.max(axis=1, keepdims=True)
+        lse = (m + np.log(np.exp(logits - m).sum(axis=1, keepdims=True)))[:, 0]
+        return toks, logits[np.arange(len(toks)), toks] - lse
+
+    def _loglik(self, text: str) -> float:
+        return float(self.logprobs(text)[1].sum())
+
+    choose = LfmSelector.choose
+
+
 class KevSelector:
     def __init__(self, url: str) -> None:
         self.url = url.rstrip("/") + "/v1/systemone"
@@ -151,7 +196,7 @@ class KevSelector:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tag", default="jvnv")
-    ap.add_argument("--selector", required=True, help="lfm:<gguf> | kev:<url>")
+    ap.add_argument("--selector", required=True, help="lfm:<gguf> | onnx:<model.onnx> | kev:<url>")
     ap.add_argument("--threads", type=int, default=1)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--out", type=Path, default=None)
@@ -160,7 +205,7 @@ def main() -> int:
     if a.limit:
         items = items[: a.limit]
     kind, _, arg = a.selector.partition(":")
-    sel = LfmSelector(arg, a.threads) if kind == "lfm" else KevSelector(arg)
+    sel = {"lfm": LfmSelector, "onnx": OnnxSelector}[kind](arg, a.threads) if kind != "kev" else KevSelector(arg)
     res = {"pair": [0, 0], "four": [0, 0]}
     brier = {"pair": 0.0, "four": 0.0}
     t0 = time.perf_counter()
