@@ -16,6 +16,7 @@
 
 #include "finalize_split.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
+#include "stream_cuts.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
 
 using namespace sherpa_embed_asr;
@@ -145,7 +146,60 @@ static void TestQueueDecodeErrorReachesWorker() {
   CHECK(q.Failed(&seen) && seen == "async finalization: decode failed");
 }
 
+static std::vector<float> Tone(int frames_loud, int frames_quiet, int frames_loud2, int frame) {
+  std::vector<float> a;
+  auto add = [&](int frames, float amp) {
+    for (int i = 0; i < frames * frame; ++i) a.push_back(amp * std::sin(0.3f * static_cast<float>(i)));
+  };
+  add(frames_loud, 0.5f);
+  add(frames_quiet, 0.001f);
+  add(frames_loud2, 0.5f);
+  return a;
+}
+
+static void TestQuietFrame() {
+  const int frame = 320;
+  const auto a = Tone(20, 10, 20, frame);
+  const QuietFrame q = FindQuietFrame(a, frame, 35.0, 0.5);
+  CHECK(q.frame >= 20 && q.frame < 30); /* inside the pause */
+  CHECK(q.quiet);
+  const auto flat = Tone(40, 0, 0, frame); /* no pause (absolute depth only) */
+  CHECK(!FindQuietFrame(flat, frame, 35.0, 0.0).quiet);
+  CHECK(FindQuietFrame(Tone(5, 0, 0, frame), frame, 35.0, 0.5).frame == -1); /* < 8 frames */
+}
+
+static void TestLowestEnergyFrame() {
+  const int frame = 320;
+  const int32_t k = LowestEnergyFrame(Tone(3, 2, 3, frame), frame);
+  CHECK(k == 3 || k == 4);
+  CHECK(LowestEnergyFrame(std::vector<float>(100, 0.f), frame) == -1);
+}
+
+static void TestSentenceGap() {
+  const std::u32string ch = U"これはテストですそして";
+  std::vector<float> ts;
+  for (size_t i = 0; i < ch.size(); ++i) ts.push_back(0.1f * static_cast<float>(i) + (i >= 8 ? 1.0f : 0.f));
+  SentenceGapParams p;
+  p.gap_sec = 0.4;
+  p.min_logodds = 1.0;
+  p.min_evidence = 1;
+  /* "ですそ": the gap after char 7 (す) is 1.1 s */
+  auto end_prob = [](const std::u32string& t, int32_t* ev) {
+    *ev = 10;
+    return t.size() == 8 ? 0.95 : 0.1;
+  };
+  int64_t lo = 0, hi = 0;
+  CHECK(FindSentenceGap(ch, ts, 1000, 0, 1000000, 16000.0, p, end_prob, &lo, &hi));
+  CHECK(lo == 1000 + static_cast<int64_t>((static_cast<double>(ts[7]) + 0.10) * 16000.0));
+  CHECK(hi == 1000 + static_cast<int64_t>(static_cast<double>(ts[8]) * 16000.0));
+  /* the gap must end before the limit */
+  CHECK(!FindSentenceGap(ch, ts, 1000, 0, hi - 1, 16000.0, p, end_prob, &lo, &hi));
+}
+
 int main() {
+  TestQuietFrame();
+  TestLowestEnergyFrame();
+  TestSentenceGap();
   TestQueueOrderAndPredecode();
   TestQueueStickyError();
   TestQueueDecodeErrorReachesWorker();
