@@ -14,6 +14,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -143,12 +144,24 @@ class Engine {
    * one worker thread makes the finals in stream order; push_pcm only runs
    * the VAD / partials and queues the utterance audio. Events of finals
    * then come from the worker thread. */
+  struct PreDecode;
   struct FinalJob {
-    std::vector<float> audio;
+    std::shared_ptr<const std::vector<float>> audio;
     double audio_t0 = 0, speech_t0 = 0, speech_t1 = 0;
     bool cut_end = false;
+    /* whole-utterance decode started by the ASR pool when the job was
+     * queued (null: decoded inside FinalizeAudio as before) */
+    std::shared_ptr<PreDecode> pre;
   };
   bool async_ = false;
+  /* ASR pool (python _ParallelFinalizer stage B): pool_size_ threads decode
+   * queued utterances ahead; worker_ labels and emits them in stream order
+   * (stages C/E), waiting for an utterance's decode only when it needs it. */
+  int32_t pool_size_ = 0;
+  std::vector<std::thread> asr_pool_;
+  std::deque<std::shared_ptr<PreDecode>> asr_q_;  /* guarded by q_mu_ */
+  std::condition_variable asr_cv_;
+  void AsrPoolMain();
   std::thread worker_;
   std::mutex q_mu_;
   std::condition_variable q_cv_;
@@ -187,12 +200,23 @@ class Engine {
                     int64_t pad_end, const std::vector<float>* fallback,
                     bool cut_end = false);
   void FinalizeAudio(const std::vector<float>& audio, double audio_t0,
-                     double speech_t0, double speech_t1, bool cut_end = false);
+                     double speech_t0, double speech_t1, bool cut_end = false,
+                     PreDecode* pre = nullptr);
   struct Decoded {
     std::string text;
     std::vector<float> times;
     double wall = 0.0;
     std::vector<AsrToken> tokens; /* llm_context only (start on this audio's clock) */
+  };
+  struct PreDecode {
+    std::shared_ptr<const std::vector<float>> audio;
+    Decoded whole;
+    std::exception_ptr error;
+    bool done = false;
+    std::mutex mu;
+    std::condition_variable cv;
+    /* The result (rethrows the decode's exception). */
+    const Decoded& Wait();
   };
   void EmitFinal(const float* audio, int32_t n, double t0, double t1,
                  double speech_t0, double speech_t1, const std::string& spk,
