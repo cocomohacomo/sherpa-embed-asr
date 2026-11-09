@@ -241,3 +241,17 @@ class NativeParityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GeneratedOptionTableTests(unittest.TestCase):
+    """src/option_fields.inc must match config_schema.json (REFACTOR D1)."""
+
+    def test_option_fields_inc_is_current(self) -> None:
+        import subprocess
+        import sys
+
+        repo = Path(__file__).resolve().parents[2]
+        res = subprocess.run([sys.executable, str(repo / "scripts" / "gen_option_table.py"), "--check"],
+                             capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+

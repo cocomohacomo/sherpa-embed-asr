@@ -68,6 +68,19 @@ struct EngineOptionsNative {
    * ASR_EVENT_LLM_CONTEXT JSON record after every final (output only;
    * docs/LLM_INTERFACE.md). The kana reading is the host's. */
   bool llm_context{};
+  /* context correction (CorrectionRuntime, docs/LFM_CORRECTION.md): LFM2.5
+   * scores the whole final, ASR re-decodes with its candidates as hotwords,
+   * a choice decides — ASR_EVENT_CORRECTION, applied or suggested */
+  bool correction_suggest{};
+  std::string correction_model{};
+  double correction_auto_prob{};      /* P(variant) to apply it */
+  double correction_suggest_prob{};   /* P(variant) to offer it */
+  double correction_lm_surprisal{};   /* flag: LM surprisal (nats) ... */
+  double correction_lm_min_logprob{}; /* ... and ASR log-prob at most this */
+  int32_t correction_candidates{};    /* LFM candidates per flagged span */
+  float correction_hotword_score{};   /* boost of the candidates in the re-decode */
+  double correction_comma_delta{};    /* drop 、 when LL(with) - LL(without) <= this; 0 = off */
+  bool correction_repack{};           /* llama.cpp weight repacking (faster, +~185 MB) */
   /* python parallel_workers: 1 = finals on the caller's thread (push_pcm
    * returns after them); anything else = one worker thread makes them in
    * stream order (push_pcm returns at once, partials skip while finals

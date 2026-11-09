@@ -11,7 +11,7 @@
 #include <utility>
 #include <vector>
 
-#include "sherpa_embed_asr/engine.hpp"
+#include "sherpa_embed_asr/decoded.hpp"
 
 namespace sherpa_embed_asr {
 

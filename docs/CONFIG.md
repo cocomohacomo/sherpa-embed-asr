@@ -62,8 +62,9 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 テストの `PYTHON_ONLY` / `EVAL_ONLY` で管理。
 `parallel_workers` は C++ でも Python と同じ意味: 1 = 呼び出し側スレッドで確定、2 以上 = その数の ASR スレッドが
 待ち行列の発話を先に認識し、確定用ワーカー 1 本が順序どおりに話者付けと出力をする（0 = 自動、コア数 − 1、最大 4）。
-`asr_pool_threads` はそのときの認識器の ORT スレッド数（既定 1 = 最大スループット。0 = `num_threads_asr` で、
-途中経過のデコードが速いが e2e RTF は 0.0236 → 0.0296。docs/ASR_PATH_PLAN.md §5）。
+`asr_pool_threads` はそのときの認識器の ORT スレッド数。既定 0 = 自動: 途中経過あり（`emit_partials`）ならコア数 / 2
+（4 コアで途中経過 77 ms = プール導入前と同等、e2e RTF 0.031）、途中経過なし（ファイル処理）ならコア数 / ワーカー数
+（e2e RTF 0.025）。いずれも 1〜`num_threads_asr`。1 以上を書くとその値（docs/REFACTOR_REPORT.md B1）。
 
 ## 設定の一覧
 `—` はその言語に無い設定。真偽は `true` / `false`、`null` は無効（例: 短文フィルタ off）。
@@ -120,6 +121,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `diarization.trunk_model` | diarization_trunk_model | trunk_model | `models/campplus_split/campplus_trunk.onnx` |
 | `diarization.head_model` | diarization_head_model | head_model | `models/campplus_split/campplus_head.onnx` |
 | `diarization.embed_trunk_share` | diarization_embed_trunk_share | embed_trunk_share | `true` |
+| `diarization.share_edge_windows` | — | share_edge_windows | `true` |
 | `diarization.asr_parallel` | diarization_asr_parallel | diar_asr_parallel | `true` |
 | `turns.absorb_backchannel` | turn_absorb_backchannel | absorb_backchannel | `true` |
 | `turns.backchannel_seconds` | turn_backchannel_seconds | backchannel_seconds | `1.0` |
@@ -176,7 +178,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `sentence_commit_logodds` | sentence_commit_logodds | sentence_commit_logodds | `2.0` |
 | `sentence_commit_min_evidence` | sentence_commit_min_evidence | sentence_commit_min_evidence | `30` |
 | `parallel_workers` | parallel_workers | parallel_workers | `3` |
-| `asr_pool_threads` | asr_pool_threads | asr_pool_threads | `1` |
+| `asr_pool_threads` | asr_pool_threads | asr_pool_threads | `0` |
 | `punctuation` | punctuation | punctuation | `model` |
 | `punct_model_path` | punct_model_path | punct_model | `configs/punct_ja_conv.bin` |
 | `dictionary_path` | dictionary_path | dictionary | `""` |
@@ -184,7 +186,17 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `max_active_paths` | max_active_paths | max_active_paths | `8` |
 | `debug` | debug | AsrConfig.debug | `false` |
 | `llm.context` | llm_context | llm_context | `false` |
-| `llm.low_logprob` | llm_context_low_logprob | llm_low_logprob | `-1.0` |
+| `llm.low_logprob` | llm_context_low_logprob | llm_low_logprob | `-0.5` |
+| `correction.suggest` | — | correction_suggest | `false` |
+| `correction.model` | — | correction_model | `models/lfm/LFM2.5-230M-ja-Q8_0.gguf` |
+| `correction.auto_prob` | — | correction_auto_prob | `0.9` |
+| `correction.suggest_prob` | — | correction_suggest_prob | `0.1` |
+| `correction.lm_surprisal` | — | correction_lm_surprisal | `10.5` |
+| `correction.lm_min_logprob` | — | correction_lm_min_logprob | `-0.05` |
+| `correction.candidates` | — | correction_candidates | `4` |
+| `correction.hotword_score` | — | correction_hotword_score | `2.0` |
+| `correction.repack` | — | correction_repack | `true` |
+| `correction.comma_delta` | — | correction_comma_delta | `-3.0` |
 | `llm.reading` | llm_context_reading | — | `auto` |
 | `diarization.pause_change_threshold` | — | pause_change_threshold | `0.0` |
 | `diarization.relabel_min_cluster_sec` | — | relabel_min_cluster_sec | `15.0` |

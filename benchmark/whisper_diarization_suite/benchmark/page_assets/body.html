@@ -1,0 +1,248 @@
+
+<header>
+  <h1>sherpa-embed-asr ベンチマーク</h1>
+  <span id="engine-badge" class="badge">起動中…</span>
+  <div class="modes">
+    <label class="row muted">ASR 実行
+      <select id="engine-device"><option value="CPU">CPU（既定）</option></select>
+    </label>
+    <button id="engine-reload">読み直し</button>
+    <label class="row muted" title="切り替えるとモデルを読み直します（処理中は切り替えられません）">
+      <input id="engine-diar" type="checkbox"> 話者分離</label>
+    <label class="row muted" title="声紋を事前登録するか、文字起こし中の発話に名前を付けると次回から氏名で出ます。">
+      <input id="engine-vp" type="checkbox"> 声紋識別</label>
+  </div>
+  <button id="events-toggle" type="button" title="警告とできごと">できごと <span id="events-count">0</span></button>
+  <button id="quit">終了</button>
+</header>
+<div id="quit-dialog" class="hidden" role="dialog" aria-modal="true" aria-labelledby="quit-title">
+  <div class="panel">
+    <h2 id="quit-title">アプリを終了しますか？</h2>
+    <p class="muted">マイクを止め、モデルを解放します。</p>
+    <div class="row">
+      <button id="quit-yes" class="primary" type="button">終了する</button>
+      <button id="quit-no" type="button">キャンセル</button>
+    </div>
+  </div>
+</div>
+<main>
+  <div id="toast" class="notice bad hidden" role="alert"></div>
+  <div id="fatal" class="notice bad hidden"></div>
+  <nav role="tablist">
+    <button data-tab="system" class="active" role="tab" aria-selected="true">環境</button>
+    <button data-tab="file" role="tab" aria-selected="false">ファイル</button>
+    <button data-tab="live" role="tab" aria-selected="false">リアルタイム</button>
+    <button data-tab="voiceprint" role="tab" aria-selected="false">声紋</button>
+    <button data-tab="report" role="tab" aria-selected="false">レポート</button>
+  </nav>
+  <div id="events-panel" class="panel hidden">
+    <h2>警告とできごと</h2>
+    <div id="events" class="events muted">まだありません。</div>
+  </div>
+
+  <section id="tab-system" class="tab active">
+    <div class="panel">
+      <div class="row"><h2>動作条件</h2><span class="spacer"></span><button id="system-refresh">再取得</button></div>
+      <div id="requirements-summary"></div>
+      <div class="table-wrap"><table id="requirements-table"></table></div>
+      <p class="muted">「必須」を満たさないと動きません。「推奨」を満たさなくても動きますが、実時間に追いつかないことがあります。本製品の ASR は <strong>CPU 既定</strong>（Zipformer + VAD）です。速さはファイルとリアルタイムで測ってください。</p>
+    </div>
+    <div class="panel">
+      <h2>この PC</h2>
+      <div id="bundle-missing"></div>
+      <div class="table-wrap"><table id="system-table"></table></div>
+    </div>
+    <div class="panel">
+      <h2>いまのエンジン</h2>
+      <p class="muted">ヘッダーの「話者分離」「声紋識別」で切り替わります（処理中は切り替えられません）。ブラウザ版は話者分離と声紋が既定 ON です。声紋は C++ native（無いときだけ Python / oed）です。ファイルとリアルタイムの処理中に発話をクリックして名前を付けられます。確定後は保留にするか、別の人として付け直せます。</p>
+      <div class="table-wrap"><table id="engine-now-table"></table></div>
+      <label class="row muted" style="margin-top:10px" title="Phase 20: 会議向け DER 閾値（change 0.40 / absorb 0.08）。読み直します。">
+        <input id="engine-der" type="checkbox"> 会議向け閾値（切り替えるとモデルを読み直します）</label>
+    </div>
+    <div class="panel">
+      <h2>エンジンの読み込み</h2>
+      <p class="muted">Zipformer モデルの読み込み時間です（CPU 既定。OpenVINO EP は <code>SHERPA_ONNX_OPENVINO=1</code> の opt-in 時のみ）。</p>
+      <div class="table-wrap"><table id="loads-table"></table></div>
+    </div>
+    <div class="panel" id="dict-panel">
+      <h2>用語辞書</h2>
+      <p class="muted">固有名詞・専門用語を下の欄に書くか、ファイル（JSON / CSV / TSV）を読み込んで編集し、「適用」します。
+        用語を認識時に優先し（ホットワード）、読みがかなで出たとき・別名・カタカナの書き間違いを用語に直します。適用するとエンジンを読み直します。次の文字起こしから効きます。</p>
+      <details class="muted"><summary>書き方</summary>
+        <div>CSV（1 行に 1 語）: <code>用語,読み,別名1|別名2,重み</code>。読み・別名・重みは省略できます。1 行目に <code>用語,読み,別名,重み</code> の見出しを付けても構いません。<code>#</code> で始まる行は無視します。</div>
+        <pre>占星学,せんせいがく
+日向,ひなた
+クバネティス,くばねてぃす,クーバネティス|kube
+新決議案,しんけつぎあん,,5</pre>
+        <div>JSON: <code>[{"term": "クバネティス", "reading": "くばねてぃす", "aliases": ["クーバネティス"], "boost": 4}]</code>（用語だけの <code>["占星学", "大洋"]</code> も可）</div>
+        <div>読み（ひらがな）を付けると、認識結果がかなで出たときに用語へ直します（3 文字以上）。重みはホットワードの強さを用語ごとに上書きします（既定は用語の長さで自動）。</div>
+      </details>
+      <textarea id="dict-text" rows="8" spellcheck="false" style="width:100%;box-sizing:border-box;font-family:monospace;margin-top:6px" placeholder="占星学,せんせいがく&#10;日向,ひなた&#10;クバネティス,くばねてぃす,クーバネティス|kube"></textarea>
+      <div class="row" style="margin-top:6px">
+        <input id="dict-file" type="file" accept=".json,.csv,.tsv,.txt,application/json,text/csv,text/plain">
+        <label class="row">形式 <select id="dict-format"><option value="auto">自動判別</option><option value="csv">CSV</option><option value="tsv">TSV</option><option value="json">JSON</option></select></label>
+        <label class="row">ホットワードの強さ <input id="dict-score" type="number" min="0" max="10" step="0.5" placeholder="既定" style="width:5em"></label>
+        <button id="dict-apply" class="primary">適用</button>
+        <button id="dict-clear">解除</button>
+      </div>
+      <div id="dict-status" class="muted" style="margin-top:6px">読み込み中…</div>
+    </div>
+  </section>
+
+  <section id="tab-file" class="tab">
+    <div class="columns">
+      <div class="pane-left">
+        <div class="panel">
+          <h2>処理状況</h2>
+          <div id="file-status" class="muted">右の設定からファイルを選ぶと、進行状況がここに出ます。</div>
+        </div>
+        <div id="file-result" class="panel">
+          <h2>文字起こし</h2>
+          <div id="file-cards" class="cards"></div>
+          <div id="file-warnings"></div>
+          <details><summary>工程ごとの時間と詳細</summary>
+            <div class="table-wrap"><table id="file-stages"></table></div>
+          </details>
+          <div class="row" style="margin-top:10px"><span class="muted">表示</span>
+            <span class="view" data-target="file"><button data-mode="turns" class="on">発話（話者ごとにまとめる）</button><button data-mode="segments">区間</button></span>
+            <span class="muted turn-summary"></span></div>
+          <div class="turn-settings-slot"></div>
+          <div id="file-transcript" class="transcript" style="margin-top:8px"><span class="muted">ファイルを選んで「文字起こし」すると、ここに出ます。声紋 ON なら行をクリックして名前を付けられます。</span></div>
+        </div>
+      </div>
+      <div class="pane-right">
+        <div class="panel">
+          <h2>設定</h2>
+          <div id="drop" class="drop">ここに音声ファイル（WAV / FLAC / OGG / MP3 / AIFF など・任意サンプリングレート）をドロップ、または
+            <input id="file-input" type="file" accept=".wav,.flac,.ogg,.oga,.opus,.mp3,.m4a,.mp4,.aac,.aiff,.aif,.caf,.w64,audio/*"></div>
+          <div class="row" style="margin-top:10px">
+            <button id="file-start" class="primary" disabled>文字起こし</button>
+            <button id="file-pause" disabled title="続きは「再開」で">一時停止</button>
+            <button id="file-stop" disabled title="ここまでの結果を残して終える">停止</button>
+            <button id="file-cancel" disabled title="結果を残さずに取り消す">キャンセル</button>
+          </div>
+          <p class="muted" style="margin:8px 0 0">用語は「環境」タブの辞書が次の文字起こしから効きます。</p>
+          <details style="margin-top:10px">
+            <summary class="muted">話者数の振り直し（クラスタ。声紋の名前付けとは別）</summary>
+            <div class="row" id="file-relabel-row" style="margin-top:10px">
+              <span class="muted">話者</span><span id="file-speakers">-</span>
+              <label class="muted">人数を指定して振り直す
+                <input id="file-num-speakers" type="number" min="0" max="64" value="2" style="width:4.5em"></label>
+              <button id="file-relabel" title="声の特徴でこの人数にまとめ直す（0 = 自動）">振り直す</button>
+              <span id="file-relabel-status" class="muted"></span>
+            </div>
+          </details>
+          <div class="row" style="margin-top:10px">
+            <button id="file-clear" type="button">文字起こし結果を削除</button>
+          </div>
+        </div>
+        <div id="file-vp-slot" class="panel pick-bar">
+          <h2>選択した発話</h2>
+          <p class="pick-status muted">文字起こしの行をクリックすると、ここに名前を付けられます。</p>
+          <div class="actions">
+            <input class="pick-name" placeholder="表示名（例: 田中）" autocomplete="off">
+            <button type="button" class="primary" data-vp="label">この人にする</button>
+            <button type="button" data-vp="reject">この人ではない</button>
+            <button type="button" data-vp="hold">保留にする</button>
+            <button type="button" data-vp="reassign">別の人にする</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-live" class="tab">
+    <div class="columns">
+      <div class="pane-left">
+        <div class="panel">
+          <h2>処理状況</h2>
+          <div id="live-status" class="muted">右の設定から開始すると、進行状況がここに出ます。</div>
+          <div class="row" style="margin-top:10px">
+            <div class="meter" id="meter"><div class="rms"></div><div class="peak"></div></div>
+            <span id="meter-text" class="muted" style="min-width:150px">-- dBFS</span>
+          </div>
+          <div id="meter-warning" class="notice warn hidden"></div>
+          <div id="live-cards" class="cards" style="margin-top:10px"></div>
+          <div id="live-verdict"></div>
+          <div id="live-recording" class="row"></div>
+        </div>
+        <div class="panel">
+          <h2>文字起こし</h2>
+          <div class="row"><span class="muted">表示</span>
+            <span class="view" data-target="live"><button data-mode="turns" class="on">発話（話者ごとにまとめる）</button><button data-mode="segments">区間</button></span>
+            <span class="muted"><span class="turn-summary"></span>枠線付きはまだ伸びる発話。</span></div>
+          <div class="turn-settings-slot"></div>
+          <div id="live-transcript" class="transcript" style="margin-top:8px"><span class="muted">開始すると、確定した文がここに出ます（1 窓 30 秒ごと）。声紋 ON なら処理中に発話をクリックして名前を付けられます。確定後は保留にするか、別の人として付け直せます。</span></div>
+        </div>
+      </div>
+      <div class="pane-right">
+        <div class="panel">
+          <h2>設定</h2>
+          <div class="row">
+            <select id="mic-device"><option value="">既定のマイク</option></select>
+            <button id="mictest">マイクテスト</button>
+          </div>
+          <div id="mic-unavailable" class="notice warn hidden"></div>
+          <label class="row" style="margin-top:10px"><input id="live-record" type="checkbox"> 原本の WAV とジャーナルを残す</label>
+          <div class="row" style="margin-top:10px">
+            <button id="live-start" class="primary">開始</button>
+            <button id="live-pause" disabled>一時停止</button>
+            <button id="live-stop" disabled>停止</button>
+          </div>
+          <p class="muted" style="margin:8px 0 0">用語は「環境」タブの辞書が次の開始から効きます。</p>
+          <div class="row" style="margin-top:10px">
+            <button id="live-clear" type="button">文字起こし結果を削除</button>
+          </div>
+        </div>
+        <div id="live-vp-slot" class="panel pick-bar">
+          <h2>選択した発話</h2>
+          <p class="pick-status muted">文字起こしの行をクリックすると、ここに名前を付けられます。</p>
+          <div class="actions">
+            <input class="pick-name" placeholder="表示名（例: 田中）" autocomplete="off">
+            <button type="button" class="primary" data-vp="label">この人にする</button>
+            <button type="button" data-vp="reject">この人ではない</button>
+            <button type="button" data-vp="hold">保留にする</button>
+            <button type="button" data-vp="reassign">別の人にする</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-voiceprint" class="tab">
+    <div id="voiceprint-panel" class="panel">
+      <h2>声紋</h2>
+      <p id="vp-notice" class="muted">会議の前に 20 秒ほど登録するか、処理中の発話をクリックして名前を付けます。確定した区間は「保留にする」で声紋から外すか、「別の人にする」で付け直せます。</p>
+      <div id="vp-profiles" class="muted">まだ登録がありません（話者あたり合計 20 秒以上を推奨）</div>
+      <div class="panel" style="margin:12px 0 0; padding:12px;">
+        <h3>事前登録</h3>
+        <p class="notice warn">マイク登録は<strong>ブラウザのマイク</strong>を使います。リアルタイム文字起こしのマイク一覧（PortAudio）とは別系統です。同じ人を登録するときは、使うマイクを揃えてください。</p>
+        <div class="actions">
+          <input id="vp-name" placeholder="表示名（例: 田中）" autocomplete="off">
+          <input id="vp-enroll-file" type="file" accept="audio/*,.wav,.flac,.ogg,.mp3,.m4a,.webm">
+          <button id="vp-enroll-file-btn" type="button">ファイルから事前登録</button>
+          <button id="vp-enroll-mic-btn" type="button">マイクで 20 秒登録</button>
+          <button id="vp-enroll-cancel" type="button" class="hidden">登録を中止</button>
+          <button id="vp-save" type="button">声紋を保存</button>
+        </div>
+        <div id="vp-enroll-progress" class="row hidden" style="margin-top:10px">
+          <div class="progress" aria-hidden="true"><span id="vp-enroll-bar"></span></div>
+          <span id="vp-enroll-status" class="muted">登録していません。</span>
+        </div>
+      </div>
+      <div id="vp-suggestions" class="row" style="margin-top:10px"></div>
+    </div>
+  </section>
+
+  <section id="tab-report" class="tab">
+    <div class="panel">
+      <h2>実行の記録</h2>
+      <div class="table-wrap"><table id="runs-table"></table></div>
+      <div class="row" style="margin-top:10px">
+        <label class="row"><input id="report-text" type="checkbox"> 文字起こしの本文も含める</label>
+        <a id="report-link" class="button" href="/api/report" download>レポートを JSON で保存</a>
+      </div>
+      <p class="muted">既定では本文を含めません（調査で会話の内容を持ち出さないため）。環境・読み込み時間・RTF・工程ごとの時間・警告が入ります。</p>
+    </div>
+  </section>
+</main>

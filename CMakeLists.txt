@@ -61,7 +61,14 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_schema_json}"
 
 add_library(sherpa_embed_asr SHARED
   src/engine.cpp
+  src/engine_stream.cpp
+  src/engine_finalize.cpp
   src/finalize_split.cpp
+  src/finalize_queue.cpp
+  src/llm_worker.cpp
+  src/correction.cpp
+  src/correction_text.cpp
+  src/stream_cuts.cpp
   src/engine_options.cpp
   src/c_api.cpp
   src/llm_context.cpp
@@ -80,6 +87,7 @@ add_library(sherpa_embed_asr SHARED
   src/transcript.cpp
   src/install_root.cpp
   src/polish.cpp
+  src/lfm_scorer.cpp
   third_party/oed/src/decision.cpp
   third_party/oed/src/labeling.cpp
   third_party/oed/src/store.cpp
@@ -120,6 +128,30 @@ if(SHERPA_EMBED_ASR_HAS_SHERPA)
 else()
   target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_SHERPA=0)
 endif()
+
+# In-process LFM2.5 scoring for the correction stage (docs/LFM_CORRECTION.md):
+# llama.cpp's C API, linked when LLAMA_CPP_ROOT has include/llama.h and
+# lib/libllama (or llama.lib). Without it the correction stage reports
+# correction_unavailable; everything else is unchanged.
+set(LLAMA_CPP_ROOT "" CACHE PATH "llama.cpp folder with include/llama.h and lib/")
+if(DEFINED ENV{LLAMA_CPP_ROOT} AND NOT "$ENV{LLAMA_CPP_ROOT}" STREQUAL "" AND NOT LLAMA_CPP_ROOT)
+  set(LLAMA_CPP_ROOT "$ENV{LLAMA_CPP_ROOT}" CACHE PATH "" FORCE)
+endif()
+set(SHERPA_EMBED_ASR_HAS_LLAMA 0)
+if(LLAMA_CPP_ROOT AND EXISTS "${LLAMA_CPP_ROOT}/include/llama.h")
+  find_library(_llama_lib NAMES llama libllama PATHS "${LLAMA_CPP_ROOT}/lib" NO_DEFAULT_PATH)
+  if(_llama_lib)
+    target_include_directories(sherpa_embed_asr PRIVATE "${LLAMA_CPP_ROOT}/include")
+    target_link_libraries(sherpa_embed_asr PRIVATE "${_llama_lib}")
+    if(UNIX)
+      set_property(TARGET sherpa_embed_asr APPEND PROPERTY BUILD_RPATH "${LLAMA_CPP_ROOT}/lib")
+      set_property(TARGET sherpa_embed_asr APPEND PROPERTY INSTALL_RPATH "$ORIGIN")
+    endif()
+    set(SHERPA_EMBED_ASR_HAS_LLAMA 1)
+  endif()
+endif()
+target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_LLAMA=${SHERPA_EMBED_ASR_HAS_LLAMA})
+message(STATUS "sherpa_embed_asr: llama.cpp scoring = ${SHERPA_EMBED_ASR_HAS_LLAMA}")
 
 # Phase 21 P2: CAM++ trunk/head (same ORT .so as sherpa; knf fbank).
 set(SHERPA_EMBED_ASR_HAS_TRUNK 0)
@@ -187,7 +219,7 @@ endif()
 
 # Model-free C++ unit tests (smoke CI; ctest).
 # Internal functions are not exported from the DLL: compile them in.
-add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/finalize_split.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp)
+add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp)
 target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 enable_testing()
 add_test(NAME unit_tests COMMAND sherpa_embed_asr_unit_tests)
@@ -231,7 +263,7 @@ endif()
 if(WIN32)
   # MinGW ignores MSVC `#pragma comment(lib, ...)`; link WinHTTP / Winsock
   # explicitly for polish.cpp (llama-server HTTP client).
-  target_link_libraries(sherpa_embed_asr PRIVATE winhttp ws2_32)
+  target_link_libraries(sherpa_embed_asr PRIVATE ws2_32)
   if(MINGW)
     # Append after objects so -Bstatic wins over the earlier -Bdynamic from
     # toolchain INIT flags; avoids a runtime dep on libwinpthread-1.dll.

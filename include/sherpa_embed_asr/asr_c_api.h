@@ -42,15 +42,26 @@ typedef enum AsrEventType {
                               spk_id = partner (may be NULL/""),
                               other_spk_id = primary, t0/t1 = range */
   ASR_EVENT_RELABEL = 9,   /* Phase 17 session re-labeling, one event per
-                              labeled piece: t0/t1 = piece, spk_id = corrected
+                              labeled piece: t0/t1 = piece on the current
+                              stream's clock (pieces of streams before the
+                              last reset are negative; t0_unix is absolute),
+                              spk_id = corrected
                               id, other_spk_id = live id, turn_index = piece
                               index, speaker_count = pieces in this batch,
                               text = "live" (periodic, Phase 19) or "final" */
-  ASR_EVENT_LLM_CONTEXT = 10 /* option llm_context=1: right after each final,
+  ASR_EVENT_LLM_CONTEXT = 10, /* option llm_context=1: right after each final,
                               text = llm_context JSON record (schema
                               sherpa-embed-asr.llm-context/1, docs/
                               LLM_INTERFACE.md; "reading" is null, a host
                               adds the kana reading). Output only. */
+  ASR_EVENT_CORRECTION = 11 /* option correction_suggest=1: context correction
+                              of a final from a background worker (LFM2.5
+                              in-process, choice not generation). text = new
+                              text, raw_text = the final's text, turn_index =
+                              correction id, t0_unix / t1_unix = the final;
+                              correction_applied says whether the library
+                              decided it or offers it to the user.
+                              docs/LFM_CORRECTION.md */
 } AsrEventType;
 
 /*
@@ -131,6 +142,25 @@ typedef struct AsrEvent {
   const char* speaker_name;       /* display name */
   double speaker_confidence;
   const char* speaker_candidates; /* JSON array of {speaker,llr,posterior} */
+  /* ---- Unique timestamps (appended; older readers ignore) ------------
+   *  t0_sec / t1_sec restart at 0 with every stream (after reset / flush).
+   *  t0_unix / t1_unix are seconds since 1970 (system clock): the session
+   *  starts at the wall-clock time of its first sample and every later
+   *  stream at max(elapsed wall clock, end of the previous stream), so they
+   *  never overlap or go back. 0 when unknown (metrics, errors, polish). */
+  double t0_unix;
+  double t1_unix;
+  /* ---- Context correction (appended; older readers ignore) -----------
+   *  ASR_EVENT_CORRECTION (docs/LFM_CORRECTION.md): the final whose
+   *  t0_unix / t1_unix match, raw_text = its text, text = the new text.
+   *  correction_applied = 1: decided by the library (the audio was decoded
+   *  again and LFM chose it with P >= correction_auto_prob, or only commas
+   *  were dropped) — replace the final; transcript exports already have it.
+   *  0: a suggestion for the user to confirm (text may carry 【】 around
+   *  doubtful spans when no alternative was heard). */
+  int32_t correction_applied;
+  double correction_prob;
+  const char* correction_options; /* JSON [{"text":..,"prob":..}] or NULL */
 } AsrEvent;
 
 /* Event callback. It runs on the thread that made the event (push_pcm's
@@ -219,6 +249,8 @@ ASR_API int asr_engine_is_ready(const AsrEngine* engine);
 ASR_API int asr_engine_init_warnings(const AsrEngine* engine, char* out, int32_t out_len);
 /** sizeof(AsrEvent) of this library: bindings compare it with their mirror. */
 ASR_API int32_t asr_event_struct_size(void);
+/** sizeof(AsrConfig) of this library (same use as asr_event_struct_size). */
+ASR_API int32_t asr_config_struct_size(void);
 
 ASR_API void asr_engine_set_callback(AsrEngine* engine,
                                      AsrEventCallback callback,

@@ -3,11 +3,21 @@
  * @brief Model-free C++ unit tests (no framework; ctest / smoke CI).
  */
 #include <cmath>
+#include <stdexcept>
 #include <cstdio>
 #include <string>
 #include <vector>
 
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <thread>
+
 #include "finalize_split.hpp"
+#include "sherpa_embed_asr/finalize_queue.hpp"
+#include "stream_cuts.hpp"
+#include "sherpa_embed_asr/correction.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
 
 using namespace sherpa_embed_asr;
@@ -72,7 +82,166 @@ static void TestEmbedCache() {
   CHECK(c.Size() == 0);
 }
 
+static FinalJob Job(int id) {
+  FinalJob j;
+  j.audio = std::make_shared<const std::vector<float>>(static_cast<size_t>(100 + id), 0.f);
+  j.audio_t0 = id;
+  return j;
+}
+
+static void TestQueueOrderAndPredecode() {
+  FinalizeQueue q;
+  std::mutex mu;
+  std::vector<int> order;
+  std::atomic<int> decoded{0};
+  q.Configure(
+      3, 4,
+      [&](PreDecode& p) {
+        /* later jobs finish decoding first: the worker must still emit in order */
+        std::this_thread::sleep_for(std::chrono::milliseconds(30 - static_cast<int>(p.audio->size() - 100) * 3));
+        p.whole.text = std::to_string(p.audio->size());
+        ++decoded;
+      },
+      [&](FinalJob& j) {
+        CHECK(j.pre != nullptr);
+        if (j.pre) CHECK(j.pre->Wait().text == std::to_string(j.audio->size()));
+        std::lock_guard<std::mutex> lk(mu);
+        order.push_back(static_cast<int>(j.audio_t0));
+      });
+  for (int i = 0; i < 8; ++i) q.Submit(Job(i), true); /* > max_pending: back-pressure */
+  q.WaitIdle();
+  CHECK(order.size() == 8);
+  for (size_t i = 0; i < order.size(); ++i) CHECK(order[i] == static_cast<int>(i));
+  CHECK(decoded == 8);
+  CHECK(q.PendingSamples() == 0);
+  std::string err;
+  CHECK(!q.Failed(&err));
+}
+
+static void TestQueueStickyError() {
+  FinalizeQueue q;
+  std::atomic<int> processed{0};
+  q.Configure(
+      0, 32, nullptr,
+      [&](FinalJob& j) {
+        ++processed;
+        if (j.audio_t0 == 1) throw std::runtime_error("boom");
+      });
+  for (int i = 0; i < 3; ++i) q.Submit(Job(i), true); /* no pool: predecode ignored */
+  q.WaitIdle();
+  std::string err;
+  CHECK(processed == 3); /* later jobs still run */
+  CHECK(q.Failed(&err) && err == "async finalization: boom");
+  q.ClearError();
+  CHECK(!q.Failed(&err));
+}
+
+static void TestQueueDecodeErrorReachesWorker() {
+  FinalizeQueue q;
+  std::string seen;
+  q.Configure(
+      1, 32, [](PreDecode&) { throw std::runtime_error("decode failed"); },
+      [&](FinalJob& j) { j.pre->Wait(); });
+  q.Submit(Job(0), true);
+  q.WaitIdle();
+  CHECK(q.Failed(&seen) && seen == "async finalization: decode failed");
+}
+
+static std::vector<float> Tone(int frames_loud, int frames_quiet, int frames_loud2, int frame) {
+  std::vector<float> a;
+  auto add = [&](int frames, float amp) {
+    for (int i = 0; i < frames * frame; ++i) a.push_back(amp * std::sin(0.3f * static_cast<float>(i)));
+  };
+  add(frames_loud, 0.5f);
+  add(frames_quiet, 0.001f);
+  add(frames_loud2, 0.5f);
+  return a;
+}
+
+static void TestQuietFrame() {
+  const int frame = 320;
+  const auto a = Tone(20, 10, 20, frame);
+  const QuietFrame q = FindQuietFrame(a, frame, 35.0, 0.5);
+  CHECK(q.frame >= 20 && q.frame < 30); /* inside the pause */
+  CHECK(q.quiet);
+  const auto flat = Tone(40, 0, 0, frame); /* no pause (absolute depth only) */
+  CHECK(!FindQuietFrame(flat, frame, 35.0, 0.0).quiet);
+  CHECK(FindQuietFrame(Tone(5, 0, 0, frame), frame, 35.0, 0.5).frame == -1); /* < 8 frames */
+}
+
+static void TestLowestEnergyFrame() {
+  const int frame = 320;
+  const int32_t k = LowestEnergyFrame(Tone(3, 2, 3, frame), frame);
+  CHECK(k == 3 || k == 4);
+  CHECK(LowestEnergyFrame(std::vector<float>(100, 0.f), frame) == -1);
+}
+
+static void TestSentenceGap() {
+  const std::u32string ch = U"これはテストですそして";
+  std::vector<float> ts;
+  for (size_t i = 0; i < ch.size(); ++i) ts.push_back(0.1f * static_cast<float>(i) + (i >= 8 ? 1.0f : 0.f));
+  SentenceGapParams p;
+  p.gap_sec = 0.4;
+  p.min_logodds = 1.0;
+  p.min_evidence = 1;
+  /* "ですそ": the gap after char 7 (す) is 1.1 s */
+  auto end_prob = [](const std::u32string& t, int32_t* ev) {
+    *ev = 10;
+    return t.size() == 8 ? 0.95 : 0.1;
+  };
+  int64_t lo = 0, hi = 0;
+  CHECK(FindSentenceGap(ch, ts, 1000, 0, 1000000, 16000.0, p, end_prob, &lo, &hi));
+  CHECK(lo == 1000 + static_cast<int64_t>((static_cast<double>(ts[7]) + 0.10) * 16000.0));
+  CHECK(hi == 1000 + static_cast<int64_t>(static_cast<double>(ts[8]) * 16000.0));
+  /* the gap must end before the limit */
+  CHECK(!FindSentenceGap(ch, ts, 1000, 0, hi - 1, 16000.0, p, end_prob, &lo, &hi));
+}
+
+static void TestCorrectionHelpers() {
+  CHECK(CharEditDistance("見混み", "見込み") == 1);
+  std::vector<AsrToken> toks = {{"見", 0.0, true, -0.1}, {"混", 0.1, true, -2.0}, {"み", 0.2, true, -1.5},
+                                {"で", 0.3, true, -0.1}};
+  CHECK(MarkLowConfidence(toks, -1.0) == "見【混み】で");
+  CHECK(MarkLowConfidence(toks, -5.0).empty());
+
+  /* token chars and their log-probs (whitespace dropped) */
+  std::vector<double> lp;
+  std::vector<AsrToken> t2 = {{"見", 0.0, true, -0.1}, {" 混み", 0.1, true, -0.7}, {"で", 0.3, true, -0.01}};
+  CHECK(TokenChars(t2, &lp) == U"見混みで");
+  CHECK(lp.size() == 4 && lp[1] == -0.7 && lp[2] == -0.7);
+  /* flags: ASR alone (<= -0.5), or LM surprisal with a slightly unsure ASR */
+  const std::vector<double> sur = {1.0, 2.0, 2.0, 12.0};
+  auto spans = FlagSpans(lp, sur, -0.5, 10.5, -0.05, 4);
+  CHECK(spans.size() == 1 && spans[0].first == 1 && spans[0].second == 3);
+  spans = FlagSpans(lp, sur, -0.5, 10.5, -0.005, 4);
+  CHECK(spans.size() == 1 && spans[0].first == 1 && spans[0].second == 4);
+  CHECK(FlagSpans({-1, -1, -1, -1, -1, -1}, {}, -0.5, 10.5, -0.05, 4).size() == 2);  /* max length 4 */
+  /* re-decoded variants must change only flagged spans (±1) */
+  const std::vector<CharSpan> sp = {{9, 11}};
+  CHECK(ChangesInside(U"来週は回復に向かう見混みです", U"来週は回復に向かう見込みです", sp, 1));
+  CHECK(!ChangesInside(U"来週は回復に向かう見混みです", U"再来週は回復に向かう見込みです", sp, 1));
+  CHECK(ChangesInside(U"あいう", U"あいう", {}, 1));
+  CHECK(MarkSpans(U"来週は見混みです", {{3, 5}}) == "来週は【見混】みです");
+  /* acoustic side of the decision */
+  const std::vector<double> a_lp = {-0.01, -0.9, -0.8, -0.01};
+  CHECK(AcousticallyBetter(U"見混みで", a_lp, U"見込みで", {-0.01, -0.2, -0.8, -0.01}, -0.5));
+  CHECK(!AcousticallyBetter(U"見混みで", a_lp, U"見込みで", {-0.01, -0.95, -0.8, -0.01}, -0.5));
+  CHECK(!AcousticallyBetter(U"見混みで", a_lp, U"見込みで", {-0.01, -0.6, -0.8, -0.01}, -0.5)); /* still doubtful */
+  CHECK(AcousticallyBetter(U"えっ私", {-0.9, -0.7, -0.01}, U"私", {-0.01}, -0.5));   /* doubted chars deleted */
+  CHECK(!AcousticallyBetter(U"話で私", {-0.1, -0.2, -0.01}, U"私", {-0.01}, -0.5));   /* sure chars kept */
+  CHECK(!AcousticallyBetter(U"じろじろ", {-0.9, -0.9, -0.9, -0.9}, U"ジロジロ", {0, 0, 0, 0}, -0.5)); /* script only */
+  CHECK(CorrectionOptionsJson({{"a\"b", 0.25}, {"c", 0.75}}) ==
+        "[{\"text\":\"a\\\"b\",\"prob\":0.2500},{\"text\":\"c\",\"prob\":0.7500}]");
+}
+
 int main() {
+  TestCorrectionHelpers();
+  TestQuietFrame();
+  TestLowestEnergyFrame();
+  TestSentenceGap();
+  TestQueueOrderAndPredecode();
+  TestQueueStickyError();
+  TestQueueDecodeErrorReachesWorker();
   TestSplitTwoPieces();
   TestSplitShiftMovesBoundaryChar();
   TestSplitEmpty();

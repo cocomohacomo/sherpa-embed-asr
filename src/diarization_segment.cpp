@@ -65,6 +65,13 @@ void OnlineSpeakerClusterer::Plan(const float* audio, int32_t n, int64_t stream_
       const int i = need_idx[k];
       const int32_t s = need_starts[k];
       w[static_cast<size_t>(i)] = batch[k];
+      /* B2: the crop of the first / last window sits at the trunk's edge
+       * (receptive field cut off): embed those two on their own */
+      if (opt_.share_edge_windows && (s == 0 || s + win >= n)) {
+        w[static_cast<size_t>(i)] = Embed(audio + s, win);
+        embed_cache_.CountCall();
+        continue;
+      }
       embed_cache_.CountCall();
       if (opt_.embed_cache && !batch[k].empty())
         embed_cache_.Put({stream_origin + s, win}, batch[k], opt_.embed_cache_max);

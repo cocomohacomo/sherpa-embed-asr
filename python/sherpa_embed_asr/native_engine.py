@@ -46,7 +46,7 @@ from .metrics import RtfAccumulator
 
 EVENT_NAMES = {
     1: "partial", 2: "final", 3: "speaker", 4: "polished", 5: "metrics",
-    6: "error", 7: "turn", 8: "overlap", 9: "relabel", 10: "llm_context",
+    6: "error", 7: "turn", 8: "overlap", 9: "relabel", 10: "llm_context", 11: "correction",
 }
 POLISH_LEVELS = {"off": 0, "keba": 1, "a": 1, "filler": 2, "b": 2, "normalize": 3, "c": 3, "seibun": 3,
                  "summarize": 4, "summary": 4, "clean": 5, "formal": 6}
@@ -81,6 +81,9 @@ class _AsrEvent(ctypes.Structure):
         ("speaker_status", ctypes.c_char_p), ("speaker_assignment", ctypes.c_char_p),
         ("speaker_name", ctypes.c_char_p), ("speaker_confidence", ctypes.c_double),
         ("speaker_candidates", ctypes.c_char_p),
+        ("t0_unix", ctypes.c_double), ("t1_unix", ctypes.c_double),
+        ("correction_applied", ctypes.c_int32), ("correction_prob", ctypes.c_double),
+        ("correction_options", ctypes.c_char_p),
     ]
 
 
@@ -197,6 +200,15 @@ def load_library(path: Path) -> ctypes.CDLL:
             lib.asr_event_struct_size.restype = ctypes.c_int32
             lib.asr_event_struct_size.argtypes = []
             native = int(lib.asr_event_struct_size())
+            if hasattr(lib, "asr_config_struct_size"):
+                lib.asr_config_struct_size.restype = ctypes.c_int32
+                cfg_size = int(lib.asr_config_struct_size())
+                if cfg_size != ctypes.sizeof(_AsrConfig):
+                    from .errors import ModelNotReadyError
+
+                    raise ModelNotReadyError(
+                        f"{key}: AsrConfig is {cfg_size} bytes, the Python mirror {ctypes.sizeof(_AsrConfig)}"
+                    )
             if native != ctypes.sizeof(_AsrEvent):
                 from .errors import ModelNotReadyError
 
@@ -858,6 +870,7 @@ class NativeStreamingAsr:
             sample = self.metrics.add(audio_sec=e.audio_sec, wall_sec=e.wall_sec, text=_s(e.text), is_final=True)
             ev = {
                 "type": "final", "text": _s(e.text), "raw_text": raw, "t0": e.t0_sec, "t1": e.t1_sec,
+                "t0_unix": e.t0_unix, "t1_unix": e.t1_unix,
                 "speech_t0": e.speech_t0_sec, "speech_t1": e.speech_t1_sec, "rtf": sample.rtf,
                 "audio_sec": e.audio_sec, "wall_sec": e.wall_sec, "provider_used": self.provider_used,
                 "chars": self._chars(raw, e),
@@ -882,6 +895,14 @@ class NativeStreamingAsr:
                 self._pending = [ev]  # llm_context / speaker / overlap events follow
             else:
                 self._emit(ev)
+        elif kind == "correction":
+            # option correction_suggest (C++ only, docs/LFM_CORRECTION.md):
+            # applied = decided by the library, else a suggestion for the user
+            opts = _s(e.correction_options)
+            self._emit({"type": "correction", "id": int(e.turn_index), "text": _s(e.text),
+                        "original": _s(e.raw_text), "applied": bool(e.correction_applied),
+                        "prob": float(e.correction_prob), "options": json.loads(opts) if opts else [],
+                        "t0_unix": e.t0_unix, "t1_unix": e.t1_unix})
         elif kind == "llm_context":
             rec = json.loads(_s(e.text))
             if self._llm_reading is not None and rec.get("raw_text"):
@@ -898,7 +919,8 @@ class NativeStreamingAsr:
             sample = self.metrics.add(audio_sec=e.audio_sec, wall_sec=e.wall_sec, text=_s(e.text), is_final=False)
             self.metrics.partial_wall_sec += float(e.wall_sec)
             self.metrics.partial_calls += 1
-            self._emit({"type": "partial", "text": _s(e.text), "t0": e.t0_sec, "t1": e.t1_sec, "rtf": sample.rtf,
+            self._emit({"type": "partial", "text": _s(e.text), "t0": e.t0_sec, "t1": e.t1_sec,
+                        "t0_unix": e.t0_unix, "t1_unix": e.t1_unix, "rtf": sample.rtf,
                         "audio_sec": e.audio_sec, "wall_sec": e.wall_sec, "provider_used": self.provider_used})
         elif kind == "speaker":
             spk = _s(e.spk_id) or None

@@ -59,6 +59,21 @@ cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" -DFETCHCONTENT_SOURCE_DIR_
 
 `-DFETCHCONTENT_SOURCE_DIR_KALDI_NATIVE_FBANK=<dir>` (tag v1.23.0) makes the build fully offline.
 
+### Context correction (opt-in: llama.cpp in-process)
+
+`correction_suggest=1` scores finals with LFM2.5 inside the library (no llama-server;
+[LFM_CORRECTION.md](LFM_CORRECTION.md)). It needs llama.cpp's C API at build time:
+
+```bash
+cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" -DLLAMA_CPP_ROOT=/path/to/llama.cpp
+# LLAMA_CPP_ROOT/include/llama.h (+ ggml headers) and LLAMA_CPP_ROOT/lib/libllama.so | llama.lib
+python scripts/prune_lfm_vocab.py models/lfm/LFM2.5-230M-Q8_0.gguf models/lfm/LFM2.5-230M-ja-Q8_0.gguf
+```
+
+Header and library must be the same llama.cpp version. Ship `llama` / `ggml*` shared libraries next to
+`sherpa_embed_asr`. Without `LLAMA_CPP_ROOT` the build is unchanged and the option reports
+`correction_unavailable` in the init warnings.
+
 ## Python harness
 
 ```bash

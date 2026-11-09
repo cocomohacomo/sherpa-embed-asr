@@ -6,12 +6,17 @@
 #define SHERPA_EMBED_ASR_ENGINE_HPP_
 
 #include "sherpa_embed_asr/asr_c_api.h"
+#include "sherpa_embed_asr/correction.hpp"
+#include "sherpa_embed_asr/decoded.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
+#include "sherpa_embed_asr/finalize_queue.hpp"
 #include "sherpa_embed_asr/event_sink.hpp"
 #include "sherpa_embed_asr/polish.hpp"
+#include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/turns.hpp"
 #include "sherpa_embed_asr/transcript.hpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -26,24 +31,6 @@ namespace sherpa_embed_asr {
 
 struct TurnEventNative;
 
-/* One decoder token for the LLM interface: text, start (s, on the decoded
- * audio's clock), log-prob (when the sherpa C API gives ys_log_probs). */
-struct AsrToken {
-  std::string text;
-  double t = 0.0;
-  bool has_logprob = false;
-  double logprob = 0.0;
-};
-
-/* One decode: text, char start times (s, on the decoded audio's clock), the
- * decode wall and, for llm_context, the tokens. */
-struct DecodedUtterance {
-  std::string text;
-  std::vector<float> times;
-  double wall = 0.0;
-  std::vector<AsrToken> tokens; /* llm_context only (start on this audio's clock) */
-};
-
 struct EngineStats {
   double audio_sec_total = 0.0;
   double wall_sec_total = 0.0;
@@ -57,6 +44,11 @@ struct EngineStats {
   /* diarization Embed() accounting (session window cache; PHASE21) */
   int64_t embed_calls = 0;
   int64_t embed_cache_hits = 0;
+  /* context correction (docs/LFM_CORRECTION.md) */
+  int64_t correction_pending = 0;   /* finals queued or in work */
+  int64_t correction_applied = 0;
+  int64_t correction_suggested = 0;
+  double correction_wall_sec = 0.0; /* worker wall, off the ASR path */
   /* Phase 21 P4: segmentation-3.0 calls vs no-change skips */
   int64_t seg_calls = 0;
   int64_t seg_skips = 0;
@@ -131,6 +123,9 @@ class Engine {
                      const char* text,
                      double t0_sec,
                      double t1_sec);
+  /** CorrectionRuntime result (its worker thread): ASR_EVENT_CORRECTION;
+   *  an applied one also replaces the final in the transcript. */
+  void EmitCorrection(const CorrectionResult& r);
   void EmitPolished(AsrPolishLevel level,
                     const std::string& text,
                     const std::string& original,
@@ -170,39 +165,25 @@ class Engine {
    * one worker thread makes the finals in stream order; push_pcm only runs
    * the VAD / partials and queues the utterance audio. Events of finals
    * then come from the worker thread. */
-  struct PreDecode;
-  struct FinalJob {
-    std::shared_ptr<const std::vector<float>> audio;
-    double audio_t0 = 0, speech_t0 = 0, speech_t1 = 0;
-    bool cut_end = false;
-    /* whole-utterance decode started by the ASR pool when the job was
-     * queued (null: decoded inside FinalizeAudio as before) */
-    std::shared_ptr<PreDecode> pre;
-  };
   bool async_ = false;
-  /* ASR pool (python _ParallelFinalizer stage B): pool_size_ threads decode
-   * queued utterances ahead; worker_ labels and emits them in stream order
-   * (stages C/E), waiting for an utterance's decode only when it needs it. */
+  /* Unique time axis (REFACTOR A3). Session time = time_offset_ + stream
+   * time; the diarizer, voiceprints and transcript use session time, events
+   * add t0_unix = session_epoch_unix_ + session time. */
+  double session_epoch_unix_ = 0.0;     /* 0 until the first sample */
+  std::atomic<double> time_offset_{0.0}; /* session time of this stream's sample 0 */
+  double session_end_ = 0.0;            /* session time where the last stream ended */
+  bool stream_open_ = false;
+  double job_offset_ = 0.0;             /* time_offset_ of the job being finalized (WorkLock) */
+  void OpenStream(int32_t first_samples);
+  void StampUnix(AsrEvent* ev, double offset) const;
+  /* ASR pool + ordered worker (FinalizeQueue); pool_size_ decode threads */
   int32_t pool_size_ = 0;
-  std::vector<std::thread> asr_pool_;
-  std::deque<std::shared_ptr<PreDecode>> asr_q_;  /* guarded by q_mu_ */
-  std::condition_variable asr_cv_;
-  void AsrPoolMain();
-  std::thread worker_;
-  std::mutex q_mu_;
-  std::condition_variable q_cv_;
-  std::deque<FinalJob> jobs_;
-  int32_t inflight_ = 0;      /* queued + running */
-  int64_t inflight_samples_ = 0;
-  bool stop_ = false;
-  std::string worker_error_;  /* first failure (sticky until Reset) */
+  int32_t PoolAsrThreads(int32_t asr_threads) const;
   mutable std::recursive_mutex work_mu_;
   mutable std::mutex stats_mu_;
   EngineStats published_;      /* stats_ after the last utterance */
   int32_t speakers_pub_ = 0;   /* speaker count after the last utterance */
   void PublishStats();
-  void WorkerMain();
-  void StopWorker();
   bool WorkerFailed();
   EventSink sink_;
   std::unique_ptr<OnlineSpeakerClusterer> diarizer_;
@@ -210,6 +191,10 @@ class Engine {
   std::unique_ptr<PolishRuntime> polish_;
   std::string last_polish_text_;  /* backing store for async event text */
   std::string last_polish_error_;
+  std::unique_ptr<CorrectionRuntime> correction_;
+  int64_t correction_id_ = 0;
+  bool WantTokens() const;
+  bool InitCorrection(const std::string& model, std::string* why);
 
   void Emit(const AsrEvent& event);
   void EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch);
@@ -227,21 +212,17 @@ class Engine {
                      double speech_t0, double speech_t1, bool cut_end = false,
                      PreDecode* pre = nullptr);
   using Decoded = DecodedUtterance;
-  struct PreDecode {
-    std::shared_ptr<const std::vector<float>> audio;
-    Decoded whole;
-    std::exception_ptr error;
-    bool done = false;
-    std::mutex mu;
-    std::condition_variable cv;
-    /* The result (rethrows the decode's exception). */
-    const Decoded& Wait();
-  };
   void EmitFinal(const float* audio, int32_t n, double t0, double t1,
                  double speech_t0, double speech_t1, const std::string& spk,
                  const std::vector<OverlapRange>& overlaps, double base_t0,
                  int32_t speaker_count, const Decoded* pre = nullptr,
                  bool cut_end = false);
+  /** The final's text pipeline on a raw ASR text: punctuation, dictionary,
+   *  numerals (const; also from the correction worker). */
+  std::string PostprocessText(const std::string& raw, const std::vector<float>& times, bool cut_end,
+                              std::vector<DictEdit>* edits = nullptr) const;
+  /** Decode again with hotwords on the correction recognizer (correction worker). */
+  std::vector<AsrToken> Redecode(const std::vector<float>& audio, const std::string& hotwords);
   /* tokens: decoder tokens for llm_context (empty when the text was
    * dropped or the model gives no timestamps). */
   std::string RunAsr(const float* audio, int32_t n, double* wall_sec,
@@ -257,6 +238,8 @@ class Engine {
   std::string ev_spk_assign_;
   std::string ev_spk_name_;
   std::string ev_spk_cands_;
+  /* last: destroyed (threads joined) before the state its steps use */
+  FinalizeQueue queue_;
 };
 
 }  // namespace sherpa_embed_asr

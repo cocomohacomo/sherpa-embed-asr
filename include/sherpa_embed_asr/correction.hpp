@@ -1,0 +1,157 @@
+/**
+ * @file correction.hpp
+ * @brief Context correction of finals by choice, not generation
+ *        (docs/LFM_CORRECTION.md). On a background thread, per final:
+ *
+ *  1. detect  — the whole final goes through LFM2.5 once (in-process,
+ *     prefill only); LM surprisal + ASR token log-prob flag spans;
+ *  2. propose — LFM's next-token candidates at each span (+ the user's
+ *     dictionary terms);
+ *  3. hear    — the final's audio is decoded again with the candidates as
+ *     hotwords; only what the recognizer then outputs, inside the flagged
+ *     spans, becomes an option (the LLM cannot hear, the ASR can);
+ *  4. choose  — a choice question over the whole sentence (recognized vs
+ *     re-decoded), answered by LFM sentence log-likelihood:
+ *     P >= auto_prob → applied (ASR_EVENT_CORRECTION, applied=1, exports
+ *     updated); P >= suggest_prob → suggestion for the user (applied=0).
+ *
+ *  Weakness counter-measures on the same scorer: commas the punctuation
+ *  model over-inserts are dropped when LFM prefers the sentence without
+ *  them (comma_delta); a final another voice overlapped is never changed
+ *  automatically (suggestion only).
+ */
+#ifndef SHERPA_EMBED_ASR_CORRECTION_HPP_
+#define SHERPA_EMBED_ASR_CORRECTION_HPP_
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "sherpa_embed_asr/decoded.hpp"
+#include "sherpa_embed_asr/lfm_scorer.hpp"
+
+namespace sherpa_embed_asr {
+
+using CharSpan = std::pair<size_t, size_t>; /* [begin, end) in code points */
+
+/** Raw text with 【】 around the characters of tokens whose log-prob is below
+ *  threshold ("" when none is); adjacent marks merge. */
+std::string MarkLowConfidence(const std::vector<AsrToken>& tokens, double threshold);
+/** Levenshtein distance in code points. */
+int32_t CharEditDistance(const std::string& a, const std::string& b);
+/** Code points of the tokens (whitespace dropped) and each one's token log-prob. */
+std::u32string TokenChars(const std::vector<AsrToken>& tokens, std::vector<double>* logprobs);
+/** Flag a char when logprob <= low_logprob, or when LM surprisal >= lm_surprisal
+ *  and logprob <= lm_min_logprob; runs of flags become spans of <= max_len. */
+std::vector<CharSpan> FlagSpans(const std::vector<double>& logprobs, const std::vector<double>& surprisal,
+                                double low_logprob, double lm_surprisal, double lm_min_logprob,
+                                size_t max_len = 4);
+/** Every edit turning @p a into @p b lies within a span (± slack chars). */
+bool ChangesInside(const std::u32string& a, const std::u32string& b, const std::vector<CharSpan>& spans,
+                   size_t slack = 1);
+/** @p text with 【】 around the spans. */
+std::string MarkSpans(const std::u32string& text, const std::vector<CharSpan>& spans);
+/** Acoustic check of a variant: substitutions / insertions need the new
+ *  characters more confident than the replaced ones (and above low_logprob);
+ *  a pure deletion needs the deleted characters at or below low_logprob;
+ *  a change of kana script only (じろじろ → ジロジロ) never passes. */
+bool AcousticallyBetter(const std::u32string& a, const std::vector<double>& a_lp, const std::u32string& b,
+                        const std::vector<double>& b_lp, double low_logprob);
+/** [{"text": .., "prob": ..}, ...] */
+std::string CorrectionOptionsJson(const std::vector<std::pair<std::string, double>>& options);
+
+/** The model path: $ASR_CORRECTION_GGUF, else option correction_model. */
+std::string CorrectionModelPath(const std::string& option_path);
+
+struct CorrectionParams {
+  double auto_prob = 0.9;
+  double suggest_prob = 0.1;
+  double low_logprob = -0.5;
+  double lm_surprisal = 10.5;
+  double lm_min_logprob = -0.05;
+  int32_t candidates = 4;
+  int32_t max_spans = 3; /* spans proposed per final (weakest first) */
+  float hotword_score = 2.f;
+  double comma_delta = -3.0; /* 0 = keep every comma */
+  bool repack = true;        /* llama.cpp weight repacking: ~1.5x faster, +~185 MB */
+};
+
+struct CorrectionJob {
+  int64_t id = 0;
+  std::string text;              /* the final as emitted */
+  std::vector<AsrToken> tokens;  /* with log-probs */
+  std::vector<float> audio;      /* the final's PCM, 16 kHz */
+  std::vector<float> times;      /* char start times (punctuation pauses) */
+  bool cut_end = false;
+  bool overlapped = false;
+  double t0_unix = 0.0, t1_unix = 0.0;
+  double session_t0 = 0.0, session_t1 = 0.0; /* transcript key */
+};
+
+struct CorrectionResult {
+  int64_t id = 0;
+  bool applied = false;
+  std::string original, text;
+  double prob = 0.0;
+  std::string options_json;
+  double t0_unix = 0.0, t1_unix = 0.0, session_t0 = 0.0, session_t1 = 0.0;
+};
+
+struct CorrectionHooks {
+  /** Decode the audio again with these hotwords (sherpa format): tokens
+   *  with their log-probs (the acoustic side of the decision). */
+  std::function<std::vector<AsrToken>(const std::vector<float>& audio, const std::string& hotwords)> redecode;
+  /** The final's text pipeline (punctuation, dictionary, numerals) on a raw text. */
+  std::function<std::string(const std::string& raw, const std::vector<float>& times, bool cut_end)> postprocess;
+  std::function<void(const CorrectionResult&)> emit;
+  std::string dictionary_hotwords; /* user terms, already in sherpa format */
+};
+
+class CorrectionRuntime {
+ public:
+  CorrectionRuntime() = default;
+  ~CorrectionRuntime() { Shutdown(); }
+  CorrectionRuntime(const CorrectionRuntime&) = delete;
+  CorrectionRuntime& operator=(const CorrectionRuntime&) = delete;
+
+  /** Load the GGUF (in-process llama.cpp) and start the worker; false + *err otherwise. */
+  bool Init(const std::string& model, CorrectionParams params, CorrectionHooks hooks, std::string* err);
+  void Shutdown();
+  bool Available() const { return thread_.joinable(); }
+  /** Queue one final (dropped when 64 are already waiting). */
+  bool Enqueue(CorrectionJob job);
+  /** Block until the queue is empty and the worker idle (tests, flush). */
+  void Wait();
+  int64_t Pending();
+  int64_t Applied() const { return applied_; }
+  int64_t Suggested() const { return suggested_; }
+  double WallSec() const { return wall_us_ / 1e6; }
+  /** The decision for one final (worker thread; synchronous for tests). */
+  std::vector<CorrectionResult> Process(const CorrectionJob& job);
+
+ private:
+  void Main();
+  std::string DropCommas(const std::string& text);
+
+  CorrectionParams p_;
+  CorrectionHooks hooks_;
+  LfmScorer scorer_;
+  std::mutex mu_;
+  std::condition_variable cv_;
+  std::deque<CorrectionJob> queue_;
+  bool busy_ = false;
+  std::atomic<bool> stop_{false};
+  std::atomic<int64_t> applied_{0}, suggested_{0}, wall_us_{0};
+  std::thread thread_;
+};
+
+}  // namespace sherpa_embed_asr
+
+#endif /* SHERPA_EMBED_ASR_CORRECTION_HPP_ */

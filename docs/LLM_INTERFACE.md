@@ -10,12 +10,12 @@ Python エンジンと C++ エンジン（C ABI / C#）の両方が同じレコ�
 
 ## 有効化
 ```json
-{ "llm": { "context": true, "low_logprob": -1.0, "reading": "auto" } }
+{ "llm": { "context": true, "low_logprob": -0.5, "reading": "auto" } }
 ```
 | 設定（Python 名） | 既定 | 意味 |
 |---|---|---|
 | `llm_context` | false | `llm_session` / `llm_context` を出し、確定に `id` を付ける |
-| `llm_context_low_logprob` | -1.0 | トークンの対数確率がこれ未満の文字範囲を「低確信度」として列挙 |
+| `llm_context_low_logprob` | -0.5 | トークンの対数確率がこれ未満の文字範囲を「低確信度」として列挙 |
 | `llm_context_reading` | `auto` | かな読み: `auto`（`pykakasi` があれば使う。`pip install -e "./python[llm]"`）/ `off` |
 
 読みは参考情報（pykakasi は「入った」→「いっった」のような誤りがある）。MeCab / UniDic などを持つ利用側は
@@ -82,7 +82,7 @@ ReazonSpeech 400 発話（CER 13.28 %）の誤り 1,229 字の内訳: 読みが�
 再現: `eval corpus run --dump <dir>` のあと `eval errors --dump <dir>/run_snrnone`（docs/EVAL.md）。
 
 ## C ABI / C#
-- オプション `llm_context=1`、`llm_low_logprob=-1.0`（設定ファイルの `llm.context` / `llm.low_logprob`）。
+- オプション `llm_context=1`、`llm_low_logprob=-0.5`（設定ファイルの `llm.context` / `llm.low_logprob`）。
 - `ASR_EVENT_LLM_CONTEXT`（= 10、C# `AsrEventType.LlmContext`）: 各 `final` の直後に 1 件、`text` に `llm_context` の JSON。
   `id` は 1 から連番（`reset` でも戻らない）。出力のみで、修正を戻す関数は設けない。
 - `asr_engine_llm_session_json`（C# `AsrEngine.LlmSessionJson()`）: `llm_session` の JSON。ホストが最初に一度送る。

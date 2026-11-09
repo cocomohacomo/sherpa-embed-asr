@@ -19,6 +19,9 @@ public enum AsrEventType
     /// <summary>Option llm_context=1: right after each final, Text = llm_context JSON
     /// (docs/LLM_INTERFACE.md; "reading" is null, the host adds a kana reading).</summary>
     LlmContext = 10,
+    /// <summary>Option correction_suggest=1: Text = LLM suggestion, RawText = recognized
+    /// text, TurnIndex = suggestion id. Never applied; show it for the user to accept.</summary>
+    Correction = 11,
 }
 
 /// <summary>Async LLM polish levels (off Zipformer hot path).</summary>
@@ -91,6 +94,13 @@ public struct AsrEventNative
     public IntPtr SpeakerName;
     public double SpeakerConfidence;
     public IntPtr SpeakerCandidates;
+    // ---- Unique timestamps (appended) ----
+    public double T0Unix;
+    public double T1Unix;
+    // ---- Context correction (appended) ----
+    public int CorrectionApplied;
+    public double CorrectionProb;
+    public IntPtr CorrectionOptions;
 }
 
 /// <summary>Managed mirror of a native ASR event.</summary>
@@ -127,6 +137,17 @@ public sealed class AsrEventArgs : EventArgs
     public double SpeakerConfidence { get; init; }
     /// <summary>JSON array of candidates; empty when unused.</summary>
     public string SpeakerCandidates { get; init; } = "";
+    /// <summary>Seconds since 1970, unique across reset / flush (0 = unknown).</summary>
+    public double T0Unix { get; init; }
+    public double T1Unix { get; init; }
+    /// <summary>T0Unix as a local date-time (null when unknown).</summary>
+    /// <summary>Correction: true = decided by the library (replace the final), false = suggestion.</summary>
+    public bool CorrectionApplied { get; init; }
+    /// <summary>Correction: LFM probability of the new text (0 for a marked suggestion).</summary>
+    public double CorrectionProb { get; init; }
+    /// <summary>Correction: JSON [{"text","prob"}]; empty when none.</summary>
+    public string CorrectionOptions { get; init; } = "";
+    public DateTimeOffset? Start => T0Unix > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)(T0Unix * 1000)) : null;
 
     internal static AsrEventArgs FromNative(ref AsrEventNative ev)
     {
@@ -157,6 +178,11 @@ public sealed class AsrEventArgs : EventArgs
             SpeakerName = NativeMethods.PtrToUtf8(ev.SpeakerName),
             SpeakerConfidence = ev.SpeakerConfidence,
             SpeakerCandidates = NativeMethods.PtrToUtf8(ev.SpeakerCandidates),
+            T0Unix = ev.T0Unix,
+            T1Unix = ev.T1Unix,
+            CorrectionApplied = ev.CorrectionApplied != 0,
+            CorrectionProb = ev.CorrectionProb,
+            CorrectionOptions = NativeMethods.PtrToUtf8(ev.CorrectionOptions),
         };
     }
 

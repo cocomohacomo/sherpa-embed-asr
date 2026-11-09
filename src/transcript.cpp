@@ -11,6 +11,21 @@
 namespace sherpa_embed_asr {
 namespace {
 
+/* code points that are not 、。？！ (char times cover those) */
+size_t PlainCount(const std::string& s) {
+  size_t n = 0;
+  for (size_t i = 0; i < s.size();) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    const size_t len = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : 4;
+    const std::string ch = s.substr(i, len);
+    if (ch != "\xe3\x80\x81" && ch != "\xe3\x80\x82" && ch != "\xef\xbc\x9f" && ch != "\xef\xbc\x81" &&
+        ch != " ")
+      ++n;
+    i += len;
+  }
+  return n;
+}
+
 std::string Esc(const std::string& s) {
   std::string out = "\"";
   for (unsigned char c : s) {
@@ -72,6 +87,7 @@ std::string Trim(const std::string& s) {
 }  // namespace
 
 void TranscriptNative::Clear() {
+  std::lock_guard<std::mutex> lock(mu_);
   segments_.clear();
   relabel_.clear();
 }
@@ -79,7 +95,22 @@ void TranscriptNative::Clear() {
 void TranscriptNative::AddFinal(TranscriptSegmentNative seg) {
   seg.text = Trim(seg.text);
   if (seg.text.empty()) return;
+  std::lock_guard<std::mutex> lock(mu_);
   segments_.push_back(std::move(seg));
+}
+
+bool TranscriptNative::ReplaceText(double start, double end, const std::string& original,
+                                   const std::string& text) {
+  const std::string t = Trim(text), o = Trim(original);
+  if (t.empty()) return false;
+  std::lock_guard<std::mutex> lock(mu_);
+  for (auto it = segments_.rbegin(); it != segments_.rend(); ++it) {
+    if (std::fabs(it->start - start) > 1e-6 || std::fabs(it->end - end) > 1e-6 || it->text != o) continue;
+    if (it->chars.size() != PlainCount(t)) it->chars.clear();
+    it->text = t;
+    return true;
+  }
+  return false;
 }
 
 std::string TranscriptNative::SpeakerOf(const TranscriptSegmentNative& s) const {
@@ -159,6 +190,7 @@ std::string TranscriptNative::Text() const {
 }
 
 bool TranscriptNative::Export(const std::string& fmt, std::string* out) const {
+  std::lock_guard<std::mutex> lock(mu_);
   if (fmt == "json") *out = Json();
   else if (fmt == "srt") *out = Cues(',', false);
   else if (fmt == "vtt") *out = "WEBVTT\n\n" + Cues('.', true);
