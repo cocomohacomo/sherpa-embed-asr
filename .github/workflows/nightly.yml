@@ -75,3 +75,61 @@ jobs:
           name: reazon-ci-report
           path: reazon_ci_report.json
           if-no-files-found: ignore
+
+  # Data races between the push thread and the finalization worker
+  # (parallel_workers=3 + diarization, the product default). docs/CI.md
+  tsan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python dependencies
+        run: python -m pip install -q "numpy>=1.24,<2.3" onnx "sherpa-onnx==2.0.1"
+
+      - name: Cache models
+        uses: actions/cache@v4
+        with:
+          path: models
+          key: models-${{ hashFiles('scripts/fetch_models.sh') }}-v1
+
+      - name: Fetch models
+        run: |
+          ASR_FETCH_EMBEDDING=1 bash scripts/fetch_models.sh
+          test -f models/campplus_split/campplus_trunk.onnx || python scripts/split_campplus_trunk.py \
+            --model models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx --out-dir models/campplus_split
+
+      - name: Build with -fsanitize=thread
+        run: |
+          SHERPA_ROOT="$(python -c 'import os, sherpa_onnx; print(os.path.dirname(sherpa_onnx.__file__))')"
+          cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=thread -g -O1" -DCMAKE_C_FLAGS="-fsanitize=thread" \
+            -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread
+          cmake --build build-tsan --parallel --target asr_events_jsonl
+
+      - name: Diarization + async finals under TSan
+        run: |
+          export TSAN_OPTIONS="suppressions=$PWD/.github/tsan.supp report_signal_unsafe=0 halt_on_error=0"
+          set +e
+          ./build-tsan/asr_events_jsonl testdata/fixtures/ja_meeting_synth_16k.wav --diarization \
+            --options "config=configs/asr_diarization_der.json;emit_partials=0;provider=cpu" > events.jsonl 2> tsan.log
+          set -e
+          grep -c '"final"' events.jsonl
+          if grep -q "WARNING: ThreadSanitizer: data race" tsan.log; then
+            grep -A30 "WARNING: ThreadSanitizer: data race" tsan.log | head -200
+            exit 1
+          fi
+
+      - name: Upload TSan log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tsan-log
+          path: tsan.log
+          if-no-files-found: ignore

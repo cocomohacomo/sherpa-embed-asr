@@ -13,6 +13,12 @@
 5. ReazonSpeech テスト分割 60 発話（`eval corpus fetch --count 60 --block 20`、キャッシュ）を雑音なし・SNR 10 dB で評価し、
    `configs/ci_quality_gate.json` の基準（CER 上限・「。」 F1 下限・発話外の確定の上限）を下回ったら失敗。結果は artifact `reazon-ci-report`。
 
+## tsan（`nightly.yml` の 2 つ目のジョブ）
+`-fsanitize=thread` でビルドした `asr_events_jsonl` に `ja_meeting_synth_16k.wav` を通す（話者分離 on、製品既定の
+`parallel_workers=3` = push スレッドと確定ワーカーが並行）。`WARNING: ThreadSanitizer: data race` が 1 件でも出たら失敗。
+onnxruntime / sherpa-onnx は計装されていないので、その内部は `.github/tsan.supp` で除外している。
+REFACTOR_PLAN の B1（埋め込みキャッシュの競合）はリファクタ前のビルドで 33 件検出され、修正後は 0 件。
+
 ## 基準の更新
 改善で数値が良くなったら `configs/ci_quality_gate.json` の基準を上げる（コメントに日付と新しい基準値を書く）。
 CI の CPU やパッケージの版で数値は 0.1 ポイント程度揺れるので、CER は +1 ポイント、F1 は −3 ポイントの余裕を取っている。

@@ -315,6 +315,33 @@ public sealed class AsrEngine : IDisposable
 
     /// <summary>llm_session record (JSON: schema, language, ASR model, term
     /// dictionary); send it once before the LlmContext events.</summary>
+    /// <summary>Change the partial cadence at run time ("emit_partials=0;partial_interval_sec=0.3").
+    /// Only emit_partials / partial_interval_sec / partial_clock / partial_max_duty /
+    /// partial_growth may change; any other key throws and nothing changes.</summary>
+    public void SetOptions(string options)
+    {
+        ThrowIfDisposed();
+        if (NativeMethods.asr_engine_set_options(_handle, options) != 0)
+        {
+            throw new ArgumentException($"asr_engine_set_options failed: {LastError}", nameof(options));
+        }
+    }
+
+    /// <summary>Cumulative counters as JSON: audio_sec, asr_wall_sec, diarization_wall_sec,
+    /// punctuation_wall_sec, segments, embed_calls, embed_cache_hits, seg_calls, seg_skips.</summary>
+    public string StatsJson()
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_stats_json(_handle, null, 0);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_stats_json failed: {LastError}");
+        }
+        var buf = new byte[n + 64]; // counters may grow between the two calls
+        var m = NativeMethods.asr_engine_stats_json(_handle, buf, buf.Length);
+        return Encoding.UTF8.GetString(buf, 0, Math.Min(m, buf.Length - 1));
+    }
+
     public string LlmSessionJson()
     {
         ThrowIfDisposed();
