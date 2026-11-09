@@ -7,6 +7,7 @@
 
 #include "sherpa_embed_asr/asr_c_api.h"
 #include "sherpa_embed_asr/diarization.hpp"
+#include "sherpa_embed_asr/event_sink.hpp"
 #include "sherpa_embed_asr/polish.hpp"
 #include "sherpa_embed_asr/turns.hpp"
 #include "sherpa_embed_asr/transcript.hpp"
@@ -32,6 +33,15 @@ struct AsrToken {
   double t = 0.0;
   bool has_logprob = false;
   double logprob = 0.0;
+};
+
+/* One decode: text, char start times (s, on the decoded audio's clock), the
+ * decode wall and, for llm_context, the tokens. */
+struct DecodedUtterance {
+  std::string text;
+  std::vector<float> times;
+  double wall = 0.0;
+  std::vector<AsrToken> tokens; /* llm_context only (start on this audio's clock) */
 };
 
 struct EngineStats {
@@ -182,9 +192,7 @@ class Engine {
   void WorkerMain();
   void StopWorker();
   bool WorkerFailed();
-  AsrEventCallback callback_ = nullptr;
-  void* user_data_ = nullptr;
-  std::mutex emit_mu_;
+  EventSink sink_;
   std::unique_ptr<OnlineSpeakerClusterer> diarizer_;
   std::mutex polish_mu_;           /* polish_ creation (lazy, any thread) */
   std::unique_ptr<PolishRuntime> polish_;
@@ -206,12 +214,7 @@ class Engine {
   void FinalizeAudio(const std::vector<float>& audio, double audio_t0,
                      double speech_t0, double speech_t1, bool cut_end = false,
                      PreDecode* pre = nullptr);
-  struct Decoded {
-    std::string text;
-    std::vector<float> times;
-    double wall = 0.0;
-    std::vector<AsrToken> tokens; /* llm_context only (start on this audio's clock) */
-  };
+  using Decoded = DecodedUtterance;
   struct PreDecode {
     std::shared_ptr<const std::vector<float>> audio;
     Decoded whole;

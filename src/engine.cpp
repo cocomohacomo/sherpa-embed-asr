@@ -10,6 +10,7 @@
 #include "sherpa_embed_asr/install_root.hpp"
 #include "sherpa_embed_asr/config.hpp"
 #include "engine_options.hpp"
+#include "finalize_split.hpp"
 #include "llm_context.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/voiceprint.hpp"
@@ -125,24 +126,14 @@ class PcmRingNative {
 
 }  // namespace
 
-struct Engine::Impl {
-  /* AsrConfig strings read from config=<json> (config points into these) */
-  std::map<std::string, std::string> owned_config;
-#if SHERPA_EMBED_ASR_HAS_SHERPA
-  const SherpaOnnxVoiceActivityDetector* vad = nullptr;
-  const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
-#endif
-  AsrConfig config{};
-  EngineOptionsNative opt;
-  std::string root, model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
-  PcmRingNative ring;
+/* Per-stream position state: everything Reset() puts back. Kept as one
+ * value so a new field cannot be missed by Reset (the hand-written list
+ * there had drifted from the fields). */
+struct StreamState {
   int64_t buffer_start = 0;
   int64_t vad_fed = 0;
   int64_t committed = 0;
   int64_t last_commit_try = 0;
-  int64_t early_commits = 0;
-  int64_t sentence_commits = 0;
-  int64_t turn_commits = 0;
   int64_t last_turn_try = 0;
   int64_t turn_checked = 0;
   int64_t preroll_from = -1; /* pause start before the last turn cut */
@@ -165,6 +156,19 @@ struct Engine::Impl {
   int64_t vad_hard_cut = -1;
   double partial_t0 = 0.0;
   std::chrono::steady_clock::time_point partial_clock{};
+};
+
+struct Engine::Impl : StreamState {
+  /* AsrConfig strings read from config=<json> (config points into these) */
+  std::map<std::string, std::string> owned_config;
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  const SherpaOnnxVoiceActivityDetector* vad = nullptr;
+  const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
+#endif
+  AsrConfig config{};
+  EngineOptionsNative opt;
+  std::string root, model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
+  PcmRingNative ring;
   float rtf_warn = 1.2f;
   SpeakerTurnMergerNative merger;
   PunctModelNative punct;
@@ -188,23 +192,9 @@ Engine::~Engine() {
 #endif
 }
 
-namespace {
-/* Engine whose event callback runs on this thread (re-entry guard). */
-thread_local const Engine* tls_emitting = nullptr;
-struct EmittingScope {
-  const Engine* prev;
-  explicit EmittingScope(const Engine* e) : prev(tls_emitting) { tls_emitting = e; }
-  ~EmittingScope() { tls_emitting = prev; }
-};
-}  // namespace
+bool Engine::InCallback() const { return sink_.InCallback(); }
 
-bool Engine::InCallback() const { return tls_emitting == this; }
-
-void Engine::Emit(const AsrEvent& event) {
-  std::lock_guard<std::mutex> lock(emit_mu_);
-  EmittingScope scope(this);
-  if (callback_) callback_(&event, user_data_);
-}
+void Engine::Emit(const AsrEvent& event) { sink_.Emit(event); }
 
 void Engine::SetLastError(std::string message) {
   std::lock_guard<std::mutex> lock(error_mu_);
@@ -225,9 +215,7 @@ double Engine::Rtf() const {
 }
 
 void Engine::SetCallback(AsrEventCallback callback, void* user_data) {
-  std::lock_guard<std::mutex> lock(emit_mu_); /* the worker may be emitting */
-  callback_ = callback;
-  user_data_ = user_data;
+  sink_.Set(callback, user_data); /* waits while the worker is emitting */
 }
 
 bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
@@ -474,30 +462,29 @@ void Engine::EmitPolished(AsrPolishLevel level,
                           double t1_sec,
                           const std::string& error) {
   (void)level;
-  std::lock_guard<std::mutex> lock(emit_mu_);
-  if (!callback_) return;
-  EmittingScope scope(this);
-  if (!error.empty()) {
-    /* the POLISHED event below then carries the unchanged input */
-    last_polish_error_ = "polish_failed: " + error;
-    AsrEvent er{};
-    er.type = ASR_EVENT_ERROR;
-    er.text = last_polish_error_.c_str();
-    er.raw_text = original.c_str();
-    er.t0_sec = t0_sec;
-    er.t1_sec = t1_sec;
-    er.turn_index = -1;
-    callback_(&er, user_data_);
-  }
-  last_polish_text_ = text;
-  AsrEvent ev{};
-  ev.type = ASR_EVENT_POLISHED;
-  ev.text = last_polish_text_.c_str();
-  ev.raw_text = original.c_str();
-  ev.t0_sec = t0_sec;
-  ev.t1_sec = t1_sec;
-  ev.turn_index = -1;
-  callback_(&ev, user_data_);
+  sink_.Batch([&](const EventSink::Deliver& deliver) {
+    if (!error.empty()) {
+      /* the POLISHED event below then carries the unchanged input */
+      last_polish_error_ = "polish_failed: " + error;
+      AsrEvent er{};
+      er.type = ASR_EVENT_ERROR;
+      er.text = last_polish_error_.c_str();
+      er.raw_text = original.c_str();
+      er.t0_sec = t0_sec;
+      er.t1_sec = t1_sec;
+      er.turn_index = -1;
+      deliver(er);
+    }
+    last_polish_text_ = text;
+    AsrEvent ev{};
+    ev.type = ASR_EVENT_POLISHED;
+    ev.text = last_polish_text_.c_str();
+    ev.raw_text = original.c_str();
+    ev.t0_sec = t0_sec;
+    ev.t1_sec = t1_sec;
+    ev.turn_index = -1;
+    deliver(ev);
+  });
 }
 
 void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
@@ -971,40 +958,9 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
       /* python: segment_future covers the one piece that spans the job. */
       split.push_back(whole);
     } else if (whole.text.empty() || !whole.times.empty()) {
-      split.resize(pieces.size());
-      std::vector<std::u32string> texts(pieces.size());
-      size_t k = 0, ti = 0;
-      for (char32_t ch : Utf8ToU32(whole.text)) {
-        if (IsPunctOrSpace(ch)) {
-          texts[k].push_back(ch);
-          continue;
-        }
-        const double t = ti < whole.times.size() ? static_cast<double>(whole.times[ti]) : pieces.back().hi / sr;
-        ++ti;
-        while (k + 1 < pieces.size() && t + impl_->opt.asr_split_shift_sec >= pieces[k].hi / sr) ++k;
-        texts[k].push_back(ch);
-        split[k].times.push_back(static_cast<float>(t - pieces[k].lo / sr));
-      }
-      double total = 0.0;
-      for (const auto& p : pieces) total += std::max(1, p.hi - p.lo);
-      for (size_t i = 0; i < pieces.size(); ++i) {
-        std::u32string& u = texts[i];
-        size_t a = 0, b = u.size();
-        while (a < b && (u[a] == ' ' || u[a] == '\t' || u[a] == '\n' || u[a] == '\r' || u[a] == 0x3000)) ++a;
-        while (b > a && (u[b - 1] == ' ' || u[b - 1] == '\t' || u[b - 1] == '\n' || u[b - 1] == '\r' ||
-                         u[b - 1] == 0x3000))
-          --b;
-        split[i].text = U32ToUtf8(u.substr(a, b - a));
-        split[i].wall = whole.wall * std::max(1, pieces[i].hi - pieces[i].lo) / total;
-      }
-      /* tokens follow the characters' start-time rule (python _split_segment) */
-      k = 0;
-      for (const AsrToken& t : whole.tokens) {
-        while (k + 1 < pieces.size() && t.t + impl_->opt.asr_split_shift_sec >= pieces[k].hi / sr) ++k;
-        AsrToken u = t;
-        u.t = t.t - pieces[k].lo / sr;
-        split[k].tokens.push_back(std::move(u));
-      }
+      std::vector<std::pair<int32_t, int32_t>> bounds;
+      for (const auto& p : pieces) bounds.emplace_back(p.lo, p.hi);
+      split = SplitByPieces(whole, bounds, sr, impl_->opt.asr_split_shift_sec);
     }
   }
   /* python _retract_textless_speakers: a speaker this job created whose
@@ -1257,7 +1213,6 @@ void Engine::MaybeEarlyCommit(int64_t end) {
   impl_->committed = cut;
   impl_->buffer_start = cut;
   impl_->partial_t0 = cut / sr;
-  ++impl_->early_commits;
 }
 
 int64_t Engine::TakePreroll(int64_t start) {
@@ -1297,7 +1252,6 @@ void Engine::MaybeTurnCommit(int64_t end) {
   impl_->buffer_start = abs_cut;
   impl_->partial_t0 = abs_cut / sr;
   impl_->partial_origin = -1;
-  ++impl_->turn_commits;
 }
 
 void Engine::MaybeSentenceCommit(int64_t end) {
@@ -1353,7 +1307,6 @@ void Engine::MaybeSentenceCommit(int64_t end) {
   impl_->buffer_start = cut;
   impl_->partial_t0 = cut / sr;
   impl_->partial_origin = -1;
-  ++impl_->sentence_commits;
 }
 
 bool Engine::PushPcm(const float* samples, int32_t num_samples) {
@@ -1743,28 +1696,8 @@ bool Engine::Reset() {
     worker_error_.clear();
   }
   auto lock = WorkLock();
+  static_cast<StreamState&>(*impl_) = StreamState{};
   impl_->ring.Clear();
-  impl_->buffer_start = 0;
-  impl_->vad_fed = 0;
-  impl_->vad_seg_from = -1;
-  impl_->vad_cut_ends.clear();
-  impl_->vad_cut_watch = false;
-  impl_->vad_cut_ended = -1;
-  impl_->vad_last_cut = -1;
-  impl_->continue_from = -1;
-  impl_->vad_hard_cut = -1;
-  impl_->committed = 0;
-  impl_->last_commit_try = 0;
-  impl_->speech_started = false;
-  impl_->partial_t0 = 0.0;
-  impl_->last_partial_sample = 0;
-  impl_->last_partial_start = -1;
-  impl_->last_partial_len = 0.0;
-  impl_->partial_cost = 0.0;
-  impl_->partial_origin = -1;
-  impl_->last_turn_try = 0;
-  impl_->turn_checked = 0;
-  impl_->preroll_from = -1;
   impl_->merger.Clear();
   /* The stream clock restarts at sample 0: window embeddings cached under the
    * old positions would hit for different audio. */
