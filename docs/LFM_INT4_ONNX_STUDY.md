@@ -9,6 +9,9 @@
 この CPU では llama.cpp Q8 の **3.6〜4 倍遅く**、候補選択の正答率も 2 択で 7 ポイント下がる。製品構成は Q8 GGUF + llama-server のままとする。
 軽量化を進めるなら、量子化の方式を変えるのではなく**語彙を日本語に絞る**方向が有効（§4）。
 
+> 追記: §4 の語彙の絞り込みと §5 の ⑤（読点）・②（重なり）・⑥（用語辞書）を実装した。語彙版は 192 MB で精度は同一。
+> [LFM_CORRECTION.md](LFM_CORRECTION.md)。
+
 ## 2. 試したもの
 
 公式の ONNX 版 [LiquidAI/LFM2.5-230M-ONNX](https://huggingface.co/LiquidAI/LFM2.5-230M-ONNX) を使った（自前変換は不要）。

@@ -16,7 +16,7 @@ C ABI（`asr_c_api.h`）の DLL / .so として他のアプリに組み込む前
 | 処理形態 | ストリーミング（VAD で区切り、途中経過 → 確定） |
 | 実行環境 | CPU のみ（ONNX Runtime）。OpenVINO は任意 |
 | 話者分離 | オンライン話者分離（CAM++ 埋め込み + pyannote segmentation-3.0）、会議後の再ラベリング、声紋による識別 |
-| 後処理 | 句読点モデル、数字表記、用語辞書（ホットワード）、LLM 連携用の確信度・トークン出力、補正候補 |
+| 後処理 | 句読点モデル、数字表記、用語辞書（ホットワード）、LLM 連携用の確信度・トークン出力、LFM2.5 による確定文の文脈補正（選択式、決めきれないものは提案） |
 | 対象言語 | 日本語のみ |
 
 ---
@@ -29,7 +29,7 @@ C ABI（`asr_c_api.h`）の DLL / .so として他のアプリに組み込む前
 | VAD（必須） | Silero VAD INT8 | 0.2 MB |
 | 句読点（既定） | punct_ja_conv.bin | 3.7 MB |
 | 話者分離（任意） | CAM++ 埋め込み（共有トランク分割版 28.5 MB）+ segmentation-3.0 | 34 MB |
-| 補正候補（任意） | LFM2.5-230M Q8_0 GGUF（llama-server） | 247 MB |
+| 文脈補正（任意） | LFM2.5-230M Q8_0 GGUF、日本語語彙版（プロセス内 llama.cpp） | 192 MB |
 | **合計（話者分離あり）** | | **約 207 MB** |
 
 - 認識器 1 個のメモリは約 230 MB（実測）。目標機（i5-10310U、使えるメモリ 3.8 GB）の低メモリ構成（`asr_config_init_low_mem`）は 1 スレッド・話者分離なし。
@@ -73,7 +73,9 @@ C ABI（`asr_c_api.h`）の DLL / .so として他のアプリに組み込む前
 |---|---|
 | 確信度の低い文字の検出（ASR 確信度 + LFM2.5 の驚き度） | AUROC 0.76（ASR 確信度だけなら 0.69） |
 | 誤り箇所の正しい語の選択（LFM2.5-230M） | 2 択 84%、4 択 81%（0.10 秒 / 回） |
-| LLM による自動書き換え | CER 悪化のため製品では提案のみ（`ASR_EVENT_CORRECTION`） |
+| LLM による自動書き換え（生成） | CER 悪化のため不採用 |
+| 選択式の文脈補正（LFM が候補を出し、ASR が聞き直し、LFM が選ぶ。[LFM_CORRECTION.md](LFM_CORRECTION.md)） | CER ReazonSpeech 13.21% → 13.03%、JVNV 13.27% → 13.19%（改善 3 / 悪化 1 発話）。決めきれないものは提案 |
+| 読点の LFM 判定（不要な「、」を外す） | 読点 F1 JVNV 0.475 → 0.522、ReazonSpeech 0.283 → 0.327 |
 
 ---
 
@@ -149,7 +151,7 @@ C ABI（`asr_c_api.h`）の DLL / .so として他のアプリに組み込む前
 | 用語辞書・ホットワード | 一部 | △（プロンプト） | ○（デコーダへのバイアス + 表記の置換） |
 | 字幕・書き出し | ○ | ○ | ○（JSON / SRT / VTT / TXT、文字時刻付き） |
 | 他アプリへの組み込み | ✕（API 課金） | △ | ○（C ABI / C# / Python、DLL 1 つ） |
-| LLM 連携 | 要約など（クラウド） | — | 確信度・トークン・補正候補を出力。整形 / 補正はローカル LLM |
+| LLM 連携 | 要約など（クラウド） | — | 確信度・トークンを出力。確定文の文脈補正をプロセス内の小型 LLM（192 MB）で実行 |
 | 多言語 | ○ | ○ | ✕（日本語のみ） |
 | 長時間・連続運用での時刻 | — | — | 停止・再開をまたいでも重ならないシステム時刻ベースの時刻（`t0_unix`） |
 
@@ -167,7 +169,8 @@ C ABI（`asr_c_api.h`）の DLL / .so として他のアプリに組み込む前
 - 同じ大きさの他人の声（話し声雑音 0 dB）で CER が大きく悪化する（21.6% / 43.0%）。
 - 感情音声・読み上げなど学習分野外では CER が上がる（JVNV 10.8%）。
 - 連続セッションでは VAD の区切りによる断片が CER を押し上げる（発話単位 5.3% → セッション 14.0%）。
-- 読点「、」の F1 は 23% と低い（句点「。」は適合率 72% / 再現率 85%）。
+- 読点「、」の F1 は 23% と低い（句点「。」は適合率 72% / 再現率 85%）。文脈補正を有効にすると LFM が不要な読点を外す（テキスト評価で F1 +4〜5 ポイント）。
+- 文脈補正は補正スレッド 1 本で RTF 約 0.1（目標機で約 0.4）、メモリ約 +600 MB（`correction_repack=0` で約 +420 MB）。
 - 日本語専用。
 
 ---
@@ -176,4 +179,4 @@ C ABI（`asr_c_api.h`）の DLL / .so として他のアプリに組み込む前
 
 - Whisper 系の CER: [kotoba-tech/kotoba-whisper-v2.0 モデルカード](https://huggingface.co/kotoba-tech/kotoba-whisper-v2.0)
 - Zipformer（ReazonSpeech）: [reazon-research/reazonspeech-k2-v2 モデルカード](https://huggingface.co/reazon-research/reazonspeech-k2-v2)（159.34M パラメータ、Apache-2.0）
-- 本ライブラリの数値: docs/REFACTOR_REPORT.md、docs/ASR_PATH_PLAN.md、docs/CONTEXT_CORRECTION.md、docs/PHASE20_DER_RTF_OED.md、docs/PHASE16_*.md
+- 本ライブラリの数値: docs/LFM_CORRECTION.md、docs/REFACTOR_REPORT.md、docs/ASR_PATH_PLAN.md、docs/CONTEXT_CORRECTION.md、docs/PHASE20_DER_RTF_OED.md、docs/PHASE16_*.md
