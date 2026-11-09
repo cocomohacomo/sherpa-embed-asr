@@ -126,6 +126,8 @@ struct EngineOptionsNative {
 bool ParseBool(const std::string& v);
 /** Strict, locale-independent number ("0.3x", "", "nan" → false). */
 bool ParseNumber(const std::string& v, double* out);
+/** asr_engine_set_options may change this native option at run time. */
+bool IsRuntimeOption(const std::string& key);
 
 /* key=value;key=value (also newline separated). Unknown keys → *unknown. */
 void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown);

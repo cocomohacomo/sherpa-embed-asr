@@ -1654,8 +1654,6 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_bat
 
 bool Engine::SetRuntimeOptions(const char* options) {
   if (!impl_) return false;
-  static const char* kAllowed[] = {"emit_partials", "partial_interval_sec", "partial_clock", "partial_max_duty",
-                                   "partial_growth"};
   const std::string text = options ? options : "";
   size_t pos = 0;
   while (pos <= text.size()) {
@@ -1667,9 +1665,7 @@ bool Engine::SetRuntimeOptions(const char* options) {
     std::string key = TrimAscii(item.substr(0, item.find('=')));
     const std::string native = NativeOptionName(key);
     if (!native.empty()) key = native;
-    bool ok = false;
-    for (const char* k : kAllowed) ok = ok || key == k;
-    if (!ok || item.find('=') == std::string::npos) {
+    if (!IsRuntimeOption(key) || item.find('=') == std::string::npos) {
       SetLastError("set_options: '" + key + "' cannot change at run time");
       return false;
     }
