@@ -3,11 +3,19 @@
  * @brief Model-free C++ unit tests (no framework; ctest / smoke CI).
  */
 #include <cmath>
+#include <stdexcept>
 #include <cstdio>
 #include <string>
 #include <vector>
 
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <mutex>
+#include <thread>
+
 #include "finalize_split.hpp"
+#include "sherpa_embed_asr/finalize_queue.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
 
 using namespace sherpa_embed_asr;
@@ -72,7 +80,75 @@ static void TestEmbedCache() {
   CHECK(c.Size() == 0);
 }
 
+static FinalJob Job(int id) {
+  FinalJob j;
+  j.audio = std::make_shared<const std::vector<float>>(static_cast<size_t>(100 + id), 0.f);
+  j.audio_t0 = id;
+  return j;
+}
+
+static void TestQueueOrderAndPredecode() {
+  FinalizeQueue q;
+  std::mutex mu;
+  std::vector<int> order;
+  std::atomic<int> decoded{0};
+  q.Configure(
+      3, 4,
+      [&](PreDecode& p) {
+        /* later jobs finish decoding first: the worker must still emit in order */
+        std::this_thread::sleep_for(std::chrono::milliseconds(30 - static_cast<int>(p.audio->size() - 100) * 3));
+        p.whole.text = std::to_string(p.audio->size());
+        ++decoded;
+      },
+      [&](FinalJob& j) {
+        CHECK(j.pre != nullptr);
+        if (j.pre) CHECK(j.pre->Wait().text == std::to_string(j.audio->size()));
+        std::lock_guard<std::mutex> lk(mu);
+        order.push_back(static_cast<int>(j.audio_t0));
+      });
+  for (int i = 0; i < 8; ++i) q.Submit(Job(i), true); /* > max_pending: back-pressure */
+  q.WaitIdle();
+  CHECK(order.size() == 8);
+  for (size_t i = 0; i < order.size(); ++i) CHECK(order[i] == static_cast<int>(i));
+  CHECK(decoded == 8);
+  CHECK(q.PendingSamples() == 0);
+  std::string err;
+  CHECK(!q.Failed(&err));
+}
+
+static void TestQueueStickyError() {
+  FinalizeQueue q;
+  std::atomic<int> processed{0};
+  q.Configure(
+      0, 32, nullptr,
+      [&](FinalJob& j) {
+        ++processed;
+        if (j.audio_t0 == 1) throw std::runtime_error("boom");
+      });
+  for (int i = 0; i < 3; ++i) q.Submit(Job(i), true); /* no pool: predecode ignored */
+  q.WaitIdle();
+  std::string err;
+  CHECK(processed == 3); /* later jobs still run */
+  CHECK(q.Failed(&err) && err == "async finalization: boom");
+  q.ClearError();
+  CHECK(!q.Failed(&err));
+}
+
+static void TestQueueDecodeErrorReachesWorker() {
+  FinalizeQueue q;
+  std::string seen;
+  q.Configure(
+      1, 32, [](PreDecode&) { throw std::runtime_error("decode failed"); },
+      [&](FinalJob& j) { j.pre->Wait(); });
+  q.Submit(Job(0), true);
+  q.WaitIdle();
+  CHECK(q.Failed(&seen) && seen == "async finalization: decode failed");
+}
+
 int main() {
+  TestQueueOrderAndPredecode();
+  TestQueueStickyError();
+  TestQueueDecodeErrorReachesWorker();
   TestSplitTwoPieces();
   TestSplitShiftMovesBoundaryChar();
   TestSplitEmpty();

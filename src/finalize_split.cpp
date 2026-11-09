@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "sherpa_embed_asr/textpost.hpp"
+#include "sherpa_embed_asr/turns.hpp"
 
 namespace sherpa_embed_asr {
 

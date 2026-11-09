@@ -224,9 +224,7 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
                 tokens=cfg.tokens,
                 # Parallel: concurrent Runs on 1 intra-op thread each scale
                 # better than one Run on N threads (measured 1.7x @ 2).
-                num_threads=(cfg.asr_pool_threads if cfg.asr_pool_threads > 0 else cfg.num_threads_asr)
-                if self._workers() > 1
-                else cfg.num_threads_asr,
+                num_threads=self._pool_asr_threads() if self._workers() > 1 else cfg.num_threads_asr,
                 sample_rate=cfg.sample_rate,
                 feature_dim=80,
                 decoding_method=(
@@ -345,6 +343,15 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
             if (self.config.llm_context_reading or "off").lower() == "auto":
                 self._llm_reading = default_reading_provider()
             self._emit(self.llm_session())
+
+    def _pool_asr_threads(self) -> int:
+        """ORT threads per decode with the pool (C++ Engine::PoolAsrThreads):
+        asr_pool_threads > 0 as given; 0 = cores / workers, 1..num_threads_asr."""
+        n = int(self.config.asr_pool_threads)
+        if n > 0:
+            return n
+        share = (os.cpu_count() or 2) // max(1, self._workers())
+        return max(1, min(int(self.config.num_threads_asr), share))
 
     def _workers(self) -> int:
         """Effective pool size (0 = auto: cores - 1, at most 4)."""

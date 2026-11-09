@@ -179,7 +179,7 @@ struct Engine::Impl : StreamState {
 Engine::Engine() = default;
 
 Engine::~Engine() {
-  StopWorker();
+  queue_.Stop();
   if (polish_) {
     polish_->Shutdown();
     polish_.reset();
@@ -193,6 +193,16 @@ Engine::~Engine() {
 }
 
 bool Engine::InCallback() const { return sink_.InCallback(); }
+
+int32_t Engine::PoolAsrThreads(int32_t asr_threads) const {
+  /* asr_pool_threads > 0: as given. 0 = auto: the cores shared by the pool
+   * (N concurrent decodes x T spinning ORT threads must not exceed them;
+   * docs/CPU_OVERSUBSCRIPTION.md), at least 1, at most num_threads_asr. */
+  if (impl_->opt.asr_pool_threads > 0) return impl_->opt.asr_pool_threads;
+  const int32_t cores = static_cast<int32_t>(std::thread::hardware_concurrency());
+  const int32_t share = (cores > 0 ? cores : 2) / std::max(1, pool_size_);
+  return std::max(1, std::min(asr_threads, share));
+}
 
 void Engine::Emit(const AsrEvent& event) { sink_.Emit(event); }
 
@@ -246,6 +256,16 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     pool_size_ = n;
   }
   stats_.pool_workers = pool_size_;
+  queue_.Configure(
+      async_ ? pool_size_ : 0, 32,
+      [this](PreDecode& p) {
+        p.whole.text = RunAsr(p.audio->data(), static_cast<int32_t>(p.audio->size()), &p.whole.wall, &p.whole.times,
+                              impl_->opt.llm_context ? &p.whole.tokens : nullptr);
+      },
+      [this](FinalJob& job) {
+        auto lock = WorkLock();
+        FinalizeAudio(*job.audio, job.audio_t0, job.speech_t0, job.speech_t1, job.cut_end, job.pre.get());
+      });
   /* Relative paths resolve against the install root, not the host cwd. */
   impl_->root = DiscoverInstallRoot(impl_->opt.root);
   auto R = [&](const std::string& p) { return ResolveUnder(impl_->root, p); };
@@ -373,8 +393,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
      * spinning ORT threads would oversubscribe the cores
      * (docs/CPU_OVERSUBSCRIPTION.md) */
     const int32_t asr_threads = config.num_threads_asr > 0 ? config.num_threads_asr : 2;
-    asr_config.model_config.num_threads =
-        pool_size_ > 1 && impl_->opt.asr_pool_threads > 0 ? impl_->opt.asr_pool_threads : asr_threads;
+    asr_config.model_config.num_threads = pool_size_ > 1 ? PoolAsrThreads(asr_threads) : asr_threads;
     asr_config.model_config.debug = config.debug ? 1 : 0;
     asr_config.model_config.provider = provider.c_str();
     asr_config.decoding_method = impl_->hotwords.empty() ? "greedy_search" : "modified_beam_search";
@@ -833,37 +852,6 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   Emit(m);
 }
 
-const Engine::Decoded& Engine::PreDecode::Wait() {
-  std::unique_lock<std::mutex> lk(mu);
-  cv.wait(lk, [&] { return done; });
-  if (error) std::rethrow_exception(error);
-  return whole;
-}
-
-void Engine::AsrPoolMain() {
-  for (;;) {
-    std::shared_ptr<PreDecode> p;
-    {
-      std::unique_lock<std::mutex> lk(q_mu_);
-      asr_cv_.wait(lk, [&] { return stop_ || !asr_q_.empty(); });
-      if (asr_q_.empty()) return; /* stop_ and nothing left */
-      p = std::move(asr_q_.front());
-      asr_q_.pop_front();
-    }
-    try {
-      p->whole.text = RunAsr(p->audio->data(), static_cast<int32_t>(p->audio->size()), &p->whole.wall,
-                             &p->whole.times, impl_->opt.llm_context ? &p->whole.tokens : nullptr);
-    } catch (...) {
-      p->error = std::current_exception();
-    }
-    {
-      std::lock_guard<std::mutex> lk(p->mu);
-      p->done = true;
-    }
-    p->cv.notify_all();
-  }
-}
-
 void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, double speech_t0,
                            double speech_t1, bool cut_end, PreDecode* pre) {
   if (audio.empty()) return;
@@ -1041,16 +1029,6 @@ void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_star
     return;
   }
   if (audio.empty()) return;
-  std::unique_lock<std::mutex> lk(q_mu_);
-  if (!worker_.joinable()) {
-    stop_ = false;
-    worker_ = std::thread(&Engine::WorkerMain, this);
-    for (int32_t i = 0; i < pool_size_; ++i) asr_pool_.emplace_back(&Engine::AsrPoolMain, this);
-  }
-  /* back-pressure (python max_pending = 32): bounded RAM, nothing dropped */
-  q_cv_.wait(lk, [&] { return inflight_ < 32; });
-  ++inflight_;
-  inflight_samples_ += static_cast<int64_t>(audio.size());
   FinalJob job;
   job.audio = std::make_shared<const std::vector<float>>(std::move(audio));
   job.audio_t0 = pad_start / sr;
@@ -1058,82 +1036,23 @@ void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_star
   job.speech_t1 = speech_t1;
   job.cut_end = cut_end;
   /* asr_unit=piece with diarization decodes per speaker piece: no whole decode */
-  if (!asr_pool_.empty() && (impl_->opt.segment_decode || !diarizer_)) {
-    job.pre = std::make_shared<PreDecode>();
-    job.pre->audio = job.audio;
-    asr_q_.push_back(job.pre);
-    asr_cv_.notify_one();
-  }
-  jobs_.push_back(std::move(job));
-  q_cv_.notify_all();
-}
-
-void Engine::WorkerMain() {
-  for (;;) {
-    FinalJob job;
-    {
-      std::unique_lock<std::mutex> lk(q_mu_);
-      q_cv_.wait(lk, [&] { return stop_ || !jobs_.empty(); });
-      if (jobs_.empty()) return; /* stop_ and nothing left */
-      job = std::move(jobs_.front());
-      jobs_.pop_front();
-    }
-    std::string err;
-    try {
-      auto lock = WorkLock();
-      FinalizeAudio(*job.audio, job.audio_t0, job.speech_t0, job.speech_t1, job.cut_end, job.pre.get());
-    } catch (const std::exception& e) {
-      err = std::string("async finalization: ") + e.what();
-    } catch (...) {
-      err = "async finalization: unknown exception";
-    }
-    std::lock_guard<std::mutex> lk(q_mu_);
-    if (!err.empty() && worker_error_.empty()) worker_error_ = err;
-    --inflight_;
-    inflight_samples_ -= static_cast<int64_t>(job.audio->size());
-    q_cv_.notify_all();
-  }
-}
-
-void Engine::StopWorker() {
-  {
-    std::lock_guard<std::mutex> lk(q_mu_);
-    stop_ = true;
-    q_cv_.notify_all();
-    asr_cv_.notify_all();
-  }
-  if (worker_.joinable()) {
-    if (worker_.get_id() == std::this_thread::get_id()) worker_.detach();
-    else worker_.join();
-  }
-  /* the pool exits once its queue is empty (the worker waited for all of it) */
-  for (auto& t : asr_pool_)
-    if (t.joinable()) t.join();
-  asr_pool_.clear();
+  queue_.Submit(std::move(job), impl_->opt.segment_decode || !diarizer_);
 }
 
 bool Engine::WorkerFailed() {
-  std::lock_guard<std::mutex> lk(q_mu_);
-  if (worker_error_.empty()) return false;
-  SetLastError(worker_error_);
+  std::string err;
+  if (!queue_.Failed(&err)) return false;
+  SetLastError(err);
   return true;
 }
 
 bool Engine::Drain() {
   if (!async_) return true;
-  {
-    std::unique_lock<std::mutex> lk(q_mu_);
-    /* a host callback on the worker thread must not wait for itself */
-    if (!(worker_.joinable() && worker_.get_id() == std::this_thread::get_id()))
-      q_cv_.wait(lk, [&] { return inflight_ == 0; });
-  }
+  queue_.WaitIdle();
   return !WorkerFailed();
 }
 
-double Engine::PendingSeconds() {
-  std::lock_guard<std::mutex> lk(q_mu_);
-  return static_cast<double>(inflight_samples_) / kSampleRate;
-}
+double Engine::PendingSeconds() { return static_cast<double>(queue_.PendingSamples()) / kSampleRate; }
 
 bool Engine::ResetDiarization() {
   if (!impl_) return false;
@@ -1687,10 +1606,7 @@ std::string Engine::LlmSessionJson() const {
 bool Engine::Reset() {
   if (!impl_) return false;
   Drain(); /* python reset: drain, or replace a failed back-end */
-  {
-    std::lock_guard<std::mutex> lk(q_mu_);
-    worker_error_.clear();
-  }
+  queue_.ClearError();
   auto lock = WorkLock();
   static_cast<StreamState&>(*impl_) = StreamState{};
   impl_->ring.Clear();

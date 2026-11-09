@@ -6,7 +6,9 @@
 #define SHERPA_EMBED_ASR_ENGINE_HPP_
 
 #include "sherpa_embed_asr/asr_c_api.h"
+#include "sherpa_embed_asr/decoded.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
+#include "sherpa_embed_asr/finalize_queue.hpp"
 #include "sherpa_embed_asr/event_sink.hpp"
 #include "sherpa_embed_asr/polish.hpp"
 #include "sherpa_embed_asr/turns.hpp"
@@ -25,24 +27,6 @@
 namespace sherpa_embed_asr {
 
 struct TurnEventNative;
-
-/* One decoder token for the LLM interface: text, start (s, on the decoded
- * audio's clock), log-prob (when the sherpa C API gives ys_log_probs). */
-struct AsrToken {
-  std::string text;
-  double t = 0.0;
-  bool has_logprob = false;
-  double logprob = 0.0;
-};
-
-/* One decode: text, char start times (s, on the decoded audio's clock), the
- * decode wall and, for llm_context, the tokens. */
-struct DecodedUtterance {
-  std::string text;
-  std::vector<float> times;
-  double wall = 0.0;
-  std::vector<AsrToken> tokens; /* llm_context only (start on this audio's clock) */
-};
 
 struct EngineStats {
   double audio_sec_total = 0.0;
@@ -170,39 +154,15 @@ class Engine {
    * one worker thread makes the finals in stream order; push_pcm only runs
    * the VAD / partials and queues the utterance audio. Events of finals
    * then come from the worker thread. */
-  struct PreDecode;
-  struct FinalJob {
-    std::shared_ptr<const std::vector<float>> audio;
-    double audio_t0 = 0, speech_t0 = 0, speech_t1 = 0;
-    bool cut_end = false;
-    /* whole-utterance decode started by the ASR pool when the job was
-     * queued (null: decoded inside FinalizeAudio as before) */
-    std::shared_ptr<PreDecode> pre;
-  };
   bool async_ = false;
-  /* ASR pool (python _ParallelFinalizer stage B): pool_size_ threads decode
-   * queued utterances ahead; worker_ labels and emits them in stream order
-   * (stages C/E), waiting for an utterance's decode only when it needs it. */
+  /* ASR pool + ordered worker (FinalizeQueue); pool_size_ decode threads */
   int32_t pool_size_ = 0;
-  std::vector<std::thread> asr_pool_;
-  std::deque<std::shared_ptr<PreDecode>> asr_q_;  /* guarded by q_mu_ */
-  std::condition_variable asr_cv_;
-  void AsrPoolMain();
-  std::thread worker_;
-  std::mutex q_mu_;
-  std::condition_variable q_cv_;
-  std::deque<FinalJob> jobs_;
-  int32_t inflight_ = 0;      /* queued + running */
-  int64_t inflight_samples_ = 0;
-  bool stop_ = false;
-  std::string worker_error_;  /* first failure (sticky until Reset) */
+  int32_t PoolAsrThreads(int32_t asr_threads) const;
   mutable std::recursive_mutex work_mu_;
   mutable std::mutex stats_mu_;
   EngineStats published_;      /* stats_ after the last utterance */
   int32_t speakers_pub_ = 0;   /* speaker count after the last utterance */
   void PublishStats();
-  void WorkerMain();
-  void StopWorker();
   bool WorkerFailed();
   EventSink sink_;
   std::unique_ptr<OnlineSpeakerClusterer> diarizer_;
@@ -227,16 +187,6 @@ class Engine {
                      double speech_t0, double speech_t1, bool cut_end = false,
                      PreDecode* pre = nullptr);
   using Decoded = DecodedUtterance;
-  struct PreDecode {
-    std::shared_ptr<const std::vector<float>> audio;
-    Decoded whole;
-    std::exception_ptr error;
-    bool done = false;
-    std::mutex mu;
-    std::condition_variable cv;
-    /* The result (rethrows the decode's exception). */
-    const Decoded& Wait();
-  };
   void EmitFinal(const float* audio, int32_t n, double t0, double t1,
                  double speech_t0, double speech_t1, const std::string& spk,
                  const std::vector<OverlapRange>& overlaps, double base_t0,
@@ -257,6 +207,8 @@ class Engine {
   std::string ev_spk_assign_;
   std::string ev_spk_name_;
   std::string ev_spk_cands_;
+  /* last: destroyed (threads joined) before the state its steps use */
+  FinalizeQueue queue_;
 };
 
 }  // namespace sherpa_embed_asr

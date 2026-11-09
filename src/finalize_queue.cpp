@@ -1,0 +1,134 @@
+/**
+ * @file finalize_queue.cpp
+ * @brief FinalizeQueue (moved out of Engine; behaviour unchanged).
+ */
+#include "sherpa_embed_asr/finalize_queue.hpp"
+
+#include <utility>
+
+namespace sherpa_embed_asr {
+
+void FinalizeQueue::Configure(int32_t pool_size, int32_t max_pending, DecodeFn decode, ProcessFn process) {
+  Stop();
+  std::lock_guard<std::mutex> lk(mu_);
+  pool_size_ = pool_size < 0 ? 0 : pool_size;
+  max_pending_ = max_pending < 1 ? 1 : max_pending;
+  decode_ = std::move(decode);
+  process_ = std::move(process);
+}
+
+void FinalizeQueue::StartLocked() {
+  if (worker_.joinable()) return;
+  stop_ = false;
+  worker_ = std::thread(&FinalizeQueue::WorkerMain, this);
+  for (int32_t i = 0; i < pool_size_; ++i) pool_.emplace_back(&FinalizeQueue::PoolMain, this);
+}
+
+void FinalizeQueue::Submit(FinalJob job, bool predecode) {
+  std::unique_lock<std::mutex> lk(mu_);
+  StartLocked();
+  /* back-pressure (python max_pending = 32): bounded RAM, nothing dropped */
+  cv_.wait(lk, [&] { return inflight_ < max_pending_; });
+  ++inflight_;
+  inflight_samples_ += job.audio ? static_cast<int64_t>(job.audio->size()) : 0;
+  if (predecode && !pool_.empty() && job.audio) {
+    job.pre = std::make_shared<PreDecode>();
+    job.pre->audio = job.audio;
+    pool_q_.push_back(job.pre);
+    pool_cv_.notify_one();
+  }
+  jobs_.push_back(std::move(job));
+  cv_.notify_all();
+}
+
+void FinalizeQueue::PoolMain() {
+  for (;;) {
+    std::shared_ptr<PreDecode> p;
+    {
+      std::unique_lock<std::mutex> lk(mu_);
+      pool_cv_.wait(lk, [&] { return stop_ || !pool_q_.empty(); });
+      if (pool_q_.empty()) return; /* stop_ and nothing left */
+      p = std::move(pool_q_.front());
+      pool_q_.pop_front();
+    }
+    try {
+      decode_(*p);
+    } catch (...) {
+      p->error = std::current_exception();
+    }
+    {
+      std::lock_guard<std::mutex> lk(p->mu);
+      p->done = true;
+    }
+    p->cv.notify_all();
+  }
+}
+
+void FinalizeQueue::WorkerMain() {
+  for (;;) {
+    FinalJob job;
+    {
+      std::unique_lock<std::mutex> lk(mu_);
+      cv_.wait(lk, [&] { return stop_ || !jobs_.empty(); });
+      if (jobs_.empty()) return; /* stop_ and nothing left */
+      job = std::move(jobs_.front());
+      jobs_.pop_front();
+    }
+    std::string err;
+    try {
+      process_(job);
+    } catch (const std::exception& e) {
+      err = std::string("async finalization: ") + e.what();
+    } catch (...) {
+      err = "async finalization: unknown exception";
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!err.empty() && error_.empty()) error_ = err;
+    --inflight_;
+    inflight_samples_ -= job.audio ? static_cast<int64_t>(job.audio->size()) : 0;
+    cv_.notify_all();
+  }
+}
+
+void FinalizeQueue::WaitIdle() {
+  std::unique_lock<std::mutex> lk(mu_);
+  /* a host callback on the worker thread must not wait for itself */
+  if (worker_.joinable() && worker_.get_id() == std::this_thread::get_id()) return;
+  cv_.wait(lk, [&] { return inflight_ == 0; });
+}
+
+bool FinalizeQueue::Failed(std::string* error) const {
+  std::lock_guard<std::mutex> lk(mu_);
+  if (error_.empty()) return false;
+  if (error) *error = error_;
+  return true;
+}
+
+void FinalizeQueue::ClearError() {
+  std::lock_guard<std::mutex> lk(mu_);
+  error_.clear();
+}
+
+int64_t FinalizeQueue::PendingSamples() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return inflight_samples_;
+}
+
+void FinalizeQueue::Stop() {
+  {
+    std::lock_guard<std::mutex> lk(mu_);
+    stop_ = true;
+    cv_.notify_all();
+    pool_cv_.notify_all();
+  }
+  if (worker_.joinable()) {
+    if (worker_.get_id() == std::this_thread::get_id()) worker_.detach();
+    else worker_.join();
+  }
+  /* the pool exits once its queue is empty (the worker waited for all of it) */
+  for (auto& t : pool_)
+    if (t.joinable()) t.join();
+  pool_.clear();
+}
+
+}  // namespace sherpa_embed_asr
