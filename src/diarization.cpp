@@ -391,12 +391,19 @@ int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32
   if (!EmbeddingLoaded() || hi <= lo || win <= 0) return -1;
   PruneEmbedCache(stream_origin);
   const int32_t sr = opt_.sample_rate;
+  /* Phase 23: use Plan's hop grid so turn-commit embeds are cache hits in
+   * LabelSegment (pause-centred c±win never matched change_hop starts). */
+  const int32_t plan_win = static_cast<int32_t>(opt_.change_window_sec * sr);
+  const int32_t hop = std::max(1, static_cast<int32_t>(opt_.change_hop_sec * sr));
+  const int32_t use_win = plan_win > 0 ? plan_win : win;
+  std::vector<int32_t> starts;
+  if (use_win > 0 && n >= use_win) {
+    for (int32_t s = 0; s + use_win <= n; s += hop) starts.push_back(s);
+    if (!starts.empty() && starts.back() + use_win < n) starts.push_back(n - use_win);
+  }
   const std::vector<bool> mask = PauseMask(audio, n, sr, pause_sec, opt_.pause_db);
   const int32_t frame = std::max(1, static_cast<int32_t>(0.02 * sr));
   const int32_t nf = static_cast<int32_t>(mask.size());
-  auto cached = [&](int32_t start) {
-    return EmbedCached(stream_origin + start, audio + start, win);
-  };
   int32_t i = 0;
   while (i < nf) {
     if (!mask[static_cast<size_t>(i)]) {
@@ -409,11 +416,28 @@ int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32
     if (c > hi) break;
     if (c >= lo && c > after && c - win >= 0 && c + win <= n) {
       *checked = c;
-      const std::vector<float> left = cached(c - win);
-      const std::vector<float> right = cached(c);
-      if (Dot(left, right) < threshold) {
-        /* Seed only when we cut: LabelSegment/Plan runs next. */
-        SeedPlanWindows(stream_origin, audio, n, c);
+      float sim = 1.f;
+      if (!starts.empty()) {
+        std::vector<int> left, right;
+        ContextWindows(starts, c, use_win, &left, &right);
+        std::vector<std::vector<float>> w(starts.size());
+        auto fill = [&](const std::vector<int>& idx) {
+          for (int k : idx) {
+            const int32_t s = starts[static_cast<size_t>(k)];
+            w[static_cast<size_t>(k)] =
+                EmbedCached(stream_origin + s, audio + s, use_win);
+          }
+        };
+        fill(left);
+        fill(right);
+        if (!WindowsMissing(w, left) && !WindowsMissing(w, right))
+          sim = Dot(MeanNormalized(w, left), MeanNormalized(w, right));
+      } else {
+        const auto left = EmbedCached(stream_origin + c - win, audio + c - win, win);
+        const auto right = EmbedCached(stream_origin + c, audio + c, win);
+        sim = Dot(left, right);
+      }
+      if (sim < threshold) {
         *pause_lo = i * frame;
         *pause_hi = j * frame;
         return Quietest(audio, n, c, (j - i) * frame / 2, frame);

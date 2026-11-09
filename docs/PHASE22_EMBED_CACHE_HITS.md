@@ -58,6 +58,5 @@ cmake --build build -j
 
 ## 残課題
 
-- VAD 確定だけ（ターンカット無し）でも Plan が拾えるシード
-- シード窓と `pause_only` の候補カット位置のずれをさらに詰める
-- trunk 既定化 / flush 時 ERes2NetV2（Phase 21 次段の続き）
+- FindTurnCut を Plan hop 格子に揃える → [PHASE23_SPEC_OPTIMIZE.md](PHASE23_SPEC_OPTIMIZE.md) で対応
+- trunk 既定化 / flush 時 ERes2NetV2（続きは Phase 23 残課題）

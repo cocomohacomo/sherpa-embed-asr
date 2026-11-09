@@ -45,10 +45,10 @@ void L2NormalizeLocal(std::vector<float>* v) {
 const OrtApi* OrtApiOrNull() {
   const OrtApiBase* base = OrtGetApiBase();
   if (!base || !base->GetApi) return nullptr;
-  if (const OrtApi* api = base->GetApi(ORT_API_VERSION)) return api;
-  // sherpa's Windows onnxruntime.dll here is 1.24 (API 24). The vendored
-  // header asks for a newer version; the appended ABI prefix still matches.
-  return base->GetApi(24);
+  // Windows product DLL is ORT 1.24 (API 24). Ask for 24 first so GetApi
+  // does not log "requested API version [28]" when headers are newer.
+  if (const OrtApi* api = base->GetApi(24)) return api;
+  return base->GetApi(ORT_API_VERSION);
 }
 
 std::string OrtErr(const OrtApi* api, OrtStatus* st) {

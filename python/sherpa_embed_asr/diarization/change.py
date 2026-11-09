@@ -34,13 +34,25 @@ class _ChangeMixin:
 
         Pauses are quiet runs (:func:`_pause_mask`) of the open utterance
         ``audio``; a pause centred at c in [lo, hi] and later than
-        ``after`` qualifies when the ``win`` samples before and after it
-        embed with cosine < ``threshold``. Stateless (thread-safe).
+        ``after`` qualifies when Plan-style hop-grid context windows
+        (``change_window_sec`` / ``change_hop_sec``, ≤2 left/right) have
+        cosine < ``threshold`` (Phase 23; falls back to ``c±win`` if the
+        grid is empty). Stateless (thread-safe).
         Returns (cut sample or -1, last pause centre examined or ``after``,
         pause start, pause end).
         """
         if self._embedder is None or hi <= lo or win <= 0:
             return -1, after, -1, -1
+        cfg = self.config
+        plan_win = int(cfg.change_window_sec * sr)
+        hop = max(1, int(cfg.change_hop_sec * sr))
+        use_win = plan_win if plan_win > 0 else win
+        n = int(audio.size)
+        starts: list[int] = []
+        if use_win > 0 and n >= use_win:
+            starts = list(range(0, n - use_win + 1, hop))
+            if starts and starts[-1] + use_win < n:
+                starts.append(n - use_win)
         mask = _pause_mask(audio, sr, pause_sec, pause_db)
         frame = max(1, int(0.02 * sr))
         nf = int(mask.size)
@@ -57,11 +69,40 @@ class _ChangeMixin:
             c = ((i + j) // 2) * frame + frame // 2
             if c > hi:
                 break
-            if c >= lo and c > after and c - win >= 0 and c + win <= audio.size:
+            if c >= lo and c > after and c - win >= 0 and c + win <= n:
                 checked = c
-                left = self._cached_window(audio, c - win, win, cache)
-                right = self._cached_window(audio, c, win, cache)
-                if float(np.dot(left, right)) < threshold:
+                if starts:
+                    left = [k for k, s in enumerate(starts) if s + use_win <= c][-2:]
+                    right = [k for k, s in enumerate(starts) if s >= c][:2]
+                    if left and right:
+                        lv = _l2_normalize(
+                            np.stack(
+                                [
+                                    self._cached_window(
+                                        audio, starts[k], use_win, cache
+                                    )
+                                    for k in left
+                                ]
+                            ).mean(axis=0)
+                        )
+                        rv = _l2_normalize(
+                            np.stack(
+                                [
+                                    self._cached_window(
+                                        audio, starts[k], use_win, cache
+                                    )
+                                    for k in right
+                                ]
+                            ).mean(axis=0)
+                        )
+                        sim = float(np.dot(lv, rv))
+                    else:
+                        sim = 1.0
+                else:
+                    left = self._cached_window(audio, c - win, win, cache)
+                    right = self._cached_window(audio, c, win, cache)
+                    sim = float(np.dot(left, right))
+                if sim < threshold:
                     radius = (j - i) * frame // 2
                     cut = _quietest(audio, c, radius, frame)
                     return cut, checked, i * frame, j * frame
