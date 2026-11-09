@@ -213,7 +213,7 @@ R0 / R1 の後、残りを次の順で進める。Phase 21〜25 の「残課題�
 | 4 | **trunk share の meet00 DER を host 並みに** | 精度 | PHASE24 残課題、PHASE21 次段 | 境界クロップ（cos≈0.97）の影響。trunk 既定化で時間加重 DER が +0.020 |
 | 5 | **R4: オプション表の単一ソース化** | 保守性 | 本書 R4 | 今回 `ParseNumber` で厳密化したが、分岐の連鎖は残っている |
 | 6 | flush 時 ERes2NetV2 | 精度 | PHASE22/23 残課題、PHASE21 P6 | 履歴に PCM が無く大きい変更。2〜4 の後 |
-| 7 | ノイズ耐性（前処理デノイズ／ASR 換装） | 精度 | 本依頼 | [NOISE_ROBUSTNESS.md](NOISE_ROBUSTNESS.md) の評価結果に従う |
+| 7 | ASR 経路の改善（cpCER・声紋登録・ホットワード反映・確定ワーカー複数化） | 精度・速度 | 本依頼 | [ASR_PATH_PLAN.md](ASR_PATH_PLAN.md)。デノイズ前処理と SenseVoice 換装は評価の結果除外 |
 
 見送り（出典どおり）: CAM++ INT8 埋め込み（PHASE21: 速度・DER とも不通過）。
 
