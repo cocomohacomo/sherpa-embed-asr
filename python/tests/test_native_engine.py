@@ -41,7 +41,8 @@ READY = (
     and (REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx").is_file()
     and importlib.util.find_spec("sherpa_onnx") is not None
 )
-DROP = {"rtf", "wall_sec", "provider_used", "audio_sec", "warning"}
+# t0_unix / t1_unix: wall clock of the run (A3), native only and different per run
+DROP = {"rtf", "wall_sec", "provider_used", "audio_sec", "warning", "t0_unix", "t1_unix"}
 
 
 CHILD_ENV = "SHERPA_EMBED_ASR_TEST_CHILD"
