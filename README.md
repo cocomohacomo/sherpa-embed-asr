@@ -32,6 +32,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - **Phase 21**: RTF — 埋め込みキャッシュ（P0/P1）・CAM++ 共有トランク opt-in（P2）・diar∥ASR（P3）・変化点なし seg 間引き + CAM++ INT8 準備（P4）([docs/PHASE21_RTF_EMBED_CACHE.md](docs/PHASE21_RTF_EMBED_CACHE.md))
 - **Phase 22**: 埋め込みキャッシュのヒット — FindTurnCut から Plan の hop 格子をシード ([docs/PHASE22_EMBED_CACHE_HITS.md](docs/PHASE22_EMBED_CACHE_HITS.md))
 - **Refactor R0/R1**: スレッド安全な埋め込みキャッシュ・C ABI 強化・CI 緑化 ([docs/REFACTOR_PLAN.md](docs/REFACTOR_PLAN.md))
+- **リファクタ R2〜R5・ASR プール**: e2e RTF −28%（DER / CER 同一）、改善・悪化の判定 ([docs/REFACTOR_REPORT.md](docs/REFACTOR_REPORT.md))、文脈補正の方式検討 ([docs/CONTEXT_CORRECTION.md](docs/CONTEXT_CORRECTION.md))
 - **ASR 経路の計画**: Zipformer 既定。デノイズ前処理と SenseVoice 換装は評価で除外、cpCER・声紋登録・ホットワード反映・確定ワーカー複数化 ([docs/ASR_PATH_PLAN.md](docs/ASR_PATH_PLAN.md))
 
 ## Quick start

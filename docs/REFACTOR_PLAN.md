@@ -203,6 +203,8 @@ Engine (façade: ABI 状態, last_error, callback 登録)
 
 ## 5. 次のリファクタ候補（Cursor 執筆の Phase ドキュメントの残課題を統合）
 
+> 1〜3・5 と R2〜R5 は実施済み。改善・悪化の判定は [REFACTOR_REPORT.md](REFACTOR_REPORT.md)。
+
 R0 / R1 の後、残りを次の順で進める。Phase 21〜25 の「残課題」「次段」と `ENGINE.md` の「未対応」を出典として併記する。
 
 | 順 | 候補 | 種別 | 出典 | 理由 |

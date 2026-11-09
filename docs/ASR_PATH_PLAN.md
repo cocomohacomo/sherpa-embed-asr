@@ -132,6 +132,9 @@ Phase 25 プランの具体化。既にある信号: トークンの対数確率
 
 ## 5. ASR ライブラリの完全 DLL 化による速度改善
 
+> **実施済み（2026-11-09）**: 確定ワーカー複数化（ASR プール）で e2e RTF −30%、DER・CER 同一。
+> 他の施策の判定は [REFACTOR_REPORT.md](REFACTOR_REPORT.md)。§4 の検出器・候補生成は [CONTEXT_CORRECTION.md](CONTEXT_CORRECTION.md)。
+
 ### 現状の時間配分（今回の実測、JVNV 会議 6 本・この機械）
 
 | 項目 | RTF |
