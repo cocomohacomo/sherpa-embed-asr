@@ -7,8 +7,43 @@
 namespace sherpa_embed_asr {
 
 std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
-                           std::vector<float>* char_times, std::vector<AsrToken>* tokens) {
+                           std::vector<float>* char_times, std::vector<AsrToken>* tokens, bool partial) {
+  const double lead = std::max(0.0, impl_->opt.asr_lead_pad_sec);
+  const double tail = std::max(0.0, impl_->opt.asr_tail_pad_sec);
+  double gap = 0.0;
+  std::string text = RunAsrOnce(audio, n, lead, tail, wall_sec, char_times, tokens, &gap);
+  /* Deletion guard (docs/CER_TARGET.md): the decoder can drop a whole
+   * phrase of a final — at its start when the cut lands in speech (no token
+   * for seconds) or all of it when the cut ends right after speech (far
+   * too few characters). Such a final is decoded again with more silence
+   * around it; the longer text wins. */
+  const double sec = static_cast<double>(n) / kSampleRate;
+  const double min_cps = impl_->opt.asr_redecode_min_cps;
+  const double max_gap = impl_->opt.asr_redecode_gap_sec;
+  const bool sparse = min_cps > 0.0 && sec >= 1.5 && ShortTextLength(text) < min_cps * sec;
+  const bool hole = max_gap > 0.0 && gap >= max_gap;
+  if (!partial && (sparse || hole)) {
+    double wall2 = 0.0, gap2 = 0.0;
+    std::vector<float> times2;
+    std::vector<AsrToken> tokens2;
+    std::string text2 = RunAsrOnce(audio, n, std::max(lead, 1.0), tail + 0.3, &wall2, char_times ? &times2 : nullptr,
+                                   tokens ? &tokens2 : nullptr, &gap2);
+    *wall_sec += wall2;
+    ++stats_redecodes_;
+    if (ShortTextLength(text2) > ShortTextLength(text)) {
+      text.swap(text2);
+      if (char_times) char_times->swap(times2);
+      if (tokens) tokens->swap(tokens2);
+    }
+  }
+  return text;
+}
+
+std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_opt, double tail_sec,
+                               double* wall_sec, std::vector<float>* char_times, std::vector<AsrToken>* tokens,
+                               double* max_gap) {
   if (tokens) tokens->clear();
+  if (max_gap) *max_gap = 0.0;
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   (void)audio;
   (void)n;
@@ -25,15 +60,16 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
     audio = padded.data();
     n = min_len;
   }
-  const int32_t lead_n =
-      static_cast<int32_t>(impl_->opt.asr_lead_pad_sec * kSampleRate + 0.5);
+  const int32_t lead_n = static_cast<int32_t>(lead_sec_opt * kSampleRate + 0.5);
   const float lead_sec = static_cast<float>(lead_n) / static_cast<float>(kSampleRate);
+  const int32_t tail_n = static_cast<int32_t>(tail_sec * kSampleRate + 0.5);
   std::vector<float> lead_padded;
-  if (lead_n > 0) {
+  if (lead_n > 0 || tail_n > 0) {
     lead_padded.assign(static_cast<size_t>(lead_n), 0.f);
     lead_padded.insert(lead_padded.end(), audio, audio + n);
+    lead_padded.resize(lead_padded.size() + static_cast<size_t>(tail_n), 0.f);
     audio = lead_padded.data();
-    n += lead_n;
+    n += lead_n + tail_n;
   }
   const auto w0 = std::chrono::steady_clock::now();
   const SherpaOnnxOfflineStream* stream =
@@ -45,6 +81,18 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
   SherpaOnnxDecodeOfflineStream(impl_->recognizer, stream);
   const SherpaOnnxOfflineRecognizerResult* r = SherpaOnnxGetOfflineStreamResult(stream);
   std::string text = (r && r->text) ? r->text : "";
+  if (max_gap && r && r->timestamps && r->count > 0) {
+    /* stretches without a token: between tokens and after the last one
+     * (the start is not counted: speech may begin late in the segment) */
+    const double audio_end = static_cast<double>(n - tail_n) / kSampleRate;
+    double prev = std::max(0.0, static_cast<double>(r->timestamps[0]));
+    for (int32_t i = 1; i < r->count; ++i) {
+      const double t = static_cast<double>(r->timestamps[i]);
+      *max_gap = std::max(*max_gap, t - prev);
+      prev = t;
+    }
+    *max_gap = std::max(*max_gap, audio_end - prev - 0.5); /* the last token's own length */
+  }
   bool dropped = false;
 #if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
   if (r && r->ys_log_probs && r->count > 0 && impl_->opt.short_text_min_logprob < 0.0 &&
@@ -132,6 +180,7 @@ std::vector<AsrToken> Engine::Redecode(const std::vector<float>& audio, const st
   x.insert(x.end(), audio.begin(), audio.end());
   const size_t min_len = static_cast<size_t>(lead_n) + static_cast<size_t>(0.3 * kSampleRate);
   if (x.size() < min_len) x.resize(min_len, 0.f);
+  x.resize(x.size() + static_cast<size_t>(std::max(0.0, impl_->opt.asr_tail_pad_sec) * kSampleRate + 0.5), 0.f);
   /* sherpa drops the whole list on one phrase it cannot encode: keep the
    * lines whose characters are all ASR tokens */
   std::string hot;

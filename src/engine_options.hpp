@@ -40,6 +40,15 @@ struct EngineOptionsNative {
    * phrase of segments that start right at speech (python asr_lead_pad_sec,
    * docs/ASR_LEAD_PAD.md). Char times are shifted back. 0 = off. */
   double asr_lead_pad_sec{};
+  /* Zeros appended to every ASR input: a segment cut right after speech can
+   * lose most of its text without trailing frames (docs/CER_TARGET.md). */
+  double asr_tail_pad_sec{};
+  /* A final with fewer plain chars than this per second of audio (>= 1.5 s)
+   * is decoded again with 0.3 s more trailing silence; 0 = off. */
+  double asr_redecode_min_cps{};
+  /* ... or with a stretch of at least this many seconds without a token
+   * (a dropped phrase); 0 = off. */
+  double asr_redecode_gap_sec{};
   int punctuation{}; /* 0 off, 1 rule, 2 model (falls back to rule) */
   std::string punct_model{}; /* Phase 18 (CC0 alt: punct_ja_cv.tsv) */
   std::string root; /* install root ("" → discover) */

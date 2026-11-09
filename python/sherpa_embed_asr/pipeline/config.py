@@ -202,6 +202,10 @@ class AsrHarnessConfig:
     # 0.2-1.0 s cut deletions ~5x on JSUT (docs/ASR_LEAD_PAD.md). Character
     # times are shifted back, so diarization / punctuation are unaffected.
     asr_lead_pad_sec: float
+    # Zeros appended to every ASR input (seconds). A segment cut right after
+    # speech (commit cuts) can lose most of its text without trailing
+    # frames (docs/CER_TARGET.md).
+    asr_tail_pad_sec: float
     # Phase 16: commit the open utterance at a short pause (>= 0.15 s,
     # below VAD min_silence) when the voice changes across it (needs the
     # embedding model; language independent). Meeting turns separated by

@@ -56,6 +56,9 @@ class DecodeMixin:
         lead = lead_n / sr
         if lead_n > 0:
             audio = np.concatenate([np.zeros(lead_n, dtype=np.float32), audio])
+        tail_n = int(round(max(0.0, float(getattr(self.config, "asr_tail_pad_sec", 0.0))) * sr))
+        if tail_n > 0:
+            audio = np.concatenate([audio, np.zeros(tail_n, dtype=np.float32)])
         times: Optional[list[float]] = None
         tokens: Optional[list[tuple[str, float, Optional[float]]]] = None
         with WallTimer() as timer:

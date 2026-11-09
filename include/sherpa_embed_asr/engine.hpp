@@ -193,6 +193,7 @@ class Engine {
   std::string last_polish_error_;
   std::unique_ptr<CorrectionRuntime> correction_;
   int64_t correction_id_ = 0;
+  std::atomic<int64_t> stats_redecodes_{0}; /* low-density finals decoded again */
   bool WantTokens() const;
   bool InitCorrection(const std::string& model, std::string* why);
 
@@ -227,7 +228,11 @@ class Engine {
    * dropped or the model gives no timestamps). */
   std::string RunAsr(const float* audio, int32_t n, double* wall_sec,
                      std::vector<float>* char_times = nullptr,
-                     std::vector<AsrToken>* tokens = nullptr);
+                     std::vector<AsrToken>* tokens = nullptr, bool partial = false);
+  /* One decode with lead_sec / tail_sec of zeros around the audio;
+   * *max_gap = longest stretch without a token (s, from the audio start). */
+  std::string RunAsrOnce(const float* audio, int32_t n, double lead_sec, double tail_sec, double* wall_sec,
+                         std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* max_gap);
   void MaybeEarlyCommit(int64_t end);
   /* Forced VAD cut at max_speech_sec (python _limit_vad_segment). */
   void LimitVadSegment(bool detected);
