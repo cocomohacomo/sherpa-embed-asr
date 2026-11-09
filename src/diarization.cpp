@@ -830,7 +830,9 @@ void OnlineSpeakerClusterer::ApplyRelabel(const std::vector<RelabelSegment>& seg
   const float mem = static_cast<float>(std::max(1, opt_.speaker_memory));
   for (size_t k = 0; k < order.size(); ++k) {
     if (!has_sum[k]) continue;
-    std::vector<float> cent(sums[k].begin(), sums[k].end());
+    std::vector<float> cent;
+    cent.reserve(sums[k].size());
+    for (double x : sums[k]) cent.push_back(static_cast<float>(x));
     L2Normalize(&cent);
     const int i = IndexOf(order[k]);
     if (i < 0) {

@@ -90,7 +90,10 @@ bool LoadBetaJson(const std::string& path, double beta[4], std::string* err) {
 }
 
 std::vector<float> ToFloat(const std::vector<double>& v) {
-  return std::vector<float>(v.begin(), v.end());
+  std::vector<float> out;
+  out.reserve(v.size());
+  for (double x : v) out.push_back(static_cast<float>(x));
+  return out;
 }
 
 std::vector<double> ToDouble(const std::vector<float>& v) {
