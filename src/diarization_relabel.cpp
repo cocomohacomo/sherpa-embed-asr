@@ -1,0 +1,417 @@
+/**
+ * @file diarization_relabel.cpp
+ * @brief Session relabeling: history, offline re-clustering, live relabel.
+ *        (split from diarization.cpp; python/sherpa_embed_asr/diarization/).
+ */
+#include "diarization_internal.hpp"
+
+namespace sherpa_embed_asr {
+using namespace diar_detail;  // NOLINT
+
+void OnlineSpeakerClusterer::Record(const std::vector<float>& emb, double t0, double t1,
+                                    const std::string& spk) {
+  if (emb.empty() || static_cast<int32_t>(history_.size()) >= opt_.relabel_max_items) return;
+  /* python: l2(float32) then float64 */
+  std::vector<float> ef = emb;
+  L2Normalize(&ef);
+  std::vector<double> e(ef.begin(), ef.end());
+  int32_t micro = -1;
+  if (t1 - t0 >= opt_.relabel_min_sec) {
+    double best = -2.0;
+    int32_t best_k = -1;
+    for (size_t k = 0; k < micro_.size(); ++k) {
+      double nn = 0.0, d = 0.0;
+      for (size_t i = 0; i < e.size(); ++i) {
+        nn += micro_[k][i] * micro_[k][i];
+        d += e[i] * micro_[k][i];
+      }
+      const double v = d / std::sqrt(nn);
+      if (v > best) {
+        best = v;
+        best_k = static_cast<int32_t>(k);
+      }
+    }
+    if (best_k >= 0 && best >= opt_.relabel_micro_threshold) {
+      for (size_t i = 0; i < e.size(); ++i) micro_[static_cast<size_t>(best_k)][i] += e[i];
+      micro = best_k;
+    } else {
+      micro_.push_back(e);
+      micro = static_cast<int32_t>(micro_.size()) - 1;
+    }
+  }
+  if (micro >= 0) {
+    const double w = std::max(1e-3, t1 - t0);
+    if (mu_sum_.size() != e.size()) {
+      mu_sum_.assign(e.size(), 0.0);
+      mu_w_ = 0.0;
+      mu_n_ = 0;
+    }
+    for (size_t i = 0; i < e.size(); ++i) mu_sum_[i] += w * e[i];
+    mu_w_ += w;
+    ++mu_n_;
+  }
+  history_.push_back({t0, t1, std::move(e), spk, micro, spk});
+}
+
+namespace {
+/* python RELABEL_K_MIN_SEC / RELABEL_K_SHARE */
+constexpr double kRelabelKMinSec = 3.0;
+constexpr double kRelabelKShare = 0.02;
+}  // namespace
+
+std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers, bool live) {
+  size_t k = num_speakers > 0 ? static_cast<size_t>(num_speakers) : 0;
+  std::vector<RelabelSegment> out;
+  if (history_.empty()) return out;
+  /* groups follow micro order (micro clusters are never empty) */
+  const size_t m = micro_.size();
+  std::vector<std::vector<size_t>> groups(m);
+  for (size_t i = 0; i < history_.size(); ++i)
+    if (history_[i].micro >= 0) groups[static_cast<size_t>(history_[i].micro)].push_back(i);
+  if (m == 0) {
+    for (const auto& h : history_) out.push_back({h.t0, h.t1, h.spk, h.current});
+    return out;
+  }
+  auto dot = [](const std::vector<double>& a, const std::vector<double>& b) {
+    double s = 0.0;
+    for (size_t i = 0; i < a.size(); ++i) s += a[i] * b[i];
+    return s;
+  };
+  const size_t dim0 = history_[groups[0][0]].emb.size();
+  /* per-piece vectors: as recorded, or session-centred (python
+   * _relabel_vectors); centring needs one embedding dimension. */
+  bool center = opt_.relabel_center;
+  for (const auto& h : history_)
+    if (h.emb.size() != dim0) center = false;
+  std::vector<std::vector<double>> vec;
+  vec.reserve(history_.size());
+  if (center) {
+    std::vector<double> mu(dim0, 0.0);
+    double wsum = 0.0;
+    for (const auto& h : history_) {
+      if (h.micro < 0) continue;
+      const double w = std::max(1e-3, h.t1 - h.t0);
+      for (size_t d = 0; d < dim0; ++d) mu[d] += w * h.emb[d];
+      wsum += w;
+    }
+    for (double& x : mu) x /= wsum;
+    for (const auto& h : history_) {
+      std::vector<double> v(dim0);
+      double nn = 0.0;
+      for (size_t d = 0; d < dim0; ++d) {
+        v[d] = h.emb[d] - mu[d];
+        nn += v[d] * v[d];
+      }
+      nn = std::sqrt(nn) + 1e-12;
+      for (double& x : v) x /= nn;
+      vec.push_back(std::move(v));
+    }
+  } else {
+    for (const auto& h : history_) vec.push_back(h.emb);
+  }
+  /* average linkage from micro-cluster sums (python: M @ M.T) */
+  std::vector<std::vector<double>> sums;
+  if (center) {
+    sums.assign(m, std::vector<double>(dim0, 0.0));
+    for (size_t g = 0; g < m; ++g)
+      for (size_t i : groups[g])
+        for (size_t d = 0; d < dim0; ++d) sums[g][d] += vec[i][d];
+  }
+  const std::vector<std::vector<double>>& M = center ? sums : micro_;
+  /* python _relabel_assign: cluster per history item, automatic (k = 0) or
+   * k speakers → n_cl */
+  auto cluster = [&](const size_t k, std::vector<int32_t>* assign_out) -> size_t {
+    const double merge_thr = center ? opt_.relabel_center_threshold : opt_.relabel_threshold;
+    std::vector<std::vector<double>> B(m, std::vector<double>(m, 0.0));
+    for (size_t a = 0; a < m; ++a)
+      for (size_t b = 0; b < m; ++b) B[a][b] = dot(M[a], M[b]);
+    std::vector<double> sizes(m);
+    for (size_t a = 0; a < m; ++a) sizes[a] = static_cast<double>(groups[a].size());
+    std::vector<size_t> alive(m);
+    for (size_t a = 0; a < m; ++a) alive[a] = a;
+    std::vector<std::vector<size_t>> members(m);
+    for (size_t a = 0; a < m; ++a) members[a] = {a};
+    /* python _relabel_merge_k: with a speaker count, merge (no threshold)
+     * until no more than k clusters are big; small ones follow. */
+    std::vector<double> cdur(m, 0.0);
+    double big_sec = 0.0;
+    if (k > 0) {
+      double total = 0.0;
+      for (size_t g = 0; g < m; ++g) {
+        for (size_t i : groups[g]) cdur[g] += history_[i].t1 - history_[i].t0;
+        total += cdur[g];
+      }
+      big_sec = std::max(kRelabelKMinSec, kRelabelKShare * total);
+    }
+    auto n_big = [&]() {
+      size_t n = 0;
+      for (size_t a : alive) n += cdur[a] >= big_sec ? 1 : 0;
+      return n;
+    };
+    while (k > 0 ? (alive.size() > k && n_big() > k) : alive.size() > 1) {
+      double best = -9.0;
+      size_t ba = 0, bb = 0;
+      for (size_t x = 0; x < alive.size(); ++x)
+        for (size_t y = x + 1; y < alive.size(); ++y) {
+          const size_t a = alive[x], b = alive[y];
+          const double v = B[a][b] / (sizes[a] * sizes[b]);
+          if (v > best) {
+            best = v;
+            ba = a;
+            bb = b;
+          }
+        }
+      if (k == 0 && best < merge_thr) break;
+      for (size_t q = 0; q < m; ++q) B[ba][q] += B[bb][q];
+      for (size_t q = 0; q < m; ++q) B[q][ba] += B[q][bb];
+      sizes[ba] += sizes[bb];
+      cdur[ba] += cdur[bb];
+      members[ba].insert(members[ba].end(), members[bb].begin(), members[bb].end());
+      members[bb].clear();
+      alive.erase(std::find(alive.begin(), alive.end(), bb));
+    }
+    std::vector<int32_t> cluster_of(m, 0);
+    if (k > 0) {
+      /* the k largest clusters keep a slot; the others join the most similar */
+      std::vector<size_t> keep = alive;
+      std::sort(keep.begin(), keep.end(), [&](size_t a, size_t b) {
+        if (cdur[a] != cdur[b]) return cdur[a] > cdur[b];
+        return a < b;
+      });
+      keep.resize(std::min(keep.size(), std::max<size_t>(1, k)));
+      std::sort(keep.begin(), keep.end());
+      for (size_t c = 0; c < keep.size(); ++c)
+        for (size_t g : members[keep[c]]) cluster_of[g] = static_cast<int32_t>(c);
+      for (size_t a : alive) {
+        if (std::find(keep.begin(), keep.end(), a) != keep.end()) continue;
+        int32_t bc = 0;
+        double bv = -9.0;
+        for (size_t c = 0; c < keep.size(); ++c) {
+          const double v = B[a][keep[c]] / (sizes[a] * sizes[keep[c]]);
+          if (v > bv) {
+            bv = v;
+            bc = static_cast<int32_t>(c);
+          }
+        }
+        for (size_t g : members[a]) cluster_of[g] = bc;
+      }
+      alive = keep;
+    } else {
+      for (size_t c = 0; c < alive.size(); ++c)
+        for (size_t g : members[alive[c]]) cluster_of[g] = static_cast<int32_t>(c);
+    }
+    const size_t n_cl = alive.size();
+    const size_t dim = history_[groups[0][0]].emb.size();
+    std::vector<std::vector<double>> cent(n_cl, std::vector<double>(dim, 0.0));
+    for (size_t g = 0; g < m; ++g)
+      for (size_t i : groups[g])
+        for (size_t d = 0; d < dim; ++d) cent[static_cast<size_t>(cluster_of[g])][d] += vec[i][d];
+    for (auto& c : cent) {
+      double nn = 0.0;
+      for (double x : c) nn += x * x;
+      nn = std::sqrt(nn) + 1e-12;
+      for (double& x : c) x /= nn;
+    }
+    /* short pieces follow where their live id went (by long-piece speech) */
+    std::vector<std::pair<std::string, std::vector<double>>> follow;
+    for (const auto& h : history_) {
+      if (h.micro < 0) continue;
+      const int32_t c = cluster_of[static_cast<size_t>(h.micro)];
+      auto it = std::find_if(follow.begin(), follow.end(), [&](const auto& f) { return f.first == h.current; });
+      if (it == follow.end()) {
+        follow.push_back({h.current, std::vector<double>(n_cl, 0.0)});
+        it = follow.end() - 1;
+      }
+      it->second[static_cast<size_t>(c)] += h.t1 - h.t0;
+    }
+    auto target_of = [&](const std::string& spk) -> int32_t {
+      for (const auto& f : follow) {
+        if (f.first != spk) continue;
+        int32_t best = -1;
+        double bv = -1.0;
+        for (size_t c = 0; c < f.second.size(); ++c)
+          if (f.second[c] > 0.0 && f.second[c] > bv) {
+            bv = f.second[c];
+            best = static_cast<int32_t>(c);
+          }
+        return best;
+      }
+      return -1;
+    };
+    std::vector<int32_t> assign(history_.size());
+    for (size_t i = 0; i < history_.size(); ++i) {
+      const auto& h = history_[i];
+      const int32_t tgt = (h.micro < 0 && opt_.relabel_short_follow) ? target_of(h.current) : -1;
+      if (h.micro >= 0) {
+        assign[i] = cluster_of[static_cast<size_t>(h.micro)];
+      } else if (tgt >= 0) {
+        assign[i] = tgt;
+      } else {
+        int32_t bi = 0;
+        double bv = -1e300;
+        for (size_t c = 0; c < n_cl; ++c) {
+          const double v = vec[i].size() == dim ? dot(cent[c], vec[i]) : -1e300;
+          if (v > bv) {
+            bv = v;
+            bi = static_cast<int32_t>(c);
+          }
+        }
+        assign[i] = bi;
+      }
+    }
+    /* python relabel_absorb_share: small clusters go to the nearest large one */
+    if (opt_.relabel_absorb_share > 0 && k == 0 && !live) { /* final pass only */
+      std::vector<double> size(n_cl, 0.0);
+      for (size_t i = 0; i < history_.size(); ++i) size[static_cast<size_t>(assign[i])] += history_[i].t1 - history_[i].t0;
+      double all = 0.0;
+      for (double v : size) all += v;
+      const double floor_sec = opt_.relabel_absorb_share * all;
+      std::vector<size_t> major;
+      for (size_t c = 0; c < n_cl; ++c)
+        if (size[c] >= floor_sec) major.push_back(c);
+      if (!major.empty()) {
+        std::vector<int32_t> into(n_cl);
+        for (size_t c = 0; c < n_cl; ++c) {
+          if (std::find(major.begin(), major.end(), c) != major.end()) {
+            into[c] = static_cast<int32_t>(c);
+            continue;
+          }
+          size_t best = major[0];
+          double bv = -1e300;
+          for (size_t mj : major) {
+            const double v = dot(cent[c], cent[mj]);
+            if (v > bv || (v == bv && mj < best)) { /* python max(key=(sim, -m)) */
+              bv = v;
+              best = mj;
+            }
+          }
+          into[c] = static_cast<int32_t>(best);
+        }
+        for (auto& a : assign) a = into[static_cast<size_t>(a)];
+      }
+    }
+    *assign_out = std::move(assign);
+    return n_cl;
+  };
+  /* python _relabel_names: label per history item; commit = false counts
+   * only (placeholders for new clusters, no id used up) */
+  auto label_all = [&](const std::vector<int32_t>& assign, const size_t n_cl, const size_t k,
+                       const bool commit) -> std::vector<std::string> {
+    /* cluster -> id: keep the online id sharing the most speech (one-to-one) */
+    std::vector<std::pair<std::pair<int32_t, std::string>, double>> share;
+    for (size_t i = 0; i < history_.size(); ++i) {
+      const std::pair<int32_t, std::string> key{assign[i], history_[i].current};
+      auto it = std::find_if(share.begin(), share.end(), [&](const auto& s) { return s.first == key; });
+      if (it == share.end()) share.push_back({key, history_[i].t1 - history_[i].t0});
+      else it->second += history_[i].t1 - history_[i].t0;
+    }
+    std::sort(share.begin(), share.end(), [](const auto& a, const auto& b) {
+      if (a.second != b.second) return a.second > b.second;
+      if (a.first.first != b.first.first) return a.first.first < b.first.first;
+      return a.first.second < b.first.second;
+    });
+    std::vector<std::string> names(n_cl);
+    std::vector<std::string> used;
+    for (const auto& s : share) {
+      const size_t c = static_cast<size_t>(s.first.first);
+      if (!names[c].empty() || std::find(used.begin(), used.end(), s.first.second) != used.end()) continue;
+      names[c] = s.first.second;
+      used.push_back(s.first.second);
+    }
+    /* a cluster may only introduce a new speaker with enough speech */
+    std::vector<double> total(n_cl, 0.0);
+    for (size_t i = 0; i < history_.size(); ++i)
+      total[static_cast<size_t>(assign[i])] += history_[i].t1 - history_[i].t0;
+    for (size_t c = 0; c < n_cl; ++c)
+      if (names[c].empty() && (k > 0 || total[c] >= opt_.relabel_min_cluster_sec))
+        names[c] = commit ? "spk_" + std::to_string(next_id_++) : std::string(1, '\0') + "new" + std::to_string(c);
+    std::vector<std::string> labels(history_.size());
+    for (size_t i = 0; i < history_.size(); ++i) {
+      const std::string& nm = names[static_cast<size_t>(assign[i])];
+      labels[i] = nm.empty() ? history_[i].current : nm;
+    }
+    return labels;
+  };
+  std::vector<int32_t> assign;
+  size_t n_cl = cluster(0, &assign);
+  if (k > 0) {
+    std::vector<std::string> labels = label_all(assign, n_cl, 0, false);
+    std::sort(labels.begin(), labels.end());
+    labels.erase(std::unique(labels.begin(), labels.end()), labels.end());
+    if (labels.size() == k) k = 0; /* the automatic result already has k speakers: keep it */
+    else n_cl = cluster(k, &assign);
+  }
+  const std::vector<std::string> labels = label_all(assign, n_cl, k, true);
+  for (size_t i = 0; i < history_.size(); ++i)
+    out.push_back({history_[i].t0, history_[i].t1, history_[i].spk, labels[i]});
+  return out;
+}
+
+bool OnlineSpeakerClusterer::MaybeLiveRelabel(double t_now, std::vector<RelabelSegment>* out) {
+  if (opt_.live_relabel_sec <= 0 || t_now - last_live_relabel_ < opt_.live_relabel_sec) return false;
+  int32_t long_pieces = 0;
+  for (const auto& h : history_) long_pieces += h.micro >= 0 ? 1 : 0;
+  if (long_pieces < opt_.live_relabel_min_pieces) return false;
+  last_live_relabel_ = t_now;
+  *out = Relabel(0, true);
+  ApplyRelabel(*out);
+  return true;
+}
+
+void OnlineSpeakerClusterer::ApplyRelabel(const std::vector<RelabelSegment>& segs) {
+  std::vector<std::string> order;
+  std::vector<std::vector<double>> sums;
+  std::vector<double> dur, last;
+  std::vector<bool> has_sum;
+  auto idx = [&](const std::string& id) -> size_t {
+    for (size_t i = 0; i < order.size(); ++i)
+      if (order[i] == id) return i;
+    order.push_back(id);
+    sums.emplace_back();
+    dur.push_back(0.0);
+    last.push_back(-1e9);
+    has_sum.push_back(false);
+    return order.size() - 1;
+  };
+  for (size_t i = 0; i < history_.size() && i < segs.size(); ++i) {
+    HistoryItem& h = history_[i];
+    h.current = segs[i].to;
+    const size_t k = idx(h.current);
+    last[k] = std::max(last[k], h.t1);
+    if (h.micro >= 0) {
+      if (!has_sum[k]) {
+        sums[k].assign(h.emb.size(), 0.0);
+        has_sum[k] = true;
+      }
+      for (size_t d = 0; d < h.emb.size(); ++d) sums[k][d] += h.emb[d];
+      dur[k] += h.t1 - h.t0;
+    }
+  }
+  const float mem = static_cast<float>(std::max(1, opt_.speaker_memory));
+  for (size_t k = 0; k < order.size(); ++k) {
+    if (!has_sum[k]) continue;
+    std::vector<float> cent;
+    cent.reserve(sums[k].size());
+    for (double x : sums[k]) cent.push_back(static_cast<float>(x));
+    L2Normalize(&cent);
+    const int i = IndexOf(order[k]);
+    if (i < 0) {
+      Prototype p;
+      p.spk_id = order[k];
+      p.centroid = cent;
+      p.weight = 1.f;
+      p.last_end = last[k];
+      p.touch = ++touch_;
+      prototypes_.push_back(std::move(p));
+    }
+    Prototype& p = prototypes_[static_cast<size_t>(i < 0 ? static_cast<int>(prototypes_.size()) - 1 : i)];
+    p.centroid = cent;
+    p.weight = std::min(static_cast<float>(dur[k]), mem);
+    p.last_end = std::max(p.last_end, last[k]);
+  }
+  if (!history_.empty()) last_spk_ = history_.back().current;
+  for (auto& p : prototypes_) p.retractable = false; /* ids / centroids rebuilt */
+  EnforceSoftCap();
+}
+
+}  // namespace sherpa_embed_asr

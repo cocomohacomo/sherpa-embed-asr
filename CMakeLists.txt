@@ -67,6 +67,9 @@ add_library(sherpa_embed_asr SHARED
   src/llm_context.cpp
   src/config.cpp
   src/diarization.cpp
+  src/diarization_turncut.cpp
+  src/diarization_relabel.cpp
+  src/diarization_segment.cpp
   src/campplus_trunk.cpp
   src/voiceprint.cpp
   src/voiceprint_bundle.cpp

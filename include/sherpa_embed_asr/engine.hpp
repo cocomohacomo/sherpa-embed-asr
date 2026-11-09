@@ -66,6 +66,18 @@ struct EngineStats {
   double pool_wait_sec = 0.0;
 };
 
+/*
+ * Threads (parallel_workers != 1):
+ *  - push thread (push_pcm's caller): VAD, partials, the commit policies
+ *    (early / turn / sentence) and Impl's StreamState. The turn-cut search
+ *    stays here because a cut moves the stream position at once; it only
+ *    reads the diarizer (const) and its EmbedCache (locked).
+ *  - ASR pool (pool_size_ threads): RunAsr on queued utterances, nothing else.
+ *  - finalization worker: labeling (diarizer state), split / retract,
+ *    EmitFinal, transcript, stats_ — under WorkLock, in stream order.
+ *  - polish worker: LLM requests; events through EventSink.
+ * Host calls that read worker state take WorkLock (or the published copy).
+ */
 class Engine {
  public:
   Engine();
