@@ -51,10 +51,17 @@ DEN = REPO / "models" / "denoise"
 
 
 # ---------------------------------------------------------------- data ----
-def load_corpus(cache: Path, count: int) -> list[dict]:
+def load_corpus(cache: Path, count: int) -> tuple[list[dict], list[dict]]:
+    """ReazonSpeech (``manifest.jsonl``: id/path/text) or JVNV (``manifest.json``:
+    wav/text/ok). Returns (first ``count`` utterances, all of them as babble pool)."""
     import soundfile as sf
 
-    rows = [json.loads(x) for x in (cache / "manifest.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    if (cache / "manifest.jsonl").exists():
+        rows = [json.loads(x) for x in (cache / "manifest.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+        rows = [{"id": r["id"], "path": r["path"], "text": r["text"]} for r in rows]
+    else:
+        rows = [r for r in json.loads((cache / "manifest.json").read_text(encoding="utf-8")) if r.get("ok", True)]
+        rows = [{"id": Path(r["wav"]).stem, "path": r["wav"], "text": r["text"]} for r in rows]
     out = []
     for r in rows:
         a, sr = sf.read(cache / r["path"], dtype="float32")
@@ -182,8 +189,8 @@ def recognize(asr, name: str, audio: np.ndarray) -> str:
 
 # ---------------------------------------------------------------- work ----
 def _job(args) -> dict:
-    cond, den_name, asrs, count, cache, threads = args
-    key = CACHE / f"{cond}__{den_name}.json"
+    cond, den_name, asrs, count, cache, threads, tag = args
+    key = (CACHE / tag if tag else CACHE) / f"{cond}__{den_name}.json"
     if key.exists():
         done = json.loads(key.read_text(encoding="utf-8"))
         if done.get("count") == count and set(asrs) <= set(done["hyp"]):
@@ -210,21 +217,21 @@ def _job(args) -> dict:
         out["wall"][a] = time.perf_counter() - t0
         out["hyp"][a] = hyp
         del asr
-    CACHE.mkdir(parents=True, exist_ok=True)
+    key.parent.mkdir(parents=True, exist_ok=True)
     key.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     return out
 
 
 def score(res: dict, refs: list[str]) -> dict:
-    from sherpa_embed_asr.cer import character_error_ops, normalize_for_cer
+    from sherpa_embed_asr.cer import character_error_ops
 
     out = {}
     for a, hyps in res["hyp"].items():
         errs = total = 0
         for r, h in zip(refs, hyps):
             ops = character_error_ops(r, h)
-            errs += ops.substitutions + ops.deletions + ops.insertions
-            total += len(normalize_for_cer(r))
+            errs += ops.sub + ops.delete + ops.ins
+            total += ops.ref_chars
         out[a] = {"cer": errs / max(1, total), "rtf_asr": res["wall"][a] / res["audio_sec"]}
     out["rtf_denoise"] = res["wall"]["denoise"] / res["audio_sec"]
     return out
@@ -234,6 +241,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache", default=str(REPO / ".cache" / "reazon_gate"))
     ap.add_argument("--count", type=int, default=100)
+    ap.add_argument("--tag", default="", help="result cache subfolder (one per corpus), e.g. jvnv")
     ap.add_argument("--conds", default="clean,brown@10,brown@5,brown@0,white@10,white@5,babble@10,babble@5,babble@0,keyboard@5")
     ap.add_argument("--denoisers", default="none,gtcrn,dpdfnet_baseline,dpdfnet2,dpdfnet4")
     ap.add_argument("--asr", default="zipformer,sensevoice")
@@ -246,7 +254,7 @@ def main() -> int:
     asrs = a.asr.split(",")
     utts, _ = load_corpus(Path(a.cache), a.count)
     refs = [u["text"] for u in utts]
-    jobs = [(c, d, asrs, a.count, a.cache, a.threads) for c in conds for d in dens]
+    jobs = [(c, d, asrs, a.count, a.cache, a.threads, a.tag) for c in conds for d in dens]
     rows = []
     with cf.ProcessPoolExecutor(max_workers=a.jobs) as ex:
         for res in ex.map(_job, jobs):
