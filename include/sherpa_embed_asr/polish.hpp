@@ -20,6 +20,9 @@ namespace sherpa_embed_asr {
 
 class Engine;
 
+/** choices[0].message.content of an OpenAI-style chat response ("" if absent). */
+std::string ChatContentFromResponse(const std::string& response);
+
 /** True when GGUF + llama-server binary are discoverable. */
 bool PolishAssetsAvailable();
 

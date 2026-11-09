@@ -563,6 +563,7 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
       impl_->hotwords.empty()
           ? SherpaOnnxCreateOfflineStream(impl_->recognizer)
           : SherpaOnnxCreateOfflineStreamWithHotwords(impl_->recognizer, impl_->hotwords.c_str());
+  if (!stream) throw std::runtime_error("sherpa-onnx: cannot create an offline stream");
   SherpaOnnxAcceptWaveformOffline(stream, kSampleRate, audio, n);
   SherpaOnnxDecodeOfflineStream(impl_->recognizer, stream);
   const SherpaOnnxOfflineRecognizerResult* r = SherpaOnnxGetOfflineStreamResult(stream);
@@ -604,7 +605,7 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
       tokens->push_back(std::move(t));
     }
   }
-  SherpaOnnxDestroyOfflineRecognizerResult(r);
+  if (r) SherpaOnnxDestroyOfflineRecognizerResult(r);
   SherpaOnnxDestroyOfflineStream(stream);
   *wall_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
   return text;
