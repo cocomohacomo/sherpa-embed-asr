@@ -8,7 +8,7 @@ namespace SherpaEmbedAsr;
 /// </summary>
 public sealed class AsrEngine : IDisposable
 {
-    private IntPtr _handle;
+    private AsrEngineHandle _handle;
     private NativeMethods.AsrEventCallback? _nativeCallback;
     private readonly List<GCHandle> _pinned = new();
     private bool _disposed;
@@ -27,23 +27,28 @@ public sealed class AsrEngine : IDisposable
         options ??= AsrEngineOptions.CreateDefaults();
         var native = BuildNativeConfig(options);
         _handle = NativeMethods.asr_engine_create_ex(ref native, options.NativeOptions);
-        if (_handle == IntPtr.Zero)
+        if (_handle.IsInvalid)
         {
             throw new InvalidOperationException("asr_engine_create_ex returned null");
         }
         var nativeSize = NativeMethods.asr_event_struct_size();
+        var configSize = NativeMethods.asr_config_struct_size();
+        if (configSize != Marshal.SizeOf<AsrConfigNative>())
+        {
+            _handle.Dispose();
+            throw new InvalidOperationException(
+                $"AsrConfig layout mismatch: native {configSize} bytes, managed {Marshal.SizeOf<AsrConfigNative>()}");
+        }
         if (nativeSize != Marshal.SizeOf<AsrEventNative>())
         {
-            NativeMethods.asr_engine_destroy(_handle);
-            _handle = IntPtr.Zero;
+            _handle.Dispose();
             throw new InvalidOperationException(
                 $"AsrEvent layout mismatch: native {nativeSize} bytes, managed {Marshal.SizeOf<AsrEventNative>()}");
         }
         if (NativeMethods.asr_engine_is_ready(_handle) == 0)
         {
             var error = LastError;
-            NativeMethods.asr_engine_destroy(_handle);
-            _handle = IntPtr.Zero;
+            _handle.Dispose();
             throw new InvalidOperationException($"engine init failed: {error}");
         }
         InitWarnings = ReadInitWarnings();
@@ -407,7 +412,30 @@ public sealed class AsrEngine : IDisposable
         }
     }
 
+    /// <summary>An exception thrown by an event handler (it must not unwind
+    /// into native code). The engine keeps running.</summary>
+    public event EventHandler<Exception>? CallbackError;
+
     private void OnNativeEvent(ref AsrEventNative ev, IntPtr userData)
+    {
+        try
+        {
+            Dispatch(ref ev);
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                CallbackError?.Invoke(this, ex);
+            }
+            catch
+            {
+                // never let an exception reach the native caller
+            }
+        }
+    }
+
+    private void Dispatch(ref AsrEventNative ev)
     {
         var args = AsrEventArgs.FromNative(ref ev);
         EventReceived?.Invoke(this, args);
@@ -490,7 +518,7 @@ public sealed class AsrEngine : IDisposable
     private void ThrowIfDisposed()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_handle == IntPtr.Zero)
+        if (_handle.IsInvalid || _handle.IsClosed)
         {
             throw new ObjectDisposedException(nameof(AsrEngine));
         }
@@ -503,11 +531,7 @@ public sealed class AsrEngine : IDisposable
             return;
         }
         _disposed = true;
-        if (_handle != IntPtr.Zero)
-        {
-            NativeMethods.asr_engine_destroy(_handle);
-            _handle = IntPtr.Zero;
-        }
+        _handle.Dispose();
         _nativeCallback = null;
         foreach (var h in _pinned)
         {

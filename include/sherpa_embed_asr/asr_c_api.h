@@ -219,6 +219,8 @@ ASR_API int asr_engine_is_ready(const AsrEngine* engine);
 ASR_API int asr_engine_init_warnings(const AsrEngine* engine, char* out, int32_t out_len);
 /** sizeof(AsrEvent) of this library: bindings compare it with their mirror. */
 ASR_API int32_t asr_event_struct_size(void);
+/** sizeof(AsrConfig) of this library (same use as asr_event_struct_size). */
+ASR_API int32_t asr_config_struct_size(void);
 
 ASR_API void asr_engine_set_callback(AsrEngine* engine,
                                      AsrEventCallback callback,

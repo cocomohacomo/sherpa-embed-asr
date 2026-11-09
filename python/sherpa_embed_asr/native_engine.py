@@ -197,6 +197,15 @@ def load_library(path: Path) -> ctypes.CDLL:
             lib.asr_event_struct_size.restype = ctypes.c_int32
             lib.asr_event_struct_size.argtypes = []
             native = int(lib.asr_event_struct_size())
+            if hasattr(lib, "asr_config_struct_size"):
+                lib.asr_config_struct_size.restype = ctypes.c_int32
+                cfg_size = int(lib.asr_config_struct_size())
+                if cfg_size != ctypes.sizeof(_AsrConfig):
+                    from .errors import ModelNotReadyError
+
+                    raise ModelNotReadyError(
+                        f"{key}: AsrConfig is {cfg_size} bytes, the Python mirror {ctypes.sizeof(_AsrConfig)}"
+                    )
             if native != ctypes.sizeof(_AsrEvent):
                 from .errors import ModelNotReadyError
 

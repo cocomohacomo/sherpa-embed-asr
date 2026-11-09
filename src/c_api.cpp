@@ -241,6 +241,8 @@ ASR_API int asr_engine_init_warnings(const AsrEngine* engine, char* out, int32_t
 
 ASR_API int32_t asr_event_struct_size(void) { return static_cast<int32_t>(sizeof(AsrEvent)); }
 
+ASR_API int32_t asr_config_struct_size(void) { return static_cast<int32_t>(sizeof(AsrConfig)); }
+
 ASR_API void asr_engine_set_callback(AsrEngine* engine,
                                      AsrEventCallback callback,
                                      void* user_data) {

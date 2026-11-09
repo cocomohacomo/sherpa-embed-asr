@@ -21,114 +21,120 @@ internal static class NativeMethods
     public static extern void asr_config_init_low_mem(ref AsrConfigNative config);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern IntPtr asr_engine_create(ref AsrConfigNative config);
+    public static extern AsrEngineHandle asr_engine_create(ref AsrConfigNative config);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern IntPtr asr_engine_create_ex(
+    public static extern AsrEngineHandle asr_engine_create_ex(
         ref AsrConfigNative config,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? options);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern void asr_engine_destroy(IntPtr engine);
 
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl, EntryPoint = "asr_engine_set_callback")]
+    public static extern void asr_engine_clear_callback(IntPtr engine, IntPtr callback, IntPtr userData);
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_engine_is_ready(IntPtr engine);
+    public static extern int asr_engine_is_ready(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_set_options(
-        IntPtr engine,
+        AsrEngineHandle engine,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string options);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_engine_stats_json(IntPtr engine, byte[]? output, int outputLen);
+    public static extern int asr_engine_stats_json(AsrEngineHandle engine, byte[]? output, int outputLen);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_engine_init_warnings(IntPtr engine, byte[]? output, int outputLen);
+    public static extern int asr_engine_init_warnings(AsrEngineHandle engine, byte[]? output, int outputLen);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_event_struct_size();
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_config_struct_size();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern void asr_engine_set_callback(
-        IntPtr engine,
+        AsrEngineHandle engine,
         AsrEventCallback callback,
         IntPtr userData);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_push_pcm(
-        IntPtr engine,
+        AsrEngineHandle engine,
         float[] samples,
         int numSamples);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_engine_flush(IntPtr engine);
+    public static extern int asr_engine_flush(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_engine_relabel(IntPtr engine);
+    public static extern int asr_engine_relabel(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_export(
-        IntPtr engine,
+        AsrEngineHandle engine,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string format,
         byte[]? output,
         int outputLen);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_engine_reset_diarization(IntPtr engine);
+    public static extern int asr_engine_reset_diarization(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_engine_relabel_speakers(IntPtr engine, int numSpeakers);
+    public static extern int asr_engine_relabel_speakers(AsrEngineHandle engine, int numSpeakers);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_engine_drain(IntPtr engine);
+    public static extern int asr_engine_drain(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern double asr_engine_pending_sec(IntPtr engine);
+    public static extern double asr_engine_pending_sec(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_llm_session_json(
-        IntPtr engine,
+        AsrEngineHandle engine,
         byte[]? output,
         int outputLen);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern void asr_engine_transcript_clear(IntPtr engine);
+    public static extern void asr_engine_transcript_clear(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_engine_reset(IntPtr engine);
+    public static extern int asr_engine_reset(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern IntPtr asr_engine_last_error(IntPtr engine);
+    public static extern IntPtr asr_engine_last_error(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern IntPtr asr_engine_provider_used(IntPtr engine);
+    public static extern IntPtr asr_engine_provider_used(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_engine_fell_back_to_cpu(IntPtr engine);
+    public static extern int asr_engine_fell_back_to_cpu(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern double asr_engine_rtf(IntPtr engine);
+    public static extern double asr_engine_rtf(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern long asr_engine_segment_count(IntPtr engine);
+    public static extern long asr_engine_segment_count(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_diarization_available();
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern void asr_diarization_set_soft_cap(
-        IntPtr engine,
+        AsrEngineHandle engine,
         int maxPrototypes);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_diarization_speaker_count(IntPtr engine);
+    public static extern int asr_diarization_speaker_count(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_engine_voiceprint_available(IntPtr engine);
+    public static extern int asr_engine_voiceprint_available(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_label_speaker(
-        IntPtr engine,
+        AsrEngineHandle engine,
         double t0,
         double t1,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId,
@@ -136,20 +142,20 @@ internal static class NativeMethods
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_reject_speaker(
-        IntPtr engine,
+        AsrEngineHandle engine,
         double t0,
         double t1,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_unlabel_speaker(
-        IntPtr engine,
+        AsrEngineHandle engine,
         double t0,
         double t1);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_enroll_speaker(
-        IntPtr engine,
+        AsrEngineHandle engine,
         float[] samples,
         int numSamples,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId,
@@ -157,19 +163,19 @@ internal static class NativeMethods
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_voiceprint_suggest(
-        IntPtr engine,
+        AsrEngineHandle engine,
         int k,
         byte[]? output,
         int outputLen);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_voiceprint_save(
-        IntPtr engine,
+        AsrEngineHandle engine,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? path);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_voiceprint_profiles(
-        IntPtr engine,
+        AsrEngineHandle engine,
         byte[]? output,
         int outputLen);
 
@@ -178,7 +184,7 @@ internal static class NativeMethods
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_polish_request(
-        IntPtr engine,
+        AsrEngineHandle engine,
         AsrPolishLevel level,
         IntPtr utf8Text);
 
@@ -226,5 +232,22 @@ internal static class NativeMethods
         var withNul = new byte[bytes.Length + 1];
         Buffer.BlockCopy(bytes, 0, withNul, 0, bytes.Length);
         return withNul;
+    }
+}
+
+/// <summary>Owns a native engine: released once, even without Dispose
+/// (finalizer). The callback is detached first so the native worker never
+/// calls a delegate the GC may already have collected.</summary>
+public sealed class AsrEngineHandle : Microsoft.Win32.SafeHandles.SafeHandleZeroOrMinusOneIsInvalid
+{
+    public AsrEngineHandle() : base(true)
+    {
+    }
+
+    protected override bool ReleaseHandle()
+    {
+        NativeMethods.asr_engine_clear_callback(handle, IntPtr.Zero, IntPtr.Zero);
+        NativeMethods.asr_engine_destroy(handle);
+        return true;
     }
 }
