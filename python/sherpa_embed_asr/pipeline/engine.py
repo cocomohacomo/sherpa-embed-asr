@@ -346,11 +346,13 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
 
     def _pool_asr_threads(self) -> int:
         """ORT threads per decode with the pool (C++ Engine::PoolAsrThreads):
-        asr_pool_threads > 0 as given; 0 = cores / workers, 1..num_threads_asr."""
+        asr_pool_threads > 0 as given; 0 = auto: cores / 2 with partials,
+        else cores / workers; 1..num_threads_asr."""
         n = int(self.config.asr_pool_threads)
         if n > 0:
             return n
-        share = (os.cpu_count() or 2) // max(1, self._workers())
+        cores = os.cpu_count() or 2
+        share = cores // 2 if self.config.emit_partials else cores // max(1, self._workers())
         return max(1, min(int(self.config.num_threads_asr), share))
 
     def _workers(self) -> int:

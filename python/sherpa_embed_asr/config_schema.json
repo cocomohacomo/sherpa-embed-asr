@@ -108,7 +108,7 @@
     {"key": "sentence_commit_logodds", "json": ["sentence_commit_logodds"], "native": "sentence_commit_logodds", "default": 2.0, "cxx": "sentence_commit_logodds", "cxx_type": "double"},
     {"key": "sentence_commit_min_evidence", "json": ["sentence_commit_min_evidence"], "native": "sentence_commit_min_evidence", "default": 30, "cxx": "sentence_commit_min_evidence", "cxx_type": "int32"},
     {"key": "parallel_workers", "json": ["parallel_workers"], "native": "parallel_workers", "default": 3, "cxx": "parallel_workers", "cxx_type": "int32"},
-    {"key": "asr_pool_threads", "json": ["asr_pool_threads"], "native": "asr_pool_threads", "default": 1, "cxx": "asr_pool_threads", "cxx_type": "int32"},
+    {"key": "asr_pool_threads", "json": ["asr_pool_threads"], "native": "asr_pool_threads", "default": 0, "cxx": "asr_pool_threads", "cxx_type": "int32"},
     {"key": "punctuation", "json": ["punctuation"], "native": "punctuation", "default": "model"},
     {"key": "punct_model_path", "json": ["punct_model_path"], "native": "punct_model", "default": "configs/punct_ja_conv.bin", "cxx": "punct_model", "cxx_type": "string"},
     {"key": "dictionary_path", "json": ["dictionary_path"], "native": "dictionary", "default": "", "cxx": "dictionary", "cxx_type": "string"},

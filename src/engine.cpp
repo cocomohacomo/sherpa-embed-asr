@@ -89,7 +89,12 @@ int32_t Engine::PoolAsrThreads(int32_t asr_threads) const {
    * docs/CPU_OVERSUBSCRIPTION.md), at least 1, at most num_threads_asr. */
   if (impl_->opt.asr_pool_threads > 0) return impl_->opt.asr_pool_threads;
   const int32_t cores = static_cast<int32_t>(std::thread::hardware_concurrency());
-  const int32_t share = (cores > 0 ? cores : 2) / std::max(1, pool_size_);
+  const int32_t c = cores > 0 ? cores : 2;
+  /* B1: partials share the recognizer and decode alone (the pool is idle
+   * then), so with partials on keep 2 threads for them (4 cores: partial
+   * 77 ms like before the pool, e2e RTF 0.031 vs 0.034); without partials
+   * 1 thread per decode gives the most throughput (0.025). */
+  const int32_t share = impl_->opt.emit_partials ? c / 2 : c / std::max(1, pool_size_);
   return std::max(1, std::min(asr_threads, share));
 }
 
