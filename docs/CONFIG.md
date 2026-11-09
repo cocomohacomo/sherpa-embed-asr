@@ -55,7 +55,8 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 `diarization.frame_refine` / `pause_split_sec` / `seg_change_split` /
 `seg_change_min_sec` / `embedder`。
 ホストのクラスタ既定は sherpa-onnx の CAM++（`embedder=ort` は製品では無視）。
-opt-in の `diarization.embed_backend=trunk` だけが sherpa 同梱 ORT + knf fbank の共有トランクを使う。
+既定の `diarization.embed_backend=trunk` が sherpa 同梱 ORT + knf fbank の共有トランクを使う
+（split ONNX が無いときは host CAM++ にフォールバック）。
 `diarization.backend=native` が C++ の声紋識別（未設定時は今と同じ匿名 `spk_N`）。
 `backend=oed` は互換エイリアス（Python 参照ファクトリも同じ値で選ぶ）。
 テストの `PYTHON_ONLY` / `EVAL_ONLY` で管理。
@@ -113,7 +114,7 @@ opt-in の `diarization.embed_backend=trunk` だけが sherpa 同梱 ORT + knf f
 | `diarization.change_snap_db` | diarization_change_snap_db | change_snap_db | `20.0` |
 | `diarization.embed_cache` | diarization_embed_cache | embed_cache | `true` |
 | `diarization.embed_cache_max` | diarization_embed_cache_max | embed_cache_max | `512` |
-| `diarization.embed_backend` | diarization_embed_backend | embed_backend | `host` |
+| `diarization.embed_backend` | diarization_embed_backend | embed_backend | `trunk` |
 | `diarization.trunk_model` | diarization_trunk_model | trunk_model | `models/campplus_split/campplus_trunk.onnx` |
 | `diarization.head_model` | diarization_head_model | head_model | `models/campplus_split/campplus_head.onnx` |
 | `diarization.embed_trunk_share` | diarization_embed_trunk_share | embed_trunk_share | `true` |
@@ -162,7 +163,8 @@ opt-in の `diarization.embed_backend=trunk` だけが sherpa 同梱 ORT + knf f
 | `turn_commit_threshold` | turn_commit_threshold | turn_commit_threshold | `0.35` |
 | `turn_commit_pause_sec` | turn_commit_pause_sec | turn_commit_pause_sec | `0.15` |
 | `turn_commit_guard_sec` | turn_commit_guard_sec | turn_commit_guard_sec | `0.25` |
-| `asr_unit` | asr_unit | asr_unit | `piece` |
+| `turn_commit_interval_sec` | turn_commit_interval_sec | turn_commit_interval_sec | `0.5` |
+| `asr_unit` | asr_unit | asr_unit | `segment` |
 | `relabel_on_flush` | relabel_on_flush | relabel_on_flush | `true` |
 | `asr_split_shift_sec` | asr_split_shift_sec | asr_split_shift_sec | `0.0` |
 | `sentence_commit` | sentence_commit | sentence_commit | `false` |
@@ -171,7 +173,7 @@ opt-in の `diarization.embed_backend=trunk` だけが sherpa 同梱 ORT + knf f
 | `sentence_commit_guard_sec` | sentence_commit_guard_sec | sentence_commit_guard_sec | `0.6` |
 | `sentence_commit_logodds` | sentence_commit_logodds | sentence_commit_logodds | `2.0` |
 | `sentence_commit_min_evidence` | sentence_commit_min_evidence | sentence_commit_min_evidence | `30` |
-| `parallel_workers` | parallel_workers | parallel_workers | `1` |
+| `parallel_workers` | parallel_workers | parallel_workers | `3` |
 | `punctuation` | punctuation | punctuation | `model` |
 | `punct_model_path` | punct_model_path | punct_model | `configs/punct_ja_conv.bin` |
 | `dictionary_path` | dictionary_path | dictionary | `""` |

@@ -111,7 +111,7 @@ class EngineCutTests(unittest.TestCase):
 class DefaultsTests(unittest.TestCase):
     def test_defaults(self) -> None:
         c = AsrHarnessConfig()
-        self.assertEqual(c.asr_unit, "piece")
+        self.assertEqual(c.asr_unit, "segment")
         self.assertEqual(c.numerals, "digits")
         self.assertAlmostEqual(c.punct_cut_end_threshold, -4.0)
 

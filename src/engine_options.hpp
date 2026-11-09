@@ -97,6 +97,8 @@ struct EngineOptionsNative {
   float turn_commit_threshold{};
   float turn_commit_pause_sec{};
   double turn_commit_guard_sec{};
+  /* How often MaybeTurnCommit may run (was hard-coded 0.25 s). */
+  double turn_commit_interval_sec{};
   double sentence_commit_min_sec{};
   double sentence_commit_gap_sec{};
   double sentence_commit_guard_sec{};
