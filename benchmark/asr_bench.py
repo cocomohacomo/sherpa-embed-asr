@@ -39,10 +39,9 @@ for _i, _a in enumerate(sys.argv):
         os.environ["ASR_ENGINE"] = _a.split("=", 1)[1]
     elif _a == "--engine" and _i + 1 < len(sys.argv):
         os.environ["ASR_ENGINE"] = sys.argv[_i + 1]
-# Voiceprint (Phase 20 oed) needs the Python engine in this process.
-# Scan argv before resolve_engine so native ORT is never loaded first.
+# Voiceprint: the C++ engine identifies natively (IdentifyingClusterer);
+# resolve_engine falls back to Python / oed only without the library.
 if "--voiceprint" in sys.argv:
-    os.environ["ASR_ENGINE"] = "python"
     os.environ["ASR_ENABLE_DIARIZATION"] = "1"
     os.environ["ASR_VOICEPRINT"] = "1"
 if "--der-profile" in sys.argv:

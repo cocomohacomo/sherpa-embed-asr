@@ -45,6 +45,20 @@ dotnet run --project csharp/AsrDemo -c Release -- `
 
 Native `sherpa_embed_asr.dll` must be discoverable (same folder as the exe or PATH).
 
+### Proxy / offline builds (CAM++ trunk dependencies)
+
+With sherpa-onnx found, CMake fetches `kaldi-native-fbank` (git) and it fetches `kissfft` as a GitHub
+**archive** — proxies that allow git but not archive downloads (403) fail there. Point CMake at local
+checkouts instead (standard `FETCHCONTENT_SOURCE_DIR_<NAME>`):
+
+```bash
+git clone https://github.com/mborgerding/kissfft.git /src/kissfft
+git -C /src/kissfft checkout febd4caeed32e33ad8b2e0bb5ea77542c40f18ec
+cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" -DFETCHCONTENT_SOURCE_DIR_KISSFFT=/src/kissfft
+```
+
+`-DFETCHCONTENT_SOURCE_DIR_KALDI_NATIVE_FBANK=<dir>` (tag v1.23.0) makes the build fully offline.
+
 ## Python harness
 
 ```bash
