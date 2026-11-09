@@ -1,12 +1,13 @@
 {
-  "_note": "Phase20 DER/RTF gate. Overrides only: soft_cap=12 change=0.40 absorb=0.08.",
+  "_note": "Phase23 DER/RTF gate. Overrides only: soft_cap=12 change=0.45 absorb=0.12 (JVNV sweep).",
   "language": "ja",
   "provider_fallback": "cpu",
   "parallel_workers": 3,
   "enable_diarization": true,
   "diarization": {
     "soft_cap": 12,
-    "change_threshold": 0.4,
-    "relabel_absorb_share": 0.08
+    "change_threshold": 0.45,
+    "relabel_absorb_share": 0.12,
+    "embed_cache": true
   }
 }

@@ -181,11 +181,12 @@ class OnlineSpeakerClusterer {
 
   /**
    * Turn commit (python find_turn_cut): earliest pause centre c in
-   * [lo, hi], c > after, whose win-sample neighbours embed with cosine
+   * [lo, hi], c > after, whose Plan-style hop-grid context windows
+   * (change_window_sec / change_hop_sec, ≤2 left/right) have cosine
    * < threshold → quietest frame of that pause; else -1. *checked = last
    * pause centre examined (or after); *pause_lo / *pause_hi = the pause.
    * stream_origin = absolute sample index of audio[0] (ring position) so
-   * window embeddings can be reused by LabelSegment/Plan.
+   * those hop windows hit LabelSegment/Plan's embed cache (Phase 23).
    */
   int32_t FindTurnCut(const float* audio, int32_t n, int32_t lo, int32_t hi,
                       int32_t win, float threshold, float pause_sec,

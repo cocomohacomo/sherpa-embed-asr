@@ -228,7 +228,7 @@ class ChangeCutPlacementTests(unittest.TestCase):
 
 class TurnCutReuseTests(unittest.TestCase):
     def test_find_turn_cut_reuses_a_shared_window(self) -> None:
-        calls: list[tuple[int, int]] = []
+        calls: list[int] = []
 
         def counting(audio: np.ndarray, sample_rate: int) -> np.ndarray:
             calls.append(int(audio.size))
@@ -238,7 +238,9 @@ class TurnCutReuseTests(unittest.TestCase):
         c._embedder = counting
         win = int(1.5 * SR)
         pause = np.zeros(int(0.3 * SR), np.float32)
-        # Pause centres ~1.5 s apart so right of the first == left of the second.
+        # Two pauses on one hop grid: ContextWindows (≤2+2) share starts via
+        # the start-keyed cache (Phase 23). Without reuse, 2 pauses × 4 would
+        # be 8 embeds; with reuse the call count stays below that.
         pcm = np.concatenate(
             [_tone(250, 2.0), pause, _tone(250, 1.2), pause, _tone(850, 2.0)]
         )
@@ -248,7 +250,7 @@ class TurnCutReuseTests(unittest.TestCase):
         self.assertGreaterEqual(cut, 0)
         self.assertGreater(checked, 0)
         self.assertGreaterEqual(p_hi, p_lo)
-        self.assertLess(len(calls), 4)
+        self.assertLess(len(calls), 8)
         self.assertGreaterEqual(len(calls), 2)
 
 
