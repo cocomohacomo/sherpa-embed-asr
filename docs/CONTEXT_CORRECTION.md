@@ -84,3 +84,52 @@ final（確定ワーカー）──► 出力（今のまま、ホットパス R
 2. [UCorrect: An Unsupervised Framework for Automatic Speech Recognition Error Correction (arXiv 2401.05689, ICASSP 2023)](https://arxiv.org/abs/2401.05689v1)
 3. 「OpenESM」は検索で該当なし（線形アテンション一般の資料のみ）: [Transformers as Intrinsic Optimizers (arXiv 2511.00907)](https://arxiv.org/abs/2511.00907?context=cs)
 4. モデル: [ku-nlp/deberta-v2-tiny-japanese-char-wwm](https://huggingface.co/ku-nlp/deberta-v2-tiny-japanese-char-wwm)（3 層、隠れ 192、語彙 22012、`config.json` で確認）
+
+---
+
+## 追記: LFM2.5 による後追い補正の実測（2026-11-09）
+
+ASR（Zipformer）は今まで通りに確定を出し、**別パイプライン**で後から小型 LLM（LiquidAI LFM2.5、llama.cpp）を走らせて
+「怪しい区間の推定」と「書き換え」を試した。`scripts/eval_context_correction.py`。ASR の RTF は変わらない（後段は別スレッド）。
+
+モデル: LFM2.5-230M（Q8_0 GGUF、247 MB、日本語対応）を主に、比較で LFM2.5-350M（Q4_K_M、229 MB）。
+1.2B は計算時間が長く途中で打ち切った（230M / 350M の傾向から結論は変わらない見込み）。
+
+### 怪しい区間の推定（文字単位、誤り文字に対する AUROC）
+
+| 信号 | JVNV 150 | ReazonSpeech 100 |
+|---|---|---|
+| ASR のトークン対数確率 | 0.688 | 0.576 |
+| LFM2.5-230M の驚き度（認識文を 1 回順伝播） | 0.700 | 0.614 |
+| **両方の組み合わせ（順位の和）** | **0.759** | **0.620** |
+
+- LM の驚き度は ASR 確信度と同程度の情報を持ち、**組み合わせると検出が良くなる**（JVNV 0.69 → 0.76）。
+- コストは RTF 0.0045（230M、1 スレッド、この機械）。目標機でも約 0.02。350M は 0.0066。
+
+### 書き換えによる最終 CER（自動適用した場合）
+
+| モデル | コーパス | なし | 文全体を書き換え | 怪しい区間だけ書き換え |
+|---|---|---|---|---|
+| 230M | JVNV | 10.82% | 11.20%（直った 3 / 壊れた 11） | 11.60%（6 / 20） |
+| 230M | ReazonSpeech | 5.33% | 6.56%（0 / 10） | 6.80%（2 / 13） |
+| 350M | JVNV | 10.82% | 11.81%（3 / 17） | 12.33%（2 / 19） |
+| 350M | ReazonSpeech | 5.33% | 8.49%（1 / 18） | 7.03%（1 / 13） |
+
+**どの組み合わせでも CER は悪化**した（かな読みの近さで書き換えを制限しても）。音声を聞けない LLM は、
+感嘆詞・言い淀み・固有名詞を「直して」しまう。実例では、書き換えの代わりに文の説明を返すこともあった。
+書き換えの所要時間は 230M で 1 回 0.63 秒（RTF 0.067）、350M で 1.3 秒（RTF 0.14）。
+
+### 製品に入れた形（REFACTOR C1 / C2）
+
+- **自動では書き換えない。** オプション `correction_suggest=1` で、確信度の低い文字（`llm_low_logprob`、既定を −1.0 → −0.5 に変更）を
+  含む確定だけを、共有の LLM ワーカー（`LlmWorker`、llama-server）で書き換え案にし、`ASR_EVENT_CORRECTION`（11）で出す。
+  確定そのものは変えない。ユーザが受け入れた語はホットワードへ（ASR_PATH_PLAN §4）。
+- 書き換え案は、文字の 30% を超えて変えるもの（説明文など）を捨てる。
+- モデルは `correction_model`（既定 `models/correction/correction.gguf`）か `$ASR_CORRECTION_GGUF`。
+- 整形（polish）も同じワーカーに載せ替え、Linux でも動くようにした。
+
+### 次の候補
+
+1. 検出に LM の驚き度を足す（AUROC 0.69 → 0.76）。C++ から驚き度を取るには llama.cpp のライブラリ組み込みか
+   llama-server のプロンプト確率出力が必要（今の llama-server API は生成トークンの確率だけ）。
+2. 書き換えではなく「辞書・ホットワード候補の並べ替え」に LLM を使う（候補は音から来るので読みが外れない）。
