@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -92,6 +93,8 @@ struct DiarizationOptions {
    * (docs/PHASE21_RTF_EMBED_CACHE.md). Off → every Embed() recomputes. */
   bool embed_cache = SchemaBool("embed_cache");
   int32_t embed_cache_max = SchemaInt("embed_cache_max");
+  /* trunk share: embed the first / last window on its own (B2) */
+  bool share_edge_windows = SchemaBool("share_edge_windows");
   /* Phase 21 P2: host = sherpa extractor (default); trunk = knf+ORT
    * split CAM++ (opt-in; docs/PHASE21_RTF_EMBED_CACHE.md). */
   std::string embed_backend = SchemaDefault("embed_backend");

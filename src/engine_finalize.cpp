@@ -488,15 +488,19 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_bat
   for (size_t i = 0; i < segs.size(); ++i) {
     AsrEvent ev{};
     ev.type = ASR_EVENT_RELABEL;
-    ev.t0_sec = ev.speech_t0_sec = segs[i].t0;
-    ev.t1_sec = ev.speech_t1_sec = segs[i].t1;
+    /* pieces are in session time; report them on the current stream's
+     * clock like every other event (pieces of earlier streams come out
+     * negative instead of colliding with this stream); t0_unix is absolute */
+    const double off = time_offset_;
+    ev.t0_sec = ev.speech_t0_sec = segs[i].t0 - off;
+    ev.t1_sec = ev.speech_t1_sec = segs[i].t1 - off;
     ev.spk_id = segs[i].to.c_str();
     ev.other_spk_id = segs[i].from.c_str();
     ev.turn_index = static_cast<int32_t>(i);
     ev.speaker_count = static_cast<int32_t>(segs.size());
     ev.provider_used = impl_->provider_used.c_str();
     ev.text = kind;
-    StampUnix(&ev, 0.0); /* relabel pieces are in session time already */
+    StampUnix(&ev, off);
     Emit(ev);
   }
 }

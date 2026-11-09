@@ -120,6 +120,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `diarization.trunk_model` | diarization_trunk_model | trunk_model | `models/campplus_split/campplus_trunk.onnx` |
 | `diarization.head_model` | diarization_head_model | head_model | `models/campplus_split/campplus_head.onnx` |
 | `diarization.embed_trunk_share` | diarization_embed_trunk_share | embed_trunk_share | `true` |
+| `diarization.share_edge_windows` | — | share_edge_windows | `true` |
 | `diarization.asr_parallel` | diarization_asr_parallel | diar_asr_parallel | `true` |
 | `turns.absorb_backchannel` | turn_absorb_backchannel | absorb_backchannel | `true` |
 | `turns.backchannel_seconds` | turn_backchannel_seconds | backchannel_seconds | `1.0` |

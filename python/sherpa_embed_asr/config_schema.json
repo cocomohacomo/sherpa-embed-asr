@@ -51,6 +51,7 @@
     {"key": "diarization_trunk_model", "json": ["diarization.trunk_model"], "native": "trunk_model", "default": "models/campplus_split/campplus_trunk.onnx", "cxx": "dia.trunk_model", "cxx_type": "string"},
     {"key": "diarization_head_model", "json": ["diarization.head_model"], "native": "head_model", "default": "models/campplus_split/campplus_head.onnx", "cxx": "dia.head_model", "cxx_type": "string"},
     {"key": "diarization_embed_trunk_share", "json": ["diarization.embed_trunk_share"], "native": "embed_trunk_share", "default": true, "cxx": "dia.embed_trunk_share", "cxx_type": "bool"},
+    {"key": "diarization_share_edge_windows", "json": ["diarization.share_edge_windows"], "native": "share_edge_windows", "default": true, "python": false, "cxx": "dia.share_edge_windows", "cxx_type": "bool"},
     {"key": "diarization_asr_parallel", "json": ["diarization.asr_parallel"], "native": "diar_asr_parallel", "default": true, "cxx": "diar_asr_parallel", "cxx_type": "bool"},
     {"key": "turn_absorb_backchannel", "json": ["turns.absorb_backchannel"], "native": "absorb_backchannel", "default": true, "cxx": "turns.absorb_backchannel", "cxx_type": "bool"},
     {"key": "turn_backchannel_seconds", "json": ["turns.backchannel_seconds"], "native": "backchannel_seconds", "default": 1.0, "cxx": "turns.backchannel_seconds", "cxx_type": "double"},

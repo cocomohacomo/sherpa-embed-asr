@@ -42,9 +42,10 @@ typedef enum AsrEventType {
                               spk_id = partner (may be NULL/""),
                               other_spk_id = primary, t0/t1 = range */
   ASR_EVENT_RELABEL = 9,   /* Phase 17 session re-labeling, one event per
-                              labeled piece: t0/t1 = piece in session time
-                              (= stream time until the first reset; see
-                              t0_unix), spk_id = corrected
+                              labeled piece: t0/t1 = piece on the current
+                              stream's clock (pieces of streams before the
+                              last reset are negative; t0_unix is absolute),
+                              spk_id = corrected
                               id, other_spk_id = live id, turn_index = piece
                               index, speaker_count = pieces in this batch,
                               text = "live" (periodic, Phase 19) or "final" */
