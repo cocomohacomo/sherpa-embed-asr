@@ -53,3 +53,13 @@
 削除したもの（Python だけにあり、製品で使わない）: 埋め込みの混ざりによる重なり検出、community-1 バックエンド。
 
 ## 未対応（段階 2 以降）
+
+## Python 参照実装の位置づけ（REFACTOR E1、2026-11-09）
+
+- 製品は C++（C ABI / C#）。Python の `SimulateStreamingAsr` は**計測・評価用の参照実装**。
+- 新しい機能は C++ にだけ入れる（例: ASR プールの統計、ユニークタイムスタンプ `t0_unix`、FinalizeQueue）。
+  Python へ移植するのは、評価スクリプトが Python 側の挙動を必要とする場合だけ。
+- 既存機能の一致テスト（`test_native_abi`・`test_native_text_parity`・`test_vad_limit` など）は維持する。
+  比較は同じ条件（`parallel_workers=1` 等）で行う。ORT のスレッド数が違うと僅差の認識結果が入れ替わりうるため。
+- 設定は `config_schema.json` が唯一の出典。C++ の単純なオプションは `scripts/gen_option_table.py` で生成する。
+
