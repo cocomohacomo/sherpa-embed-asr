@@ -81,6 +81,7 @@ class _AsrEvent(ctypes.Structure):
         ("speaker_status", ctypes.c_char_p), ("speaker_assignment", ctypes.c_char_p),
         ("speaker_name", ctypes.c_char_p), ("speaker_confidence", ctypes.c_double),
         ("speaker_candidates", ctypes.c_char_p),
+        ("t0_unix", ctypes.c_double), ("t1_unix", ctypes.c_double),
     ]
 
 
@@ -867,6 +868,7 @@ class NativeStreamingAsr:
             sample = self.metrics.add(audio_sec=e.audio_sec, wall_sec=e.wall_sec, text=_s(e.text), is_final=True)
             ev = {
                 "type": "final", "text": _s(e.text), "raw_text": raw, "t0": e.t0_sec, "t1": e.t1_sec,
+                "t0_unix": e.t0_unix, "t1_unix": e.t1_unix,
                 "speech_t0": e.speech_t0_sec, "speech_t1": e.speech_t1_sec, "rtf": sample.rtf,
                 "audio_sec": e.audio_sec, "wall_sec": e.wall_sec, "provider_used": self.provider_used,
                 "chars": self._chars(raw, e),
@@ -907,7 +909,8 @@ class NativeStreamingAsr:
             sample = self.metrics.add(audio_sec=e.audio_sec, wall_sec=e.wall_sec, text=_s(e.text), is_final=False)
             self.metrics.partial_wall_sec += float(e.wall_sec)
             self.metrics.partial_calls += 1
-            self._emit({"type": "partial", "text": _s(e.text), "t0": e.t0_sec, "t1": e.t1_sec, "rtf": sample.rtf,
+            self._emit({"type": "partial", "text": _s(e.text), "t0": e.t0_sec, "t1": e.t1_sec,
+                        "t0_unix": e.t0_unix, "t1_unix": e.t1_unix, "rtf": sample.rtf,
                         "audio_sec": e.audio_sec, "wall_sec": e.wall_sec, "provider_used": self.provider_used})
         elif kind == "speaker":
             spk = _s(e.spk_id) or None

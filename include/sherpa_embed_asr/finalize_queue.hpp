@@ -48,6 +48,7 @@ struct FinalJob {
   std::shared_ptr<const std::vector<float>> audio;
   double audio_t0 = 0, speech_t0 = 0, speech_t1 = 0;
   bool cut_end = false;
+  double time_offset = 0.0; /* session time of the stream's sample 0 */
   /* null: the process step decodes itself */
   std::shared_ptr<PreDecode> pre;
 };

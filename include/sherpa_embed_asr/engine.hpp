@@ -14,6 +14,7 @@
 #include "sherpa_embed_asr/turns.hpp"
 #include "sherpa_embed_asr/transcript.hpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -155,6 +156,16 @@ class Engine {
    * the VAD / partials and queues the utterance audio. Events of finals
    * then come from the worker thread. */
   bool async_ = false;
+  /* Unique time axis (REFACTOR A3). Session time = time_offset_ + stream
+   * time; the diarizer, voiceprints and transcript use session time, events
+   * add t0_unix = session_epoch_unix_ + session time. */
+  double session_epoch_unix_ = 0.0;     /* 0 until the first sample */
+  std::atomic<double> time_offset_{0.0}; /* session time of this stream's sample 0 */
+  double session_end_ = 0.0;            /* session time where the last stream ended */
+  bool stream_open_ = false;
+  double job_offset_ = 0.0;             /* time_offset_ of the job being finalized (WorkLock) */
+  void OpenStream(int32_t first_samples);
+  void StampUnix(AsrEvent* ev, double offset) const;
   /* ASR pool + ordered worker (FinalizeQueue); pool_size_ decode threads */
   int32_t pool_size_ = 0;
   int32_t PoolAsrThreads(int32_t asr_threads) const;

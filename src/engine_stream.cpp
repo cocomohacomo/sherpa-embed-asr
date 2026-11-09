@@ -33,6 +33,7 @@ void Engine::DecodePartial(const std::vector<float>& pcm, double t0, double t1, 
   ev.rtf = audio_sec > 0 ? wall / audio_sec : 0.0;
   ev.provider_used = impl_->provider_used.c_str();
   ev.turn_index = -1;
+  StampUnix(&ev, time_offset_);
   Emit(ev);
 }
 
@@ -50,6 +51,7 @@ void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_star
   const double speech_t1 = std::min(core_end, pad_start + static_cast<int64_t>(audio.size())) / sr;
   if (!async_) {
     auto lock = WorkLock();
+    job_offset_ = time_offset_;
     FinalizeAudio(audio, pad_start / sr, core_start / sr, speech_t1, cut_end);
     return;
   }
@@ -60,6 +62,7 @@ void Engine::FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_star
   job.speech_t0 = core_start / sr;
   job.speech_t1 = speech_t1;
   job.cut_end = cut_end;
+  job.time_offset = time_offset_;
   /* asr_unit=piece with diarization decodes per speaker piece: no whole decode */
   queue_.Submit(std::move(job), impl_->opt.segment_decode || !diarizer_);
 }
@@ -174,6 +177,7 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     return false;
   }
   if (async_ && WorkerFailed()) return false; /* python: raised from submit() */
+  if (!stream_open_) OpenStream(num_samples);
   const double sr = kSampleRate;
   impl_->ring.Append(samples, num_samples);
   const int64_t end = impl_->ring.End();
@@ -353,6 +357,11 @@ bool Engine::Reset() {
   Drain(); /* python reset: drain, or replace a failed back-end */
   queue_.ClearError();
   auto lock = WorkLock();
+  /* the next stream starts after this one on the session axis (A3) */
+  if (stream_open_) {
+    session_end_ = std::max(session_end_, time_offset_ + static_cast<double>(impl_->vad_fed) / kSampleRate);
+    stream_open_ = false;
+  }
   static_cast<StreamState&>(*impl_) = StreamState{};
   impl_->ring.Clear();
   impl_->merger.Clear();

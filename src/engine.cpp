@@ -75,6 +75,25 @@ int32_t Engine::PoolAsrThreads(int32_t asr_threads) const {
 
 void Engine::Emit(const AsrEvent& event) { sink_.Emit(event); }
 
+void Engine::OpenStream(int32_t first_samples) {
+  using clock = std::chrono::system_clock;
+  const double now = std::chrono::duration<double>(clock::now().time_since_epoch()).count() -
+                     static_cast<double>(first_samples) / kSampleRate; /* first sample's capture time */
+  if (session_epoch_unix_ <= 0.0) {
+    session_epoch_unix_ = now;
+    time_offset_ = 0.0;
+  } else {
+    time_offset_ = std::max(now - session_epoch_unix_, session_end_);
+  }
+  stream_open_ = true;
+}
+
+void Engine::StampUnix(AsrEvent* ev, double offset) const {
+  if (session_epoch_unix_ <= 0.0) return;
+  ev->t0_unix = session_epoch_unix_ + offset + ev->t0_sec;
+  ev->t1_unix = session_epoch_unix_ + offset + ev->t1_sec;
+}
+
 void Engine::SetLastError(std::string message) {
   std::lock_guard<std::mutex> lock(error_mu_);
   last_error_ = std::move(message);
@@ -133,6 +152,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       },
       [this](FinalJob& job) {
         auto lock = WorkLock();
+        job_offset_ = job.time_offset;
         FinalizeAudio(*job.audio, job.audio_t0, job.speech_t0, job.speech_t1, job.cut_end, job.pre.get());
       });
   /* Relative paths resolve against the install root, not the host cwd. */
@@ -458,8 +478,9 @@ int32_t Engine::LabelSpeaker(double t0, double t1, const char* speaker_id,
   Drain();
   auto lock = WorkLock();
   std::string err;
+  const double off = time_offset_; /* host times are of the current stream */
   const auto segs = diarizer_->LabelSpeaker(
-      t0, t1, speaker_id ? speaker_id : "",
+      t0 + off, t1 + off, speaker_id ? speaker_id : "",
       display_name ? display_name : "", &err);
   if (!err.empty() && segs.empty()) {
     SetLastError(err);
@@ -478,7 +499,7 @@ int32_t Engine::RejectSpeaker(double t0, double t1, const char* speaker_id) {
   auto lock = WorkLock();
   std::string err;
   const auto segs =
-      diarizer_->RejectSpeaker(t0, t1, speaker_id ? speaker_id : "", &err);
+      diarizer_->RejectSpeaker(t0 + time_offset_, t1 + time_offset_, speaker_id ? speaker_id : "", &err);
   if (!err.empty() && segs.empty()) {
     SetLastError(err);
     return -1;
@@ -495,7 +516,7 @@ int32_t Engine::UnlabelSpeaker(double t0, double t1) {
   Drain();
   auto lock = WorkLock();
   std::string err;
-  const auto segs = diarizer_->UnlabelSpeaker(t0, t1, &err);
+  const auto segs = diarizer_->UnlabelSpeaker(t0 + time_offset_, t1 + time_offset_, &err);
   if (!err.empty() && segs.empty()) {
     SetLastError(err);
     return -1;

@@ -91,6 +91,9 @@ public struct AsrEventNative
     public IntPtr SpeakerName;
     public double SpeakerConfidence;
     public IntPtr SpeakerCandidates;
+    // ---- Unique timestamps (appended) ----
+    public double T0Unix;
+    public double T1Unix;
 }
 
 /// <summary>Managed mirror of a native ASR event.</summary>
@@ -127,6 +130,11 @@ public sealed class AsrEventArgs : EventArgs
     public double SpeakerConfidence { get; init; }
     /// <summary>JSON array of candidates; empty when unused.</summary>
     public string SpeakerCandidates { get; init; } = "";
+    /// <summary>Seconds since 1970, unique across reset / flush (0 = unknown).</summary>
+    public double T0Unix { get; init; }
+    public double T1Unix { get; init; }
+    /// <summary>T0Unix as a local date-time (null when unknown).</summary>
+    public DateTimeOffset? Start => T0Unix > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)(T0Unix * 1000)) : null;
 
     internal static AsrEventArgs FromNative(ref AsrEventNative ev)
     {
@@ -157,6 +165,8 @@ public sealed class AsrEventArgs : EventArgs
             SpeakerName = NativeMethods.PtrToUtf8(ev.SpeakerName),
             SpeakerConfidence = ev.SpeakerConfidence,
             SpeakerCandidates = NativeMethods.PtrToUtf8(ev.SpeakerCandidates),
+            T0Unix = ev.T0Unix,
+            T1Unix = ev.T1Unix,
         };
     }
 

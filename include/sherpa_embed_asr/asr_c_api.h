@@ -42,7 +42,9 @@ typedef enum AsrEventType {
                               spk_id = partner (may be NULL/""),
                               other_spk_id = primary, t0/t1 = range */
   ASR_EVENT_RELABEL = 9,   /* Phase 17 session re-labeling, one event per
-                              labeled piece: t0/t1 = piece, spk_id = corrected
+                              labeled piece: t0/t1 = piece in session time
+                              (= stream time until the first reset; see
+                              t0_unix), spk_id = corrected
                               id, other_spk_id = live id, turn_index = piece
                               index, speaker_count = pieces in this batch,
                               text = "live" (periodic, Phase 19) or "final" */
@@ -131,6 +133,14 @@ typedef struct AsrEvent {
   const char* speaker_name;       /* display name */
   double speaker_confidence;
   const char* speaker_candidates; /* JSON array of {speaker,llr,posterior} */
+  /* ---- Unique timestamps (appended; older readers ignore) ------------
+   *  t0_sec / t1_sec restart at 0 with every stream (after reset / flush).
+   *  t0_unix / t1_unix are seconds since 1970 (system clock): the session
+   *  starts at the wall-clock time of its first sample and every later
+   *  stream at max(elapsed wall clock, end of the previous stream), so they
+   *  never overlap or go back. 0 when unknown (metrics, errors, polish). */
+  double t0_unix;
+  double t1_unix;
 } AsrEvent;
 
 /* Event callback. It runs on the thread that made the event (push_pcm's
