@@ -12,6 +12,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <chrono>
+#include <thread>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -105,6 +107,8 @@ const char* TypeName(AsrEventType t) {
     case ASR_EVENT_TURN: return "turn";
     case ASR_EVENT_OVERLAP: return "overlap";
     case ASR_EVENT_RELABEL: return "relabel";
+    case ASR_EVENT_CORRECTION: return "correction";
+    default: break;
   }
   return "unknown";
 }
@@ -165,6 +169,14 @@ int main(int argc, char** argv) {
     }
   }
   asr_engine_flush(eng);
+  /* context correction runs after the finals: wait for it (stats json) */
+  for (int k = 0; k < 1200; ++k) {
+    char st[1024] = {0};
+    if (asr_engine_stats_json(eng, st, sizeof(st)) < 0) break;
+    const char* p = std::strstr(st, "\"correction_pending\":");
+    if (!p || std::atoll(p + 21) == 0) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
   if (!export_dir.empty()) {
     for (const char* fmt : {"json", "srt", "vtt", "txt"}) {
       const int n = asr_engine_export(eng, fmt, nullptr, 0);

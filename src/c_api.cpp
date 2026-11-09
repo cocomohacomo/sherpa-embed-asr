@@ -352,19 +352,23 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
   }
   return Guarded(const_cast<AsrEngine*>(engine), -1, [&]() -> int {
   const sherpa_embed_asr::EngineStats s = engine->core.StatsSnapshot();
-  char buf[512];
+  char buf[768];
   std::snprintf(buf, sizeof(buf),
                 "{\"audio_sec\":%.9g,\"asr_wall_sec\":%.9g,\"diarization_wall_sec\":%.9g,"
                 "\"punctuation_wall_sec\":%.9g,\"segments\":%lld,"
                 "\"embed_calls\":%lld,\"embed_cache_hits\":%lld,"
                 "\"seg_calls\":%lld,\"seg_skips\":%lld,"
-                "\"pool_workers\":%d,\"pool_wait_sec\":%.9g}",
+                "\"pool_workers\":%d,\"pool_wait_sec\":%.9g,"
+                "\"correction_pending\":%lld,\"correction_applied\":%lld,"
+                "\"correction_suggested\":%lld,\"correction_wall_sec\":%.9g}",
                 s.audio_sec_total, s.wall_sec_total, s.diarization_wall_sec, s.punctuation_wall_sec,
                 static_cast<long long>(s.segment_count),
                 static_cast<long long>(s.embed_calls),
                 static_cast<long long>(s.embed_cache_hits),
                 static_cast<long long>(s.seg_calls),
-                static_cast<long long>(s.seg_skips), static_cast<int>(s.pool_workers), s.pool_wait_sec);
+                static_cast<long long>(s.seg_skips), static_cast<int>(s.pool_workers), s.pool_wait_sec,
+                static_cast<long long>(s.correction_pending), static_cast<long long>(s.correction_applied),
+                static_cast<long long>(s.correction_suggested), s.correction_wall_sec);
   return CopyOut(buf, out, out_len);
   });
 }

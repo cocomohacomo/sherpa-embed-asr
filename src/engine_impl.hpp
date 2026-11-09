@@ -35,6 +35,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <unordered_set>
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -165,6 +166,8 @@ struct Engine::Impl : StreamState {
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   const SherpaOnnxVoiceActivityDetector* vad = nullptr;
   const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
+  /* correction: modified_beam_search with hotwords, 1 thread (its worker) */
+  const SherpaOnnxOfflineRecognizer* verify_recognizer = nullptr;
 #endif
   AsrConfig config{};
   EngineOptionsNative opt;
@@ -175,6 +178,7 @@ struct Engine::Impl : StreamState {
   PunctModelNative punct;
   TermDictionaryNative dictionary;
   std::string hotwords;
+  std::unordered_set<char32_t> token_chars; /* correction: ASR vocabulary */
 };
 
 }  // namespace sherpa_embed_asr

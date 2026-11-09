@@ -107,6 +107,73 @@ void Engine::EmitTurns(const std::vector<TurnEventNative>& evs) {
   }
 }
 
+std::string Engine::PostprocessText(const std::string& raw, const std::vector<float>& times, bool cut_end,
+                                    std::vector<DictEdit>* ed) const {
+  /* Same order as python _postprocess_text. */
+  const TermDictionaryNative& dict = impl_->dictionary;
+  std::string text;
+  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end), ed);
+  else if (impl_->opt.punctuation >= 1 && !cut_end) text = PunctuateRule(dict.Apply(raw, ed));
+  else text = dict.Apply(TrimAscii(raw), ed);
+  if (impl_->opt.numerals_digits) text = ConvertNumerals(text);
+  return text;
+}
+
+std::vector<AsrToken> Engine::Redecode(const std::vector<float>& audio, const std::string& hotwords) {
+#if !SHERPA_EMBED_ASR_HAS_SHERPA
+  (void)audio;
+  (void)hotwords;
+  return {};
+#else
+  if (!impl_->verify_recognizer || audio.empty()) return {};
+  /* same padding as RunAsr: lead pad, minimum length */
+  const int32_t lead_n = static_cast<int32_t>(impl_->opt.asr_lead_pad_sec * kSampleRate + 0.5);
+  std::vector<float> x(static_cast<size_t>(lead_n), 0.f);
+  x.insert(x.end(), audio.begin(), audio.end());
+  const size_t min_len = static_cast<size_t>(lead_n) + static_cast<size_t>(0.3 * kSampleRate);
+  if (x.size() < min_len) x.resize(min_len, 0.f);
+  /* sherpa drops the whole list on one phrase it cannot encode: keep the
+   * lines whose characters are all ASR tokens */
+  std::string hot;
+  size_t pos = 0;
+  while (pos <= hotwords.size()) {
+    size_t end = hotwords.find('\n', pos);
+    if (end == std::string::npos) end = hotwords.size();
+    const std::string line = hotwords.substr(pos, end - pos);
+    const std::string phrase = line.substr(0, line.rfind(" :"));
+    bool ok = !phrase.empty();
+    for (char32_t c : Utf8ToU32(phrase))
+      if (c != U' ' && !impl_->token_chars.count(c)) ok = false;
+    if (ok) hot += (hot.empty() ? "" : "\n") + line;
+    pos = end + 1;
+  }
+  if (hot.empty()) return {};
+  const SherpaOnnxOfflineStream* stream =
+      SherpaOnnxCreateOfflineStreamWithHotwords(impl_->verify_recognizer, hot.c_str());
+  if (!stream) return {};
+  SherpaOnnxAcceptWaveformOffline(stream, kSampleRate, x.data(), static_cast<int32_t>(x.size()));
+  SherpaOnnxDecodeOfflineStream(impl_->verify_recognizer, stream);
+  const SherpaOnnxOfflineRecognizerResult* r = SherpaOnnxGetOfflineStreamResult(stream);
+  std::vector<AsrToken> out;
+  if (r && r->tokens_arr) {
+    for (int32_t i = 0; i < r->count; ++i) {
+      AsrToken t;
+      t.text = r->tokens_arr[i] ? r->tokens_arr[i] : "";
+#if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
+      if (r->ys_log_probs) {
+        t.has_logprob = true;
+        t.logprob = r->ys_log_probs[i];
+      }
+#endif
+      out.push_back(std::move(t));
+    }
+  }
+  if (r) SherpaOnnxDestroyOfflineRecognizerResult(r);
+  SherpaOnnxDestroyOfflineStream(stream);
+  return out;
+#endif
+}
+
 void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, double speech_t0,
                        double speech_t1, const std::string& spk,
                        const std::vector<OverlapRange>& overlaps, double base_t0,
@@ -125,19 +192,13 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   } else {
     raw = RunAsr(audio, n, &wall, &times, WantTokens() ? &own_tokens : nullptr);
   }
-  std::string text;
-  /* Same order as python _postprocess_text. */
-  const TermDictionaryNative& dict = impl_->dictionary;
   std::vector<DictEdit> edits;
   std::vector<DictEdit>* ed = llm ? &edits : nullptr;
   const auto punct_t0 = std::chrono::steady_clock::now();
-  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end), ed);
-  else if (impl_->opt.punctuation >= 1 && !cut_end) text = PunctuateRule(dict.Apply(raw, ed));
-  else text = dict.Apply(TrimAscii(raw), ed);
+  const std::string text = PostprocessText(raw, times, cut_end, ed);
   if (impl_->opt.punctuation >= 1)
     stats_.punctuation_wall_sec +=
         std::chrono::duration<double>(std::chrono::steady_clock::now() - punct_t0).count();
-  if (impl_->opt.numerals_digits) text = ConvertNumerals(text);
   const double audio_sec = static_cast<double>(n) / kSampleRate;
   stats_.audio_sec_total += audio_sec;
   stats_.wall_sec_total += wall;
@@ -207,10 +268,21 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   tseg.backchannel = bc;
   transcript_.AddFinal(std::move(tseg));
   Emit(ev);
-  if (correction_) {
-    /* off the ASR path: the LLM runs on the correction worker */
-    const std::string marked = MarkLowConfidence(*tokens, impl_->opt.llm_low_logprob);
-    if (!marked.empty()) correction_->Enqueue(++correction_id_, TrimAscii(raw), marked, ev.t0_unix, ev.t1_unix);
+  if (correction_ && !tokens->empty()) {
+    /* off the ASR path: LFM and the re-decode run on the correction worker */
+    CorrectionJob job;
+    job.id = ++correction_id_;
+    job.text = text;
+    job.tokens = *tokens;
+    if (audio && n > 0) job.audio.assign(audio, audio + n);
+    job.times = times;
+    job.cut_end = cut_end;
+    job.overlapped = !ov_t.empty();
+    job.t0_unix = ev.t0_unix;
+    job.t1_unix = ev.t1_unix;
+    job.session_t0 = job_offset_ + speech_t0;
+    job.session_t1 = job_offset_ + speech_t1;
+    correction_->Enqueue(std::move(job));
   }
   if (llm) {
     /* python _emit_llm_context: right after its final (same id) */

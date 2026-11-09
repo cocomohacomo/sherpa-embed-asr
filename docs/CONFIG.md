@@ -188,7 +188,15 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `llm.context` | llm_context | llm_context | `false` |
 | `llm.low_logprob` | llm_context_low_logprob | llm_low_logprob | `-0.5` |
 | `correction.suggest` | — | correction_suggest | `false` |
-| `correction.model` | — | correction_model | `models/correction/correction.gguf` |
+| `correction.model` | — | correction_model | `models/lfm/LFM2.5-230M-ja-Q8_0.gguf` |
+| `correction.auto_prob` | — | correction_auto_prob | `0.9` |
+| `correction.suggest_prob` | — | correction_suggest_prob | `0.1` |
+| `correction.lm_surprisal` | — | correction_lm_surprisal | `10.5` |
+| `correction.lm_min_logprob` | — | correction_lm_min_logprob | `-0.05` |
+| `correction.candidates` | — | correction_candidates | `4` |
+| `correction.hotword_score` | — | correction_hotword_score | `2.0` |
+| `correction.repack` | — | correction_repack | `true` |
+| `correction.comma_delta` | — | correction_comma_delta | `-3.0` |
 | `llm.reading` | llm_context_reading | — | `auto` |
 | `diarization.pause_change_threshold` | — | pause_change_threshold | `0.0` |
 | `diarization.relabel_min_cluster_sec` | — | relabel_min_cluster_sec | `15.0` |

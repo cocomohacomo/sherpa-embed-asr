@@ -199,13 +199,39 @@ static void TestSentenceGap() {
 
 static void TestCorrectionHelpers() {
   CHECK(CharEditDistance("見混み", "見込み") == 1);
-  CHECK(AcceptSuggestion("来週は回復に向かう見混みです", "来週は回復に向かう見込みです"));
-  CHECK(!AcceptSuggestion("一方一回の打ち上げ費用が高額です", "この文章は「そ」という単語の意味を説明しています"));
-  CHECK(!AcceptSuggestion("同じ", "同じ"));
   std::vector<AsrToken> toks = {{"見", 0.0, true, -0.1}, {"混", 0.1, true, -2.0}, {"み", 0.2, true, -1.5},
                                 {"で", 0.3, true, -0.1}};
   CHECK(MarkLowConfidence(toks, -1.0) == "見【混み】で");
   CHECK(MarkLowConfidence(toks, -5.0).empty());
+
+  /* token chars and their log-probs (whitespace dropped) */
+  std::vector<double> lp;
+  std::vector<AsrToken> t2 = {{"見", 0.0, true, -0.1}, {" 混み", 0.1, true, -0.7}, {"で", 0.3, true, -0.01}};
+  CHECK(TokenChars(t2, &lp) == U"見混みで");
+  CHECK(lp.size() == 4 && lp[1] == -0.7 && lp[2] == -0.7);
+  /* flags: ASR alone (<= -0.5), or LM surprisal with a slightly unsure ASR */
+  const std::vector<double> sur = {1.0, 2.0, 2.0, 12.0};
+  auto spans = FlagSpans(lp, sur, -0.5, 10.5, -0.05, 4);
+  CHECK(spans.size() == 1 && spans[0].first == 1 && spans[0].second == 3);
+  spans = FlagSpans(lp, sur, -0.5, 10.5, -0.005, 4);
+  CHECK(spans.size() == 1 && spans[0].first == 1 && spans[0].second == 4);
+  CHECK(FlagSpans({-1, -1, -1, -1, -1, -1}, {}, -0.5, 10.5, -0.05, 4).size() == 2);  /* max length 4 */
+  /* re-decoded variants must change only flagged spans (±1) */
+  const std::vector<CharSpan> sp = {{9, 11}};
+  CHECK(ChangesInside(U"来週は回復に向かう見混みです", U"来週は回復に向かう見込みです", sp, 1));
+  CHECK(!ChangesInside(U"来週は回復に向かう見混みです", U"再来週は回復に向かう見込みです", sp, 1));
+  CHECK(ChangesInside(U"あいう", U"あいう", {}, 1));
+  CHECK(MarkSpans(U"来週は見混みです", {{3, 5}}) == "来週は【見混】みです");
+  /* acoustic side of the decision */
+  const std::vector<double> a_lp = {-0.01, -0.9, -0.8, -0.01};
+  CHECK(AcousticallyBetter(U"見混みで", a_lp, U"見込みで", {-0.01, -0.2, -0.8, -0.01}, -0.5));
+  CHECK(!AcousticallyBetter(U"見混みで", a_lp, U"見込みで", {-0.01, -0.95, -0.8, -0.01}, -0.5));
+  CHECK(!AcousticallyBetter(U"見混みで", a_lp, U"見込みで", {-0.01, -0.6, -0.8, -0.01}, -0.5)); /* still doubtful */
+  CHECK(AcousticallyBetter(U"えっ私", {-0.9, -0.7, -0.01}, U"私", {-0.01}, -0.5));   /* doubted chars deleted */
+  CHECK(!AcousticallyBetter(U"話で私", {-0.1, -0.2, -0.01}, U"私", {-0.01}, -0.5));   /* sure chars kept */
+  CHECK(!AcousticallyBetter(U"じろじろ", {-0.9, -0.9, -0.9, -0.9}, U"ジロジロ", {0, 0, 0, 0}, -0.5)); /* script only */
+  CHECK(CorrectionOptionsJson({{"a\"b", 0.25}, {"c", 0.75}}) ==
+        "[{\"text\":\"a\\\"b\",\"prob\":0.2500},{\"text\":\"c\",\"prob\":0.7500}]");
 }
 
 int main() {

@@ -12,6 +12,7 @@
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "sherpa_embed_asr/event_sink.hpp"
 #include "sherpa_embed_asr/polish.hpp"
+#include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/turns.hpp"
 #include "sherpa_embed_asr/transcript.hpp"
 
@@ -43,6 +44,11 @@ struct EngineStats {
   /* diarization Embed() accounting (session window cache; PHASE21) */
   int64_t embed_calls = 0;
   int64_t embed_cache_hits = 0;
+  /* context correction (docs/LFM_CORRECTION.md) */
+  int64_t correction_pending = 0;   /* finals queued or in work */
+  int64_t correction_applied = 0;
+  int64_t correction_suggested = 0;
+  double correction_wall_sec = 0.0; /* worker wall, off the ASR path */
   /* Phase 21 P4: segmentation-3.0 calls vs no-change skips */
   int64_t seg_calls = 0;
   int64_t seg_skips = 0;
@@ -117,9 +123,9 @@ class Engine {
                      const char* text,
                      double t0_sec,
                      double t1_sec);
-  /** CorrectionRuntime result (worker thread): ASR_EVENT_CORRECTION. */
-  void EmitCorrection(int64_t id, const std::string& original, const std::string& suggestion, double t0_unix,
-                      double t1_unix);
+  /** CorrectionRuntime result (its worker thread): ASR_EVENT_CORRECTION;
+   *  an applied one also replaces the final in the transcript. */
+  void EmitCorrection(const CorrectionResult& r);
   void EmitPolished(AsrPolishLevel level,
                     const std::string& text,
                     const std::string& original,
@@ -188,6 +194,7 @@ class Engine {
   std::unique_ptr<CorrectionRuntime> correction_;
   int64_t correction_id_ = 0;
   bool WantTokens() const;
+  bool InitCorrection(const std::string& model, std::string* why);
 
   void Emit(const AsrEvent& event);
   void EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch);
@@ -210,6 +217,12 @@ class Engine {
                  const std::vector<OverlapRange>& overlaps, double base_t0,
                  int32_t speaker_count, const Decoded* pre = nullptr,
                  bool cut_end = false);
+  /** The final's text pipeline on a raw ASR text: punctuation, dictionary,
+   *  numerals (const; also from the correction worker). */
+  std::string PostprocessText(const std::string& raw, const std::vector<float>& times, bool cut_end,
+                              std::vector<DictEdit>* edits = nullptr) const;
+  /** Decode again with hotwords on the correction recognizer (correction worker). */
+  std::vector<AsrToken> Redecode(const std::vector<float>& audio, const std::string& hotwords);
   /* tokens: decoder tokens for llm_context (empty when the text was
    * dropped or the model gives no timestamps). */
   std::string RunAsr(const float* audio, int32_t n, double* wall_sec,

@@ -61,24 +61,87 @@ Engine::~Engine() {
   if (impl_) {
     if (impl_->vad) SherpaOnnxDestroyVoiceActivityDetector(impl_->vad);
     if (impl_->recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
+    if (impl_->verify_recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->verify_recognizer);
   }
 #endif
 }
 
 bool Engine::InCallback() const { return sink_.InCallback(); }
 
+bool Engine::InitCorrection(const std::string& model, std::string* why) {
+#if !SHERPA_EMBED_ASR_HAS_SHERPA
+  (void)model;
+  *why = "built without sherpa-onnx";
+  return false;
+#else
+  /* the re-decode recognizer: same model, beam search for hotwords, 1 thread.
+   * Measured against sharing the engine's recognizer (beam search for every
+   * final): sharing saves ~236 MB but the ASR got 50 % slower (RTF 0.029 ->
+   * 0.043) with no CER gain, so the finals keep greedy search. */
+  SherpaOnnxOfflineRecognizerConfig c;
+  memset(&c, 0, sizeof(c));
+  c.model_config.transducer.encoder = impl_->encoder.c_str();
+  c.model_config.transducer.decoder = impl_->decoder.c_str();
+  c.model_config.transducer.joiner = impl_->joiner.c_str();
+  c.model_config.tokens = impl_->tokens.c_str();
+  c.model_config.num_threads = 1;
+  c.model_config.provider = "cpu";
+  c.decoding_method = "modified_beam_search";
+  c.max_active_paths = 4;
+  c.hotwords_score = impl_->opt.correction_hotword_score;
+  c.feat_config.sample_rate = kSampleRate;
+  c.feat_config.feature_dim = 80;
+  impl_->verify_recognizer = SherpaOnnxCreateOfflineRecognizer(&c);
+  if (!impl_->verify_recognizer) {
+    *why = "cannot create the re-decode recognizer";
+    return false;
+  }
+  impl_->token_chars = LoadTokenChars(impl_->tokens);
+  CorrectionParams p;
+  p.auto_prob = impl_->opt.correction_auto_prob;
+  p.suggest_prob = impl_->opt.correction_suggest_prob;
+  p.low_logprob = impl_->opt.llm_low_logprob;
+  p.lm_surprisal = impl_->opt.correction_lm_surprisal;
+  p.lm_min_logprob = impl_->opt.correction_lm_min_logprob;
+  p.candidates = std::max<int32_t>(1, impl_->opt.correction_candidates);
+  p.hotword_score = impl_->opt.correction_hotword_score;
+  p.comma_delta = impl_->opt.correction_comma_delta;
+  p.repack = impl_->opt.correction_repack;
+  CorrectionHooks h;
+  h.redecode = [this](const std::vector<float>& a, const std::string& hw) { return Redecode(a, hw); };
+  h.postprocess = [this](const std::string& raw, const std::vector<float>& t, bool cut) {
+    return PostprocessText(raw, t, cut);
+  };
+  h.emit = [this](const CorrectionResult& r) { EmitCorrection(r); };
+  /* user terms are candidates too (out-of-domain words) */
+  h.dictionary_hotwords = impl_->dictionary.Hotwords(impl_->token_chars, impl_->opt.correction_hotword_score);
+  correction_ = std::make_unique<CorrectionRuntime>();
+  std::string err;
+  if (!correction_->Init(model, p, std::move(h), &err)) {
+    *why = err;
+    SherpaOnnxDestroyOfflineRecognizer(impl_->verify_recognizer); /* do not keep 236 MB for nothing */
+    impl_->verify_recognizer = nullptr;
+    return false;
+  }
+  return true;
+#endif
+}
+
 bool Engine::WantTokens() const { return impl_->opt.llm_context || impl_->opt.correction_suggest; }
 
-void Engine::EmitCorrection(int64_t id, const std::string& original, const std::string& suggestion,
-                            double t0_unix, double t1_unix) {
+void Engine::EmitCorrection(const CorrectionResult& r) {
+  if (r.applied) transcript_.ReplaceText(r.session_t0, r.session_t1, r.original, r.text);
   sink_.Batch([&](const EventSink::Deliver& deliver) {
     AsrEvent ev{};
     ev.type = ASR_EVENT_CORRECTION;
-    ev.text = suggestion.c_str();
-    ev.raw_text = original.c_str();
-    ev.turn_index = static_cast<int32_t>(id);
-    ev.t0_unix = t0_unix;
-    ev.t1_unix = t1_unix;
+    ev.text = r.text.c_str();
+    ev.raw_text = r.original.c_str();
+    ev.turn_index = static_cast<int32_t>(r.id);
+    ev.t0_unix = r.t0_unix;
+    ev.t1_unix = r.t1_unix;
+    ev.correction_applied = r.applied ? 1 : 0;
+    ev.correction_prob = r.prob;
+    ev.correction_options = r.options_json.empty() ? nullptr : r.options_json.c_str();
     deliver(ev);
   });
 }
@@ -334,6 +397,14 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     impl_->provider_used = impl_->provider;
   }
   stats_.provider_used = impl_->provider_used;
+  if (impl_->opt.correction_suggest) {
+    /* before the warnings are published: correction_unavailable is one */
+    std::string why;
+    if (!InitCorrection(R(CorrectionModelPath(impl_->opt.correction_model)), &why)) {
+      warn += "correction_unavailable: " + why + "; ";
+      correction_.reset();
+    }
+  }
   {
     std::string msg;
     if (!unknown.empty()) msg = "unknown options ignored: " + unknown;
@@ -342,14 +413,6 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     init_warnings_ = warn;
   }
 
-  if (impl_->opt.correction_suggest) {
-    correction_ = std::make_unique<CorrectionRuntime>();
-    const std::string model = R(CorrectionModelPath(impl_->opt.correction_model));
-    if (!correction_->Init(this, model, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) {
-      warn += "correction_unavailable: llama-server or " + model + " not found; ";
-      correction_.reset();
-    }
-  }
   if (config.polish_level != ASR_POLISH_OFF && PolishAssetsAvailable()) {
     std::lock_guard<std::mutex> lock(polish_mu_);
     polish_ = std::make_unique<PolishRuntime>();
@@ -463,6 +526,12 @@ EngineStats Engine::StatsSnapshot() const {
     out.embed_cache_hits = diarizer_->EmbedCacheHits();
     out.seg_calls = diarizer_->SegCalls();
     out.seg_skips = diarizer_->SegSkips();
+  }
+  if (correction_) {
+    out.correction_pending = correction_->Pending();
+    out.correction_applied = correction_->Applied();
+    out.correction_suggested = correction_->Suggested();
+    out.correction_wall_sec = correction_->WallSec();
   }
   return out;
 }

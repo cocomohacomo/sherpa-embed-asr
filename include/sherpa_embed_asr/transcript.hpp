@@ -9,6 +9,7 @@
 #ifndef SHERPA_EMBED_ASR_TRANSCRIPT_HPP_
 #define SHERPA_EMBED_ASR_TRANSCRIPT_HPP_
 
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,15 +30,27 @@ struct TranscriptSegmentNative {
 
 class TranscriptNative {
  public:
+  /* Thread-safe: finals come from the ordered worker, corrections from the
+   * correction worker, exports from the API thread. */
   void Clear();
   void AddFinal(TranscriptSegmentNative seg); /* ignored when text is empty */
-  void SetRelabel(const std::vector<RelabelSegment>& segs) { relabel_ = segs; }
+  void SetRelabel(const std::vector<RelabelSegment>& segs) {
+    std::lock_guard<std::mutex> lock(mu_);
+    relabel_ = segs;
+  }
+  /** An applied correction: the segment [start, end] whose text is @p original
+   *  takes @p text (char times are dropped when the length changed). */
+  bool ReplaceText(double start, double end, const std::string& original, const std::string& text);
   std::string SpeakerOf(const TranscriptSegmentNative& s) const;
   /** fmt: json | srt | vtt | txt (text). false for an unknown format. */
   bool Export(const std::string& fmt, std::string* out) const;
-  size_t size() const { return segments_.size(); }
+  size_t size() const {
+    std::lock_guard<std::mutex> lock(mu_);
+    return segments_.size();
+  }
 
  private:
+  mutable std::mutex mu_;
   std::vector<TranscriptSegmentNative> segments_;
   std::vector<RelabelSegment> relabel_;
   std::string Json() const;

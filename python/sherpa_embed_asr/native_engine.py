@@ -82,6 +82,8 @@ class _AsrEvent(ctypes.Structure):
         ("speaker_name", ctypes.c_char_p), ("speaker_confidence", ctypes.c_double),
         ("speaker_candidates", ctypes.c_char_p),
         ("t0_unix", ctypes.c_double), ("t1_unix", ctypes.c_double),
+        ("correction_applied", ctypes.c_int32), ("correction_prob", ctypes.c_double),
+        ("correction_options", ctypes.c_char_p),
     ]
 
 
@@ -894,9 +896,13 @@ class NativeStreamingAsr:
             else:
                 self._emit(ev)
         elif kind == "correction":
-            # option correction_suggest (C++ only): a suggestion, never applied
+            # option correction_suggest (C++ only, docs/LFM_CORRECTION.md):
+            # applied = decided by the library, else a suggestion for the user
+            opts = _s(e.correction_options)
             self._emit({"type": "correction", "id": int(e.turn_index), "text": _s(e.text),
-                        "original": _s(e.raw_text), "t0_unix": e.t0_unix, "t1_unix": e.t1_unix})
+                        "original": _s(e.raw_text), "applied": bool(e.correction_applied),
+                        "prob": float(e.correction_prob), "options": json.loads(opts) if opts else [],
+                        "t0_unix": e.t0_unix, "t1_unix": e.t1_unix})
         elif kind == "llm_context":
             rec = json.loads(_s(e.text))
             if self._llm_reading is not None and rec.get("raw_text"):

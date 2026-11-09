@@ -1,36 +1,23 @@
 /**
  * @file correction.cpp
- * @brief CorrectionRuntime and the low-confidence marking.
+ * @brief CorrectionRuntime: choice-based context correction on a background
+ *        thread (docs/LFM_CORRECTION.md).
  */
 #include "sherpa_embed_asr/correction.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <utility>
 
-#include "sherpa_embed_asr/engine.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
-#include "sherpa_embed_asr/turns.hpp"
 
 namespace sherpa_embed_asr {
+
 namespace {
-
-/* Same instructions as scripts/eval_context_correction.py (span mode). */
-const char* kSystem =
-    u8"あなたは日本語音声認識の誤り訂正担当です。認識結果には同音異義語・聞き間違い・脱字が含まれます。"
-    u8"読み（発音）が同じか近い語への置き換えだけを行い、意味の追加・言い換え・要約・文の省略はしません。"
-    u8"誤りが無ければそのまま返します。訂正後の文だけを出力します。"
-    u8"【】で囲んだ部分が聞き取りの怪しい箇所です。そこだけを直し、【】は外して出力します。"
-    u8"例: 今日は会議で新しい【機格】を説明します → 今日は会議で新しい企画を説明します。"
-    u8"例: 来週の天気は回復に向かう【見混み】です → 来週の天気は回復に向かう見込みです。";
-
-std::string StripMarks(std::string s) {
-  for (const char* m : {u8"【", u8"】"}) {
-    for (size_t p = s.find(m); p != std::string::npos; p = s.find(m)) s.erase(p, std::string(m).size());
-  }
-  return s;
-}
-
+bool IsMark(char32_t c) { return c == U'、' || c == U'。' || c == U'？' || c == U'！'; }
 }  // namespace
 
 std::string CorrectionModelPath(const std::string& option_path) {
@@ -38,28 +25,218 @@ std::string CorrectionModelPath(const std::string& option_path) {
   return env && *env ? std::string(env) : option_path;
 }
 
-bool CorrectionRuntime::Init(Engine* engine, const std::string& model, bool lazy_unload, double idle_unload_sec) {
-  engine_ = engine;
-  LlmWorkerOptions o;
-  o.server_bin = FindLlamaServer(LlmInstallRoot());
-  o.model = model;
-  o.n_threads = 1; /* stays off the ASR cores as much as possible */
-  o.lazy_unload = lazy_unload;
-  o.idle_unload_sec = idle_unload_sec;
-  return worker_.Init(std::move(o));
+bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, CorrectionHooks hooks,
+                             std::string* err) {
+  p_ = params;
+  hooks_ = std::move(hooks);
+  /* one thread: the correction stays off the ASR cores as much as possible */
+  if (!scorer_.Load(model, 1, p_.repack, err)) return false;
+  stop_ = false;
+  thread_ = std::thread([this] { Main(); });
+  return true;
 }
 
-bool CorrectionRuntime::Enqueue(int64_t final_id, const std::string& original, const std::string& marked,
-                                double t0_unix, double t1_unix) {
-  if (!engine_ || marked.empty() || !worker_.Available()) return false;
-  const int max_tokens = static_cast<int>(2 * Utf8Length(original) + 16);
-  return worker_.Enqueue(kSystem, marked, max_tokens,
-                         [this, final_id, original, t0_unix, t1_unix](const std::string& out, const std::string& err) {
-                           std::string line = out.substr(0, out.find('\n'));
-                           line = TrimAscii(StripMarks(line));
-                           if (!err.empty() || !AcceptSuggestion(original, line)) return;
-                           engine_->EmitCorrection(final_id, original, line, t0_unix, t1_unix);
-                         });
+void CorrectionRuntime::Shutdown() {
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    stop_ = true;
+    queue_.clear();
+  }
+  cv_.notify_all();
+  if (thread_.joinable()) thread_.join();
+}
+
+bool CorrectionRuntime::Enqueue(CorrectionJob job) {
+  if (!thread_.joinable()) return false;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (queue_.size() >= 64) queue_.pop_front(); /* fall behind: drop the oldest */
+    queue_.push_back(std::move(job));
+  }
+  cv_.notify_all();
+  return true;
+}
+
+int64_t CorrectionRuntime::Pending() {
+  std::lock_guard<std::mutex> lock(mu_);
+  return static_cast<int64_t>(queue_.size()) + (busy_ ? 1 : 0);
+}
+
+void CorrectionRuntime::Wait() {
+  std::unique_lock<std::mutex> lock(mu_);
+  cv_.wait(lock, [this] { return stop_ || (queue_.empty() && !busy_); });
+}
+
+void CorrectionRuntime::Main() {
+  for (;;) {
+    CorrectionJob job;
+    {
+      std::unique_lock<std::mutex> lock(mu_);
+      cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
+      if (stop_) return;
+      job = std::move(queue_.front());
+      queue_.pop_front();
+      busy_ = true;
+    }
+    std::vector<CorrectionResult> out;
+    const auto w0 = std::chrono::steady_clock::now();
+    try {
+      out = Process(job);
+    } catch (...) {
+      out.clear(); /* a failed correction must never take the engine down */
+    }
+    wall_us_ += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - w0).count();
+    for (const CorrectionResult& r : out) {
+      ++(r.applied ? applied_ : suggested_);
+      if (hooks_.emit && !stop_) hooks_.emit(r);
+    }
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      busy_ = false;
+    }
+    cv_.notify_all();
+  }
+}
+
+std::string CorrectionRuntime::DropCommas(const std::string& text) {
+  if (p_.comma_delta >= 0.0) return text;
+  const std::u32string t = Utf8ToU32(text);
+  /* plain text and the plain index each comma follows (eval_lfm_punct.py) */
+  std::u32string plain;
+  std::vector<std::pair<size_t, size_t>> commas; /* (index in t, chars before it in plain) */
+  for (size_t i = 0; i < t.size(); ++i) {
+    if (IsMark(t[i])) {
+      if (t[i] == U'、' && !plain.empty()) commas.emplace_back(i, plain.size());
+      continue;
+    }
+    plain += t[i];
+  }
+  if (commas.empty()) return text;
+  const double ll0 = scorer_.LogLik(U32ToUtf8(plain));
+  if (std::isnan(ll0)) return text;
+  std::vector<bool> drop(t.size(), false);
+  bool any = false;
+  for (const auto& c : commas) {
+    std::u32string with = plain;
+    with.insert(c.second, 1, U'、');
+    const double ll1 = scorer_.LogLik(U32ToUtf8(with));
+    if (!std::isnan(ll1) && ll1 - ll0 <= p_.comma_delta) {
+      drop[c.first] = true;
+      any = true;
+    }
+  }
+  if (!any) return text;
+  std::u32string out;
+  for (size_t i = 0; i < t.size(); ++i)
+    if (!drop[i]) out += t[i];
+  return U32ToUtf8(out);
+}
+
+std::vector<CorrectionResult> CorrectionRuntime::Process(const CorrectionJob& job) {
+  std::vector<CorrectionResult> out;
+  std::vector<double> lps;
+  const std::u32string plain = TokenChars(job.tokens, &lps);
+  if (plain.empty() || !scorer_.Loaded()) return out;
+  const std::string plain8 = U32ToUtf8(plain);
+
+  /* 1. detect: the whole final through the LM once */
+  const std::vector<double> sur = scorer_.Surprisal(plain8);
+  const std::vector<CharSpan> spans =
+      FlagSpans(lps, sur, p_.low_logprob, p_.lm_surprisal, p_.lm_min_logprob);
+
+  /* 2.-4. propose, hear, choose */
+  std::u32string alt;
+  double p_alt = 0.0;
+  bool acoustic_ok = false;
+  if (!spans.empty() && hooks_.redecode && !job.audio.empty()) {
+    /* the weakest spans first (lowest ASR log-prob), at most max_spans:
+     * bounds the work on a noisy final */
+    std::vector<CharSpan> pick = spans;
+    auto weakest = [&lps](const CharSpan& s) {
+      double m = 0.0;
+      for (size_t i = s.first; i < s.second; ++i) m = std::min(m, lps[i]);
+      return m;
+    };
+    std::stable_sort(pick.begin(), pick.end(),
+                     [&](const CharSpan& a, const CharSpan& b) { return weakest(a) < weakest(b); });
+    if (pick.size() > static_cast<size_t>(p_.max_spans)) pick.resize(static_cast<size_t>(p_.max_spans));
+    std::sort(pick.begin(), pick.end());
+    std::vector<std::string> cands;
+    for (const CharSpan& s : pick) {
+      const std::string left = U32ToUtf8(plain.substr(0, s.first));
+      const std::string span = U32ToUtf8(plain.substr(s.first, s.second - s.first));
+      for (std::string& c : scorer_.Propose(left, span, p_.candidates))
+        if (std::find(cands.begin(), cands.end(), c) == cands.end()) cands.push_back(std::move(c));
+    }
+    if (!cands.empty()) {
+      std::string hot;
+      char score[32];
+      std::snprintf(score, sizeof(score), " :%.3g", static_cast<double>(p_.hotword_score));
+      for (const std::string& c : cands) hot += (hot.empty() ? "" : "\n") + c + score;
+      if (!hooks_.dictionary_hotwords.empty()) hot += "\n" + hooks_.dictionary_hotwords;
+      std::vector<double> heard_lp;
+      const std::u32string heard = TokenChars(hooks_.redecode(job.audio, hot), &heard_lp);
+      if (!heard.empty() && heard != plain && ChangesInside(plain, heard, spans, 1)) {
+        acoustic_ok = AcousticallyBetter(plain, lps, heard, heard_lp, p_.low_logprob);
+        const double ll0 = scorer_.LogLik(plain8);
+        const double ll1 = scorer_.LogLik(U32ToUtf8(heard));
+        if (!std::isnan(ll0) && !std::isnan(ll1)) {
+          p_alt = 1.0 / (1.0 + std::exp(ll0 - ll1));
+          alt = heard;
+        }
+      }
+    }
+  }
+
+  auto base = [&job](CorrectionResult r) {
+    r.id = job.id;
+    r.original = job.text;
+    r.t0_unix = job.t0_unix;
+    r.t1_unix = job.t1_unix;
+    r.session_t0 = job.session_t0;
+    r.session_t1 = job.session_t1;
+    return r;
+  };
+  auto text_of = [&](const std::u32string& raw) {
+    const std::vector<float> no_times;
+    const std::vector<float>& t = raw.size() == job.times.size() ? job.times : no_times;
+    return hooks_.postprocess ? hooks_.postprocess(U32ToUtf8(raw), t, job.cut_end) : U32ToUtf8(raw);
+  };
+
+  /* decided: the heard variant when LFM's choice is clear and the ASR is
+   * surer of it too (never under an overlapping voice), then the comma filter */
+  const bool apply_alt = !alt.empty() && p_alt >= p_.auto_prob && acoustic_ok && !job.overlapped;
+  const std::string decided = DropCommas(apply_alt ? text_of(alt) : job.text);
+  if (decided != job.text) {
+    CorrectionResult r;
+    r.applied = true;
+    r.text = decided;
+    r.prob = apply_alt ? p_alt : 1.0;
+    if (apply_alt) r.options_json = CorrectionOptionsJson({{job.text, 1.0 - p_alt}, {decided, p_alt}});
+    out.push_back(base(std::move(r)));
+  }
+  /* undecided: offer it to the user */
+  if (!alt.empty() && !apply_alt && p_alt >= p_.suggest_prob) {
+    CorrectionResult r;
+    r.text = text_of(alt);
+    r.prob = p_alt;
+    r.options_json = CorrectionOptionsJson({{job.text, 1.0 - p_alt}, {r.text, p_alt}});
+    out.push_back(base(std::move(r)));
+  } else if (alt.empty()) {
+    /* nothing heard differently: mark what the ASR itself doubts */
+    std::vector<CharSpan> low;
+    for (const CharSpan& s : spans) {
+      bool weak = false;
+      for (size_t i = s.first; i < s.second; ++i) weak = weak || lps[i] <= p_.low_logprob;
+      if (weak) low.push_back(s);
+    }
+    if (!low.empty()) {
+      CorrectionResult r;
+      r.text = MarkSpans(plain, low);
+      out.push_back(base(std::move(r)));
+    }
+  }
+  return out;
 }
 
 }  // namespace sherpa_embed_asr

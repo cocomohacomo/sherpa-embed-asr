@@ -54,14 +54,14 @@ typedef enum AsrEventType {
                               sherpa-embed-asr.llm-context/1, docs/
                               LLM_INTERFACE.md; "reading" is null, a host
                               adds the kana reading). Output only. */
-  ASR_EVENT_CORRECTION = 11 /* option correction_suggest=1: an LLM suggestion
-                              for a final with low-confidence characters
-                              (log-prob < llm_low_logprob), from a background
-                              worker. text = suggested sentence, raw_text =
-                              recognized text, turn_index = suggestion id,
-                              t0_unix / t1_unix = the final. Never applied by
-                              the engine: the host shows it for the user to
-                              accept. docs/CONTEXT_CORRECTION.md */
+  ASR_EVENT_CORRECTION = 11 /* option correction_suggest=1: context correction
+                              of a final from a background worker (LFM2.5
+                              in-process, choice not generation). text = new
+                              text, raw_text = the final's text, turn_index =
+                              correction id, t0_unix / t1_unix = the final;
+                              correction_applied says whether the library
+                              decided it or offers it to the user.
+                              docs/LFM_CORRECTION.md */
 } AsrEventType;
 
 /*
@@ -150,6 +150,17 @@ typedef struct AsrEvent {
    *  never overlap or go back. 0 when unknown (metrics, errors, polish). */
   double t0_unix;
   double t1_unix;
+  /* ---- Context correction (appended; older readers ignore) -----------
+   *  ASR_EVENT_CORRECTION (docs/LFM_CORRECTION.md): the final whose
+   *  t0_unix / t1_unix match, raw_text = its text, text = the new text.
+   *  correction_applied = 1: decided by the library (the audio was decoded
+   *  again and LFM chose it with P >= correction_auto_prob, or only commas
+   *  were dropped) — replace the final; transcript exports already have it.
+   *  0: a suggestion for the user to confirm (text may carry 【】 around
+   *  doubtful spans when no alternative was heard). */
+  int32_t correction_applied;
+  double correction_prob;
+  const char* correction_options; /* JSON [{"text":..,"prob":..}] or NULL */
 } AsrEvent;
 
 /* Event callback. It runs on the thread that made the event (push_pcm's
