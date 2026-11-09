@@ -60,8 +60,10 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 `diarization.backend=native` が C++ の声紋識別（未設定時は今と同じ匿名 `spk_N`）。
 `backend=oed` は互換エイリアス（Python 参照ファクトリも同じ値で選ぶ）。
 テストの `PYTHON_ONLY` / `EVAL_ONLY` で管理。
-`parallel_workers` は C++ では「1 = 呼び出し側スレッドで確定」「それ以外 = 確定用ワーカー 1 本（順序どおり）」。
-区間ごとの並列デコードは C++ には無い。
+`parallel_workers` は C++ でも Python と同じ意味: 1 = 呼び出し側スレッドで確定、2 以上 = その数の ASR スレッドが
+待ち行列の発話を先に認識し、確定用ワーカー 1 本が順序どおりに話者付けと出力をする（0 = 自動、コア数 − 1、最大 4）。
+`asr_pool_threads` はそのときの認識器の ORT スレッド数（既定 1 = 最大スループット。0 = `num_threads_asr` で、
+途中経過のデコードが速いが e2e RTF は 0.0236 → 0.0296。docs/ASR_PATH_PLAN.md §5）。
 
 ## 設定の一覧
 `—` はその言語に無い設定。真偽は `true` / `false`、`null` は無効（例: 短文フィルタ off）。
@@ -174,6 +176,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `sentence_commit_logodds` | sentence_commit_logodds | sentence_commit_logodds | `2.0` |
 | `sentence_commit_min_evidence` | sentence_commit_min_evidence | sentence_commit_min_evidence | `30` |
 | `parallel_workers` | parallel_workers | parallel_workers | `3` |
+| `asr_pool_threads` | asr_pool_threads | asr_pool_threads | `1` |
 | `punctuation` | punctuation | punctuation | `model` |
 | `punct_model_path` | punct_model_path | punct_model | `configs/punct_ja_conv.bin` |
 | `dictionary_path` | dictionary_path | dictionary | `""` |

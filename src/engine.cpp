@@ -257,6 +257,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     }
     pool_size_ = n;
   }
+  stats_.pool_workers = pool_size_;
   /* Relative paths resolve against the install root, not the host cwd. */
   impl_->root = DiscoverInstallRoot(impl_->opt.root);
   auto R = [&](const std::string& p) { return ResolveUnder(impl_->root, p); };
@@ -383,8 +384,9 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     /* python: num_threads=1 when workers > 1 — N concurrent decodes with
      * spinning ORT threads would oversubscribe the cores
      * (docs/CPU_OVERSUBSCRIPTION.md) */
+    const int32_t asr_threads = config.num_threads_asr > 0 ? config.num_threads_asr : 2;
     asr_config.model_config.num_threads =
-        pool_size_ > 1 ? 1 : (config.num_threads_asr > 0 ? config.num_threads_asr : 2);
+        pool_size_ > 1 && impl_->opt.asr_pool_threads > 0 ? impl_->opt.asr_pool_threads : asr_threads;
     asr_config.model_config.debug = config.debug ? 1 : 0;
     asr_config.model_config.provider = provider.c_str();
     asr_config.decoding_method = impl_->hotwords.empty() ? "greedy_search" : "modified_beam_search";
@@ -946,7 +948,11 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
     asr_thread.join();
     if (asr_err) std::rethrow_exception(asr_err);
   }
-  if (pre) whole = pre->Wait(); /* after the labeling: both ran at once */
+  if (pre) { /* after the labeling: both ran at once */
+    const auto w0 = std::chrono::steady_clock::now();
+    whole = pre->Wait();
+    stats_.pool_wait_sec += std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
+  }
   const bool have_whole = pre || want_parallel;
   if (pieces.empty()) pieces.push_back({0, n, c0, c1, std::string(), {}});
   /* Phase 17 (python _split_segment): decode the utterance once and give

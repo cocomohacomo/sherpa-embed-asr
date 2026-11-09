@@ -106,6 +106,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "polish_idle_unload_sec") o->polish_idle_unload_sec = num();
     else if (k == "llm_context") o->llm_context = ParseBool(v);
     else if (k == "parallel_workers") o->parallel_workers = static_cast<int32_t>(num());
+    else if (k == "asr_pool_threads") o->asr_pool_threads = static_cast<int32_t>(num());
     else if (k == "llm_low_logprob") o->llm_low_logprob = num();
     else if (k == "short_text_min_logprob") o->short_text_min_logprob = (v == "off" || v == "none") ? 1.0 : num();
     else if (k == "short_text_max_chars") o->short_text_max_chars = static_cast<int32_t>(num());
@@ -298,6 +299,7 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["polish_idle_unload_sec"] = num(o.polish_idle_unload_sec);
   m["llm_context"] = flag(o.llm_context);
   m["parallel_workers"] = num(o.parallel_workers);
+  m["asr_pool_threads"] = num(o.asr_pool_threads);
   m["llm_low_logprob"] = num(o.llm_low_logprob);
   m["short_text_min_logprob"] = o.short_text_min_logprob >= 0.0 ? "none" : num(o.short_text_min_logprob);
   m["short_text_max_chars"] = num(o.short_text_max_chars);

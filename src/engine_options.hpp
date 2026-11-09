@@ -71,8 +71,11 @@ struct EngineOptionsNative {
   /* python parallel_workers: 1 = finals on the caller's thread (push_pcm
    * returns after them); anything else = one worker thread makes them in
    * stream order (push_pcm returns at once, partials skip while finals
-   * wait). The C++ engine does not decode pieces in parallel. */
+   * wait). Above 1 (0 = auto) an ASR pool of that many threads decodes
+   * queued utterances ahead of the ordered worker. */
   int32_t parallel_workers{};
+  /* recognizer ORT threads with the pool (0 = num_threads_asr) */
+  int32_t asr_pool_threads{};
   double llm_low_logprob{};
   /* python short_text_min_logprob / short_text_max_chars: drop an ASR result
    * of <= max chars whose mean token log-prob is below min (noise heard as

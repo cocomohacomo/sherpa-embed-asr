@@ -50,6 +50,10 @@ struct EngineStats {
   /* Phase 21 P4: segmentation-3.0 calls vs no-change skips */
   int64_t seg_calls = 0;
   int64_t seg_skips = 0;
+  /* ASR pool: threads, and wall the ordered worker spent waiting for a
+   * decode after labeling (0 = the pool kept ahead) */
+  int32_t pool_workers = 0;
+  double pool_wait_sec = 0.0;
 };
 
 class Engine {

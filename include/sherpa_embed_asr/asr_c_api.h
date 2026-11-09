@@ -299,7 +299,8 @@ ASR_API double asr_engine_rtf(const AsrEngine* engine);
 /** Cumulative counters of the engine as JSON (UTF-8, NUL-terminated, at
  *  most out_len - 1 bytes): {"audio_sec", "asr_wall_sec",
  *  "diarization_wall_sec", "punctuation_wall_sec", "segments",
- *  "embed_calls", "embed_cache_hits"}. Returns the full length (call with
+ *  "embed_calls", "embed_cache_hits", "seg_calls", "seg_skips",
+ *  "pool_workers", "pool_wait_sec"}. Returns the full length (call with
  *  out = NULL to size), -1 on error. */
 ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t out_len);
 ASR_API int64_t asr_engine_segment_count(const AsrEngine* engine);
