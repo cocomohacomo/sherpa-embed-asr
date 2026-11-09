@@ -1136,7 +1136,10 @@ void Engine::MaybeTurnCommit(int64_t end) {
   const int64_t win = static_cast<int64_t>(impl_->opt.turn_commit_window_sec * sr);
   const int64_t guard = static_cast<int64_t>(impl_->opt.turn_commit_guard_sec * sr);
   if (end - start < 2 * win + guard) return;
-  if (end - impl_->last_turn_try < static_cast<int64_t>(0.25 * sr)) return;
+  const double turn_iv = impl_->opt.turn_commit_interval_sec > 0
+                             ? impl_->opt.turn_commit_interval_sec
+                             : 0.25;
+  if (end - impl_->last_turn_try < static_cast<int64_t>(turn_iv * sr)) return;
   impl_->last_turn_try = end;
   const std::vector<float> audio = impl_->ring.Slice(start, end);
   const int32_t n = static_cast<int32_t>(audio.size());

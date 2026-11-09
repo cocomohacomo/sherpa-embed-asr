@@ -71,11 +71,11 @@ class CommitMixin:
     def _maybe_turn_commit(self, end: int) -> None:
         """Finalize the head of the open utterance at a speaker change.
 
-        Every 0.25 s of stream: pauses (>= turn_commit_pause_sec, 30 dB
-        under the open audio's p90) whose surrounding windows embed as
-        different voices; the earliest such pause becomes the cut. Turn
-        boundaries are sentence boundaries, so ASR context is not split
-        mid-sentence (docs/PHASE16).
+        Every ``turn_commit_interval_sec`` of stream (default 0.5): pauses
+        (>= turn_commit_pause_sec, 30 dB under the open audio's p90) whose
+        surrounding windows embed as different voices; the earliest such
+        pause becomes the cut. Turn boundaries are sentence boundaries, so
+        ASR context is not split mid-sentence (docs/PHASE16).
         """
         cfg = self.config
         dia = self.diarizer
@@ -89,7 +89,10 @@ class CommitMixin:
         guard = int(float(cfg.turn_commit_guard_sec) * sr)
         if end - start < 2 * win + guard:
             return
-        if end - self._last_turn_try < int(0.25 * sr):
+        interval = float(cfg.turn_commit_interval_sec or 0.25)
+        if interval <= 0:
+            interval = 0.25
+        if end - self._last_turn_try < int(interval * sr):
             return
         self._last_turn_try = end
         audio = self._ring.slice(start, end)

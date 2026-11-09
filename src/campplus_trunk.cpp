@@ -530,7 +530,11 @@ std::vector<std::vector<float>> CampplusTrunkEmbedder::EmbedWindows(
     int32_t c1 = f1 / 2;
     if (c0 < 0) c0 = 0;
     if (c1 > t_feat) c1 = t_feat;
-    if (c1 <= c0) continue;
+    if (c1 <= c0) {
+      /* Crop collapsed (edge/short): match per-window Embed quality. */
+      out[i] = Embed(audio + s, win);
+      continue;
+    }
     const int32_t tw = c1 - c0;
     std::vector<float> crop(static_cast<size_t>(channels) *
                             static_cast<size_t>(tw));
@@ -543,8 +547,10 @@ std::vector<std::vector<float>> CampplusTrunkEmbedder::EmbedWindows(
     const int64_t head_shape[3] = {1, channels, tw};
     std::string e;
     if (!RunHeadOnFeat(impl_->api, impl_->head.session, impl_->alloc,
-                       crop.data(), head_shape, 3, &out[i], &e))
-      out[i].clear();
+                       crop.data(), head_shape, 3, &out[i], &e) ||
+        out[i].empty()) {
+      out[i] = Embed(audio + s, win);
+    }
   }
   impl_->api->ReleaseValue(feat_val);
   return out;

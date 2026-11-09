@@ -81,6 +81,6 @@ CER 差（23 − 21）は **+0.0012**。ゲート（悪化 ≤ +0.002）を通�
 
 ## 残課題
 
-- trunk 既定化（meet 単位の DER 再キャリブ＋ネイティブ CER）
+- trunk 既定化 / RTF&lt;0.2 → [PHASE24_RTF_UNDER_02.md](PHASE24_RTF_UNDER_02.md)
 - flush 時 ERes2NetV2（履歴に PCM が無く埋め込み再計算が必要。大きい変更）
 - INT8 埋め込みは Phase 21 どおり製品外

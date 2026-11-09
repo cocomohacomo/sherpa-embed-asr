@@ -111,6 +111,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     else if (k == "turn_commit_threshold") o->turn_commit_threshold = static_cast<float>(d);
     else if (k == "turn_commit_pause_sec") o->turn_commit_pause_sec = static_cast<float>(d);
     else if (k == "turn_commit_guard_sec") o->turn_commit_guard_sec = d;
+    else if (k == "turn_commit_interval_sec") o->turn_commit_interval_sec = d;
     else if (k == "sentence_commit_min_sec") o->sentence_commit_min_sec = d;
     else if (k == "sentence_commit_gap_sec") o->sentence_commit_gap_sec = d;
     else if (k == "sentence_commit_guard_sec") o->sentence_commit_guard_sec = d;
@@ -291,6 +292,7 @@ std::map<std::string, std::string> DumpOptions(const EngineOptionsNative& o, con
   m["turn_commit_threshold"] = num(o.turn_commit_threshold);
   m["turn_commit_pause_sec"] = num(o.turn_commit_pause_sec);
   m["turn_commit_guard_sec"] = num(o.turn_commit_guard_sec);
+  m["turn_commit_interval_sec"] = num(o.turn_commit_interval_sec);
   m["sentence_commit_min_sec"] = num(o.sentence_commit_min_sec);
   m["sentence_commit_gap_sec"] = num(o.sentence_commit_gap_sec);
   m["sentence_commit_guard_sec"] = num(o.sentence_commit_guard_sec);

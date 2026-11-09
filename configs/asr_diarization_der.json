@@ -1,13 +1,18 @@
 {
-  "_note": "Phase23 DER/RTF gate. Overrides only: soft_cap=12 change=0.45 absorb=0.12 (JVNV sweep).",
+  "_note": "Phase24 RTF<0.2: asr_unit=segment + pw=3 + trunk share. change=0.45 absorb=0.12. Trunk falls back to host if split ONNX missing.",
   "language": "ja",
   "provider_fallback": "cpu",
   "parallel_workers": 3,
+  "asr_unit": "segment",
+  "turn_commit_interval_sec": 0.5,
   "enable_diarization": true,
   "diarization": {
     "soft_cap": 12,
     "change_threshold": 0.45,
     "relabel_absorb_share": 0.12,
-    "embed_cache": true
+    "embed_cache": true,
+    "embed_backend": "trunk",
+    "embed_trunk_share": true,
+    "asr_parallel": true
   }
 }

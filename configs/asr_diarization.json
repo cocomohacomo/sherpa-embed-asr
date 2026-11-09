@@ -1,10 +1,14 @@
 {
-  "_note": "Only overrides: every other setting is the product default in python/sherpa_embed_asr/config_schema.json (table: docs/CONFIG.md).",
+  "_note": "Phase24 product: segment + pw=3 + trunk share for e2e RTF < 0.2. Falls back to host CAM++ if campplus_split missing.",
   "language": "ja",
   "provider_fallback": "cpu",
-  "parallel_workers": 0,
+  "parallel_workers": 3,
+  "asr_unit": "segment",
+  "turn_commit_interval_sec": 0.5,
   "enable_diarization": true,
   "diarization": {
-    "soft_cap": 12
+    "soft_cap": 12,
+    "embed_backend": "trunk",
+    "embed_trunk_share": true
   }
 }

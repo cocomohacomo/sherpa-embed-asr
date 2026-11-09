@@ -211,11 +211,11 @@ class AsrHarnessConfig:
     turn_commit_threshold: float
     turn_commit_pause_sec: float
     turn_commit_guard_sec: float
-    # "piece" = decode every speaker piece separately (default again);
-    # "segment" (Phase 17) = decode the utterance once and split the text by
-    # character time. Sentence-final characters are time-stamped late, so
-    # segment mode handed 「ます」 to the next speaker and, decoding across
-    # speakers, dropped words in noise (docs/SPEAKER_SPLIT_PUNCT.md).
+    # How often turn-commit may run (Phase 24; was hard-coded 0.25 s).
+    turn_commit_interval_sec: float
+    # "piece" = decode every speaker piece separately;
+    # "segment" (Phase 17/24 default) = one decode split by char time, and
+    # enables diar∥ASR overlap for e2e RTF < 0.2 on the target PC.
     asr_unit: str
     # Phase 17: emit a speaker_relabel event (offline re-clustering of the
     # whole session) when the stream is flushed.
