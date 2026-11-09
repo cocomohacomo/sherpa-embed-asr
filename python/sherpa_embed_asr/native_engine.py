@@ -189,6 +189,20 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_config_init_defaults.argtypes = [ctypes.POINTER(_AsrConfig)]
         lib.asr_engine_create_ex.restype = ctypes.c_void_p
         lib.asr_engine_create_ex.argtypes = [ctypes.POINTER(_AsrConfig), ctypes.c_char_p]
+        if hasattr(lib, "asr_engine_is_ready"):
+            lib.asr_engine_is_ready.restype = ctypes.c_int
+            lib.asr_engine_is_ready.argtypes = [ctypes.c_void_p]
+            lib.asr_engine_init_warnings.restype = ctypes.c_int
+            lib.asr_engine_init_warnings.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
+            lib.asr_event_struct_size.restype = ctypes.c_int32
+            lib.asr_event_struct_size.argtypes = []
+            native = int(lib.asr_event_struct_size())
+            if native != ctypes.sizeof(_AsrEvent):
+                from .errors import ModelNotReadyError
+
+                raise ModelNotReadyError(
+                    f"{key}: AsrEvent is {native} bytes, the Python mirror {ctypes.sizeof(_AsrEvent)}"
+                )
         lib.asr_engine_destroy.argtypes = [ctypes.c_void_p]
         lib.asr_engine_set_callback.argtypes = [ctypes.c_void_p, _CALLBACK, ctypes.c_void_p]
         lib.asr_engine_push_pcm.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float), ctypes.c_int32]
@@ -478,12 +492,22 @@ class NativeStreamingAsr:
         self.fell_back_to_cpu = bool(self._lib.asr_engine_fell_back_to_cpu(handle))
         self.metrics.provider_used = self.provider_used
         self.metrics.fell_back_to_cpu = self.fell_back_to_cpu
-        if not self.provider_used:  # Init failed (models missing …): no engine
+        is_ready = getattr(self._lib, "asr_engine_is_ready", None)  # libraries since the R1 refactor
+        ready = bool(is_ready(handle)) if is_ready is not None else bool(self.provider_used)
+        if not ready:  # Init failed (models missing …): no engine
             self.close()
             from .errors import ModelNotReadyError
 
             raise ModelNotReadyError(err or "C++ engine failed to initialize")
-        warnings = [w.strip() for w in err.split("|")[-1].split(";") if ":" in w] if err else []
+        init_warnings = getattr(self._lib, "asr_engine_init_warnings", None)
+        if init_warnings is not None:
+            n = int(init_warnings(handle, None, 0))
+            buf = ctypes.create_string_buffer(max(1, n + 1))
+            init_warnings(handle, buf, len(buf))
+            warn_text = buf.value.decode("utf-8", "replace")
+        else:
+            warn_text = err.split("|")[-1] if err else ""
+        warnings = [w.strip() for w in warn_text.split(";") if ":" in w]
         for w in warnings:  # init warnings (callback was not set yet)
             code, _, msg = w.partition(": ")
             self._emit({"type": "metrics", "text": code.strip(), "warning": msg.strip()})

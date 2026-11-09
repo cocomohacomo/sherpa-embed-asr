@@ -31,7 +31,10 @@ typedef enum AsrEventType {
   ASR_EVENT_PARTIAL = 1,
   ASR_EVENT_FINAL = 2,
   ASR_EVENT_SPEAKER = 3,   /* anonymous spk_N (unbounded online) */
-  ASR_EVENT_POLISHED = 4,  /* Phase 4: LLM async (keba/filler/normalize/summary) */
+  ASR_EVENT_POLISHED = 4,  /* Phase 4: LLM async (keba/filler/normalize/summary).
+                              text = result, raw_text = input. On failure an
+                              ASR_EVENT_ERROR ("polish_failed: ...") comes
+                              first and text is the unchanged input. */
   ASR_EVENT_METRICS = 5,
   ASR_EVENT_ERROR = 6,
   ASR_EVENT_TURN = 7,      /* suite TurnEvent: opened|updated|closed */
@@ -81,7 +84,7 @@ typedef struct AsrConfig {
   const char* encoder_path;       /* optional; else INT8 under model_dir */
   const char* decoder_path;
   const char* joiner_path;
-  const char* provider;           /* "openvino:..." DEFAULT; or "cpu" */
+  const char* provider;           /* "cpu" (default) or "openvino:<cfg>" */
   const char* openvino_config;    /* optional OV key=value file */
   int32_t sample_rate;            /* default 16000 */
   int32_t num_threads_asr;        /* 1..2 recommended */
@@ -130,6 +133,11 @@ typedef struct AsrEvent {
   const char* speaker_candidates; /* JSON array of {speaker,llr,posterior} */
 } AsrEvent;
 
+/* Event callback. It runs on the thread that made the event (push_pcm's
+ * caller, the finalization worker, or the polish worker). Inside it, only
+ * read-only calls are allowed: push_pcm, flush, relabel*, drain, reset*,
+ * set_options, set_callback, the voiceprint edits and destroy return -1 (or
+ * do nothing) with last_error "not allowed from inside the event callback". */
 typedef void (*AsrEventCallback)(const AsrEvent* event, void* user_data);
 
 typedef struct AsrEngine AsrEngine;
@@ -161,7 +169,7 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   asr_unit=segment|piece  relabel_on_flush=1  relabel_threshold=0.55
  *   relabel_micro_threshold=0.7  relabel_min_cluster_sec=15
  *   live_relabel_sec=30 (0 = off)
- *   config=<configs/*.json>  (settings file via the shared schema; the other
+ *   config=<configs/NAME.json>  (settings file via the shared schema; the other
  *   options override it; canonical python names are accepted too)
  *   dictionary=<terms .json/.csv/.tsv>  hotwords_score=4 (per-term score =
  *   boost, else score x length factor; 0 = no decoder biasing)
@@ -201,6 +209,16 @@ ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_le
 ASR_API int asr_dictionary_apply(const char* dictionary_path, const char* text, char* out,
                                  int32_t out_len);
 ASR_API void asr_engine_destroy(AsrEngine* engine);
+
+/** 1 when create/create_ex loaded the models (the engine is usable), else 0;
+ *  a failed create still returns an engine so last_error can be read. */
+ASR_API int asr_engine_is_ready(const AsrEngine* engine);
+/** Non-fatal init warnings (missing optional models, ...), the text the
+ *  engine_ready METRICS event carries in raw_text (that event fires before a
+ *  callback can be set). Same buffer rules as asr_engine_stats_json. */
+ASR_API int asr_engine_init_warnings(const AsrEngine* engine, char* out, int32_t out_len);
+/** sizeof(AsrEvent) of this library: bindings compare it with their mirror. */
+ASR_API int32_t asr_event_struct_size(void);
 
 ASR_API void asr_engine_set_callback(AsrEngine* engine,
                                      AsrEventCallback callback,

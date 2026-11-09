@@ -2,7 +2,7 @@
  * @file polish.cpp
  * @brief Async LLM polish via official llama-server (Windows primary).
  *
- * Discovers tools/llama.cpp/llama-server(.exe) + models/polish/*.gguf,
+ * Discovers tools/llama.cpp/llama-server(.exe) + models/polish/<name>.gguf,
  * starts the server lazily, POSTs /v1/chat/completions, emits
  * ASR_EVENT_POLISHED without blocking Zipformer finals.
  */
@@ -104,7 +104,7 @@ std::string DetectGguf(const std::string& root) {
   return {};
 }
 
-std::string JsonEscape(const std::string& s) {
+[[maybe_unused]] std::string JsonEscape(const std::string& s) {
   std::ostringstream o;
   for (unsigned char c : s) {
     switch (c) {
@@ -136,7 +136,7 @@ std::string JsonEscape(const std::string& s) {
   return o.str();
 }
 
-std::string ExtractJsonStringField(const std::string& json,
+[[maybe_unused]] std::string ExtractJsonStringField(const std::string& json,
                                    const char* key) {
   /* Minimal extractor for choices[0].message.content */
   const std::string needle = std::string("\"") + key + "\"";
@@ -331,7 +331,7 @@ void PolishRuntime::Shutdown() {
   if (worker_.joinable()) {
     worker_.join();
   }
-  std::lock_guard<std::mutex> lock(mu_);
+  std::lock_guard<std::mutex> lock(server_mu_);
   StopServerLocked();
 }
 
@@ -354,6 +354,7 @@ bool PolishRuntime::Enqueue(AsrPolishLevel level,
 void PolishRuntime::WorkerMain() {
   while (!stop_) {
     Job job;
+    bool idle_unload = false;
     {
       std::unique_lock<std::mutex> lock(mu_);
       cv_.wait_for(lock, std::chrono::milliseconds(500), [this] {
@@ -367,14 +368,20 @@ void PolishRuntime::WorkerMain() {
         if (lazy_unload_ && used_ &&
             std::chrono::duration<double>(std::chrono::steady_clock::now() - last_used_).count() >=
                 idle_unload_sec_) {
-          StopServerLocked();
           used_ = false;
+          idle_unload = true;
         }
-        continue;
+      } else {
+        job = std::move(queue_.front());
+        queue_.pop_front();
       }
-      job = std::move(queue_.front());
-      queue_.pop_front();
     }
+    if (idle_unload) {
+      std::lock_guard<std::mutex> lock(server_mu_);
+      StopServerLocked();
+      continue;
+    }
+    if (job.text.empty()) continue;
 
     std::string out = job.text;
     std::string err;
@@ -382,7 +389,8 @@ void PolishRuntime::WorkerMain() {
     int port = 0;
     bool server_ok = false;
     {
-      std::lock_guard<std::mutex> lock(mu_);
+      /* not mu_: Enqueue keeps accepting jobs while the server starts */
+      std::lock_guard<std::mutex> lock(server_mu_);
       server_ok = EnsureServerLocked();
       port = server_port_;
     }
@@ -404,7 +412,6 @@ void PolishRuntime::WorkerMain() {
       }
     }
 #else
-    (void)job;
     err = "polish runtime is Windows-primary in this build";
 #endif
     {
@@ -416,7 +423,7 @@ void PolishRuntime::WorkerMain() {
       engine_->EmitPolished(job.level, out, job.text, job.t0, job.t1, err);
     }
   }
-  std::lock_guard<std::mutex> lock(mu_);
+  std::lock_guard<std::mutex> lock(server_mu_);
   StopServerLocked();
 }
 

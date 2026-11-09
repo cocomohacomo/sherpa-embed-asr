@@ -31,11 +31,42 @@ public sealed class AsrEngine : IDisposable
         {
             throw new InvalidOperationException("asr_engine_create_ex returned null");
         }
+        var nativeSize = NativeMethods.asr_event_struct_size();
+        if (nativeSize != Marshal.SizeOf<AsrEventNative>())
+        {
+            NativeMethods.asr_engine_destroy(_handle);
+            _handle = IntPtr.Zero;
+            throw new InvalidOperationException(
+                $"AsrEvent layout mismatch: native {nativeSize} bytes, managed {Marshal.SizeOf<AsrEventNative>()}");
+        }
+        if (NativeMethods.asr_engine_is_ready(_handle) == 0)
+        {
+            var error = LastError;
+            NativeMethods.asr_engine_destroy(_handle);
+            _handle = IntPtr.Zero;
+            throw new InvalidOperationException($"engine init failed: {error}");
+        }
+        InitWarnings = ReadInitWarnings();
         _nativeCallback = OnNativeEvent;
         NativeMethods.asr_engine_set_callback(_handle, _nativeCallback, IntPtr.Zero);
     }
 
     public static string Version => NativeMethods.LibraryVersion();
+
+    /// <summary>Non-fatal init warnings (missing optional models, ...).</summary>
+    public string InitWarnings { get; private set; } = "";
+
+    private string ReadInitWarnings()
+    {
+        var n = NativeMethods.asr_engine_init_warnings(_handle, null, 0);
+        if (n <= 0)
+        {
+            return "";
+        }
+        var buf = new byte[n + 1];
+        NativeMethods.asr_engine_init_warnings(_handle, buf, buf.Length);
+        return NativeMethods.Utf8ZToString(buf);
+    }
 
     /// <summary>Files missing from the install bundle (empty = complete).</summary>
     public static string[] BundleCheck(string? root = null)

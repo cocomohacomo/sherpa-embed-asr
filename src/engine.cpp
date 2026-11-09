@@ -65,7 +65,7 @@ std::string JoinPath(const std::string& dir, const std::string& name) {
  * = NFKC, then without 、。「」『』・ whitespace , . ! ? ！ ？ … and - ー.
  * PlainChars keeps the long-vowel mark and hyphens, so 「アウェー」 was 4
  * here and 3 in python (dropped there, kept here). */
-int32_t ShortTextLength(const std::string& text) {
+[[maybe_unused]] int32_t ShortTextLength(const std::string& text) {
   int32_t n = 0;
   for (char32_t c : PlainChars(text))
     if (c != U'ー' && c != U'ｰ' && c != U'-' && c != U'－') ++n;
@@ -188,9 +188,36 @@ Engine::~Engine() {
 #endif
 }
 
+namespace {
+/* Engine whose event callback runs on this thread (re-entry guard). */
+thread_local const Engine* tls_emitting = nullptr;
+struct EmittingScope {
+  const Engine* prev;
+  explicit EmittingScope(const Engine* e) : prev(tls_emitting) { tls_emitting = e; }
+  ~EmittingScope() { tls_emitting = prev; }
+};
+}  // namespace
+
+bool Engine::InCallback() const { return tls_emitting == this; }
+
 void Engine::Emit(const AsrEvent& event) {
   std::lock_guard<std::mutex> lock(emit_mu_);
+  EmittingScope scope(this);
   if (callback_) callback_(&event, user_data_);
+}
+
+void Engine::SetLastError(std::string message) {
+  std::lock_guard<std::mutex> lock(error_mu_);
+  last_error_ = std::move(message);
+}
+
+const char* Engine::LastError() const {
+  /* the host may read while another thread records an error: hand out a
+   * copy owned by the calling thread */
+  thread_local std::string copy;
+  std::lock_guard<std::mutex> lock(error_mu_);
+  copy = last_error_;
+  return copy.c_str();
 }
 
 double Engine::Rtf() const {
@@ -204,10 +231,12 @@ void Engine::SetCallback(AsrEventCallback callback, void* user_data) {
 }
 
 bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
+  ready_ = false;
+  init_warnings_.clear();
   impl_ = std::make_unique<Impl>();
   PreparedConfig prep;
   if (!PrepareConfig(config_in, options_in, &prep)) {
-    last_error_ = prep.error;
+    SetLastError(prep.error);
     return false;
   }
   impl_->owned_config = std::move(prep.owned);
@@ -248,14 +277,14 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   impl_->merger = SpeakerTurnMergerNative(impl_->opt.turns);
 
   if (!FileExists(impl_->vad_path)) {
-    last_error_ = "VAD model not found: " + impl_->vad_path +
-                  " (install root: " + (impl_->root.empty() ? std::string("cwd") : impl_->root) + ")";
+    SetLastError("VAD model not found: " + impl_->vad_path +
+                  " (install root: " + (impl_->root.empty() ? std::string("cwd") : impl_->root) + ")");
     return false;
   }
   if (!FileExists(impl_->encoder) || !FileExists(impl_->decoder) || !FileExists(impl_->joiner) ||
       !FileExists(impl_->tokens)) {
-    last_error_ = "ASR model files missing under " + impl_->model_dir +
-                  " (run scripts/fetch_models.sh or scripts/windows/fetch_models.ps1)";
+    SetLastError("ASR model files missing under " + impl_->model_dir +
+                  " (run scripts/fetch_models.sh or scripts/windows/fetch_models.ps1)");
     return false;
   }
   std::string warn;
@@ -311,8 +340,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   }
 
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
-  last_error_ = "Built without sherpa-onnx (SHERPA_EMBED_ASR_HAS_SHERPA=0). "
-                "Install sherpa-onnx C API and rebuild, or use the Python harness.";
+  SetLastError("Built without sherpa-onnx (SHERPA_EMBED_ASR_HAS_SHERPA=0). "
+                "Install sherpa-onnx C API and rebuild, or use the Python harness.");
   return false;
 #else
   auto try_create = [&](const std::string& provider) -> bool {
@@ -332,7 +361,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     impl_->vad = SherpaOnnxCreateVoiceActivityDetector(
         &vad_config, std::max(30.f, max_speech + 10.f));
     if (!impl_->vad) {
-      last_error_ = "Failed to create Silero VAD";
+      SetLastError("Failed to create Silero VAD");
       return false;
     }
     SherpaOnnxOfflineRecognizerConfig asr_config;
@@ -352,7 +381,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     if (impl_->recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
     impl_->recognizer = SherpaOnnxCreateOfflineRecognizer(&asr_config);
     if (!impl_->recognizer) {
-      last_error_ = "Failed to create OfflineRecognizer with provider=" + provider;
+      SetLastError("Failed to create OfflineRecognizer with provider=" + provider);
       return false;
     }
     return true;
@@ -363,18 +392,25 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     stats_.fell_back_to_cpu = true;
     if (!try_create("cpu")) return false;
     impl_->provider_used = "cpu";
-    last_error_.clear();
+    SetLastError({});
   } else {
     impl_->provider_used = impl_->provider;
   }
   stats_.provider_used = impl_->provider_used;
-  if (!unknown.empty()) last_error_ = "unknown options ignored: " + unknown;
-  if (!warn.empty()) last_error_ += (last_error_.empty() ? "" : " | ") + warn;
+  {
+    std::string msg;
+    if (!unknown.empty()) msg = "unknown options ignored: " + unknown;
+    if (!warn.empty()) msg += (msg.empty() ? "" : " | ") + warn;
+    SetLastError(std::move(msg));
+    init_warnings_ = warn;
+  }
 
   if (config.polish_level != ASR_POLISH_OFF && PolishAssetsAvailable()) {
+    std::lock_guard<std::mutex> lock(polish_mu_);
     polish_ = std::make_unique<PolishRuntime>();
     if (!polish_->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) polish_.reset();
   }
+  ready_ = true;
   AsrEvent ready{};
   ready.type = ASR_EVENT_METRICS;
   ready.provider_used = impl_->provider_used.c_str();
@@ -392,40 +428,60 @@ bool Engine::RequestPolish(AsrPolishLevel level,
                            const char* text,
                            double t0_sec,
                            double t1_sec) {
-  if (!text || level == ASR_POLISH_OFF) {
+  if (!text || level == ASR_POLISH_OFF || !impl_) {
     return false;
   }
-  if (!polish_) {
-    if (!PolishAssetsAvailable()) {
-      return false;
+  PolishRuntime* rt = nullptr;
+  {
+    /* host threads (asr_polish_request) and the finalization worker
+     * (EmitFinal) may both create it on first use */
+    std::lock_guard<std::mutex> lock(polish_mu_);
+    if (!polish_) {
+      if (!PolishAssetsAvailable()) {
+        return false;
+      }
+      auto created = std::make_unique<PolishRuntime>();
+      if (!created->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) {
+        return false;
+      }
+      polish_ = std::move(created);
     }
-    polish_ = std::make_unique<PolishRuntime>();
-    if (!polish_->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) {
-      polish_.reset();
-      return false;
-    }
+    rt = polish_.get();
   }
-  return polish_->Enqueue(level, text, t0_sec, t1_sec);
+  return rt->Enqueue(level, text, t0_sec, t1_sec);
 }
 
 void Engine::EmitPolished(AsrPolishLevel level,
                           const std::string& text,
-                          const std::string& /*original*/,
+                          const std::string& original,
                           double t0_sec,
                           double t1_sec,
                           const std::string& error) {
-  AsrEvent ev{};
-  std::lock_guard<std::mutex> lock(emit_mu_);
-  last_polish_text_ = error.empty() ? text : text;
   (void)level;
+  std::lock_guard<std::mutex> lock(emit_mu_);
+  if (!callback_) return;
+  EmittingScope scope(this);
+  if (!error.empty()) {
+    /* the POLISHED event below then carries the unchanged input */
+    last_polish_error_ = "polish_failed: " + error;
+    AsrEvent er{};
+    er.type = ASR_EVENT_ERROR;
+    er.text = last_polish_error_.c_str();
+    er.raw_text = original.c_str();
+    er.t0_sec = t0_sec;
+    er.t1_sec = t1_sec;
+    er.turn_index = -1;
+    callback_(&er, user_data_);
+  }
+  last_polish_text_ = text;
+  AsrEvent ev{};
   ev.type = ASR_EVENT_POLISHED;
   ev.text = last_polish_text_.c_str();
+  ev.raw_text = original.c_str();
   ev.t0_sec = t0_sec;
   ev.t1_sec = t1_sec;
   ev.turn_index = -1;
-  if (callback_) {
-    callback_(&ev, user_data_);
-  }
+  callback_(&ev, user_data_);
 }
 
 void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
@@ -446,10 +502,25 @@ int32_t Engine::DiarizationSpeakerCount() const {
 }
 
 EngineStats Engine::StatsSnapshot() const {
-  std::unique_lock<std::recursive_mutex> lk(work_mu_, std::try_to_lock);
-  if (lk.owns_lock()) return stats_;
-  std::lock_guard<std::mutex> g(stats_mu_);
-  return published_;
+  EngineStats out;
+  {
+    std::unique_lock<std::recursive_mutex> lk(work_mu_, std::try_to_lock);
+    if (lk.owns_lock()) {
+      out = stats_;
+    } else {
+      std::lock_guard<std::mutex> g(stats_mu_);
+      out = published_;
+    }
+  }
+  /* Diarizer counters are atomics written by the push thread (turn-cut
+   * search) and the finalization worker: read them live, never via stats_. */
+  if (diarizer_) {
+    out.embed_calls = diarizer_->EmbedCalls();
+    out.embed_cache_hits = diarizer_->EmbedCacheHits();
+    out.seg_calls = diarizer_->SegCalls();
+    out.seg_skips = diarizer_->SegSkips();
+  }
+  return out;
 }
 
 void Engine::PublishStats() {
@@ -801,10 +872,6 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
       const auto labeled = diarizer_->LabelSegment(audio.data() + c0, c1 - c0, t_core);
       stats_.diarization_wall_sec +=
           std::chrono::duration<double>(std::chrono::steady_clock::now() - dia_t0).count();
-      stats_.embed_calls = diarizer_->EmbedCalls();
-      stats_.embed_cache_hits = diarizer_->EmbedCacheHits();
-      stats_.seg_calls = diarizer_->SegCalls();
-      stats_.seg_skips = diarizer_->SegSkips();
       count = diarizer_->SpeakerCount();
       created = diarizer_->CreatedSpeakers();
       for (size_t k = 0; k < labeled.size(); ++k) {
@@ -1022,7 +1089,7 @@ void Engine::StopWorker() {
 bool Engine::WorkerFailed() {
   std::lock_guard<std::mutex> lk(q_mu_);
   if (worker_error_.empty()) return false;
-  last_error_ = worker_error_;
+  SetLastError(worker_error_);
   return true;
 }
 
@@ -1150,10 +1217,6 @@ void Engine::MaybeTurnCommit(int64_t end) {
       static_cast<int32_t>(win), impl_->opt.turn_commit_threshold, impl_->opt.turn_commit_pause_sec,
       static_cast<int32_t>(std::max<int64_t>(after, std::numeric_limits<int32_t>::min())), start,
       &checked, &p_lo, &p_hi);
-  stats_.embed_calls = diarizer_->EmbedCalls();
-  stats_.embed_cache_hits = diarizer_->EmbedCacheHits();
-  stats_.seg_calls = diarizer_->SegCalls();
-  stats_.seg_skips = diarizer_->SegSkips();
   impl_->turn_checked = start + checked;
   if (cut < 0) return;
   const int64_t abs_cut = start + cut;
@@ -1225,15 +1288,15 @@ void Engine::MaybeSentenceCommit(int64_t end) {
 
 bool Engine::PushPcm(const float* samples, int32_t num_samples) {
   if (!impl_ || !samples || num_samples <= 0) {
-    last_error_ = "PushPcm: invalid state or empty input";
+    SetLastError("PushPcm: invalid state or empty input");
     return false;
   }
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
-  last_error_ = "Built without sherpa-onnx";
+  SetLastError("Built without sherpa-onnx");
   return false;
 #else
   if (!impl_->vad || !impl_->recognizer) {
-    last_error_ = "Engine not initialized";
+    SetLastError("Engine not initialized");
     return false;
   }
   if (async_ && WorkerFailed()) return false; /* python: raised from submit() */
@@ -1447,7 +1510,7 @@ bool Engine::VoiceprintAvailable() const {
 int32_t Engine::LabelSpeaker(double t0, double t1, const char* speaker_id,
                              const char* display_name) {
   if (!diarizer_) {
-    last_error_ = "diarization off";
+    SetLastError("diarization off");
     return -1;
   }
   Drain();
@@ -1457,7 +1520,7 @@ int32_t Engine::LabelSpeaker(double t0, double t1, const char* speaker_id,
       t0, t1, speaker_id ? speaker_id : "",
       display_name ? display_name : "", &err);
   if (!err.empty() && segs.empty()) {
-    last_error_ = err;
+    SetLastError(err);
     return -1;
   }
   EmitRelabel(segs, false);
@@ -1466,7 +1529,7 @@ int32_t Engine::LabelSpeaker(double t0, double t1, const char* speaker_id,
 
 int32_t Engine::RejectSpeaker(double t0, double t1, const char* speaker_id) {
   if (!diarizer_) {
-    last_error_ = "diarization off";
+    SetLastError("diarization off");
     return -1;
   }
   Drain();
@@ -1475,7 +1538,7 @@ int32_t Engine::RejectSpeaker(double t0, double t1, const char* speaker_id) {
   const auto segs =
       diarizer_->RejectSpeaker(t0, t1, speaker_id ? speaker_id : "", &err);
   if (!err.empty() && segs.empty()) {
-    last_error_ = err;
+    SetLastError(err);
     return -1;
   }
   EmitRelabel(segs, false);
@@ -1484,7 +1547,7 @@ int32_t Engine::RejectSpeaker(double t0, double t1, const char* speaker_id) {
 
 int32_t Engine::UnlabelSpeaker(double t0, double t1) {
   if (!diarizer_) {
-    last_error_ = "diarization off";
+    SetLastError("diarization off");
     return -1;
   }
   Drain();
@@ -1492,7 +1555,7 @@ int32_t Engine::UnlabelSpeaker(double t0, double t1) {
   std::string err;
   const auto segs = diarizer_->UnlabelSpeaker(t0, t1, &err);
   if (!err.empty() && segs.empty()) {
-    last_error_ = err;
+    SetLastError(err);
     return -1;
   }
   EmitRelabel(segs, false);
@@ -1506,13 +1569,13 @@ std::string Engine::VoiceprintSuggestJson(int32_t k) const {
 
 bool Engine::SaveVoiceprint(const std::string& path) {
   if (!diarizer_) {
-    last_error_ = "diarization off";
+    SetLastError("diarization off");
     return false;
   }
   auto lock = WorkLock();
   std::string err;
   if (!diarizer_->SaveVoiceprint(path, &err)) {
-    last_error_ = err.empty() ? "voiceprint save failed" : err;
+    SetLastError(err.empty() ? "voiceprint save failed" : err);
     return false;
   }
   return true;
@@ -1527,7 +1590,7 @@ int32_t Engine::EnrollSpeaker(const float* samples, int32_t n,
                               const char* speaker_id,
                               const char* display_name) {
   if (!diarizer_) {
-    last_error_ = "diarization off";
+    SetLastError("diarization off");
     return -1;
   }
   auto lock = WorkLock();
@@ -1536,7 +1599,7 @@ int32_t Engine::EnrollSpeaker(const float* samples, int32_t n,
       samples, n, speaker_id ? speaker_id : "",
       display_name ? display_name : "", &err);
   if (added < 0) {
-    last_error_ = err.empty() ? "enroll failed" : err;
+    SetLastError(err.empty() ? "enroll failed" : err);
     return -1;
   }
   return added;
@@ -1584,7 +1647,7 @@ bool Engine::SetRuntimeOptions(const char* options) {
     bool ok = false;
     for (const char* k : kAllowed) ok = ok || key == k;
     if (!ok || item.find('=') == std::string::npos) {
-      last_error_ = "set_options: '" + key + "' cannot change at run time";
+      SetLastError("set_options: '" + key + "' cannot change at run time");
       return false;
     }
   }
@@ -1633,6 +1696,9 @@ bool Engine::Reset() {
   impl_->turn_checked = 0;
   impl_->preroll_from = -1;
   impl_->merger.Clear();
+  /* The stream clock restarts at sample 0: window embeddings cached under the
+   * old positions would hit for different audio. */
+  if (diarizer_) diarizer_->ClearEmbedCache();
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   if (impl_->vad) SherpaOnnxVoiceActivityDetectorReset(impl_->vad);
 #endif
