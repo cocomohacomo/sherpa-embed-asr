@@ -109,7 +109,10 @@ def main() -> int:
                 key = f"{mname}/{a.mode}/w{w}"
                 report[tag][key] = {"cer": cer(rows, outs), "yure": yure(outs), "proposed": st.proposed,
                                     "applied": st.applied, "rejected": dict(st.rejected),
-                                    "sec_per_sentence": round(wall / len(rows), 3), "examples": changes}
+                                    "sec_per_sentence": round(wall / len(rows), 3), "examples": changes,
+                                    "suggestions": [list(x) for x in getattr(norm, "suggestions", [])[:12]]}
+                if hasattr(norm, "suggestions"):
+                    norm.suggestions.clear()
                 print(tag, key, json.dumps({k: v for k, v in report[tag][key].items() if k != "examples"},
                                            ensure_ascii=False), flush=True)
             del norm

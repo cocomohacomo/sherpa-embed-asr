@@ -132,6 +132,13 @@ class ConstrainedNormalizer:
         self.llm = None
         self.max_spans = max_spans
         self.ambiguity = 1.0  # nats the best spelling must beat the runner-up by
+        # strict: a reading with several kanji spellings (ひきょう: 卑怯 / 秘境)
+        # is converted only to a spelling the window already uses — the 230M
+        # model picked 秘境者 for ひきょう者 with a clear margin
+        self.strict_homophones = False
+        # split: ambiguous readings are not applied but listed as suggestions
+        self.suggest_homophones = False
+        self.suggestions: list[tuple[str, str, str]] = []  # (sentence, source, spelling)
         self.mode = mode
         self.margin = margin
         self.readmap: dict[str, set[str]] = {}
@@ -141,6 +148,7 @@ class ConstrainedNormalizer:
             self.llm = Llama(model_path=gguf, n_ctx=2048, n_threads=threads, n_threads_batch=threads, verbose=False,
                              logits_all=(mode == "scored"))
             if mode == "scored":
+                self.common_only = False  # True: dictionary words that are one vocabulary token only
                 self._build_readmap()
         self.context: deque[str] = deque(maxlen=max(0, window))
         self.window = window
@@ -176,7 +184,10 @@ class ConstrainedNormalizer:
             table = pickle.load(fh)
         for words in table.values():
             for surf, reads in words.items():
-                if 2 <= len(surf) <= 4 and re.fullmatch(r"[一-龯々]+", surf):
+                # common words only: a single token of the model's vocabulary
+                # (names and rare words of the dictionary are several tokens)
+                if 2 <= len(surf) <= 4 and re.fullmatch(r"[一-龯々]+", surf) and (
+                        not self.common_only or len(self.llm.tokenize(surf.encode("utf-8"), add_bos=False)) == 1):
                     for r, _ in reads:
                         if len(r) >= 2 and r not in KANA_KEEP:
                             self.readmap.setdefault(r, set()).add(surf)
@@ -238,7 +249,13 @@ class ConstrainedNormalizer:
                     continue
                 if src in KANA_KEEP:
                     continue
-                cands = set(self._candidates(src)) | seen.get(src, set())
+                if self.strict_homophones and len(self.readmap.get(src, ())) > 1:
+                    cands = seen.get(src, set())
+                    if not cands:
+                        self.stats.rejected["homophone_not_in_context"] += 1
+                        continue
+                else:
+                    cands = set(self._candidates(src)) | seen.get(src, set())
                 if not cands:
                     continue
                 tried += 1
@@ -262,7 +279,13 @@ class ConstrainedNormalizer:
                         best = None
                 if best:
                     break
-            if best:
+            if best and self.suggest_homophones and len(self.readmap.get(best[1], ())) > 1 \
+                    and best[2] not in seen.get(best[1], set()):
+                # several spellings share this reading: the user decides
+                self.suggestions.append((text, best[1], best[2]))
+                self.stats.rejected["suggested_homophone"] += 1
+                i += best[3]
+            elif best:
                 text = text[:i] + best[2] + text[i + best[3]:]
                 self.stats.applied += 1
                 i += len(best[2])
