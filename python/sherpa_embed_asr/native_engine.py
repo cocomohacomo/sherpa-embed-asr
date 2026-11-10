@@ -665,6 +665,7 @@ class NativeStreamingAsr:
         text = self._read_text(self._lib.asr_engine_stats_json) if getattr(self, "_handle", None) else None
         st = json.loads(text) if text else {}
         return {"seibunka": bool(st.get("seibunka_active", 0)), "correction": bool(st.get("correction_active", 0)),
+                "seibunka_scorer": st.get("seibunka_scorer", ""),
                 "pending": int(st.get("correction_pending", 0)), "normalized": int(st.get("seibunka_normalized", 0)),
                 "cpu_sec": float(st.get("correction_cpu_sec", 0.0))}
 

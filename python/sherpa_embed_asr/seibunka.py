@@ -38,7 +38,8 @@ KANA_KEEP = set("""する して した します しない いる いた いま
 ため ところ です でした ます ました よう そう これ それ あれ どれ ここ そこ どこ なに なん だれ いつ くる きた いう いって
 いった なる なった なって できる できた みる みた みて いく いった いき おく くれ くれる もらう あげる ほう ほど など まで
 から ので のに けど けれど けれども でも だけ しか ばかり くらい ぐらい ずつ さん くん ちゃん たち ども かた ごと ちょっと
-すごく とても もう まだ また よく いい よい ちゃんと やっぱり やはり たぶん きっと""".split())
+すごく とても もう まだ また よく いい よい ちゃんと やっぱり やはり たぶん きっと
+こんにちは こんばんは おはよう ありがとう よろしく すみません ごめんなさい いただきます うん おのれ""".split())
 SENT = re.compile(r"[^。？！]+[。？！]?")
 PUNCT = set("、。？！!?,.・「」『』（）() 　")
 
@@ -159,6 +160,13 @@ class ConstrainedNormalizer:
         self.window = window
         self.use_rules = use_rules
         self.stats = EditStats()
+        self.single_margin: Optional[float] = None
+        # word boundaries from the dictionary: a span inside a longer common word
+        # (やり|がい, しゃ|しん) or the shorter prefix of a known word (つき|あう) is
+        # not converted on its own
+        self.word_bounds = False
+        self.words: set[str] = set()
+        self.applied_edits: list[tuple[str, str, float]] = []  # (from, to, gain) of the scored mode
 
     def _propose(self, target: str) -> list[tuple[str, str]]:
         ctx = "\n".join(self.context) if self.context else "（なし）"
@@ -187,6 +195,8 @@ class ConstrainedNormalizer:
             if not items:
                 continue
             best_cost = items[0][1]
+            if len(reading_) >= 3 and best_cost <= 6000:
+                self.words.add(reading_)  # word boundaries (word_bounds)
             for surf, c in items:
                 if not okuri.match(surf) or c > best_cost + 2500:
                     continue
@@ -279,13 +289,41 @@ class ConstrainedNormalizer:
                     seen.setdefault("".join(x["hira"] for x in kks.convert(w)), set()).add(w)
         tried = 0
         i = 0
+
+        def crosses(i0: int, L0: int) -> bool:
+            """A common word of 3+ kana that starts before i0 and ends inside / after the span start."""
+            j = i0
+            while j > 0 and "ぁ" <= text[j - 1] <= "ん":
+                j -= 1
+            e = i0
+            while e < len(text) and "ぁ" <= text[e] <= "ん":
+                e += 1
+            for a in range(j, i0):
+                for b in range(i0 + 1, min(e, a + 10) + 1):
+                    if b - a >= 3 and text[a:b] in self.words:
+                        return True
+            # or one that starts inside the span and runs past its end
+            for a in range(i0 + 1, i0 + L0):
+                for b in range(i0 + L0 + 1, min(e, a + 10) + 1):
+                    if b - a >= 3 and text[a:b] in self.words:
+                        return True
+            return False
+
         while i < len(text) and tried < self.max_spans:
             best = None
+            known_longer = False
             for L in range(10, 1, -1):
                 src = text[i:i + L]
                 if len(src) < L or not re.fullmatch(r"[ぁ-ん]+", src):
                     continue
+                if self.word_bounds and known_longer:
+                    break  # a longer word starts here: not a prefix of it
+                if self.word_bounds and src in self.words:
+                    known_longer = True
                 if src in KANA_KEEP:
+                    continue
+                if self.word_bounds and crosses(i, L):
+                    self.stats.rejected["inside_word"] += 1
                     continue
                 if self.strict_homophones and len(self.readmap.get(src, ())) > 1:
                     cands = seen.get(src, set())
@@ -303,6 +341,9 @@ class ConstrainedNormalizer:
                     new = text[:i] + dst + text[i + L:]
                     gain = self._loglik(ctx + new) - base
                     need = 0.0 if dst in seen.get(src, set()) else self.margin
+                    if need and self.single_margin is not None and sum("一" <= ch <= "龯" for ch in dst) == 1 \
+                            and len(dst) <= 2:
+                        need = self.single_margin  # one kanji for a short reading (しろ→白): stricter
                     self.stats.proposed += 1
                     gains.append(gain)
                     if gain >= need and (best is None or gain > best[0]):
@@ -334,6 +375,7 @@ class ConstrainedNormalizer:
             elif best:
                 text = text[:i] + best[2] + text[i + best[3]:]
                 self.stats.applied += 1
+                self.applied_edits.append((best[1], best[2], best[0]))
                 i += len(best[2])
             else:
                 i += 1

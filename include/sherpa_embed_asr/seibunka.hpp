@@ -25,11 +25,12 @@
 #include <deque>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace sherpa_embed_asr {
 
-class LfmScorer;
+class TextScorer;
 
 /** reading (hiragana) -> spellings, most common first (Mozc cost). */
 class KanaKanjiDict {
@@ -43,6 +44,13 @@ class KanaKanjiDict {
   bool Loaded() const { return !map_.empty(); }
   /** Spellings of a reading (filtered: kanji + matching okurigana, within 2500 of the best cost). */
   const std::vector<Entry>* Find(const std::u32string& reading) const;
+  /** Drop (reading, spelling) pairs customarily written in kana
+   *  (``reading \t spelling`` lines, configs/seibunka_keep.tsv); readings
+   *  left without a spelling are removed. Returns the pairs dropped. */
+  size_t LoadKeep(const std::string& path);
+  /** A common word (3+ kana, commonest spelling within the cost limit): word
+   *  boundaries of the 正文化 spans (docs/SEIBUNKA_TINY.md). */
+  bool IsWord(const std::u32string& reading) const { return words_.count(reading) != 0; }
   /** Reading of a known spelling (nullptr when unknown). */
   const std::u32string* ReadingOf(const std::u32string& surface) const;
   size_t size() const { return map_.size(); }
@@ -52,6 +60,7 @@ class KanaKanjiDict {
  private:
   std::unordered_map<std::u32string, std::vector<Entry>> map_;
   std::unordered_map<std::u32string, std::u32string> reading_of_;
+  std::unordered_set<std::u32string> words_;
 };
 
 /** Grammatical words kept in kana (する / こと / という ...). */
@@ -66,6 +75,10 @@ struct SeibunkaParams {
   int32_t max_spans = 6;    /* kana spans with candidates tried per final */
   int32_t max_cost = 6000;  /* skip readings whose commonest spelling is rarer (Mozc cost) */
   bool fillers = true;
+  /* safety rules of the small scorer (docs/SEIBUNKA_TINY.md): dictionary word
+   * boundaries, and a larger margin for a one-kanji spelling of a short reading */
+  bool word_bounds = false;
+  double single_margin = -1.0; /* < 0: same as margin */
 };
 
 struct SeibunkaEdit {
@@ -76,7 +89,7 @@ struct SeibunkaEdit {
 struct SeibunkaOutput {
   std::string text;                       /* normalized */
   std::vector<SeibunkaEdit> applied;
-  std::vector<SeibunkaEdit> suggestions;  /* a rarer spelling LFM preferred */
+  std::vector<SeibunkaEdit> suggestions;  /* a rarer spelling the scorer preferred */
 };
 
 /** {"applied":[{"from":..,"to":..,"gain":..}],"suggestions":[...]} */
@@ -89,7 +102,7 @@ class Seibunka {
     dict_ = dict;
   }
   /** Normalize one final (worker thread) and push it into the window. */
-  SeibunkaOutput Normalize(const std::string& text, LfmScorer* lm);
+  SeibunkaOutput Normalize(const std::string& text, TextScorer* lm);
   void ClearSession() { window_.clear(); }
 
  private:

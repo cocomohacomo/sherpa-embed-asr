@@ -3,6 +3,8 @@
  * @brief Model-free C++ unit tests (no framework; ctest / smoke CI).
  */
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <stdexcept>
 #include <cstdio>
 #include <string>
@@ -19,6 +21,8 @@
 #include "stream_cuts.hpp"
 #include "sherpa_embed_asr/correction.hpp"
 #include "sherpa_embed_asr/seibunka.hpp"
+#include "sherpa_embed_asr/text_scorer.hpp"
+#include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
 
 using namespace sherpa_embed_asr;
@@ -244,6 +248,47 @@ static void TestCorrectionHelpers() {
         "[{\"text\":\"a\\\"b\",\"prob\":0.2500},{\"text\":\"c\",\"prob\":0.7500}]");
 }
 
+/* a scorer that likes kanji: every applicable edit "wins" */
+class KanjiLover : public TextScorer {
+ public:
+  bool Loaded() const override { return true; }
+  double LogLikAfter(const std::string&, const std::string& text) override {
+    double n = 0;
+    for (char32_t c : Utf8ToU32(text)) n += (c >= 0x4e00 && c <= 0x9fef) ? 5.0 : 0.0;
+    return n;
+  }
+};
+
+static void TestSeibunkaWordBounds() {
+  const std::string dir = std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp";
+  const std::string table = dir + "/sea_unit_kana_kanji.tsv", keep = dir + "/sea_unit_keep.tsv";
+  {
+    std::ofstream t(table);
+    t << u8"ざんしん\t斬新:4000\n" << u8"がい\t外:3000\n" << u8"やりがい\tやり甲斐:5000\n"
+      << u8"ください\t下さい:3000\n" << u8"つき\t月:3000\n" << u8"つきあう\t付き合う:4000\n";
+    std::ofstream k(keep);
+    k << u8"ください\t下さい\n";
+  }
+  KanaKanjiDict d;
+  CHECK(d.Load(table));
+  CHECK(d.Find(U"ください") != nullptr);
+  CHECK(d.LoadKeep(keep) == 1);
+  CHECK(d.Find(U"ください") == nullptr);          /* kept in kana */
+  CHECK(d.IsWord(U"やりがい") && !d.IsWord(U"がい")); /* 3+ kana words only */
+  Seibunka sb;
+  SeibunkaParams sp;
+  sp.word_bounds = true;
+  sb.Init(sp, &d);
+  KanjiLover lm;
+  const SeibunkaOutput o = sb.Normalize(u8"こんなざんしんなやりがいをください。", &lm);
+  CHECK(o.text == u8"こんな斬新なやりがいをください。"); /* not やり外 (inside a word) */
+  const SeibunkaOutput o2 = sb.Normalize(u8"あの人とつきあうのは無理。", &lm);
+  /* つきあう is a word (付き合う has kana inside: not a candidate), so つき is not 月 */
+  CHECK(o2.text == u8"あの人とつきあうのは無理。");
+  std::remove(table.c_str());
+  std::remove(keep.c_str());
+}
+
 static void TestSeibunkaRules() {
   /* fillers: interjection-only sentences go, demonstratives stay */
   CHECK(RemoveFillers(u8"まあ。あの森に行った。") == u8"あの森に行った。");
@@ -276,6 +321,7 @@ static void TestSeibunkaRules() {
 
 int main() {
   TestSeibunkaRules();
+  TestSeibunkaWordBounds();
   TestCorrectionHelpers();
   TestQuietFrame();
   TestLowestEnergyFrame();

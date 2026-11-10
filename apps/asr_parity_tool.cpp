@@ -6,9 +6,12 @@
  * result is written as "\\n"):
  *   numerals<TAB>text
  *   punct<TAB>model<TAB>cut(0|1)<TAB>text<TAB>times (comma list, "-" = none)
+ *       (model "a.bin+b.bin": log-linear a mixed with the BiGRU b)
+ *   ngram<TAB>model<TAB>prefix<TAB>text   -> log P(text | prefix), %.9f
  *   hotwords<TAB>dictionary<TAB>tokens.txt<TAB>base_score
  *   dict<TAB>dictionary<TAB>text
  */
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -18,6 +21,7 @@
 #include <vector>
 
 #include "sherpa_embed_asr/diarization.hpp"
+#include "sherpa_embed_asr/ngram_scorer.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/turns.hpp"
 
@@ -47,6 +51,7 @@ std::string Escape(const std::string& s) {
 int main() {
   std::map<std::string, std::unique_ptr<PunctModelNative>> punct;
   std::map<std::string, std::unique_ptr<TermDictionaryNative>> dicts;
+  std::map<std::string, std::unique_ptr<NgramScorer>> ngrams;
   auto dict = [&](const std::string& path) -> TermDictionaryNative* {
     auto& d = dicts[path];
     if (!d) {
@@ -68,7 +73,9 @@ int main() {
       if (!m) {
         m = std::make_unique<PunctModelNative>();
         std::string err;
-        if (!m->Load(f[1], &err)) std::cerr << err << "\n";
+        const size_t plus = f[1].find('+');
+        if (!m->Load(f[1].substr(0, plus), &err)) std::cerr << err << "\n";
+        if (plus != std::string::npos && !m->LoadNn(f[1].substr(plus + 1), &err)) std::cerr << err << "\n";
       }
       std::vector<float> times;
       if (f.size() >= 5 && f[4] != "-" && !f[4].empty())
@@ -105,6 +112,16 @@ int main() {
         c.RecordPiece(e, std::atof(p[0].c_str()), std::atof(p[1].c_str()), p[2]);
       }
       for (const auto& s : c.Relabel()) out += (out.empty() ? "" : " ") + s.to;
+    } else if (!f.empty() && f[0] == "ngram" && f.size() >= 4) {
+      auto& m = ngrams[f[1]];
+      if (!m) {
+        m = std::make_unique<NgramScorer>();
+        std::string err;
+        if (!m->Load(f[1], &err)) std::cerr << err << "\n";
+      }
+      char buf[64];
+      std::snprintf(buf, sizeof(buf), "%.9f", m->LogLikAfter(f[2], f[3]));
+      out = buf;
     } else if (!f.empty() && f[0] == "dict" && f.size() >= 3) {
       out = dict(f[1])->Apply(f[2]);
     } else {

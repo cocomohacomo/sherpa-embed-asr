@@ -1,8 +1,10 @@
 """正文化 in the C++ engine (docs/SEIBUNKA.md §6): default on, follows the finals.
 
-Needs a library built with LLAMA_CPP_ROOT, the vocabulary-pruned LFM2.5 and
-models/seibunka/kana_kanji.tsv (scripts/build_kana_kanji_dict.py); skipped
-otherwise (then 正文化 stays off without a warning).
+The scorer is the character n-gram in configs/ (docs/SEIBUNKA_TINY.md); needs
+models/seibunka/kana_kanji.tsv (scripts/fetch_text_assets.py --only seibunka),
+skipped otherwise (then 正文化 stays off without a warning). The LFM2.5 scorer
+(seibunka_lm= empty) needs a library built with LLAMA_CPP_ROOT and the
+vocabulary-pruned model.
 """
 
 from __future__ import annotations
@@ -68,11 +70,10 @@ class SeibunkaNativeTests(unittest.TestCase):
             lib.asr_engine_destroy(h)
             del keep
 
-    @unittest.skipUnless(LFM.is_file() and TABLE.is_file(), "LFM2.5 ja model and kana_kanji.tsv required")
+    @unittest.skipUnless(TABLE.is_file(), "kana_kanji.tsv required")
     def test_default_on_follows_every_final(self) -> None:
         finals, normalized, st, txt = self._run("")
-        if st.get("seibunka_normalized", 0) == 0 and not normalized:
-            self.skipTest("library built without llama.cpp")
+        self.assertEqual(st.get("seibunka_scorer"), "ngram")      # no llama.cpp needed
         self.assertTrue(finals)
         self.assertEqual(len(normalized), len(finals))           # one 正文 per final
         self.assertEqual(st["seibunka_normalized"], len(finals))
@@ -86,6 +87,14 @@ class SeibunkaNativeTests(unittest.TestCase):
         for n in normalized:                                     # exports show the 正文
             if n["text"]:
                 self.assertIn(n["text"], txt)
+
+    @unittest.skipUnless(LFM.is_file() and TABLE.is_file(), "LFM2.5 ja model and kana_kanji.tsv required")
+    def test_lfm_scorer_still_works(self) -> None:
+        finals, normalized, st, _ = self._run("seibunka_lm=")
+        if not st.get("seibunka_active"):
+            self.skipTest("library built without llama.cpp")
+        self.assertEqual(st.get("seibunka_scorer"), "lfm")
+        self.assertEqual(len(normalized), len(finals))
 
     def test_off_emits_nothing(self) -> None:
         finals, normalized, st, _ = self._run("seibunka=0")

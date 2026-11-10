@@ -56,18 +56,40 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
                              std::string* err) {
   p_ = params;
   hooks_ = std::move(hooks);
-  /* one thread: the correction stays off the ASR cores as much as possible */
-  if (!scorer_.Load(model, 1, p_.repack, err)) return false;
+  /* 正文化 scorer: the character n-gram when it loads (no llama.cpp, a few
+   * MB), else LFM2.5 */
+  bool ngram = false;
   if (p_.seibunka) {
     if (dict_.Load(p_.seibunka_dict)) {
+      std::string nerr;
+      ngram = !p_.seibunka_lm.empty() && ngram_.Load(p_.seibunka_lm, &nerr);
+      if (ngram) {
+        /* the n-gram sees two characters of context: kana kept by convention,
+         * word boundaries and a larger margin for one-kanji spellings make up
+         * for it (docs/SEIBUNKA_TINY.md); LFM2.5 keeps its own behaviour */
+        if (!p_.seibunka_keep.empty()) dict_.LoadKeep(p_.seibunka_keep);
+        p_.sb.word_bounds = true;
+        p_.sb.single_margin = 5.0;
+      }
       seibunka_.Init(p_.sb, &dict_);
     } else {
       seibunka_warning_ = "kana-kanji table not found: " + p_.seibunka_dict;
       p_.seibunka = false;
     }
   }
+  /* one thread: the correction stays off the ASR cores as much as possible */
+  if (p_.correction || (p_.seibunka && !ngram)) {
+    std::string lerr;
+    if (!scorer_.Load(model, 1, p_.repack, &lerr)) {
+      if (p_.correction) correction_warning_ = lerr;
+      if (p_.seibunka && !ngram) seibunka_warning_ = lerr;
+      p_.correction = false;
+      if (!ngram) p_.seibunka = false;
+    }
+  }
+  sb_scorer_ = ngram ? static_cast<TextScorer*>(&ngram_) : &scorer_;
   if (!p_.correction && !p_.seibunka) {
-    if (err) *err = seibunka_warning_;
+    if (err) *err = !correction_warning_.empty() ? correction_warning_ : seibunka_warning_;
     return false;
   }
   stop_ = false;
@@ -219,7 +241,7 @@ std::vector<CorrectionResult> CorrectionRuntime::Process(const CorrectionJob& jo
   }
   if (p_.seibunka) {
     if (clear_window_.exchange(false)) seibunka_.ClearSession();
-    const SeibunkaOutput s = seibunka_.Normalize(text, &scorer_);
+    const SeibunkaOutput s = seibunka_.Normalize(text, sb_scorer_);
     CorrectionResult r;
     r.normalized = true;
     r.id = job.id;

@@ -36,6 +36,7 @@
 
 #include "sherpa_embed_asr/decoded.hpp"
 #include "sherpa_embed_asr/lfm_scorer.hpp"
+#include "sherpa_embed_asr/ngram_scorer.hpp"
 #include "sherpa_embed_asr/seibunka.hpp"
 
 namespace sherpa_embed_asr {
@@ -101,6 +102,10 @@ struct CorrectionParams {
   bool seibunka = false;
   SeibunkaParams sb;
   std::string seibunka_dict;     /* models/seibunka/kana_kanji.tsv */
+  /* 正文化 scorer: a character n-gram (configs/seibunka_ngram.bin) when it
+   * loads — no llama.cpp needed — else LFM2.5 (docs/SEIBUNKA_TINY.md) */
+  std::string seibunka_lm;
+  std::string seibunka_keep;     /* configs/seibunka_keep.tsv: spellings kept in kana */
 };
 
 struct CorrectionJob {
@@ -160,6 +165,12 @@ class CorrectionRuntime {
   bool CorrectionOn() const { return p_.correction; }
   /** Why 正文化 is off although asked for ("" when on or not asked). */
   const std::string& SeibunkaWarning() const { return seibunka_warning_; }
+  /** Why the correction stage is off although asked for (no LFM / llama.cpp). */
+  const std::string& CorrectionWarning() const { return correction_warning_; }
+  /** "ngram" / "lfm" ("" when 正文化 is off). */
+  const char* SeibunkaScorer() const {
+    return !p_.seibunka ? "" : sb_scorer_ == &ngram_ ? "ngram" : "lfm";
+  }
   int64_t Suggested() const { return suggested_; }
   double WallSec() const { return wall_us_ / 1e6; }
   double CpuSec() const { return cpu_us_ / 1e6; }
@@ -176,6 +187,9 @@ class CorrectionRuntime {
   CorrectionParams p_;
   CorrectionHooks hooks_;
   LfmScorer scorer_;
+  NgramScorer ngram_;
+  TextScorer* sb_scorer_ = nullptr; /* 正文化: &ngram_ or &scorer_ */
+  std::string correction_warning_;
   std::mutex mu_;
   std::condition_variable cv_;
   std::deque<CorrectionJob> queue_;

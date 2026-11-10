@@ -87,8 +87,10 @@ bool PunctModelNative::Load(const std::string& path, std::string* error) {
   {
     std::ifstream probe(FsPath(path), std::ios::binary);
     char magic[8] = {0};
-    if (probe && probe.read(magic, 8) && std::string(magic, 8) == "PUNCTLL1") {
+    if (probe && probe.read(magic, 8) &&
+        (std::string(magic, 8) == "PUNCTLL1" || std::string(magic, 8) == "PUNCTGR1")) {
       loaded_ = loglinear_.Load(path, error);
+      loglinear_.ApplyGruParams(&loglinear_params); /* BiGRU: its tuned thresholds */
       return loaded_;
     }
   }
@@ -136,7 +138,34 @@ void PunctModelNative::Probs(const std::u32string& left, const std::u32string& r
   }
 }
 
+bool PunctModelNative::LoadNn(const std::string& path, std::string* error) {
+  if (!loglinear_.Loaded() || loglinear_.IsGru()) return false;
+  LogLinearPunct nn;
+  if (!nn.Load(path, error) || !nn.IsGru()) return false;
+  nn_ = std::move(nn);
+  nn_.ApplyGruParams(&loglinear_params); /* thresholds tuned for the ensemble */
+  loglinear_params.period_min_logodds = -3.0; /* a pause alone does not end a sentence after は */
+  return true;
+}
+
+namespace {
+/* weight * a + (1 - weight) * b, renormalized (python GruPunct._mix) */
+void MixLogProbs(const double* a, const double* b, double w, int k, double* out) {
+  double m = -1e300;
+  for (int i = 0; i < k; ++i) {
+    out[i] = w * a[i] + (1.0 - w) * b[i];
+    m = std::max(m, out[i]);
+  }
+  double z = 0.0;
+  for (int i = 0; i < k; ++i) z += std::exp(out[i] - m);
+  const double ls = m + std::log(z);
+  for (int i = 0; i < k; ++i) out[i] -= ls;
+}
+}  // namespace
+
 double PunctModelNative::EndProb(const std::u32string& left, int32_t* evidence) const {
+  /* sentence_commit keeps the log-linear model alone (its thresholds were
+   * tuned on it; the ensemble only places the marks) */
   if (loglinear_.Loaded()) {
     if (evidence) *evidence = 1 << 30; /* python LogLinearPunct._end_prob */
     return loglinear_.EndProbability(left);
@@ -162,6 +191,20 @@ std::string PunctModelNative::Punctuate(const std::string& text, const std::vect
     std::vector<int> labels;
     LogLinearPunct::Boundaries(ToU32(text), &plain, &labels);
     if (plain.empty()) return TrimAscii(text);
+    if (nn_.IsGru()) {
+      std::vector<double> ia, ea, ib, eb;
+      loglinear_.Scores(plain, &ia, &ea);
+      nn_.Scores(plain, &ib, &eb);
+      const size_t n = plain.size();
+      std::vector<double> inner(n * LogLinearPunct::kInner);
+      for (size_t i = 0; i + 1 < n; ++i)
+        MixLogProbs(ia.data() + i * LogLinearPunct::kInner, ib.data() + i * LogLinearPunct::kInner, nn_weight_,
+                    LogLinearPunct::kInner, inner.data() + i * LogLinearPunct::kInner);
+      double end[LogLinearPunct::kEnd];
+      MixLogProbs(ea.data() + (n - 1) * LogLinearPunct::kEnd, eb.data() + (n - 1) * LogLinearPunct::kEnd,
+                  nn_weight_, LogLinearPunct::kEnd, end);
+      return ToU8(LogLinearPunct::Decide(plain, times, loglinear_params, true, cut, inner, end));
+    }
     return ToU8(loglinear_.Punctuate(plain, times, loglinear_params, true, cut));
   }
   std::u32string plain;

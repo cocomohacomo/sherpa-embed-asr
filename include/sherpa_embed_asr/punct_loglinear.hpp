@@ -22,6 +22,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,9 @@ struct LogLinearPunctParams {
   bool final_comma = true;
   int32_t min_gap = 2; /* chars between two marks / from either end */
   double cut_end_threshold = -4.0; /* at a commit cut: end mark only if log P(end)/P(cont) > thr */
+  /* sentence end inside a final: model log-odds before the pause bonus must
+   * exceed this (-inf = off; the BiGRU ensemble uses -3, docs/PUNCT_NN.md) */
+  double period_min_logodds = -std::numeric_limits<double>::infinity();
 };
 
 class LogLinearPunct {
@@ -49,7 +53,11 @@ class LogLinearPunct {
   static constexpr int kInner = 4; /* none, 、, 。, ？ */
   static constexpr int kEnd = 3;   /* 。, ？, cont */
 
+  /** "PUNCTLL1" (log-linear) or "PUNCTGR1" (BiGRU, docs/PUNCT_NN.md). */
   bool Load(const std::string& path, std::string* error);
+  /** BiGRU model: its tuned decision parameters (thresholds, pause weights). */
+  bool IsGru() const { return gru_.H > 0; }
+  void ApplyGruParams(LogLinearPunctParams* p) const;
   bool Save(const std::string& path) const;
   bool Loaded() const { return loaded_; }
 
@@ -64,7 +72,15 @@ class LogLinearPunct {
   /** Log-probabilities. */
   void Inner(const std::u32string& s, size_t i, double lp[kInner]) const;
   void End(const std::u32string& s, double lp[kEnd]) const;
+  /** Every boundary at once (one BiGRU pass; per-boundary features for the
+   *  log-linear model): inner [n * kInner], end of each prefix [n * kEnd]. */
+  void Scores(const std::u32string& s, std::vector<double>* inner, std::vector<double>* end) const;
 
+  /** The decision rule on precomputed log-probs (inner [n * kInner], end of
+   *  the whole text [kEnd]) — shared by one model and the ensemble. */
+  static std::u32string Decide(const std::u32string& plain, const std::vector<float>& times,
+                               const LogLinearPunctParams& p, bool final_mark, bool cut,
+                               const std::vector<double>& inner, const double* end);
   /** Insert marks into raw ASR text; times = start time per plain char. */
   std::u32string Punctuate(const std::u32string& plain, const std::vector<float>& times,
                            const LogLinearPunctParams& p, bool final_mark,
@@ -89,6 +105,16 @@ class LogLinearPunct {
   uint32_t buckets_ = kDefaultBuckets;
   std::vector<float> inner_; /* buckets_ * kInner */
   std::vector<float> end_;   /* buckets_ * kEnd */
+  /* BiGRU (ONNX GRU layout: gates z, r, h; linear_before_reset) */
+  struct Gru {
+    uint32_t V = 0, E = 0, H = 0;
+    std::vector<std::pair<char32_t, int32_t>> stoi; /* sorted code point -> id */
+    std::vector<float> emb, W, R, B, iw, ib, ew, eb;
+    double params[7] = {0};
+  } gru_;
+  bool LoadGru(const std::string& path, std::string* error);
+  /** fw/bw hidden states [n * H]; bw only when @p backward. */
+  void GruRun(const std::u32string& s, std::vector<float>* fw, std::vector<float>* bw, bool backward) const;
 };
 
 }  // namespace sherpa_embed_asr

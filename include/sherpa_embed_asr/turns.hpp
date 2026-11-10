@@ -73,6 +73,10 @@ class SpeakerTurnMergerNative {
 class PunctModelNative {
  public:
   bool Load(const std::string& tsv_path, std::string* error);
+  /** BiGRU model mixed with a log-linear one (docs/PUNCT_NN.md): the mean of
+   *  their log-probabilities; its file carries the ensemble's thresholds.
+   *  Call after Load(); false (ensemble off) when missing or not log-linear. */
+  bool LoadNn(const std::string& path, std::string* error);
   bool Loaded() const { return loaded_; }
   bool IsLogLinear() const { return loglinear_.Loaded(); }
   LogLinearPunctParams loglinear_params;
@@ -96,6 +100,8 @@ class PunctModelNative {
  private:
   bool loaded_ = false;
   LogLinearPunct loglinear_;
+  LogLinearPunct nn_; /* BiGRU of the ensemble (empty = log-linear alone) */
+  double nn_weight_ = 0.5; /* weight of the log-linear model */
   double prior_[3] = {0.9, 0.08, 0.02};
   std::unordered_map<std::string, std::array<int32_t, 3>> table_; /* "order\tkey" */
   const std::array<int32_t, 3>* Find(const char* order, const std::string& key) const;

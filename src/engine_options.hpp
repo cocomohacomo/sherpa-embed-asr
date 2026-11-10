@@ -51,6 +51,7 @@ struct EngineOptionsNative {
   double asr_redecode_gap_sec{};
   int punctuation{}; /* 0 off, 1 rule, 2 model (falls back to rule) */
   std::string punct_model{}; /* Phase 18 (CC0 alt: punct_ja_cv.tsv) */
+  std::string punct_nn_model{};   /* BiGRU of the punctuation ensemble ("" = off) */
   std::string root; /* install root ("" → discover) */
   /* Phase 16: suite-format term dictionary JSON; terms also bias the
    * decoder (hotwords → modified_beam_search) unless hotwords_score <= 0. */
@@ -96,7 +97,9 @@ struct EngineOptionsNative {
   int32_t seibunka_window{};
   double seibunka_margin{};
   bool seibunka_fillers{};
-  std::string seibunka_dict{};           /* llama.cpp weight repacking (faster, +~185 MB) */
+  std::string seibunka_dict{};
+  std::string seibunka_lm{};             /* character n-gram scorer ("" = LFM2.5) */
+  std::string seibunka_keep{};           /* spellings kept in kana */           /* llama.cpp weight repacking (faster, +~185 MB) */
   /* python parallel_workers: 1 = finals on the caller's thread (push_pcm
    * returns after them); anything else = one worker thread makes them in
    * stream order (push_pcm returns at once, partials skip while finals

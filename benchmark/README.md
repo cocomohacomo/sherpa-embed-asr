@@ -19,7 +19,7 @@ cd dist\sherpa-embed-asr
 ## 起動（Linux / 配布セット）
 
 `scripts/pack_distro.sh` の tar.gz には **再配置可能な CPython**（`runtime/python/`）と依存、モデル一式
-（ASR・VAD・LFM2.5-230M-ja・かな漢字表）が入っています。展開したらそのまま:
+（ASR・VAD・かな漢字表、llama.cpp 付きなら LFM2.5-230M-ja）が入っています。展開したらそのまま:
 
 ```bash
 tar xzf sherpa-embed-asr-*-linux-x86_64.tar.gz
@@ -32,7 +32,8 @@ cd sherpa-embed-asr
 
 ## テキスト処理（正文化・文脈補正・語の再投入・欠落ガード）
 
-C++ エンジンのバックグラウンドで LFM2.5-230M（プロセス内 llama.cpp）が動きます。ASR の速度には影響しません。
+C++ エンジンのバックグラウンドで動きます。ASR の速度には影響しません。
+正文化は文字 n-gram（3.6 MB、[docs/SEIBUNKA_TINY.md](../docs/SEIBUNKA_TINY.md)）で判定し、文脈補正だけが LFM2.5-230M（プロセス内 llama.cpp）を使います。
 
 | 機能 | 既定 | 内容 | 起動オプション / 環境変数 |
 |---|---|---|---|

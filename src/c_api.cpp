@@ -362,7 +362,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 "\"correction_pending\":%lld,\"correction_applied\":%lld,"
                 "\"correction_suggested\":%lld,\"correction_wall_sec\":%.9g,"
                 "\"seibunka_normalized\":%lld,\"correction_cpu_sec\":%.9g,"
-                "\"seibunka_active\":%d,\"correction_active\":%d}",
+                "\"seibunka_active\":%d,\"correction_active\":%d,\"seibunka_scorer\":\"%s\"}",
                 s.audio_sec_total, s.wall_sec_total, s.diarization_wall_sec, s.punctuation_wall_sec,
                 static_cast<long long>(s.segment_count),
                 static_cast<long long>(s.embed_calls),
@@ -372,7 +372,8 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 static_cast<long long>(s.correction_pending), static_cast<long long>(s.correction_applied),
                 static_cast<long long>(s.correction_suggested), s.correction_wall_sec,
                 static_cast<long long>(s.seibunka_normalized), s.correction_cpu_sec,
-                static_cast<int>(s.seibunka_active), static_cast<int>(s.correction_active));
+                static_cast<int>(s.seibunka_active), static_cast<int>(s.correction_active),
+                !s.seibunka_active ? "" : s.seibunka_lfm ? "lfm" : "ngram");
   return CopyOut(buf, out, out_len);
   });
 }

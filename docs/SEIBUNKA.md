@@ -167,7 +167,10 @@ python scripts/eval_seibunka_edits.py
 
 ## 6. 製品への組み込み（C++、既定 ON、ASR に追従、2026-11-10）
 
-確定が出るたびに、補正と同じバックグラウンドのスレッドで正文化する。LFM2.5-230M 日本語語彙版を補正と共有し、プロセス内で動かす。
+確定が出るたびに、補正と同じバックグラウンドのスレッドで正文化する。採点は当初 LFM2.5-230M 日本語語彙版（補正と共有）で行っていた。
+**2026-11-10 からの既定は文字 3-gram（3.6 MB）と安全規則**（かな慣用表・語境界・1 文字漢字の余裕）。
+自動変換の正しさは LFM と同じ（88%）で、変換の数は少ない（JVNV CER 9.11% → 9.88%、ReazonSpeech 13.59% → 13.40%）。
+llama.cpp は不要になり、CPU はほぼ 0、メモリは約 370 MB 減った（[SEIBUNKA_TINY.md](SEIBUNKA_TINY.md)）。`seibunka_lm=` で LFM に戻せる。以下の表と数値は LFM での実装時のもの。
 結果は `ASR_EVENT_NORMALIZED`（12）で返す。書き出しは TXT / SRT / VTT が正文を使い、JSON は元の文（`text`）と正文（`normalized`）を両方持つ。
 **CER より意味を優先**する設計にした。
 
@@ -214,7 +217,8 @@ python scripts/build_kana_kanji_dict.py --mozc <mozc/src/data/dictionary_oss> --
 
 | 項目 | 内容 |
 |---|---|
-| `seibunka`（既定 1） | モデル（`correction_model`）・辞書（`seibunka_dict`）・llama.cpp がそろえば有効。そろわなければ警告なしで無効（`seibunka=1` を明示したときだけ `seibunka_unavailable` を警告） |
+| `seibunka`（既定 1） | 辞書（`seibunka_dict`）と採点モデル（既定 `seibunka_lm` = 文字 n-gram。空なら `correction_model` の LFM と llama.cpp）がそろえば有効。そろわなければ警告なしで無効（`seibunka=1` を明示したときだけ `seibunka_unavailable` を警告） |
+| `seibunka_lm` / `seibunka_keep` | [SEIBUNKA_TINY.md](SEIBUNKA_TINY.md) §5 |
 | `seibunka_window`（3） / `seibunka_margin`（1.0） / `seibunka_fillers`（1） | 文脈の文数 / 書き換えに必要な尤度の上がり幅 / フィラー除去 |
 | イベント | `ASR_EVENT_NORMALIZED`: text = 正文、raw_text = 確定文（補正が確定した場合はその後の文）、t0_unix / t1_unix = その確定、`correction_options` = `{"applied":[{"from","to","gain"}],"suggestions":[...]}` |
 | 統計 | `seibunka_normalized`（件数）、`correction_cpu_sec`（補正・正文化スレッドの CPU 時間）、`seibunka_active` / `correction_active`（その段が実際に動いているか） |
@@ -231,14 +235,14 @@ python scripts/build_kana_kanji_dict.py --mozc <mozc/src/data/dictionary_oss> --
 ### 資産の収集と配布
 
 ```bash
-python scripts/fetch_text_assets.py   # LFM2.5-230M-Q8_0 を取得して日本語語彙に削減 + Mozc 辞書から表を作る
+python scripts/fetch_text_assets.py   # Mozc 辞書から表を作る + LFM2.5-230M-Q8_0（文脈補正用）を取得して日本語語彙に削減
 ```
 
 - `models/lfm/LFM2.5-230M-ja-Q8_0.gguf`（192 MB）と `models/lfm/LICENSE`（LFM Open License v1.0）。
 - `models/seibunka/kana_kanji.tsv`（10.5 MB）と `NOTICE`。
 - どちらも手元で作ったものとバイト単位で一致した（再現可能）。
 
-`scripts/pack_distro.sh` / `scripts/windows/pack_distro.ps1` は、llama.cpp を指定するとこれらを集めて同梱する。
+`scripts/pack_distro.sh` / `scripts/windows/pack_distro.ps1` は、かな漢字表を常に、LFM は llama.cpp を指定したときだけ集めて同梱する。
 - ライセンス文は `licenses/LFM_Open_License_v1.0.txt` と `licenses/mozc_dictionary_oss.NOTICE.txt` に入る。
 - LFM Open License には商用利用の条件（売上規模など）がある。配布前に本文を確認すること。
 

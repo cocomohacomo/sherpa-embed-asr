@@ -184,6 +184,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `asr_pool_threads` | asr_pool_threads | asr_pool_threads | `0` |
 | `punctuation` | punctuation | punctuation | `model` |
 | `punct_model_path` | punct_model_path | punct_model | `configs/punct_ja_conv.bin` |
+| `punct_nn_model_path` | punct_nn_model_path | punct_nn_model | `configs/punct_ja_gru.bin` |
 | `dictionary_path` | dictionary_path | dictionary | `""` |
 | `hotwords_score` | hotwords_score | hotwords_score | `4.0` |
 | `max_active_paths` | max_active_paths | max_active_paths | `8` |
@@ -204,6 +205,8 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `seibunka.margin` | — | seibunka_margin | `1.0` |
 | `seibunka.fillers` | — | seibunka_fillers | `true` |
 | `seibunka.dict` | — | seibunka_dict | `models/seibunka/kana_kanji.tsv` |
+| `seibunka.lm` | — | seibunka_lm | `configs/seibunka_ngram.bin` |
+| `seibunka.keep` | — | seibunka_keep | `configs/seibunka_keep.tsv` |
 | `correction.repack` | — | correction_repack | `true` |
 | `correction.comma_delta` | — | correction_comma_delta | `-3.0` |
 | `llm.reading` | llm_context_reading | — | `auto` |

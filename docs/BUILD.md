@@ -70,8 +70,9 @@ cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" -DLLAMA_CPP_ROOT=/path/to/
 python scripts/prune_lfm_vocab.py models/lfm/LFM2.5-230M-Q8_0.gguf models/lfm/LFM2.5-230M-ja-Q8_0.gguf
 ```
 
-正文化 (on by default) also needs the kana-kanji table, built once from the open-source Mozc
-dictionary (license text is written next to it as NOTICE — ship both):
+正文化 (on by default) needs only the kana-kanji table — its scorer is the character n-gram in
+`configs/seibunka_ngram.bin` (no llama.cpp, docs/SEIBUNKA_TINY.md). The table is built once from the
+open-source Mozc dictionary (license text is written next to it as NOTICE — ship both):
 
 ```bash
 python scripts/build_kana_kanji_dict.py --mozc <mozc/src/data/dictionary_oss> --out models/seibunka/kana_kanji.tsv
@@ -102,8 +103,8 @@ SHERPA_ONNX_ROOT=<sherpa-onnx> LLAMA_CPP_ROOT=<llama.cpp> ./scripts/pack_distro.
 
 - ライブラリ・CLI・C# バインディングに加え、**モデル一式**（ASR・VAD・話者分離・LFM2.5-230M-ja・かな漢字表）を
   集めて同梱する。足りないモデルは `scripts/fetch_models.sh` / `scripts/fetch_text_assets.py` で取得する。
-- llama.cpp / ggml の共有ライブラリは `lib/` に置く（`$ORIGIN` で解決）。`LLAMA_CPP_ROOT` が無いと正文化は無効の配布物になる
-  （未指定で `.cache/llama_sdk` があればそれを使う）。
+- llama.cpp / ggml の共有ライブラリは `lib/` に置く（`$ORIGIN` で解決）。`LLAMA_CPP_ROOT` が無いと文脈補正（LFM）の無い配布物になる
+  （正文化は文字 n-gram で動く。未指定で `.cache/llama_sdk` があればそれを使う）。
 - **`runtime/python/`** に再配置可能な CPython 3.11（python-build-standalone）とベンチマークの依存を入れる。
   展開して `./asr-bench.sh` でブラウザ版が起動する（システムの Python は不要）。`asr-bench-console.sh` はコンソール版。
 - 最後に `benchmark/smoke_engine.py --expect-seibunka` で、展開した配布物が C++ エンジンで認識し、正文化が動くことを確かめる。

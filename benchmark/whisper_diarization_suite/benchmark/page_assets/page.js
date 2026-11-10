@@ -973,14 +973,16 @@ function patchTextproc(eng, busy) {
   if (!status) return;
   if (eng.loading) { status.textContent = "読み込み中…"; return; }
   if (!switchable) { status.textContent = "このエンジンはテキスト処理に対応していません。"; return; }
-  const running = [["seibunka", "正文化"], ["correction", "文脈補正"]].filter(([k]) => tp[k]).map(([, n]) => n);
+  const scorer = {ngram: "文字 n-gram", lfm: "LFM2.5-230M"}[tp.seibunka_scorer || ""];
+  const running = [["seibunka", scorer ? `正文化（${scorer}）` : "正文化"], ["correction", "文脈補正"]]
+    .filter(([k]) => tp[k]).map(([, n]) => n);
   if (tp.deletion_guard) running.push("欠落ガード");
   const wanted = [["seibunka", "正文化"], ["correction", "文脈補正"]].filter(([k]) => opts[k] && !tp[k]).map(([, n]) => n);
   let text = running.length ? "動作中: " + running.join("・") : "テキスト処理は動いていません。";
   if (wanted.length) {
     text += tp.native === false
       ? `（${wanted.join("・")}は C++ エンジンのときだけ使えます）`
-      : `（${wanted.join("・")}を使えません: llama.cpp 入りのライブラリと models/lfm・models/seibunka を確認してください）`;
+      : `（${wanted.join("・")}を使えません: 正文化は models/seibunka/kana_kanji.tsv、文脈補正は llama.cpp 入りのライブラリと models/lfm を確認してください）`;
   }
   status.textContent = text;
   status.className = wanted.length ? "warn" : "muted";

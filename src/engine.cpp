@@ -117,6 +117,8 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.sb.margin = impl_->opt.seibunka_margin;
   p.sb.fillers = impl_->opt.seibunka_fillers;
   p.seibunka_dict = ResolveUnder(impl_->root, impl_->opt.seibunka_dict);
+  p.seibunka_lm = impl_->opt.seibunka_lm.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_lm);
+  p.seibunka_keep = impl_->opt.seibunka_keep.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_keep);
   CorrectionHooks h;
   if (correction) h.redecode = [this](const std::vector<float>& a, const std::string& hw) { return Redecode(a, hw); };
   h.postprocess = [this](const std::string& raw, const std::vector<float>& t, bool cut) {
@@ -134,6 +136,12 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
     return false;
   }
   if (impl_->opt.seibunka && !correction_->SeibunkaOn()) *why = "seibunka: " + correction_->SeibunkaWarning();
+  if (correction && !correction_->CorrectionOn()) {
+    /* 正文化 runs on the n-gram, but the correction needs LFM2.5 */
+    *why = (why->empty() ? "" : *why + "; ") + "correction: " + correction_->CorrectionWarning();
+    if (impl_->verify_recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->verify_recognizer);
+    impl_->verify_recognizer = nullptr;
+  }
   return true;
 #endif
 }
@@ -299,6 +307,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   if (impl_->opt.punctuation == 2) {
     std::string perr;
     if (!impl_->punct.Load(impl_->opt.punct_model, &perr)) warn += "punct_model_missing: " + perr + "; ";
+    /* BiGRU of the ensemble: quietly off when its file is missing */
+    if (!impl_->opt.punct_nn_model.empty()) impl_->punct.LoadNn(R(impl_->opt.punct_nn_model), &perr);
     impl_->punct.cut_end_threshold = impl_->opt.punct_cut_end_threshold;
     impl_->punct.loglinear_params.cut_end_threshold = impl_->opt.punct_cut_end_threshold;
   }
@@ -421,6 +431,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       if (impl_->opt.correction_suggest) warn += "correction_unavailable: " + why + "; ";
       else if (asked_seibunka) warn += "seibunka_unavailable: " + why + "; ";
       correction_.reset();
+    } else if (impl_->opt.correction_suggest && !correction_->CorrectionOn()) {
+      warn += "correction_unavailable: " + why + "; ";
     } else if (!why.empty() && (asked_seibunka || impl_->opt.correction_suggest)) {
       warn += "seibunka_unavailable: " + why + "; ";
     }
@@ -555,6 +567,7 @@ EngineStats Engine::StatsSnapshot() const {
     out.seibunka_normalized = correction_->Normalized();
     out.correction_cpu_sec = correction_->CpuSec();
     out.seibunka_active = correction_->SeibunkaOn() ? 1 : 0;
+    out.seibunka_lfm = std::string(correction_->SeibunkaScorer()) == "lfm" ? 1 : 0;
     out.correction_active = correction_->CorrectionOn() ? 1 : 0;
   }
   return out;

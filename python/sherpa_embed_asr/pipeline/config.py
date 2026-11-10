@@ -246,6 +246,8 @@ class AsrHarnessConfig:
     punctuation: str
     # Phase 18 conversational model (CC BY-SA 4.0); punct_ja_cv.tsv = CC0 alt.
     punct_model_path: str
+    # BiGRU model mixed with the log-linear one (docs/PUNCT_NN.md); "" = off.
+    punct_nn_model_path: str
     # Suite-format term dictionary JSON ([{term, aliases[]}]); "" = none.
     dictionary_path: str
     # Phase 16: dictionary terms bias the decoder (hotwords; switches to
@@ -337,6 +339,7 @@ class AsrHarnessConfig:
             diarization_head_model=_p(self.diarization_head_model),
             dictionary_path=_p(self.dictionary_path),
             punct_model_path=_p(self.punct_model_path),
+            punct_nn_model_path=_p(self.punct_nn_model_path),
             polish=self.polish.resolve(root),
         )
 

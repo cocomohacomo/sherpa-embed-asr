@@ -13,7 +13,7 @@
 #include <fstream>
 #include <unordered_set>
 
-#include "sherpa_embed_asr/lfm_scorer.hpp"
+#include "sherpa_embed_asr/text_scorer.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 
 namespace sherpa_embed_asr {
@@ -63,7 +63,11 @@ bool KeepKana(const std::u32string& s) {
         u8"いう いって いった なる なった なって できる できた みる みた みて いく いき おく くれ くれる もらう あげる "
         u8"ほう ほど など まで から ので のに けど けれど けれども でも だけ しか ばかり くらい ぐらい ずつ さん くん "
         u8"ちゃん たち ども かた ごと ちょっと すごく とても もう まだ また よく いい よい ちゃんと やっぱり やはり "
-        u8"たぶん きっと";
+        u8"たぶん きっと "
+        /* greetings: 今日は / 有難う are other words or old-fashioned */
+        u8"こんにちは こんばんは おはよう ありがとう よろしく すみません ごめんなさい いただきます "
+        /* interjections (うん -> 運, おのれ -> 己) */
+        u8"うん おのれ";
     std::u32string all = Utf8ToU32(words), cur;
     for (char32_t c : all) {
       if (c == U' ') {
@@ -117,12 +121,42 @@ bool KanaKanjiDict::Load(const std::string& path) {
     if (tab == std::string::npos) continue;
     const std::u32string reading = Utf8ToU32(line.substr(0, tab));
     if (reading.size() < 2 || KeepKana(reading)) continue;
+    {
+      /* the commonest spelling's cost (the line is sorted): word boundaries */
+      const std::string rest = line.substr(tab + 1);
+      const size_t colon = rest.find(':'), comma = rest.find(',');
+      if (reading.size() >= 3 && colon != std::string::npos && (comma == std::string::npos || colon < comma) &&
+          std::atoi(rest.c_str() + colon + 1) <= 6000)
+        words_.insert(reading);
+    }
     std::vector<Entry> e = ParseLine(reading, line.substr(tab + 1));
     if (e.empty()) continue;
     for (const Entry& x : e) reading_of_.emplace(x.surface, reading);
     map_.emplace(reading, std::move(e));
   }
   return !map_.empty();
+}
+
+size_t KanaKanjiDict::LoadKeep(const std::string& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return 0;
+  size_t dropped = 0;
+  std::string line;
+  while (std::getline(in, line)) {
+    const size_t tab = line.find('\t');
+    if (tab == std::string::npos) continue;
+    std::string spelling = line.substr(tab + 1);
+    if (!spelling.empty() && spelling.back() == '\r') spelling.pop_back();
+    const auto it = map_.find(Utf8ToU32(line.substr(0, tab)));
+    if (it == map_.end()) continue;
+    const std::u32string s = Utf8ToU32(spelling);
+    auto& v = it->second;
+    const size_t before = v.size();
+    v.erase(std::remove_if(v.begin(), v.end(), [&](const Entry& e) { return e.surface == s; }), v.end());
+    dropped += before - v.size();
+    if (v.empty()) map_.erase(it);
+  }
+  return dropped;
 }
 
 const std::vector<KanaKanjiDict::Entry>* KanaKanjiDict::Find(const std::u32string& reading) const {
@@ -190,7 +224,7 @@ std::string SeibunkaEditsJson(const SeibunkaOutput& o) {
   return "{\"applied\":" + list(o.applied) + ",\"suggestions\":" + list(o.suggestions) + "}";
 }
 
-SeibunkaOutput Seibunka::Normalize(const std::string& input, LfmScorer* lm) {
+SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm) {
   SeibunkaOutput out;
   std::string text8 = p_.fillers ? RemoveFillers(input) : input;
   if (dict_ && dict_->Loaded() && lm && lm->Loaded() && !text8.empty()) {
@@ -226,6 +260,21 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, LfmScorer* lm) {
     auto score = [&](size_t b, const std::u32string& mid) {
       return lm->LogLikAfter(ctx + U32ToUtf8(text.substr(0, b)), U32ToUtf8(mid));
     };
+    /* word boundaries: a common word of 3+ kana that crosses the span's start
+     * (やり|がい, しゃ|しん) or its end makes the span a piece of that word */
+    auto crosses = [&](size_t i0, size_t L0) {
+      size_t j = i0;
+      while (j > 0 && IsHira(text[j - 1])) --j;
+      size_t e = i0;
+      while (e < text.size() && IsHira(text[e])) ++e;
+      for (size_t a = j; a < i0; ++a)
+        for (size_t b = i0 + 1; b <= std::min(e, a + 10); ++b)
+          if (b - a >= 3 && dict_->IsWord(text.substr(a, b - a))) return true;
+      for (size_t a = i0 + 1; a < i0 + L0; ++a)
+        for (size_t b = i0 + L0 + 1; b <= std::min(e, a + 10); ++b)
+          if (b - a >= 3 && dict_->IsWord(text.substr(a, b - a))) return true;
+      return false;
+    };
     size_t i = 0;
     while (i < text.size() && tried < p_.max_spans) {
       struct Best {
@@ -233,12 +282,16 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, LfmScorer* lm) {
         std::u32string src, dst;
       };
       bool found = false;
+      bool known_longer = false; /* a longer word starts here: not a prefix of it (つき|あう) */
       Best best{0.0, {}, {}};
       for (size_t L = std::min<size_t>(10, text.size() - i); L >= 2; --L) {
         const std::u32string src = text.substr(i, L);
         bool hira = true;
         for (char32_t c : src) hira = hira && IsHira(c);
-        if (!hira || KeepKana(src)) continue;
+        if (!hira) continue;
+        if (p_.word_bounds && known_longer) break;
+        if (p_.word_bounds && dict_->IsWord(src)) known_longer = true;
+        if (KeepKana(src) || (p_.word_bounds && crosses(i, L))) continue;
         std::vector<std::u32string> cands;
         if (const auto* e = dict_->Find(src)) {
           /* common words only: a rare reading match is usually a piece of
@@ -264,7 +317,10 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, LfmScorer* lm) {
           if (std::isnan(g)) continue;
           gains.push_back(g);
           const bool in_window = sit != seen.end() && sit->second.count(dst);
-          const double need = in_window ? 0.0 : p_.margin;
+          size_t kanji = 0;
+          for (char32_t c : dst) kanji += IsKanji(c) ? 1 : 0;
+          const bool single = kanji == 1 && dst.size() <= 2 && p_.single_margin >= 0.0;
+          const double need = in_window ? 0.0 : single ? p_.single_margin : p_.margin;
           if (g >= need && (!found || g > best.gain)) {
             best = Best{g, src, dst};
             found = true;

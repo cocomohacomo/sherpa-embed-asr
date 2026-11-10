@@ -555,17 +555,21 @@ class ZipformerRealtimePipeline:
                 status = engine.text_status() if native else {}
                 self.textproc_info = {"native": native,
                                       "seibunka": bool(status.get("seibunka")),
+                                      "seibunka_scorer": status.get("seibunka_scorer", ""),
                                       "correction": bool(status.get("correction")),
                                       "deletion_guard": bool(self.text_options["deletion_guard"] and native)}
                 missing = [k for k in ("seibunka", "correction") if self.text_options[k] and not self.textproc_info[k]]
-                on = [n for k, n in (("seibunka", "正文化"), ("correction", "文脈補正")) if self.textproc_info[k]]
+                scorer = {"ngram": "文字 n-gram", "lfm": "LFM2.5-230M"}.get(self.textproc_info["seibunka_scorer"], "")
+                on = [n for k, n in (("seibunka", f"正文化（{scorer}）" if scorer else "正文化"),
+                                     ("correction", "文脈補正（LFM2.5-230M）")) if self.textproc_info[k]]
                 if on:
-                    self._emit("textproc", "テキスト処理 ON: " + "・".join(on) + "（LFM2.5-230M、プロセス内）")
+                    self._emit("textproc", "テキスト処理 ON: " + "・".join(on) + "（プロセス内）")
                 if missing:
                     self._emit("textproc_unavailable",
                                "テキスト処理を使えません（" + "・".join(
                                    {"seibunka": "正文化", "correction": "文脈補正"}[k] for k in missing) +
-                               "）: llama.cpp 入りの C++ エンジンと models/lfm・models/seibunka が必要です。")
+                               "）: 正文化は C++ エンジンと models/seibunka/kana_kanji.tsv、"
+                               "文脈補正はさらに llama.cpp と models/lfm が必要です。")
                 self.dictionary_info = describe_dictionary(
                     dict_path, getattr(engine, "_hotwords", ""), dict_errors[0] if dict_errors else ""
                 )
