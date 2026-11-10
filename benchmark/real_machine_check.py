@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Real-machine check of the C++ engine: speed, memory, text stages (no UI).
+
+Runs one WAV through the C++ engine with several option sets, each in its own
+process (clean memory), and writes ``real_machine_check.json`` + ``.md`` with:
+
+* the machine (OS, CPU, cores, RAM) and the library version;
+* per case: load time, ASR RTF (audio pushed as fast as it is accepted),
+  peak process memory, the 正文化 scorer and its CPU time, the text-stage
+  warnings, and the first finals / 正文 for a visual check.
+
+Cases (``--cases``, comma list):
+
+* ``base``     — 正文化 off, log-linear punctuation only (the pre-2026-11-10 text path)
+* ``default``  — product defaults: 正文化 with the character n-gram, BiGRU punctuation mix
+* ``lfm``      — 正文化 scored by LFM2.5 (needs llama.cpp + models/lfm; skipped otherwise)
+* ``diar``     — defaults + speaker diarization (configs/asr_diarization.json)
+
+Audio: ``--wav``, else the model's test_wavs (5 JVNV-free ReazonSpeech clips, 50 s)
+joined with 0.8 s pauses and repeated ``--repeat`` times (one session), else
+testdata/fixtures/mic_clip_5s.wav.
+
+    python benchmark/real_machine_check.py --out benchmark_out/real_machine
+    python\\python.exe benchmark\\real_machine_check.py --root . --out real_machine   (package)
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import platform
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+_BENCH = Path(__file__).resolve().parent
+_ROOT = _BENCH.parent
+for _p in (_ROOT / "python", _BENCH):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+
+CASES = {
+    "base": ("configs/asr_default.json", "seibunka=0;punct_nn_model="),
+    "default": ("configs/asr_default.json", ""),
+    "lfm": ("configs/asr_default.json", "seibunka_lm="),
+    "diar": ("configs/asr_diarization.json", ""),
+}
+
+
+def peak_rss_mb() -> float:
+    if os.name == "nt":
+        class PMC(ctypes.Structure):
+            _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
+                        ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t), ("PeakPagefileUsage", ctypes.c_size_t)]
+
+        c = PMC()
+        c.cb = ctypes.sizeof(PMC)
+        k32 = ctypes.WinDLL("kernel32")
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        ctypes.WinDLL("psapi").GetProcessMemoryInfo(ctypes.c_void_p(k32.GetCurrentProcess()), ctypes.byref(c), c.cb)
+        return c.PeakWorkingSetSize / 2**20
+    import resource
+
+    kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return kb / 1024 if sys.platform != "darwin" else kb / 2**20
+
+
+def machine() -> dict:
+    info = {"os": platform.platform(), "python": platform.python_version(), "cores": os.cpu_count(),
+            "cpu": platform.processor() or platform.machine()}
+    try:
+        if os.name == "nt":
+            class MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+            m = MS()
+            m.dwLength = ctypes.sizeof(MS)
+            ctypes.WinDLL("kernel32").GlobalMemoryStatusEx(ctypes.byref(m))
+            info["ram_gb"], info["ram_free_gb"] = round(m.ullTotalPhys / 2**30, 1), round(m.ullAvailPhys / 2**30, 1)
+            try:
+                out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                      "(Get-CimInstance Win32_Processor).Name"],
+                                     capture_output=True, text=True, timeout=30).stdout.strip()
+                info["cpu"] = out or info["cpu"]
+            except Exception:  # noqa: BLE001
+                pass
+        else:
+            mem = dict(line.split(":", 1) for line in open("/proc/meminfo") if ":" in line)
+            info["ram_gb"] = round(int(mem["MemTotal"].split()[0]) / 2**20, 1)
+            info["ram_free_gb"] = round(int(mem["MemAvailable"].split()[0]) / 2**20, 1)
+            for line in open("/proc/cpuinfo"):
+                if line.startswith("model name"):
+                    info["cpu"] = line.split(":", 1)[1].strip()
+                    break
+    except Exception as e:  # noqa: BLE001
+        info["error"] = str(e)
+    return info
+
+
+def load_audio(root: Path, wav: Path | None, repeat: int, sr: int):  # noqa: ANN201
+    import numpy as np
+
+    from sherpa_embed_asr.audio_io import read_wav_mono
+
+    if wav is not None:
+        return read_wav_mono(wav, sr), wav.name
+    clips = sorted((root / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs").glob("*.wav"))
+    if not clips:
+        w = root / "testdata/fixtures/mic_clip_5s.wav"
+        return read_wav_mono(w, sr), w.name
+    gap = np.zeros(int(0.8 * sr), dtype=np.float32)
+    parts = []
+    for _ in range(max(1, repeat)):
+        for c in clips:
+            parts += [read_wav_mono(c, sr).astype(np.float32), gap]
+    return np.concatenate(parts), f"test_wavs 1-{len(clips)} x{max(1, repeat)}"
+
+
+def run_case(name: str, root: Path, wav: Path | None, repeat: int) -> dict:
+    """Child process: one engine, one pass over the audio."""
+    os.environ["SHERPA_EMBED_ASR_ROOT"] = str(root)
+    from sherpa_embed_asr.native_engine import NativeStreamingAsr, find_library, load_library
+    from sherpa_embed_asr.pipeline import AsrHarnessConfig
+
+    cfg_path, options = CASES[name]
+    lib = find_library(root)
+    if lib is None:
+        return {"case": name, "ok": False, "error": "C++ library not found"}
+    version = load_library(lib).asr_version().decode("utf-8")
+    cfg = AsrHarnessConfig.from_json(root / cfg_path).resolve(root)
+    cfg.emit_partials = False
+    events: list[dict] = []
+    rss0 = peak_rss_mb()
+    eng = NativeStreamingAsr(cfg, on_event=events.append, root=root, native_options=options)
+    t0 = time.perf_counter()
+    eng.init()
+    load = time.perf_counter() - t0
+    pcm, _ = load_audio(root, wav, repeat, cfg.sample_rate)
+    audio = pcm.size / float(cfg.sample_rate)
+    t1 = time.perf_counter()
+    for i in range(0, pcm.size, 1600):
+        eng.push_pcm(pcm[i:i + 1600])
+    eng.flush()
+    wall = time.perf_counter() - t1
+    t2 = time.perf_counter()
+    eng.wait_text(timeout=300.0)
+    text_wait = time.perf_counter() - t2
+    status = eng.text_status()
+    stats = {}
+    try:
+        raw = eng._read_text(eng._lib.asr_engine_stats_json)  # noqa: SLF001
+        stats = json.loads(raw) if raw else {}
+    except Exception:  # noqa: BLE001
+        pass
+    eng.close()
+    finals = [e["text"] for e in events if e["type"] == "final"]
+    norms = [e["text"] for e in events if e["type"] == "normalized"]
+    warnings = sorted({f'{e.get("text")}: {e.get("warning")}' for e in events
+                       if e.get("type") == "metrics" and e.get("warning")})
+    if name == "lfm" and status.get("seibunka_scorer") != "lfm":
+        return {"case": name, "ok": None, "skipped": "LFM scorer unavailable (llama.cpp / models/lfm)",
+                "warnings": warnings}
+    return {
+        "case": name, "ok": bool(finals), "library": str(lib), "version": version, "options": options,
+        "config": cfg_path, "audio_sec": round(audio, 1), "load_sec": round(load, 2),
+        "asr_rtf": round(wall / audio, 3) if audio else None, "text_wait_sec": round(text_wait, 2),
+        "peak_rss_mb": round(peak_rss_mb(), 0), "rss_before_mb": round(rss0, 0),
+        "seibunka": status.get("seibunka"), "seibunka_scorer": status.get("seibunka_scorer"),
+        "normalized": status.get("normalized"), "text_cpu_sec": round(float(status.get("cpu_sec", 0.0)), 2),
+        "text_cpu_rtf": round(float(status.get("cpu_sec", 0.0)) / audio, 3) if audio else None,
+        "punct_wall_sec": stats.get("punctuation_wall_sec"), "finals": len(finals),
+        "first_finals": finals[:6], "first_normalized": norms[:6], "warnings": warnings,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--root", type=Path, default=_ROOT)
+    ap.add_argument("--wav", type=Path, default=None, help="default: the model's test_wavs, repeated")
+    ap.add_argument("--repeat", type=int, default=3)
+    ap.add_argument("--cases", default="base,default,lfm,diar")
+    ap.add_argument("--out", type=Path, default=Path("benchmark_out/real_machine"))
+    ap.add_argument("--child", default="", help=argparse.SUPPRESS)
+    a = ap.parse_args(argv)
+    root = a.root.resolve()
+    wav = a.wav.resolve() if a.wav else None
+    if a.child:
+        print("RESULT " + json.dumps(run_case(a.child, root, wav, a.repeat), ensure_ascii=False), flush=True)
+        return 0
+    _, label = load_audio(root, wav, a.repeat, 16000)
+    report = {"machine": machine(), "wav": label, "cases": []}
+    print(json.dumps(report["machine"], ensure_ascii=False), flush=True)
+    for name in [c.strip() for c in a.cases.split(",") if c.strip()]:
+        if name not in CASES:
+            print(f"unknown case {name}", file=sys.stderr)
+            return 2
+        cmd = [sys.executable, "-B", str(Path(__file__).resolve()), "--root", str(root), "--repeat", str(a.repeat),
+               "--child", name] + (["--wav", str(wav)] if wav else [])
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=1800)
+        line = next((x for x in p.stdout.splitlines() if x.startswith("RESULT ")), None)
+        res = json.loads(line[7:]) if line else {"case": name, "ok": False,
+                                                 "error": (p.stderr or p.stdout)[-2000:]}
+        report["cases"].append(res)
+        print(json.dumps({k: v for k, v in res.items() if not k.startswith("first_")}, ensure_ascii=False), flush=True)
+    a.out.mkdir(parents=True, exist_ok=True)
+    (a.out / "real_machine_check.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
+    m = report["machine"]
+    lines = [f"# 実機チェック: {m.get('cpu')}（{m.get('cores')} スレッド、RAM {m.get('ram_gb')} GB）", "",
+             f"- OS: {m.get('os')}／Python {m.get('python')}", f"- 音声: {report['wav']}", "",
+             "| ケース | 結果 | 読み込み 秒 | ASR RTF | 最大メモリ MB | 正文化 | 正文化 CPU RTF | 確定数 | 警告 |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for r in report["cases"]:
+        ok = "スキップ" if r.get("ok") is None else ("OK" if r.get("ok") else "NG")
+        sb = f"{r.get('seibunka_scorer') or 'off'}（{r.get('normalized', 0)} 件）" if "seibunka" in r else "—"
+        lines.append(f"| {r['case']} | {ok} | {r.get('load_sec', '—')} | {r.get('asr_rtf', '—')} | "
+                     f"{r.get('peak_rss_mb', '—')} | {sb} | {r.get('text_cpu_rtf', '—')} | {r.get('finals', '—')} | "
+                     f"{'; '.join(r.get('warnings', [])) or r.get('skipped', '') or r.get('error', '')[:200]} |")
+    for r in report["cases"]:
+        if r.get("first_finals"):
+            lines += ["", f"## {r['case']}: 最初の確定 → 正文", ""]
+            norms = r.get("first_normalized") or []
+            for i, f in enumerate(r["first_finals"]):
+                lines.append(f"- {f}" + (f" → {norms[i]}" if i < len(norms) and norms[i] != f else ""))
+    (a.out / "real_machine_check.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"→ {a.out / 'real_machine_check.md'}")
+    return 0 if all(r.get("ok") is not False for r in report["cases"]) else 1
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+    raise SystemExit(main())
