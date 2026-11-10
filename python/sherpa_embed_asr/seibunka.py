@@ -131,6 +131,7 @@ class ConstrainedNormalizer:
                  mode: str = "prompt", margin: float = 2.0, max_spans: int = 8) -> None:
         self.llm = None
         self.max_spans = max_spans
+        self.ambiguity = 1.0  # nats the best spelling must beat the runner-up by
         self.mode = mode
         self.margin = margin
         self.readmap: dict[str, set[str]] = {}
@@ -242,15 +243,23 @@ class ConstrainedNormalizer:
                     continue
                 tried += 1
                 base = self._loglik(ctx + text)
+                gains = []
                 for dst in cands:
                     new = text[:i] + dst + text[i + L:]
                     gain = self._loglik(ctx + new) - base
                     need = 0.0 if dst in seen.get(src, set()) else self.margin
                     self.stats.proposed += 1
+                    gains.append(gain)
                     if gain >= need and (best is None or gain > best[0]):
                         best = (gain, src, dst, L)
                     elif gain < need:
                         self.stats.rejected["lm_prefers_original"] += 1
+                # homophones (ひきょう: 卑怯 / 秘境): the winner must be clear
+                if best and len(gains) > 1 and best[2] not in seen.get(src, set()):
+                    runner = sorted(gains)[-2]
+                    if best[0] - runner < self.ambiguity:
+                        self.stats.rejected["ambiguous_homophone"] += 1
+                        best = None
                 if best:
                     break
             if best:
