@@ -4,6 +4,7 @@
  */
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <cstdio>
@@ -260,13 +261,14 @@ class KanjiLover : public TextScorer {
 };
 
 static void TestSeibunkaWordBounds() {
-  const std::string dir = std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp";
-  const std::string table = dir + "/sea_unit_kana_kanji.tsv", keep = dir + "/sea_unit_keep.tsv";
+  /* the platform's temp folder (/tmp does not exist on Windows) */
+  const std::filesystem::path dir = std::filesystem::temp_directory_path();
+  const std::string table = (dir / "sea_unit_kana_kanji.tsv").string(), keep = (dir / "sea_unit_keep.tsv").string();
   {
-    std::ofstream t(table);
+    std::ofstream t(table, std::ios::binary);
     t << u8"ざんしん\t斬新:4000\n" << u8"がい\t外:3000\n" << u8"やりがい\tやり甲斐:5000\n"
       << u8"ください\t下さい:3000\n" << u8"つき\t月:3000\n" << u8"つきあう\t付き合う:4000\n";
-    std::ofstream k(keep);
+    std::ofstream k(keep, std::ios::binary);
     k << u8"ください\t下さい\n";
   }
   KanaKanjiDict d;

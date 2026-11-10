@@ -4,6 +4,7 @@
  *        scripts/train_char_ngram.py CharNgram).
  */
 #include "sherpa_embed_asr/ngram_scorer.hpp"
+#include "path_util.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -58,7 +59,7 @@ float NgramScorer::Table::Find(uint32_t key, float* second) const {
 }
 
 bool NgramScorer::Load(const std::string& path, std::string* err) {
-  std::ifstream in(path, std::ios::binary);
+  std::ifstream in(FsPath(path), std::ios::binary);
   if (!in) {
     if (err) *err = "cannot open " + path;
     return false;

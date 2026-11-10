@@ -33,6 +33,9 @@ def _events(options: str, diarization: bool) -> list[str]:
                      "native build with sherpa-onnx and the JA models required")
 class AsrPoolTests(unittest.TestCase):
     def _same(self, base: str, diarization: bool) -> None:
+        # 正文化 events come from the text worker, asynchronously to the ASR
+        # path under test: their place in the stream depends on timing
+        base += ";seibunka=0"
         serial = _events(base + ";parallel_workers=1", diarization)
         self.assertTrue(any('"type":"final"' in e for e in serial), "no final at all")
         for workers in (2, 4):

@@ -4,6 +4,7 @@
  *        scripts/export_seibunka_ranker.py RankerNumpy.
  */
 #include "sherpa_embed_asr/seibunka_ranker.hpp"
+#include "path_util.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -44,7 +45,7 @@ constexpr int32_t kPad = 0, kSep = 1, kUnk = 2;
 }  // namespace
 
 bool SeibunkaRanker::Load(const std::string& path, std::string* err) {
-  std::ifstream in(path, std::ios::binary);
+  std::ifstream in(FsPath(path), std::ios::binary);
   if (!in) {
     if (err) *err = "cannot open " + path;
     return false;

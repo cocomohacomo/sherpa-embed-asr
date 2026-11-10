@@ -5,6 +5,7 @@
  *        prototype it ports).
  */
 #include "sherpa_embed_asr/seibunka.hpp"
+#include "path_util.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -114,7 +115,7 @@ std::vector<KanaKanjiDict::Entry> KanaKanjiDict::ParseLine(const std::u32string&
 }
 
 bool KanaKanjiDict::Load(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
+  std::ifstream in(FsPath(path), std::ios::binary);
   if (!in) return false;
   std::string line;
   while (std::getline(in, line)) {
@@ -139,7 +140,7 @@ bool KanaKanjiDict::Load(const std::string& path) {
 }
 
 size_t KanaKanjiDict::LoadKeep(const std::string& path) {
-  std::ifstream in(path, std::ios::binary);
+  std::ifstream in(FsPath(path), std::ios::binary);
   if (!in) return 0;
   size_t dropped = 0;
   std::string line;

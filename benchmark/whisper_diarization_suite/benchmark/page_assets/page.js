@@ -401,7 +401,7 @@ $("engine-reload").addEventListener("click", async () => {
 });
 function stopPolling() {
   closed = true;
-  if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+  if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
   clearTimeout(liveTimer);
   if (liveAbort) { try { liveAbort.abort(); } catch (e) { /* 無視 */ } }
   if (refreshAbort) { try { refreshAbort.abort(); } catch (e) { /* 無視 */ } }
@@ -1379,8 +1379,15 @@ function renderLive(live) {
 $("report-text").addEventListener("change", (e) => { $("report-link").href = "/api/report" + (e.target.checked ? "?text=1" : ""); });
 
 loadSystem(false);
-refresh();
-refreshTimer = setInterval(refresh, 1000);
+/* A file runs ~10x faster than real time: polled once a second, its finals
+ * arrived on screen ten seconds of audio at a time. While it runs, poll 4x a
+ * second (the state of a local app; the payload is the transcript so far). */
+function refreshLoop() {
+  if (closed) return;
+  const running = state && state.file && state.file.state === "running";
+  refresh().finally(() => { if (!closed) refreshTimer = setTimeout(refreshLoop, running ? 250 : 1000); });
+}
+refreshLoop();
 pollLive();
 bindTranscriptClicks("file-transcript");
 bindTranscriptClicks("live-transcript");
