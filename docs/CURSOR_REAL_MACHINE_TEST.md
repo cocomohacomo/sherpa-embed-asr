@@ -63,6 +63,10 @@ ctest --test-dir build -C Release --output-on-failure
 
 期待: ビルド成功、`ctest` 全件成功（C++ 単体テスト。語境界・かな慣用表のテストを含む）。
 
+**ビルドに失敗したら手順 4〜9 は意味を持たない**（古い DLL のまま動き、正文化や新しい句読点のオプションが
+`unknown options ignored` で無視される）。その場合は手順 3・5 だけ実行し、残りは「ビルド失敗のため未実施」と書いて報告する。
+新しい DLL か確かめるには、手順 6 の警告欄に `unknown options ignored: ... seibunka ...` が出ていないことを見る。
+
 ## 3. Python の準備
 
 ```powershell

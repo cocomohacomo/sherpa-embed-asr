@@ -6,6 +6,11 @@ project(sherpa_embed_asr VERSION 0.13.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+# Sources hold Japanese literals (U'、', u8"…"): every MSVC target reads them as
+# UTF-8 (the unit tests and tools compile src/*.cpp themselves).
+if(MSVC)
+  add_compile_options(/utf-8)
+endif()
 
 option(SHERPA_EMBED_ASR_BUILD_APPS "Build demo apps" ON)
 option(SHERPA_EMBED_ASR_FETCH_SHERPA "Fetch sherpa-onnx via FetchContent" OFF)
@@ -55,7 +60,9 @@ endif()
 
 # Shared settings schema (also read by the Python harness) → C++ string.
 set(_schema_json "${CMAKE_CURRENT_SOURCE_DIR}/python/sherpa_embed_asr/config_schema.json")
-file(READ "${_schema_json}" SHERPA_EMBED_ASR_SCHEMA)
+# As a byte array: MSVC limits a string literal to ~16 KB (C2026), the schema is larger.
+file(READ "${_schema_json}" _schema_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," SHERPA_EMBED_ASR_SCHEMA "${_schema_hex}")
 configure_file(src/config_schema_data.inc.in "${CMAKE_CURRENT_BINARY_DIR}/generated/config_schema_data.inc" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_schema_json}")
 

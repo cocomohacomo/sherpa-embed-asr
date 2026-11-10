@@ -44,6 +44,15 @@ if (-not $env:SHERPA_ONNX_ROOT -or -not (Test-Path (Join-Path $env:SHERPA_ONNX_R
 Write-Host "sherpa-onnx: $env:SHERPA_ONNX_ROOT"
 
 $Build = Join-Path $Root "build-dist"
+# A cache configured from another checkout (copied / renamed folder) makes cmake fail: start fresh.
+$cacheFile = Join-Path $Build "CMakeCache.txt"
+if (Test-Path $cacheFile) {
+    $home_ = Select-String -Path $cacheFile -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$' | Select-Object -First 1
+    if ($home_ -and ((Resolve-Path $home_.Matches[0].Groups[1].Value -ErrorAction SilentlyContinue).Path -ne (Resolve-Path $Root).Path)) {
+        Write-Warning "build-dist was configured from another folder: removing it"
+        Remove-Item -Recurse -Force $Build
+    }
+}
 # VS multi-config: pass -A x64 so platform matches a prior cache (or wipe).
 if (-not $LlamaCppRoot) { $LlamaCppRoot = $env:LLAMA_CPP_ROOT }
 $HasLlama = [bool]($LlamaCppRoot -and (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")))
