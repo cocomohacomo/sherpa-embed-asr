@@ -11,6 +11,9 @@
 namespace sherpa_embed_asr {
 namespace {
 
+/* the text a reader sees: the 正文 once it arrived, else the final */
+const std::string& Shown(const TranscriptSegmentNative& s) { return s.has_normalized ? s.normalized : s.text; }
+
 /* code points that are not 、。？！ (char times cover those) */
 size_t PlainCount(const std::string& s) {
   size_t n = 0;
@@ -127,6 +130,18 @@ std::string TranscriptNative::SpeakerOf(const TranscriptSegmentNative& s) const 
   return best;
 }
 
+bool TranscriptNative::SetNormalized(double start, double end, const std::string& text) {
+  const std::string t = Trim(text);
+  std::lock_guard<std::mutex> lock(mu_);
+  for (auto it = segments_.rbegin(); it != segments_.rend(); ++it) {
+    if (std::fabs(it->start - start) > 1e-6 || std::fabs(it->end - end) > 1e-6) continue;
+    it->normalized = t;
+    it->has_normalized = true;
+    return true;
+  }
+  return false;
+}
+
 std::string TranscriptNative::Json() const {
   std::vector<std::string> spks;
   std::string segs;
@@ -142,6 +157,7 @@ std::string TranscriptNative::Json() const {
     if (i) segs += ",\n";
     segs += "{\"start\":" + F3(s.start) + ",\"end\":" + F3(s.end) + ",\"speaker\":" + Esc(spk) +
             ",\"speaker_live\":" + Esc(s.speaker_live) + ",\"text\":" + Esc(s.text) +
+            (s.has_normalized ? ",\"normalized\":" + Esc(s.normalized) : std::string()) +
             ",\"overlapped\":" + (s.overlapped ? "true" : "false") +
             ",\"backchannel\":" + (s.backchannel ? "true" : "false") + ",\"chars\":[" + chars + "]}";
   }
@@ -152,14 +168,17 @@ std::string TranscriptNative::Json() const {
 
 std::string TranscriptNative::Cues(char sep, bool voice) const {
   std::string out;
+  size_t cue = 0;
   for (size_t i = 0; i < segments_.size(); ++i) {
     const auto& s = segments_[i];
+    if (Shown(s).empty()) continue; /* 正文化 dropped it (only an interjection) */
+    ++cue;
     const std::string spk = SpeakerOf(s);
     const std::string times = Clock(s.start, sep) + " --> " + Clock(s.end, sep);
     if (voice) {
-      out += times + "\n" + (spk.empty() ? s.text : "<v " + spk + ">" + s.text) + "\n\n";
+      out += times + "\n" + (spk.empty() ? Shown(s) : "<v " + spk + ">" + Shown(s)) + "\n\n";
     } else {
-      out += std::to_string(i + 1) + "\n" + times + "\n" + (spk.empty() ? s.text : "[" + spk + "] " + s.text) +
+      out += std::to_string(cue) + "\n" + times + "\n" + (spk.empty() ? Shown(s) : "[" + spk + "] " + Shown(s)) +
              "\n\n";
     }
   }
@@ -174,15 +193,16 @@ std::string TranscriptNative::Text() const {
     out += "[" + Hms(start) + "] " + (cur.empty() ? body : cur + ": " + body) + "\n";
   };
   for (const auto& s : segments_) {
+    if (Shown(s).empty()) continue;
     const std::string spk = SpeakerOf(s);
     if (have && spk == cur) {
-      body += s.text;
+      body += Shown(s);
       continue;
     }
     if (have) para();
     cur = spk;
     start = s.start;
-    body = s.text;
+    body = Shown(s);
     have = true;
   }
   if (have) para();

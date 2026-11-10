@@ -115,7 +115,11 @@ std::string LfmScorer::Piece(int32_t token) const {
   return n > 0 ? std::string(buf, static_cast<size_t>(n)) : std::string();
 }
 
-bool LfmScorer::Eval(const std::vector<int32_t>& toks, std::vector<double>* next_lp, std::vector<float>* last) {
+bool LfmScorer::Eval(const std::vector<int32_t>& toks, std::vector<double>* next_lp, std::vector<float>* last,
+                     bool rows) {
+  /* rows = false (Prime): only the last position's distribution is needed;
+   * the others get NaN log-probs, which LogLik skips (identical for every
+   * variant scored after the same prefix) */
   if (!ctx_) return false;
   auto* ctx = static_cast<llama_context*>(ctx_);
   std::vector<int32_t> full;
@@ -148,9 +152,11 @@ bool LfmScorer::Eval(const std::vector<int32_t>& toks, std::vector<double>* next
     }
   }
   const size_t start = cached_.size();
+  if (start > 0) ++reused_;
   if (start > 0 && start < full.size()) /* first new token: from the stored distribution */
     cached_lp_.push_back(static_cast<double>(last_[static_cast<size_t>(full[start])]));
   const int32_t n = static_cast<int32_t>(full.size() - start);
+  decoded_tokens_ += n;
   if (n > 0) {
     llama_batch batch = llama_batch_init(n, 0, 1);
     for (int32_t i = 0; i < n; ++i) {
@@ -158,7 +164,7 @@ bool LfmScorer::Eval(const std::vector<int32_t>& toks, std::vector<double>* next
       batch.pos[i] = static_cast<llama_pos>(start + static_cast<size_t>(i));
       batch.n_seq_id[i] = 1;
       batch.seq_id[i][0] = 0;
-      batch.logits[i] = 1;
+      batch.logits[i] = (rows || i == n - 1) ? 1 : 0;
     }
     batch.n_tokens = n;
     const int32_t rc = llama_decode(ctx, batch);
@@ -172,11 +178,19 @@ bool LfmScorer::Eval(const std::vector<int32_t>& toks, std::vector<double>* next
     }
     for (int32_t i = 0; i < n; ++i) {
       const size_t pos = start + static_cast<size_t>(i);
+      if (!rows && i != n - 1) {
+        cached_lp_.push_back(std::numeric_limits<double>::quiet_NaN());
+        continue;
+      }
       const float* row = llama_get_logits_ith(ctx, i);
       float mx = -std::numeric_limits<float>::infinity();
       for (int32_t v = 0; v < n_vocab_; ++v) mx = std::max(mx, row[v]);
+      /* terms more than 30 nats below the maximum add < 1e-13 each: skip
+       * their exp (most of the vocabulary) */
       double sum = 0.0;
-      for (int32_t v = 0; v < n_vocab_; ++v) sum += std::exp(static_cast<double>(row[v] - mx));
+      const float floor_ = mx - 30.f;
+      for (int32_t v = 0; v < n_vocab_; ++v)
+        if (row[v] > floor_) sum += std::exp(static_cast<double>(row[v] - mx));
       const float lse = static_cast<float>(static_cast<double>(mx) + std::log(sum));
       if (pos + 1 < full.size()) {
         cached_lp_.push_back(static_cast<double>(row[full[pos + 1]] - lse));
@@ -208,11 +222,45 @@ void LfmScorer::Checkpoint() {
   ckpt_last_ = last_;
 }
 
+void LfmScorer::Prime(const std::string& prefix) {
+  const std::vector<int32_t> t = Tokenize(prefix);
+  if (Eval(t, nullptr, nullptr, false)) {
+    Checkpoint();
+    primed_ = prefix;
+    primed_tokens_ = t.size() + 1;
+  }
+}
+
+double LfmScorer::LogLikAfter(const std::string& prefix, const std::string& text) {
+  if (prefix.empty()) return LogLik(text);
+  if (prefix != primed_) Prime(prefix);
+  std::vector<double> lp;
+  if (!Eval(Tokenize(prefix + text), &lp, nullptr)) return std::numeric_limits<double>::quiet_NaN();
+  /* lp[k] = log P(token k + 1): count the tokens after the prefix's */
+  double s = 0.0;
+  for (size_t k = primed_tokens_ > 1 ? primed_tokens_ - 1 : 0; k < lp.size(); ++k)
+    if (!std::isnan(lp[k])) s += lp[k];
+  return s;
+}
+
 double LfmScorer::LogLik(const std::string& text) {
   std::vector<double> lp;
   if (!Eval(Tokenize(text), &lp, nullptr)) return std::numeric_limits<double>::quiet_NaN();
   double s = 0.0;
-  for (double x : lp) s += x;
+  for (double x : lp) {
+    if (std::isnan(x)) { /* rows of a primed prefix: score this text from scratch */
+      cached_.clear();
+      cached_lp_.clear();
+      ckpt_tokens_.clear();
+      ckpt_state_.clear();
+      primed_.clear();
+      if (!Eval(Tokenize(text), &lp, nullptr)) return std::numeric_limits<double>::quiet_NaN();
+      s = 0.0;
+      for (double y : lp) s += y;
+      return s;
+    }
+    s += x;
+  }
   return s;
 }
 
@@ -286,8 +334,10 @@ std::vector<double> LfmScorer::Surprisal(const std::string& text) {
 std::vector<std::string> LfmScorer::Propose(const std::string&, const std::string&, int32_t) { return {}; }
 std::vector<int32_t> LfmScorer::Tokenize(const std::string&) const { return {}; }
 std::string LfmScorer::Piece(int32_t) const { return {}; }
-bool LfmScorer::Eval(const std::vector<int32_t>&, std::vector<double>*, std::vector<float>*) { return false; }
+bool LfmScorer::Eval(const std::vector<int32_t>&, std::vector<double>*, std::vector<float>*, bool) { return false; }
 void LfmScorer::Checkpoint() {}
+void LfmScorer::Prime(const std::string&) {}
+double LfmScorer::LogLikAfter(const std::string&, const std::string&) { return std::numeric_limits<double>::quiet_NaN(); }
 
 #endif
 

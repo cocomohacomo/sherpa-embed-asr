@@ -29,8 +29,9 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Optional
 
-FILLERS = sorted(("えー えーと えっと えっ ええ え あのー あの あー ああ あっ あ うーん うん うわっ うわ うお おお おっ "
-                  "まあ まぁ そのー ほら ねえ ねぇ わあ わぁ ワオ ほう ほぉ ふふ フフ ウフフ ハハッ フッ チッ げっ さあ").split(),
+# non-lexical fillers / exclamations only (うん / ええ / はい / さあ / ねえ / ほら carry meaning)
+FILLERS = sorted(("えー えーと えっと えっ え あのー あの あー ああ あっ あ うーん うわっ うわ うお おお おっ "
+                  "まあ まぁ そのー わあ わぁ ワオ ほう ほぉ ふふ フフ ウフフ ハハッ フッ チッ げっ お おっと おや あら").split(),
                  key=len, reverse=True)
 # grammatical words / common verbs kept in kana (written style keeps them so)
 KANA_KEEP = set("""する して した します しない いる いた います ある あった あります ない なかった なく こと もの とき
@@ -128,7 +129,8 @@ class ConstrainedNormalizer:
     """
 
     def __init__(self, gguf: Optional[str], window: int = 3, threads: int = 4, use_rules: bool = True,
-                 mode: str = "prompt", margin: float = 2.0, max_spans: int = 8) -> None:
+                 mode: str = "prompt", margin: float = 2.0, max_spans: int = 8,
+                 dict_path: Optional[str] = None) -> None:
         self.llm = None
         self.max_spans = max_spans
         self.ambiguity = 1.0  # nats the best spelling must beat the runner-up by
@@ -142,6 +144,9 @@ class ConstrainedNormalizer:
         self.mode = mode
         self.margin = margin
         self.readmap: dict[str, set[str]] = {}
+        self.dict_path = dict_path
+        self.cost: dict[tuple[str, str], int] = {}       # (reading, surface) -> Mozc cost
+        self.surface_reading: dict[str, str] = {}
         if gguf:
             from llama_cpp import Llama
 
@@ -171,7 +176,32 @@ class ConstrainedNormalizer:
         return edits
 
     # ---- scored mode ----
+    def _load_tsv(self) -> None:
+        """models/seibunka/kana_kanji.tsv (scripts/build_kana_kanji_dict.py, Mozc OSS dictionary)."""
+        okuri = re.compile(r"^[一-龯々〆ヶ]+[ぁ-ゖ]*$")
+        for line in open(self.dict_path, encoding="utf-8"):
+            reading_, _, rest = line.rstrip("\n").partition("\t")
+            if reading_ in KANA_KEEP:
+                continue
+            items = [(x.rsplit(":", 1)[0], int(x.rsplit(":", 1)[1])) for x in rest.split(",") if ":" in x]
+            if not items:
+                continue
+            best_cost = items[0][1]
+            for surf, c in items:
+                if not okuri.match(surf) or c > best_cost + 2500:
+                    continue
+                tail = re.sub(r"^[一-龯々〆ヶ]+", "", surf)
+                if tail and not reading_.endswith(tail):
+                    continue  # okurigana must match the reading's end
+                self.readmap.setdefault(reading_, set()).add(surf)
+                self.cost[(reading_, surf)] = c
+                self.surface_reading.setdefault(surf, reading_)
+
     def _build_readmap(self) -> None:
+        if self.dict_path:
+            self._rank = {}
+            self._load_tsv()
+            return
         """reading -> kanji spellings: the model's vocabulary (2-4 chars) and
         pykakasi's kanji dictionary inverted (kanji words of 2-4 chars).
         Function words keep their kana (style stays as said)."""
@@ -208,6 +238,8 @@ class ConstrainedNormalizer:
 
     def _candidates(self, reading_: str) -> list[str]:
         """At most 4 spellings for a reading, the ones the model finds most likely alone."""
+        if self.dict_path:
+            return sorted(self.readmap.get(reading_, ()), key=lambda w: self.cost[(reading_, w)])[:4]
         if reading_ not in self._rank:
             c = sorted(self.readmap.get(reading_, ()), key=lambda w: -self._loglik(w))[:4]
             self._rank[reading_] = c
@@ -238,7 +270,13 @@ class ConstrainedNormalizer:
         for m in re.finditer(r"[一-龯々]{1,3}[ぁ-ん]{0,2}", ctx):
             w = m.group(0)
             if len(w) >= 2:
-                seen.setdefault("".join(x["hira"] for x in kks.convert(w)), set()).add(w)
+                if self.dict_path:
+                    for k in range(len(w), 1, -1):  # longest known spelling at this point
+                        if w[:k] in self.surface_reading:
+                            seen.setdefault(self.surface_reading[w[:k]], set()).add(w[:k])
+                            break
+                else:
+                    seen.setdefault("".join(x["hira"] for x in kks.convert(w)), set()).add(w)
         tried = 0
         i = 0
         while i < len(text) and tried < self.max_spans:
@@ -279,7 +317,15 @@ class ConstrainedNormalizer:
                         best = None
                 if best:
                     break
-            if best and self.suggest_homophones and len(self.readmap.get(best[1], ())) > 1 \
+            dominant = None
+            if best and self.dict_path:
+                dominant = min(self.readmap.get(best[1], ()), key=lambda w: self.cost[(best[1], w)], default=None)
+            if best and self.dict_path and best[2] != dominant and best[2] not in seen.get(best[1], set()):
+                # LFM prefers a less common spelling (ひきょう -> 秘境): the user decides
+                self.suggestions.append((text, best[1], best[2]))
+                self.stats.rejected["suggested_uncommon_spelling"] += 1
+                i += best[3]
+            elif best and self.suggest_homophones and len(self.readmap.get(best[1], ())) > 1 \
                     and best[2] not in seen.get(best[1], set()):
                 # several spellings share this reading: the user decides
                 self.suggestions.append((text, best[1], best[2]))

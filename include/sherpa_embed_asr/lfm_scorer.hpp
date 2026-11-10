@@ -40,13 +40,24 @@ class LfmScorer {
    *  (top next tokens, each completed greedily to about the span's length,
    *  at most 3 more tokens) — the "mask" candidates of a choice question. */
   std::vector<std::string> Propose(const std::string& left, const std::string& span, int32_t k);
+  /** Decode @p prefix once and keep its state: later calls on prefix + X
+   *  decode only X (the 正文化 window). */
+  void Prime(const std::string& prefix);
+  /** log P(text | prefix): the rows after the prefix's tokens only, the same
+   *  cut whether the primed state was reused or the whole string decoded
+   *  again (a tokenization change at the seam). NaN on failure. */
+  double LogLikAfter(const std::string& prefix, const std::string& text);
+  /** Tokens decoded so far / decodes that reused the cache or the checkpoint (profiling). */
+  int64_t DecodedTokens() const { return decoded_tokens_; }
+  int64_t Reused() const { return reused_; }
 
  private:
   std::vector<int32_t> Tokenize(const std::string& text) const;
   std::string Piece(int32_t token) const;
   /** Decode BOS + toks; *next_lp[i] = log P(toks[i] | before); *last = log-softmax of the
    *  distribution after the last token (may be null). false on failure. */
-  bool Eval(const std::vector<int32_t>& toks, std::vector<double>* next_lp, std::vector<float>* last);
+  bool Eval(const std::vector<int32_t>& toks, std::vector<double>* next_lp, std::vector<float>* last,
+            bool rows = true);
   /** Save the current state; a later Eval that extends its tokens restores it. */
   void Checkpoint();
 
@@ -63,6 +74,9 @@ class LfmScorer {
   std::vector<int32_t> ckpt_tokens_;
   std::vector<double> ckpt_lp_;
   std::vector<float> ckpt_last_;
+  int64_t decoded_tokens_ = 0, reused_ = 0;
+  std::string primed_;          /* prefix of the checkpoint (LogLikAfter) */
+  size_t primed_tokens_ = 0;    /* its token count with BOS */
 };
 
 }  // namespace sherpa_embed_asr

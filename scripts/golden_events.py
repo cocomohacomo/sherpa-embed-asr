@@ -54,7 +54,9 @@ def cases() -> list[tuple[str, Path, bool, str]]:
 def run_case(binary: Path, wav: Path, diar: bool, options: str) -> str:
     from native_build import subprocess_env
 
-    cmd = [str(binary), str(wav), "--options", options]
+    # 正文化 (on by default when its model exists) runs after the finals on its
+    # own thread; the gate pins the ASR / diarization event stream
+    cmd = [str(binary), str(wav), "--options", (options + ";seibunka=0").lstrip(";")]
     if diar:
         cmd.insert(2, "--diarization")
     res = subprocess.run(cmd, cwd=REPO, env=subprocess_env(), capture_output=True, text=True,

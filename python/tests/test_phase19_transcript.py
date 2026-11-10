@@ -131,7 +131,7 @@ class NativeExportParityTests(unittest.TestCase):
             env = subprocess_env()
             opts = (
                 f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;"
-                f"punct_model={REPO / 'configs/punct_ja_conv.bin'};live_relabel_sec=5"
+                f"punct_model={REPO / 'configs/punct_ja_conv.bin'};live_relabel_sec=5;seibunka=0"
             )
             subprocess.run(
                 [str(BIN), str(wav), "--diarization", "--options", opts, "--model-dir", str(ASR.parent),

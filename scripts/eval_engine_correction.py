@@ -64,6 +64,9 @@ def main() -> int:
         e = ev.contents
         if e.type == 2:
             events.append({"kind": "final", "text": (e.text or b"").decode(), "t0": e.t0_unix, "t1": e.t1_unix})
+        elif e.type == 12:
+            events.append({"kind": "norm", "text": (e.text or b"").decode(), "t0": e.t0_unix, "t1": e.t1_unix,
+                           "edits": (e.correction_options or b"").decode()})
         elif e.type == 11:
             events.append({"kind": "corr", "text": (e.text or b"").decode(), "orig": (e.raw_text or b"").decode(),
                            "applied": bool(e.correction_applied), "prob": e.correction_prob,
@@ -103,8 +106,16 @@ def main() -> int:
                 if c["kind"] == "corr" and c["applied"] and c["t0"] == f["t0"] and c["t1"] == f["t1"]:
                     txt = c["text"]
             after.append(txt)
+        norm = []
+        for f, a_txt in zip(finals, after):
+            n_txt = a_txt
+            for c in events:
+                if c["kind"] == "norm" and c["t0"] == f["t0"] and c["t1"] == f["t1"]:
+                    n_txt = c["text"]
+            norm.append(n_txt)
         rows.append({"id": u["id"], "ref": u["text"], "before": "".join(f["text"] for f in finals),
-                     "after": "".join(after),
+                     "after": "".join(after), "normalized": "".join(norm),
+                     "seibunka": [c for c in events if c["kind"] == "norm" and c["edits"] and '"from"' in c["edits"]],
                      "corrections": [c for c in events if c["kind"] == "corr"]})
     st = stats()
     lib.asr_engine_destroy(h)
@@ -139,10 +150,12 @@ def main() -> int:
         fixed += e1 < e0
         broken += e1 > e0
     report = {"corpus": str(a.corpus), "utterances": len(rows), "cer_before": cer("before"), "cer_after": cer("after"),
+              "cer_normalized": cer("normalized"), "seibunka_normalized": st.get("seibunka_normalized", 0),
               "utt_fixed": fixed, "utt_broken": broken,
               "comma_f1_before": comma_f1("before"), "comma_f1_after": comma_f1("after"),
               "applied": st["correction_applied"], "suggested": st["correction_suggested"],
               "correction_rtf": round(st["correction_wall_sec"] / audio, 4),
+              "correction_cpu_rtf": round(st.get("correction_cpu_sec", 0.0) / audio, 4),
               "asr_rtf": round(st["asr_wall_sec"] / max(1e-9, st["audio_sec"]), 4)}
     print(json.dumps(report, ensure_ascii=False, indent=1))
     out = a.out or (REPO / ".cache" / "ctxcorr" / f"engine_{a.corpus.name}.json")

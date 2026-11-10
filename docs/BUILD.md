@@ -70,6 +70,13 @@ cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" -DLLAMA_CPP_ROOT=/path/to/
 python scripts/prune_lfm_vocab.py models/lfm/LFM2.5-230M-Q8_0.gguf models/lfm/LFM2.5-230M-ja-Q8_0.gguf
 ```
 
+正文化 (on by default) also needs the kana-kanji table, built once from the open-source Mozc
+dictionary (license text is written next to it as NOTICE — ship both):
+
+```bash
+python scripts/build_kana_kanji_dict.py --mozc <mozc/src/data/dictionary_oss> --out models/seibunka/kana_kanji.tsv
+```
+
 Header and library must be the same llama.cpp version. Ship `llama` / `ggml*` shared libraries next to
 `sherpa_embed_asr`. Without `LLAMA_CPP_ROOT` the build is unchanged and the option reports
 `correction_unavailable` in the init warnings.

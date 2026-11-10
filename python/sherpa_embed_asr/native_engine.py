@@ -46,7 +46,7 @@ from .metrics import RtfAccumulator
 
 EVENT_NAMES = {
     1: "partial", 2: "final", 3: "speaker", 4: "polished", 5: "metrics",
-    6: "error", 7: "turn", 8: "overlap", 9: "relabel", 10: "llm_context", 11: "correction",
+    6: "error", 7: "turn", 8: "overlap", 9: "relabel", 10: "llm_context", 11: "correction", 12: "normalized",
 }
 POLISH_LEVELS = {"off": 0, "keba": 1, "a": 1, "filler": 2, "b": 2, "normalize": 3, "c": 3, "seibun": 3,
                  "summarize": 4, "summary": 4, "clean": 5, "formal": 6}
@@ -400,9 +400,14 @@ class NativeStreamingAsr:
         *,
         library: Optional[Path | str] = None,
         root: Optional[Path | str] = None,
+        seibunka: bool = True,
     ) -> None:
+        """seibunka: the C++ 正文化 stage ("normalized" events after each final,
+        docs/SEIBUNKA.md); on by default like the library, off to mirror the
+        Python engine exactly (it has no 正文化)."""
         from .pipeline import AsrHarnessConfig
 
+        self._seibunka = seibunka
         self.config = config if config is not None else AsrHarnessConfig()
         self.on_event = on_event
         self.metrics = RtfAccumulator(warn_threshold=float(self.config.rtf_warn_threshold))
@@ -477,6 +482,8 @@ class NativeStreamingAsr:
                 ignored.append(e["key"])
         if self._root is not None:
             opts.append(f"root={self._root}")
+        if not getattr(self, "_seibunka", True):
+            opts.append("seibunka=0")
         self._runtime = {k: getattr(cfg, k) for k in RUNTIME_KEYS}
         return c, ";".join(opts), ignored
 
@@ -902,6 +909,12 @@ class NativeStreamingAsr:
             self._emit({"type": "correction", "id": int(e.turn_index), "text": _s(e.text),
                         "original": _s(e.raw_text), "applied": bool(e.correction_applied),
                         "prob": float(e.correction_prob), "options": json.loads(opts) if opts else [],
+                        "t0_unix": e.t0_unix, "t1_unix": e.t1_unix})
+        elif kind == "normalized":
+            # 正文化 of a final (C++ only, docs/SEIBUNKA.md)
+            edits = _s(e.correction_options)
+            self._emit({"type": "normalized", "id": int(e.turn_index), "text": _s(e.text),
+                        "original": _s(e.raw_text), "edits": json.loads(edits) if edits else {},
                         "t0_unix": e.t0_unix, "t1_unix": e.t1_unix})
         elif kind == "llm_context":
             rec = json.loads(_s(e.text))

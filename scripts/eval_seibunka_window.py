@@ -66,6 +66,7 @@ def main() -> int:
     ap.add_argument("--mode", default="prompt", choices=("prompt", "scored"))
     ap.add_argument("--margin", type=float, default=1.0)
     ap.add_argument("--max-spans", type=int, default=20)
+    ap.add_argument("--dict", default="", help="kana_kanji.tsv (Mozc-derived); default: pykakasi (prototype)")
     a = ap.parse_args()
     corpora = {}
     for tag, path in (("jvnv", ".cache/ctxcorr/engine_jvnv.json"), ("reazon", ".cache/ctxcorr/engine_reazon_gate.json")):
@@ -93,7 +94,8 @@ def main() -> int:
             norm = None
             for tag, rows in corpora.items():
                 norm = ConstrainedNormalizer(str(MODELS[mname]), window=w, threads=a.threads,
-                                                                         mode=a.mode, margin=a.margin, max_spans=a.max_spans) if norm is None else norm
+                                                                         mode=a.mode, margin=a.margin, max_spans=a.max_spans,
+                                                                         dict_path=a.dict or None) if norm is None else norm
                 norm.context.clear()
                 norm.stats = type(norm.stats)()
                 t0 = time.perf_counter()
@@ -116,7 +118,7 @@ def main() -> int:
                 print(tag, key, json.dumps({k: v for k, v in report[tag][key].items() if k != "examples"},
                                            ensure_ascii=False), flush=True)
             del norm
-    out = REPO / ".cache" / "ctxcorr" / f"seibunka_window_{a.mode}.json"
+    out = REPO / ".cache" / "ctxcorr" / f"seibunka_window_{a.mode}{'_dict' if a.dict else ''}.json"
     out.write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0
 
