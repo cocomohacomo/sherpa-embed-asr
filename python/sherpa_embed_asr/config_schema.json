@@ -137,6 +137,8 @@
     {"key": "seibunka_dict", "json": ["seibunka.dict"], "native": "seibunka_dict", "default": "models/seibunka/kana_kanji.tsv", "python": false, "cxx": "seibunka_dict", "cxx_type": "string"},
     {"key": "seibunka_lm", "json": ["seibunka.lm"], "native": "seibunka_lm", "default": "configs/seibunka_ngram.bin", "python": false, "cxx": "seibunka_lm", "cxx_type": "string"},
     {"key": "seibunka_keep", "json": ["seibunka.keep"], "native": "seibunka_keep", "default": "configs/seibunka_keep.tsv", "python": false, "cxx": "seibunka_keep", "cxx_type": "string"},
+    {"key": "text_queue_max", "json": ["text.queue_max"], "native": "text_queue_max", "default": 64, "python": false, "cxx": "text_queue_max", "cxx_type": "int32"},
+    {"key": "flush_text_timeout_sec", "json": ["text.flush_timeout_sec"], "native": "flush_text_timeout_sec", "default": 30.0, "python": false, "cxx": "flush_text_timeout_sec", "cxx_type": "double"},
     {"key": "correction_repack", "json": ["correction.repack"], "native": "correction_repack", "default": true, "python": false, "cxx": "correction_repack", "cxx_type": "bool"},
     {"key": "correction_comma_delta", "json": ["correction.comma_delta"], "native": "correction_comma_delta", "default": -3.0, "python": false, "cxx": "correction_comma_delta", "cxx_type": "double"},
     {"key": "llm_context_reading", "json": ["llm.reading"], "default": "auto"},

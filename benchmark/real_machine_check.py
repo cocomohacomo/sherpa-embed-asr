@@ -178,7 +178,9 @@ def run_case(name: str, root: Path, wav: Path | None, repeat: int) -> dict:
         "seibunka": status.get("seibunka"), "seibunka_scorer": status.get("seibunka_scorer"),
         "normalized": status.get("normalized"), "text_cpu_sec": round(float(status.get("cpu_sec", 0.0)), 2),
         "text_cpu_rtf": round(float(status.get("cpu_sec", 0.0)) / audio, 3) if audio else None,
-        "punct_wall_sec": stats.get("punctuation_wall_sec"), "finals": len(finals),
+        "punct_wall_sec": stats.get("punctuation_wall_sec"), "punct_model": stats.get("punct_model"),
+        "text_latency_max_sec": stats.get("text_latency_max_sec"), "text_degraded": stats.get("text_degraded"),
+        "finals": len(finals),
         "first_finals": finals[:6], "first_normalized": norms[:6], "warnings": warnings,
     }
 

@@ -111,8 +111,25 @@ bool CorrectionRuntime::Enqueue(CorrectionJob job) {
   if (!thread_.joinable()) return false;
   {
     std::lock_guard<std::mutex> lock(mu_);
-    if (queue_.size() >= 64) queue_.pop_front(); /* fall behind: drop the oldest */
+    job.queued = std::chrono::steady_clock::now();
     queue_.push_back(std::move(job));
+    /* Falling behind: never drop a final (its 正文 and the exports would be
+     * missing). The oldest jobs give up the costly correction stage instead
+     * — audio and tokens freed, so the backlog stays small — and keep 正文化,
+     * which is cheap with the n-gram scorer. */
+    if (p_.correction) {
+      size_t full = 0;
+      for (const CorrectionJob& j : queue_) full += j.degraded ? 0 : 1;
+      for (CorrectionJob& j : queue_) {
+        if (full <= static_cast<size_t>(std::max<int32_t>(1, p_.queue_max))) break;
+        if (j.degraded) continue;
+        j.degraded = true;
+        std::vector<float>().swap(j.audio);
+        std::vector<AsrToken>().swap(j.tokens);
+        --full;
+        ++degraded_;
+      }
+    }
   }
   cv_.notify_all();
   return true;
@@ -137,6 +154,12 @@ std::vector<std::string> CorrectionRuntime::SessionTerms() {
 void CorrectionRuntime::Wait() {
   std::unique_lock<std::mutex> lock(mu_);
   cv_.wait(lock, [this] { return stop_ || (queue_.empty() && !busy_); });
+}
+
+bool CorrectionRuntime::WaitFor(double seconds) {
+  std::unique_lock<std::mutex> lock(mu_);
+  return cv_.wait_for(lock, std::chrono::duration<double>(std::max(0.0, seconds)),
+                      [this] { return stop_ || (queue_.empty() && !busy_); });
 }
 
 void CorrectionRuntime::Main() {
@@ -171,6 +194,15 @@ void CorrectionRuntime::Main() {
     for (const CorrectionResult& r : out) {
       ++(r.normalized ? normalized_ : r.applied ? applied_ : suggested_);
       if (hooks_.emit && !stop_) hooks_.emit(r);
+    }
+    {
+      const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(
+                             std::chrono::steady_clock::now() - job.queued).count();
+      int64_t m = lat_max_us_.load();
+      while (us > m && !lat_max_us_.compare_exchange_weak(m, us)) {
+      }
+      lat_sum_us_ += us;
+      ++lat_n_;
     }
     {
       std::lock_guard<std::mutex> lock(mu_);
@@ -234,7 +266,7 @@ std::string CorrectionRuntime::DropCommas(const std::string& text) {
 std::vector<CorrectionResult> CorrectionRuntime::Process(const CorrectionJob& job) {
   std::vector<CorrectionResult> out;
   std::string text = job.text;
-  if (p_.correction) {
+  if (p_.correction && !job.degraded) {
     out = ProcessCorrection(job);
     for (const CorrectionResult& r : out)
       if (r.applied) text = r.text; /* 正文化 starts from the decided text */

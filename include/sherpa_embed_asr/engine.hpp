@@ -54,6 +54,11 @@ struct EngineStats {
   int32_t seibunka_active = 0;      /* 正文化 runs (table + n-gram or LFM2.5 found) */
   int32_t seibunka_lfm = 0;         /* its scorer is LFM2.5 (0: the character n-gram) */
   int32_t correction_active = 0;    /* context correction runs */
+  int64_t text_degraded = 0;        /* finals whose correction was skipped under backlog (正文化 kept) */
+  double text_latency_max_sec = 0.0;  /* Final -> NORMALIZED / CORRECTION (text worker) */
+  double text_latency_mean_sec = 0.0;
+  int32_t diarization_active = 0;
+  const char* punct_model = "";     /* "loglinear+gru" / "loglinear" / "gru" / "count" / "rule" / "off" */
   /* Phase 21 P4: segmentation-3.0 calls vs no-change skips */
   int64_t seg_calls = 0;
   int64_t seg_skips = 0;

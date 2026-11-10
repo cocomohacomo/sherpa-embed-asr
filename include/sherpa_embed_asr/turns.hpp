@@ -79,6 +79,10 @@ class PunctModelNative {
   bool LoadNn(const std::string& path, std::string* error);
   bool Loaded() const { return loaded_; }
   bool IsLogLinear() const { return loglinear_.Loaded(); }
+  /** "loglinear+gru" / "loglinear" / "gru" / "count" (stats). */
+  const char* Kind() const {
+    return !loaded_ ? "" : nn_.IsGru() ? "loglinear+gru" : loglinear_.IsGru() ? "gru" : loglinear_.Loaded() ? "loglinear" : "count";
+  }
   LogLinearPunctParams loglinear_params;
   /** text: raw ASR output; char_times: start time per non-punct char. */
   /** cut: the text stops at a commit cut — end mark only if the end model

@@ -24,6 +24,7 @@
 #define SHERPA_EMBED_ASR_CORRECTION_HPP_
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -97,6 +98,9 @@ struct CorrectionParams {
   double term_asr_min = -0.1;    /* a term's mean ASR log-prob at least this */
   double term_lm_max = 6.0;      /* and its mean LFM surprisal at most this */
   float term_score = 1.5f;       /* hotword boost of pool terms */
+  /* queued finals with their correction stage; older ones beyond this keep only
+   * 正文化 (a final is never dropped: docs/TEXT_WORKER.md) */
+  int32_t queue_max = 64;
   /* stages: correction (detect / re-decode / choose) and 正文化 */
   bool correction = true;
   bool seibunka = false;
@@ -118,6 +122,9 @@ struct CorrectionJob {
   bool overlapped = false;
   double t0_unix = 0.0, t1_unix = 0.0;
   double session_t0 = 0.0, session_t1 = 0.0; /* transcript key */
+  /* backlog: the correction stage is skipped (audio / tokens freed), 正文化 still runs */
+  bool degraded = false;
+  std::chrono::steady_clock::time_point queued{}; /* Final -> NORMALIZED latency */
 };
 
 struct CorrectionResult {
@@ -155,6 +162,13 @@ class CorrectionRuntime {
   bool Enqueue(CorrectionJob job);
   /** Block until the queue is empty and the worker idle (tests, flush). */
   void Wait();
+  /** Wait() with a limit; false on timeout (the worker keeps going). */
+  bool WaitFor(double seconds);
+  /** Finals whose correction stage was skipped under backlog. */
+  int64_t Degraded() const { return degraded_; }
+  /** Final -> result latency (enqueue to emit): max and mean seconds. */
+  double LatencyMaxSec() const { return lat_max_us_ / 1e6; }
+  double LatencyMeanSec() const { return lat_n_ ? lat_sum_us_ / 1e6 / static_cast<double>(lat_n_) : 0.0; }
   int64_t Pending();
   /** Forget the session terms (new meeting). */
   void ClearSession();
@@ -196,6 +210,7 @@ class CorrectionRuntime {
   bool busy_ = false;
   std::atomic<bool> stop_{false};
   std::atomic<int64_t> applied_{0}, suggested_{0}, normalized_{0}, wall_us_{0}, cpu_us_{0};
+  std::atomic<int64_t> degraded_{0}, lat_max_us_{0}, lat_sum_us_{0}, lat_n_{0};
   KanaKanjiDict dict_;
   Seibunka seibunka_;          /* worker thread only */
   std::atomic<bool> clear_window_{false};

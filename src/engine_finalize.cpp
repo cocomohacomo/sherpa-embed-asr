@@ -322,8 +322,10 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     CorrectionJob job;
     job.id = ++correction_id_;
     job.text = text;
-    job.tokens = *tokens;
-    if (audio && n > 0) job.audio.assign(audio, audio + n);
+    if (correction_->CorrectionOn()) { /* 正文化 alone needs neither */
+      job.tokens = *tokens;
+      if (audio && n > 0) job.audio.assign(audio, audio + n);
+    }
     job.times = times;
     job.cut_end = cut_end;
     job.overlapped = !ov_t.empty();

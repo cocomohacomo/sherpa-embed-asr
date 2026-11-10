@@ -344,6 +344,10 @@ bool Engine::Flush() {
     FinalizeSpan(start, end, std::max(pad_start, impl_->committed), end, nullptr);
   }
   const bool ok = Drain();
+  /* the text worker: every final's 正文 / correction is out (and in the
+   * transcript) before Flush returns, so an export right after is complete.
+   * Bounded: LFM on a slow CPU may lag; its events then still arrive later. */
+  if (correction_ && impl_->opt.flush_text_timeout_sec > 0.0) correction_->WaitFor(impl_->opt.flush_text_timeout_sec);
   if (diarizer_) {
     auto lock = WorkLock();
     EmitTurns(impl_->merger.CloseOpen());

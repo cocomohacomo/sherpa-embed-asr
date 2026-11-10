@@ -99,7 +99,9 @@ struct EngineOptionsNative {
   bool seibunka_fillers{};
   std::string seibunka_dict{};
   std::string seibunka_lm{};             /* character n-gram scorer ("" = LFM2.5) */
-  std::string seibunka_keep{};           /* spellings kept in kana */           /* llama.cpp weight repacking (faster, +~185 MB) */
+  std::string seibunka_keep{};           /* spellings kept in kana */
+  int32_t text_queue_max{};              /* text worker: finals keeping the correction stage */
+  double flush_text_timeout_sec{};       /* Flush waits for the text worker this long (0 = not) */           /* llama.cpp weight repacking (faster, +~185 MB) */
   /* python parallel_workers: 1 = finals on the caller's thread (push_pcm
    * returns after them); anything else = one worker thread makes them in
    * stream order (push_pcm returns at once, partials skip while finals
