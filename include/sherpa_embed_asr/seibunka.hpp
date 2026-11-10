@@ -31,6 +31,7 @@
 namespace sherpa_embed_asr {
 
 class TextScorer;
+class SeibunkaRanker;
 
 /** reading (hiragana) -> spellings, most common first (Mozc cost). */
 class KanaKanjiDict {
@@ -104,11 +105,18 @@ class Seibunka {
   /** Normalize one final (worker thread) and push it into the window. */
   SeibunkaOutput Normalize(const std::string& text, TextScorer* lm);
   void ClearSession() { window_.clear(); }
+  /** Mix a candidate ranker into the gains: weight * ranker + (1 - weight) * LM. */
+  void SetRanker(const SeibunkaRanker* r, double weight) {
+    ranker_ = r;
+    ranker_weight_ = weight;
+  }
 
  private:
   SeibunkaParams p_;
   const KanaKanjiDict* dict_ = nullptr;
   std::deque<std::string> window_;
+  const SeibunkaRanker* ranker_ = nullptr;
+  double ranker_weight_ = 0.5;
 };
 
 }  // namespace sherpa_embed_asr

@@ -13,6 +13,7 @@
 #include <fstream>
 #include <unordered_set>
 
+#include "sherpa_embed_asr/seibunka_ranker.hpp"
 #include "sherpa_embed_asr/text_scorer.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 
@@ -311,9 +312,20 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm) {
         const std::u32string right = text.substr(i + L, std::min<size_t>(8, text.size() - i - L));
         const double base = score(b, left + src + right);
         if (std::isnan(base)) break;
+        /* the BiGRU ranker (docs/SEIBUNKA_RANKER.md): log-softmax over {kana, cands}
+         * in a 16-char context; mixed with the LM gain */
+        std::vector<double> rank;
+        if (ranker_) {
+          std::vector<std::u32string> all{src};
+          all.insert(all.end(), cands.begin(), cands.end());
+          rank = ranker_->Score(ctx32 + text.substr(0, i), all, text.substr(i + L));
+        }
         std::vector<double> gains;
-        for (const std::u32string& dst : cands) {
-          const double g = score(b, left + dst + right) - base;
+        for (size_t ci = 0; ci < cands.size(); ++ci) {
+          const std::u32string& dst = cands[ci];
+          double g = score(b, left + dst + right) - base;
+          if (rank.size() == cands.size() + 1)
+            g = ranker_weight_ * (rank[ci + 1] - rank[0]) + (1.0 - ranker_weight_) * g;
           if (std::isnan(g)) continue;
           gains.push_back(g);
           const bool in_window = sit != seen.end() && sit->second.count(dst);

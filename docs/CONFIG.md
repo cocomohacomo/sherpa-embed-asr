@@ -207,6 +207,9 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `seibunka.dict` | — | seibunka_dict | `models/seibunka/kana_kanji.tsv` |
 | `seibunka.lm` | — | seibunka_lm | `configs/seibunka_ngram.bin` |
 | `seibunka.keep` | — | seibunka_keep | `configs/seibunka_keep.tsv` |
+| `seibunka.ranker` | — | seibunka_ranker | `configs/seibunka_ranker.bin` |
+| `seibunka.ranker_weight` | — | seibunka_ranker_weight | `0.7` |
+| `seibunka.single_margin` | — | seibunka_single_margin | `5.0` |
 | `text.queue_max` | — | text_queue_max | `64` |
 | `text.flush_timeout_sec` | — | flush_text_timeout_sec | `30.0` |
 | `correction.repack` | — | correction_repack | `true` |

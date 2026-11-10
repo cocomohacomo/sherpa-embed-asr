@@ -375,7 +375,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 static_cast<long long>(s.correction_suggested), s.correction_wall_sec,
                 static_cast<long long>(s.seibunka_normalized), s.correction_cpu_sec,
                 static_cast<int>(s.seibunka_active), static_cast<int>(s.correction_active),
-                !s.seibunka_active ? "" : s.seibunka_lfm ? "lfm" : "ngram",
+                !s.seibunka_active ? "" : s.seibunka_lfm ? "lfm" : s.seibunka_ranker ? "ngram+ranker" : "ngram",
                 static_cast<long long>(s.text_degraded), s.text_latency_max_sec, s.text_latency_mean_sec,
                 static_cast<int>(s.diarization_active), s.punct_model ? s.punct_model : "");
   return CopyOut(buf, out, out_len);

@@ -2,6 +2,9 @@
 
 ## 結論
 
+> 2026-11-10 追記: 候補ランキング用の小型 BiGRU（0.9 MB）を n-gram に混ぜる形を既定にした。
+> JVNV 9.88% → 9.78%、変換の正解表記は 28 → 30 件、正しくない変換は 4 件のまま。詳細は [SEIBUNKA_RANKER.md](SEIBUNKA_RANKER.md)。
+
 - 正文化の採点を、LFM2.5-230M（192 MB、llama.cpp が必要）から、**文字 3-gram（3.6 MB）と 3 つの安全規則**に置き換えた。既定で有効。
 - 製品と同じ C++ エンジンで比べた（補正なし、§6）:
 
@@ -91,7 +94,8 @@ JVNV 150 発話と ReazonSpeech 100 発話を、それぞれ 1 セッション�
 |---|---|---|
 | `seibunka_lm`（JSON `seibunka.lm`） | `configs/seibunka_ngram.bin` | 正文化の採点モデル。空にすると LFM（`correction_model`、llama.cpp が必要） |
 | `seibunka_keep`（`seibunka.keep`） | `configs/seibunka_keep.tsv` | 変換しない（読み, 表記）の組。空で無効 |
-| 統計 `seibunka_scorer` | — | `"ngram"` / `"lfm"`（stats JSON、ベンチの表示） |
+| 統計 `seibunka_scorer` | — | `"ngram+ranker"` / `"ngram"` / `"lfm"`（stats JSON、ベンチの表示） |
+| `seibunka_ranker` / `seibunka_ranker_weight` / `seibunka_single_margin` | [SEIBUNKA_RANKER.md](SEIBUNKA_RANKER.md) | |
 
 - 文脈補正（`correction_suggest=1`）を有効にした場合も、正文化は n-gram で動く。LFM は補正だけに使う。
 - llama.cpp や LFM が無いときに補正を頼むと、`correction_unavailable` の警告が出る。正文化はそのまま動く。

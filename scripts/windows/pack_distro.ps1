@@ -89,7 +89,7 @@ foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "ms
 }
 
 New-Item -ItemType Directory -Force -Path @("$Out\configs", "$Out\licenses", "$Out\csharp", "$Out\docs") | Out-Null
-Copy-Item "$Root\configs\*.json", "$Root\configs\*.config", "$Root\configs\punct_ja_cv.tsv", "$Root\configs\punct_ja_conv.bin", "$Root\configs\punct_ja_gru.bin", "$Root\configs\seibunka_ngram.bin", "$Root\configs\seibunka_keep.tsv" "$Out\configs\"
+Copy-Item "$Root\configs\*.json", "$Root\configs\*.config", "$Root\configs\punct_ja_cv.tsv", "$Root\configs\punct_ja_conv.bin", "$Root\configs\punct_ja_gru.bin", "$Root\configs\seibunka_ngram.bin", "$Root\configs\seibunka_keep.tsv", "$Root\configs\seibunka_ranker.bin" "$Out\configs\"
 Copy-Item -Recurse "$Root\benchmark\licenses\*" "$Out\licenses\"
 Copy-Item -Recurse "$Root\csharp\SherpaEmbedAsr" "$Out\csharp\"
 Copy-Item "$Root\README.md", "$Root\docs\QUICKSTART.md" "$Out\"

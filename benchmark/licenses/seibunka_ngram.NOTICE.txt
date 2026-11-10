@@ -1,12 +1,14 @@
 configs/seibunka_ngram.bin, configs/seibunka_keep.tsv — 正文化 scorer and kana-spelling list
 configs/punct_ja_gru.bin — Japanese punctuation model, BiGRU (mixed with punct_ja_conv.bin)
+configs/seibunka_ranker.bin — 正文化 candidate ranker, BiGRU (mixed with the n-gram)
 License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
 https://creativecommons.org/licenses/by-sa/4.0/
 
 seibunka_ngram.bin holds hashed character 3-gram counts (scripts/train_char_ngram.py),
 seibunka_keep.tsv the readings whose kana spelling is more frequent than a kanji spelling in
-the dialogue text (docs/SEIBUNKA_TINY.md), and punct_ja_gru.bin the weights of a small
-character BiGRU (scripts/train_punct_nn.py, scripts/export_punct_gru.py). They were learned
+the dialogue text (docs/SEIBUNKA_TINY.md), and punct_ja_gru.bin / seibunka_ranker.bin the
+weights of small character BiGRUs (scripts/train_punct_nn.py, export_punct_gru.py,
+train_seibunka_ranker.py, export_seibunka_ranker.py). They were learned
 from text of the following sources; as adaptations of CC BY-SA material they are
 distributed under CC BY-SA 4.0. Changes: text reduced to kana / kanji / alphanumerics and
 、。！？, split into sentences, statistics learned.

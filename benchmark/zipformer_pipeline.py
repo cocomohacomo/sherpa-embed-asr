@@ -559,7 +559,8 @@ class ZipformerRealtimePipeline:
                                       "correction": bool(status.get("correction")),
                                       "deletion_guard": bool(self.text_options["deletion_guard"] and native)}
                 missing = [k for k in ("seibunka", "correction") if self.text_options[k] and not self.textproc_info[k]]
-                scorer = {"ngram": "文字 n-gram", "lfm": "LFM2.5-230M"}.get(self.textproc_info["seibunka_scorer"], "")
+                scorer = {"ngram": "文字 n-gram", "ngram+ranker": "文字 n-gram＋BiGRU",
+                          "lfm": "LFM2.5-230M"}.get(self.textproc_info["seibunka_scorer"], "")
                 on = [n for k, n in (("seibunka", f"正文化（{scorer}）" if scorer else "正文化"),
                                      ("correction", "文脈補正（LFM2.5-230M）")) if self.textproc_info[k]]
                 if on:

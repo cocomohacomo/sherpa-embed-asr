@@ -8,6 +8,7 @@
  *   punct<TAB>model<TAB>cut(0|1)<TAB>text<TAB>times (comma list, "-" = none)
  *       (model "a.bin+b.bin": log-linear a mixed with the BiGRU b)
  *   ngram<TAB>model<TAB>prefix<TAB>text   -> log P(text | prefix), %.9f
+ *   rank<TAB>model<TAB>left<TAB>cand|cand|...<TAB>right -> log-softmax scores, comma list
  *   hotwords<TAB>dictionary<TAB>tokens.txt<TAB>base_score
  *   dict<TAB>dictionary<TAB>text
  */
@@ -22,6 +23,7 @@
 
 #include "sherpa_embed_asr/diarization.hpp"
 #include "sherpa_embed_asr/ngram_scorer.hpp"
+#include "sherpa_embed_asr/seibunka_ranker.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/turns.hpp"
 
@@ -52,6 +54,7 @@ int main() {
   std::map<std::string, std::unique_ptr<PunctModelNative>> punct;
   std::map<std::string, std::unique_ptr<TermDictionaryNative>> dicts;
   std::map<std::string, std::unique_ptr<NgramScorer>> ngrams;
+  std::map<std::string, std::unique_ptr<SeibunkaRanker>> rankers;
   auto dict = [&](const std::string& path) -> TermDictionaryNative* {
     auto& d = dicts[path];
     if (!d) {
@@ -122,6 +125,21 @@ int main() {
       char buf[64];
       std::snprintf(buf, sizeof(buf), "%.9f", m->LogLikAfter(f[2], f[3]));
       out = buf;
+    } else if (!f.empty() && f[0] == "rank" && f.size() >= 4) {
+      auto& m = rankers[f[1]];
+      if (!m) {
+        m = std::make_unique<SeibunkaRanker>();
+        std::string err;
+        if (!m->Load(f[1], &err)) std::cerr << err << "\n";
+      }
+      std::vector<std::u32string> cands;
+      for (const auto& c : Split(f[3], '|')) cands.push_back(Utf8ToU32(c));
+      const std::vector<double> sc = m->Score(Utf8ToU32(f[2]), cands, Utf8ToU32(f.size() >= 5 ? f[4] : ""));
+      char buf[64];
+      for (size_t i = 0; i < sc.size(); ++i) {
+        std::snprintf(buf, sizeof(buf), "%s%.9f", i ? "," : "", sc[i]);
+        out += buf;
+      }
     } else if (!f.empty() && f[0] == "dict" && f.size() >= 3) {
       out = dict(f[1])->Apply(f[2]);
     } else {

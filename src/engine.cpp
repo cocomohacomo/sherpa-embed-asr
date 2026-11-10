@@ -119,6 +119,9 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.seibunka_dict = ResolveUnder(impl_->root, impl_->opt.seibunka_dict);
   p.seibunka_lm = impl_->opt.seibunka_lm.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_lm);
   p.queue_max = impl_->opt.text_queue_max;
+  p.seibunka_ranker = impl_->opt.seibunka_ranker.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_ranker);
+  p.seibunka_ranker_weight = impl_->opt.seibunka_ranker_weight;
+  p.seibunka_single_margin = impl_->opt.seibunka_single_margin;
   p.seibunka_keep = impl_->opt.seibunka_keep.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_keep);
   CorrectionHooks h;
   if (correction) h.redecode = [this](const std::vector<float>& a, const std::string& hw) { return Redecode(a, hw); };
@@ -569,6 +572,7 @@ EngineStats Engine::StatsSnapshot() const {
     out.correction_cpu_sec = correction_->CpuSec();
     out.seibunka_active = correction_->SeibunkaOn() ? 1 : 0;
     out.seibunka_lfm = std::string(correction_->SeibunkaScorer()) == "lfm" ? 1 : 0;
+    out.seibunka_ranker = std::string(correction_->SeibunkaScorer()) == "ngram+ranker" ? 1 : 0;
     out.correction_active = correction_->CorrectionOn() ? 1 : 0;
     out.text_degraded = correction_->Degraded();
     out.text_latency_max_sec = correction_->LatencyMaxSec();

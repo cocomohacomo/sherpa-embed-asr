@@ -69,9 +69,12 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
          * for it (docs/SEIBUNKA_TINY.md); LFM2.5 keeps its own behaviour */
         if (!p_.seibunka_keep.empty()) dict_.LoadKeep(p_.seibunka_keep);
         p_.sb.word_bounds = true;
-        p_.sb.single_margin = 5.0;
+        p_.sb.single_margin = p_.seibunka_single_margin;
       }
       seibunka_.Init(p_.sb, &dict_);
+      std::string rerr;
+      if (ngram && !p_.seibunka_ranker.empty() && ranker_.Load(p_.seibunka_ranker, &rerr))
+        seibunka_.SetRanker(&ranker_, p_.seibunka_ranker_weight);
     } else {
       seibunka_warning_ = "kana-kanji table not found: " + p_.seibunka_dict;
       p_.seibunka = false;

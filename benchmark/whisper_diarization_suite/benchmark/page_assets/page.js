@@ -973,7 +973,7 @@ function patchTextproc(eng, busy) {
   if (!status) return;
   if (eng.loading) { status.textContent = "読み込み中…"; return; }
   if (!switchable) { status.textContent = "このエンジンはテキスト処理に対応していません。"; return; }
-  const scorer = {ngram: "文字 n-gram", lfm: "LFM2.5-230M"}[tp.seibunka_scorer || ""];
+  const scorer = {ngram: "文字 n-gram", "ngram+ranker": "文字 n-gram＋BiGRU", lfm: "LFM2.5-230M"}[tp.seibunka_scorer || ""];
   const running = [["seibunka", scorer ? `正文化（${scorer}）` : "正文化"], ["correction", "文脈補正"]]
     .filter(([k]) => tp[k]).map(([, n]) => n);
   if (tp.deletion_guard) running.push("欠落ガード");

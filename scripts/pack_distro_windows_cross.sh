@@ -111,7 +111,7 @@ EOF
 mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs" "$OUT/benchmark"
 cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config \
   "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" "$ROOT/configs/punct_ja_gru.bin" \
-  "$ROOT/configs/seibunka_ngram.bin" "$ROOT/configs/seibunka_keep.tsv" "$OUT/configs/"
+  "$ROOT/configs/seibunka_ngram.bin" "$ROOT/configs/seibunka_keep.tsv" "$ROOT/configs/seibunka_ranker.bin" "$OUT/configs/"
 cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$ROOT/docs/QUICKSTART.md" "$OUT/"

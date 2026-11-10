@@ -22,6 +22,7 @@ LL = REPO / "configs" / "punct_ja_conv.bin"
 GRU = REPO / "configs" / "punct_ja_gru.bin"
 NGRAM = REPO / "configs" / "seibunka_ngram.bin"
 KEEP = REPO / "configs" / "seibunka_keep.tsv"
+RANKER = REPO / "configs" / "seibunka_ranker.bin"
 TOOL = binary("asr_parity_tool") or REPO / "build" / "asr_parity_tool"
 
 SENTENCES = [
@@ -119,3 +120,32 @@ class SeibunkaNgramTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(RANKER.is_file(), "candidate ranker missing")
+class SeibunkaRankerTests(unittest.TestCase):
+    CASES = [("こんな", ["ざんしん", "斬新"], "なアイデアがあるなんて。"),
+             ("いい加減に", ["しろ", "白", "城"], "よ。"),
+             ("この仕事にやり", ["がい", "害", "概"], "を感じている"),
+             ("", ["こうしょう", "交渉", "校章", "高尚"], "は来週から始まります"),
+             ("前の文です。次の", ["かいぎ", "会議"], "")]
+
+    def test_prefers_the_spelling_in_context(self) -> None:
+        from export_seibunka_ranker import RankerNumpy
+
+        r = RankerNumpy(RANKER)
+        sc = r.scores("こんな", ["ざんしん", "斬新"], "なアイデアがあるなんて。")
+        self.assertGreater(sc[1], sc[0] + 1.0)
+        sc = r.scores("", ["こうしょう", "交渉", "校章", "高尚"], "は来週から始まります")
+        self.assertEqual(max(range(4), key=lambda i: sc[i]), 1)
+
+    @unittest.skipUnless(TOOL.is_file(), "native build required")
+    def test_native_matches_python(self) -> None:
+        from export_seibunka_ranker import RankerNumpy
+
+        r = RankerNumpy(RANKER)
+        got = _tool([f"rank\t{RANKER}\t{l}\t{'|'.join(c)}\t{rt}" for l, c, rt in self.CASES])
+        for (l, c, rt), line in zip(self.CASES, got):
+            want = r.scores(l, c, rt)
+            for g, w in zip((float(x) for x in line.split(",")), want):
+                self.assertAlmostEqual(g, w, places=3, msg=(l, c))

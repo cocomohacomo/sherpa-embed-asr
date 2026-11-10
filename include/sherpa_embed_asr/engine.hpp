@@ -52,7 +52,8 @@ struct EngineStats {
   int64_t seibunka_normalized = 0;  /* finals given their 正文 */
   double correction_cpu_sec = 0.0;  /* worker CPU (its wall includes waiting at idle priority) */
   int32_t seibunka_active = 0;      /* 正文化 runs (table + n-gram or LFM2.5 found) */
-  int32_t seibunka_lfm = 0;         /* its scorer is LFM2.5 (0: the character n-gram) */
+  int32_t seibunka_lfm = 0;
+  int32_t seibunka_ranker = 0;      /* the n-gram is mixed with the BiGRU ranker */         /* its scorer is LFM2.5 (0: the character n-gram) */
   int32_t correction_active = 0;    /* context correction runs */
   int64_t text_degraded = 0;        /* finals whose correction was skipped under backlog (正文化 kept) */
   double text_latency_max_sec = 0.0;  /* Final -> NORMALIZED / CORRECTION (text worker) */

@@ -75,7 +75,7 @@ class SeibunkaNativeTests(unittest.TestCase):
     @unittest.skipUnless(TABLE.is_file(), "kana_kanji.tsv required")
     def test_default_on_follows_every_final(self) -> None:
         finals, normalized, st, txt = self._run("")
-        self.assertEqual(st.get("seibunka_scorer"), "ngram")      # no llama.cpp needed
+        self.assertEqual(st.get("seibunka_scorer"), "ngram+ranker")  # no llama.cpp needed
         self.assertTrue(finals)
         self.assertEqual(len(normalized), len(finals))           # one 正文 per final
         self.assertEqual(st["seibunka_normalized"], len(finals))

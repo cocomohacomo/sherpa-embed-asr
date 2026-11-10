@@ -39,6 +39,7 @@
 #include "sherpa_embed_asr/lfm_scorer.hpp"
 #include "sherpa_embed_asr/ngram_scorer.hpp"
 #include "sherpa_embed_asr/seibunka.hpp"
+#include "sherpa_embed_asr/seibunka_ranker.hpp"
 
 namespace sherpa_embed_asr {
 
@@ -110,6 +111,9 @@ struct CorrectionParams {
    * loads — no llama.cpp needed — else LFM2.5 (docs/SEIBUNKA_TINY.md) */
   std::string seibunka_lm;
   std::string seibunka_keep;     /* configs/seibunka_keep.tsv: spellings kept in kana */
+  std::string seibunka_ranker;   /* BiGRU candidate ranker mixed into the n-gram ("" = off) */
+  double seibunka_ranker_weight = 0.5;
+  double seibunka_single_margin = 5.0;
 };
 
 struct CorrectionJob {
@@ -183,7 +187,7 @@ class CorrectionRuntime {
   const std::string& CorrectionWarning() const { return correction_warning_; }
   /** "ngram" / "lfm" ("" when 正文化 is off). */
   const char* SeibunkaScorer() const {
-    return !p_.seibunka ? "" : sb_scorer_ == &ngram_ ? "ngram" : "lfm";
+    return !p_.seibunka ? "" : sb_scorer_ != &ngram_ ? "lfm" : ranker_.Loaded() ? "ngram+ranker" : "ngram";
   }
   int64_t Suggested() const { return suggested_; }
   double WallSec() const { return wall_us_ / 1e6; }
@@ -202,6 +206,7 @@ class CorrectionRuntime {
   CorrectionHooks hooks_;
   LfmScorer scorer_;
   NgramScorer ngram_;
+  SeibunkaRanker ranker_;
   TextScorer* sb_scorer_ = nullptr; /* 正文化: &ngram_ or &scorer_ */
   std::string correction_warning_;
   std::mutex mu_;
