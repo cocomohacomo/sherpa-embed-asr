@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
 # Build a self-contained, offline distribution of the C ABI library.
 #
-#   SHERPA_ONNX_ROOT=<sherpa-onnx with include/ + lib/> ./scripts/pack_distro.sh [--no-models] [--out DIR]
+#   SHERPA_ONNX_ROOT=<sherpa-onnx with include/ + lib/> [LLAMA_CPP_ROOT=<llama.cpp include/ + lib/>] \
+#     ./scripts/pack_distro.sh [--no-models] [--no-runtime] [--no-fetch] [--out DIR]
+#
+# Standalone by default: models (ASR, VAD, diarization, LFM2.5-230M-ja + kana-kanji table for
+# 正文化) are collected (scripts/fetch_models.sh / fetch_text_assets.py when missing) and bundled,
+# and a relocatable CPython (python-build-standalone) with the benchmark app's dependencies goes
+# to runtime/ so ./asr-bench.sh starts the browser UI without a system Python.
+# LLAMA_CPP_ROOT defaults to .cache/llama_sdk when present (without it 正文化 stays off).
+# PACK_CMAKE_ARGS: extra cmake configure arguments.
 #
 # Layout (no network, no Python, no LD_LIBRARY_PATH needed at run time):
 #   <out>/lib/        libsherpa_embed_asr + bundled sherpa-onnx C API + onnxruntime ($ORIGIN rpath)
@@ -21,9 +29,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/dist/sherpa-embed-asr"
 WITH_MODELS=1
+WITH_RUNTIME=1
+FETCH=1
+PY_STANDALONE_URL="${ASR_PY_STANDALONE_URL:-https://github.com/astral-sh/python-build-standalone/releases/download/20241016/cpython-3.11.10+20241016-$(uname -m)-unknown-linux-gnu-install_only_stripped.tar.gz}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-models) WITH_MODELS=0 ;;
+    --no-runtime) WITH_RUNTIME=0 ;;
+    --no-fetch) FETCH=0 ;;
     --out) OUT="$2"; shift ;;
     *) echo "unknown arg $1" >&2; exit 2 ;;
   esac
@@ -34,8 +47,16 @@ if [[ -z "${SHERPA_ONNX_ROOT:-}" ]]; then
   exit 2
 fi
 
+if [[ -z "${LLAMA_CPP_ROOT:-}" && -f "$ROOT/.cache/llama_sdk/include/llama.h" ]]; then
+  LLAMA_CPP_ROOT="$ROOT/.cache/llama_sdk"
+fi
 BUILD="$ROOT/build-dist"
-cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release >/dev/null
+# Extra configure args (e.g. -DFETCHCONTENT_SOURCE_DIR_KISSFFT=<dir> for offline builds, docs/BUILD.md).
+# shellcheck disable=SC2086
+cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DLLAMA_CPP_ROOT="${LLAMA_CPP_ROOT:-}" ${PACK_CMAKE_ARGS:-} >/dev/null
+HAS_LLAMA=0
+[[ -n "${LLAMA_CPP_ROOT:-}" && -f "$LLAMA_CPP_ROOT/include/llama.h" ]] && HAS_LLAMA=1
+[[ "$HAS_LLAMA" == 1 ]] || echo "note: built without llama.cpp (LLAMA_CPP_ROOT unset) — 正文化 / correction stay off" >&2
 grep -q "SHERPA_EMBED_ASR_HAS_SHERPA:INTERNAL=1\|sherpa-onnx found" "$BUILD/CMakeCache.txt" 2>/dev/null || true
 cmake --build "$BUILD" --parallel >/dev/null
 rm -rf "$OUT"
@@ -43,6 +64,8 @@ cmake --install "$BUILD" --prefix "$OUT" >/dev/null
 rm -rf "$OUT/share"
 cp "$ROOT/docs/QUICKSTART.md" "$OUT/QUICKSTART.md"
 mkdir -p "$OUT/python"
+# Package source too, so `python3 benchmark/asr_bench.py` works with any Python (sys.path has python/).
+tar -C "$ROOT/python" --exclude '__pycache__' -cf - sherpa_embed_asr | tar -C "$OUT/python" -xf -
 python3 -m pip wheel --no-deps -q "$ROOT/python" -w "$OUT/python" >/dev/null 2>&1 \
   || python3 -m pip wheel --no-deps --no-build-isolation -q "$ROOT/python" -w "$OUT/python" >/dev/null 2>&1 \
   || echo "warning: python wheel not built (pip/setuptools missing)" >&2
@@ -55,16 +78,26 @@ cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
 # Benchmark app sources (no Windows embed; no CC BY-NC samples/).
-rsync -a --exclude '__pycache__' --exclude '.pytest_cache' --exclude 'samples' \
-  --exclude 'tests' "$ROOT/benchmark/" "$OUT/benchmark/"
+tar -C "$ROOT/benchmark" --exclude '__pycache__' --exclude '.pytest_cache' --exclude 'samples' \
+  --exclude 'tests' -cf - . | tar -C "$OUT/benchmark" -xf -
 mkdir -p "$OUT/testdata/fixtures"
 for f in sample_16k.wav mic_clip_5s.wav; do
   [[ -f "$ROOT/testdata/fixtures/$f" ]] && cp "$ROOT/testdata/fixtures/$f" "$OUT/testdata/fixtures/"
+done
+# Launchers (Linux / macOS); Windows uses benchmark/launchers/*.cmd via pack_distro.ps1.
+for f in asr-bench.sh asr-bench-console.sh; do
+  install -m 755 "$ROOT/benchmark/launchers/$f" "$OUT/$f"
 done
 
 if [[ "$WITH_MODELS" == 1 ]]; then
   M="$ROOT/models"
   ASR="sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+  if [[ "$FETCH" == 1 ]]; then
+    [[ -f "$M/$ASR/tokens.txt" && -f "$M/silero_vad.int8.onnx" ]] || "$ROOT/scripts/fetch_models.sh"
+    if [[ "$HAS_LLAMA" == 1 ]]; then
+      python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M"
+    fi
+  fi
   SEG="sherpa-onnx-pyannote-segmentation-3-0"
   mkdir -p "$OUT/models/$ASR" "$OUT/models/$SEG"
   for f in silero_vad.int8.onnx 3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx; do
@@ -76,6 +109,57 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   for f in model.onnx LICENSE README.md; do
     cp "$M/$SEG/$f" "$OUT/models/$SEG/"
   done
+  for f in campplus_trunk.onnx campplus_head.onnx; do
+    if [[ -f "$M/campplus_split/$f" ]]; then mkdir -p "$OUT/models/campplus_split"; cp "$M/campplus_split/$f" "$OUT/models/campplus_split/"; fi
+  done
+  # Text stages (正文化 default on, correction opt-in): pruned LFM2.5-230M + Mozc-derived table.
+  if [[ "$HAS_LLAMA" == 1 && -f "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" && -f "$M/seibunka/kana_kanji.tsv" ]]; then
+    mkdir -p "$OUT/models/lfm" "$OUT/models/seibunka"
+    cp "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" "$OUT/models/lfm/"
+    cp "$M/seibunka/kana_kanji.tsv" "$M/seibunka/NOTICE" "$OUT/models/seibunka/"
+    [[ -f "$M/lfm/LICENSE" ]] && cp "$M/lfm/LICENSE" "$OUT/models/lfm/LICENSE" \
+      && cp "$M/lfm/LICENSE" "$OUT/licenses/LFM_Open_License_v1.0.txt"
+    cp "$M/seibunka/NOTICE" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt"
+  elif [[ "$HAS_LLAMA" == 1 ]]; then
+    echo "warning: LFM / kana-kanji assets missing (python3 scripts/fetch_text_assets.py) — 正文化 off in the package" >&2
+  fi
+fi
+
+# GCC OpenMP runtime used by ggml (not on every minimal system); GPL with the runtime exception.
+if [[ -f "$OUT/lib/libggml-base.so.0" ]]; then
+  GOMP="$(ldd "$OUT/lib/libggml-base.so.0" 2>/dev/null | awk '/libgomp/ {print $3}')"
+  [[ -n "$GOMP" && -f "$GOMP" ]] && cp -L "$GOMP" "$OUT/lib/"
+fi
+
+# Relocatable CPython + benchmark dependencies → runtime/ (asr-bench.sh prefers it).
+if [[ "$WITH_RUNTIME" == 1 ]]; then
+  CACHE="$ROOT/.cache/python-standalone"
+  TGZ="$CACHE/$(basename "$PY_STANDALONE_URL")"
+  mkdir -p "$CACHE"
+  if [[ ! -f "$TGZ" ]]; then
+    curl -fsSL --retry 3 -o "$TGZ.part" "$PY_STANDALONE_URL" \
+      || { echo "python-build-standalone download failed: $PY_STANDALONE_URL" >&2; exit 1; }
+    mv -f "$TGZ.part" "$TGZ"
+  fi
+  mkdir -p "$OUT/runtime"
+  tar -C "$OUT/runtime" -xzf "$TGZ"       # → runtime/python/{bin,lib}
+  RPY="$OUT/runtime/python/bin/python3"
+  "$RPY" -m pip install -q --no-warn-script-location --disable-pip-version-check \
+    -r "$ROOT/benchmark/requirements-dist.txt"
+  rm -rf "$OUT/runtime/python/share" "$OUT/runtime/python/include"
+  find "$OUT/runtime" -name '__pycache__' -type d -prune -exec rm -rf {} +
+  find "$OUT/runtime/python/lib" -maxdepth 2 -type d -name test -path '*/python3.*/test' -prune -exec rm -rf {} +
+  cp "$OUT/runtime/python/lib/python3."*/LICENSE.txt "$OUT/licenses/CPython_LICENSE.txt" 2>/dev/null || true
+fi
+
+# Smoke: the packed folder transcribes with the C++ engine (and 正文化 when bundled).
+SMOKE_PY="python3"
+[[ -x "$OUT/runtime/python/bin/python3" ]] && SMOKE_PY="$OUT/runtime/python/bin/python3"
+if [[ "$WITH_MODELS" == 1 ]]; then
+  EXPECT=()
+  [[ -f "$OUT/models/lfm/LFM2.5-230M-ja-Q8_0.gguf" ]] && EXPECT=(--expect-seibunka)
+  PYTHONDONTWRITEBYTECODE=1 SHERPA_EMBED_ASR_LIB= "$SMOKE_PY" -I -B "$OUT/benchmark/smoke_engine.py" \
+    --root "$OUT" --engine native "${EXPECT[@]}" || { echo "smoke_engine failed on $OUT" >&2; exit 1; }
 fi
 
 # Manifest = install-root marker + integrity list.

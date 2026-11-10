@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import time
 import os
 import sys
 import threading
@@ -401,6 +402,7 @@ class NativeStreamingAsr:
         library: Optional[Path | str] = None,
         root: Optional[Path | str] = None,
         seibunka: bool = True,
+        native_options: str = "",
     ) -> None:
         """seibunka: the C++ 正文化 stage ("normalized" events after each final,
         docs/SEIBUNKA.md); on by default like the library, off to mirror the
@@ -408,6 +410,9 @@ class NativeStreamingAsr:
         from .pipeline import AsrHarnessConfig
 
         self._seibunka = seibunka
+        # C++-only options (k=v;...): correction_suggest, seibunka_window,
+        # asr_redecode_gap_sec, ... (docs/CONFIG.md) appended after the config's
+        self._native_options = native_options.strip("; ")
         self.config = config if config is not None else AsrHarnessConfig()
         self.on_event = on_event
         self.metrics = RtfAccumulator(warn_threshold=float(self.config.rtf_warn_threshold))
@@ -484,6 +489,9 @@ class NativeStreamingAsr:
             opts.append(f"root={self._root}")
         if not getattr(self, "_seibunka", True):
             opts.append("seibunka=0")
+        extra = getattr(self, "_native_options", "")
+        if extra:
+            opts.append(extra)
         self._runtime = {k: getattr(cfg, k) for k in RUNTIME_KEYS}
         return c, ";".join(opts), ignored
 
@@ -651,6 +659,23 @@ class NativeStreamingAsr:
             if not self._async:  # async: the worker may be inside a final's events
                 self._flush_pending()
             self._check(rc, "push_pcm")
+
+    def text_status(self) -> dict:
+        """The text worker (正文化 / correction): active stages and finals still queued."""
+        text = self._read_text(self._lib.asr_engine_stats_json) if getattr(self, "_handle", None) else None
+        st = json.loads(text) if text else {}
+        return {"seibunka": bool(st.get("seibunka_active", 0)), "correction": bool(st.get("correction_active", 0)),
+                "pending": int(st.get("correction_pending", 0)), "normalized": int(st.get("seibunka_normalized", 0)),
+                "cpu_sec": float(st.get("correction_cpu_sec", 0.0))}
+
+    def wait_text(self, timeout: float = 60.0) -> bool:
+        """Block until the text worker has handled every final so far (False on timeout)."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        while time.monotonic() < deadline:
+            if self.text_status()["pending"] == 0:
+                return True
+            time.sleep(0.05)
+        return self.text_status()["pending"] == 0
 
     def flush(self) -> None:
         if self._handle is None:

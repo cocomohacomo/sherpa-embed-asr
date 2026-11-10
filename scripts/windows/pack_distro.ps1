@@ -1,6 +1,11 @@
 ﻿# Build a self-contained, offline Windows distribution of the C ABI library.
 #
-#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-NoModels] [-Out dist\sherpa-embed-asr]
+#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-LlamaCppRoot C:\llama.cpp] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
+#
+# -LlamaCppRoot: llama.cpp with include\llama.h + lib\llama.lib and bin\llama.dll / ggml*.dll
+# (default $env:LLAMA_CPP_ROOT). With it the package runs 正文化 (default on) and the
+# opt-in correction; scripts\fetch_text_assets.py collects LFM2.5-230M-ja + the Mozc-derived
+# kana-kanji table into models\ when missing (-NoFetch skips that).
 #
 # -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
 # + lib\ / bin\ *.dll). Default: $env:SHERPA_ONNX_ROOT, else the one the dev
@@ -17,7 +22,9 @@
 param(
     [switch]$NoModels,
     [string]$Out = "",
-    [string]$SherpaOnnxRoot = ""
+    [string]$SherpaOnnxRoot = "",
+    [string]$LlamaCppRoot = "",
+    [switch]$NoFetch
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -37,7 +44,10 @@ Write-Host "sherpa-onnx: $env:SHERPA_ONNX_ROOT"
 
 $Build = Join-Path $Root "build-dist"
 # VS multi-config: pass -A x64 so platform matches a prior cache (or wipe).
-cmake -S $Root -B $Build -A x64
+if (-not $LlamaCppRoot) { $LlamaCppRoot = $env:LLAMA_CPP_ROOT }
+$HasLlama = [bool]($LlamaCppRoot -and (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")))
+if (-not $HasLlama) { Write-Warning "llama.cpp not given (-LlamaCppRoot): 正文化 / correction stay off in the package"; $LlamaCppRoot = "" }
+cmake -S $Root -B $Build -A x64 "-DLLAMA_CPP_ROOT=$LlamaCppRoot"
 if ($LASTEXITCODE -ne 0) { throw "cmake configure failed (exit $LASTEXITCODE)" }
 cmake --build $Build --config Release --parallel
 if ($LASTEXITCODE -ne 0) { throw "cmake --build failed (exit $LASTEXITCODE)" }
@@ -90,6 +100,29 @@ if (-not $NoModels) {
         $src = Join-Path $M "campplus_split\$f"
         if (Test-Path $src) { Copy-Item $src "$Out\models\campplus_split\" }
     }
+    # Text stages: pruned LFM2.5-230M (LFM Open License v1.0) + Mozc-derived kana-kanji table.
+    if ($HasLlama) {
+        $gguf = Join-Path $M "lfm\LFM2.5-230M-ja-Q8_0.gguf"
+        $tsv = Join-Path $M "seibunka\kana_kanji.tsv"
+        if (-not $NoFetch -and -not ((Test-Path $gguf) -and (Test-Path $tsv))) {
+            $hostPy = if ($env:ASR_PYTHON) { $env:ASR_PYTHON } else { "python" }
+            & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M
+            if ($LASTEXITCODE -ne 0) { throw "fetch_text_assets.py failed (exit $LASTEXITCODE)" }
+        }
+        if ((Test-Path $gguf) -and (Test-Path $tsv)) {
+            New-Item -ItemType Directory -Force -Path @("$Out\models\lfm", "$Out\models\seibunka") | Out-Null
+            Copy-Item $gguf "$Out\models\lfm\"
+            Copy-Item $tsv, (Join-Path $M "seibunka\NOTICE") "$Out\models\seibunka\"
+            Copy-Item (Join-Path $M "seibunka\NOTICE") "$Out\licenses\mozc_dictionary_oss.NOTICE.txt"
+            $lic = Join-Path $M "lfm\LICENSE"
+            if (Test-Path $lic) {
+                Copy-Item $lic "$Out\models\lfm\LICENSE"
+                Copy-Item $lic "$Out\licenses\LFM_Open_License_v1.0.txt"
+            }
+        } else {
+            Write-Warning "LFM / kana-kanji assets missing: 正文化 off in the package"
+        }
+    }
 }
 
 # Benchmark app (suite UI + Zipformer) + embeddable CPython runtime.
@@ -100,6 +133,7 @@ if ($LASTEXITCODE -ne 0) { throw "pack_bench_runtime failed (exit $LASTEXITCODE)
 # The packed bench must run the C++ engine from bin\ with the embedded Python
 # (no repo, no PATH, no copied DLLs). -B: no __pycache__ in the package.
 $smokeArgs = @("-B", "$Out\benchmark\smoke_engine.py", "--root", $Out, "--engine", "native")
+if (Test-Path "$Out\models\lfm\LFM2.5-230M-ja-Q8_0.gguf") { $smokeArgs += "--expect-seibunka" }
 if ($NoModels) { $smokeArgs += "--load-only" }
 $env:SHERPA_EMBED_ASR_LIB = ""
 $prevEnc = [Console]::OutputEncoding

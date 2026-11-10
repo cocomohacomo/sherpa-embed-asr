@@ -59,6 +59,19 @@
       <label class="row muted" style="margin-top:10px" title="Phase 20: 会議向け DER 閾値（change 0.40 / absorb 0.08）。読み直します。">
         <input id="engine-der" type="checkbox"> 会議向け閾値（切り替えるとモデルを読み直します）</label>
     </div>
+    <div class="panel" id="textproc-panel">
+      <h2>テキスト処理（LFM2.5-230M・プロセス内）</h2>
+      <p class="muted">確定した文のあとに、裏のスレッド（最低優先度）で動きます。認識の速さは変わりません。切り替えるとモデルを読み直します。</p>
+      <label class="row tp-row"><input id="tp-seibunka" type="checkbox">
+        <span><b>正文化</b>（既定 ON）— 意味のないフィラーを除き、読みが同じで一般的な漢字表記にそろえます。言い換え・語の追加・削除はしません。</span></label>
+      <label class="row tp-row"><input id="tp-correction" type="checkbox">
+        <span><b>文脈補正</b> — 怪しい語を聞き直し、LFM が選びます。決めきれないものは提案として表示します。</span></label>
+      <label class="row tp-row"><input id="tp-session" type="checkbox">
+        <span><b>会議の語を再投入</b> — 会議中に出た語で聞き直します（文脈補正を含みます）。</span></label>
+      <label class="row tp-row"><input id="tp-guard" type="checkbox">
+        <span><b>欠落ガード</b> — 句が丸ごと消えた確定をデコードし直します（ASR の負荷が少し増えます）。</span></label>
+      <div id="tp-status" class="muted" style="margin-top:6px">読み込み中…</div>
+    </div>
     <div class="panel">
       <h2>エンジンの読み込み</h2>
       <p class="muted">Zipformer モデルの読み込み時間です（CPU 既定。OpenVINO EP は <code>SHERPA_ONNX_OPENVINO=1</code> の opt-in 時のみ）。</p>
@@ -105,7 +118,12 @@
           </details>
           <div class="row" style="margin-top:10px"><span class="muted">表示</span>
             <span class="view" data-target="file"><button data-mode="turns" class="on">発話（話者ごとにまとめる）</button><button data-mode="segments">区間</button></span>
-            <span class="muted turn-summary"></span></div>
+            <span class="textmode" data-target="file" title="正文 = 正文化・補正のあと / 原文 = 認識したまま"><button data-mode="normalized" class="on">正文</button><button data-mode="raw">原文</button></span>
+            <span class="muted turn-summary"></span>
+            <span class="spacer"></span>
+            <button id="file-copy" type="button" title="表示中の文をクリップボードへ">コピー</button>
+            <button id="file-dl-txt" type="button">TXT 保存</button>
+            <button id="file-dl-srt" type="button">SRT 保存</button></div>
           <div class="turn-settings-slot"></div>
           <div id="file-transcript" class="transcript" style="margin-top:8px"><span class="muted">ファイルを選んで「文字起こし」すると、ここに出ます。声紋 ON なら行をクリックして名前を付けられます。</span></div>
         </div>
@@ -170,6 +188,7 @@
           <h2>文字起こし</h2>
           <div class="row"><span class="muted">表示</span>
             <span class="view" data-target="live"><button data-mode="turns" class="on">発話（話者ごとにまとめる）</button><button data-mode="segments">区間</button></span>
+            <span class="textmode" data-target="live" title="正文 = 正文化・補正のあと / 原文 = 認識したまま"><button data-mode="normalized" class="on">正文</button><button data-mode="raw">原文</button></span>
             <span class="muted"><span class="turn-summary"></span>枠線付きはまだ伸びる発話。</span></div>
           <div class="turn-settings-slot"></div>
           <div id="live-transcript" class="transcript" style="margin-top:8px"><span class="muted">開始すると、確定した文がここに出ます（1 窓 30 秒ごと）。声紋 ON なら処理中に発話をクリックして名前を付けられます。確定後は保留にするか、別の人として付け直せます。</span></div>

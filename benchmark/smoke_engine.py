@@ -35,6 +35,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--engine", default=os.environ.get("ASR_ENGINE", "auto"))
     ap.add_argument("--config", default="configs/asr_default.json")
     ap.add_argument("--wav", default="testdata/fixtures/mic_clip_5s.wav")
+    ap.add_argument("--expect-seibunka", action="store_true",
+                    help="fail unless the 正文化 stage is active and normalizes every final (native engine)")
     ap.add_argument("--load-only", action="store_true", help="only find / load the C++ library (no models)")
     args = ap.parse_args(argv)
     root = args.root.resolve()
@@ -80,11 +82,26 @@ def main(argv: list[str] | None = None) -> int:
         eng.push_pcm(pcm[i : i + 1600])
     eng.flush()
     wall = time.monotonic() - t1
+    status: dict = {}
+    if kind == "native":
+        eng.wait_text(timeout=120.0)
+        status = eng.text_status()
     eng.close()
-    text = "".join(e["text"] for e in events if e["type"] == "final")
+    finals = [e for e in events if e["type"] == "final"]
+    text = "".join(e["text"] for e in finals)
     audio = pcm.size / float(cfg.sample_rate)
-    out.update(ok=bool(text.strip()), text=text, provider=eng.provider_used, load_sec=round(load, 2),
+    ok = bool(text.strip())
+    out.update(text=text, provider=eng.provider_used, load_sec=round(load, 2),
                rtf=round(wall / audio, 3) if audio else None)
+    if status:
+        normalized = [e for e in events if e["type"] == "normalized"]
+        out.update(seibunka=bool(status.get("seibunka")), normalized_text="".join(e["text"] for e in normalized),
+                   text_cpu_sec=round(float(status.get("cpu_sec", 0.0)), 2))
+        if args.expect_seibunka:
+            ok = ok and out["seibunka"] and len(normalized) == len(finals)
+    elif args.expect_seibunka:
+        ok = False
+    out["ok"] = ok
     print(json.dumps(out, ensure_ascii=False))
     return 0 if out["ok"] else 1
 

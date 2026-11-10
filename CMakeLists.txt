@@ -338,6 +338,26 @@ if(SHERPA_EMBED_ASR_HAS_SHERPA)
     endif()
   endif()
 endif()
+# llama.cpp runtime (正文化 / correction) next to the library. Symlinks are
+# resolved and installed under their SONAME (pip / sdk trees link elsewhere).
+if(SHERPA_EMBED_ASR_HAS_LLAMA)
+  if(WIN32)
+    file(GLOB _llama_rt "${LLAMA_CPP_ROOT}/bin/llama.dll" "${LLAMA_CPP_ROOT}/bin/ggml*.dll"
+                        "${LLAMA_CPP_ROOT}/lib/llama.dll" "${LLAMA_CPP_ROOT}/lib/ggml*.dll")
+    if(_llama_rt)
+      install(FILES ${_llama_rt} DESTINATION bin)
+    endif()
+  else()
+    foreach(_n llama ggml ggml-base ggml-cpu)
+      file(GLOB _so "${LLAMA_CPP_ROOT}/lib/lib${_n}.so.[0-9]" "${LLAMA_CPP_ROOT}/lib/lib${_n}.[0-9].dylib")
+      foreach(_f IN LISTS _so)
+        get_filename_component(_real "${_f}" REALPATH)
+        get_filename_component(_name "${_f}" NAME)
+        install(FILES "${_real}" DESTINATION lib RENAME "${_name}")
+      endforeach()
+    endforeach()
+  endif()
+endif()
 install(DIRECTORY include/sherpa_embed_asr DESTINATION include)
 # configs/ and models/ are staged by scripts/pack_distro.sh (bundle root).
 

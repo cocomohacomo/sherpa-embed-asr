@@ -554,6 +554,8 @@ EngineStats Engine::StatsSnapshot() const {
     out.correction_wall_sec = correction_->WallSec();
     out.seibunka_normalized = correction_->Normalized();
     out.correction_cpu_sec = correction_->CpuSec();
+    out.seibunka_active = correction_->SeibunkaOn() ? 1 : 0;
+    out.correction_active = correction_->CorrectionOn() ? 1 : 0;
   }
   return out;
 }

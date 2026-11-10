@@ -104,3 +104,16 @@ code { font-size: 12px; word-break: break-all; }
 .progress > span { display: block; height: 100%; width: 0; background: var(--accent); }
 .pane-left > .panel { min-height: 5.5em; }
 @media (max-width: 640px) { th { width: 40%; } header h1 { width: 100%; } }
+
+/* text worker: 正文 / 原文, corrections, suggestions */
+.textmode { display: inline-flex; gap: 0; margin-left: 8px; }
+.textmode button { border-radius: 0; }
+.textmode button:first-child { border-radius: 6px 0 0 6px; }
+.textmode button:last-child { border-radius: 0 6px 6px 0; }
+.textmode button.on { background: var(--accent); color: #fff; }
+.seg .tag { display: inline-block; font-size: 11px; padding: 0 6px; margin-left: 6px; border-radius: 999px; background: var(--ok-bg); color: var(--ok); vertical-align: 1px; }
+.seg .sugg { display: block; font-size: 12px; color: var(--warn); margin: 2px 0 0 4.5em; }
+.seg .dropped { color: var(--muted); font-style: italic; }
+.tp-row { align-items: flex-start; margin: 4px 0; }
+.tp-row input { margin-top: 3px; }
+.tp-row span { line-height: 1.45; }

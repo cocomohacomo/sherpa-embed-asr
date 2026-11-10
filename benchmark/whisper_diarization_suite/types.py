@@ -28,6 +28,13 @@ class TranscriptSegment:
     speech_t0: float | None = None
     speech_t1: float | None = None
     engine_speaker: str | None = None
+    # text worker (C++ engine): text is the 正文 once it arrived, raw_text the
+    # final as recognized; corrected = an applied context correction;
+    # suggestions = edits left for the user ({"kind", "from", "to", ...}).
+    raw_text: str | None = None
+    corrected: bool = False
+    suggestions: list = field(default_factory=list)
+    unix_t0: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -54,6 +61,10 @@ class TranscriptSegment:
             ),
             speaker_name=data.get("speaker_name"),
             speaker_enrolled=bool(data.get("speaker_enrolled", False)),
+            raw_text=data.get("raw_text"),
+            corrected=bool(data.get("corrected", False)),
+            suggestions=list(data.get("suggestions") or []),
+            unix_t0=data.get("unix_t0"),
             speech_t0=(
                 None
                 if data.get("speech_t0") is None

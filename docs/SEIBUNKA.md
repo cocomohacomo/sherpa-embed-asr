@@ -217,8 +217,8 @@ python scripts/build_kana_kanji_dict.py --mozc <mozc/src/data/dictionary_oss> --
 | `seibunka`（既定 1） | モデル（`correction_model`）・辞書（`seibunka_dict`）・llama.cpp がそろえば有効。そろわなければ警告なしで無効（`seibunka=1` を明示したときだけ `seibunka_unavailable` を警告） |
 | `seibunka_window`（3） / `seibunka_margin`（1.0） / `seibunka_fillers`（1） | 文脈の文数 / 書き換えに必要な尤度の上がり幅 / フィラー除去 |
 | イベント | `ASR_EVENT_NORMALIZED`: text = 正文、raw_text = 確定文（補正が確定した場合はその後の文）、t0_unix / t1_unix = その確定、`correction_options` = `{"applied":[{"from","to","gain"}],"suggestions":[...]}` |
-| 統計 | `seibunka_normalized`（件数）、`correction_cpu_sec`（補正・正文化スレッドの CPU 時間） |
-| Python | `NativeStreamingAsr(..., seibunka=True)` で `{"type": "normalized", ...}`。Python 参照エンジンとの一致テストでは False |
+| 統計 | `seibunka_normalized`（件数）、`correction_cpu_sec`（補正・正文化スレッドの CPU 時間）、`seibunka_active` / `correction_active`（その段が実際に動いているか） |
+| Python | `NativeStreamingAsr(..., seibunka=True)` で `{"type": "normalized", ...}`。Python 参照エンジンとの一致テストでは False。`native_options="correction_suggest=1;..."` で他のオプションを追加、`text_status()` / `wait_text()` で状態と待ち合わせ |
 | C# | `AsrEventType.Normalized` |
 
 検証:
@@ -227,3 +227,19 @@ python scripts/build_kana_kanji_dict.py --mozc <mozc/src/data/dictionary_oss> --
 - 一致テスト・ゴールデン（`seibunka=0` で比較）
 - TSan（話者分離 ＋ 補正 ＋ 正文化）でデータ競合 0
 
+
+### 資産の収集と配布
+
+```bash
+python scripts/fetch_text_assets.py   # LFM2.5-230M-Q8_0 を取得して日本語語彙に削減 + Mozc 辞書から表を作る
+```
+
+- `models/lfm/LFM2.5-230M-ja-Q8_0.gguf`（192 MB）と `models/lfm/LICENSE`（LFM Open License v1.0）。
+- `models/seibunka/kana_kanji.tsv`（10.5 MB）と `NOTICE`。
+- どちらも手元で作ったものとバイト単位で一致した（再現可能）。
+
+`scripts/pack_distro.sh` / `scripts/windows/pack_distro.ps1` は、llama.cpp を指定するとこれらを集めて同梱する。
+- ライセンス文は `licenses/LFM_Open_License_v1.0.txt` と `licenses/mozc_dictionary_oss.NOTICE.txt` に入る。
+- LFM Open License には商用利用の条件（売上規模など）がある。配布前に本文を確認すること。
+
+ベンチマークアプリでは「環境」タブの「テキスト処理」で各機能を切り替えられる（[benchmark/README.md](../benchmark/README.md)）。

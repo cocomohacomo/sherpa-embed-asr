@@ -157,6 +157,7 @@ class CorrectionRuntime {
   int64_t Applied() const { return applied_; }
   int64_t Normalized() const { return normalized_; }
   bool SeibunkaOn() const { return p_.seibunka; }
+  bool CorrectionOn() const { return p_.correction; }
   /** Why 正文化 is off although asked for ("" when on or not asked). */
   const std::string& SeibunkaWarning() const { return seibunka_warning_; }
   int64_t Suggested() const { return suggested_; }
