@@ -128,6 +128,7 @@
     {"key": "correction_lm_min_logprob", "json": ["correction.lm_min_logprob"], "native": "correction_lm_min_logprob", "default": -0.05, "python": false, "cxx": "correction_lm_min_logprob", "cxx_type": "double"},
     {"key": "correction_candidates", "json": ["correction.candidates"], "native": "correction_candidates", "default": 4, "python": false, "cxx": "correction_candidates", "cxx_type": "int32"},
     {"key": "correction_hotword_score", "json": ["correction.hotword_score"], "native": "correction_hotword_score", "default": 2.0, "python": false, "cxx": "correction_hotword_score", "cxx_type": "float"},
+    {"key": "correction_session_terms", "json": ["correction.session_terms"], "native": "correction_session_terms", "default": 0, "python": false, "cxx": "correction_session_terms", "cxx_type": "int32"},
     {"key": "correction_repack", "json": ["correction.repack"], "native": "correction_repack", "default": true, "python": false, "cxx": "correction_repack", "cxx_type": "bool"},
     {"key": "correction_comma_delta", "json": ["correction.comma_delta"], "native": "correction_comma_delta", "default": -3.0, "python": false, "cxx": "correction_comma_delta", "cxx_type": "double"},
     {"key": "llm_context_reading", "json": ["llm.reading"], "default": "auto"},

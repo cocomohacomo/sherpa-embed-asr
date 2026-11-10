@@ -160,6 +160,94 @@ bool AcousticallyBetter(const std::u32string& a, const std::vector<double>& a_lp
   return mb > low_logprob && (na == 0 || mb > ma);
 }
 
+bool ChangesAllowed(const std::u32string& a, const std::u32string& b, const std::vector<CharSpan>& spans,
+                    const std::vector<std::u32string>& terms, size_t slack, bool* only_swaps) {
+  const size_t n = a.size(), m = b.size();
+  std::vector<int32_t> d((n + 1) * (m + 1));
+  auto at = [&](size_t i, size_t j) -> int32_t& { return d[i * (m + 1) + j]; };
+  for (size_t i = 0; i <= n; ++i) at(i, 0) = static_cast<int32_t>(i);
+  for (size_t j = 0; j <= m; ++j) at(0, j) = static_cast<int32_t>(j);
+  for (size_t i = 1; i <= n; ++i)
+    for (size_t j = 1; j <= m; ++j)
+      at(i, j) = std::min({at(i - 1, j) + 1, at(i, j - 1) + 1, at(i - 1, j - 1) + (a[i - 1] != b[j - 1] ? 1 : 0)});
+  /* change regions: [ai, aj) of a replaced by [bi, bj) of b */
+  struct Region { size_t ai, aj, bi, bj; };
+  std::vector<Region> regions;
+  bool open = false;
+  Region cur{};
+  size_t i = n, j = m;
+  auto close = [&] {
+    if (open) regions.push_back(cur);
+    open = false;
+  };
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && at(i, j) == at(i - 1, j - 1) + (a[i - 1] != b[j - 1] ? 1 : 0)) {
+      if (a[i - 1] == b[j - 1]) {
+        close();
+      } else {
+        if (!open) cur = Region{i, i, j, j}, open = true;
+        cur.ai = i - 1;
+        cur.bi = j - 1;
+      }
+      --i;
+      --j;
+    } else if (j > 0 && at(i, j) == at(i, j - 1) + 1) {
+      if (!open) cur = Region{i, i, j, j}, open = true;
+      cur.bi = j - 1;
+      --j;
+    } else {
+      if (!open) cur = Region{i, i, j, j}, open = true;
+      cur.ai = i - 1;
+      --i;
+    }
+  }
+  close();
+  auto kana = [](char32_t c) { return (c >= 0x3041 && c <= 0x3096) || (c >= 0x30a1 && c <= 0x30fa) || c == U'ー'; };
+  bool swaps = true;
+  for (const Region& r : regions) {
+    bool in_span = false;
+    for (const CharSpan& s : spans)
+      if (r.ai + slack >= s.first && r.aj <= s.second + slack) in_span = true;
+    /* term swap: a's side all kana, b's side inside an occurrence of a term */
+    bool swap = r.aj > r.ai && r.bj > r.bi;
+    for (size_t k = r.ai; swap && k < r.aj; ++k) swap = kana(a[k]);
+    if (swap) {
+      bool covered = false;
+      for (const std::u32string& t : terms) {
+        for (size_t p = b.find(t); !covered && p != std::u32string::npos; p = b.find(t, p + 1))
+          covered = p <= r.bi && r.bj <= p + t.size();
+        if (covered) break;
+      }
+      swap = covered;
+    }
+    if (!in_span && !swap) return false;
+    swaps = swaps && swap;
+  }
+  if (only_swaps) *only_swaps = swaps && !regions.empty();
+  return true;
+}
+
+std::vector<CharSpan> TermSpans(const std::u32string& text) {
+  auto kata = [](char32_t c) { return (c >= 0x30a1 && c <= 0x30fa) || c == U'ー'; };
+  auto kanji = [](char32_t c) { return (c >= 0x4e00 && c <= 0x9fff) || (c >= 0x3400 && c <= 0x4dbf) || c == U'々'; };
+  std::vector<CharSpan> out;
+  size_t i = 0;
+  while (i < text.size()) {
+    size_t j = i;
+    if (kata(text[i])) {
+      while (j < text.size() && kata(text[j])) ++j;
+      if (j - i >= 3) out.emplace_back(i, j);
+    } else if (kanji(text[i])) {
+      while (j < text.size() && kanji(text[j])) ++j;
+      if (j - i >= 2) out.emplace_back(i, j);
+    } else {
+      j = i + 1;
+    }
+    i = j;
+  }
+  return out;
+}
+
 std::string MarkSpans(const std::u32string& text, const std::vector<CharSpan>& spans) {
   std::u32string out;
   size_t k = 0;

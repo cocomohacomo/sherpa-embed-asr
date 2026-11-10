@@ -64,6 +64,15 @@ std::string MarkSpans(const std::u32string& text, const std::vector<CharSpan>& s
  *  a change of kana script only (じろじろ → ジロジロ) never passes. */
 bool AcousticallyBetter(const std::u32string& a, const std::vector<double>& a_lp, const std::u32string& b,
                         const std::vector<double>& b_lp, double low_logprob);
+/** How the changes from @p a to @p b fall: every change region inside a
+ *  flagged span (± slack) or a "term swap" — kana in @p a replaced by an
+ *  occurrence of a session term in @p b (same sound, the session's
+ *  spelling: ほんとに → 本当に). *only_swaps: no region needed a span.
+ *  false when any region is neither (a deletion of a tail, a new word). */
+bool ChangesAllowed(const std::u32string& a, const std::u32string& b, const std::vector<CharSpan>& spans,
+                    const std::vector<std::u32string>& terms, size_t slack, bool* only_swaps);
+/** Term spans of a text: katakana runs of 3+ and kanji runs of 2+ characters. */
+std::vector<CharSpan> TermSpans(const std::u32string& text);
 /** [{"text": .., "prob": ..}, ...] */
 std::string CorrectionOptionsJson(const std::vector<std::pair<std::string, double>>& options);
 
@@ -81,6 +90,11 @@ struct CorrectionParams {
   float hotword_score = 2.f;
   double comma_delta = -3.0; /* 0 = keep every comma */
   bool repack = true;        /* llama.cpp weight repacking: ~1.5x faster, +~185 MB */
+  /* session terms fed back into the re-decode (docs/LFM_HOTWORDS_OPENVINO.md) */
+  int32_t session_terms = 0;     /* pool size; 0 = off */
+  double term_asr_min = -0.1;    /* a term's mean ASR log-prob at least this */
+  double term_lm_max = 6.0;      /* and its mean LFM surprisal at most this */
+  float term_score = 1.5f;       /* hotword boost of pool terms */
 };
 
 struct CorrectionJob {
@@ -130,6 +144,9 @@ class CorrectionRuntime {
   /** Block until the queue is empty and the worker idle (tests, flush). */
   void Wait();
   int64_t Pending();
+  /** Forget the session terms (new meeting). */
+  void ClearSession();
+  std::vector<std::string> SessionTerms();
   int64_t Applied() const { return applied_; }
   int64_t Suggested() const { return suggested_; }
   double WallSec() const { return wall_us_ / 1e6; }
@@ -150,6 +167,7 @@ class CorrectionRuntime {
   bool busy_ = false;
   std::atomic<bool> stop_{false};
   std::atomic<int64_t> applied_{0}, suggested_{0}, wall_us_{0};
+  std::deque<std::string> terms_; /* most recent last; guarded by mu_ */
   std::thread thread_;
 };
 
