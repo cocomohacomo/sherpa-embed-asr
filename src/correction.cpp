@@ -98,6 +98,23 @@ void CorrectionRuntime::Main() {
   }
 }
 
+std::vector<AsrToken> CorrectionRuntime::RedecodeOffThread(const std::vector<float>& audio, const std::string& hot) {
+  /* Not on this thread: onnxruntime's int8 kernels reload the AMX tile
+   * configuration of the thread they run on, while ggml loads its own only
+   * once per thread — LFM scores on this thread came out wrong after the
+   * first re-decode (CPUs with AMX). A short-lived thread keeps them apart. */
+  std::vector<AsrToken> out;
+  std::thread t([&] {
+    try {
+      out = hooks_.redecode(audio, hot);
+    } catch (...) {
+      out.clear();
+    }
+  });
+  t.join();
+  return out;
+}
+
 std::string CorrectionRuntime::DropCommas(const std::string& text) {
   if (p_.comma_delta >= 0.0) return text;
   const std::u32string t = Utf8ToU32(text);
@@ -175,7 +192,7 @@ std::vector<CorrectionResult> CorrectionRuntime::Process(const CorrectionJob& jo
       for (const std::string& c : cands) hot += (hot.empty() ? "" : "\n") + c + score;
       if (!hooks_.dictionary_hotwords.empty()) hot += "\n" + hooks_.dictionary_hotwords;
       std::vector<double> heard_lp;
-      const std::u32string heard = TokenChars(hooks_.redecode(job.audio, hot), &heard_lp);
+      const std::u32string heard = TokenChars(RedecodeOffThread(job.audio, hot), &heard_lp);
       if (!heard.empty() && heard != plain && ChangesInside(plain, heard, spans, 1)) {
         acoustic_ok = AcousticallyBetter(plain, lps, heard, heard_lp, p_.low_logprob);
         const double ll0 = scorer_.LogLik(plain8);

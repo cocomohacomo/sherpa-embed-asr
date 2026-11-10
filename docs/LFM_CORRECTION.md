@@ -86,8 +86,11 @@ python scripts/prune_lfm_vocab.py models/lfm/LFM2.5-230M-Q8_0.gguf models/lfm/LF
 
 | コーパス | CER 前 → 後 | 発話ごとの改善 / 悪化 | 確定補正 / 提案 | 補正の RTF（1 スレッド） | ASR の RTF |
 |---|---|---|---|---|---|
-| ReazonSpeech 100 | 13.21% → **13.03%** | 1 / 0 | 55 / 103 | 0.103 | 0.028（変化なし） |
-| JVNV 150 | 13.27% → **13.19%** | 2 / 1 | 120 / 218 | 0.097 | 0.028（変化なし） |
+| ReazonSpeech 100 | 13.21% → **12.98%** | 2 / 0 | 43 / 103 | 0.086 | 0.028（変化なし） |
+| JVNV 150 | 13.27% → **13.10%** | 4 / 0 | 66 / 221 | 0.082 | 0.028（変化なし） |
+
+（2026-11-10 改訂: AMX 搭載 CPU で LFM のスコアが壊れていた不具合を直して測り直した。
+修正前は 13.03% / 13.19%、改善 1 / 悪化 0 と 2 / 1。[LFM_HOTWORDS_OPENVINO.md](LFM_HOTWORDS_OPENVINO.md) §0）
 
 確定補正の大半は読点の削除で、CER には効かない（CER は句読点を除いて数えるため）。
 語の確定補正は「音を聞き直して変わり、LFM も ASR もそちらを選ぶ」場合に限られるので少なく、
@@ -146,6 +149,7 @@ Windows では llama.dll / ggml*.dll を sherpa_embed_asr.dll と同じフォル
 | ゴールデン 11 ケース（補正なし） | 全件一致 |
 | C++ 単体テスト | `TokenChars` / `FlagSpans` / `ChangesInside` / `MarkSpans` / `AcousticallyBetter` / 選択肢 JSON を追加、全件成功 |
 | Python テスト 283 件、ベンチ 132 件 | 全件成功（`test_correction_suggest` は実モデルで補正イベント・書き出しの置き換えを確認） |
+| AMX 搭載 CPU | 聞き直しを別スレッドで実行（onnxruntime が AMX のタイル設定を書き換え、ggml の計算が壊れるため） |
 | TSan（話者分離 + 補正） | データ競合 0。ggml の AMX 行列積は TSan 下で落ちるため、`SHERPA_EMBED_ASR_LLAMA_NO_REPACK=1` で実行 |
 | ASan + UBSan（同上 + 単体テスト） | 検出なし |
 | 書き出しのスレッド安全性 | `TranscriptNative` に排他を追加（確定・補正・書き出しが別スレッドのため） |

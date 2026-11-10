@@ -46,7 +46,22 @@ def _is_ja(s: str) -> bool:
 
 class Lm:
     def __init__(self, path: Path, threads: int) -> None:
+        import llama_cpp
         from llama_cpp import Llama
+
+        # no repacked / AMX buffers: an onnxruntime int8 decode on this thread
+        # reloads the AMX tile config and ggml's AMX kernels then compute garbage
+        if not getattr(llama_cpp, "_sea_no_extra", False):
+            orig = llama_cpp.llama_model_default_params
+
+            def params():  # noqa: ANN202
+                p = orig()
+                p.use_extra_bufts = False
+                return p
+
+            llama_cpp.llama_model_default_params = params
+            llama_cpp.llama.llama_cpp.llama_model_default_params = params
+            llama_cpp._sea_no_extra = True
 
         self.llm = Llama(model_path=str(path), n_ctx=1024, n_threads=threads, logits_all=True, verbose=False)
         self.bos = self.llm.tokenize(b"", add_bos=True)

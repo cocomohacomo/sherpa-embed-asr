@@ -139,6 +139,7 @@ class CorrectionRuntime {
  private:
   void Main();
   std::string DropCommas(const std::string& text);
+  std::vector<AsrToken> RedecodeOffThread(const std::vector<float>& audio, const std::string& hot);
 
   CorrectionParams p_;
   CorrectionHooks hooks_;
