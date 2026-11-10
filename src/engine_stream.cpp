@@ -10,7 +10,7 @@ void Engine::DecodePartial(const std::vector<float>& pcm, double t0, double t1, 
   if (pcm.empty()) return;
   double wall = 0.0;
   std::vector<float> times;
-  const std::string text = RunAsr(pcm.data(), static_cast<int32_t>(pcm.size()), &wall, &times);
+  const std::string text = RunAsr(pcm.data(), static_cast<int32_t>(pcm.size()), &wall, &times, nullptr, true);
   /* tokens for sentence commit (python _run_asr_tokens / _set_partial_tokens) */
   std::u32string chars = PlainChars(text);
   if (!times.empty() && chars.size() == times.size()) {

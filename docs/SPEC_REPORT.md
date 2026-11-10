@@ -74,7 +74,7 @@ C ABI（`asr_c_api.h`）の DLL / .so として他のアプリに組み込む前
 | 確信度の低い文字の検出（ASR 確信度 + LFM2.5 の驚き度） | AUROC 0.76（ASR 確信度だけなら 0.69） |
 | 誤り箇所の正しい語の選択（LFM2.5-230M） | 2 択 84%、4 択 81%（0.10 秒 / 回） |
 | LLM による自動書き換え（生成） | CER 悪化のため不採用 |
-| 選択式の文脈補正（LFM が候補を出し、ASR が聞き直し、LFM が選ぶ。[LFM_CORRECTION.md](LFM_CORRECTION.md)） | CER ReazonSpeech 13.21% → 13.03%、JVNV 13.27% → 13.19%（改善 3 / 悪化 1 発話）。決めきれないものは提案 |
+| 選択式の文脈補正（LFM が候補を出し、ASR が聞き直し、LFM が選ぶ。[LFM_CORRECTION.md](LFM_CORRECTION.md)） | CER ReazonSpeech 13.21% → 12.98%、JVNV 13.27% → 13.10%（改善 6 / 悪化 0 発話）。決めきれないものは提案 |
 | 読点の LFM 判定（不要な「、」を外す） | 読点 F1 JVNV 0.475 → 0.522、ReazonSpeech 0.283 → 0.327 |
 
 ---

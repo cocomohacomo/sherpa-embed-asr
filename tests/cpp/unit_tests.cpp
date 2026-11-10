@@ -229,6 +229,15 @@ static void TestCorrectionHelpers() {
   CHECK(!AcousticallyBetter(U"見混みで", a_lp, U"見込みで", {-0.01, -0.6, -0.8, -0.01}, -0.5)); /* still doubtful */
   CHECK(AcousticallyBetter(U"えっ私", {-0.9, -0.7, -0.01}, U"私", {-0.01}, -0.5));   /* doubted chars deleted */
   CHECK(!AcousticallyBetter(U"話で私", {-0.1, -0.2, -0.01}, U"私", {-0.01}, -0.5));   /* sure chars kept */
+  /* session terms: spans and the term-swap gate */
+  const auto ts = TermSpans(U"今日はキャッシュバックの話");
+  CHECK(ts.size() == 2 && ts[0] == CharSpan(0, 2) && ts[1] == CharSpan(3, 11)); /* 話 alone is not a term */
+  bool swaps = false;
+  CHECK(ChangesAllowed(U"ほんとにいやだ", U"本当にいやだ", {}, {U"本当"}, 1, &swaps) && swaps);
+  CHECK(!ChangesAllowed(U"ほんとにいやだ", U"本当にいやだ", {}, {U"今日"}, 1, &swaps));      /* not a session term */
+  CHECK(!ChangesAllowed(U"よしまた来週も会おう", U"よし", {}, {U"来週"}, 1, &swaps));      /* deletion of a tail */
+  CHECK(ChangesAllowed(U"見混みでほんと", U"見込みで本当", {{0, 2}}, {U"本当"}, 1, &swaps) && !swaps);
+  CHECK(!ChangesAllowed(U"今日は", U"本日は", {}, {U"本日"}, 1, &swaps));                 /* kanji replaced: not a swap */
   CHECK(!AcousticallyBetter(U"じろじろ", {-0.9, -0.9, -0.9, -0.9}, U"ジロジロ", {0, 0, 0, 0}, -0.5)); /* script only */
   CHECK(CorrectionOptionsJson({{"a\"b", 0.25}, {"c", 0.75}}) ==
         "[{\"text\":\"a\\\"b\",\"prob\":0.2500},{\"text\":\"c\",\"prob\":0.7500}]");

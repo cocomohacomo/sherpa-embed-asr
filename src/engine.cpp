@@ -107,6 +107,7 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.hotword_score = impl_->opt.correction_hotword_score;
   p.comma_delta = impl_->opt.correction_comma_delta;
   p.repack = impl_->opt.correction_repack;
+  p.session_terms = std::max<int32_t>(0, impl_->opt.correction_session_terms);
   CorrectionHooks h;
   h.redecode = [this](const std::vector<float>& a, const std::string& hw) { return Redecode(a, hw); };
   h.postprocess = [this](const std::string& raw, const std::vector<float>& t, bool cut) {
@@ -547,6 +548,7 @@ bool Engine::ResetDiarization() {
   const bool ok = Drain();
   auto lock = WorkLock();
   transcript_.Clear();
+  if (correction_) correction_->ClearSession();
   if (diarizer_) diarizer_->Reset();
   impl_->merger.Clear();
   PublishStats();
@@ -556,6 +558,7 @@ bool Engine::ResetDiarization() {
 void Engine::ClearTranscript() {
   auto lock = WorkLock();
   transcript_.Clear();
+  if (correction_) correction_->ClearSession(); /* new meeting: new terms */
 }
 
 int32_t Engine::Relabel(int32_t num_speakers) {

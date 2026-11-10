@@ -162,6 +162,9 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `short_text_min_logprob` | short_text_min_logprob | short_text_min_logprob | `-0.5` |
 | `short_text_max_chars` | short_text_max_chars | short_text_max_chars | `3` |
 | `asr_lead_pad_sec` | asr_lead_pad_sec | asr_lead_pad_sec | `0.3` |
+| `asr_redecode_min_cps` | — | asr_redecode_min_cps | `0.0` |
+| `asr_redecode_gap_sec` | — | asr_redecode_gap_sec | `0.0` |
+| `asr_tail_pad_sec` | asr_tail_pad_sec | asr_tail_pad_sec | `0.0` |
 | `turn_commit` | turn_commit | turn_commit | `true` |
 | `turn_commit_window_sec` | turn_commit_window_sec | turn_commit_window_sec | `1.5` |
 | `turn_commit_threshold` | turn_commit_threshold | turn_commit_threshold | `0.35` |
@@ -195,6 +198,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `correction.lm_min_logprob` | — | correction_lm_min_logprob | `-0.05` |
 | `correction.candidates` | — | correction_candidates | `4` |
 | `correction.hotword_score` | — | correction_hotword_score | `2.0` |
+| `correction.session_terms` | — | correction_session_terms | `0` |
 | `correction.repack` | — | correction_repack | `true` |
 | `correction.comma_delta` | — | correction_comma_delta | `-3.0` |
 | `llm.reading` | llm_context_reading | — | `auto` |

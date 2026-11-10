@@ -62,6 +62,16 @@ int64_t CorrectionRuntime::Pending() {
   return static_cast<int64_t>(queue_.size()) + (busy_ ? 1 : 0);
 }
 
+void CorrectionRuntime::ClearSession() {
+  std::lock_guard<std::mutex> lock(mu_);
+  terms_.clear();
+}
+
+std::vector<std::string> CorrectionRuntime::SessionTerms() {
+  std::lock_guard<std::mutex> lock(mu_);
+  return std::vector<std::string>(terms_.begin(), terms_.end());
+}
+
 void CorrectionRuntime::Wait() {
   std::unique_lock<std::mutex> lock(mu_);
   cv_.wait(lock, [this] { return stop_ || (queue_.empty() && !busy_); });
@@ -96,6 +106,23 @@ void CorrectionRuntime::Main() {
     }
     cv_.notify_all();
   }
+}
+
+std::vector<AsrToken> CorrectionRuntime::RedecodeOffThread(const std::vector<float>& audio, const std::string& hot) {
+  /* Not on this thread: onnxruntime's int8 kernels reload the AMX tile
+   * configuration of the thread they run on, while ggml loads its own only
+   * once per thread — LFM scores on this thread came out wrong after the
+   * first re-decode (CPUs with AMX). A short-lived thread keeps them apart. */
+  std::vector<AsrToken> out;
+  std::thread t([&] {
+    try {
+      out = hooks_.redecode(audio, hot);
+    } catch (...) {
+      out.clear();
+    }
+  });
+  t.join();
+  return out;
 }
 
 std::string CorrectionRuntime::DropCommas(const std::string& text) {
@@ -148,7 +175,30 @@ std::vector<CorrectionResult> CorrectionRuntime::Process(const CorrectionJob& jo
   std::u32string alt;
   double p_alt = 0.0;
   bool acoustic_ok = false;
-  if (!spans.empty() && hooks_.redecode && !job.audio.empty()) {
+  /* session terms recognized earlier (not this final's own) */
+  const std::vector<std::string> pool = p_.session_terms > 0 ? SessionTerms() : std::vector<std::string>();
+  if (p_.session_terms > 0) {
+    /* this final's terms join the pool when the ASR was sure of them and
+     * LFM does not find them out of place: a wrong term would push the
+     * same error into later finals */
+    std::lock_guard<std::mutex> lock(mu_);
+    for (const CharSpan& t : TermSpans(plain)) {
+      double a = 0.0, l = 0.0;
+      for (size_t i = t.first; i < t.second; ++i) {
+        a += lps[i];
+        l += i < sur.size() ? sur[i] : 0.0;
+      }
+      const double n = static_cast<double>(t.second - t.first);
+      if (a / n < p_.term_asr_min || l / n > p_.term_lm_max) continue;
+      const std::string term = U32ToUtf8(plain.substr(t.first, t.second - t.first));
+      const auto it = std::find(terms_.begin(), terms_.end(), term);
+      if (it != terms_.end()) terms_.erase(it);
+      terms_.push_back(term);
+      while (terms_.size() > static_cast<size_t>(p_.session_terms)) terms_.pop_front();
+    }
+  }
+  bool term_swap = false;
+  if ((!spans.empty() || !pool.empty()) && hooks_.redecode && !job.audio.empty()) {
     /* the weakest spans first (lowest ASR log-prob), at most max_spans:
      * bounds the work on a noisy final */
     std::vector<CharSpan> pick = spans;
@@ -168,16 +218,23 @@ std::vector<CorrectionResult> CorrectionRuntime::Process(const CorrectionJob& jo
       for (std::string& c : scorer_.Propose(left, span, p_.candidates))
         if (std::find(cands.begin(), cands.end(), c) == cands.end()) cands.push_back(std::move(c));
     }
-    if (!cands.empty()) {
+    if (!cands.empty() || !pool.empty()) {
       std::string hot;
-      char score[32];
+      char score[32], tscore[32];
       std::snprintf(score, sizeof(score), " :%.3g", static_cast<double>(p_.hotword_score));
+      std::snprintf(tscore, sizeof(tscore), " :%.3g", static_cast<double>(p_.term_score));
       for (const std::string& c : cands) hot += (hot.empty() ? "" : "\n") + c + score;
+      for (const std::string& t : pool)
+        if (std::find(cands.begin(), cands.end(), t) == cands.end()) hot += (hot.empty() ? "" : "\n") + t + tscore;
       if (!hooks_.dictionary_hotwords.empty()) hot += "\n" + hooks_.dictionary_hotwords;
       std::vector<double> heard_lp;
-      const std::u32string heard = TokenChars(hooks_.redecode(job.audio, hot), &heard_lp);
-      if (!heard.empty() && heard != plain && ChangesInside(plain, heard, spans, 1)) {
-        acoustic_ok = AcousticallyBetter(plain, lps, heard, heard_lp, p_.low_logprob);
+      const std::u32string heard = TokenChars(RedecodeOffThread(job.audio, hot), &heard_lp);
+      std::vector<std::u32string> pool32;
+      for (const std::string& t : pool) pool32.push_back(Utf8ToU32(t));
+      if (!heard.empty() && heard != plain && ChangesAllowed(plain, heard, spans, pool32, 1, &term_swap)) {
+        /* a pure term swap sounds the same: the session's spelling, decided
+         * by LFM's choice alone; anything else needs the ASR's agreement */
+        acoustic_ok = term_swap || AcousticallyBetter(plain, lps, heard, heard_lp, p_.low_logprob);
         const double ll0 = scorer_.LogLik(plain8);
         const double ll1 = scorer_.LogLik(U32ToUtf8(heard));
         if (!std::isnan(ll0) && !std::isnan(ll1)) {
