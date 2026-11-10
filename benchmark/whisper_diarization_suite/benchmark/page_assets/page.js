@@ -14,6 +14,7 @@ const CONTROL_IDS = {
 };
 let state = null, system = null, liveNext = 0, liveShown = false, liveFinal = null;
 const views = {file: "turns", live: "turns"};
+const textModes = {file: "normalized", live: "normalized"};  // 正文 / 原文
 let fileResult = null, liveSegs = [], liveTurns = [], liveTurnStable = 0, liveRev = null;
 let turnOptions = null, turnDefaults = null, turnGeneration = 0;
 let quietSince = null, levelSince = null, selectedFile = null, closed = false;
@@ -185,6 +186,7 @@ function applyControls() {
     if (document.activeElement !== der) der.checked = !!eng.der_profile;
     const vp = $("engine-vp");
     if (document.activeElement !== vp) vp.checked = !!eng.voiceprint;
+    patchTextproc(eng, hostBusy);
   }
   patchVoiceprint();
   patchPickBars();
@@ -649,29 +651,51 @@ function speakerBadge(s) {
 function isPicked(t0, t1) {
   return selectedSeg && Math.abs(selectedSeg.t0 - t0) < 0.05 && Math.abs(selectedSeg.t1 - t1) < 0.05;
 }
-function segmentLine(s) {
+// The text a row shows: 正文 (text, after 正文化 / correction) or 原文 (raw_text).
+function shownText(s, textMode) {
+  const raw = s.raw_text === undefined || s.raw_text === null ? s.text : s.raw_text;
+  return textMode === "raw" ? raw : s.text;
+}
+function textParts(s, textMode) {
+  const text = shownText(s, textMode);
+  const raw = s.raw_text === undefined || s.raw_text === null ? s.text : s.raw_text;
+  const out = [];
+  if (!text && raw && textMode !== "raw") {
+    out.push(el("span", {class: "dropped", title: "原文: " + raw}, "（間投詞のみ・正文では省略）"));
+  } else {
+    out.push(el("span", {title: textMode !== "raw" && raw !== text ? "原文: " + raw : ""}, text));
+  }
+  if (s.corrected) out.push(el("span", {class: "tag", title: "文脈補正で直しました"}, "補正"));
+  const sugg = (s.suggestions || []).map((x) => x.kind === "correction"
+    ? `補正案「${x.to}」${x.prob ? "（" + Math.round(x.prob * 100) + "%）" : ""}`
+    : `表記「${x.from}→${x.to}」`);
+  if (sugg.length) out.push(el("span", {class: "sugg", title: "決めきれなかったため自動では直していません"}, "提案: " + sugg.join(" / ")));
+  return out;
+}
+function segmentLine(s, textMode) {
   const [t0, t1] = speechSpan(s);
   return el("div", {class: "seg" + (isPicked(t0, t1) ? " picked" : ""), tabindex: "0", role: "button",
     "data-t0": String(t0), "data-t1": String(t1), "data-speaker": s.speaker || ""},
     el("span", {class: "time"}, `${clock(s.start)} – ${clock(s.end)}`),
     speakerBadge(s),
-    s.text, s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null);
+    ...textParts(s, textMode), s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null);
 }
-function turnLine(t, open) {
+function turnLine(t, open, textMode) {
   const parts = (t.parts || []).length;
   const [t0, t1] = speechSpan(t);
   return el("div", {class: "seg" + (open ? " open" : "") + (isPicked(t0, t1) ? " picked" : ""), tabindex: "0", role: "button",
     "data-t0": String(t0), "data-t1": String(t1), "data-speaker": t.speaker || ""},
     el("span", {class: "time"}, `${clock(t.start)} – ${clock(t.end)}`),
     speakerBadge(t),
-    t.text, t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
+    ...textParts(t, textMode), t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
     parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null);
 }
 function fillTranscript(box, segments, turns, mode, openFrom) {
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const textMode = textModes[box.id === "live-transcript" ? "live" : "file"];
   const lines = mode === "turns"
-    ? turns.map((t, i) => turnLine(t, openFrom !== null && i >= openFrom))
-    : segments.map(segmentLine);
+    ? turns.map((t, i) => turnLine(t, openFrom !== null && i >= openFrom, textMode))
+    : segments.map((s) => segmentLine(s, textMode));
   box.replaceChildren(...(lines.length ? lines : [el("span", {class: "muted"}, "文字は出ませんでした。")]));
   if (atBottom) box.scrollTop = box.scrollHeight;
 }
@@ -932,6 +956,100 @@ document.querySelectorAll(".pick-bar").forEach((bar) => {
     else if (act === "hold") voiceprintHold();
     else if (act === "reassign") voiceprintReassign();
   });
+});
+// ---- テキスト処理（正文化 / 文脈補正 / 語の再投入 / 欠落ガード） ----
+const TP_IDS = {seibunka: "tp-seibunka", correction: "tp-correction", session_terms: "tp-session", deletion_guard: "tp-guard"};
+function patchTextproc(eng, busy) {
+  const opts = eng.text_options || {};
+  const tp = eng.textproc || {};
+  const switchable = !!eng.text_options_switchable;
+  for (const [key, id] of Object.entries(TP_IDS)) {
+    const box = $(id);
+    if (!box) continue;
+    if (document.activeElement !== box && key in opts) box.checked = !!opts[key];
+    box.disabled = !switchable || !!busy || !!eng.loading;
+  }
+  const status = $("tp-status");
+  if (!status) return;
+  if (eng.loading) { status.textContent = "読み込み中…"; return; }
+  if (!switchable) { status.textContent = "このエンジンはテキスト処理に対応していません。"; return; }
+  const running = [["seibunka", "正文化"], ["correction", "文脈補正"]].filter(([k]) => tp[k]).map(([, n]) => n);
+  if (tp.deletion_guard) running.push("欠落ガード");
+  const wanted = [["seibunka", "正文化"], ["correction", "文脈補正"]].filter(([k]) => opts[k] && !tp[k]).map(([, n]) => n);
+  let text = running.length ? "動作中: " + running.join("・") : "テキスト処理は動いていません。";
+  if (wanted.length) {
+    text += tp.native === false
+      ? `（${wanted.join("・")}は C++ エンジンのときだけ使えます）`
+      : `（${wanted.join("・")}を使えません: llama.cpp 入りのライブラリと models/lfm・models/seibunka を確認してください）`;
+  }
+  status.textContent = text;
+  status.className = wanted.length ? "warn" : "muted";
+}
+Object.entries(TP_IDS).forEach(([, id]) => {
+  const box = $(id);
+  if (!box) return;
+  box.addEventListener("change", async () => {
+    const body = {};
+    for (const [key, other] of Object.entries(TP_IDS)) body[key] = $(other).checked;
+    if (id === "tp-session" && box.checked) { body.correction = true; $("tp-correction").checked = true; }
+    if (id === "tp-correction" && !box.checked) { body.session_terms = false; $("tp-session").checked = false; }
+    Object.values(TP_IDS).forEach((x) => { $(x).disabled = true; });
+    try { await post("/api/textproc", body); } catch (error) { showError(error); }
+    refresh();
+  });
+});
+document.querySelectorAll(".textmode").forEach((group) => {
+  group.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    textModes[group.dataset.target] = button.dataset.mode;
+    group.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === button));
+    if (group.dataset.target === "file" && fileResult) {
+      fillTranscript($("file-transcript"), fileResult.segments, fileResult.turns || [], views.file, null);
+    }
+    if (group.dataset.target === "live" && (liveSegs.length || liveTurns.length)) renderLiveTranscript(null);
+  });
+});
+// ---- 保存 / コピー（表示中の正文 / 原文で） ----
+function fileLines() {
+  if (!fileResult) return [];
+  const mode = textModes.file;
+  const rows = views.file === "turns" ? (fileResult.turns || []) : (fileResult.segments || []);
+  return rows.map((r) => ({start: r.start, end: r.end, speaker: r.speaker_name || r.speaker || "", text: shownText(r, mode)}))
+    .filter((r) => r.text);
+}
+function srtTime(sec) {
+  const ms = Math.max(0, Math.round(sec * 1000));
+  const p = (n, w) => String(n).padStart(w, "0");
+  return `${p(Math.floor(ms / 3600000), 2)}:${p(Math.floor(ms / 60000) % 60, 2)}:${p(Math.floor(ms / 1000) % 60, 2)},${p(ms % 1000, 3)}`;
+}
+function saveText(name, text) {
+  const url = URL.createObjectURL(new Blob(["\ufeff" + text], {type: "text/plain;charset=utf-8"}));
+  const a = el("a", {href: url, download: name});
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function baseName() {
+  const n = (state && state.file && state.file.name) || "transcript";
+  return n.replace(/\.[^.]+$/, "") + (textModes.file === "raw" ? "_原文" : "");
+}
+$("file-dl-txt").addEventListener("click", () => {
+  const lines = fileLines();
+  if (!lines.length) return showError(new Error("保存する文字起こしがありません。"));
+  saveText(baseName() + ".txt", lines.map((r) => `[${clock(r.start)}] ${r.speaker ? r.speaker + ": " : ""}${r.text}`).join("\n") + "\n");
+});
+$("file-dl-srt").addEventListener("click", () => {
+  const lines = fileLines();
+  if (!lines.length) return showError(new Error("保存する文字起こしがありません。"));
+  saveText(baseName() + ".srt", lines.map((r, i) =>
+    `${i + 1}\n${srtTime(r.start)} --> ${srtTime(r.end)}\n${r.speaker ? "[" + r.speaker + "] " : ""}${r.text}\n`).join("\n"));
+});
+$("file-copy").addEventListener("click", async () => {
+  const text = fileLines().map((r) => (r.speaker ? r.speaker + ": " : "") + r.text).join("\n");
+  if (!text) return showError(new Error("コピーする文字起こしがありません。"));
+  try { await navigator.clipboard.writeText(text); $("file-copy").textContent = "コピーしました"; }
+  catch (error) { showError(error); }
+  setTimeout(() => { $("file-copy").textContent = "コピー"; }, 1500);
 });
 document.querySelectorAll(".view").forEach((group) => {
   group.addEventListener("click", (event) => {

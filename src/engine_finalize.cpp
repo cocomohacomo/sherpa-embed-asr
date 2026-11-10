@@ -317,7 +317,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   tseg.backchannel = bc;
   transcript_.AddFinal(std::move(tseg));
   Emit(ev);
-  if (correction_ && !tokens->empty()) {
+  if (correction_ && (correction_->SeibunkaOn() || !tokens->empty())) {
     /* off the ASR path: LFM and the re-decode run on the correction worker */
     CorrectionJob job;
     job.id = ++correction_id_;

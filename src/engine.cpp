@@ -78,6 +78,7 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
    * Measured against sharing the engine's recognizer (beam search for every
    * final): sharing saves ~236 MB but the ASR got 50 % slower (RTF 0.029 ->
    * 0.043) with no CER gain, so the finals keep greedy search. */
+  const bool correction = impl_->opt.correction_suggest;
   SherpaOnnxOfflineRecognizerConfig c;
   memset(&c, 0, sizeof(c));
   c.model_config.transducer.encoder = impl_->encoder.c_str();
@@ -91,10 +92,12 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   c.hotwords_score = impl_->opt.correction_hotword_score;
   c.feat_config.sample_rate = kSampleRate;
   c.feat_config.feature_dim = 80;
-  impl_->verify_recognizer = SherpaOnnxCreateOfflineRecognizer(&c);
-  if (!impl_->verify_recognizer) {
-    *why = "cannot create the re-decode recognizer";
-    return false;
+  if (correction) {
+    impl_->verify_recognizer = SherpaOnnxCreateOfflineRecognizer(&c);
+    if (!impl_->verify_recognizer) {
+      *why = "cannot create the re-decode recognizer";
+      return false;
+    }
   }
   impl_->token_chars = LoadTokenChars(impl_->tokens);
   CorrectionParams p;
@@ -108,8 +111,14 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.comma_delta = impl_->opt.correction_comma_delta;
   p.repack = impl_->opt.correction_repack;
   p.session_terms = std::max<int32_t>(0, impl_->opt.correction_session_terms);
+  p.correction = correction;
+  p.seibunka = impl_->opt.seibunka;
+  p.sb.window = std::max<int32_t>(0, impl_->opt.seibunka_window);
+  p.sb.margin = impl_->opt.seibunka_margin;
+  p.sb.fillers = impl_->opt.seibunka_fillers;
+  p.seibunka_dict = ResolveUnder(impl_->root, impl_->opt.seibunka_dict);
   CorrectionHooks h;
-  h.redecode = [this](const std::vector<float>& a, const std::string& hw) { return Redecode(a, hw); };
+  if (correction) h.redecode = [this](const std::vector<float>& a, const std::string& hw) { return Redecode(a, hw); };
   h.postprocess = [this](const std::string& raw, const std::vector<float>& t, bool cut) {
     return PostprocessText(raw, t, cut);
   };
@@ -120,10 +129,11 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   std::string err;
   if (!correction_->Init(model, p, std::move(h), &err)) {
     *why = err;
-    SherpaOnnxDestroyOfflineRecognizer(impl_->verify_recognizer); /* do not keep 236 MB for nothing */
+    if (impl_->verify_recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->verify_recognizer); /* 236 MB */
     impl_->verify_recognizer = nullptr;
     return false;
   }
+  if (impl_->opt.seibunka && !correction_->SeibunkaOn()) *why = "seibunka: " + correction_->SeibunkaWarning();
   return true;
 #endif
 }
@@ -131,10 +141,11 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
 bool Engine::WantTokens() const { return impl_->opt.llm_context || impl_->opt.correction_suggest; }
 
 void Engine::EmitCorrection(const CorrectionResult& r) {
-  if (r.applied) transcript_.ReplaceText(r.session_t0, r.session_t1, r.original, r.text);
+  if (r.normalized) transcript_.SetNormalized(r.session_t0, r.session_t1, r.text);
+  else if (r.applied) transcript_.ReplaceText(r.session_t0, r.session_t1, r.original, r.text);
   sink_.Batch([&](const EventSink::Deliver& deliver) {
     AsrEvent ev{};
-    ev.type = ASR_EVENT_CORRECTION;
+    ev.type = r.normalized ? ASR_EVENT_NORMALIZED : ASR_EVENT_CORRECTION;
     ev.text = r.text.c_str();
     ev.raw_text = r.original.c_str();
     ev.turn_index = static_cast<int32_t>(r.id);
@@ -398,12 +409,20 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     impl_->provider_used = impl_->provider;
   }
   stats_.provider_used = impl_->provider_used;
-  if (impl_->opt.correction_suggest) {
-    /* before the warnings are published: correction_unavailable is one */
+  if (impl_->opt.correction_suggest || impl_->opt.seibunka) {
+    /* before the warnings are published: correction_unavailable is one.
+     * 正文化 is on by default: when its model / table / llama.cpp is missing
+     * it stays off quietly, unless the host asked for it (seibunka=1). */
+    const std::string opts_s(options);
+    const bool asked_seibunka = opts_s.find("seibunka=1") != std::string::npos ||
+                                opts_s.find("seibunka=true") != std::string::npos;
     std::string why;
     if (!InitCorrection(R(CorrectionModelPath(impl_->opt.correction_model)), &why)) {
-      warn += "correction_unavailable: " + why + "; ";
+      if (impl_->opt.correction_suggest) warn += "correction_unavailable: " + why + "; ";
+      else if (asked_seibunka) warn += "seibunka_unavailable: " + why + "; ";
       correction_.reset();
+    } else if (!why.empty() && (asked_seibunka || impl_->opt.correction_suggest)) {
+      warn += "seibunka_unavailable: " + why + "; ";
     }
   }
   {
@@ -533,6 +552,10 @@ EngineStats Engine::StatsSnapshot() const {
     out.correction_applied = correction_->Applied();
     out.correction_suggested = correction_->Suggested();
     out.correction_wall_sec = correction_->WallSec();
+    out.seibunka_normalized = correction_->Normalized();
+    out.correction_cpu_sec = correction_->CpuSec();
+    out.seibunka_active = correction_->SeibunkaOn() ? 1 : 0;
+    out.correction_active = correction_->CorrectionOn() ? 1 : 0;
   }
   return out;
 }

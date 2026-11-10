@@ -22,6 +22,8 @@ struct TranscriptSegmentNative {
   double start = 0.0;
   double end = 0.0;
   std::string text;
+  std::string normalized; /* 正文化 (docs/SEIBUNKA.md) */
+  bool has_normalized = false; /* arrived; an empty 正文 (only an interjection) hides the segment */
   std::string speaker_live;
   std::vector<std::pair<std::string, double>> chars; /* UTF-8 char, abs time */
   bool overlapped = false;
@@ -41,6 +43,8 @@ class TranscriptNative {
   /** An applied correction: the segment [start, end] whose text is @p original
    *  takes @p text (char times are dropped when the length changed). */
   bool ReplaceText(double start, double end, const std::string& original, const std::string& text);
+  /** The 正文 of the segment [start, end]: SRT / VTT / TXT use it, JSON keeps both. */
+  bool SetNormalized(double start, double end, const std::string& text);
   std::string SpeakerOf(const TranscriptSegmentNative& s) const;
   /** fmt: json | srt | vtt | txt (text). false for an unknown format. */
   bool Export(const std::string& fmt, std::string* out) const;

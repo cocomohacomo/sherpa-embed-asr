@@ -186,6 +186,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif path == "/api/voiceprint":
                 self._json(host.set_voiceprint(bool(body.get("on"))))
                 return
+            elif path == "/api/textproc":
+                self._json(host.set_text_options(body))
             elif path == "/api/der-profile":
                 self._json(host.set_der_profile(bool(body.get("on"))))
                 return

@@ -108,6 +108,7 @@ const char* TypeName(AsrEventType t) {
     case ASR_EVENT_OVERLAP: return "overlap";
     case ASR_EVENT_RELABEL: return "relabel";
     case ASR_EVENT_CORRECTION: return "correction";
+    case ASR_EVENT_NORMALIZED: return "normalized";
     default: break;
   }
   return "unknown";

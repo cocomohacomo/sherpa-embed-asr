@@ -49,6 +49,10 @@ struct EngineStats {
   int64_t correction_applied = 0;
   int64_t correction_suggested = 0;
   double correction_wall_sec = 0.0; /* worker wall, off the ASR path */
+  int64_t seibunka_normalized = 0;  /* finals given their 正文 */
+  double correction_cpu_sec = 0.0;  /* worker CPU (its wall includes waiting at idle priority) */
+  int32_t seibunka_active = 0;      /* 正文化 runs (model + table + llama.cpp found) */
+  int32_t correction_active = 0;    /* context correction runs */
   /* Phase 21 P4: segmentation-3.0 calls vs no-change skips */
   int64_t seg_calls = 0;
   int64_t seg_skips = 0;

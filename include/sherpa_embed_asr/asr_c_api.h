@@ -61,7 +61,17 @@ typedef enum AsrEventType {
                               correction id, t0_unix / t1_unix = the final;
                               correction_applied says whether the library
                               decided it or offers it to the user.
-                              docs/LFM_CORRECTION.md */
+                              docs/LFM_CORRECTION.md */,
+  ASR_EVENT_NORMALIZED = 12 /* 正文化 of a final (option seibunka, default on
+                              when its model and table exist; docs/SEIBUNKA.md):
+                              text = the written-style text, raw_text = the
+                              final (after an applied correction), t0_unix /
+                              t1_unix = the final, correction_options = JSON
+                              {"applied":[{"from","to","gain"}],
+                              "suggestions":[...]} — suggestions are rarer
+                              spellings left for the user. Only listed fillers
+                              are removed; no word is added, reordered or
+                              paraphrased. Transcript exports use this text. */
 } AsrEventType;
 
 /*

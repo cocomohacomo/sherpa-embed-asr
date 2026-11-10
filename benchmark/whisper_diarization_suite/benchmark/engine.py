@@ -84,6 +84,7 @@ def default_pipeline_factory(
     enable_diarization: bool | None = None,
     enable_voiceprint: bool | None = None,
     der_profile: bool | None = None,
+    text_options: dict | None = None,
 ) -> RealtimePipeline:
     """sherpa-embed-asr 既定: JA Zipformer (+ OpenVINO EP when available).
 
@@ -97,6 +98,7 @@ def default_pipeline_factory(
         enable_diarization=enable_diarization,
         enable_voiceprint=enable_voiceprint,
         der_profile=der_profile,
+        text_options=text_options,
     )
 
 
@@ -204,6 +206,9 @@ class EngineHost:
         self._diarization = diarization
         self._voiceprint = voiceprint
         self._der_profile = der_profile
+        # 正文化 / 文脈補正 / 語の再投入 / 欠落ガード (C++ engine's text worker);
+        # None = the pipeline's defaults (正文化 on, the rest off)
+        self._text_options: dict | None = None
         if self._voiceprint:
             self._diarization = True
         self._stream_factory = stream_factory
@@ -430,6 +435,32 @@ class EngineHost:
             "diarization": bool(self._diarization),
         }
 
+    @property
+    def text_options_switchable(self) -> bool:
+        return _accepts(self._pipeline_factory, "text_options")
+
+    def set_text_options(self, options: Mapping[str, Any]) -> dict[str, Any]:
+        """正文化などテキスト処理の ON / OFF を変えてエンジンを読み直す。"""
+        if not self.text_options_switchable:
+            raise BusyError("このエンジンはテキスト処理の切り替えに対応していません。")
+        keys = ("seibunka", "correction", "session_terms", "deletion_guard")
+        with self._lock:
+            self._refuse_if_transcribing()
+            if self._switching or (self._loading is not None and not self._loading.done()):
+                raise BusyError("モデルを読み込んでいます。終わってから切り替えてください。")
+            current = dict(self._text_options or {})
+            for key in keys:
+                if key in options:
+                    current[key] = bool(options[key])
+            self._text_options = current
+            device = self._device
+        labels = {"seibunka": "正文化", "correction": "文脈補正", "session_terms": "語の再投入",
+                  "deletion_guard": "欠落ガード"}
+        summary = "・".join(f"{labels[k]} {'ON' if v else 'OFF'}" for k, v in current.items())
+        self._event("textproc", f"テキスト処理（{summary}）で読み直します。", "benchmark")
+        self.load(device)
+        return {"ok": True, "text_options": current}
+
     def set_der_profile(self, on: bool) -> dict[str, Any]:
         """Phase 20 会議向け閾値（change 0.40 / absorb 0.08）で読み直す。"""
         if not self.der_profile_switchable:
@@ -472,6 +503,8 @@ class EngineHost:
             self._pipeline_factory, "der_profile"
         ):
             kwargs["der_profile"] = self._der_profile
+        if self._text_options is not None and _accepts(self._pipeline_factory, "text_options"):
+            kwargs["text_options"] = dict(self._text_options)
         return kwargs
 
     def _switch(self, old: RealtimePipeline | None, device: str) -> None:
@@ -1281,6 +1314,9 @@ class EngineHost:
                     "voiceprint_switchable": self.voiceprint_switchable,
                     "der_profile": self._der_profile,
                     "der_profile_switchable": self.der_profile_switchable,
+                    "text_options_switchable": self.text_options_switchable,
+                    "text_options": None if pipeline is None else dict(getattr(pipeline, "text_options", {}) or {}),
+                    "textproc": None if pipeline is None else dict(getattr(pipeline, "textproc_info", {}) or {}),
                     "engine_kind": None
                     if pipeline is None
                     else getattr(pipeline, "engine_kind", None),

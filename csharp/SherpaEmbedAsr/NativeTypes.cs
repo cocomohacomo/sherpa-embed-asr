@@ -22,6 +22,8 @@ public enum AsrEventType
     /// <summary>Option correction_suggest=1: Text = LLM suggestion, RawText = recognized
     /// text, TurnIndex = suggestion id. Never applied; show it for the user to accept.</summary>
     Correction = 11,
+    /// <summary>正文化 of a final: Text = written style, RawText = the final, CorrectionOptions = edits JSON.</summary>
+    Normalized = 12,
 }
 
 /// <summary>Async LLM polish levels (off Zipformer hot path).</summary>

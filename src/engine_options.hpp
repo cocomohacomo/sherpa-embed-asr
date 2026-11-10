@@ -90,7 +90,13 @@ struct EngineOptionsNative {
   float correction_hotword_score{};   /* boost of the candidates in the re-decode */
   double correction_comma_delta{};    /* drop 、 when LL(with) - LL(without) <= this; 0 = off */
   bool correction_repack{};
-  int32_t correction_session_terms{}; /* session term pool fed back as hotwords; 0 = off */           /* llama.cpp weight repacking (faster, +~185 MB) */
+  int32_t correction_session_terms{}; /* session term pool fed back as hotwords; 0 = off */
+  /* 正文化 (docs/SEIBUNKA.md): default on when model + table + llama.cpp exist */
+  bool seibunka{};
+  int32_t seibunka_window{};
+  double seibunka_margin{};
+  bool seibunka_fillers{};
+  std::string seibunka_dict{};           /* llama.cpp weight repacking (faster, +~185 MB) */
   /* python parallel_workers: 1 = finals on the caller's thread (push_pcm
    * returns after them); anything else = one worker thread makes them in
    * stream order (push_pcm returns at once, partials skip while finals

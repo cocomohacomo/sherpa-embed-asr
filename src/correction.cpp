@@ -14,9 +14,36 @@
 
 #include "sherpa_embed_asr/textpost.hpp"
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <pthread.h>
+#include <sched.h>
+#include <time.h>
+#endif
+
 namespace sherpa_embed_asr {
 
 namespace {
+/* CPU time of the calling thread (the worker runs at idle priority, so its
+ * wall time includes waiting for the ASR) */
+double ThreadCpuSec() {
+#if defined(_WIN32)
+  FILETIME c, e, k, u;
+  if (!GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u)) return 0.0;
+  const auto t = [](const FILETIME& f) {
+    return static_cast<double>((static_cast<uint64_t>(f.dwHighDateTime) << 32) | f.dwLowDateTime) * 1e-7;
+  };
+  return t(k) + t(u);
+#else
+  timespec ts{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+  return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1e-9;
+#endif
+}
 bool IsMark(char32_t c) { return c == U'、' || c == U'。' || c == U'？' || c == U'！'; }
 }  // namespace
 
@@ -31,6 +58,18 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
   hooks_ = std::move(hooks);
   /* one thread: the correction stays off the ASR cores as much as possible */
   if (!scorer_.Load(model, 1, p_.repack, err)) return false;
+  if (p_.seibunka) {
+    if (dict_.Load(p_.seibunka_dict)) {
+      seibunka_.Init(p_.sb, &dict_);
+    } else {
+      seibunka_warning_ = "kana-kanji table not found: " + p_.seibunka_dict;
+      p_.seibunka = false;
+    }
+  }
+  if (!p_.correction && !p_.seibunka) {
+    if (err) *err = seibunka_warning_;
+    return false;
+  }
   stop_ = false;
   thread_ = std::thread([this] { Main(); });
   return true;
@@ -65,6 +104,7 @@ int64_t CorrectionRuntime::Pending() {
 void CorrectionRuntime::ClearSession() {
   std::lock_guard<std::mutex> lock(mu_);
   terms_.clear();
+  clear_window_ = true; /* the worker drops the 正文化 window before its next final */
 }
 
 std::vector<std::string> CorrectionRuntime::SessionTerms() {
@@ -78,6 +118,14 @@ void CorrectionRuntime::Wait() {
 }
 
 void CorrectionRuntime::Main() {
+  /* below the ASR: the text worker catches up in the gaps, the finals never
+   * wait for it (measured: a normal-priority worker slowed the ASR by ~50 %) */
+#if defined(_WIN32)
+  SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+#elif defined(__linux__)
+  sched_param sp{};
+  pthread_setschedparam(pthread_self(), SCHED_IDLE, &sp);
+#endif
   for (;;) {
     CorrectionJob job;
     {
@@ -90,14 +138,16 @@ void CorrectionRuntime::Main() {
     }
     std::vector<CorrectionResult> out;
     const auto w0 = std::chrono::steady_clock::now();
+    const double c0 = ThreadCpuSec();
     try {
       out = Process(job);
     } catch (...) {
       out.clear(); /* a failed correction must never take the engine down */
     }
     wall_us_ += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - w0).count();
+    cpu_us_ += static_cast<int64_t>((ThreadCpuSec() - c0) * 1e6);
     for (const CorrectionResult& r : out) {
-      ++(r.applied ? applied_ : suggested_);
+      ++(r.normalized ? normalized_ : r.applied ? applied_ : suggested_);
       if (hooks_.emit && !stop_) hooks_.emit(r);
     }
     {
@@ -160,6 +210,32 @@ std::string CorrectionRuntime::DropCommas(const std::string& text) {
 }
 
 std::vector<CorrectionResult> CorrectionRuntime::Process(const CorrectionJob& job) {
+  std::vector<CorrectionResult> out;
+  std::string text = job.text;
+  if (p_.correction) {
+    out = ProcessCorrection(job);
+    for (const CorrectionResult& r : out)
+      if (r.applied) text = r.text; /* 正文化 starts from the decided text */
+  }
+  if (p_.seibunka) {
+    if (clear_window_.exchange(false)) seibunka_.ClearSession();
+    const SeibunkaOutput s = seibunka_.Normalize(text, &scorer_);
+    CorrectionResult r;
+    r.normalized = true;
+    r.id = job.id;
+    r.original = text;
+    r.text = s.text;
+    r.t0_unix = job.t0_unix;
+    r.t1_unix = job.t1_unix;
+    r.session_t0 = job.session_t0;
+    r.session_t1 = job.session_t1;
+    r.options_json = SeibunkaEditsJson(s);
+    out.push_back(std::move(r));
+  }
+  return out;
+}
+
+std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const CorrectionJob& job) {
   std::vector<CorrectionResult> out;
   std::vector<double> lps;
   const std::u32string plain = TokenChars(job.tokens, &lps);

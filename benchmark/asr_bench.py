@@ -152,7 +152,20 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="辞書の用語をデコーダで優先する強さ（既定 4。用語の長さで自動調整、0 = 置換のみ）",
     )
+    parser.add_argument("--no-seibunka", action="store_true",
+                        help="正文化 OFF（既定 ON。C++ エンジン・llama.cpp・models/lfm・models/seibunka が必要）")
+    parser.add_argument("--correction", action="store_true", help="文脈補正 ON（LFM2.5 で聞き直して選ぶ）")
+    parser.add_argument("--session-terms", action="store_true", help="会議の語の再投入 ON（文脈補正を含む）")
+    parser.add_argument("--deletion-guard", action="store_true", help="欠落ガード ON（句が消えた確定をデコードし直す）")
     args = parser.parse_args(argv)
+    # text worker settings → env (zipformer_pipeline.resolve_text_options); the
+    # screen can change them later
+    if args.no_seibunka:
+        os.environ["ASR_SEIBUNKA"] = "0"
+    for flag, env in ((args.correction, "ASR_CORRECTION"), (args.session_terms, "ASR_SESSION_TERMS"),
+                      (args.deletion_guard, "ASR_DELETION_GUARD")):
+        if flag:
+            os.environ[env] = "1"
 
     device = str(args.asr_device).upper()
     from zipformer_pipeline import zipformer_pipeline_factory
@@ -203,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         enable_diarization: bool | None = None,
         enable_voiceprint: bool | None = None,
         der_profile: bool | None = None,
+        text_options: dict | None = None,
     ):
         on = enable_dia if enable_diarization is None else enable_diarization
         vp = enable_vp if enable_voiceprint is None else enable_voiceprint
@@ -212,6 +226,7 @@ def main(argv: list[str] | None = None) -> int:
             enable_diarization=on,
             enable_voiceprint=vp,
             der_profile=der,
+            text_options=text_options,
         )
 
     host = EngineHost(

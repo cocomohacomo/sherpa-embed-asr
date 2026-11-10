@@ -18,6 +18,7 @@
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "stream_cuts.hpp"
 #include "sherpa_embed_asr/correction.hpp"
+#include "sherpa_embed_asr/seibunka.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
 
 using namespace sherpa_embed_asr;
@@ -243,7 +244,38 @@ static void TestCorrectionHelpers() {
         "[{\"text\":\"a\\\"b\",\"prob\":0.2500},{\"text\":\"c\",\"prob\":0.7500}]");
 }
 
+static void TestSeibunkaRules() {
+  /* fillers: interjection-only sentences go, demonstratives stay */
+  CHECK(RemoveFillers(u8"まあ。あの森に行った。") == u8"あの森に行った。");
+  CHECK(RemoveFillers(u8"えっ、本当？") == u8"本当？");
+  CHECK(RemoveFillers(u8"えーと会議は3時から。") == u8"会議は3時から。");
+  CHECK(RemoveFillers(u8"お茶を飲む。") == u8"お茶を飲む。");      /* お + word: not a filler */
+  CHECK(RemoveFillers(u8"おっと、危ない。") == u8"危ない。");
+  CHECK(RemoveFillers(u8"うん、今月10日。") == u8"うん、今月10日。");   /* an answer: meaning, kept */
+  CHECK(RemoveFillers(u8"さあ、わからない。") == u8"さあ、わからない。");
+  CHECK(RemoveFillers(u8"今日はいい天気。") == u8"今日はいい天気。");
+  CHECK(KeepKana(U"こと") && KeepKana(U"する") && !KeepKana(U"かいぎ"));
+  /* table lines: kanji + okurigana that ends the reading, near the best cost */
+  auto e = KanaKanjiDict::ParseLine(U"さんぽ", "散歩:4074,散ぽ:9754");
+  CHECK(e.size() == 1 && e[0].surface == U"散歩");                      /* 散ぽ: 5680 rarer */
+  e = KanaKanjiDict::ParseLine(U"たのしい", "楽しい:3000,愉しい:5000,楽い:6000,たの死い:3100");
+  CHECK(e.size() == 2 && e[0].surface == U"楽しい" && e[1].surface == U"愉しい"); /* 楽い: rarer; たの死い: not kanji-first */
+  e = KanaKanjiDict::ParseLine(U"いく", "行く:119,行:200");
+  CHECK(e.size() == 2);
+  e = KanaKanjiDict::ParseLine(U"かう", "買う:3000,買え:3100");
+  CHECK(e.size() == 1 && e[0].surface == U"買う");                       /* okurigana え does not end かう */
+  e = KanaKanjiDict::ParseLine(U"ひきょう", "卑怯:4784,秘境:5479");
+  CHECK(e.size() == 2 && e[0].surface == U"卑怯");                      /* most common first */
+  /* the JSON of edits */
+  SeibunkaOutput o;
+  o.applied.push_back({u8"ざんしん", u8"斬新", 20.5});
+  o.suggestions.push_back({u8"ひきょう", u8"秘境", 3.0});
+  CHECK(SeibunkaEditsJson(o) == u8"{\"applied\":[{\"from\":\"ざんしん\",\"to\":\"斬新\",\"gain\":20.500}],"
+                                u8"\"suggestions\":[{\"from\":\"ひきょう\",\"to\":\"秘境\",\"gain\":3.000}]}");
+}
+
 int main() {
+  TestSeibunkaRules();
   TestCorrectionHelpers();
   TestQuietFrame();
   TestLowestEnergyFrame();

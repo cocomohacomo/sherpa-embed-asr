@@ -36,6 +36,7 @@
 
 #include "sherpa_embed_asr/decoded.hpp"
 #include "sherpa_embed_asr/lfm_scorer.hpp"
+#include "sherpa_embed_asr/seibunka.hpp"
 
 namespace sherpa_embed_asr {
 
@@ -95,6 +96,11 @@ struct CorrectionParams {
   double term_asr_min = -0.1;    /* a term's mean ASR log-prob at least this */
   double term_lm_max = 6.0;      /* and its mean LFM surprisal at most this */
   float term_score = 1.5f;       /* hotword boost of pool terms */
+  /* stages: correction (detect / re-decode / choose) and 正文化 */
+  bool correction = true;
+  bool seibunka = false;
+  SeibunkaParams sb;
+  std::string seibunka_dict;     /* models/seibunka/kana_kanji.tsv */
 };
 
 struct CorrectionJob {
@@ -116,6 +122,7 @@ struct CorrectionResult {
   double prob = 0.0;
   std::string options_json;
   double t0_unix = 0.0, t1_unix = 0.0, session_t0 = 0.0, session_t1 = 0.0;
+  bool normalized = false; /* 正文化 of the final (ASR_EVENT_NORMALIZED), not a correction */
 };
 
 struct CorrectionHooks {
@@ -148,12 +155,20 @@ class CorrectionRuntime {
   void ClearSession();
   std::vector<std::string> SessionTerms();
   int64_t Applied() const { return applied_; }
+  int64_t Normalized() const { return normalized_; }
+  bool SeibunkaOn() const { return p_.seibunka; }
+  bool CorrectionOn() const { return p_.correction; }
+  /** Why 正文化 is off although asked for ("" when on or not asked). */
+  const std::string& SeibunkaWarning() const { return seibunka_warning_; }
   int64_t Suggested() const { return suggested_; }
   double WallSec() const { return wall_us_ / 1e6; }
-  /** The decision for one final (worker thread; synchronous for tests). */
+  double CpuSec() const { return cpu_us_ / 1e6; }
+  /** The decision for one final (worker thread; synchronous for tests):
+   *  correction results, then the 正文化 of the (corrected) final. */
   std::vector<CorrectionResult> Process(const CorrectionJob& job);
 
  private:
+  std::vector<CorrectionResult> ProcessCorrection(const CorrectionJob& job);
   void Main();
   std::string DropCommas(const std::string& text);
   std::vector<AsrToken> RedecodeOffThread(const std::vector<float>& audio, const std::string& hot);
@@ -166,7 +181,11 @@ class CorrectionRuntime {
   std::deque<CorrectionJob> queue_;
   bool busy_ = false;
   std::atomic<bool> stop_{false};
-  std::atomic<int64_t> applied_{0}, suggested_{0}, wall_us_{0};
+  std::atomic<int64_t> applied_{0}, suggested_{0}, normalized_{0}, wall_us_{0}, cpu_us_{0};
+  KanaKanjiDict dict_;
+  Seibunka seibunka_;          /* worker thread only */
+  std::atomic<bool> clear_window_{false};
+  std::string seibunka_warning_;
   std::deque<std::string> terms_; /* most recent last; guarded by mu_ */
   std::thread thread_;
 };

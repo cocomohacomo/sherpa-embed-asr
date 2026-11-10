@@ -70,6 +70,16 @@ cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" -DLLAMA_CPP_ROOT=/path/to/
 python scripts/prune_lfm_vocab.py models/lfm/LFM2.5-230M-Q8_0.gguf models/lfm/LFM2.5-230M-ja-Q8_0.gguf
 ```
 
+正文化 (on by default) also needs the kana-kanji table, built once from the open-source Mozc
+dictionary (license text is written next to it as NOTICE — ship both):
+
+```bash
+python scripts/build_kana_kanji_dict.py --mozc <mozc/src/data/dictionary_oss> --out models/seibunka/kana_kanji.tsv
+```
+
+`python scripts/fetch_text_assets.py` does both steps (download + prune the GGUF, download Mozc +
+build the table, fetch the LFM license) and skips what is already present.
+
 Header and library must be the same llama.cpp version. Ship `llama` / `ggml*` shared libraries next to
 `sherpa_embed_asr`. Without `LLAMA_CPP_ROOT` the build is unchanged and the option reports
 `correction_unavailable` in the init warnings.
@@ -83,11 +93,20 @@ python -m sherpa_embed_asr.harness testdata/fixtures/sample_16k.wav \
   --config configs/asr_default.json --provider cpu
 ```
 
-## 配布セット
+## 配布セット（スタンドアロン）
 
 ```bash
-./scripts/pack_distro.sh
-# → dist/sherpa-embed-asr/{bin,include,configs,python,benchmark,docs,scripts,models}
+SHERPA_ONNX_ROOT=<sherpa-onnx> LLAMA_CPP_ROOT=<llama.cpp> ./scripts/pack_distro.sh
+# → dist/sherpa-embed-asr/ と dist/sherpa-embed-asr-<ver>-linux-<arch>.tar.gz
 ```
 
-Windows: `scripts/windows/pack_distro.ps1` from `D:\DX\sherpa-embed-asr`.
+- ライブラリ・CLI・C# バインディングに加え、**モデル一式**（ASR・VAD・話者分離・LFM2.5-230M-ja・かな漢字表）を
+  集めて同梱する。足りないモデルは `scripts/fetch_models.sh` / `scripts/fetch_text_assets.py` で取得する。
+- llama.cpp / ggml の共有ライブラリは `lib/` に置く（`$ORIGIN` で解決）。`LLAMA_CPP_ROOT` が無いと正文化は無効の配布物になる
+  （未指定で `.cache/llama_sdk` があればそれを使う）。
+- **`runtime/python/`** に再配置可能な CPython 3.11（python-build-standalone）とベンチマークの依存を入れる。
+  展開して `./asr-bench.sh` でブラウザ版が起動する（システムの Python は不要）。`asr-bench-console.sh` はコンソール版。
+- 最後に `benchmark/smoke_engine.py --expect-seibunka` で、展開した配布物が C++ エンジンで認識し、正文化が動くことを確かめる。
+- オプション: `--no-models`、`--no-runtime`（システムの python3 を使う）、`--no-fetch`（取得しない）、`--out DIR`。
+
+Windows: `scripts/windows/pack_distro.ps1 -LlamaCppRoot <llama.cpp>`（埋め込み CPython ＋ `.cmd` ランチャー、同じモデル一式）。

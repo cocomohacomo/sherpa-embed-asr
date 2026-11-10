@@ -16,6 +16,39 @@ cd dist\sherpa-embed-asr
 .\asr-bench.cmd                 # ウィンドウ（wx 無ければコンソール）
 ```
 
+## 起動（Linux / 配布セット）
+
+`scripts/pack_distro.sh` の tar.gz には **再配置可能な CPython**（`runtime/python/`）と依存、モデル一式
+（ASR・VAD・LFM2.5-230M-ja・かな漢字表）が入っています。展開したらそのまま:
+
+```bash
+tar xzf sherpa-embed-asr-*-linux-x86_64.tar.gz
+cd sherpa-embed-asr
+./asr-bench.sh                  # ブラウザ版（http://127.0.0.1:8765 を開く）
+./asr-bench-console.sh          # コンソール版
+```
+
+マイク入力には PortAudio（`libportaudio2`）が必要です。
+
+## テキスト処理（正文化・文脈補正・語の再投入・欠落ガード）
+
+C++ エンジンのバックグラウンドで LFM2.5-230M（プロセス内 llama.cpp）が動きます。ASR の速度には影響しません。
+
+| 機能 | 既定 | 内容 | 起動オプション / 環境変数 |
+|---|---|---|---|
+| 正文化 | ON | 意味のないフィラーの除去と、同じ読みの漢字表記への変換（[docs/SEIBUNKA.md](../docs/SEIBUNKA.md)） | `--no-seibunka` / `ASR_SEIBUNKA=0` |
+| 文脈補正 | OFF | 確定文の候補を LFM で選び直す（[docs/LFM_CORRECTION.md](../docs/LFM_CORRECTION.md)） | `--correction` / `ASR_CORRECTION=1` |
+| 語の再投入 | OFF | 会話に出た語を以降の補正の候補に入れる（補正も ON になる） | `--session-terms` / `ASR_SESSION_TERMS=1` |
+| 欠落ガード | OFF | 速すぎる確定（語の欠落の疑い）を再デコードする | `--deletion-guard` / `ASR_DELETION_GUARD=1` |
+
+- 「環境」タブの **テキスト処理** で実行中に切り替えられます（エンジンを読み直します）。モデルや llama.cpp が無い配布物では灰色表示になります。
+- ファイル・リアルタイムの文字起こしは **正文 / 原文** を切り替えて表示できます。
+  - 補正された文には「補正」の印が付きます。
+  - 自動で書き換えなかった候補は「提案:」として表示します。
+  - 間投詞だけの文は正文では省略します。
+  - 原文はマウスを重ねると見られます。
+- ファイルの結果は **コピー / TXT 保存 / SRT 保存** できます（表示中の正文 / 原文のどちらか）。
+
 開発ツリーから動かす場合:
 
 ```powershell
@@ -46,6 +79,8 @@ C:\py311\python.exe -m pip install sounddevice
 | `whisper_diarization_suite/benchmark/` | suite UI（engine/gui/console/server） |
 | `whisper_diarization_suite/*.py` | suite 依存の薄いシム |
 | `launchers/*.cmd` | 配布ルート用。共通の環境設定（モデルパス・同梱 Python）は `_resolve_root.cmd` |
+| `launchers/*.sh` | Linux / macOS 用（同梱 `runtime/python` を優先） |
+| `smoke_engine.py` | 画面なしの動作確認（`--expect-seibunka` で正文化も確認） |
 | `run_benchmark.py` / `.ps1` | 軽量 RTF CLI（`compare.json` / `.csv` / `report.html`。既定 CPU） |
 | `ui/static/index.html` | `compare.json` のオフラインビューア |
 | `licenses/` | MIT / Silero / 第三者注意 |
@@ -60,6 +95,8 @@ C:\py311\python.exe -m pip install sounddevice
 - Silero VAD: **MIT**
 - 3D-Speaker embedding（任意・opt-in）: `licenses/3dspeaker.NOTICE.txt`（Apache-2.0 系）
 - suite pyannote 系 ONNX は本製品に不要（使う場合のみ CC BY 4.0）
+- LFM2.5-230M: **LFM Open License v1.0**（`licenses/LFM_Open_License_v1.0.txt`。商用利用に条件あり）
+- かな漢字表: Mozc OSS 辞書由来（`licenses/mozc_dictionary_oss.NOTICE.txt`）
 - **CC BY-NC の samples/ は同梱しない**
 
 ## ファイル文字起こし（入力音声）

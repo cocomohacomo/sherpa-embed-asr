@@ -242,7 +242,72 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
         speech_t0=speech_t0,
         speech_t1=speech_t1,
         engine_speaker=engine_spk,
+        unix_t0=None if ev.get("t0_unix") is None else float(ev["t0_unix"]),
     )
+
+
+# Text processing on the C++ engine's text worker (docs/SEIBUNKA.md,
+# docs/LFM_CORRECTION.md, docs/CER_TARGET.md). seibunka follows the library
+# default (on); the others are opt-in. Env ASR_SEIBUNKA / ASR_CORRECTION /
+# ASR_SESSION_TERMS / ASR_DELETION_GUARD (1/0) override the defaults.
+TEXT_OPTION_DEFAULTS = {"seibunka": True, "correction": False, "session_terms": False, "deletion_guard": False}
+_TEXT_ENV = {"seibunka": "ASR_SEIBUNKA", "correction": "ASR_CORRECTION",
+             "session_terms": "ASR_SESSION_TERMS", "deletion_guard": "ASR_DELETION_GUARD"}
+
+
+def resolve_text_options(given: dict | None = None) -> dict[str, bool]:
+    out = dict(TEXT_OPTION_DEFAULTS)
+    for key, env in _TEXT_ENV.items():
+        val = os.environ.get(env, "").strip().lower()
+        if val:
+            out[key] = val in ("1", "true", "yes", "on")
+    for key, val in (given or {}).items():
+        if key in out and val is not None:
+            out[key] = bool(val)
+    if out["session_terms"]:
+        out["correction"] = True  # the terms feed the correction's re-decode
+    return out
+
+
+def native_text_options(opts: dict[str, bool]) -> str:
+    """The C++ options string of the text worker settings."""
+    parts = [f"seibunka={1 if opts['seibunka'] else 0}"]
+    if opts["correction"]:
+        parts.append("correction_suggest=1")
+    if opts["session_terms"]:
+        parts.append("correction_session_terms=100")
+    if opts["deletion_guard"]:
+        parts += ["asr_redecode_gap_sec=1.2", "asr_redecode_min_cps=3"]
+    return ";".join(parts)
+
+
+def apply_text_event(ev: dict, by_unix: dict) -> bool:
+    """A ``normalized`` / ``correction`` event onto its final's segment (matched
+    by the final's unix start). True when a segment changed."""
+    kind = ev.get("type")
+    key = ev.get("t0_unix")
+    seg = by_unix.get(None if key is None else round(float(key), 3))
+    if seg is None:
+        return False
+    if kind == "correction":
+        if ev.get("applied"):
+            if seg.raw_text is None:
+                seg.raw_text = seg.text
+            seg.text = str(ev.get("text") or seg.text)
+            seg.corrected = True
+        else:
+            seg.suggestions.append({"kind": "correction", "to": str(ev.get("text") or ""),
+                                    "prob": float(ev.get("prob") or 0.0)})
+        return True
+    if kind == "normalized":
+        if seg.raw_text is None:
+            seg.raw_text = seg.text
+        seg.text = str(ev.get("text") or "")
+        edits = ev.get("edits") or {}
+        for e in edits.get("suggestions", []) or []:
+            seg.suggestions.append({"kind": "seibunka", "from": e.get("from"), "to": e.get("to")})
+        return True
+    return False
 
 
 class _SpeakerNames:
@@ -335,8 +400,13 @@ class ZipformerRealtimePipeline:
         der_profile: bool | None = None,
         dictionary: str | Path | None = None,
         hotwords_score: float | None = None,
+        text_options: dict | None = None,
     ) -> None:
         self._requested = (device or "AUTO").upper()
+        self.text_options = resolve_text_options(text_options)
+        # what the loaded engine actually runs (model / table / llama.cpp found)
+        self.textproc_info: dict[str, Any] = {"native": False, "seibunka": False, "correction": False}
+        self._live_by_unix: dict = {}
         self.asr_device = self._requested
         self.ready = False
         self.loading = False
@@ -458,7 +528,8 @@ class ZipformerRealtimePipeline:
                 if kind == "native":
                     from sherpa_embed_asr.native_engine import NativeStreamingAsr
 
-                    engine = NativeStreamingAsr(cfg, on_event=self._on_live_event, root=self._root)
+                    engine = NativeStreamingAsr(cfg, on_event=self._on_live_event, root=self._root,
+                                                native_options=native_text_options(self.text_options))
                 else:
                     engine = SimulateStreamingAsr(
                         config=cfg, on_event=self._on_live_event
@@ -480,6 +551,21 @@ class ZipformerRealtimePipeline:
                     engine.close()
                     raise
                 engine.on_event = prev_cb
+                native = hasattr(engine, "text_status")
+                status = engine.text_status() if native else {}
+                self.textproc_info = {"native": native,
+                                      "seibunka": bool(status.get("seibunka")),
+                                      "correction": bool(status.get("correction")),
+                                      "deletion_guard": bool(self.text_options["deletion_guard"] and native)}
+                missing = [k for k in ("seibunka", "correction") if self.text_options[k] and not self.textproc_info[k]]
+                on = [n for k, n in (("seibunka", "正文化"), ("correction", "文脈補正")) if self.textproc_info[k]]
+                if on:
+                    self._emit("textproc", "テキスト処理 ON: " + "・".join(on) + "（LFM2.5-230M、プロセス内）")
+                if missing:
+                    self._emit("textproc_unavailable",
+                               "テキスト処理を使えません（" + "・".join(
+                                   {"seibunka": "正文化", "correction": "文脈補正"}[k] for k in missing) +
+                               "）: llama.cpp 入りの C++ エンジンと models/lfm・models/seibunka が必要です。")
                 self.dictionary_info = describe_dictionary(
                     dict_path, getattr(engine, "_hotwords", ""), dict_errors[0] if dict_errors else ""
                 )
@@ -588,10 +674,17 @@ class ZipformerRealtimePipeline:
                 if _apply_live_relabel(self._live_track, list(ev.get("segments") or []), self._live_names):
                     self.relabel_rev += 1
             return
+        if kind in ("normalized", "correction"):
+            with self._live_lock:
+                if apply_text_event(ev, self._live_by_unix):
+                    self.relabel_rev += 1  # the screen fetches the transcript again
+            return
         if kind != "final":
             return
         seg = segment_from_final_event(ev)
         with self._live_lock:
+            if seg.unix_t0 is not None:
+                self._live_by_unix[round(seg.unix_t0, 3)] = seg
             raw = seg.engine_speaker or seg.speaker
             shown = seg.speaker_name or self._live_names(raw)
             seg.speaker = shown
@@ -813,12 +906,20 @@ class ZipformerRealtimePipeline:
                 }
             )
 
+        by_unix: dict = {}
+
         def on_event(ev: dict) -> None:
             kind = ev.get("type")
             if control is not None and control.cancelled:
                 return  # finals still queued in the engine: discarded
+            if kind in ("normalized", "correction"):
+                if apply_text_event(ev, by_unix):
+                    _notify("text", "", 0.0, 0.0)
+                return
             if kind == "final":
                 seg = segment_from_final_event(ev)
+                if seg.unix_t0 is not None:
+                    by_unix[round(seg.unix_t0, 3)] = seg
                 raw_id = seg.engine_speaker or seg.speaker
                 seg.speaker = seg.speaker_name or names(raw_id)
                 track.append(
@@ -879,6 +980,11 @@ class ZipformerRealtimePipeline:
                 self._reset_speakers(engine)
             else:
                 engine.flush()
+                # 正文 / corrections come from the text worker after the finals:
+                # wait for them before the handler goes back to the live path
+                if hasattr(engine, "wait_text") and (self.textproc_info.get("seibunka")
+                                                      or self.textproc_info.get("correction")):
+                    engine.wait_text(timeout=max(30.0, 0.5 * fed / 16000.0))
         finally:
             # Always restore live handler (flush() also resets PCM state).
             engine.on_event = previous or self._on_live_event
@@ -1307,6 +1413,7 @@ def zipformer_pipeline_factory(
     der_profile: bool | None = None,
     dictionary: str | Path | None = None,
     hotwords_score: float | None = None,
+    text_options: dict | None = None,
 ) -> ZipformerRealtimePipeline:
     """Drop-in EngineHost pipeline_factory.
 
@@ -1324,6 +1431,7 @@ def zipformer_pipeline_factory(
         der_profile=der_profile,
         dictionary=dictionary,
         hotwords_score=hotwords_score,
+        text_options=text_options,
     )
 
 

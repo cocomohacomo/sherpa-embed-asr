@@ -28,6 +28,11 @@ class MergedTurn:
     speaker_status: str | None = None
     speaker_name: str | None = None
     speaker_enrolled: bool = False
+    # text worker: the recognized text (before 正文化 / correction), edits
+    # left for the user, and whether a correction was applied
+    raw_text: str = ""
+    suggestions: list[dict[str, Any]] = field(default_factory=list)
+    corrected: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -52,6 +57,9 @@ class SpeakerTurnMerger:
             "speaker_enrolled": segment.speaker_enrolled,
             "speech_t0": segment.speech_t0,
             "speech_t1": segment.speech_t1,
+            "raw_text": segment.raw_text if segment.raw_text is not None else segment.text,
+            "suggestions": list(segment.suggestions),
+            "corrected": bool(segment.corrected),
         }
         same_speaker = bool(self.turns) and self.turns[-1].speaker == spk
         if spk is None and not self.options.merge_unknown:
@@ -67,6 +75,9 @@ class SpeakerTurnMerger:
             last = self.turns[-1]
             last.end = segment.end
             last.text = (last.text + segment.text).strip()
+            last.raw_text = (last.raw_text + part["raw_text"]).strip()
+            last.suggestions.extend(part["suggestions"])
+            last.corrected = last.corrected or part["corrected"]
             last.parts.append(part)
             _promote_turn_identity(last, segment)
             self.open_index = len(self.turns) - 1
@@ -81,6 +92,9 @@ class SpeakerTurnMerger:
                 speaker_status=segment.speaker_status,
                 speaker_name=segment.speaker_name,
                 speaker_enrolled=bool(segment.speaker_enrolled),
+                raw_text=part["raw_text"],
+                suggestions=list(part["suggestions"]),
+                corrected=part["corrected"],
             )
         )
         self.open_index = len(self.turns) - 1
