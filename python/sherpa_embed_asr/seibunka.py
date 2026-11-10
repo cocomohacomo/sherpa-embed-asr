@@ -1,0 +1,295 @@
+"""Constrained 正文化 (prototype, docs/SEIBUNKA.md §5).
+
+Accumulated ASR finals go in one at a time; each comes out normalized. The
+text may change only by
+
+1. **rules** — sentence-initial fillers / interjections from a word list
+   (and sentences that are only one), kanji numerals -> digits;
+2. **LLM-proposed spelling edits** — the model (LFM2.5 instruct GGUF via
+   llama-cpp-python) reads a sliding window of the previous normalized
+   sentences (context, read only) and the target sentence, and answers
+   only with ``元の表記→新しい表記`` lines (or なし). It never writes the
+   sentence. Every edit is checked before it is applied:
+
+   * the source occurs in the target sentence;
+   * both sides are short (<= 8 chars), non-empty, without punctuation;
+   * **the reading is unchanged** (kana reading by pykakasi; long-vowel
+     marks ignored): ほんとう→本当 passes, 本当→真実 / 会議→打ち合わせ /
+     a deletion / an addition do not.
+
+   So a deletion, paraphrase, reordering or style change cannot get
+   through, whatever the model writes. Rejected edits are counted by
+   reason.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter, deque
+from dataclasses import dataclass, field
+from typing import Optional
+
+FILLERS = sorted(("えー えーと えっと えっ ええ え あのー あの あー ああ あっ あ うーん うん うわっ うわ うお おお おっ "
+                  "まあ まぁ そのー ほら ねえ ねぇ わあ わぁ ワオ ほう ほぉ ふふ フフ ウフフ ハハッ フッ チッ げっ さあ").split(),
+                 key=len, reverse=True)
+# grammatical words / common verbs kept in kana (written style keeps them so)
+KANA_KEEP = set("""する して した します しない いる いた います ある あった あります ない なかった なく こと もの とき
+ため ところ です でした ます ました よう そう これ それ あれ どれ ここ そこ どこ なに なん だれ いつ くる きた いう いって
+いった なる なった なって できる できた みる みた みて いく いった いき おく くれ くれる もらう あげる ほう ほど など まで
+から ので のに けど けれど けれども でも だけ しか ばかり くらい ぐらい ずつ さん くん ちゃん たち ども かた ごと ちょっと
+すごく とても もう まだ また よく いい よい ちゃんと やっぱり やはり たぶん きっと""".split())
+SENT = re.compile(r"[^。？！]+[。？！]?")
+PUNCT = set("、。？！!?,.・「」『』（）() 　")
+
+SYSTEM = (
+    "あなたは日本語の書き起こしの表記統一担当です。【対象文】の表記だけを直します。\n"
+    "規則:\n"
+    "1. 直してよいのは、読みを変えずに書き方だけを変える置き換えだけです"
+    "（例: ほんとう→本当、きょう→今日、かいぎ→会議、ヨロシク→よろしく）。\n"
+    "2. 読みが変わる置き換え、語の削除、語の追加、言い換え、語順の変更、文体の変更、要約は禁止です。\n"
+    "3. 【文脈】で使われている書き方があれば、それに揃えます。\n"
+    "4. 【文脈】は直しません。読むだけです。\n"
+    "5. 元の表記は【対象文】に書かれている文字列をそのまま写します。【文脈】の語は書きません。\n"
+    "6. 新しい表記は、元の表記とまったく同じ読みでなければなりません。迷ったら直しません。\n"
+    "7. 直す箇所が無ければ「なし」とだけ出力します。\n"
+    "出力: 1行に1つ「元の表記→新しい表記」。説明は書きません。"
+)
+FEW_SHOT = [
+    ("【文脈】\n来週の会議は本当に大事です。\n【対象文】\nほんとうに、かいぎの準備はできていますか。",
+     "ほんとう→本当\nかいぎ→会議"),
+    ("【文脈】\n（なし）\n【対象文】\n今日はいい天気ですね。", "なし"),
+    ("【文脈】\n会議は3時からです。\n【対象文】\nきょうはさんぽにいきます。", "きょう→今日\nさんぽ→散歩"),
+    ("【文脈】\nプロジェクトの進捗を確認します。\n【対象文】\nぷろじぇくとのスケジュールは、来月までです。",
+     "ぷろじぇくと→プロジェクト"),
+]
+
+
+def _hira(s: str) -> str:
+    return "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in s)
+
+
+_KKS = None
+
+
+def reading(s: str) -> str:
+    """Kana reading (hiragana), long vowels folded (ー and an う after an o/u-row kana)."""
+    global _KKS
+    if _KKS is None:
+        import pykakasi
+
+        _KKS = pykakasi.kakasi()
+    r = _hira("".join(x["hira"] for x in _KKS.convert(s)))
+    out = []
+    for c in r:
+        if c == "ー":
+            continue
+        if c == "う" and out and out[-1] in "おこそとのほもよろごぞどぼぽょうくすつぬふむゆるぐずづぶぷゅ":
+            continue
+        out.append(c)
+    return "".join(out)
+
+
+def apply_rules(text: str) -> str:
+    """Sentence-initial fillers / interjection-only sentences, numerals."""
+    from .textpost import convert_numerals
+
+    out = []
+    for m in SENT.finditer(text):
+        s = m.group(0)
+        body = s.rstrip("。？！")
+        tail = s[len(body):]
+        plain = body.lstrip("、 ")
+        head = next((w for w in FILLERS if plain.startswith(w)), None)
+        if head:
+            rest = plain[len(head):]
+            if not rest.strip("、 "):
+                continue  # only an interjection
+            if rest.startswith("、") or head in ("えーと", "えっと", "あのー", "そのー", "うーん", "えー", "あー"):
+                plain = rest.lstrip("、 ")
+        out.append(plain + tail)
+    return convert_numerals("".join(out), "digits")
+
+
+@dataclass
+class EditStats:
+    proposed: int = 0
+    applied: int = 0
+    rejected: Counter = field(default_factory=Counter)
+
+
+class ConstrainedNormalizer:
+    """feed(final) -> normalized final; keeps a window of the previous outputs.
+
+    mode ``prompt``: the model proposes edits (strict prompt), the verifier
+    checks them. mode ``scored``: no generation — same-reading kanji
+    spellings come from the model's vocabulary and from the window, and the
+    model's sentence likelihood (window as prefix) picks: a spelling must win
+    by ``margin`` nats (0 when the window already uses it).
+    """
+
+    def __init__(self, gguf: Optional[str], window: int = 3, threads: int = 4, use_rules: bool = True,
+                 mode: str = "prompt", margin: float = 2.0, max_spans: int = 8) -> None:
+        self.llm = None
+        self.max_spans = max_spans
+        self.mode = mode
+        self.margin = margin
+        self.readmap: dict[str, set[str]] = {}
+        if gguf:
+            from llama_cpp import Llama
+
+            self.llm = Llama(model_path=gguf, n_ctx=2048, n_threads=threads, n_threads_batch=threads, verbose=False,
+                             logits_all=(mode == "scored"))
+            if mode == "scored":
+                self._build_readmap()
+        self.context: deque[str] = deque(maxlen=max(0, window))
+        self.window = window
+        self.use_rules = use_rules
+        self.stats = EditStats()
+
+    def _propose(self, target: str) -> list[tuple[str, str]]:
+        ctx = "\n".join(self.context) if self.context else "（なし）"
+        msgs = [{"role": "system", "content": SYSTEM}]
+        for q, a in FEW_SHOT:
+            msgs += [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+        msgs.append({"role": "user", "content": f"【文脈】\n{ctx}\n【対象文】\n{target}"})
+        res = self.llm.create_chat_completion(messages=msgs, temperature=0.0, max_tokens=64)
+        edits = []
+        for line in (res["choices"][0]["message"]["content"] or "").splitlines():
+            line = line.strip().strip("・-* ")
+            if "→" in line:
+                a, _, b = line.partition("→")
+                edits.append((a.strip(), b.strip()))
+        return edits
+
+    # ---- scored mode ----
+    def _build_readmap(self) -> None:
+        """reading -> kanji spellings: the model's vocabulary (2-4 chars) and
+        pykakasi's kanji dictionary inverted (kanji words of 2-4 chars).
+        Function words keep their kana (style stays as said)."""
+        import pickle
+
+        import pykakasi
+        from pykakasi.properties import Configurations
+
+        with open(Configurations.dictpath(Configurations.jisyo_kanwa), "rb") as fh:
+            table = pickle.load(fh)
+        for words in table.values():
+            for surf, reads in words.items():
+                if 2 <= len(surf) <= 4 and re.fullmatch(r"[一-龯々]+", surf):
+                    for r, _ in reads:
+                        if len(r) >= 2 and r not in KANA_KEEP:
+                            self.readmap.setdefault(r, set()).add(surf)
+
+        kks = pykakasi.kakasi()
+        word = re.compile(r"^[一-龯々]{1,3}[ぁ-ん]{0,2}$")
+        self._rank: dict[str, list[str]] = {}
+        for t in range(self.llm.n_vocab()):
+            try:
+                piece = self.llm.detokenize([t]).decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            piece = piece.strip()
+            if 2 <= len(piece) <= 4 and word.match(piece):
+                r = "".join(x["hira"] for x in kks.convert(piece))
+                if len(r) >= 2 and r not in KANA_KEEP:
+                    self.readmap.setdefault(r, set()).add(piece)
+
+    def _candidates(self, reading_: str) -> list[str]:
+        """At most 4 spellings for a reading, the ones the model finds most likely alone."""
+        if reading_ not in self._rank:
+            c = sorted(self.readmap.get(reading_, ()), key=lambda w: -self._loglik(w))[:4]
+            self._rank[reading_] = c
+        return self._rank[reading_]
+
+    def _loglik(self, text: str) -> float:
+        import math
+
+        import numpy as np
+
+        toks = self.llm.tokenize(text.encode("utf-8"), add_bos=True)
+        self.llm.reset()
+        self.llm.eval(toks)
+        sc = np.array(self.llm.scores[: len(toks)])
+        total = 0.0
+        for k in range(1, len(toks)):
+            row = sc[k - 1]
+            m = row.max()
+            total += float(row[toks[k]] - (m + math.log(np.exp(row - m).sum())))
+        return total
+
+    def _scored(self, text: str) -> str:
+        import pykakasi
+
+        kks = pykakasi.kakasi()
+        ctx = "".join(self.context)
+        seen: dict[str, set[str]] = {}
+        for m in re.finditer(r"[一-龯々]{1,3}[ぁ-ん]{0,2}", ctx):
+            w = m.group(0)
+            if len(w) >= 2:
+                seen.setdefault("".join(x["hira"] for x in kks.convert(w)), set()).add(w)
+        tried = 0
+        i = 0
+        while i < len(text) and tried < self.max_spans:
+            best = None
+            for L in range(10, 1, -1):
+                src = text[i:i + L]
+                if len(src) < L or not re.fullmatch(r"[ぁ-ん]+", src):
+                    continue
+                if src in KANA_KEEP:
+                    continue
+                cands = set(self._candidates(src)) | seen.get(src, set())
+                if not cands:
+                    continue
+                tried += 1
+                base = self._loglik(ctx + text)
+                for dst in cands:
+                    new = text[:i] + dst + text[i + L:]
+                    gain = self._loglik(ctx + new) - base
+                    need = 0.0 if dst in seen.get(src, set()) else self.margin
+                    self.stats.proposed += 1
+                    if gain >= need and (best is None or gain > best[0]):
+                        best = (gain, src, dst, L)
+                    elif gain < need:
+                        self.stats.rejected["lm_prefers_original"] += 1
+                if best:
+                    break
+            if best:
+                text = text[:i] + best[2] + text[i + best[3]:]
+                self.stats.applied += 1
+                i += len(best[2])
+            else:
+                i += 1
+        return text
+
+    def _check(self, text: str, src: str, dst: str) -> Optional[str]:
+        """None when the edit may be applied, else the reason."""
+        if not src or not dst:
+            return "deletion_or_insertion"
+        if src == dst:
+            return "no_change"
+        if len(src) > 8 or len(dst) > 8:
+            return "too_long"
+        if any(c in PUNCT for c in src + dst):
+            return "punctuation"
+        if src not in text:
+            return "source_not_in_sentence"
+        if reading(src) != reading(dst):
+            return "reading_changed"
+        return None
+
+    def feed(self, final: str) -> str:
+        text = apply_rules(final) if self.use_rules else final
+        if self.llm is not None and text.strip() and self.mode == "scored":
+            text = self._scored(text)
+        elif self.llm is not None and text.strip():
+            for src, dst in self._propose(text):
+                self.stats.proposed += 1
+                why = self._check(text, src, dst)
+                if why:
+                    self.stats.rejected[why] += 1
+                    continue
+                text = text.replace(src, dst, 1)
+                self.stats.applied += 1
+        if self.window:
+            self.context.append(text)
+        return text
