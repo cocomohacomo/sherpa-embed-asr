@@ -273,9 +273,13 @@ static void TestSeibunkaWordBounds() {
   }
   KanaKanjiDict d;
   CHECK(d.Load(table));
-  CHECK(d.Find(U"ください") != nullptr);
+  CHECK(!d.Find(U"ください").empty());
+  const size_t before = d.size();
   CHECK(d.LoadKeep(keep) == 1);
-  CHECK(d.Find(U"ください") == nullptr);          /* kept in kana */
+  CHECK(d.Find(U"ください").empty() && d.size() == before - 1); /* kept in kana */
+  std::u32string rd;
+  CHECK(d.ReadingOf(U"斬新", &rd) && rd == U"ざんしん" && !d.ReadingOf(U"新", &rd));
+  CHECK(d.Find(U"ざんしん").size() == 1 && d.Find(U"ざんしん")[0].surface == U"斬新" && d.Find(U"ざん").empty());
   CHECK(d.IsWord(U"やりがい") && !d.IsWord(U"がい")); /* 3+ kana words only */
   Seibunka sb;
   SeibunkaParams sp;

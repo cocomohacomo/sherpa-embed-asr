@@ -85,6 +85,7 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   c.model_config.transducer.decoder = impl_->decoder.c_str();
   c.model_config.transducer.joiner = impl_->joiner.c_str();
   c.model_config.tokens = impl_->tokens.c_str();
+  c.model_config.model_type = "transducer"; /* no extra encoder load to detect the type */
   c.model_config.num_threads = 1;
   c.model_config.provider = "cpu";
   c.decoding_method = "modified_beam_search";
@@ -356,7 +357,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
     }
     diarizer_->SetDeferSoftCap(true); /* merge after retraction (FinalizeAudio) */
-    diarizer_->LoadModels(&warn);
+    /* loaded below, in parallel with the recognizer */
   } else {
     diarizer_.reset();
   }
@@ -366,6 +367,41 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
                 "Install sherpa-onnx C API and rebuild, or use the Python harness.");
   return false;
 #else
+  /* Startup: the speaker models and the text worker's tables load on their own
+   * threads while the recognizer is created (each is mostly single-threaded
+   * session / table setup). Joined before any return. */
+  std::string dia_warn, text_why;
+  bool text_ok = false;
+  const bool want_text = impl_->opt.correction_suggest || impl_->opt.seibunka;
+  std::thread dia_thread, text_thread;
+  if (diarizer_) {
+    dia_thread = std::thread([this, &dia_warn] {
+      try {
+        diarizer_->LoadModels(&dia_warn);
+      } catch (const std::exception& e) {
+        dia_warn += std::string("diarization_models_failed: ") + e.what() + "; ";
+      }
+    });
+  }
+  if (want_text) {
+    const std::string model = R(CorrectionModelPath(impl_->opt.correction_model));
+    text_thread = std::thread([this, model, &text_ok, &text_why] {
+      try {
+        text_ok = InitCorrection(model, &text_why);
+      } catch (const std::exception& e) {
+        text_ok = false;
+        text_why = e.what();
+      }
+    });
+  }
+  struct Joiner {
+    std::thread* a;
+    std::thread* b;
+    ~Joiner() {
+      if (a->joinable()) a->join();
+      if (b->joinable()) b->join();
+    }
+  } joiner{&dia_thread, &text_thread};
   auto try_create = [&](const std::string& provider) -> bool {
     SherpaOnnxVadModelConfig vad_config;
     memset(&vad_config, 0, sizeof(vad_config));
@@ -392,6 +428,9 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     asr_config.model_config.transducer.decoder = impl_->decoder.c_str();
     asr_config.model_config.transducer.joiner = impl_->joiner.c_str();
     asr_config.model_config.tokens = impl_->tokens.c_str();
+    /* Given, sherpa-onnx does not open the 155 MB encoder an extra time to read
+     * the model type from its metadata: recognizer creation 2.3-3.0 s -> 1.1 s. */
+    asr_config.model_config.model_type = "transducer";
     /* python: num_threads=1 when workers > 1 — N concurrent decodes with
      * spinning ORT threads would oversubscribe the cores
      * (docs/CPU_OVERSUBSCRIPTION.md) */
@@ -423,15 +462,18 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     impl_->provider_used = impl_->provider;
   }
   stats_.provider_used = impl_->provider_used;
-  if (impl_->opt.correction_suggest || impl_->opt.seibunka) {
+  if (dia_thread.joinable()) dia_thread.join();
+  if (text_thread.joinable()) text_thread.join();
+  warn += dia_warn;
+  if (want_text) {
     /* before the warnings are published: correction_unavailable is one.
      * 正文化 is on by default: when its model / table / llama.cpp is missing
      * it stays off quietly, unless the host asked for it (seibunka=1). */
     const std::string opts_s(options);
     const bool asked_seibunka = opts_s.find("seibunka=1") != std::string::npos ||
                                 opts_s.find("seibunka=true") != std::string::npos;
-    std::string why;
-    if (!InitCorrection(R(CorrectionModelPath(impl_->opt.correction_model)), &why)) {
+    const std::string& why = text_why;
+    if (!text_ok) {
       if (impl_->opt.correction_suggest) warn += "correction_unavailable: " + why + "; ";
       else if (asked_seibunka) warn += "seibunka_unavailable: " + why + "; ";
       correction_.reset();
