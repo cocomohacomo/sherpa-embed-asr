@@ -28,8 +28,8 @@ WAV = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs/
 LFM = REPO / "models/lfm/LFM2.5-230M-ja-Q8_0.gguf"
 
 
-@unittest.skipUnless(library() is not None and has_sherpa() and ASR.is_file() and os.name == "posix",
-                     "native build with sherpa-onnx and the JA models required (POSIX launcher)")
+@unittest.skipUnless(library() is not None and has_sherpa() and ASR.is_file(),
+                     "native build with sherpa-onnx and the JA models required")
 class CorrectionSuggestTests(unittest.TestCase):
     def test_choice_correction_events(self) -> None:
         """Light context correction (default): n-gram + session term graph, re-decode, choice."""
@@ -109,6 +109,7 @@ class CorrectionSuggestTests(unittest.TestCase):
         finally:
             lib.asr_engine_destroy(h)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX launcher for fake_llama_server.py")
     def test_polish_runs_on_the_shared_worker(self) -> None:
         import test_refactor_r1 as t
         from sherpa_embed_asr.audio_io import read_wav

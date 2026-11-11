@@ -57,6 +57,10 @@ struct EngineStats {
   int32_t session_terms = 0;        /* keywords fed back now (correction_session_terms) */
   int32_t seibunka_ranker = 0;      /* the n-gram is mixed with the BiGRU ranker */
   int32_t correction_active = 0;    /* context correction runs */
+  double init_total_sec = 0.0;      /* engine creation (docs/WEAKNESS_FIXES.md §1) */
+  double init_asr_sec = 0.0;        /* ... the recognizer + VAD */
+  double init_diarization_sec = 0.0; /* ... diarization models (parallel) */
+  double init_text_sec = 0.0;       /* ... text worker: 正文化 table, n-gram, ranker (parallel) */
   int64_t text_degraded = 0;        /* finals whose correction was skipped under backlog (正文化 kept) */
   double text_latency_max_sec = 0.0;  /* Final -> NORMALIZED / CORRECTION (text worker) */
   double text_latency_mean_sec = 0.0;
@@ -172,6 +176,9 @@ class Engine {
   std::string last_error_;
   bool ready_ = false;
   std::string init_warnings_;
+  /* engine creation, seconds: total, the recognizer (+ VAD), diarization
+   * models, text worker (the last two in parallel with the recognizer) */
+  double init_total_sec_ = 0.0, init_asr_sec_ = 0.0, init_dia_sec_ = 0.0, init_text_sec_ = 0.0;
   EngineStats stats_;
   int64_t llm_final_id_ = 0; /* llm_context ids (python _final_id; not reset) */
   /* Async finalization (python _ParallelFinalizer, parallel_workers != 1):

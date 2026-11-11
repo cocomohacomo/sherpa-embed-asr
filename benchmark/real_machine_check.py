@@ -182,6 +182,7 @@ def run_case(name: str, root: Path, wav: Path | None, repeat: int) -> dict:
         "text_cpu_rtf": round(float(status.get("cpu_sec", 0.0)) / audio, 3) if audio else None,
         "punct_wall_sec": stats.get("punctuation_wall_sec"), "punct_model": stats.get("punct_model"),
         "text_latency_max_sec": stats.get("text_latency_max_sec"), "text_degraded": stats.get("text_degraded"),
+        "init_sec": {k: stats.get(f"init_{k}_sec") for k in ("total", "asr", "diarization", "text")},
         "finals": len(finals),
         "first_finals": finals[:6], "first_normalized": norms[:6], "warnings": warnings,
     }

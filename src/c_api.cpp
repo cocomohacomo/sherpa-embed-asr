@@ -352,7 +352,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
   }
   return Guarded(const_cast<AsrEngine*>(engine), -1, [&]() -> int {
   const sherpa_embed_asr::EngineStats s = engine->core.StatsSnapshot();
-  char buf[1536];
+  char buf[2048];
   std::snprintf(buf, sizeof(buf),
                 "{\"audio_sec\":%.9g,\"asr_wall_sec\":%.9g,\"diarization_wall_sec\":%.9g,"
                 "\"punctuation_wall_sec\":%.9g,\"segments\":%lld,"
@@ -365,7 +365,8 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 "\"seibunka_active\":%d,\"correction_active\":%d,\"seibunka_scorer\":\"%s\","
                 "\"correction_scorer\":\"%s\",\"session_terms\":%d,"
                 "\"text_degraded\":%lld,\"text_latency_max_sec\":%.6g,\"text_latency_mean_sec\":%.6g,"
-                "\"diarization_active\":%d,\"punct_model\":\"%s\"}",
+                "\"diarization_active\":%d,\"punct_model\":\"%s\","
+                "\"init_total_sec\":%.4g,\"init_asr_sec\":%.4g,\"init_diarization_sec\":%.4g,\"init_text_sec\":%.4g}",
                 s.audio_sec_total, s.wall_sec_total, s.diarization_wall_sec, s.punctuation_wall_sec,
                 static_cast<long long>(s.segment_count),
                 static_cast<long long>(s.embed_calls),
@@ -379,7 +380,8 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 !s.seibunka_active ? "" : s.seibunka_lfm ? "lfm" : s.seibunka_ranker ? "ngram+ranker" : "ngram",
                 !s.correction_active ? "" : s.correction_lfm ? "lfm" : "ngram", static_cast<int>(s.session_terms),
                 static_cast<long long>(s.text_degraded), s.text_latency_max_sec, s.text_latency_mean_sec,
-                static_cast<int>(s.diarization_active), s.punct_model ? s.punct_model : "");
+                static_cast<int>(s.diarization_active), s.punct_model ? s.punct_model : "",
+                s.init_total_sec, s.init_asr_sec, s.init_diarization_sec, s.init_text_sec);
   return CopyOut(buf, out, out_len);
   });
 }

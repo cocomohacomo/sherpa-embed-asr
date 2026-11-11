@@ -212,6 +212,10 @@ void Engine::SetCallback(AsrEventCallback callback, void* user_data) {
 }
 
 bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
+  const auto init_t0 = std::chrono::steady_clock::now();
+  auto since = [](std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+  };
   ready_ = false;
   init_warnings_.clear();
   impl_ = std::make_unique<Impl>();
@@ -357,23 +361,27 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   const bool want_text = impl_->opt.correction_suggest || impl_->opt.seibunka;
   std::thread dia_thread, text_thread;
   if (diarizer_) {
-    dia_thread = std::thread([this, &dia_warn] {
+    dia_thread = std::thread([this, &dia_warn, since] {
+      const auto t0 = std::chrono::steady_clock::now();
       try {
         diarizer_->LoadModels(&dia_warn);
       } catch (const std::exception& e) {
         dia_warn += std::string("diarization_models_failed: ") + e.what() + "; ";
       }
+      init_dia_sec_ = since(t0);
     });
   }
   if (want_text) {
     const std::string model = R(CorrectionModelPath(impl_->opt.correction_model));
-    text_thread = std::thread([this, model, &text_ok, &text_why] {
+    text_thread = std::thread([this, model, &text_ok, &text_why, since] {
+      const auto t0 = std::chrono::steady_clock::now();
       try {
         text_ok = InitCorrection(model, &text_why);
       } catch (const std::exception& e) {
         text_ok = false;
         text_why = e.what();
       }
+      init_text_sec_ = since(t0);
     });
   }
   struct Joiner {
@@ -434,6 +442,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     return true;
   };
   const std::string base = ProviderBase(impl_->provider);
+  const auto asr_t0 = std::chrono::steady_clock::now();
   if (!try_create(impl_->provider)) {
     if (base != "openvino") return false;
     stats_.fell_back_to_cpu = true;
@@ -444,6 +453,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     impl_->provider_used = impl_->provider;
   }
   stats_.provider_used = impl_->provider_used;
+  init_asr_sec_ = since(asr_t0);
   if (dia_thread.joinable()) dia_thread.join();
   if (text_thread.joinable()) text_thread.join();
   warn += dia_warn;
@@ -483,6 +493,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     polish_ = std::make_unique<PolishRuntime>();
     if (!polish_->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) polish_.reset();
   }
+  init_total_sec_ = since(init_t0);
   ready_ = true;
   AsrEvent ready{};
   ready.type = ASR_EVENT_METRICS;
@@ -610,6 +621,10 @@ EngineStats Engine::StatsSnapshot() const {
     out.text_latency_mean_sec = correction_->LatencyMeanSec();
   }
   out.diarization_active = diarizer_ ? 1 : 0;
+  out.init_total_sec = init_total_sec_;
+  out.init_asr_sec = init_asr_sec_;
+  out.init_diarization_sec = init_dia_sec_;
+  out.init_text_sec = init_text_sec_;
   out.punct_model = impl_->opt.punctuation == 2 ? (impl_->punct.Loaded() ? impl_->punct.Kind() : "rule")
                     : impl_->opt.punctuation == 1 ? "rule" : "off";
   return out;

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import ctypes
 import json
-import os
 import time
 import unittest
 from pathlib import Path
@@ -25,7 +24,7 @@ LFM = REPO / "models/lfm/LFM2.5-230M-ja-Q8_0.gguf"
 TABLE = REPO / "models/seibunka/kana_kanji.tsv"
 
 
-@unittest.skipUnless(library() is not None and has_sherpa() and ASR.is_file() and os.name == "posix",
+@unittest.skipUnless(library() is not None and has_sherpa() and ASR.is_file(),
                      "native build with sherpa-onnx and the JA models required")
 class SeibunkaNativeTests(unittest.TestCase):
     def _run(self, options: str, pcm=None, poll: bool = True):
