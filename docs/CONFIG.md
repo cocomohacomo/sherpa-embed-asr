@@ -218,6 +218,8 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `audio.hpf_hz` | — | audio_hpf_hz | `60.0` |
 | `audio.gain` | — | audio_gain | `true` |
 | `audio.max_gain_db` | — | audio_max_gain_db | `20.0` |
+| `audio.gain_scope` | — | audio_gain_scope | `all` |
+| `audio.vad_hpf_hz` | — | audio_vad_hpf_hz | `0.0` |
 | `audio.notch` | — | audio_notch | `false` |
 | `correction.lm` | — | correction_lm | `ngram` |
 | `correction.ngram_surprisal` | — | correction_ngram_surprisal | `11.0` |
