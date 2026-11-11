@@ -1,0 +1,10 @@
+# CAM++ distillation (docs/DIAR_DISTILL.md). Install the torch build for your CUDA first.
+torch>=2.3
+onnx>=1.16
+onnxruntime>=1.18          # symbolic shape inference + export checks (onnxruntime-gpu is fine)
+onnx2torch>=1.5.15
+kaldi-native-fbank>=1.20   # the engine's fbank
+sherpa-onnx>=1.10          # export check (host path)
+soundfile
+scipy
+numpy
