@@ -1,0 +1,9 @@
+# Distillation on Colab / Kaggle (torch comes with the runtime).
+transformers>=4.55
+trl>=0.20
+datasets>=2.14
+accelerate>=0.33
+bitsandbytes>=0.43   # only for --hf-4bit teachers
+pykakasi>=2.2        # guard (kana reading)
+llama-cpp-python>=0.3.0  # eval_seibunka.py on the exported GGUF
+numpy>=1.24

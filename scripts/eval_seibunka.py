@@ -16,6 +16,8 @@ kanji; ReazonSpeech is broadcast subtitles). Per model and prompt:
 * latency per sentence (generation, --threads).
 
     python scripts/eval_seibunka.py --models 230m-ja,350m,1.2b --threads 4
+    python scripts/eval_seibunka.py --models 230m-ja,student --prompts narrow \
+        --model-path student=models/lfm/LFM2.5-230M-distill-ja-Q8_0.gguf
 """
 
 from __future__ import annotations
@@ -63,7 +65,12 @@ def main() -> int:
     ap.add_argument("--prompts", default="product,narrow")
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--count", type=int, default=0, help="first N utterances per corpus (0 = all)")
+    ap.add_argument("--model-path", action="append", default=[], metavar="NAME=GGUF",
+                    help="add a model (e.g. a distilled student, docs/COLAB_DISTILL.md); name it in --models")
     a = ap.parse_args()
+    for spec in a.model_path:
+        name, _, path = spec.partition("=")
+        MODELS[name] = Path(path)
     corpora = {}
     for tag, path in (("jvnv", ".cache/ctxcorr/engine_jvnv.json"), ("reazon", ".cache/ctxcorr/engine_reazon_gate.json")):
         rows = [r for r in json.loads((REPO / path).read_text(encoding="utf-8"))["rows"] if r["before"].strip()]
