@@ -284,12 +284,17 @@ def run_session(session: Session, cfg: Any, punct: Optional[dict[str, Any]] = No
     for k, v in (punct or {}).items():
         if eng._punct_model is not None:  # noqa: SLF001
             setattr(eng._punct_model, k, v)  # noqa: SLF001
-    t0 = time.perf_counter()
-    for i in range(0, session.audio.size, 1600):
-        eng.push_pcm(session.audio[i : i + 1600])
-    eng.flush()
-    wall = time.perf_counter() - t0
-    m = eng.metrics
+    try:
+        t0 = time.perf_counter()
+        for i in range(0, session.audio.size, 1600):
+            eng.push_pcm(session.audio[i : i + 1600])
+        eng.flush()
+        wall = time.perf_counter() - t0
+        m = eng.metrics
+    finally:
+        close = getattr(eng, "close", None)
+        if close is not None:  # a native engine holds ~300+ MB until closed
+            close()
     return {
         "finals": finals,
         "wall_sec": wall,

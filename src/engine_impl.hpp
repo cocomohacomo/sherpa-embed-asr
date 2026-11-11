@@ -7,6 +7,7 @@
 #ifndef SHERPA_EMBED_ASR_ENGINE_IMPL_HPP_
 #define SHERPA_EMBED_ASR_ENGINE_IMPL_HPP_
 
+#include "sherpa_embed_asr/audio_conditioning.hpp"
 #include "sherpa_embed_asr/engine.hpp"
 #include "path_util.hpp"
 #include "sherpa_embed_asr/install_root.hpp"
@@ -180,6 +181,10 @@ struct Engine::Impl : StreamState {
   EngineOptionsNative opt;
   std::string root, model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
   PcmRingNative ring;
+  AudioConditioner conditioner;     /* before the ring (VAD, ASR, diarization) */
+  std::vector<float> conditioned;   /* push buffer, reused */
+  mutable std::mutex audio_stats_mu; /* conditioner stats, copied after each push for StatsSnapshot */
+  AudioConditioningStats audio_stats;
   float rtf_warn = 1.2f;
   SpeakerTurnMergerNative merger;
   PunctModelNative punct;

@@ -92,6 +92,12 @@ struct EngineOptionsNative {
   double correction_comma_delta{};    /* drop 、 when LL(with) - LL(without) <= this; 0 = off */
   bool correction_repack{};
   int32_t correction_session_terms{}; /* session term pool fed back as hotwords; 0 = off */
+  /* input conditioning before VAD + ASR (docs/AUDIO_CONDITIONING.md) */
+  bool audio_conditioning{};
+  double audio_hpf_hz{};
+  bool audio_gain{};
+  double audio_max_gain_db{};
+  bool audio_notch{};
   /* "ngram" = light correction (no LFM, docs/LIGHT_CORRECTION.md), "lfm" = LFM2.5 */
   std::string correction_lm{};
   double correction_ngram_surprisal{}; /* light: flag on n-gram surprisal (nats per char) */

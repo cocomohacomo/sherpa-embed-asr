@@ -179,6 +179,15 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
   if (async_ && WorkerFailed()) return false; /* python: raised from submit() */
   if (!stream_open_) OpenStream(num_samples);
   const double sr = kSampleRate;
+  if (impl_->conditioner.Enabled()) {
+    /* high-pass + gain for clearly quiet speech, in place on a copy (the
+     * caller's buffer is const): VAD, ASR and diarization all hear it */
+    impl_->conditioned.assign(samples, samples + num_samples);
+    impl_->conditioner.Process(impl_->conditioned.data(), impl_->conditioned.size());
+    samples = impl_->conditioned.data();
+    std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
+    impl_->audio_stats = impl_->conditioner.Stats();
+  }
   impl_->ring.Append(samples, num_samples);
   const int64_t end = impl_->ring.End();
   while (impl_->vad_fed + kVadWindow <= end) {
@@ -368,6 +377,9 @@ bool Engine::Reset() {
   }
   static_cast<StreamState&>(*impl_) = StreamState{};
   impl_->ring.Clear();
+  /* the conditioner keeps its levels across streams (Flush ends a stream; the
+   * input is usually the same microphone, and the gain re-adapts in ~2 s
+   * when it is not) */
   impl_->merger.Clear();
   /* The stream clock restarts at sample 0: window embeddings cached under the
    * old positions would hit for different audio. */

@@ -243,6 +243,14 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     pool_size_ = n;
   }
   stats_.pool_workers = pool_size_;
+  if (impl_->opt.audio_conditioning) {
+    AudioConditioningParams ap;
+    ap.hpf_hz = std::max(0.0, impl_->opt.audio_hpf_hz);
+    ap.gain = impl_->opt.audio_gain;
+    ap.max_gain_db = std::max(0.0, impl_->opt.audio_max_gain_db);
+    ap.notch = impl_->opt.audio_notch;
+    impl_->conditioner.Init(ap);
+  }
   queue_.Configure(
       async_ ? pool_size_ : 0, 32,
       [this](PreDecode& p) {
@@ -621,6 +629,19 @@ EngineStats Engine::StatsSnapshot() const {
     out.text_latency_mean_sec = correction_->LatencyMeanSec();
   }
   out.diarization_active = diarizer_ ? 1 : 0;
+  if (impl_ && impl_->conditioner.Enabled()) {
+    AudioConditioningStats a;
+    {
+      std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
+      a = impl_->audio_stats;
+    }
+    out.audio_conditioning = 1;
+    out.audio_gain_db = a.gain_db;
+    out.audio_speech_dbfs = a.speech_dbfs;
+    out.audio_noise_dbfs = a.noise_dbfs;
+    out.audio_hum_hz = a.hum_hz;
+    out.audio_clipped = a.clipped;
+  }
   out.init_total_sec = init_total_sec_;
   out.init_asr_sec = init_asr_sec_;
   out.init_diarization_sec = init_dia_sec_;

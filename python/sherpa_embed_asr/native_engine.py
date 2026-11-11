@@ -404,15 +404,18 @@ class NativeStreamingAsr:
         seibunka: bool = True,
         native_options: str = "",
         correction: bool = True,
+        conditioning: bool = True,
     ) -> None:
         """seibunka: the C++ 正文化 stage ("normalized" events after each final,
         docs/SEIBUNKA.md); correction: the context correction ("correction"
-        events, docs/LIGHT_CORRECTION.md). Both on by default like the library,
-        off to mirror the Python engine exactly (it has neither)."""
+        events, docs/LIGHT_CORRECTION.md); conditioning: the input conditioning
+        (docs/AUDIO_CONDITIONING.md). All on by default like the library, off to
+        mirror the Python engine exactly (it has none of them)."""
         from .pipeline import AsrHarnessConfig
 
         self._seibunka = seibunka
         self._correction = correction
+        self._conditioning = conditioning
         # C++-only options (k=v;...): correction_suggest, seibunka_window,
         # asr_redecode_gap_sec, ... (docs/CONFIG.md) appended after the config's
         self._native_options = native_options.strip("; ")
@@ -494,6 +497,8 @@ class NativeStreamingAsr:
             opts.append("seibunka=0")
         if not getattr(self, "_correction", True):
             opts.append("correction_suggest=0")
+        if not getattr(self, "_conditioning", True):
+            opts.append("audio_conditioning=0")
         extra = getattr(self, "_native_options", "")
         if extra:
             opts.append(extra)

@@ -12,6 +12,7 @@
  *   hotwords<TAB>dictionary<TAB>tokens.txt<TAB>base_score
  *   dict<TAB>dictionary<TAB>text
  */
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -21,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "sherpa_embed_asr/audio_conditioning.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
 #include "sherpa_embed_asr/ngram_scorer.hpp"
 #include "sherpa_embed_asr/seibunka_ranker.hpp"
@@ -140,6 +142,33 @@ int main() {
         std::snprintf(buf, sizeof(buf), "%s%.9f", i ? "," : "", sc[i]);
         out += buf;
       }
+    } else if (!f.empty() && f[0] == "cond" && f.size() >= 7) {
+      /* cond <in.f32> <out.f32> <hpf_hz> <gain 0|1> <notch 0|1> [chunk]: raw
+       * float32 in, conditioned float32 out, pushed in chunks; prints the stats */
+      AudioConditioningParams cp;
+      cp.hpf_hz = std::atof(f[3].c_str());
+      cp.gain = f[4] == "1";
+      cp.notch = f[5] == "1";
+      const size_t chunk = f.size() >= 7 && !f[6].empty() ? std::max(1, std::atoi(f[6].c_str())) : 1600;
+      AudioConditioner c;
+      c.Init(cp);
+      std::vector<float> x;
+      if (FILE* in = std::fopen(f[1].c_str(), "rb")) {
+        float buf[4096];
+        size_t n;
+        while ((n = std::fread(buf, sizeof(float), 4096, in)) > 0) x.insert(x.end(), buf, buf + n);
+        std::fclose(in);
+      }
+      for (size_t i = 0; i < x.size(); i += chunk) c.Process(x.data() + i, std::min(chunk, x.size() - i));
+      if (FILE* o = std::fopen(f[2].c_str(), "wb")) {
+        std::fwrite(x.data(), sizeof(float), x.size(), o);
+        std::fclose(o);
+      }
+      const AudioConditioningStats& st = c.Stats();
+      char buf[256];
+      std::snprintf(buf, sizeof(buf), "%.6f,%.6f,%.6f,%g,%lld,%lld", st.gain_db, st.speech_dbfs, st.noise_dbfs,
+                    st.hum_hz, static_cast<long long>(st.clipped), static_cast<long long>(st.speech_frames));
+      out = buf;
     } else if (!f.empty() && f[0] == "dict" && f.size() >= 3) {
       out = dict(f[1])->Apply(f[2]);
     } else {

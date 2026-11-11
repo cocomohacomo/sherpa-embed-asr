@@ -214,6 +214,11 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `text.flush_timeout_sec` | — | flush_text_timeout_sec | `30.0` |
 | `correction.repack` | — | correction_repack | `true` |
 | `correction.comma_delta` | — | correction_comma_delta | `-3.0` |
+| `audio.conditioning` | — | audio_conditioning | `true` |
+| `audio.hpf_hz` | — | audio_hpf_hz | `60.0` |
+| `audio.gain` | — | audio_gain | `true` |
+| `audio.max_gain_db` | — | audio_max_gain_db | `20.0` |
+| `audio.notch` | — | audio_notch | `false` |
 | `correction.lm` | — | correction_lm | `ngram` |
 | `correction.ngram_surprisal` | — | correction_ngram_surprisal | `11.0` |
 | `correction.redecode_logprob` | — | correction_redecode_logprob | `-1.0` |

@@ -57,6 +57,13 @@ struct EngineStats {
   int32_t session_terms = 0;        /* keywords fed back now (correction_session_terms) */
   int32_t seibunka_ranker = 0;      /* the n-gram is mixed with the BiGRU ranker */
   int32_t correction_active = 0;    /* context correction runs */
+  /* input conditioning (docs/AUDIO_CONDITIONING.md): measured on the input */
+  int32_t audio_conditioning = 0;
+  double audio_gain_db = 0.0;
+  double audio_speech_dbfs = -90.0;
+  double audio_noise_dbfs = -90.0;
+  double audio_hum_hz = 0.0;
+  int64_t audio_clipped = 0;
   double init_total_sec = 0.0;      /* engine creation (docs/WEAKNESS_FIXES.md §1) */
   double init_asr_sec = 0.0;        /* ... the recognizer + VAD */
   double init_diarization_sec = 0.0; /* ... diarization models (parallel) */

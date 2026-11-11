@@ -127,6 +127,8 @@ cd ..
 - 読み込み秒は r3 の実機で 18〜20 秒だった。今回の版で認識器の二重読み込みをなくしたので、短くなるはず（開発機 2.5 秒 → 1.1 秒）。値を報告に書く。
   - `.json` の各ケースの `init_sec`（`total` / `asr` / `diarization` / `text`、秒）も表にして報告に書く。
     `asr` は認識器と VAD の作成、`diarization`・`text` はそれと並列に読む話者分離モデルとテキスト処理（開発機: asr 1.20、diarization 0.30、text 0.16〜0.21）。
+  - 入力補正（[AUDIO_CONDITIONING.md](AUDIO_CONDITIONING.md)、既定で有効）: `.json` の統計に `audio_speech_dbfs` / `audio_gain_db` / `audio_hum_hz` / `audio_clipped` が出る。
+    実機のマイクで話したとき（手順 9 の UI）の値も、分かれば報告に書く（例: 音声 −30 dBFS、利得 0 dB）。
   - 2 回目以降の実行で大きく短くなるなら、ディスクの読み込み（初回のキャッシュ、ウイルス対策のスキャン）が原因。1 回目と 2 回目の両方を書く。
 - 文脈補正の欄（`ngram（確定 N 件、語 M）`）も報告に書く。
 
