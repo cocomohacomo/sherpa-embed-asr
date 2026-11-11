@@ -35,6 +35,7 @@ struct AudioConditioningParams {
    * level-robust, the VAD is not: docs/VAD_TUNING.md), plus an optional
    * extra high-pass on the VAD feed */
   double vad_hpf_hz = 0.0;
+  bool asr_filter = true; /* ProcessSplit: false = the ASR gets the input untouched */
 };
 
 struct AudioConditioningStats {

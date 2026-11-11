@@ -250,8 +250,9 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     ap.max_gain_db = std::max(0.0, impl_->opt.audio_max_gain_db);
     ap.notch = impl_->opt.audio_notch;
     ap.vad_hpf_hz = std::max(0.0, impl_->opt.audio_vad_hpf_hz);
+    ap.asr_filter = impl_->opt.audio_asr_filter;
     impl_->conditioner.Init(ap);
-    impl_->vad_split = impl_->opt.audio_gain_scope == "vad" || ap.vad_hpf_hz > 0;
+    impl_->vad_split = impl_->opt.audio_gain_scope == "vad" || ap.vad_hpf_hz > 0 || !ap.asr_filter;
   }
   queue_.Configure(
       async_ ? pool_size_ : 0, 32,

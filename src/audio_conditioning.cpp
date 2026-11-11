@@ -103,7 +103,7 @@ void AudioConditioner::ProcessSplit(const float* in, float* asr, float* vad, siz
     double y = hp;
     if (notch_on_)
       for (Biquad& b : notch_) y = b.Run(y);
-    asr[i] = static_cast<float>(std::max(-1.0, std::min(1.0, y)));
+    asr[i] = p_.asr_filter ? static_cast<float>(std::max(-1.0, std::min(1.0, y))) : in[i];
     double v = p_.vad_hpf_hz > 0 ? vad_hpf_.Run(y) : y;
     v *= gain_lin_;
     vad[i] = static_cast<float>(std::max(-1.0, std::min(1.0, v)));
