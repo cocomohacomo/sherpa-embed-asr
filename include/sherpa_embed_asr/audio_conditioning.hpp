@@ -31,6 +31,10 @@ struct AudioConditioningParams {
   double hum_min_dbfs = -60.0;
   double hum_on_sec = 1.0;
   double hum_off_sec = 3.0;
+  /* ProcessSplit only: the gain goes to the VAD feed alone (the Zipformer is
+   * level-robust, the VAD is not: docs/VAD_TUNING.md), plus an optional
+   * extra high-pass on the VAD feed */
+  double vad_hpf_hz = 0.0;
 };
 
 struct AudioConditioningStats {
@@ -49,6 +53,9 @@ class AudioConditioner {
   void Reset(); /* filters and measurements back to the start (new input) */
   /** In place, any length; the 10 ms analysis decides for the samples after it. */
   void Process(float* x, size_t n);
+  /** Two outputs from one input: @p asr without the gain (high-pass, notch),
+   *  @p vad with it (+ vad_hpf_hz). Same analysis and state as Process. */
+  void ProcessSplit(const float* in, float* asr, float* vad, size_t n);
   const AudioConditioningStats& Stats() const { return st_; }
   bool Enabled() const { return enabled_; }
 
@@ -76,6 +83,7 @@ class AudioConditioner {
   AudioConditioningParams p_;
   bool enabled_ = false;
   Biquad hpf_;
+  Biquad vad_hpf_;
   std::array<Biquad, 3> notch_;
   bool notch_on_ = false;
   AudioConditioningStats st_;

@@ -20,6 +20,7 @@
 #include "finalize_split.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "stream_cuts.hpp"
+#include "sherpa_embed_asr/audio_conditioning.hpp"
 #include "sherpa_embed_asr/correction.hpp"
 #include "sherpa_embed_asr/seibunka.hpp"
 #include "sherpa_embed_asr/text_scorer.hpp"
@@ -343,7 +344,40 @@ static void TestTermGraph() {
   CHECK(g.size() == 0 && g.Top(10, 1).empty());
 }
 
+static void TestConditioningSplit() {
+  /* quiet harmonic bursts: the gain engages */
+  std::vector<float> x(16000 * 20);
+  for (size_t i = 0; i < x.size(); ++i) {
+    const double t = static_cast<double>(i) / 16000.0;
+    const bool on = std::fmod(t, 1.5) < 1.0;
+    x[i] = on ? static_cast<float>(0.006 * (std::sin(2 * 3.14159265 * 150 * t) + 0.5 * std::sin(2 * 3.14159265 * 300 * t)))
+              : 0.f;
+  }
+  AudioConditioningParams p;
+  AudioConditioner whole, split, nogain;
+  whole.Init(p);
+  split.Init(p);
+  AudioConditioningParams q = p;
+  q.gain = false;
+  nogain.Init(q);
+  std::vector<float> a = x, asr(x.size()), vad(x.size()), b = x;
+  whole.Process(a.data(), a.size());
+  nogain.Process(b.data(), b.size());
+  for (size_t i = 0; i < x.size(); i += 777)
+    split.ProcessSplit(x.data() + i, asr.data() + i, vad.data() + i, std::min<size_t>(777, x.size() - i));
+  CHECK(whole.Stats().gain_db > 5.0);                 /* the gain engaged */
+  CHECK(split.Stats().gain_db == whole.Stats().gain_db);
+  double dv = 0, da = 0;
+  for (size_t i = 0; i < x.size(); ++i) {
+    dv = std::max(dv, static_cast<double>(std::fabs(vad[i] - a[i])));
+    da = std::max(da, static_cast<double>(std::fabs(asr[i] - b[i])));
+  }
+  CHECK(dv < 1e-7);  /* VAD feed = the conditioned signal */
+  CHECK(da < 1e-7);  /* ASR feed = high-pass only */
+}
+
 int main() {
+  TestConditioningSplit();
   TestTermGraph();
   TestSeibunkaRules();
   TestSeibunkaWordBounds();

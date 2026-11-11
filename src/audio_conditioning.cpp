@@ -59,6 +59,7 @@ void AudioConditioner::Init(const AudioConditioningParams& p) {
 
 void AudioConditioner::Reset() {
   hpf_ = p_.hpf_hz > 0 ? HighPass(p_.hpf_hz) : Biquad{};
+  vad_hpf_ = p_.vad_hpf_hz > 0 ? HighPass(p_.vad_hpf_hz) : Biquad{};
   notch_on_ = false;
   st_ = AudioConditioningStats{};
   gain_on_ = false;
@@ -81,6 +82,31 @@ void AudioConditioner::Process(float* x, size_t n) {
       for (Biquad& b : notch_) y = b.Run(y);
     y *= gain_lin_;
     x[i] = static_cast<float>(std::max(-1.0, std::min(1.0, y)));
+    raw_[fill_] = raw;
+    hp_[fill_] = hp;
+    if (++fill_ == kBlock) {
+      Analyse();
+      fill_ = 0;
+    }
+  }
+}
+
+void AudioConditioner::ProcessSplit(const float* in, float* asr, float* vad, size_t n) {
+  if (!enabled_) {
+    std::copy(in, in + n, asr);
+    std::copy(in, in + n, vad);
+    return;
+  }
+  for (size_t i = 0; i < n; ++i) {
+    const double raw = in[i];
+    const double hp = p_.hpf_hz > 0 ? hpf_.Run(raw) : raw;
+    double y = hp;
+    if (notch_on_)
+      for (Biquad& b : notch_) y = b.Run(y);
+    asr[i] = static_cast<float>(std::max(-1.0, std::min(1.0, y)));
+    double v = p_.vad_hpf_hz > 0 ? vad_hpf_.Run(y) : y;
+    v *= gain_lin_;
+    vad[i] = static_cast<float>(std::max(-1.0, std::min(1.0, v)));
     raw_[fill_] = raw;
     hp_[fill_] = hp;
     if (++fill_ == kBlock) {

@@ -98,6 +98,8 @@ struct EngineOptionsNative {
   bool audio_gain{};
   double audio_max_gain_db{};
   bool audio_notch{};
+  std::string audio_gain_scope{};  /* "all" | "vad": the gain on the VAD feed only */
+  double audio_vad_hpf_hz{};       /* extra high-pass on the VAD feed (split mode) */
   /* "ngram" = light correction (no LFM, docs/LIGHT_CORRECTION.md), "lfm" = LFM2.5 */
   std::string correction_lm{};
   double correction_ngram_surprisal{}; /* light: flag on n-gram surprisal (nats per char) */

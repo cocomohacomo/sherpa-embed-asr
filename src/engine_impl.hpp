@@ -183,6 +183,10 @@ struct Engine::Impl : StreamState {
   PcmRingNative ring;
   AudioConditioner conditioner;     /* before the ring (VAD, ASR, diarization) */
   std::vector<float> conditioned;   /* push buffer, reused */
+  /* split mode: the VAD hears its own feed (gain, extra high-pass); samples
+   * from vad_fed on, not yet given to the VAD */
+  bool vad_split = false;
+  std::vector<float> vad_feed, vad_pending;
   mutable std::mutex audio_stats_mu; /* conditioner stats, copied after each push for StatsSnapshot */
   AudioConditioningStats audio_stats;
   float rtf_warn = 1.2f;
