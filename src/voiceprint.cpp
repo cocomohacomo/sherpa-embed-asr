@@ -309,6 +309,38 @@ std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
     return d.speaker;
   }
   const std::set<std::string> enrolled = EnrolledIds();
+  if (vp_.closed_set && !enrolled.empty() && !in.empty()) {
+    std::vector<float> emb = in;
+    L2Normalize(&emb);
+    int best = -1;
+    double c1 = -2.0, c2 = -2.0;
+    for (size_t i = 0; i < prototypes_.size(); ++i) {
+      if (!enrolled.count(prototypes_[i].spk_id)) continue;
+      std::vector<float> c = prototypes_[i].centroid;
+      L2Normalize(&c);
+      const double s = Dot(emb, c);
+      if (s > c1) {
+        c2 = c1;
+        c1 = s;
+        best = static_cast<int>(i);
+      } else if (s > c2) {
+        c2 = s;
+      }
+    }
+    if (best >= 0 && c1 >= vp_.closed_floor && c1 - c2 >= vp_.closed_margin) {
+      const std::string id = prototypes_[best].spk_id;
+      enrolled_uses_[id] += 1;
+      UpdateProto(best, emb, t1, std::max(0.0, t1 - t0));
+      if (vp_.pin_identified) pinned_[Key(t0, t1)] = id;
+      SpeakerIdentity info;
+      info.status = "closed_set";
+      info.assignment = "voiceprint";
+      info.confidence = c1;
+      if (const oed::Profile* p = impl_->store.Find(id)) info.name = p->name;
+      Remember(t0, t1, id, info);
+      return id;
+    }
+  }
   std::string spk;
   if (vp_.link_unverified) {
     spk = OnlineSpeakerClusterer::AssignEmbedding(in, t0, t1, allow_sticky);

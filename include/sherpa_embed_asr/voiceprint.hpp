@@ -33,6 +33,13 @@ struct VoiceprintOptions {
   bool identify_partner = true;
   float promote_min_sec = 4.f;
   float promote_every_sec = 5.f;
+  /* Everyone in the meeting is enrolled: a piece the calibrated test does not
+   * identify goes to the closest enrolled speaker (cosine to the adapting
+   * centroid) when that is >= closed_floor and ahead of the second by
+   * >= closed_margin; otherwise anonymous clustering as before. */
+  bool closed_set = false;
+  float closed_floor = 0.3f;
+  float closed_margin = 0.0f;
 };
 
 struct VoiceprintSpeaker {

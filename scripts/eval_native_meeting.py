@@ -28,8 +28,28 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "python"))
 
 
+def enroll_audio(wav: Path, spk: str, seconds: float, manifest: Path) -> "np.ndarray":
+    """``seconds`` of ``spk`` from JVNV clips whose text is not in this meeting
+    (the voice enrolled beforehand, as a user would)."""
+    from sherpa_embed_asr.audio_io import read_wav
+
+    used = {t["text"] for t in json.loads(wav.with_suffix(".json").read_text(encoding="utf-8"))}
+    rows = [r for r in json.loads(manifest.read_text(encoding="utf-8"))
+            if r.get("ok", True) and r["spk"] == spk and r["text"] not in used]
+    rng = np.random.default_rng(abs(hash((wav.stem, spk))) % (2 ** 32))
+    rng.shuffle(rows)
+    parts, n = [], 0
+    for r in rows:
+        x, _ = read_wav(manifest.parent / r["wav"])
+        parts.append(x)
+        n += x.size
+        if n >= seconds * 16000:
+            break
+    return np.concatenate(parts).astype(np.float32) if parts else np.zeros(0, np.float32)
+
+
 def run_one(args) -> dict:
-    wav, vname, opts, config = args
+    wav, vname, opts, config, enroll_sec = args
     from sherpa_embed_asr.audio_io import read_wav
     from sherpa_embed_asr.cer import normalize_for_cer
     from sherpa_embed_asr.der import parse_rttm, score_diarization
@@ -53,10 +73,19 @@ def run_one(args) -> dict:
         elif t == "speaker_relabel":
             relabel[:] = ev["segments"]
 
+    if enroll_sec > 0:
+        import tempfile
+
+        store = Path(tempfile.mkdtemp()) / "vp.oedstor"
+        opts = f"diarization_backend=native;voiceprint_store={store};{opts}"
     eng = NativeStreamingAsr(cfg, on_event=on, native_options=opts, seibunka=False, correction=False)
     pcm, _ = read_wav(wav)
     eng.init()
     try:
+        if enroll_sec > 0:
+            spks = sorted({t["spk"] for t in json.loads(wav.with_suffix(".json").read_text(encoding="utf-8"))})
+            for sp in spks:
+                eng.enroll_speaker(enroll_audio(wav, sp, enroll_sec, REPO / ".cache/eval/jvnv/manifest.json"), sp, sp)
         for i in range(0, pcm.size, 1600):
             eng.push_pcm(pcm[i: i + 1600])
         eng.flush()
@@ -124,6 +153,7 @@ def main() -> int:
     ap.add_argument("--variants", default="new=", help="name=k=v,k=v;name2=...")
     ap.add_argument("--config", default="configs/asr_diarization.json")
     ap.add_argument("--jobs", type=int, default=2)
+    ap.add_argument("--enroll", type=float, default=0.0, help="enroll every speaker with this many seconds first")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
     variants = []
@@ -131,7 +161,7 @@ def main() -> int:
         name, _, opts = part.partition("=")
         variants.append((name.strip(), opts.replace(",", ";")))
     wavs = [w for d in a.dir for w in sorted(d.glob("meet*.wav"))]
-    jobs = [(str(w), n, o, a.config) for n, o in variants for w in wavs]
+    jobs = [(str(w), n, o, a.config, a.enroll) for n, o in variants for w in wavs]
     rows: list[dict] = []
     with cf.ProcessPoolExecutor(a.jobs) as ex:
         for r in ex.map(run_one, jobs):

@@ -340,6 +340,9 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     vp.create_store = impl_->opt.voiceprint_create_store;
     vp.promote_min_sec = impl_->opt.voiceprint_promote_min_sec;
     vp.promote_every_sec = impl_->opt.voiceprint_promote_every_sec;
+    vp.closed_set = impl_->opt.voiceprint_closed_set;
+    vp.closed_floor = impl_->opt.voiceprint_closed_floor;
+    vp.closed_margin = impl_->opt.voiceprint_closed_margin;
     const char* oed_prof = std::getenv("OED_PROFILES");
     const bool have_files =
         !vp.bundle.empty() || !vp.store.empty() || (oed_prof && *oed_prof);
