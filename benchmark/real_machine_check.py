@@ -15,6 +15,7 @@ Cases (``--cases``, comma list):
 * ``default``  — product defaults: 正文化 with the character n-gram, BiGRU punctuation mix
 * ``lfm``      — 正文化 scored by LFM2.5 (needs llama.cpp + models/lfm; skipped otherwise)
 * ``diar``     — defaults + speaker diarization (configs/asr_diarization.json)
+* ``nocorr``   — defaults without the context-correction re-decode (what it costs)
 
 Audio: ``--wav``, else the model's test_wavs (5 JVNV-free ReazonSpeech clips, 50 s)
 joined with 0.8 s pauses and repeated ``--repeat`` times (one session), else
@@ -47,6 +48,7 @@ CASES = {
     "default": ("configs/asr_default.json", ""),  # full spec: 正文化 + light correction + session terms
     "lfm": ("configs/asr_default.json", "seibunka_lm=;correction_lm=lfm"),
     "diar": ("configs/asr_diarization.json", ""),
+    "nocorr": ("configs/asr_default.json", "correction_suggest=0"),  # default without the correction re-decode (its cost)
 }
 
 
@@ -194,7 +196,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", type=Path, default=_ROOT)
     ap.add_argument("--wav", type=Path, default=None, help="default: the model's test_wavs, repeated")
     ap.add_argument("--repeat", type=int, default=3)
-    ap.add_argument("--cases", default="base,default,lfm,diar")
+    ap.add_argument("--cases", default="base,default,lfm,diar,nocorr")
     ap.add_argument("--out", type=Path, default=Path("benchmark_out/real_machine"))
     ap.add_argument("--child", default="", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
