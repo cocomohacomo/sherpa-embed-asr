@@ -1,5 +1,8 @@
 # LFM によるホットワード自動再投入と、LFM の OpenVINO 配置（検討、2026-11-10）
 
+> 2026-11-10 追記: 会議の語の再投入は、LFM の驚き度の代わりに語の共起グラフ（TextRank）で語を選ぶ軽量版を既定（50 語）にした。
+> JVNV 13.23% → 12.90%（LFM 版 13.00%）。[LIGHT_CORRECTION.md](LIGHT_CORRECTION.md)。
+
 ## 0. 先に見つかった不具合（修正済み）: AMX 搭載 CPU で LFM のスコアが壊れる
 
 onnxruntime の int8 演算（sherpa-onnx のビームサーチ）を**同じスレッド**で実行すると、その後の llama.cpp の計算結果が壊れる。

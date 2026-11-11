@@ -98,7 +98,8 @@ class TextMixin:
         try:
             from ..punct_model import load_punct_model
 
-            self._punct_model = load_punct_model(self.config.punct_model_path)
+            self._punct_model = load_punct_model(self.config.punct_model_path,
+                                                 getattr(self.config, "punct_nn_model_path", "") or None)
             self._punct_model.cut_end_threshold = float(  # type: ignore[attr-defined]
                 self.config.punct_cut_end_threshold
             )

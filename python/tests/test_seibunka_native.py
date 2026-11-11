@@ -1,15 +1,16 @@
 """正文化 in the C++ engine (docs/SEIBUNKA.md §6): default on, follows the finals.
 
-Needs a library built with LLAMA_CPP_ROOT, the vocabulary-pruned LFM2.5 and
-models/seibunka/kana_kanji.tsv (scripts/build_kana_kanji_dict.py); skipped
-otherwise (then 正文化 stays off without a warning).
+The scorer is the character n-gram in configs/ (docs/SEIBUNKA_TINY.md); needs
+models/seibunka/kana_kanji.tsv (scripts/fetch_text_assets.py --only seibunka),
+skipped otherwise (then 正文化 stays off without a warning). The LFM2.5 scorer
+(seibunka_lm= empty) needs a library built with LLAMA_CPP_ROOT and the
+vocabulary-pruned model.
 """
 
 from __future__ import annotations
 
 import ctypes
 import json
-import os
 import time
 import unittest
 from pathlib import Path
@@ -23,10 +24,10 @@ LFM = REPO / "models/lfm/LFM2.5-230M-ja-Q8_0.gguf"
 TABLE = REPO / "models/seibunka/kana_kanji.tsv"
 
 
-@unittest.skipUnless(library() is not None and has_sherpa() and ASR.is_file() and os.name == "posix",
+@unittest.skipUnless(library() is not None and has_sherpa() and ASR.is_file(),
                      "native build with sherpa-onnx and the JA models required")
 class SeibunkaNativeTests(unittest.TestCase):
-    def _run(self, options: str):
+    def _run(self, options: str, pcm=None, poll: bool = True):
         import test_refactor_r1 as t
         from sherpa_embed_asr.audio_io import read_wav
         from sherpa_embed_asr.native_engine import _CALLBACK
@@ -50,11 +51,13 @@ class SeibunkaNativeTests(unittest.TestCase):
         try:
             self.assertEqual(lib.asr_engine_is_ready(h), 1, lib.asr_engine_last_error(h))
             lib.asr_engine_set_callback(h, keep, None)
-            pcm, _ = read_wav(WAV)
-            t._push(lib, h, pcm)
-            buf = ctypes.create_string_buffer(2048)
-            deadline = time.time() + 120
-            st = {}
+            if pcm is None:
+                pcm, _ = read_wav(WAV)
+            t._push(lib, h, pcm)                                  # ends with asr_engine_flush
+            buf = ctypes.create_string_buffer(4096)
+            lib.asr_engine_stats_json(h, buf, len(buf))
+            st = json.loads(buf.value)
+            deadline = time.time() + (120 if poll else 0)
             while time.time() < deadline:
                 lib.asr_engine_stats_json(h, buf, len(buf))
                 st = json.loads(buf.value)
@@ -68,11 +71,10 @@ class SeibunkaNativeTests(unittest.TestCase):
             lib.asr_engine_destroy(h)
             del keep
 
-    @unittest.skipUnless(LFM.is_file() and TABLE.is_file(), "LFM2.5 ja model and kana_kanji.tsv required")
+    @unittest.skipUnless(TABLE.is_file(), "kana_kanji.tsv required")
     def test_default_on_follows_every_final(self) -> None:
         finals, normalized, st, txt = self._run("")
-        if st.get("seibunka_normalized", 0) == 0 and not normalized:
-            self.skipTest("library built without llama.cpp")
+        self.assertEqual(st.get("seibunka_scorer"), "ngram+ranker")  # no llama.cpp needed
         self.assertTrue(finals)
         self.assertEqual(len(normalized), len(finals))           # one 正文 per final
         self.assertEqual(st["seibunka_normalized"], len(finals))
@@ -86,6 +88,46 @@ class SeibunkaNativeTests(unittest.TestCase):
         for n in normalized:                                     # exports show the 正文
             if n["text"]:
                 self.assertIn(n["text"], txt)
+
+    @unittest.skipUnless(LFM.is_file() and TABLE.is_file(), "LFM2.5 ja model and kana_kanji.tsv required")
+    def test_lfm_scorer_still_works(self) -> None:
+        finals, normalized, st, _ = self._run("seibunka_lm=")
+        if not st.get("seibunka_active"):
+            self.skipTest("library built without llama.cpp")
+        self.assertEqual(st.get("seibunka_scorer"), "lfm")
+        self.assertEqual(len(normalized), len(finals))
+
+    @unittest.skipUnless(TABLE.is_file(), "kana_kanji.tsv required")
+    def test_flush_returns_after_the_text_worker(self) -> None:
+        """No polling: Flush itself waits for every 正文, so an export right after is complete."""
+        finals, normalized, st, txt = self._run("", poll=False)
+        self.assertEqual(st["correction_pending"], 0)
+        self.assertEqual(len(normalized), len(finals))
+        for n in normalized:
+            if n["text"]:
+                self.assertIn(n["text"], txt)
+        self.assertEqual(st["punct_model"], "loglinear+gru")
+        self.assertGreaterEqual(st["text_latency_max_sec"], 0.0)
+
+    @unittest.skipUnless(LFM.is_file() and TABLE.is_file(), "LFM2.5 ja model and kana_kanji.tsv required")
+    def test_backlog_keeps_every_final(self) -> None:
+        """Correction slower than the finals, queue of 1: none is dropped; the
+        oldest skip the correction stage and keep 正文化."""
+        import numpy as np
+
+        from sherpa_embed_asr.audio_io import read_wav
+
+        clips = [read_wav(p)[0] for p in sorted(WAV.parent.glob("*.wav"))]
+        gap = np.zeros(8000, dtype=np.float32)
+        pcm = np.concatenate([x for c in clips * 2 for x in (c, gap)])
+        # LFM: slower than the finals (the light correction keeps up)
+        finals, normalized, st, _ = self._run(
+            "correction_suggest=1;correction_lm=lfm;text_queue_max=1;flush_text_timeout_sec=300", pcm)
+        if not st.get("correction_active"):
+            self.skipTest("library built without llama.cpp")
+        self.assertGreater(len(finals), 4)
+        self.assertEqual(len(normalized), len(finals))           # every final got its 正文
+        self.assertGreater(st["text_degraded"], 0)               # the backlog skipped corrections
 
     def test_off_emits_nothing(self) -> None:
         finals, normalized, st, _ = self._run("seibunka=0")

@@ -17,12 +17,14 @@
 #include <string>
 #include <vector>
 
+#include "sherpa_embed_asr/text_scorer.hpp"
+
 namespace sherpa_embed_asr {
 
-class LfmScorer {
+class LfmScorer : public TextScorer {
  public:
   LfmScorer() = default;
-  ~LfmScorer();
+  ~LfmScorer() override;
   LfmScorer(const LfmScorer&) = delete;
   LfmScorer& operator=(const LfmScorer&) = delete;
 
@@ -30,7 +32,7 @@ class LfmScorer {
    *  repack = llama.cpp's repacked weight buffers (faster kernels, a second
    *  copy of the weights in memory). */
   bool Load(const std::string& gguf, int32_t threads, bool repack, std::string* err);
-  bool Loaded() const { return ctx_ != nullptr; }
+  bool Loaded() const override { return ctx_ != nullptr; }
 
   /** log P(text) (natural log, BOS-conditioned); NaN when it cannot score. */
   double LogLik(const std::string& text);
@@ -46,7 +48,7 @@ class LfmScorer {
   /** log P(text | prefix): the rows after the prefix's tokens only, the same
    *  cut whether the primed state was reused or the whole string decoded
    *  again (a tokenization change at the seam). NaN on failure. */
-  double LogLikAfter(const std::string& prefix, const std::string& text);
+  double LogLikAfter(const std::string& prefix, const std::string& text) override;
   /** Tokens decoded so far / decodes that reused the cache or the checkpoint (profiling). */
   int64_t DecodedTokens() const { return decoded_tokens_; }
   int64_t Reused() const { return reused_; }

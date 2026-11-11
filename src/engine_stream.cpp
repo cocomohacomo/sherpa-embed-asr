@@ -179,11 +179,36 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
   if (async_ && WorkerFailed()) return false; /* python: raised from submit() */
   if (!stream_open_) OpenStream(num_samples);
   const double sr = kSampleRate;
+  if (impl_->conditioner.Enabled() && impl_->vad_split) {
+    /* ASR and diarization: high-pass only; the VAD: + gain (+ its high-pass) */
+    impl_->conditioned.resize(static_cast<size_t>(num_samples));
+    impl_->vad_feed.resize(static_cast<size_t>(num_samples));
+    impl_->conditioner.ProcessSplit(samples, impl_->conditioned.data(), impl_->vad_feed.data(),
+                                    static_cast<size_t>(num_samples));
+    samples = impl_->conditioned.data();
+    impl_->vad_pending.insert(impl_->vad_pending.end(), impl_->vad_feed.begin(), impl_->vad_feed.end());
+    std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
+    impl_->audio_stats = impl_->conditioner.Stats();
+  } else if (impl_->conditioner.Enabled()) {
+    /* high-pass + gain for clearly quiet speech, in place on a copy (the
+     * caller's buffer is const): VAD, ASR and diarization all hear it */
+    impl_->conditioned.assign(samples, samples + num_samples);
+    impl_->conditioner.Process(impl_->conditioned.data(), impl_->conditioned.size());
+    samples = impl_->conditioned.data();
+    std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
+    impl_->audio_stats = impl_->conditioner.Stats();
+  }
   impl_->ring.Append(samples, num_samples);
   const int64_t end = impl_->ring.End();
+  size_t vad_used = 0; /* split mode: consumed from vad_pending */
   while (impl_->vad_fed + kVadWindow <= end) {
-    const std::vector<float> win = impl_->ring.Slice(impl_->vad_fed, impl_->vad_fed + kVadWindow);
-    SherpaOnnxVoiceActivityDetectorAcceptWaveform(impl_->vad, win.data(), kVadWindow);
+    if (impl_->vad_split && impl_->conditioner.Enabled()) {
+      SherpaOnnxVoiceActivityDetectorAcceptWaveform(impl_->vad, impl_->vad_pending.data() + vad_used, kVadWindow);
+      vad_used += kVadWindow;
+    } else {
+      const std::vector<float> win = impl_->ring.Slice(impl_->vad_fed, impl_->vad_fed + kVadWindow);
+      SherpaOnnxVoiceActivityDetectorAcceptWaveform(impl_->vad, win.data(), kVadWindow);
+    }
     const bool detected = SherpaOnnxVoiceActivityDetectorDetected(impl_->vad) != 0;
     if (!impl_->speech_started && detected) {
       impl_->speech_started = true;
@@ -193,6 +218,7 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     impl_->vad_fed += kVadWindow;
     LimitVadSegment(detected);
   }
+  if (vad_used) impl_->vad_pending.erase(impl_->vad_pending.begin(), impl_->vad_pending.begin() + static_cast<std::ptrdiff_t>(vad_used));
   if (!impl_->speech_started) {
     const int64_t keep = std::max<int64_t>(10 * kVadWindow,
                                            static_cast<int64_t>((impl_->opt.speech_pad_sec + 0.5) * sr));
@@ -344,6 +370,10 @@ bool Engine::Flush() {
     FinalizeSpan(start, end, std::max(pad_start, impl_->committed), end, nullptr);
   }
   const bool ok = Drain();
+  /* the text worker: every final's 正文 / correction is out (and in the
+   * transcript) before Flush returns, so an export right after is complete.
+   * Bounded: LFM on a slow CPU may lag; its events then still arrive later. */
+  if (correction_ && impl_->opt.flush_text_timeout_sec > 0.0) correction_->WaitFor(impl_->opt.flush_text_timeout_sec);
   if (diarizer_) {
     auto lock = WorkLock();
     EmitTurns(impl_->merger.CloseOpen());
@@ -364,6 +394,10 @@ bool Engine::Reset() {
   }
   static_cast<StreamState&>(*impl_) = StreamState{};
   impl_->ring.Clear();
+  impl_->vad_pending.clear(); /* vad_fed restarts at 0 with the ring */
+  /* the conditioner keeps its levels across streams (Flush ends a stream; the
+   * input is usually the same microphone, and the gain re-adapts in ~2 s
+   * when it is not) */
   impl_->merger.Clear();
   /* The stream clock restarts at sample 0: window embeddings cached under the
    * old positions would hit for different audio. */

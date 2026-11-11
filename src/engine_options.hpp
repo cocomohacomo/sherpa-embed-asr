@@ -32,6 +32,7 @@ struct EngineOptionsNative {
   double early_commit_sec{};
   double early_commit_guard_sec{};
   float vad_threshold{};
+  float vad_threshold_diarization{}; /* used instead when diarization is on (0 = vad_threshold) */
   float vad_min_silence{}; /* Phase 15 (was 0.25): fewer mid-sentence cuts */
   double early_commit_force_factor{};
   float vad_min_speech{};
@@ -51,6 +52,7 @@ struct EngineOptionsNative {
   double asr_redecode_gap_sec{};
   int punctuation{}; /* 0 off, 1 rule, 2 model (falls back to rule) */
   std::string punct_model{}; /* Phase 18 (CC0 alt: punct_ja_cv.tsv) */
+  std::string punct_nn_model{};   /* BiGRU of the punctuation ensemble ("" = off) */
   std::string root; /* install root ("" → discover) */
   /* Phase 16: suite-format term dictionary JSON; terms also bias the
    * decoder (hotwords → modified_beam_search) unless hotwords_score <= 0. */
@@ -91,12 +93,33 @@ struct EngineOptionsNative {
   double correction_comma_delta{};    /* drop 、 when LL(with) - LL(without) <= this; 0 = off */
   bool correction_repack{};
   int32_t correction_session_terms{}; /* session term pool fed back as hotwords; 0 = off */
+  /* input conditioning before VAD + ASR (docs/AUDIO_CONDITIONING.md) */
+  bool audio_conditioning{};
+  double audio_hpf_hz{};
+  bool audio_gain{};
+  double audio_max_gain_db{};
+  bool audio_notch{};
+  std::string audio_gain_scope{};  /* "all" | "vad": the gain on the VAD feed only */
+  double audio_vad_hpf_hz{};
+  bool audio_asr_filter{};         /* split mode: false = ASR / diarization get the raw input */       /* extra high-pass on the VAD feed (split mode) */
+  /* "ngram" = light correction (no LFM, docs/LIGHT_CORRECTION.md), "lfm" = LFM2.5 */
+  std::string correction_lm{};
+  double correction_ngram_surprisal{}; /* light: flag on n-gram surprisal (nats per char) */
+  int32_t correction_term_min_count{};  /* light: a session term recurred this often */
+  double correction_redecode_logprob{}; /* light: re-decode when the ASR doubted a char this much */
   /* 正文化 (docs/SEIBUNKA.md): default on when model + table + llama.cpp exist */
   bool seibunka{};
   int32_t seibunka_window{};
   double seibunka_margin{};
   bool seibunka_fillers{};
-  std::string seibunka_dict{};           /* llama.cpp weight repacking (faster, +~185 MB) */
+  std::string seibunka_dict{};
+  std::string seibunka_lm{};             /* character n-gram scorer ("" = LFM2.5) */
+  std::string seibunka_keep{};           /* spellings kept in kana */
+  std::string seibunka_ranker{};         /* BiGRU candidate ranker ("" = off) */
+  double seibunka_ranker_weight{};
+  double seibunka_single_margin{};       /* n-gram: margin for a one-kanji spelling */
+  int32_t text_queue_max{};              /* text worker: finals keeping the correction stage */
+  double flush_text_timeout_sec{};       /* Flush waits for the text worker this long (0 = not) */           /* llama.cpp weight repacking (faster, +~185 MB) */
   /* python parallel_workers: 1 = finals on the caller's thread (push_pcm
    * returns after them); anything else = one worker thread makes them in
    * stream order (push_pcm returns at once, partials skip while finals

@@ -51,8 +51,28 @@ struct EngineStats {
   double correction_wall_sec = 0.0; /* worker wall, off the ASR path */
   int64_t seibunka_normalized = 0;  /* finals given their 正文 */
   double correction_cpu_sec = 0.0;  /* worker CPU (its wall includes waiting at idle priority) */
-  int32_t seibunka_active = 0;      /* 正文化 runs (model + table + llama.cpp found) */
+  int32_t seibunka_active = 0;      /* 正文化 runs (table + n-gram or LFM2.5 found) */
+  int32_t seibunka_lfm = 0;         /* its scorer is LFM2.5 (0: the character n-gram) */
+  int32_t correction_lfm = 0;       /* the correction scores with LFM2.5 (0: light, n-gram) */
+  int32_t session_terms = 0;        /* keywords fed back now (correction_session_terms) */
+  int32_t seibunka_ranker = 0;      /* the n-gram is mixed with the BiGRU ranker */
   int32_t correction_active = 0;    /* context correction runs */
+  /* input conditioning (docs/AUDIO_CONDITIONING.md): measured on the input */
+  int32_t audio_conditioning = 0;
+  double audio_gain_db = 0.0;
+  double audio_speech_dbfs = -90.0;
+  double audio_noise_dbfs = -90.0;
+  double audio_hum_hz = 0.0;
+  int64_t audio_clipped = 0;
+  double init_total_sec = 0.0;      /* engine creation (docs/WEAKNESS_FIXES.md §1) */
+  double init_asr_sec = 0.0;        /* ... the recognizer + VAD */
+  double init_diarization_sec = 0.0; /* ... diarization models (parallel) */
+  double init_text_sec = 0.0;       /* ... text worker: 正文化 table, n-gram, ranker (parallel) */
+  int64_t text_degraded = 0;        /* finals whose correction was skipped under backlog (正文化 kept) */
+  double text_latency_max_sec = 0.0;  /* Final -> NORMALIZED / CORRECTION (text worker) */
+  double text_latency_mean_sec = 0.0;
+  int32_t diarization_active = 0;
+  const char* punct_model = "";     /* "loglinear+gru" / "loglinear" / "gru" / "count" / "rule" / "off" */
   /* Phase 21 P4: segmentation-3.0 calls vs no-change skips */
   int64_t seg_calls = 0;
   int64_t seg_skips = 0;
@@ -163,6 +183,9 @@ class Engine {
   std::string last_error_;
   bool ready_ = false;
   std::string init_warnings_;
+  /* engine creation, seconds: total, the recognizer (+ VAD), diarization
+   * models, text worker (the last two in parallel with the recognizer) */
+  double init_total_sec_ = 0.0, init_asr_sec_ = 0.0, init_dia_sec_ = 0.0, init_text_sec_ = 0.0;
   EngineStats stats_;
   int64_t llm_final_id_ = 0; /* llm_context ids (python _final_id; not reset) */
   /* Async finalization (python _ParallelFinalizer, parallel_workers != 1):

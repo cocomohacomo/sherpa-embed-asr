@@ -6,6 +6,11 @@ project(sherpa_embed_asr VERSION 0.13.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+# Sources hold Japanese literals (U'、', u8"…"): every MSVC target reads them as
+# UTF-8 (the unit tests and tools compile src/*.cpp themselves).
+if(MSVC)
+  add_compile_options(/utf-8)
+endif()
 
 option(SHERPA_EMBED_ASR_BUILD_APPS "Build demo apps" ON)
 option(SHERPA_EMBED_ASR_FETCH_SHERPA "Fetch sherpa-onnx via FetchContent" OFF)
@@ -55,7 +60,9 @@ endif()
 
 # Shared settings schema (also read by the Python harness) → C++ string.
 set(_schema_json "${CMAKE_CURRENT_SOURCE_DIR}/python/sherpa_embed_asr/config_schema.json")
-file(READ "${_schema_json}" SHERPA_EMBED_ASR_SCHEMA)
+# As a byte array: MSVC limits a string literal to ~16 KB (C2026), the schema is larger.
+file(READ "${_schema_json}" _schema_hex HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," SHERPA_EMBED_ASR_SCHEMA "${_schema_hex}")
 configure_file(src/config_schema_data.inc.in "${CMAKE_CURRENT_BINARY_DIR}/generated/config_schema_data.inc" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_schema_json}")
 
@@ -89,6 +96,10 @@ add_library(sherpa_embed_asr SHARED
   src/polish.cpp
   src/lfm_scorer.cpp
   src/seibunka.cpp
+  src/ngram_scorer.cpp
+  src/term_graph.cpp
+  src/audio_conditioning.cpp
+  src/seibunka_ranker.cpp
   third_party/oed/src/decision.cpp
   third_party/oed/src/labeling.cpp
   third_party/oed/src/store.cpp
@@ -220,7 +231,7 @@ endif()
 
 # Model-free C++ unit tests (smoke CI; ctest).
 # Internal functions are not exported from the DLL: compile them in.
-add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/seibunka.cpp src/lfm_scorer.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp)
+add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/lfm_scorer.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp)
 target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 enable_testing()
 add_test(NAME unit_tests COMMAND sherpa_embed_asr_unit_tests)

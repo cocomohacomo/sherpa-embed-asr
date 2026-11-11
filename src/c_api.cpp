@@ -352,7 +352,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
   }
   return Guarded(const_cast<AsrEngine*>(engine), -1, [&]() -> int {
   const sherpa_embed_asr::EngineStats s = engine->core.StatsSnapshot();
-  char buf[1024];
+  char buf[2048];
   std::snprintf(buf, sizeof(buf),
                 "{\"audio_sec\":%.9g,\"asr_wall_sec\":%.9g,\"diarization_wall_sec\":%.9g,"
                 "\"punctuation_wall_sec\":%.9g,\"segments\":%lld,"
@@ -362,7 +362,13 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 "\"correction_pending\":%lld,\"correction_applied\":%lld,"
                 "\"correction_suggested\":%lld,\"correction_wall_sec\":%.9g,"
                 "\"seibunka_normalized\":%lld,\"correction_cpu_sec\":%.9g,"
-                "\"seibunka_active\":%d,\"correction_active\":%d}",
+                "\"seibunka_active\":%d,\"correction_active\":%d,\"seibunka_scorer\":\"%s\","
+                "\"correction_scorer\":\"%s\",\"session_terms\":%d,"
+                "\"text_degraded\":%lld,\"text_latency_max_sec\":%.6g,\"text_latency_mean_sec\":%.6g,"
+                "\"diarization_active\":%d,\"punct_model\":\"%s\","
+                "\"audio_conditioning\":%d,\"audio_gain_db\":%.3g,\"audio_speech_dbfs\":%.4g,"
+                "\"audio_noise_dbfs\":%.4g,\"audio_hum_hz\":%.3g,\"audio_clipped\":%lld,"
+                "\"init_total_sec\":%.4g,\"init_asr_sec\":%.4g,\"init_diarization_sec\":%.4g,\"init_text_sec\":%.4g}",
                 s.audio_sec_total, s.wall_sec_total, s.diarization_wall_sec, s.punctuation_wall_sec,
                 static_cast<long long>(s.segment_count),
                 static_cast<long long>(s.embed_calls),
@@ -372,7 +378,13 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 static_cast<long long>(s.correction_pending), static_cast<long long>(s.correction_applied),
                 static_cast<long long>(s.correction_suggested), s.correction_wall_sec,
                 static_cast<long long>(s.seibunka_normalized), s.correction_cpu_sec,
-                static_cast<int>(s.seibunka_active), static_cast<int>(s.correction_active));
+                static_cast<int>(s.seibunka_active), static_cast<int>(s.correction_active),
+                !s.seibunka_active ? "" : s.seibunka_lfm ? "lfm" : s.seibunka_ranker ? "ngram+ranker" : "ngram",
+                !s.correction_active ? "" : s.correction_lfm ? "lfm" : "ngram", static_cast<int>(s.session_terms),
+                static_cast<long long>(s.text_degraded), s.text_latency_max_sec, s.text_latency_mean_sec,
+                static_cast<int>(s.diarization_active), s.punct_model ? s.punct_model : "",
+                static_cast<int>(s.audio_conditioning), s.audio_gain_db, s.audio_speech_dbfs, s.audio_noise_dbfs,
+                s.audio_hum_hz, static_cast<long long>(s.audio_clipped), s.init_total_sec, s.init_asr_sec, s.init_diarization_sec, s.init_text_sec);
   return CopyOut(buf, out, out_len);
   });
 }

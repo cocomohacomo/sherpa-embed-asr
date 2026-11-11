@@ -196,7 +196,10 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
 
         vad_config = sherpa_onnx.VadModelConfig()
         vad_config.silero_vad.model = cfg.vad_model_path
-        vad_config.silero_vad.threshold = float(cfg.vad_threshold)
+        vad_th = float(cfg.vad_threshold)
+        if cfg.enable_diarization and float(cfg.vad_threshold_diarization) > 0:
+            vad_th = float(cfg.vad_threshold_diarization)
+        vad_config.silero_vad.threshold = vad_th
         vad_config.silero_vad.min_silence_duration = float(
             cfg.vad_min_silence_duration
         )

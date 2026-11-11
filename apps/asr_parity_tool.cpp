@@ -6,9 +6,14 @@
  * result is written as "\\n"):
  *   numerals<TAB>text
  *   punct<TAB>model<TAB>cut(0|1)<TAB>text<TAB>times (comma list, "-" = none)
+ *       (model "a.bin+b.bin": log-linear a mixed with the BiGRU b)
+ *   ngram<TAB>model<TAB>prefix<TAB>text   -> log P(text | prefix), %.9f
+ *   rank<TAB>model<TAB>left<TAB>cand|cand|...<TAB>right -> log-softmax scores, comma list
  *   hotwords<TAB>dictionary<TAB>tokens.txt<TAB>base_score
  *   dict<TAB>dictionary<TAB>text
  */
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -17,7 +22,10 @@
 #include <string>
 #include <vector>
 
+#include "sherpa_embed_asr/audio_conditioning.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
+#include "sherpa_embed_asr/ngram_scorer.hpp"
+#include "sherpa_embed_asr/seibunka_ranker.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/turns.hpp"
 
@@ -47,6 +55,8 @@ std::string Escape(const std::string& s) {
 int main() {
   std::map<std::string, std::unique_ptr<PunctModelNative>> punct;
   std::map<std::string, std::unique_ptr<TermDictionaryNative>> dicts;
+  std::map<std::string, std::unique_ptr<NgramScorer>> ngrams;
+  std::map<std::string, std::unique_ptr<SeibunkaRanker>> rankers;
   auto dict = [&](const std::string& path) -> TermDictionaryNative* {
     auto& d = dicts[path];
     if (!d) {
@@ -68,7 +78,9 @@ int main() {
       if (!m) {
         m = std::make_unique<PunctModelNative>();
         std::string err;
-        if (!m->Load(f[1], &err)) std::cerr << err << "\n";
+        const size_t plus = f[1].find('+');
+        if (!m->Load(f[1].substr(0, plus), &err)) std::cerr << err << "\n";
+        if (plus != std::string::npos && !m->LoadNn(f[1].substr(plus + 1), &err)) std::cerr << err << "\n";
       }
       std::vector<float> times;
       if (f.size() >= 5 && f[4] != "-" && !f[4].empty())
@@ -105,6 +117,58 @@ int main() {
         c.RecordPiece(e, std::atof(p[0].c_str()), std::atof(p[1].c_str()), p[2]);
       }
       for (const auto& s : c.Relabel()) out += (out.empty() ? "" : " ") + s.to;
+    } else if (!f.empty() && f[0] == "ngram" && f.size() >= 4) {
+      auto& m = ngrams[f[1]];
+      if (!m) {
+        m = std::make_unique<NgramScorer>();
+        std::string err;
+        if (!m->Load(f[1], &err)) std::cerr << err << "\n";
+      }
+      char buf[64];
+      std::snprintf(buf, sizeof(buf), "%.9f", m->LogLikAfter(f[2], f[3]));
+      out = buf;
+    } else if (!f.empty() && f[0] == "rank" && f.size() >= 4) {
+      auto& m = rankers[f[1]];
+      if (!m) {
+        m = std::make_unique<SeibunkaRanker>();
+        std::string err;
+        if (!m->Load(f[1], &err)) std::cerr << err << "\n";
+      }
+      std::vector<std::u32string> cands;
+      for (const auto& c : Split(f[3], '|')) cands.push_back(Utf8ToU32(c));
+      const std::vector<double> sc = m->Score(Utf8ToU32(f[2]), cands, Utf8ToU32(f.size() >= 5 ? f[4] : ""));
+      char buf[64];
+      for (size_t i = 0; i < sc.size(); ++i) {
+        std::snprintf(buf, sizeof(buf), "%s%.9f", i ? "," : "", sc[i]);
+        out += buf;
+      }
+    } else if (!f.empty() && f[0] == "cond" && f.size() >= 7) {
+      /* cond <in.f32> <out.f32> <hpf_hz> <gain 0|1> <notch 0|1> [chunk]: raw
+       * float32 in, conditioned float32 out, pushed in chunks; prints the stats */
+      AudioConditioningParams cp;
+      cp.hpf_hz = std::atof(f[3].c_str());
+      cp.gain = f[4] == "1";
+      cp.notch = f[5] == "1";
+      const size_t chunk = f.size() >= 7 && !f[6].empty() ? std::max(1, std::atoi(f[6].c_str())) : 1600;
+      AudioConditioner c;
+      c.Init(cp);
+      std::vector<float> x;
+      if (FILE* in = std::fopen(f[1].c_str(), "rb")) {
+        float buf[4096];
+        size_t n;
+        while ((n = std::fread(buf, sizeof(float), 4096, in)) > 0) x.insert(x.end(), buf, buf + n);
+        std::fclose(in);
+      }
+      for (size_t i = 0; i < x.size(); i += chunk) c.Process(x.data() + i, std::min(chunk, x.size() - i));
+      if (FILE* o = std::fopen(f[2].c_str(), "wb")) {
+        std::fwrite(x.data(), sizeof(float), x.size(), o);
+        std::fclose(o);
+      }
+      const AudioConditioningStats& st = c.Stats();
+      char buf[256];
+      std::snprintf(buf, sizeof(buf), "%.6f,%.6f,%.6f,%g,%lld,%lld", st.gain_db, st.speech_dbfs, st.noise_dbfs,
+                    st.hum_hz, static_cast<long long>(st.clipped), static_cast<long long>(st.speech_frames));
+      out = buf;
     } else if (!f.empty() && f[0] == "dict" && f.size() >= 3) {
       out = dict(f[1])->Apply(f[2]);
     } else {

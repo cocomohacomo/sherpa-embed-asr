@@ -349,6 +349,10 @@ class LogLinearPunct:
     min_gap: int = 2
     # At a commit cut: end mark only if log P(end)/P(cont) > this.
     cut_end_threshold: float = -4.0
+    # A sentence end inside a final needs this much model evidence before the
+    # pause bonus (log-odds of 。/？ vs none); -inf = off. The BiGRU ensemble
+    # sets -3: a long pause alone must not end a sentence after は / が (docs/PUNCT_NN.md).
+    period_min_logodds: float = float("-inf")
 
     @classmethod
     def load(cls, path: str | Path, **kw) -> "LogLinearPunct":
@@ -415,7 +419,7 @@ class LogLinearPunct:
             bonus = self.period_pause_weight * max(0.0, gap - self.period_pause_floor)
             lo_p = lp[2] - lp[0] + bonus
             lo_q = lp[3] - lp[0] + bonus + self.question_bias
-            if max(lo_p, lo_q) > self.period_threshold:
+            if max(lo_p, lo_q) - bonus > self.period_min_logodds and max(lo_p, lo_q) > self.period_threshold:
                 out.append("？" if lo_q > lo_p else "。")
                 last = i
             elif lo_c > self.comma_threshold:
@@ -439,12 +443,141 @@ class LogLinearPunct:
         return "".join(out)
 
 
-def load_punct_model(path: str | Path, **kw):  # noqa: ANN201
-    """Count table (Phase 14) or log-linear model (Phase 18), by magic."""
+# ---------------------------------------------------------------------------
+# BiGRU model ("PUNCTGR1", scripts/train_punct_nn.py + export_punct_gru.py)
+# and the ensemble with the log-linear model (docs/PUNCT_NN.md)
+# ---------------------------------------------------------------------------
+GRU_MAGIC = b"PUNCTGR1"
+GRU_PARAM_KEYS = ("comma_threshold", "period_threshold", "pause_weight", "period_pause_weight",
+                  "question_bias", "final_cont_threshold", "final_question_threshold")
+
+
+class GruScores:
+    """numpy reference of the C++ BiGRU (src/punct_loglinear.cpp GruRun / Scores)."""
+
+    def __init__(self, path: str | Path) -> None:
+        import numpy as np
+
+        raw = Path(path).read_bytes()
+        if raw[:8] != GRU_MAGIC:
+            raise ValueError(f"not a BiGRU punctuation model: {path}")
+        V, E, H = (int(x) for x in np.frombuffer(raw, "<u4", 3, 8))
+        off = 20
+        cps = np.frombuffer(raw, "<u4", V, off)
+        off += 4 * V
+        self.params = dict(zip(GRU_PARAM_KEYS, (float(x) for x in np.frombuffer(raw, "<f8", 7, off))))
+        off += 56
+        self.stoi = {int(c): i for i, c in enumerate(cps) if c}
+
+        def take(*shape):
+            nonlocal off
+            n = int(np.prod(shape))
+            a = np.frombuffer(raw, "<f2", n, off).astype(np.float32).reshape(shape)
+            off += 2 * n
+            return a
+
+        self.emb, self.W, self.R, self.B = take(V, E), take(2, 3 * H, E), take(2, 3 * H, H), take(2, 6 * H)
+        self.iw, self.ib, self.ew, self.eb = take(2 * H, 4), take(4), take(H, 3), take(3)
+        self.H = H
+
+    def _dir(self, x, d: int):  # noqa: ANN001, ANN202
+        import numpy as np
+
+        H = self.H
+        W, R, Wb, Rb = self.W[d], self.R[d], self.B[d, : 3 * H], self.B[d, 3 * H :]
+        h = np.zeros(H, np.float32)
+        out = np.zeros((len(x), H), np.float32)
+        for t in (range(len(x)) if d == 0 else range(len(x) - 1, -1, -1)):
+            gx = W @ x[t] + Wb
+            gh = R @ h + Rb
+            z = np.float32(1) / (np.float32(1) + np.exp(-(gx[:H] + gh[:H])))
+            r = np.float32(1) / (np.float32(1) + np.exp(-(gx[H : 2 * H] + gh[H : 2 * H])))
+            n = np.tanh(gx[2 * H :] + r * gh[2 * H :])
+            h = ((np.float32(1) - z) * n + z * h).astype(np.float32)
+            out[t] = h
+        return out
+
+    def run(self, s: str, backward: bool = True):  # noqa: ANN201
+        """(inner [n, 4], end [n, 3]) log-probs (float64)."""
+        import numpy as np
+
+        x = self.emb[[self.stoi.get(ord(c), 1) for c in s]]
+        fw = self._dir(x, 0)
+        end = fw @ self.ew + self.eb
+        inner = None
+        if backward:
+            bw = self._dir(x, 1)
+            bw_next = np.vstack([bw[1:], np.zeros((1, self.H), np.float32)])
+            inner = np.hstack([fw, bw_next]) @ self.iw + self.ib
+
+        def lsm(z):  # noqa: ANN001, ANN202
+            z = z.astype(np.float64)
+            m = z.max(-1, keepdims=True)
+            return z - m - np.log(np.exp(z - m).sum(-1, keepdims=True))
+
+        return (lsm(inner) if inner is not None else None), lsm(end)
+
+
+@dataclass
+class GruPunct(LogLinearPunct):
+    """BiGRU alone, or mixed with a log-linear model (``base``): the mean of
+    the two log-probabilities, renormalized (C++ PunctModelNative)."""
+
+    gru: object = None
+    base: Optional[LogLinearPunct] = None
+    weight: float = 0.5  # of the log-linear model
+    period_min_logodds: float = -3.0
+    _cache: tuple = (None, None, None)
+
+    def _mix(self, a: list[float], b: list[float]) -> list[float]:
+        if self.base is None:
+            return list(a)
+        z = [self.weight * x + (1.0 - self.weight) * y for x, y in zip(b, a)]
+        m = max(z)
+        ls = m + math.log(sum(math.exp(v - m) for v in z))
+        return [v - ls for v in z]
+
+    def _gru_scores(self, s: str):  # noqa: ANN202
+        c = self._cache
+        if c[0] != s:
+            inner, end = self.gru.run(s)
+            c = (s, inner, end)
+            self._cache = c
+        return c
+
+    def inner_logprobs(self, s: str, i: int) -> list[float]:
+        g = [float(x) for x in self._gru_scores(s)[1][i]]
+        return self._mix(g, LogLinearPunct.inner_logprobs(self.base, s, i) if self.base else g)
+
+    def end_logprobs(self, s: str) -> list[float]:
+        _, end = self.gru.run(s, backward=False)
+        g = [float(x) for x in end[len(s) - 1]]
+        return self._mix(g, LogLinearPunct.end_logprobs(self.base, s) if self.base else g)
+
+    def _end_prob(self, left: str) -> tuple[float, int]:
+        """sentence_commit keeps the log-linear model alone (C++ PunctModelNative::EndProb)."""
+        if self.base is not None:
+            return self.base._end_prob(left)
+        return super()._end_prob(left)
+
+
+def load_punct_model(path: str | Path, nn_path: str | Path | None = None, **kw):  # noqa: ANN201
+    """Count table (Phase 14), log-linear (Phase 18) or BiGRU model, by magic.
+
+    ``nn_path``: a BiGRU model mixed with the log-linear one (its decision
+    parameters are the ensemble's; docs/PUNCT_NN.md). Ignored when missing.
+    """
     with open(path, "rb") as fh:
         magic = fh.read(8)
+    if magic == GRU_MAGIC:
+        g = GruScores(path)
+        return GruPunct(gru=g, **{**g.params, **kw})
     if magic == b"PUNCTLL1":
-        return LogLinearPunct.load(path, **kw)
+        base = LogLinearPunct.load(path, **kw)
+        if nn_path and Path(nn_path).is_file():
+            g = GruScores(nn_path)
+            return GruPunct(gru=g, base=base, **{**g.params, **kw})
+        return base
     return PunctModel.load(path, **kw)
 
 

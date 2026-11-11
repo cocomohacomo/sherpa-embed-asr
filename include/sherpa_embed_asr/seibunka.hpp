@@ -25,11 +25,13 @@
 #include <deque>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace sherpa_embed_asr {
 
-class LfmScorer;
+class TextScorer;
+class SeibunkaRanker;
 
 /** reading (hiragana) -> spellings, most common first (Mozc cost). */
 class KanaKanjiDict {
@@ -40,18 +42,49 @@ class KanaKanjiDict {
   };
   /** ``reading \\t surface:cost,...`` lines; false when the file is missing. */
   bool Load(const std::string& path);
-  bool Loaded() const { return !map_.empty(); }
-  /** Spellings of a reading (filtered: kanji + matching okurigana, within 2500 of the best cost). */
-  const std::vector<Entry>* Find(const std::u32string& reading) const;
-  /** Reading of a known spelling (nullptr when unknown). */
-  const std::u32string* ReadingOf(const std::u32string& surface) const;
-  size_t size() const { return map_.size(); }
+  bool Loaded() const { return live_ > 0; }
+  /** Spellings of a reading, commonest first (filtered: kanji + matching
+   *  okurigana, within 2500 of the best cost); empty when none. */
+  std::vector<Entry> Find(const std::u32string& reading) const;
+  /** Drop (reading, spelling) pairs customarily written in kana
+   *  (``reading \t spelling`` lines, configs/seibunka_keep.tsv); readings
+   *  left without a spelling are removed. Returns the pairs dropped. */
+  size_t LoadKeep(const std::string& path);
+  /** A common word (3+ kana, commonest spelling within the cost limit): word
+   *  boundaries of the 正文化 spans (docs/SEIBUNKA_TINY.md). */
+  bool IsWord(const std::u32string& reading) const;
+  /** Reading of a known spelling; false when unknown. */
+  bool ReadingOf(const std::u32string& surface, std::u32string* reading) const;
+  size_t size() const { return live_; }
   /** One table line into entries (tests). */
   static std::vector<Entry> ParseLine(const std::u32string& reading, const std::string& rest);
 
  private:
-  std::unordered_map<std::u32string, std::vector<Entry>> map_;
-  std::unordered_map<std::u32string, std::u32string> reading_of_;
+  /* Flat and sorted (hash maps of UTF-32 strings took ~80 MB for the
+   * ~250k readings): UTF-8 strings in one buffer, binary search. */
+  struct Str {
+    uint32_t off = 0, len = 0;
+  };
+  struct Reading {
+    Str key;
+    uint32_t first = 0, count = 0; /* entries_[first, first + count) */
+    bool word = false;             /* 3+ kana, commonest spelling cost <= 6000 */
+  };
+  struct Spelling {
+    Str text;
+    int32_t cost = 0;
+    bool dropped = false;          /* LoadKeep */
+  };
+  struct Surface {
+    Str text;
+    uint32_t reading = 0;          /* index into readings_ */
+  };
+  const Reading* FindReading(const std::string& utf8) const;
+  std::string blob_;
+  std::vector<Reading> readings_;   /* sorted by key, unique */
+  std::vector<Spelling> entries_;
+  std::vector<Surface> surfaces_;   /* sorted by text */
+  size_t live_ = 0;                 /* readings with a spelling left */
 };
 
 /** Grammatical words kept in kana (する / こと / という ...). */
@@ -66,6 +99,10 @@ struct SeibunkaParams {
   int32_t max_spans = 6;    /* kana spans with candidates tried per final */
   int32_t max_cost = 6000;  /* skip readings whose commonest spelling is rarer (Mozc cost) */
   bool fillers = true;
+  /* safety rules of the small scorer (docs/SEIBUNKA_TINY.md): dictionary word
+   * boundaries, and a larger margin for a one-kanji spelling of a short reading */
+  bool word_bounds = false;
+  double single_margin = -1.0; /* < 0: same as margin */
 };
 
 struct SeibunkaEdit {
@@ -76,7 +113,7 @@ struct SeibunkaEdit {
 struct SeibunkaOutput {
   std::string text;                       /* normalized */
   std::vector<SeibunkaEdit> applied;
-  std::vector<SeibunkaEdit> suggestions;  /* a rarer spelling LFM preferred */
+  std::vector<SeibunkaEdit> suggestions;  /* a rarer spelling the scorer preferred */
 };
 
 /** {"applied":[{"from":..,"to":..,"gain":..}],"suggestions":[...]} */
@@ -89,13 +126,20 @@ class Seibunka {
     dict_ = dict;
   }
   /** Normalize one final (worker thread) and push it into the window. */
-  SeibunkaOutput Normalize(const std::string& text, LfmScorer* lm);
+  SeibunkaOutput Normalize(const std::string& text, TextScorer* lm);
   void ClearSession() { window_.clear(); }
+  /** Mix a candidate ranker into the gains: weight * ranker + (1 - weight) * LM. */
+  void SetRanker(const SeibunkaRanker* r, double weight) {
+    ranker_ = r;
+    ranker_weight_ = weight;
+  }
 
  private:
   SeibunkaParams p_;
   const KanaKanjiDict* dict_ = nullptr;
   std::deque<std::string> window_;
+  const SeibunkaRanker* ranker_ = nullptr;
+  double ranker_weight_ = 0.5;
 };
 
 }  // namespace sherpa_embed_asr

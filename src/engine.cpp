@@ -74,31 +74,10 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   *why = "built without sherpa-onnx";
   return false;
 #else
-  /* the re-decode recognizer: same model, beam search for hotwords, 1 thread.
-   * Measured against sharing the engine's recognizer (beam search for every
-   * final): sharing saves ~236 MB but the ASR got 50 % slower (RTF 0.029 ->
-   * 0.043) with no CER gain, so the finals keep greedy search. */
+  /* the re-decode recognizer (Engine::VerifyRecognizer): created on the first
+   * re-decode, so the engine is ready without waiting for a second model load */
   const bool correction = impl_->opt.correction_suggest;
-  SherpaOnnxOfflineRecognizerConfig c;
-  memset(&c, 0, sizeof(c));
-  c.model_config.transducer.encoder = impl_->encoder.c_str();
-  c.model_config.transducer.decoder = impl_->decoder.c_str();
-  c.model_config.transducer.joiner = impl_->joiner.c_str();
-  c.model_config.tokens = impl_->tokens.c_str();
-  c.model_config.num_threads = 1;
-  c.model_config.provider = "cpu";
-  c.decoding_method = "modified_beam_search";
-  c.max_active_paths = 4;
-  c.hotwords_score = impl_->opt.correction_hotword_score;
-  c.feat_config.sample_rate = kSampleRate;
-  c.feat_config.feature_dim = 80;
-  if (correction) {
-    impl_->verify_recognizer = SherpaOnnxCreateOfflineRecognizer(&c);
-    if (!impl_->verify_recognizer) {
-      *why = "cannot create the re-decode recognizer";
-      return false;
-    }
-  }
+  impl_->verify_wanted = correction;
   impl_->token_chars = LoadTokenChars(impl_->tokens);
   CorrectionParams p;
   p.auto_prob = impl_->opt.correction_auto_prob;
@@ -111,12 +90,24 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.comma_delta = impl_->opt.correction_comma_delta;
   p.repack = impl_->opt.correction_repack;
   p.session_terms = std::max<int32_t>(0, impl_->opt.correction_session_terms);
+  p.light = impl_->opt.correction_lm != "lfm";
+  p.light_lm = impl_->opt.seibunka_lm.empty() ? ResolveUnder(impl_->root, "configs/seibunka_ngram.bin")
+                                              : ResolveUnder(impl_->root, impl_->opt.seibunka_lm);
+  p.light_surprisal = impl_->opt.correction_ngram_surprisal;
+  p.term_min_count = std::max<int32_t>(1, impl_->opt.correction_term_min_count);
+  p.redecode_logprob = impl_->opt.correction_redecode_logprob;
   p.correction = correction;
   p.seibunka = impl_->opt.seibunka;
   p.sb.window = std::max<int32_t>(0, impl_->opt.seibunka_window);
   p.sb.margin = impl_->opt.seibunka_margin;
   p.sb.fillers = impl_->opt.seibunka_fillers;
   p.seibunka_dict = ResolveUnder(impl_->root, impl_->opt.seibunka_dict);
+  p.seibunka_lm = impl_->opt.seibunka_lm.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_lm);
+  p.queue_max = impl_->opt.text_queue_max;
+  p.seibunka_ranker = impl_->opt.seibunka_ranker.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_ranker);
+  p.seibunka_ranker_weight = impl_->opt.seibunka_ranker_weight;
+  p.seibunka_single_margin = impl_->opt.seibunka_single_margin;
+  p.seibunka_keep = impl_->opt.seibunka_keep.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_keep);
   CorrectionHooks h;
   if (correction) h.redecode = [this](const std::vector<float>& a, const std::string& hw) { return Redecode(a, hw); };
   h.postprocess = [this](const std::string& raw, const std::vector<float>& t, bool cut) {
@@ -129,11 +120,15 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   std::string err;
   if (!correction_->Init(model, p, std::move(h), &err)) {
     *why = err;
-    if (impl_->verify_recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->verify_recognizer); /* 236 MB */
-    impl_->verify_recognizer = nullptr;
+    impl_->verify_wanted = false;
     return false;
   }
   if (impl_->opt.seibunka && !correction_->SeibunkaOn()) *why = "seibunka: " + correction_->SeibunkaWarning();
+  if (correction && !correction_->CorrectionOn()) {
+    /* 正文化 runs on the n-gram, but the correction needs LFM2.5 */
+    *why = (why->empty() ? "" : *why + "; ") + "correction: " + correction_->CorrectionWarning();
+    impl_->verify_wanted = false;
+  }
   return true;
 #endif
 }
@@ -217,6 +212,10 @@ void Engine::SetCallback(AsrEventCallback callback, void* user_data) {
 }
 
 bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
+  const auto init_t0 = std::chrono::steady_clock::now();
+  auto since = [](std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+  };
   ready_ = false;
   init_warnings_.clear();
   impl_ = std::make_unique<Impl>();
@@ -244,6 +243,17 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     pool_size_ = n;
   }
   stats_.pool_workers = pool_size_;
+  if (impl_->opt.audio_conditioning) {
+    AudioConditioningParams ap;
+    ap.hpf_hz = std::max(0.0, impl_->opt.audio_hpf_hz);
+    ap.gain = impl_->opt.audio_gain;
+    ap.max_gain_db = std::max(0.0, impl_->opt.audio_max_gain_db);
+    ap.notch = impl_->opt.audio_notch;
+    ap.vad_hpf_hz = std::max(0.0, impl_->opt.audio_vad_hpf_hz);
+    ap.asr_filter = impl_->opt.audio_asr_filter;
+    impl_->conditioner.Init(ap);
+    impl_->vad_split = impl_->opt.audio_gain_scope == "vad" || ap.vad_hpf_hz > 0 || !ap.asr_filter;
+  }
   queue_.Configure(
       async_ ? pool_size_ : 0, 32,
       [this](PreDecode& p) {
@@ -299,6 +309,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   if (impl_->opt.punctuation == 2) {
     std::string perr;
     if (!impl_->punct.Load(impl_->opt.punct_model, &perr)) warn += "punct_model_missing: " + perr + "; ";
+    /* BiGRU of the ensemble: quietly off when its file is missing */
+    if (!impl_->opt.punct_nn_model.empty()) impl_->punct.LoadNn(R(impl_->opt.punct_nn_model), &perr);
     impl_->punct.cut_end_threshold = impl_->opt.punct_cut_end_threshold;
     impl_->punct.loglinear_params.cut_end_threshold = impl_->opt.punct_cut_end_threshold;
   }
@@ -342,7 +354,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
     }
     diarizer_->SetDeferSoftCap(true); /* merge after retraction (FinalizeAudio) */
-    diarizer_->LoadModels(&warn);
+    /* loaded below, in parallel with the recognizer */
   } else {
     diarizer_.reset();
   }
@@ -352,11 +364,52 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
                 "Install sherpa-onnx C API and rebuild, or use the Python harness.");
   return false;
 #else
+  /* Startup: the speaker models and the text worker's tables load on their own
+   * threads while the recognizer is created (each is mostly single-threaded
+   * session / table setup). Joined before any return. */
+  std::string dia_warn, text_why;
+  bool text_ok = false;
+  const bool want_text = impl_->opt.correction_suggest || impl_->opt.seibunka;
+  std::thread dia_thread, text_thread;
+  if (diarizer_) {
+    dia_thread = std::thread([this, &dia_warn, since] {
+      const auto t0 = std::chrono::steady_clock::now();
+      try {
+        diarizer_->LoadModels(&dia_warn);
+      } catch (const std::exception& e) {
+        dia_warn += std::string("diarization_models_failed: ") + e.what() + "; ";
+      }
+      init_dia_sec_ = since(t0);
+    });
+  }
+  if (want_text) {
+    const std::string model = R(CorrectionModelPath(impl_->opt.correction_model));
+    text_thread = std::thread([this, model, &text_ok, &text_why, since] {
+      const auto t0 = std::chrono::steady_clock::now();
+      try {
+        text_ok = InitCorrection(model, &text_why);
+      } catch (const std::exception& e) {
+        text_ok = false;
+        text_why = e.what();
+      }
+      init_text_sec_ = since(t0);
+    });
+  }
+  struct Joiner {
+    std::thread* a;
+    std::thread* b;
+    ~Joiner() {
+      if (a->joinable()) a->join();
+      if (b->joinable()) b->join();
+    }
+  } joiner{&dia_thread, &text_thread};
   auto try_create = [&](const std::string& provider) -> bool {
     SherpaOnnxVadModelConfig vad_config;
     memset(&vad_config, 0, sizeof(vad_config));
     vad_config.silero_vad.model = impl_->vad_path.c_str();
-    vad_config.silero_vad.threshold = impl_->opt.vad_threshold;
+    vad_config.silero_vad.threshold =
+        (config.enable_diarization && impl_->opt.vad_threshold_diarization > 0.0f) ? impl_->opt.vad_threshold_diarization
+                                                                                  : impl_->opt.vad_threshold;
     vad_config.silero_vad.min_silence_duration = impl_->opt.vad_min_silence;
     vad_config.silero_vad.min_speech_duration = impl_->opt.vad_min_speech;
     vad_config.silero_vad.max_speech_duration = max_speech;
@@ -378,6 +431,9 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     asr_config.model_config.transducer.decoder = impl_->decoder.c_str();
     asr_config.model_config.transducer.joiner = impl_->joiner.c_str();
     asr_config.model_config.tokens = impl_->tokens.c_str();
+    /* Given, sherpa-onnx does not open the 155 MB encoder an extra time to read
+     * the model type from its metadata: recognizer creation 2.3-3.0 s -> 1.1 s. */
+    asr_config.model_config.model_type = "transducer";
     /* python: num_threads=1 when workers > 1 — N concurrent decodes with
      * spinning ORT threads would oversubscribe the cores
      * (docs/CPU_OVERSUBSCRIPTION.md) */
@@ -399,6 +455,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     return true;
   };
   const std::string base = ProviderBase(impl_->provider);
+  const auto asr_t0 = std::chrono::steady_clock::now();
   if (!try_create(impl_->provider)) {
     if (base != "openvino") return false;
     stats_.fell_back_to_cpu = true;
@@ -409,19 +466,30 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     impl_->provider_used = impl_->provider;
   }
   stats_.provider_used = impl_->provider_used;
-  if (impl_->opt.correction_suggest || impl_->opt.seibunka) {
+  init_asr_sec_ = since(asr_t0);
+  if (dia_thread.joinable()) dia_thread.join();
+  if (text_thread.joinable()) text_thread.join();
+  warn += dia_warn;
+  if (want_text) {
     /* before the warnings are published: correction_unavailable is one.
      * 正文化 is on by default: when its model / table / llama.cpp is missing
      * it stays off quietly, unless the host asked for it (seibunka=1). */
     const std::string opts_s(options);
     const bool asked_seibunka = opts_s.find("seibunka=1") != std::string::npos ||
                                 opts_s.find("seibunka=true") != std::string::npos;
-    std::string why;
-    if (!InitCorrection(R(CorrectionModelPath(impl_->opt.correction_model)), &why)) {
-      if (impl_->opt.correction_suggest) warn += "correction_unavailable: " + why + "; ";
+    /* the correction too is on by default (docs/LIGHT_CORRECTION.md): warn
+     * only when the host asked for it */
+    const bool asked_correction = opts_s.find("correction_suggest=1") != std::string::npos ||
+                                  opts_s.find("correction_suggest=true") != std::string::npos ||
+                                  opts_s.find("correction_lm=lfm") != std::string::npos;
+    const std::string& why = text_why;
+    if (!text_ok) {
+      if (asked_correction) warn += "correction_unavailable: " + why + "; ";
       else if (asked_seibunka) warn += "seibunka_unavailable: " + why + "; ";
       correction_.reset();
-    } else if (!why.empty() && (asked_seibunka || impl_->opt.correction_suggest)) {
+    } else if (asked_correction && !correction_->CorrectionOn()) {
+      warn += "correction_unavailable: " + why + "; ";
+    } else if (!why.empty() && asked_seibunka) {
       warn += "seibunka_unavailable: " + why + "; ";
     }
   }
@@ -438,6 +506,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     polish_ = std::make_unique<PolishRuntime>();
     if (!polish_->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) polish_.reset();
   }
+  init_total_sec_ = since(init_t0);
   ready_ = true;
   AsrEvent ready{};
   ready.type = ASR_EVENT_METRICS;
@@ -555,8 +624,35 @@ EngineStats Engine::StatsSnapshot() const {
     out.seibunka_normalized = correction_->Normalized();
     out.correction_cpu_sec = correction_->CpuSec();
     out.seibunka_active = correction_->SeibunkaOn() ? 1 : 0;
+    out.seibunka_lfm = std::string(correction_->SeibunkaScorer()) == "lfm" ? 1 : 0;
+    out.seibunka_ranker = std::string(correction_->SeibunkaScorer()) == "ngram+ranker" ? 1 : 0;
     out.correction_active = correction_->CorrectionOn() ? 1 : 0;
+    out.correction_lfm = std::string(correction_->CorrectionScorer()) == "lfm" ? 1 : 0;
+    out.session_terms = static_cast<int32_t>(correction_->SessionTerms().size());
+    out.text_degraded = correction_->Degraded();
+    out.text_latency_max_sec = correction_->LatencyMaxSec();
+    out.text_latency_mean_sec = correction_->LatencyMeanSec();
   }
+  out.diarization_active = diarizer_ ? 1 : 0;
+  if (impl_ && impl_->conditioner.Enabled()) {
+    AudioConditioningStats a;
+    {
+      std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
+      a = impl_->audio_stats;
+    }
+    out.audio_conditioning = 1;
+    out.audio_gain_db = a.gain_db;
+    out.audio_speech_dbfs = a.speech_dbfs;
+    out.audio_noise_dbfs = a.noise_dbfs;
+    out.audio_hum_hz = a.hum_hz;
+    out.audio_clipped = a.clipped;
+  }
+  out.init_total_sec = init_total_sec_;
+  out.init_asr_sec = init_asr_sec_;
+  out.init_diarization_sec = init_dia_sec_;
+  out.init_text_sec = init_text_sec_;
+  out.punct_model = impl_->opt.punctuation == 2 ? (impl_->punct.Loaded() ? impl_->punct.Kind() : "rule")
+                    : impl_->opt.punctuation == 1 ? "rule" : "off";
   return out;
 }
 

@@ -167,13 +167,45 @@ std::string Engine::PostprocessText(const std::string& raw, const std::vector<fl
   return text;
 }
 
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+const SherpaOnnxOfflineRecognizer* Engine::Impl::VerifyRecognizer() {
+  if (!verify_wanted) return nullptr;
+  std::call_once(verify_once, [this] {
+    /* the re-decode recognizer: same model, beam search for hotwords, 1 thread
+     * (~246 MB). Measured against sharing the engine's recognizer (beam
+     * search for every final): sharing saved the memory but the ASR got 50 %
+     * slower (RTF 0.029 -> 0.043) with no CER gain, so the finals keep greedy
+     * search. Created here, on the first re-decode (the text worker's
+     * lowest-priority thread), so the engine is ready without waiting for it. */
+    SherpaOnnxOfflineRecognizerConfig c;
+    memset(&c, 0, sizeof(c));
+    c.model_config.transducer.encoder = encoder.c_str();
+    c.model_config.transducer.decoder = decoder.c_str();
+    c.model_config.transducer.joiner = joiner.c_str();
+    c.model_config.tokens = tokens.c_str();
+    c.model_config.model_type = "transducer"; /* no extra encoder load to detect the type */
+    c.model_config.num_threads = 1;
+    c.model_config.provider = "cpu";
+    c.decoding_method = "modified_beam_search";
+    c.max_active_paths = 4;
+    c.hotwords_score = opt.correction_hotword_score;
+    c.feat_config.sample_rate = kSampleRate;
+    c.feat_config.feature_dim = 80;
+    verify_recognizer = SherpaOnnxCreateOfflineRecognizer(&c);
+  });
+  return verify_recognizer;
+}
+
+#endif
 std::vector<AsrToken> Engine::Redecode(const std::vector<float>& audio, const std::string& hotwords) {
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   (void)audio;
   (void)hotwords;
   return {};
 #else
-  if (!impl_->verify_recognizer || audio.empty()) return {};
+  if (audio.empty()) return {};
+  const SherpaOnnxOfflineRecognizer* rec = impl_->VerifyRecognizer();
+  if (!rec) return {};
   /* same padding as RunAsr: lead pad, minimum length */
   const int32_t lead_n = static_cast<int32_t>(impl_->opt.asr_lead_pad_sec * kSampleRate + 0.5);
   std::vector<float> x(static_cast<size_t>(lead_n), 0.f);
@@ -196,12 +228,13 @@ std::vector<AsrToken> Engine::Redecode(const std::vector<float>& audio, const st
     if (ok) hot += (hot.empty() ? "" : "\n") + line;
     pos = end + 1;
   }
-  if (hot.empty()) return {};
+  /* no hotwords: a plain beam search (the light correction hears the
+   * flagged final again without candidates: docs/LIGHT_CORRECTION.md) */
   const SherpaOnnxOfflineStream* stream =
-      SherpaOnnxCreateOfflineStreamWithHotwords(impl_->verify_recognizer, hot.c_str());
+      hot.empty() ? SherpaOnnxCreateOfflineStream(rec) : SherpaOnnxCreateOfflineStreamWithHotwords(rec, hot.c_str());
   if (!stream) return {};
   SherpaOnnxAcceptWaveformOffline(stream, kSampleRate, x.data(), static_cast<int32_t>(x.size()));
-  SherpaOnnxDecodeOfflineStream(impl_->verify_recognizer, stream);
+  SherpaOnnxDecodeOfflineStream(rec, stream);
   const SherpaOnnxOfflineRecognizerResult* r = SherpaOnnxGetOfflineStreamResult(stream);
   std::vector<AsrToken> out;
   if (r && r->tokens_arr) {
@@ -322,8 +355,10 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     CorrectionJob job;
     job.id = ++correction_id_;
     job.text = text;
-    job.tokens = *tokens;
-    if (audio && n > 0) job.audio.assign(audio, audio + n);
+    if (correction_->CorrectionOn()) { /* 正文化 alone needs neither */
+      job.tokens = *tokens;
+      if (audio && n > 0) job.audio.assign(audio, audio + n);
+    }
     job.times = times;
     job.cut_end = cut_end;
     job.overlapped = !ov_t.empty();

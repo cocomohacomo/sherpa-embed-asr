@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Collect the assets of the text stages (正文化 / context correction) into ./models.
 
+正文化 needs only the kana-kanji table (its scorer, configs/seibunka_ngram.bin, is in
+the repository); LFM2.5 is for the opt-in context correction (llama.cpp builds).
+
     python scripts/fetch_text_assets.py            # all (skips what is present)
     python scripts/fetch_text_assets.py --force    # re-download and rebuild
 

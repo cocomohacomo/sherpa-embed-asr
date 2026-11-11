@@ -3,9 +3,10 @@
 #   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-LlamaCppRoot C:\llama.cpp] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
 #
 # -LlamaCppRoot: llama.cpp with include\llama.h + lib\llama.lib and bin\llama.dll / ggml*.dll
-# (default $env:LLAMA_CPP_ROOT). With it the package runs 正文化 (default on) and the
-# opt-in correction; scripts\fetch_text_assets.py collects LFM2.5-230M-ja + the Mozc-derived
-# kana-kanji table into models\ when missing (-NoFetch skips that).
+# (default $env:LLAMA_CPP_ROOT): only the opt-in LFM correction needs it. 正文化 (default on)
+# scores with the character n-gram in configs\ and needs the Mozc-derived kana-kanji table;
+# scripts\fetch_text_assets.py collects it (and LFM2.5-230M-ja with llama.cpp) into models\
+# when missing (-NoFetch skips that).
 #
 # -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
 # + lib\ / bin\ *.dll). Default: $env:SHERPA_ONNX_ROOT, else the one the dev
@@ -43,10 +44,19 @@ if (-not $env:SHERPA_ONNX_ROOT -or -not (Test-Path (Join-Path $env:SHERPA_ONNX_R
 Write-Host "sherpa-onnx: $env:SHERPA_ONNX_ROOT"
 
 $Build = Join-Path $Root "build-dist"
+# A cache configured from another checkout (copied / renamed folder) makes cmake fail: start fresh.
+$cacheFile = Join-Path $Build "CMakeCache.txt"
+if (Test-Path $cacheFile) {
+    $home_ = Select-String -Path $cacheFile -Pattern '^CMAKE_HOME_DIRECTORY:INTERNAL=(.+)$' | Select-Object -First 1
+    if ($home_ -and ((Resolve-Path $home_.Matches[0].Groups[1].Value -ErrorAction SilentlyContinue).Path -ne (Resolve-Path $Root).Path)) {
+        Write-Warning "build-dist was configured from another folder: removing it"
+        Remove-Item -Recurse -Force $Build
+    }
+}
 # VS multi-config: pass -A x64 so platform matches a prior cache (or wipe).
 if (-not $LlamaCppRoot) { $LlamaCppRoot = $env:LLAMA_CPP_ROOT }
 $HasLlama = [bool]($LlamaCppRoot -and (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")))
-if (-not $HasLlama) { Write-Warning "llama.cpp not given (-LlamaCppRoot): 正文化 / correction stay off in the package"; $LlamaCppRoot = "" }
+if (-not $HasLlama) { Write-Warning "llama.cpp not given (-LlamaCppRoot): the LFM correction stays off (正文化 uses the n-gram)"; $LlamaCppRoot = "" }
 cmake -S $Root -B $Build -A x64 "-DLLAMA_CPP_ROOT=$LlamaCppRoot"
 if ($LASTEXITCODE -ne 0) { throw "cmake configure failed (exit $LASTEXITCODE)" }
 cmake --build $Build --config Release --parallel
@@ -79,7 +89,7 @@ foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "ms
 }
 
 New-Item -ItemType Directory -Force -Path @("$Out\configs", "$Out\licenses", "$Out\csharp", "$Out\docs") | Out-Null
-Copy-Item "$Root\configs\*.json", "$Root\configs\*.config", "$Root\configs\punct_ja_cv.tsv", "$Root\configs\punct_ja_conv.bin" "$Out\configs\"
+Copy-Item "$Root\configs\*.json", "$Root\configs\*.config", "$Root\configs\punct_ja_cv.tsv", "$Root\configs\punct_ja_conv.bin", "$Root\configs\punct_ja_gru.bin", "$Root\configs\seibunka_ngram.bin", "$Root\configs\seibunka_keep.tsv", "$Root\configs\seibunka_ranker.bin" "$Out\configs\"
 Copy-Item -Recurse "$Root\benchmark\licenses\*" "$Out\licenses\"
 Copy-Item -Recurse "$Root\csharp\SherpaEmbedAsr" "$Out\csharp\"
 Copy-Item "$Root\README.md", "$Root\docs\QUICKSTART.md" "$Out\"
@@ -100,27 +110,32 @@ if (-not $NoModels) {
         $src = Join-Path $M "campplus_split\$f"
         if (Test-Path $src) { Copy-Item $src "$Out\models\campplus_split\" }
     }
-    # Text stages: pruned LFM2.5-230M (LFM Open License v1.0) + Mozc-derived kana-kanji table.
-    if ($HasLlama) {
-        $gguf = Join-Path $M "lfm\LFM2.5-230M-ja-Q8_0.gguf"
-        $tsv = Join-Path $M "seibunka\kana_kanji.tsv"
-        if (-not $NoFetch -and -not ((Test-Path $gguf) -and (Test-Path $tsv))) {
-            $hostPy = if ($env:ASR_PYTHON) { $env:ASR_PYTHON } else { "python" }
-            & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M
-            if ($LASTEXITCODE -ne 0) { throw "fetch_text_assets.py failed (exit $LASTEXITCODE)" }
-        }
-        if ((Test-Path $gguf) -and (Test-Path $tsv)) {
-            New-Item -ItemType Directory -Force -Path @("$Out\models\lfm", "$Out\models\seibunka") | Out-Null
-            Copy-Item $gguf "$Out\models\lfm\"
-            Copy-Item $tsv, (Join-Path $M "seibunka\NOTICE") "$Out\models\seibunka\"
-            Copy-Item (Join-Path $M "seibunka\NOTICE") "$Out\licenses\mozc_dictionary_oss.NOTICE.txt"
-            $lic = Join-Path $M "lfm\LICENSE"
-            if (Test-Path $lic) {
-                Copy-Item $lic "$Out\models\lfm\LICENSE"
-                Copy-Item $lic "$Out\licenses\LFM_Open_License_v1.0.txt"
-            }
-        } else {
-            Write-Warning "LFM / kana-kanji assets missing: 正文化 off in the package"
+    # 正文化 (default on): Mozc-derived kana-kanji table; the opt-in correction: pruned LFM2.5-230M.
+    $gguf = Join-Path $M "lfm\LFM2.5-230M-ja-Q8_0.gguf"
+    $tsv = Join-Path $M "seibunka\kana_kanji.tsv"
+    $hostPy = if ($env:ASR_PYTHON) { $env:ASR_PYTHON } else { "python" }
+    if (-not $NoFetch -and -not (Test-Path $tsv)) {
+        & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only seibunka
+        if ($LASTEXITCODE -ne 0) { throw "fetch_text_assets.py failed (exit $LASTEXITCODE)" }
+    }
+    if ($HasLlama -and -not $NoFetch -and -not (Test-Path $gguf)) {
+        & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only lfm
+        if ($LASTEXITCODE -ne 0) { throw "fetch_text_assets.py failed (exit $LASTEXITCODE)" }
+    }
+    if (Test-Path $tsv) {
+        New-Item -ItemType Directory -Force -Path "$Out\models\seibunka" | Out-Null
+        Copy-Item $tsv, (Join-Path $M "seibunka\NOTICE") "$Out\models\seibunka\"
+        Copy-Item (Join-Path $M "seibunka\NOTICE") "$Out\licenses\mozc_dictionary_oss.NOTICE.txt"
+    } else {
+        Write-Warning "kana-kanji table missing: 正文化 off in the package"
+    }
+    if ($HasLlama -and (Test-Path $gguf)) {
+        New-Item -ItemType Directory -Force -Path "$Out\models\lfm" | Out-Null
+        Copy-Item $gguf "$Out\models\lfm\"
+        $lic = Join-Path $M "lfm\LICENSE"
+        if (Test-Path $lic) {
+            Copy-Item $lic "$Out\models\lfm\LICENSE"
+            Copy-Item $lic "$Out\licenses\LFM_Open_License_v1.0.txt"
         }
     }
 }
@@ -133,7 +148,7 @@ if ($LASTEXITCODE -ne 0) { throw "pack_bench_runtime failed (exit $LASTEXITCODE)
 # The packed bench must run the C++ engine from bin\ with the embedded Python
 # (no repo, no PATH, no copied DLLs). -B: no __pycache__ in the package.
 $smokeArgs = @("-B", "$Out\benchmark\smoke_engine.py", "--root", $Out, "--engine", "native")
-if (Test-Path "$Out\models\lfm\LFM2.5-230M-ja-Q8_0.gguf") { $smokeArgs += "--expect-seibunka" }
+if (Test-Path "$Out\models\seibunka\kana_kanji.tsv") { $smokeArgs += "--expect-seibunka" }
 if ($NoModels) { $smokeArgs += "--load-only" }
 $env:SHERPA_EMBED_ASR_LIB = ""
 $prevEnc = [Console]::OutputEncoding

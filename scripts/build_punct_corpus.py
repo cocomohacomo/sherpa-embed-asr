@@ -4,11 +4,18 @@
 Sources (all redistributable; the trained model inherits CC BY-SA 4.0):
 
 * RealPersonaChat, JMultiWOZ, Multi-Relational Multi-Party Chat Corpus
-  (nu-dialogue, CC BY-SA 4.0; cloned from GitHub) — typed Japanese dialogue
+  (nu-dialogue, CC BY-SA 4.0) — typed Japanese dialogue. ``--source hf``
+  (default) reads the Hugging Face parquet copies (JINIAC/real-persona-chat,
+  JINIAC/jmultiwoz; MRMP has no parquet copy and is skipped); ``--source git``
+  clones the GitHub repositories as in Phase 18
 * Japanese Wikipedia (wikimedia/wikipedia 20231101.ja via datasets-server,
   CC BY-SA) — formal written style
 * Common Voice ja sentences (CC0; .cache/eval/cv_text_all.json, see
   scripts/fetch_eval_ds_server.py), evaluation rows excluded
+* optional ``--reazon N``: N lines of ReazonSpeech subtitles (broadcast speech,
+  the ASR's own domain; efwkjn/reazonspeech_metadata transcripts). The
+  ReazonSpeech license (CDLA-Sharing-1.0, use under Japanese copyright law
+  Art. 30-4) differs: a model trained with it is an experiment unless cleared
 
 Text is reduced to what the ASR can emit (kana / kanji / alnum + 、。！？),
 split by dialogue / article (≈ 90/5/5), joined into 1–3 consecutive
@@ -40,6 +47,34 @@ EVAL_DATA = REPO_ROOT / ".cache" / "eval"  # not /tmp: survives reboots, gitigno
 REPOS = ("real-persona-chat", "jmultiwoz", "multi-relational-multi-party-chat-corpus")
 WIKI = {"dataset": "wikimedia/wikipedia", "config": "20231101.ja", "split": "train"}
 ROWS = "https://datasets-server.huggingface.co/rows"
+HF = "https://huggingface.co/datasets"
+HF_FILES = {
+    "rpc.parquet": "JINIAC/real-persona-chat/resolve/main/data/train-00000-of-00001.parquet",
+    "jmw_train.parquet": "JINIAC/jmultiwoz/resolve/main/data/train-00000-of-00001.parquet",
+    "jmw_validation.parquet": "JINIAC/jmultiwoz/resolve/main/data/validation-00000-of-00001.parquet",
+    "jmw_test.parquet": "JINIAC/jmultiwoz/resolve/main/data/test-00000-of-00001.parquet",
+    "reazon_tx0.tsv": "efwkjn/reazonspeech_metadata/resolve/main/transcripts/subset_0.tsv",
+}
+
+
+def _download(name: str, dst: Path) -> Path:
+    if not dst.is_file():
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", str(dst), f"{HF}/{HF_FILES[name]}"], check=True)
+    return dst
+
+
+def _hf_dialogues(work: Path):
+    """(source, dialogue key, split, [utterances]) from the parquet copies."""
+    import pyarrow.parquet as pq
+
+    for row in pq.read_table(_download("rpc.parquet", work / "rpc.parquet")).to_pylist():
+        utts = [c["value"] for c in row["conversations"]]
+        if utts:
+            utts[0] = utts[0].rsplit("\n\n", 1)[-1]  # persona prompt before the first utterance
+        yield "rpc", split_of("rpc" + str(row["dialogue_id"])), utts
+    for sp, name in (("train", "jmw_train.parquet"), ("dev", "jmw_validation.parquet"), ("test", "jmw_test.parquet")):
+        for row in pq.read_table(_download(name, work / name)).to_pylist():
+            yield "jmw", sp, [c["value"] for c in row["conversations"]]
 
 
 def clean(t: str) -> str:
@@ -75,16 +110,11 @@ def main() -> int:
     ap.add_argument("--cv", type=Path, default=EVAL_DATA / "cv_text_all.json")
     ap.add_argument("--eval-dir", type=Path, default=REPO_ROOT / "benchmark_out" / "eval_ja")
     ap.add_argument("--wiki-pages", type=int, default=40, help="x100 articles")
+    ap.add_argument("--source", choices=("hf", "git"), default="hf")
+    ap.add_argument("--reazon", type=int, default=0, help="ReazonSpeech subtitle lines (experiment, see above)")
     args = ap.parse_args()
     args.work.mkdir(parents=True, exist_ok=True)
     args.out.mkdir(parents=True, exist_ok=True)
-    for r in REPOS:
-        if not (args.work / r).is_dir():
-            subprocess.run(["git", "clone", "-q", "--depth", "1", f"https://github.com/nu-dialogue/{r}.git"], cwd=args.work, check=True)
-    jmw = args.work / "jmw"
-    if not jmw.is_dir():
-        subprocess.run(["unzip", "-q", "-o", str(args.work / "jmultiwoz/dataset/JMultiWOZ_1.0.zip"), "-d", str(jmw)], check=True)
-
     out: dict[str, dict[str, list[str]]] = {s: defaultdict(list) for s in ("train", "dev", "test")}
 
     def add(src: str, sp: str, t: str) -> None:
@@ -92,6 +122,23 @@ def main() -> int:
         if t:
             out[sp][src].append(t)
 
+    if args.source == "hf":
+        for src, sp, utts in _hf_dialogues(args.work):
+            for u in utts:
+                add(src, sp, u)
+    else:
+        _git_dialogues(args, add)
+    _common_sources(args, out, add)
+    return _write(args, out)
+
+
+def _git_dialogues(args, add) -> None:  # noqa: ANN001
+    for r in REPOS:
+        if not (args.work / r).is_dir():
+            subprocess.run(["git", "clone", "-q", "--depth", "1", f"https://github.com/nu-dialogue/{r}.git"], cwd=args.work, check=True)
+    jmw = args.work / "jmw"
+    if not jmw.is_dir():
+        subprocess.run(["unzip", "-q", "-o", str(args.work / "jmultiwoz/dataset/JMultiWOZ_1.0.zip"), "-d", str(jmw)], check=True)
     for f in sorted(glob.glob(str(args.work / "real-persona-chat/real_persona_chat/dialogues/*.json"))):
         d = json.load(open(f, encoding="utf-8"))
         sp = split_of("rpc" + str(d["dialogue_id"]))
@@ -108,6 +155,9 @@ def main() -> int:
         sp = split_of("mrmp" + d["dialogue_id"])
         for u in d["utterances"]:
             add("mrmp", sp, u["text"])
+
+
+def _common_sources(args, out, add) -> None:  # noqa: ANN001
     evals: set[str] = set()
     cv_eval: set[int] = set()
     for ds in ("jsut", "cv", "reazon"):
@@ -140,7 +190,21 @@ def main() -> int:
                         break
                 if n >= 25:
                     break
+    if args.reazon:
+        n = 0
+        for line in open(_download("reazon_tx0.tsv", args.work / "reazon_tx0.tsv"), encoding="utf-8"):
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) < 2 or any(c in parts[1] for c in "［［【（(「『"):
+                continue
+            c = clean(parts[1])
+            if len(c) >= 6 and c[-1:] in "。？！" and re.sub(r"[、。！？]", "", c) not in evals:
+                add("rzn", split_of("rzn" + parts[0]), c)
+                n += 1
+                if n >= args.reazon:
+                    break
 
+
+def _write(args, out) -> int:  # noqa: ANN001
     rep = {"wiki": 3, "cv": 10}
     jr = random.Random(5)
 

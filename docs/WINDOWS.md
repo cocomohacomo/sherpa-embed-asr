@@ -1,5 +1,8 @@
 # Windows DX path — `D:\DX\sherpa-embed-asr`
 
+実機での一通りの確認（ビルド・テスト・速度とメモリの計測・配布・UI）は [CURSOR_REAL_MACHINE_TEST.md](CURSOR_REAL_MACHINE_TEST.md)。
+Cursor では「実機テスト」と頼むと `.cursor/rules/real-machine-test.mdc` が読み込まれる。
+
 ## Layout
 
 Mirror this repository under `D:\DX\sherpa-embed-asr`. GitHub product name target: **sherpa-embed-asr** (current remote may still be `sherpa-embed-asr` / zipformer until rename).

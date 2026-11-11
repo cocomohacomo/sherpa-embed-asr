@@ -1,0 +1,13 @@
+---
+description: 実機テスト（Windows 実機での動作・速度確認）を頼まれたとき。「実機テスト」「実機で確認」「real machine test」
+alwaysApply: false
+---
+
+# 実機テスト
+
+- 手順は `docs/CURSOR_REAL_MACHINE_TEST.md` に従い、手順 0 から順に実行する。
+- コードは直さない。失敗はエラー全文と実行コマンドを記録して次へ進む。
+- 計測（手順 6・7）は他の処理と並行させない。
+- 結果は `docs/real_machine/RESULT_<yyyymmdd>_<PC名>.md` にテンプレートどおり書き、作業ブランチにコミットして push する。
+  main へのマージはユーザーの指示があるときだけ（このルールは solo-main-merge より優先する）。
+- 報告は日本語。

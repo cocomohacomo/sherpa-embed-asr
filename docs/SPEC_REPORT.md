@@ -27,7 +27,8 @@ C ABI（`asr_c_api.h`）の DLL / .so として他のアプリに組み込む前
 |---|---|---|
 | ASR（必須） | Zipformer encoder INT8 / decoder / joiner / tokens | 169 MB |
 | VAD（必須） | Silero VAD INT8 | 0.2 MB |
-| 句読点（既定） | punct_ja_conv.bin | 3.7 MB |
+| 句読点（既定） | punct_ja_conv.bin ＋ BiGRU punct_ja_gru.bin（混合、[PUNCT_NN.md](PUNCT_NN.md)） | 3.7 MB ＋ 0.8 MB |
+| 正文化（既定） | 文字 3-gram seibunka_ngram.bin ＋ かな慣用表 ＋ かな漢字表（[SEIBUNKA_TINY.md](SEIBUNKA_TINY.md)） | 3.6 MB ＋ 0.3 MB ＋ 10.5 MB |
 | 話者分離（任意） | CAM++ 埋め込み（共有トランク分割版 28.5 MB）+ segmentation-3.0 | 34 MB |
 | 文脈補正（任意） | LFM2.5-230M Q8_0 GGUF、日本語語彙版（プロセス内 llama.cpp） | 192 MB |
 | **合計（話者分離あり）** | | **約 207 MB** |
@@ -75,7 +76,8 @@ C ABI（`asr_c_api.h`）の DLL / .so として他のアプリに組み込む前
 | 誤り箇所の正しい語の選択（LFM2.5-230M） | 2 択 84%、4 択 81%（0.10 秒 / 回） |
 | LLM による自動書き換え（生成） | CER 悪化のため不採用 |
 | 選択式の文脈補正（LFM が候補を出し、ASR が聞き直し、LFM が選ぶ。[LFM_CORRECTION.md](LFM_CORRECTION.md)） | CER ReazonSpeech 13.21% → 12.98%、JVNV 13.27% → 13.10%（改善 6 / 悪化 0 発話）。決めきれないものは提案 |
-| 正文化（既定 ON、確定に追従。フィラー除去＋同じ読みの漢字表記を LFM と文脈で選ぶ。生成なし。[SEIBUNKA.md](SEIBUNKA.md) §6） | JVNV（書き言葉の正解）で 13.27% → 9.17%。同音異義語は一般的な表記だけ自動、他は提案 |
+| 正文化（既定 ON、確定に追従。フィラー除去＋同じ読みの漢字表記を選ぶ。生成なし。[SEIBUNKA.md](SEIBUNKA.md) §6） | 既定の文字 3-gram（3.6 MB、llama.cpp 不要）で JVNV 13.23% → 9.88%、ReazonSpeech 13.21% → 13.40%。自動変換の正解率 88%（LFM と同じ）。LFM で採点すると 9.11%／13.59%（[SEIBUNKA_TINY.md](SEIBUNKA_TINY.md)） |
+| 句読点（対数線形 ＋ BiGRU の混合、[PUNCT_NN.md](PUNCT_NN.md)） | 文中の文末 F1: JVNV 0.30 → 0.56。ReazonSpeech セッションの「。」F1 75.3% → 75.8%、「、」F1 28% → 32% |
 | 読点の LFM 判定（不要な「、」を外す） | 読点 F1 JVNV 0.475 → 0.522、ReazonSpeech 0.283 → 0.327 |
 
 ---
@@ -170,7 +172,7 @@ C ABI（`asr_c_api.h`）の DLL / .so として他のアプリに組み込む前
 - 同じ大きさの他人の声（話し声雑音 0 dB）で CER が大きく悪化する（21.6% / 43.0%）。
 - 感情音声・読み上げなど学習分野外では CER が上がる（JVNV 10.8%）。
 - 連続セッションでは VAD の区切りによる断片が CER を押し上げる（発話単位 5.3% → セッション 14.0%）。
-- 読点「、」の F1 は 23% と低い（句点「。」は適合率 72% / 再現率 85%）。文脈補正を有効にすると LFM が不要な読点を外す（テキスト評価で F1 +4〜5 ポイント）。
+- 読点「、」の F1 は ReazonSpeech セッションで 32%（BiGRU 混合後）と低い。句点「。」は適合率 69% / 再現率 84%。文脈補正を有効にすると LFM が不要な読点を外す（テキスト評価で F1 +4〜5 ポイント）。
 - 文脈補正は補正スレッド 1 本で RTF 約 0.1（目標機で約 0.4）、メモリ約 +600 MB（`correction_repack=0` で約 +420 MB）。
 - 日本語専用。
 

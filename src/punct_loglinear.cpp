@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <random>
 #include <sstream>
 
@@ -188,7 +189,86 @@ void LogLinearPunct::EndFeatures(const std::u32string& s, std::vector<uint32_t>*
   for (const auto& f : feats) out->push_back(Hash(f, buckets_));
 }
 
+void LogLinearPunct::GruRun(const std::u32string& s, std::vector<float>* fw, std::vector<float>* bw,
+                            bool backward) const {
+  const Gru& g = gru_;
+  const size_t n = s.size(), H = g.H, E = g.E;
+  std::vector<float> x(n * E);
+  for (size_t t = 0; t < n; ++t) {
+    const auto it = std::lower_bound(g.stoi.begin(), g.stoi.end(), std::make_pair(s[t], int32_t(-1)));
+    const int32_t id = it != g.stoi.end() && it->first == s[t] ? it->second : 1; /* <unk> */
+    std::copy_n(g.emb.begin() + static_cast<size_t>(id) * E, E, x.begin() + t * E);
+  }
+  std::vector<float> gx(3 * H), gh(3 * H), h(H);
+  for (int d = 0; d < (backward ? 2 : 1); ++d) {
+    std::vector<float>* out = d == 0 ? fw : bw;
+    out->assign(n * H, 0.f);
+    const float* W = g.W.data() + static_cast<size_t>(d) * 3 * H * E;
+    const float* R = g.R.data() + static_cast<size_t>(d) * 3 * H * H;
+    const float* Wb = g.B.data() + static_cast<size_t>(d) * 6 * H;
+    const float* Rb = Wb + 3 * H;
+    std::fill(h.begin(), h.end(), 0.f);
+    for (size_t k = 0; k < n; ++k) {
+      const size_t t = d == 0 ? k : n - 1 - k;
+      const float* xt = x.data() + t * E;
+      for (size_t r = 0; r < 3 * H; ++r) {
+        float a = Wb[r], b = Rb[r];
+        const float* wr = W + r * E;
+        for (size_t c = 0; c < E; ++c) a += wr[c] * xt[c];
+        const float* rr = R + r * H;
+        for (size_t c = 0; c < H; ++c) b += rr[c] * h[c];
+        gx[r] = a;
+        gh[r] = b;
+      }
+      for (size_t j = 0; j < H; ++j) {
+        const float z = 1.f / (1.f + std::exp(-(gx[j] + gh[j])));
+        const float rg = 1.f / (1.f + std::exp(-(gx[H + j] + gh[H + j])));
+        const float nn = std::tanh(gx[2 * H + j] + rg * gh[2 * H + j]);
+        h[j] = (1.f - z) * nn + z * h[j];
+      }
+      std::copy(h.begin(), h.end(), out->begin() + t * H);
+    }
+  }
+}
+
+void LogLinearPunct::Scores(const std::u32string& s, std::vector<double>* inner, std::vector<double>* end) const {
+  const size_t n = s.size();
+  inner->assign(n * kInner, 0.0);
+  end->assign(n * kEnd, 0.0);
+  if (!IsGru()) {
+    for (size_t i = 0; i + 1 < n; ++i) Inner(s, i, inner->data() + i * kInner);
+    if (n) End(s, end->data() + (n - 1) * kEnd);
+    return;
+  }
+  const size_t H = gru_.H;
+  std::vector<float> fw, bw;
+  GruRun(s, &fw, &bw, true);
+  for (size_t i = 0; i < n; ++i) {
+    float z[kInner], e[kEnd];
+    for (int k = 0; k < kInner; ++k) {
+      float a = gru_.ib[k];
+      for (size_t j = 0; j < H; ++j) a += fw[i * H + j] * gru_.iw[j * kInner + k];
+      if (i + 1 < n)
+        for (size_t j = 0; j < H; ++j) a += bw[(i + 1) * H + j] * gru_.iw[(H + j) * kInner + k];
+      z[k] = a;
+    }
+    for (int k = 0; k < kEnd; ++k) {
+      float a = gru_.eb[k];
+      for (size_t j = 0; j < H; ++j) a += fw[i * H + j] * gru_.ew[j * kEnd + k];
+      e[k] = a;
+    }
+    Softmax(z, kInner, inner->data() + i * kInner);
+    Softmax(e, kEnd, end->data() + i * kEnd);
+  }
+}
+
 void LogLinearPunct::Inner(const std::u32string& s, size_t i, double lp[kInner]) const {
+  if (IsGru()) {
+    std::vector<double> in, en;
+    Scores(s, &in, &en);
+    std::copy_n(in.begin() + i * kInner, kInner, lp);
+    return;
+  }
   std::vector<uint32_t> f;
   InnerFeatures(s, i, &f);
   float z[kInner] = {0, 0, 0, 0};
@@ -198,6 +278,24 @@ void LogLinearPunct::Inner(const std::u32string& s, size_t i, double lp[kInner])
 }
 
 void LogLinearPunct::End(const std::u32string& s, double lp[kEnd]) const {
+  if (IsGru()) {
+    /* the end head reads the forward state only: no backward pass */
+    const size_t n = s.size(), H = gru_.H;
+    if (n == 0) {
+      lp[0] = lp[1] = lp[2] = std::log(1.0 / 3);
+      return;
+    }
+    std::vector<float> fw;
+    GruRun(s, &fw, nullptr, false);
+    float e[kEnd];
+    for (int k = 0; k < kEnd; ++k) {
+      float a = gru_.eb[k];
+      for (size_t j = 0; j < H; ++j) a += fw[(n - 1) * H + j] * gru_.ew[j * kEnd + k];
+      e[k] = a;
+    }
+    Softmax(e, kEnd, lp);
+    return;
+  }
   std::vector<uint32_t> f;
   EndFeatures(s, &f);
   float z[kEnd] = {0, 0, 0};
@@ -214,6 +312,14 @@ double LogLinearPunct::EndProbability(const std::u32string& s) const {
 
 std::u32string LogLinearPunct::Punctuate(const std::u32string& plain, const std::vector<float>& times,
                                          const LogLinearPunctParams& p, bool final_mark, bool cut) const {
+  std::vector<double> inner, end;
+  Scores(plain, &inner, &end);
+  return Decide(plain, times, p, final_mark, cut, inner, plain.empty() ? nullptr : end.data() + (plain.size() - 1) * kEnd);
+}
+
+std::u32string LogLinearPunct::Decide(const std::u32string& plain, const std::vector<float>& times,
+                                      const LogLinearPunctParams& p, bool final_mark, bool cut,
+                                      const std::vector<double>& inner, const double* end) {
   std::u32string out;
   const int n = static_cast<int>(plain.size());
   int last = -10;
@@ -221,8 +327,7 @@ std::u32string LogLinearPunct::Punctuate(const std::u32string& plain, const std:
     out.push_back(plain[static_cast<size_t>(i)]);
     if (i >= n - 1) break;
     if (i < 1 || n - 1 - i < p.min_gap || i - last < p.min_gap) continue;
-    double lp[kInner];
-    Inner(plain, static_cast<size_t>(i), lp);
+    const double* lp = inner.data() + static_cast<size_t>(i) * kInner;
     double gap = 0.0;
     if (!times.empty() && static_cast<size_t>(i) + 1 < times.size())
       gap = static_cast<double>(times[static_cast<size_t>(i) + 1]) - static_cast<double>(times[static_cast<size_t>(i)]);
@@ -230,7 +335,7 @@ std::u32string LogLinearPunct::Punctuate(const std::u32string& plain, const std:
     const double bonus = p.period_pause_weight * std::max(0.0, gap - p.period_pause_floor);
     const double lo_p = lp[2] - lp[0] + bonus;
     const double lo_q = lp[3] - lp[0] + bonus + p.question_bias;
-    if (std::max(lo_p, lo_q) > p.period_threshold) {
+    if (std::max(lo_p, lo_q) - bonus > p.period_min_logodds && std::max(lo_p, lo_q) > p.period_threshold) {
       out.push_back(lo_q > lo_p ? U'？' : U'。');
       last = i;
     } else if (lo_c > p.comma_threshold) {
@@ -238,9 +343,8 @@ std::u32string LogLinearPunct::Punctuate(const std::u32string& plain, const std:
       last = i;
     }
   }
-  if (!final_mark || n == 0) return out;
-  double le[kEnd];
-  End(plain, le);
+  if (!final_mark || n == 0 || !end) return out;
+  const double* le = end;
   const double m = std::max(le[0], le[1]);
   const double lend = m + std::log(std::exp(le[0] - m) + std::exp(le[1] - m));
   /* python textpost._QUESTION_TAIL: every alternative ends in か / かな / かしら */
@@ -256,7 +360,70 @@ std::u32string LogLinearPunct::Punctuate(const std::u32string& plain, const std:
   return out;
 }
 
+void LogLinearPunct::ApplyGruParams(LogLinearPunctParams* p) const {
+  if (!IsGru()) return;
+  p->comma_threshold = gru_.params[0];
+  p->period_threshold = gru_.params[1];
+  p->pause_weight = gru_.params[2];
+  p->period_pause_weight = gru_.params[3];
+  p->question_bias = gru_.params[4];
+  p->final_cont_threshold = gru_.params[5];
+  p->final_question_threshold = gru_.params[6];
+}
+
+bool LogLinearPunct::LoadGru(const std::string& path, std::string* error) {
+  std::ifstream in(FsPath(path), std::ios::binary);
+  std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  size_t off = 8;
+  auto get = [&](void* dst, size_t bytes) {
+    if (off + bytes > data.size()) return false;
+    std::memcpy(dst, data.data() + off, bytes);
+    off += bytes;
+    return true;
+  };
+  Gru g;
+  uint32_t dims[3];
+  if (!get(dims, 12) || dims[0] == 0 || dims[1] == 0 || dims[2] == 0 || dims[2] > 4096) {
+    if (error) *error = "bad BiGRU punctuation model: " + path;
+    return false;
+  }
+  g.V = dims[0];
+  g.E = dims[1];
+  g.H = 0;
+  const size_t H = dims[2];
+  std::vector<uint32_t> cps(g.V);
+  if (!get(cps.data(), 4 * cps.size()) || !get(g.params, sizeof(g.params))) {
+    if (error) *error = "truncated BiGRU punctuation model: " + path;
+    return false;
+  }
+  for (uint32_t i = 0; i < g.V; ++i)
+    if (cps[i]) g.stoi.emplace_back(static_cast<char32_t>(cps[i]), static_cast<int32_t>(i));
+  std::sort(g.stoi.begin(), g.stoi.end());
+  auto half = [&](std::vector<float>* v, size_t count) {
+    std::vector<uint16_t> h(count);
+    if (!get(h.data(), 2 * count)) return false;
+    v->resize(count);
+    for (size_t i = 0; i < count; ++i) (*v)[i] = FromHalf(h[i]);
+    return true;
+  };
+  if (!half(&g.emb, static_cast<size_t>(g.V) * g.E) || !half(&g.W, 2 * 3 * H * g.E) || !half(&g.R, 2 * 3 * H * H) ||
+      !half(&g.B, 2 * 6 * H) || !half(&g.iw, 2 * H * kInner) || !half(&g.ib, kInner) || !half(&g.ew, H * kEnd) ||
+      !half(&g.eb, kEnd)) {
+    if (error) *error = "truncated BiGRU punctuation model: " + path;
+    return false;
+  }
+  g.H = static_cast<uint32_t>(H);
+  gru_ = std::move(g);
+  loaded_ = true;
+  return true;
+}
+
 bool LogLinearPunct::Load(const std::string& path, std::string* error) {
+  {
+    std::ifstream probe(FsPath(path), std::ios::binary);
+    char m[8] = {0};
+    if (probe && probe.read(m, 8) && std::memcmp(m, "PUNCTGR1", 8) == 0) return LoadGru(path, error);
+  }
   std::ifstream in(FsPath(path), std::ios::binary);
   char magic[8] = {0};
   uint32_t b = 0;

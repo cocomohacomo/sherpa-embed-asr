@@ -4,11 +4,13 @@
 #   SHERPA_ONNX_ROOT=<sherpa-onnx with include/ + lib/> [LLAMA_CPP_ROOT=<llama.cpp include/ + lib/>] \
 #     ./scripts/pack_distro.sh [--no-models] [--no-runtime] [--no-fetch] [--out DIR]
 #
-# Standalone by default: models (ASR, VAD, diarization, LFM2.5-230M-ja + kana-kanji table for
-# 正文化) are collected (scripts/fetch_models.sh / fetch_text_assets.py when missing) and bundled,
+# Standalone by default: models (ASR, VAD, diarization, the kana-kanji table of 正文化 and, with
+# llama.cpp, LFM2.5-230M-ja for the opt-in correction) are collected (scripts/fetch_models.sh /
+# fetch_text_assets.py when missing) and bundled. 正文化 itself scores with the character n-gram
+# in configs/ (no llama.cpp needed, docs/SEIBUNKA_TINY.md),
 # and a relocatable CPython (python-build-standalone) with the benchmark app's dependencies goes
 # to runtime/ so ./asr-bench.sh starts the browser UI without a system Python.
-# LLAMA_CPP_ROOT defaults to .cache/llama_sdk when present (without it 正文化 stays off).
+# LLAMA_CPP_ROOT defaults to .cache/llama_sdk when present (without it the correction stays off).
 # PACK_CMAKE_ARGS: extra cmake configure arguments.
 #
 # Layout (no network, no Python, no LD_LIBRARY_PATH needed at run time):
@@ -16,7 +18,8 @@
 #   <out>/bin/        asr_bundle_check, asr_events_jsonl, asr_demo_file
 #   <out>/include/    asr_c_api.h (+ internal headers)
 #   <out>/models/     only the files the default configuration loads
-#   <out>/configs/    product configs + punctuation models (punct_ja_conv.bin, CC0 alt punct_ja_cv.tsv)
+#   <out>/configs/    product configs + punctuation models (punct_ja_conv.bin + punct_ja_gru.bin, CC0 alt
+#                     punct_ja_cv.tsv) + 正文化 n-gram / kana list (seibunka_ngram.bin, seibunka_keep.tsv)
 #   <out>/csharp/     P/Invoke bindings
 #   <out>/lib/cmake/, lib/pkgconfig/   find_package(sherpa_embed_asr) / pkg-config
 #   <out>/examples/c/ minimal C consumer (WAV → SRT / JSON / text)
@@ -56,7 +59,7 @@ BUILD="$ROOT/build-dist"
 cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DLLAMA_CPP_ROOT="${LLAMA_CPP_ROOT:-}" ${PACK_CMAKE_ARGS:-} >/dev/null
 HAS_LLAMA=0
 [[ -n "${LLAMA_CPP_ROOT:-}" && -f "$LLAMA_CPP_ROOT/include/llama.h" ]] && HAS_LLAMA=1
-[[ "$HAS_LLAMA" == 1 ]] || echo "note: built without llama.cpp (LLAMA_CPP_ROOT unset) — 正文化 / correction stay off" >&2
+[[ "$HAS_LLAMA" == 1 ]] || echo "note: built without llama.cpp (LLAMA_CPP_ROOT unset) — the LFM correction stays off (正文化 uses the n-gram)" >&2
 grep -q "SHERPA_EMBED_ASR_HAS_SHERPA:INTERNAL=1\|sherpa-onnx found" "$BUILD/CMakeCache.txt" 2>/dev/null || true
 cmake --build "$BUILD" --parallel >/dev/null
 rm -rf "$OUT"
@@ -72,7 +75,9 @@ python3 -m pip wheel --no-deps -q "$ROOT/python" -w "$OUT/python" >/dev/null 2>&
 rm -rf "$ROOT/python/build"
 
 mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs" "$OUT/benchmark"
-cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" "$OUT/configs/"
+cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" \
+  "$ROOT/configs/punct_ja_gru.bin" "$ROOT/configs/seibunka_ngram.bin" "$ROOT/configs/seibunka_keep.tsv" \
+  "$ROOT/configs/seibunka_ranker.bin" "$OUT/configs/"
 cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
@@ -94,8 +99,9 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   ASR="sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
   if [[ "$FETCH" == 1 ]]; then
     [[ -f "$M/$ASR/tokens.txt" && -f "$M/silero_vad.int8.onnx" ]] || "$ROOT/scripts/fetch_models.sh"
+    python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M" --only seibunka
     if [[ "$HAS_LLAMA" == 1 ]]; then
-      python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M"
+      python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M" --only lfm
     fi
   fi
   SEG="sherpa-onnx-pyannote-segmentation-3-0"
@@ -112,16 +118,22 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   for f in campplus_trunk.onnx campplus_head.onnx; do
     if [[ -f "$M/campplus_split/$f" ]]; then mkdir -p "$OUT/models/campplus_split"; cp "$M/campplus_split/$f" "$OUT/models/campplus_split/"; fi
   done
-  # Text stages (正文化 default on, correction opt-in): pruned LFM2.5-230M + Mozc-derived table.
-  if [[ "$HAS_LLAMA" == 1 && -f "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" && -f "$M/seibunka/kana_kanji.tsv" ]]; then
-    mkdir -p "$OUT/models/lfm" "$OUT/models/seibunka"
-    cp "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" "$OUT/models/lfm/"
+  # 正文化 (default on): Mozc-derived kana-kanji table (the n-gram is in configs/).
+  if [[ -f "$M/seibunka/kana_kanji.tsv" ]]; then
+    mkdir -p "$OUT/models/seibunka"
     cp "$M/seibunka/kana_kanji.tsv" "$M/seibunka/NOTICE" "$OUT/models/seibunka/"
-    [[ -f "$M/lfm/LICENSE" ]] && cp "$M/lfm/LICENSE" "$OUT/models/lfm/LICENSE" \
-      && cp "$M/lfm/LICENSE" "$OUT/licenses/LFM_Open_License_v1.0.txt"
     cp "$M/seibunka/NOTICE" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt"
-  elif [[ "$HAS_LLAMA" == 1 ]]; then
-    echo "warning: LFM / kana-kanji assets missing (python3 scripts/fetch_text_assets.py) — 正文化 off in the package" >&2
+  else
+    echo "warning: kana-kanji table missing (python3 scripts/fetch_text_assets.py --only seibunka) — 正文化 off in the package" >&2
+  fi
+  # Context correction (opt-in, llama.cpp): vocabulary-pruned LFM2.5-230M.
+  if [[ "$HAS_LLAMA" == 1 && -f "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" ]]; then
+    mkdir -p "$OUT/models/lfm"
+    cp "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" "$OUT/models/lfm/"
+    if [[ -f "$M/lfm/LICENSE" ]]; then
+      cp "$M/lfm/LICENSE" "$OUT/models/lfm/LICENSE"
+      cp "$M/lfm/LICENSE" "$OUT/licenses/LFM_Open_License_v1.0.txt"
+    fi
   fi
 fi
 
@@ -157,7 +169,7 @@ SMOKE_PY="python3"
 [[ -x "$OUT/runtime/python/bin/python3" ]] && SMOKE_PY="$OUT/runtime/python/bin/python3"
 if [[ "$WITH_MODELS" == 1 ]]; then
   EXPECT=()
-  [[ -f "$OUT/models/lfm/LFM2.5-230M-ja-Q8_0.gguf" ]] && EXPECT=(--expect-seibunka)
+  [[ -f "$OUT/models/seibunka/kana_kanji.tsv" ]] && EXPECT=(--expect-seibunka)
   PYTHONDONTWRITEBYTECODE=1 SHERPA_EMBED_ASR_LIB= "$SMOKE_PY" -I -B "$OUT/benchmark/smoke_engine.py" \
     --root "$OUT" --engine native "${EXPECT[@]}" || { echo "smoke_engine failed on $OUT" >&2; exit 1; }
 fi

@@ -50,9 +50,9 @@ def score(rows, predict):
 def asr_sets():
     rows=json.load(open(ASR))
     for r in rows: r['ct']=char_start_times(r['tokens'] if isinstance(r['tokens'],list) else eval(r['tokens']), r['ts'] if isinstance(r['ts'],list) else eval(r['ts'])); r['dur']=float(r['dur'])
-    dev,test=[],[]; cnt={'jsut':0,'cv':0,'reazon':0}
+    dev,test=[],[]; cnt=defaultdict(int)
     for r in rows:
-        (dev if cnt[r['ds']]<{'jsut':150,'cv':100,'reazon':100}[r['ds']] else test).append(r); cnt[r['ds']]+=1
+        (dev if cnt[r['ds']]<{'jsut':150,'cv':100,'reazon':100,'jvnv':50}.get(r['ds'],50) else test).append(r); cnt[r['ds']]+=1
     def pairs(rs,seed):
         rng=random.Random(seed); out=[]
         rs=[r for r in rs if r['ds']!='cv' and r['hyp'] and r['ref'].rstrip()[-1:] in '。？！']
@@ -71,12 +71,39 @@ def text_set(split, n_per=3000, seed=0):
         for t in rng.sample(ts,min(n_per,len(ts))):
             plain,_=ll_boundaries(t); rows.append({'ds':'txt_'+src,'ref':t,'hyp':plain,'ct':None})
     return rows
+class Ensemble:
+    """'a.bin+b.onnx[@w]': weighted mean of the members' log-probs (w on the first)."""
+    def __init__(self, spec):
+        spec,_,w=spec.partition('@'); self.w=float(w) if w else 0.5
+        self.ms=[load_model(x) for x in spec.split('+')]
+        from train_punct_nn import NnPunct
+        nn=[m for m in self.ms if isinstance(m,NnPunct)]
+        self.rule=nn[0].rule if nn else self.ms[0]
+        self.rule.inner_logprobs=self.inner_logprobs; self.rule.end_logprobs=self.end_logprobs
+    def _mix(self, a, b):
+        z=[self.w*x+(1-self.w)*y for x,y in zip(a,b)]; m=max(z); ls=m+math.log(sum(math.exp(v-m) for v in z))
+        return [v-ls for v in z]
+    def inner_logprobs(self, s, i):
+        return self._mix(*(type(m).inner_logprobs(m,s,i) for m in self.ms))
+    def end_logprobs(self, s):
+        return self._mix(*(type(m).end_logprobs(m,s) for m in self.ms))
+    def punctuate(self, text, ct=None, **kw): return self.rule.punctuate(text, ct, **kw)
+def params_path(p):
+    p=str(p)
+    if '+' in p: return str(_R/'.cache'/'punct_nn'/(p.replace('/','_')+'.params.json'))
+    return p+'.params.json'
+def load_model(p):
+    if '+' in str(p): return Ensemble(str(p))
+    if str(p).endswith('.onnx'):
+        from train_punct_nn import NnPunct
+        return NnPunct(p)
+    return load_punct_model(p)
 def run(model, rows):
     return score(rows, lambda r: model.punctuate(r['hyp'], r['ct']))
 
 
 def tune(path):
-    m=load_punct_model(path)
+    m=load_model(path)
     dev_a,_=asr_sets(); dev_t=text_set('dev',n_per=800)
     rows=dev_t+dev_a
     for r in rows:
@@ -123,7 +150,7 @@ def tune(path):
         if bestf is None or fin>bestf[0]: bestf=(fin,Q)
     print('final best',round(bestf[0],4),bestf[1])
     _,_,res=obj(bestf[1]); print(json.dumps(res,ensure_ascii=False))
-    json.dump(bestf[1],open(path+'.params.json','w'))
+    json.dump(bestf[1],open(params_path(path),'w'))
 
 
 def main():
@@ -137,7 +164,14 @@ def main():
         return 0
     _,test_a=asr_sets(); test_t=text_set('test')
     for p in a.models:
-        print(p, json.dumps(run(load_punct_model(p), test_t+test_a), ensure_ascii=False))
+        m=load_model(p)
+        pj=Path(params_path(p))
+        if pj.is_file() and (str(p).endswith('.onnx') or '+' in str(p)):   # thresholds from `tune`
+            P=json.load(open(pj)); r=m.rule
+            r.comma_threshold,r.period_threshold,r.pause_weight,r.period_pause_weight=P['ct'],P['pt'],P['pw'],P['ppw']
+            r.question_bias,r.final_cont_threshold,r.final_question_threshold=P['qb'],P['fc'],P['fq']
+            r.period_min_logodds=P.get('pmin',float('-inf'))
+        print(p, json.dumps(run(m, test_t+test_a), ensure_ascii=False))
     return 0
 
 

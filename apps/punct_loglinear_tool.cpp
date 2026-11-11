@@ -5,6 +5,7 @@
  *   punct_loglinear_tool train <train.tsv> <out.bin> [epochs] [min_count] [log2_buckets]
  *       train.tsv: "source<TAB>punctuated text" per line
  *   punct_loglinear_tool apply <model.bin>  < lines  > punctuated lines
+ *       (log-linear "PUNCTLL1" or BiGRU "PUNCTGR1" model)
  *       (default decision parameters, no pause information)
  */
 #include <cstdlib>
@@ -54,6 +55,7 @@ int main(int argc, char** argv) {
       return 1;
     }
     sherpa_embed_asr::LogLinearPunctParams p;
+    m.ApplyGruParams(&p); /* BiGRU models carry their tuned thresholds */
     std::string line;
     while (std::getline(std::cin, line)) {
       std::u32string plain;

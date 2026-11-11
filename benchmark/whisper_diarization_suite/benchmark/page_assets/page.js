@@ -401,7 +401,7 @@ $("engine-reload").addEventListener("click", async () => {
 });
 function stopPolling() {
   closed = true;
-  if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
+  if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
   clearTimeout(liveTimer);
   if (liveAbort) { try { liveAbort.abort(); } catch (e) { /* 無視 */ } }
   if (refreshAbort) { try { refreshAbort.abort(); } catch (e) { /* 無視 */ } }
@@ -973,14 +973,16 @@ function patchTextproc(eng, busy) {
   if (!status) return;
   if (eng.loading) { status.textContent = "読み込み中…"; return; }
   if (!switchable) { status.textContent = "このエンジンはテキスト処理に対応していません。"; return; }
-  const running = [["seibunka", "正文化"], ["correction", "文脈補正"]].filter(([k]) => tp[k]).map(([, n]) => n);
+  const scorer = {ngram: "文字 n-gram", "ngram+ranker": "文字 n-gram＋BiGRU", lfm: "LFM2.5-230M"}[tp.seibunka_scorer || ""];
+  const running = [["seibunka", scorer ? `正文化（${scorer}）` : "正文化"], ["correction", "文脈補正"]]
+    .filter(([k]) => tp[k]).map(([, n]) => n);
   if (tp.deletion_guard) running.push("欠落ガード");
   const wanted = [["seibunka", "正文化"], ["correction", "文脈補正"]].filter(([k]) => opts[k] && !tp[k]).map(([, n]) => n);
   let text = running.length ? "動作中: " + running.join("・") : "テキスト処理は動いていません。";
   if (wanted.length) {
     text += tp.native === false
       ? `（${wanted.join("・")}は C++ エンジンのときだけ使えます）`
-      : `（${wanted.join("・")}を使えません: llama.cpp 入りのライブラリと models/lfm・models/seibunka を確認してください）`;
+      : `（${wanted.join("・")}を使えません: 正文化は models/seibunka/kana_kanji.tsv、文脈補正は configs/seibunka_ngram.bin を確認してください）`;
   }
   status.textContent = text;
   status.className = wanted.length ? "warn" : "muted";
@@ -1377,8 +1379,15 @@ function renderLive(live) {
 $("report-text").addEventListener("change", (e) => { $("report-link").href = "/api/report" + (e.target.checked ? "?text=1" : ""); });
 
 loadSystem(false);
-refresh();
-refreshTimer = setInterval(refresh, 1000);
+/* A file runs ~10x faster than real time: polled once a second, its finals
+ * arrived on screen ten seconds of audio at a time. While it runs, poll 4x a
+ * second (the state of a local app; the payload is the transcript so far). */
+function refreshLoop() {
+  if (closed) return;
+  const running = state && state.file && state.file.state === "running";
+  refresh().finally(() => { if (!closed) refreshTimer = setTimeout(refreshLoop, running ? 250 : 1000); });
+}
+refreshLoop();
 pollLive();
 bindTranscriptClicks("file-transcript");
 bindTranscriptClicks("live-transcript");

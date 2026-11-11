@@ -24,6 +24,7 @@
 #define SHERPA_EMBED_ASR_CORRECTION_HPP_
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -36,7 +37,10 @@
 
 #include "sherpa_embed_asr/decoded.hpp"
 #include "sherpa_embed_asr/lfm_scorer.hpp"
+#include "sherpa_embed_asr/ngram_scorer.hpp"
 #include "sherpa_embed_asr/seibunka.hpp"
+#include "sherpa_embed_asr/seibunka_ranker.hpp"
+#include "sherpa_embed_asr/term_graph.hpp"
 
 namespace sherpa_embed_asr {
 
@@ -96,11 +100,29 @@ struct CorrectionParams {
   double term_asr_min = -0.1;    /* a term's mean ASR log-prob at least this */
   double term_lm_max = 6.0;      /* and its mean LFM surprisal at most this */
   float term_score = 1.5f;       /* hotword boost of pool terms */
+  /* light backend (docs/LIGHT_CORRECTION.md): the character n-gram detects
+   * and chooses, the session's keywords come from a co-occurrence graph
+   * (TextRank) instead of LFM — no llama.cpp */
+  bool light = true;
+  std::string light_lm;              /* the n-gram (configs/seibunka_ngram.bin) */
+  double light_surprisal = 11.0;     /* flag: n-gram surprisal (nats per char) ... */
+  int32_t term_min_count = 2;        /* a pool term recurred at least this often */
+  double redecode_logprob = -1.0;    /* re-decode when a flagged char's ASR log-prob is at most this */
+  /* queued finals with their correction stage; older ones beyond this keep only
+   * 正文化 (a final is never dropped: docs/TEXT_WORKER.md) */
+  int32_t queue_max = 64;
   /* stages: correction (detect / re-decode / choose) and 正文化 */
   bool correction = true;
   bool seibunka = false;
   SeibunkaParams sb;
   std::string seibunka_dict;     /* models/seibunka/kana_kanji.tsv */
+  /* 正文化 scorer: a character n-gram (configs/seibunka_ngram.bin) when it
+   * loads — no llama.cpp needed — else LFM2.5 (docs/SEIBUNKA_TINY.md) */
+  std::string seibunka_lm;
+  std::string seibunka_keep;     /* configs/seibunka_keep.tsv: spellings kept in kana */
+  std::string seibunka_ranker;   /* BiGRU candidate ranker mixed into the n-gram ("" = off) */
+  double seibunka_ranker_weight = 0.5;
+  double seibunka_single_margin = 5.0;
 };
 
 struct CorrectionJob {
@@ -113,6 +135,9 @@ struct CorrectionJob {
   bool overlapped = false;
   double t0_unix = 0.0, t1_unix = 0.0;
   double session_t0 = 0.0, session_t1 = 0.0; /* transcript key */
+  /* backlog: the correction stage is skipped (audio / tokens freed), 正文化 still runs */
+  bool degraded = false;
+  std::chrono::steady_clock::time_point queued{}; /* Final -> NORMALIZED latency */
 };
 
 struct CorrectionResult {
@@ -150,6 +175,13 @@ class CorrectionRuntime {
   bool Enqueue(CorrectionJob job);
   /** Block until the queue is empty and the worker idle (tests, flush). */
   void Wait();
+  /** Wait() with a limit; false on timeout (the worker keeps going). */
+  bool WaitFor(double seconds);
+  /** Finals whose correction stage was skipped under backlog. */
+  int64_t Degraded() const { return degraded_; }
+  /** Final -> result latency (enqueue to emit): max and mean seconds. */
+  double LatencyMaxSec() const { return lat_max_us_ / 1e6; }
+  double LatencyMeanSec() const { return lat_n_ ? lat_sum_us_ / 1e6 / static_cast<double>(lat_n_) : 0.0; }
   int64_t Pending();
   /** Forget the session terms (new meeting). */
   void ClearSession();
@@ -160,6 +192,14 @@ class CorrectionRuntime {
   bool CorrectionOn() const { return p_.correction; }
   /** Why 正文化 is off although asked for ("" when on or not asked). */
   const std::string& SeibunkaWarning() const { return seibunka_warning_; }
+  /** Why the correction stage is off although asked for (no LFM / llama.cpp). */
+  const std::string& CorrectionWarning() const { return correction_warning_; }
+  /** "ngram" (light) / "lfm" ("" when the correction is off). */
+  const char* CorrectionScorer() const { return !p_.correction ? "" : p_.light ? "ngram" : "lfm"; }
+  /** "ngram" / "lfm" ("" when 正文化 is off). */
+  const char* SeibunkaScorer() const {
+    return !p_.seibunka ? "" : sb_scorer_ != &ngram_ ? "lfm" : ranker_.Loaded() ? "ngram+ranker" : "ngram";
+  }
   int64_t Suggested() const { return suggested_; }
   double WallSec() const { return wall_us_ / 1e6; }
   double CpuSec() const { return cpu_us_ / 1e6; }
@@ -176,17 +216,30 @@ class CorrectionRuntime {
   CorrectionParams p_;
   CorrectionHooks hooks_;
   LfmScorer scorer_;
+  NgramScorer ngram_;
+  SeibunkaRanker ranker_;
+  TextScorer* sb_scorer_ = nullptr; /* 正文化: &ngram_ or &scorer_ */
+  std::string correction_warning_;
   std::mutex mu_;
   std::condition_variable cv_;
   std::deque<CorrectionJob> queue_;
   bool busy_ = false;
   std::atomic<bool> stop_{false};
   std::atomic<int64_t> applied_{0}, suggested_{0}, normalized_{0}, wall_us_{0}, cpu_us_{0};
+  std::atomic<int64_t> degraded_{0}, lat_max_us_{0}, lat_sum_us_{0}, lat_n_{0};
   KanaKanjiDict dict_;
   Seibunka seibunka_;          /* worker thread only */
   std::atomic<bool> clear_window_{false};
   std::string seibunka_warning_;
   std::deque<std::string> terms_; /* most recent last; guarded by mu_ */
+  TermGraph graph_;               /* light: session keywords; guarded by mu_ */
+  /* the scorer of detection / choice / comma filter: LFM or the n-gram */
+  double LmLogLik(const std::string& text);
+  std::vector<double> LmSurprisal(const std::string& text);
+  bool LmLoaded() const { return p_.light ? ngram_.Loaded() : scorer_.Loaded(); }
+  /** Kana readings a session term may stand for in a final; false without the
+   *  kana-kanji table (正文化 off), when it cannot tell. */
+  bool TermReadings(const std::u32string& term, std::vector<std::u32string>* out) const;
   std::thread thread_;
 };
 

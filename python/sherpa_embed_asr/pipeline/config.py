@@ -45,6 +45,11 @@ class AsrHarnessConfig:
     model_dir: str
     vad_model_path: str
     vad_threshold: float
+    # With diarization on, the VAD threshold is this instead (0 = vad_threshold):
+    # 0.25 with the raw input to the speaker embeddings made the end-of-meeting
+    # relabel worse (confusion +0.033 over 25 JA meetings); 0.35 keeps it and
+    # most of the CER gain (docs/VAD_TUNING.md §5).
+    vad_threshold_diarization: float
     # Phase 15: 0.5 s (was 0.25): fewer mid-sentence VAD cuts → lower CER
     # (ReazonSpeech del+sub 0.055→0.046); early commit bounds latency.
     vad_min_silence_duration: float
@@ -246,6 +251,8 @@ class AsrHarnessConfig:
     punctuation: str
     # Phase 18 conversational model (CC BY-SA 4.0); punct_ja_cv.tsv = CC0 alt.
     punct_model_path: str
+    # BiGRU model mixed with the log-linear one (docs/PUNCT_NN.md); "" = off.
+    punct_nn_model_path: str
     # Suite-format term dictionary JSON ([{term, aliases[]}]); "" = none.
     dictionary_path: str
     # Phase 16: dictionary terms bias the decoder (hotwords; switches to
@@ -337,6 +344,7 @@ class AsrHarnessConfig:
             diarization_head_model=_p(self.diarization_head_model),
             dictionary_path=_p(self.dictionary_path),
             punct_model_path=_p(self.punct_model_path),
+            punct_nn_model_path=_p(self.punct_nn_model_path),
             polish=self.polish.resolve(root),
         )
 

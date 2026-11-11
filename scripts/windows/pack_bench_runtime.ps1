@@ -78,7 +78,7 @@ foreach ($wav in @("sample_16k.wav", "mic_clip_5s.wav")) {
     "動作確認（画面なし）: ``python\python.exe benchmark\smoke_engine.py``",
     "サンプル音声: ``testdata\fixtures\mic_clip_5s.wav``",
     "",
-    "正文化（既定 ON）・文脈補正・語の再投入・欠落ガードは「環境」タブの「テキスト処理」で切り替え（LFM2.5-230M、プロセス内）。",
+    "正文化（既定 ON、文字 n-gram）・文脈補正（LFM2.5-230M）・語の再投入・欠落ガードは「環境」タブの「テキスト処理」で切り替え。",
     "文字起こしは「正文 / 原文」を切り替えて表示し、コピー / TXT / SRT で保存できます。",
     "",
     "suite の CC BY-NC samples は同梱していません。",

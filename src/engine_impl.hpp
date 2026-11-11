@@ -7,6 +7,7 @@
 #ifndef SHERPA_EMBED_ASR_ENGINE_IMPL_HPP_
 #define SHERPA_EMBED_ASR_ENGINE_IMPL_HPP_
 
+#include "sherpa_embed_asr/audio_conditioning.hpp"
 #include "sherpa_embed_asr/engine.hpp"
 #include "path_util.hpp"
 #include "sherpa_embed_asr/install_root.hpp"
@@ -23,6 +24,7 @@
 #endif
 
 #include <algorithm>
+#include <mutex>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -167,12 +169,26 @@ struct Engine::Impl : StreamState {
   const SherpaOnnxVoiceActivityDetector* vad = nullptr;
   const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
   /* correction: modified_beam_search with hotwords, 1 thread (its worker) */
+  /* the correction's re-decode recognizer: created on first use, on the
+   * text worker's side (engine creation does not wait for it) */
   const SherpaOnnxOfflineRecognizer* verify_recognizer = nullptr;
+  bool verify_wanted = false;
+  std::once_flag verify_once;
+  /** verify_recognizer, created on the first call (nullptr when not wanted / failed). */
+  const SherpaOnnxOfflineRecognizer* VerifyRecognizer();
 #endif
   AsrConfig config{};
   EngineOptionsNative opt;
   std::string root, model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
   PcmRingNative ring;
+  AudioConditioner conditioner;     /* before the ring (VAD, ASR, diarization) */
+  std::vector<float> conditioned;   /* push buffer, reused */
+  /* split mode: the VAD hears its own feed (gain, extra high-pass); samples
+   * from vad_fed on, not yet given to the VAD */
+  bool vad_split = false;
+  std::vector<float> vad_feed, vad_pending;
+  mutable std::mutex audio_stats_mu; /* conditioner stats, copied after each push for StatsSnapshot */
+  AudioConditioningStats audio_stats;
   float rtf_warn = 1.2f;
   SpeakerTurnMergerNative merger;
   PunctModelNative punct;

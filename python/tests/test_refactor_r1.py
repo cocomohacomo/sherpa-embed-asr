@@ -80,7 +80,7 @@ class OptionParseTests(unittest.TestCase):
         n = lib.asr_options_dump(None, b"vad_threshold=abc;partial_interval_sec=0,5;parallel_workers=2", buf, len(buf))
         self.assertGreater(n, 0)
         d = json.loads(buf.value)
-        self.assertAlmostEqual(float(d["vad_threshold"]), 0.35, places=5)  # not 0 (atof)
+        self.assertAlmostEqual(float(d["vad_threshold"]), 0.25, places=5)  # not 0 (atof)
         self.assertAlmostEqual(float(d["partial_interval_sec"]), 0.2, places=5)
         self.assertEqual(d["parallel_workers"], "2")
         self.assertIn("vad_threshold=abc(not a number)", d["_unknown"])

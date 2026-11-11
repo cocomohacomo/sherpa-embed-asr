@@ -75,8 +75,12 @@ def test_m4a_transcribes_like_wav(tmp_path: Path) -> None:
     _write_m4a(m4a, pcm, sr, channels=1)
     pipe = ZipformerRealtimePipeline(device="CPU", root=_ROOT, enable_diarization=False)
     pipe.start_warmup().result(timeout=180)
-    a = pipe.transcribe_file(wav).text
-    b = pipe.transcribe_file(m4a).text
+    # the audio path is under test, not the punctuation: a slightly different
+    # VAD cut changes a mark (気象庁は？ / 気象庁は、) without changing the words
+    import re
+
+    a = re.sub(r"[、。？！]", "", pipe.transcribe_file(wav).text)
+    b = re.sub(r"[、。？！]", "", pipe.transcribe_file(m4a).text)
     assert a and b
     same = sum(x == y for x, y in zip(a, b)) / max(len(a), len(b))
     assert same > 0.9, (a, b)

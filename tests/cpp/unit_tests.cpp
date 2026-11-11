@@ -3,6 +3,9 @@
  * @brief Model-free C++ unit tests (no framework; ctest / smoke CI).
  */
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <cstdio>
 #include <string>
@@ -17,8 +20,11 @@
 #include "finalize_split.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "stream_cuts.hpp"
+#include "sherpa_embed_asr/audio_conditioning.hpp"
 #include "sherpa_embed_asr/correction.hpp"
 #include "sherpa_embed_asr/seibunka.hpp"
+#include "sherpa_embed_asr/text_scorer.hpp"
+#include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
 
 using namespace sherpa_embed_asr;
@@ -244,6 +250,52 @@ static void TestCorrectionHelpers() {
         "[{\"text\":\"a\\\"b\",\"prob\":0.2500},{\"text\":\"c\",\"prob\":0.7500}]");
 }
 
+/* a scorer that likes kanji: every applicable edit "wins" */
+class KanjiLover : public TextScorer {
+ public:
+  bool Loaded() const override { return true; }
+  double LogLikAfter(const std::string&, const std::string& text) override {
+    double n = 0;
+    for (char32_t c : Utf8ToU32(text)) n += (c >= 0x4e00 && c <= 0x9fef) ? 5.0 : 0.0;
+    return n;
+  }
+};
+
+static void TestSeibunkaWordBounds() {
+  /* the platform's temp folder (/tmp does not exist on Windows) */
+  const std::filesystem::path dir = std::filesystem::temp_directory_path();
+  const std::string table = (dir / "sea_unit_kana_kanji.tsv").string(), keep = (dir / "sea_unit_keep.tsv").string();
+  {
+    std::ofstream t(table, std::ios::binary);
+    t << u8"ざんしん\t斬新:4000\n" << u8"がい\t外:3000\n" << u8"やりがい\tやり甲斐:5000\n"
+      << u8"ください\t下さい:3000\n" << u8"つき\t月:3000\n" << u8"つきあう\t付き合う:4000\n";
+    std::ofstream k(keep, std::ios::binary);
+    k << u8"ください\t下さい\n";
+  }
+  KanaKanjiDict d;
+  CHECK(d.Load(table));
+  CHECK(!d.Find(U"ください").empty());
+  const size_t before = d.size();
+  CHECK(d.LoadKeep(keep) == 1);
+  CHECK(d.Find(U"ください").empty() && d.size() == before - 1); /* kept in kana */
+  std::u32string rd;
+  CHECK(d.ReadingOf(U"斬新", &rd) && rd == U"ざんしん" && !d.ReadingOf(U"新", &rd));
+  CHECK(d.Find(U"ざんしん").size() == 1 && d.Find(U"ざんしん")[0].surface == U"斬新" && d.Find(U"ざん").empty());
+  CHECK(d.IsWord(U"やりがい") && !d.IsWord(U"がい")); /* 3+ kana words only */
+  Seibunka sb;
+  SeibunkaParams sp;
+  sp.word_bounds = true;
+  sb.Init(sp, &d);
+  KanjiLover lm;
+  const SeibunkaOutput o = sb.Normalize(u8"こんなざんしんなやりがいをください。", &lm);
+  CHECK(o.text == u8"こんな斬新なやりがいをください。"); /* not やり外 (inside a word) */
+  const SeibunkaOutput o2 = sb.Normalize(u8"あの人とつきあうのは無理。", &lm);
+  /* つきあう is a word (付き合う has kana inside: not a candidate), so つき is not 月 */
+  CHECK(o2.text == u8"あの人とつきあうのは無理。");
+  std::remove(table.c_str());
+  std::remove(keep.c_str());
+}
+
 static void TestSeibunkaRules() {
   /* fillers: interjection-only sentences go, demonstratives stay */
   CHECK(RemoveFillers(u8"まあ。あの森に行った。") == u8"あの森に行った。");
@@ -274,8 +326,61 @@ static void TestSeibunkaRules() {
                                 u8"\"suggestions\":[{\"from\":\"ひきょう\",\"to\":\"秘境\",\"gain\":3.000}]}");
 }
 
+static void TestTermGraph() {
+  TermGraph g(4, 3);
+  g.AddFinal({"会議室", "予算"});
+  g.AddFinal({"予算", "資料"});
+  g.AddFinal({"予算", "会議室", "誤認識"});
+  /* recurring terms only; the hub of the graph first */
+  const std::vector<std::string> top = g.Top(10, 2);
+  CHECK(top.size() == 2 && top[0] == "予算" && top[1] == "会議室");
+  CHECK(g.Top(1, 1).size() == 1);
+  /* bounded: the rarest, oldest node goes */
+  g.AddFinal({"新語"});
+  g.AddFinal({"別語"});
+  CHECK(g.size() == 4);
+  CHECK(g.Top(10, 2).size() == 2);
+  g.Clear();
+  CHECK(g.size() == 0 && g.Top(10, 1).empty());
+}
+
+static void TestConditioningSplit() {
+  /* quiet harmonic bursts: the gain engages */
+  std::vector<float> x(16000 * 20);
+  for (size_t i = 0; i < x.size(); ++i) {
+    const double t = static_cast<double>(i) / 16000.0;
+    const bool on = std::fmod(t, 1.5) < 1.0;
+    x[i] = on ? static_cast<float>(0.006 * (std::sin(2 * 3.14159265 * 150 * t) + 0.5 * std::sin(2 * 3.14159265 * 300 * t)))
+              : 0.f;
+  }
+  AudioConditioningParams p;
+  AudioConditioner whole, split, nogain;
+  whole.Init(p);
+  split.Init(p);
+  AudioConditioningParams q = p;
+  q.gain = false;
+  nogain.Init(q);
+  std::vector<float> a = x, asr(x.size()), vad(x.size()), b = x;
+  whole.Process(a.data(), a.size());
+  nogain.Process(b.data(), b.size());
+  for (size_t i = 0; i < x.size(); i += 777)
+    split.ProcessSplit(x.data() + i, asr.data() + i, vad.data() + i, std::min<size_t>(777, x.size() - i));
+  CHECK(whole.Stats().gain_db > 5.0);                 /* the gain engaged */
+  CHECK(split.Stats().gain_db == whole.Stats().gain_db);
+  double dv = 0, da = 0;
+  for (size_t i = 0; i < x.size(); ++i) {
+    dv = std::max(dv, static_cast<double>(std::fabs(vad[i] - a[i])));
+    da = std::max(da, static_cast<double>(std::fabs(asr[i] - b[i])));
+  }
+  CHECK(dv < 1e-7);  /* VAD feed = the conditioned signal */
+  CHECK(da < 1e-7);  /* ASR feed = high-pass only */
+}
+
 int main() {
+  TestConditioningSplit();
+  TestTermGraph();
   TestSeibunkaRules();
+  TestSeibunkaWordBounds();
   TestCorrectionHelpers();
   TestQuietFrame();
   TestLowestEnergyFrame();
