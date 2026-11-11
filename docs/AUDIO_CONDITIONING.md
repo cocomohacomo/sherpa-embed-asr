@@ -3,6 +3,11 @@
 外部の提案（ChatGPT「Ultra-Light Adaptive Audio Conditioning」: DC 除去 → HPF → 雑音分析 → 条件付きノッチ → 穏やかな利得補正）を、
 製品のエンジン（VAD ＋ Zipformer）で検証して取り入れた。
 
+> **2026-11-11 更新**: VAD 前段の見直し（[VAD_TUNING.md](VAD_TUNING.md)）で既定を変えた。
+> 高域通過は**既定で無効**（ASR 側でも VAD 側でも、通常の音声・キーボード・残響・茶色雑音で悪化していた）、
+> 小さい音声への利得は **VAD の入力だけ**に掛け、ASR・話者分離には入力をそのまま渡す。あわせて VAD 閾値 0.35 → 0.25。
+> 以下はこの文書を書いた時点（高域通過＋利得を全部に掛ける設定）の記録。
+
 ## 結論
 
 - **採用（既定で有効）**: 60 Hz の高域通過フィルタ（DC 除去を兼ねる）と、**はっきり小さい音声だけに掛ける利得**。
@@ -86,9 +91,12 @@ C++ の補正だけで RTF 0.00094（ノッチ有効でも 0.00097）。開発�
 | 設定 | 既定 | 内容 |
 |---|---|---|
 | `audio_conditioning`（JSON `audio.conditioning`） | 1 | 入力補正 |
-| `audio_hpf_hz` | 60 | 高域通過のカットオフ（0 で無効） |
+| `audio_hpf_hz` | 0 | 高域通過のカットオフ（0 で無効。以前の既定は 60） |
 | `audio_gain` | 1 | 小さい音声への利得 |
 | `audio_max_gain_db` | 20 | 利得の上限 |
+| `audio_gain_scope` | vad | `vad` = 利得は VAD の入力だけ、`all` = VAD・ASR・話者分離の全部 |
+| `audio_asr_filter` | 0 | 1 = ASR・話者分離にも高域通過（・ノッチ）を掛ける |
+| `audio_vad_hpf_hz` | 0 | VAD の入力だけに掛ける追加の高域通過 |
 | `audio_notch` | 0 | 電源ハムのノッチ |
 
 統計 JSON: `audio_conditioning`、`audio_gain_db`（いまの利得）、`audio_speech_dbfs`（音声レベル）、`audio_noise_dbfs`（雑音の床）、`audio_hum_hz`（測ったハム、0 = なし）、`audio_clipped`（クリップしたサンプル数）。

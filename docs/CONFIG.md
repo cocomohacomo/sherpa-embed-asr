@@ -73,7 +73,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 |---|---|---|---|
 | `asr.model_dir` | model_dir | AsrConfig.model_dir | `models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01` |
 | `vad.model` | vad_model_path | AsrConfig.vad_model_path | `models/silero_vad.int8.onnx` |
-| `vad.threshold` | vad_threshold | vad_threshold | `0.35` |
+| `vad.threshold` | vad_threshold | vad_threshold | `0.25` |
 | `vad.min_silence_duration` | vad_min_silence_duration | vad_min_silence | `0.5` |
 | `vad.min_speech_duration` | vad_min_speech_duration | vad_min_speech | `0.1` |
 | `vad.speech_pad_sec` | vad_speech_pad_sec | speech_pad_sec | `0.35` |
@@ -215,12 +215,12 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `correction.repack` | — | correction_repack | `true` |
 | `correction.comma_delta` | — | correction_comma_delta | `-3.0` |
 | `audio.conditioning` | — | audio_conditioning | `true` |
-| `audio.hpf_hz` | — | audio_hpf_hz | `60.0` |
+| `audio.hpf_hz` | — | audio_hpf_hz | `0.0` |
 | `audio.gain` | — | audio_gain | `true` |
 | `audio.max_gain_db` | — | audio_max_gain_db | `20.0` |
-| `audio.gain_scope` | — | audio_gain_scope | `all` |
+| `audio.gain_scope` | — | audio_gain_scope | `vad` |
 | `audio.vad_hpf_hz` | — | audio_vad_hpf_hz | `0.0` |
-| `audio.asr_filter` | — | audio_asr_filter | `true` |
+| `audio.asr_filter` | — | audio_asr_filter | `false` |
 | `audio.notch` | — | audio_notch | `false` |
 | `correction.lm` | — | correction_lm | `ngram` |
 | `correction.ngram_surprisal` | — | correction_ngram_surprisal | `11.0` |
