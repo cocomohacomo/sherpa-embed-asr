@@ -221,10 +221,6 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `audio.gain_scope` | — | audio_gain_scope | `all` |
 | `audio.vad_hpf_hz` | — | audio_vad_hpf_hz | `0.0` |
 | `audio.asr_filter` | — | audio_asr_filter | `true` |
-| `vad.energy_check` | — | vad_energy_check | `false` |
-| `vad.energy_drop_db` | — | vad_energy_drop_db | `6.0` |
-| `vad.energy_hold_db` | — | vad_energy_hold_db | `10.0` |
-| `vad.energy_ext_sec` | — | vad_energy_ext_sec | `0.3` |
 | `audio.notch` | — | audio_notch | `false` |
 | `correction.lm` | — | correction_lm | `ngram` |
 | `correction.ngram_surprisal` | — | correction_ngram_surprisal | `11.0` |

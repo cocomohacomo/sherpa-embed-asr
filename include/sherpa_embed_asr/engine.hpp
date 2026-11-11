@@ -231,10 +231,6 @@ class Engine {
   void MaybeSentenceCommit(int64_t end);
   void MaybeTurnCommit(int64_t end);
   int64_t TakePreroll(int64_t start);
-  /* VAD stage 3 (docs/VAD_TUNING.md): false = drop the segment (noise floor);
-   * may widen the pads where the energy says speech continues. */
-  bool EnergyCheckSpan(int64_t core_start, int64_t core_end, bool tail, bool onset,
-                       int64_t& pad_start, int64_t& pad_end);
   /* cut_end: the utterance stops at a commit cut (speech continues), not a
    * pause — no forced sentence-end mark (python _finalize_span cut_end). */
   void FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_start,

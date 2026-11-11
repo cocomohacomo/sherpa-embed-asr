@@ -74,7 +74,6 @@ void AudioConditioner::Reset() {
 
 void AudioConditioner::Process(float* x, size_t n) {
   if (!enabled_) return;
-  frame_log_.clear();
   for (size_t i = 0; i < n; ++i) {
     const double raw = x[i];
     const double hp = p_.hpf_hz > 0 ? hpf_.Run(raw) : raw;
@@ -86,7 +85,6 @@ void AudioConditioner::Process(float* x, size_t n) {
     raw_[fill_] = raw;
     hp_[fill_] = hp;
     if (++fill_ == kBlock) {
-      call_i_ = i;
       Analyse();
       fill_ = 0;
     }
@@ -99,7 +97,6 @@ void AudioConditioner::ProcessSplit(const float* in, float* asr, float* vad, siz
     std::copy(in, in + n, vad);
     return;
   }
-  frame_log_.clear();
   for (size_t i = 0; i < n; ++i) {
     const double raw = in[i];
     const double hp = p_.hpf_hz > 0 ? hpf_.Run(raw) : raw;
@@ -113,7 +110,6 @@ void AudioConditioner::ProcessSplit(const float* in, float* asr, float* vad, siz
     raw_[fill_] = raw;
     hp_[fill_] = hp;
     if (++fill_ == kBlock) {
-      call_i_ = i;
       Analyse();
       fill_ = 0;
     }
@@ -132,7 +128,6 @@ void AudioConditioner::Analyse() {
   win_fill_ = std::min(kHumWin, win_fill_ + kBlock);
   e = e / kBlock + 1e-12;
   const double db = 10 * std::log10(e);
-  if (log_frames_) frame_log_.emplace_back(call_i_, static_cast<float>(db));
   st_.noise_dbfs = (st_.frames == 1 || db < st_.noise_dbfs) ? db : st_.noise_dbfs + 0.005;
   peak_db_ = db > peak_db_ ? db : peak_db_ - 0.02;
   const bool speech = db > st_.noise_dbfs + 12.0 && db > peak_db_ - 25.0 && db > -75.0;

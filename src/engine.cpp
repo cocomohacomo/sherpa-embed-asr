@@ -252,7 +252,6 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     ap.vad_hpf_hz = std::max(0.0, impl_->opt.audio_vad_hpf_hz);
     ap.asr_filter = impl_->opt.audio_asr_filter;
     impl_->conditioner.Init(ap);
-    impl_->conditioner.EnableFrameLog(impl_->opt.vad_energy_check);
     impl_->vad_split = impl_->opt.audio_gain_scope == "vad" || ap.vad_hpf_hz > 0 || !ap.asr_filter;
   }
   queue_.Configure(

@@ -198,14 +198,8 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
     impl_->audio_stats = impl_->conditioner.Stats();
   }
-  if (impl_->conditioner.Enabled() && impl_->opt.vad_energy_check) {
-    const int64_t at = impl_->ring.End();
-    for (const auto& f : impl_->conditioner.FrameLog())
-      impl_->energy.emplace_back(at + static_cast<int64_t>(f.first) + 1, f.second);
-  }
   impl_->ring.Append(samples, num_samples);
   const int64_t end = impl_->ring.End();
-  while (!impl_->energy.empty() && impl_->energy.front().first < impl_->ring.Start()) impl_->energy.pop_front();
   size_t vad_used = 0; /* split mode: consumed from vad_pending */
   while (impl_->vad_fed + kVadWindow <= end) {
     if (impl_->vad_split && impl_->conditioner.Enabled()) {
@@ -302,14 +296,7 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
       pad_start = TakePreroll(core_start);
     }
     impl_->preroll_from = -1;
-    bool keep = true;
-    if (core_end > core_start && impl_->opt.vad_energy_check)
-      keep = EnergyCheckSpan(core_start, core_end, !forced, fallback != nullptr && pad_start < core_start,
-                             pad_start, pad_end);
-    if (core_end > core_start && keep) {
-      FinalizeSpan(core_start, core_end, pad_start, pad_end, fallback);
-      impl_->last_span_end = pad_end;
-    }
+    if (core_end > core_start) FinalizeSpan(core_start, core_end, pad_start, pad_end, fallback);
     impl_->buffer_start = impl_->ring.End();
     impl_->speech_started = false;
   }
@@ -334,48 +321,6 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
   }
   return true;
 #endif
-}
-
-bool Engine::EnergyCheckSpan(int64_t core_start, int64_t core_end, bool tail, bool onset,
-                             int64_t& pad_start, int64_t& pad_end) {
-  const auto& en = impl_->energy;
-  if (!impl_->conditioner.Enabled() || en.empty()) return true;
-  const int64_t block = static_cast<int64_t>(0.01 * kSampleRate);
-  const double floor_db = impl_->conditioner.Stats().noise_dbfs;
-  /* 1. the VAD fired on the noise floor: no 10 ms block clearly above it */
-  float peak = -200.f;
-  for (const auto& f : en)
-    if (f.first > core_start && f.first - block < core_end) peak = std::max(peak, f.second);
-  if (peak > -199.f && peak < floor_db + impl_->opt.vad_energy_drop_db) {
-    ++impl_->energy_dropped;
-    return false;
-  }
-  const double hold = floor_db + impl_->opt.vad_energy_hold_db;
-  const int64_t ext = static_cast<int64_t>(std::max(0.0, impl_->opt.vad_energy_ext_sec) * kSampleRate);
-  const int64_t margin = static_cast<int64_t>(0.1 * kSampleRate);
-  /* 2. the energy goes on past the VAD end: keep it (only audio the ring
-   *    already holds, so no added latency) */
-  if (tail && ext > 0) {
-    int64_t t = -1;
-    for (const auto& f : en) {
-      if (f.first - block < core_end) continue;
-      if (f.first > core_end + ext || f.second < hold) break;
-      t = f.first;
-    }
-    if (t > 0) pad_end = std::max(pad_end, t + margin);
-  }
-  /* 3. the energy starts before the VAD start: include the onset */
-  if (onset && ext > 0) {
-    int64_t s = -1;
-    for (auto it = en.rbegin(); it != en.rend(); ++it) {
-      if (it->first > core_start) continue;
-      if (it->first < core_start - ext || it->second < hold) break;
-      s = it->first - block;
-    }
-    const int64_t lo = std::max({impl_->ring.Start(), impl_->last_span_end, impl_->committed});
-    if (s >= 0) pad_start = std::max(lo, std::min(pad_start, s - margin));
-  }
-  return true;
 }
 
 bool Engine::ContinuesAcrossVadCut() const {
@@ -450,7 +395,6 @@ bool Engine::Reset() {
   static_cast<StreamState&>(*impl_) = StreamState{};
   impl_->ring.Clear();
   impl_->vad_pending.clear(); /* vad_fed restarts at 0 with the ring */
-  impl_->energy.clear();
   /* the conditioner keeps its levels across streams (Flush ends a stream; the
    * input is usually the same microphone, and the gain re-adapts in ~2 s
    * when it is not) */
