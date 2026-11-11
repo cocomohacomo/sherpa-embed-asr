@@ -209,7 +209,8 @@ def set_train(student, freeze_bn: bool) -> None:
     student.train()
     if freeze_bn:  # keep the shipped BatchNorm statistics; scale/shift still learn
         for m in student.modules():
-            if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):
+            # OnnxBatchNorm: onnx2torch's functional form (affine-free BatchNorm)
+            if isinstance(m, torch.nn.modules.batchnorm._BatchNorm) or type(m).__name__ == "OnnxBatchNorm":
                 m.eval()
 
 

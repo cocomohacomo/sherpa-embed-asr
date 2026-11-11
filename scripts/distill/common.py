@@ -101,6 +101,19 @@ def write_back(src_onnx: str | Path, module, dst_onnx: str | Path, *, comment: s
             if i in inits:
                 users[i] = users.get(i, 0) + 1
     mods = dict(module.named_modules())
+    # Initializers onnx2torch did not fold into a module (e.g. the running
+    # statistics of an affine-free BatchNorm) live as anonymous
+    # ``initializers.onnx_initializer_N`` tensors; find which is which by value
+    # in a fresh conversion of the same file.
+    fresh = {k: v for k, v in list(load_torch(src_onnx).named_buffers()) + list(load_torch(src_onnx).named_parameters())
+             if k.startswith("initializers.")}
+    trained = dict(list(module.named_buffers()) + list(module.named_parameters()))
+    anon: dict[str, str] = {}
+    for iname, t in inits.items():
+        arr = numpy_helper.to_array(t)
+        hits = [k for k, v in fresh.items() if tuple(v.shape) == arr.shape and np.array_equal(v.detach().cpu().numpy(), arr)]
+        if len(hits) == 1:
+            anon[iname] = hits[0]
     roles = {
         "Conv": ["weight", "bias"],
         "Gemm": ["weight", "bias"],
@@ -119,8 +132,8 @@ def write_back(src_onnx: str | Path, module, dst_onnx: str | Path, *, comment: s
             if users.get(name, 0) != 1:
                 raise SystemExit(f"initializer {name} is shared; refusing to write back")
             t = getattr(mod, attr, None)
-            if t is None and hasattr(mod, "bn"):  # some wrappers keep the torch op inside
-                t = getattr(mod.bn, attr, None)
+            if t is None and name in anon:
+                t = trained[anon[name]]
             if t is None:
                 raise SystemExit(f"{n.name}: module has no {attr}")
             arr = t.detach().cpu().float().numpy()
