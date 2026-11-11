@@ -4,6 +4,7 @@
 今の CAM++ と**同じ構造・同じ速さ**のまま CAM++ に覚えさせる。結果の ONNX はそのまま差し替えられる
 （エンジンのコード変更なし。sherpa-onnx の経路と共有トランク経路の両方）。
 
+GPU 機での実行指示（Cursor エージェント用）: [CURSOR_DISTILL.md](CURSOR_DISTILL.md)。
 スクリプト: `scripts/distill/`（`train.py`、`evaluate.py`、`export.py`、`make_manifest.py`、`common.py`）。
 開発機（CPU）で全工程を小さく通して動作を確かめた（§6）。本番の学習は GPU 機で行う。
 
@@ -60,7 +61,7 @@ pip install -r scripts/distill/requirements.txt
 mkdir -p .cache/distill
 curl -L -o .cache/distill/eres2netv2.onnx \
   https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx
-python scripts/prepare_jvs_spk.py                      # 検証用 JVS → .cache/eval/jvs_spk
+python scripts/prepare_jvs_spk.py --max-speakers 100   # 検証用 JVS → .cache/eval/jvs_spk
 python scripts/fetch_jvnv_manifest.py                  # 最終評価用 JVNV（既にあれば不要）
 
 # 1. 学習データ（ReazonSpeech を /data/reazon に wav / flac で置いた後）
