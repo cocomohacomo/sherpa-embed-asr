@@ -7,6 +7,9 @@
 #ifndef SHERPA_EMBED_ASR_ENGINE_IMPL_HPP_
 #define SHERPA_EMBED_ASR_ENGINE_IMPL_HPP_
 
+#include <deque>
+#include <utility>
+
 #include "sherpa_embed_asr/audio_conditioning.hpp"
 #include "sherpa_embed_asr/engine.hpp"
 #include "path_util.hpp"
@@ -158,6 +161,7 @@ struct StreamState {
   int64_t vad_last_cut = -1;
   int64_t continue_from = -1;
   int64_t vad_hard_cut = -1;
+  int64_t last_span_end = 0; /* pad end of the last finalized VAD segment */
   double partial_t0 = 0.0;
   std::chrono::steady_clock::time_point partial_clock{};
 };
@@ -187,6 +191,10 @@ struct Engine::Impl : StreamState {
    * from vad_fed on, not yet given to the VAD */
   bool vad_split = false;
   std::vector<float> vad_feed, vad_pending;
+  /* 10 ms energies (block end in ring samples, dBFS after the high-pass) for
+   * the VAD energy check; covers the ring */
+  std::deque<std::pair<int64_t, float>> energy;
+  int64_t energy_dropped = 0;
   mutable std::mutex audio_stats_mu; /* conditioner stats, copied after each push for StatsSnapshot */
   AudioConditioningStats audio_stats;
   float rtf_warn = 1.2f;

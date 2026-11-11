@@ -13,6 +13,8 @@
 #define SHERPA_EMBED_ASR_AUDIO_CONDITIONING_HPP_
 
 #include <array>
+#include <utility>
+#include <vector>
 #include <cstddef>
 #include <cstdint>
 
@@ -58,6 +60,11 @@ class AudioConditioner {
    *  @p vad with it (+ vad_hpf_hz). Same analysis and state as Process. */
   void ProcessSplit(const float* in, float* asr, float* vad, size_t n);
   const AudioConditioningStats& Stats() const { return st_; }
+  /** Per 10 ms block analysed during the last Process / ProcessSplit call:
+   *  (index of the block's last sample in that call, energy after the high-pass, dBFS).
+   *  Filled only after EnableFrameLog(true). */
+  void EnableFrameLog(bool on) { log_frames_ = on; }
+  const std::vector<std::pair<size_t, float>>& FrameLog() const { return frame_log_; }
   bool Enabled() const { return enabled_; }
 
  private:
@@ -83,6 +90,9 @@ class AudioConditioner {
 
   AudioConditioningParams p_;
   bool enabled_ = false;
+  bool log_frames_ = false;
+  std::vector<std::pair<size_t, float>> frame_log_;
+  size_t call_i_ = 0;
   Biquad hpf_;
   Biquad vad_hpf_;
   std::array<Biquad, 3> notch_;

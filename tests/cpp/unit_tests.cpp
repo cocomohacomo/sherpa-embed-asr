@@ -374,6 +374,22 @@ static void TestConditioningSplit() {
   }
   CHECK(dv < 1e-7);  /* VAD feed = the conditioned signal */
   CHECK(da < 1e-7);  /* ASR feed = high-pass only */
+  /* the frame log: one entry per 10 ms block, indices inside each call */
+  AudioConditioner logged;
+  logged.Init(p);
+  logged.EnableFrameLog(true);
+  size_t blocks = 0;
+  for (size_t i = 0; i < x.size(); i += 777) {
+    const size_t n = std::min<size_t>(777, x.size() - i);
+    std::vector<float> y(x.begin() + static_cast<std::ptrdiff_t>(i), x.begin() + static_cast<std::ptrdiff_t>(i + n));
+    logged.Process(y.data(), n);
+    for (const auto& f : logged.FrameLog()) {
+      CHECK(f.first < n);
+      CHECK((i + f.first + 1) % 160 == 0);
+      ++blocks;
+    }
+  }
+  CHECK(blocks == x.size() / 160);
 }
 
 int main() {

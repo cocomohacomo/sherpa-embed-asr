@@ -99,8 +99,13 @@ struct EngineOptionsNative {
   double audio_max_gain_db{};
   bool audio_notch{};
   std::string audio_gain_scope{};  /* "all" | "vad": the gain on the VAD feed only */
-  double audio_vad_hpf_hz{};
-  bool audio_asr_filter{};         /* split mode: false = ASR / diarization get the raw input */       /* extra high-pass on the VAD feed (split mode) */
+  double audio_vad_hpf_hz{};       /* extra high-pass on the VAD feed (split mode) */
+  bool audio_asr_filter{};         /* split mode: false = ASR / diarization get the raw input */
+  /* VAD energy check (docs/VAD_TUNING.md stage 3; needs audio_conditioning) */
+  bool vad_energy_check{};
+  double vad_energy_drop_db{};     /* drop a segment whose loudest 10 ms is < floor + this */
+  double vad_energy_hold_db{};     /* widen pads while the energy is > floor + this */
+  double vad_energy_ext_sec{};     /* at most this far past the VAD end / before its start */
   /* "ngram" = light correction (no LFM, docs/LIGHT_CORRECTION.md), "lfm" = LFM2.5 */
   std::string correction_lm{};
   double correction_ngram_surprisal{}; /* light: flag on n-gram surprisal (nats per char) */
