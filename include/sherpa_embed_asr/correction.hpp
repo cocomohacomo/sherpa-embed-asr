@@ -107,6 +107,7 @@ struct CorrectionParams {
   std::string light_lm;              /* the n-gram (configs/seibunka_ngram.bin) */
   double light_surprisal = 11.0;     /* flag: n-gram surprisal (nats per char) ... */
   int32_t term_min_count = 2;        /* a pool term recurred at least this often */
+  double redecode_logprob = -1.0;    /* re-decode when a flagged char's ASR log-prob is at most this */
   /* queued finals with their correction stage; older ones beyond this keep only
    * 正文化 (a final is never dropped: docs/TEXT_WORKER.md) */
   int32_t queue_max = 64;
@@ -236,6 +237,9 @@ class CorrectionRuntime {
   double LmLogLik(const std::string& text);
   std::vector<double> LmSurprisal(const std::string& text);
   bool LmLoaded() const { return p_.light ? ngram_.Loaded() : scorer_.Loaded(); }
+  /** Kana readings a session term may stand for in a final; false without the
+   *  kana-kanji table (正文化 off), when it cannot tell. */
+  bool TermReadings(const std::u32string& term, std::vector<std::u32string>* out) const;
   std::thread thread_;
 };
 

@@ -121,7 +121,9 @@ class SeibunkaNativeTests(unittest.TestCase):
         clips = [read_wav(p)[0] for p in sorted(WAV.parent.glob("*.wav"))]
         gap = np.zeros(8000, dtype=np.float32)
         pcm = np.concatenate([x for c in clips * 2 for x in (c, gap)])
-        finals, normalized, st, _ = self._run("correction_suggest=1;text_queue_max=1;flush_text_timeout_sec=300", pcm)
+        # LFM: slower than the finals (the light correction keeps up)
+        finals, normalized, st, _ = self._run(
+            "correction_suggest=1;correction_lm=lfm;text_queue_max=1;flush_text_timeout_sec=300", pcm)
         if not st.get("correction_active"):
             self.skipTest("library built without llama.cpp")
         self.assertGreater(len(finals), 4)

@@ -96,6 +96,7 @@ struct EngineOptionsNative {
   std::string correction_lm{};
   double correction_ngram_surprisal{}; /* light: flag on n-gram surprisal (nats per char) */
   int32_t correction_term_min_count{};  /* light: a session term recurred this often */
+  double correction_redecode_logprob{}; /* light: re-decode when the ASR doubted a char this much */
   /* 正文化 (docs/SEIBUNKA.md): default on when model + table + llama.cpp exist */
   bool seibunka{};
   int32_t seibunka_window{};

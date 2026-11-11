@@ -166,6 +166,27 @@ std::vector<std::string> CorrectionRuntime::SessionTerms() {
   return std::vector<std::string>(terms_.begin(), terms_.end());
 }
 
+bool CorrectionRuntime::TermReadings(const std::u32string& term, std::vector<std::u32string>* out) const {
+  out->clear();
+  /* katakana: its hiragana; else the table's reading (+ the colloquial form
+   * without a final う: ほんとう → ほんと) */
+  bool kata = !term.empty();
+  for (char32_t c : term) kata = kata && ((c >= 0x30a1 && c <= 0x30f6) || c == U'ー');
+  if (kata) {
+    std::u32string h;
+    for (char32_t c : term) h.push_back(c == U'ー' ? c : c - 0x60);
+    out->push_back(h);
+    return true;
+  }
+  if (!dict_.Loaded()) return false;
+  std::u32string r;
+  if (dict_.ReadingOf(term, &r)) {
+    out->push_back(r);
+    if (r.size() >= 3 && r.back() == U'う') out->push_back(r.substr(0, r.size() - 1));
+  }
+  return true;
+}
+
 double CorrectionRuntime::LmLogLik(const std::string& text) {
   return p_.light ? ngram_.LogLik(text) : scorer_.LogLik(text);
 }
@@ -375,7 +396,34 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
     }
   }
   bool term_swap = false;
-  if ((!spans.empty() || !pool.empty()) && hooks_.redecode && !job.audio.empty()) {
+  /* light: a session term matters to this final only when its reading is in
+   * the final's kana (しごと → 仕事): otherwise the re-decode could only make
+   * a change the gate rejects — hearing every final again cost ~4x the CPU */
+  bool pool_hit = !p_.light;
+  if (p_.light && !pool.empty()) {
+    for (const std::string& t : pool) {
+      std::vector<std::u32string> readings;
+      if (!TermReadings(Utf8ToU32(t), &readings)) {
+        pool_hit = true; /* no table: cannot tell */
+        break;
+      }
+      for (const std::u32string& r : readings)
+        if (r.size() >= 2 && plain.find(r) != std::u32string::npos) pool_hit = true;
+      if (pool_hit) break;
+    }
+  }
+  /* light: hear the final again only when the ASR doubted a character
+   * enough (redecode_logprob): the flags at -0.5 mostly come to nothing and
+   * the re-decode is the whole cost — CPU 0.037 -> 0.004 per audio second,
+   * CER 12.90 -> 12.94 % on JVNV (docs/LIGHT_CORRECTION.md §3) */
+  bool weak_enough = !spans.empty();
+  if (p_.light && weak_enough) {
+    double m = 0.0;
+    for (const CharSpan& sp : spans)
+      for (size_t i = sp.first; i < sp.second; ++i) m = std::min(m, lps[i]);
+    weak_enough = m <= p_.redecode_logprob;
+  }
+  if ((weak_enough || (!pool.empty() && pool_hit)) && hooks_.redecode && !job.audio.empty()) {
     /* the weakest spans first (lowest ASR log-prob), at most max_spans:
      * bounds the work on a noisy final */
     std::vector<CharSpan> pick = spans;

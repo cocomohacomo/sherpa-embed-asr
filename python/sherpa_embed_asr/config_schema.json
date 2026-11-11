@@ -146,6 +146,7 @@
     {"key": "correction_comma_delta", "json": ["correction.comma_delta"], "native": "correction_comma_delta", "default": -3.0, "python": false, "cxx": "correction_comma_delta", "cxx_type": "double"},
     {"key": "correction_lm", "json": ["correction.lm"], "native": "correction_lm", "default": "ngram", "python": false, "cxx": "correction_lm", "cxx_type": "string"},
     {"key": "correction_ngram_surprisal", "json": ["correction.ngram_surprisal"], "native": "correction_ngram_surprisal", "default": 11.0, "python": false, "cxx": "correction_ngram_surprisal", "cxx_type": "double"},
+    {"key": "correction_redecode_logprob", "json": ["correction.redecode_logprob"], "native": "correction_redecode_logprob", "default": -1.0, "python": false, "cxx": "correction_redecode_logprob", "cxx_type": "double"},
     {"key": "correction_term_min_count", "json": ["correction.term_min_count"], "native": "correction_term_min_count", "default": 2, "python": false, "cxx": "correction_term_min_count", "cxx_type": "int32"},
     {"key": "llm_context_reading", "json": ["llm.reading"], "default": "auto"},
     {"key": "diarization_pause_change_threshold", "json": ["diarization.pause_change_threshold"], "native": "pause_change_threshold", "default": 0.0, "python": false, "cxx": "dia.pause_change_threshold", "cxx_type": "float"},

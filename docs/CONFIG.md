@@ -216,6 +216,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `correction.comma_delta` | — | correction_comma_delta | `-3.0` |
 | `correction.lm` | — | correction_lm | `ngram` |
 | `correction.ngram_surprisal` | — | correction_ngram_surprisal | `11.0` |
+| `correction.redecode_logprob` | — | correction_redecode_logprob | `-1.0` |
 | `correction.term_min_count` | — | correction_term_min_count | `2` |
 | `llm.reading` | llm_context_reading | — | `auto` |
 | `diarization.pause_change_threshold` | — | pause_change_threshold | `0.0` |

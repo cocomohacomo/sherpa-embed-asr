@@ -95,6 +95,7 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
                                               : ResolveUnder(impl_->root, impl_->opt.seibunka_lm);
   p.light_surprisal = impl_->opt.correction_ngram_surprisal;
   p.term_min_count = std::max<int32_t>(1, impl_->opt.correction_term_min_count);
+  p.redecode_logprob = impl_->opt.correction_redecode_logprob;
   p.correction = correction;
   p.seibunka = impl_->opt.seibunka;
   p.sb.window = std::max<int32_t>(0, impl_->opt.seibunka_window);
