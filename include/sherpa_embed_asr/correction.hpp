@@ -40,6 +40,7 @@
 #include "sherpa_embed_asr/ngram_scorer.hpp"
 #include "sherpa_embed_asr/seibunka.hpp"
 #include "sherpa_embed_asr/seibunka_ranker.hpp"
+#include "sherpa_embed_asr/term_graph.hpp"
 
 namespace sherpa_embed_asr {
 
@@ -99,6 +100,13 @@ struct CorrectionParams {
   double term_asr_min = -0.1;    /* a term's mean ASR log-prob at least this */
   double term_lm_max = 6.0;      /* and its mean LFM surprisal at most this */
   float term_score = 1.5f;       /* hotword boost of pool terms */
+  /* light backend (docs/LIGHT_CORRECTION.md): the character n-gram detects
+   * and chooses, the session's keywords come from a co-occurrence graph
+   * (TextRank) instead of LFM — no llama.cpp */
+  bool light = true;
+  std::string light_lm;              /* the n-gram (configs/seibunka_ngram.bin) */
+  double light_surprisal = 11.0;     /* flag: n-gram surprisal (nats per char) ... */
+  int32_t term_min_count = 2;        /* a pool term recurred at least this often */
   /* queued finals with their correction stage; older ones beyond this keep only
    * 正文化 (a final is never dropped: docs/TEXT_WORKER.md) */
   int32_t queue_max = 64;
@@ -185,6 +193,8 @@ class CorrectionRuntime {
   const std::string& SeibunkaWarning() const { return seibunka_warning_; }
   /** Why the correction stage is off although asked for (no LFM / llama.cpp). */
   const std::string& CorrectionWarning() const { return correction_warning_; }
+  /** "ngram" (light) / "lfm" ("" when the correction is off). */
+  const char* CorrectionScorer() const { return !p_.correction ? "" : p_.light ? "ngram" : "lfm"; }
   /** "ngram" / "lfm" ("" when 正文化 is off). */
   const char* SeibunkaScorer() const {
     return !p_.seibunka ? "" : sb_scorer_ != &ngram_ ? "lfm" : ranker_.Loaded() ? "ngram+ranker" : "ngram";
@@ -221,6 +231,11 @@ class CorrectionRuntime {
   std::atomic<bool> clear_window_{false};
   std::string seibunka_warning_;
   std::deque<std::string> terms_; /* most recent last; guarded by mu_ */
+  TermGraph graph_;               /* light: session keywords; guarded by mu_ */
+  /* the scorer of detection / choice / comma filter: LFM or the n-gram */
+  double LmLogLik(const std::string& text);
+  std::vector<double> LmSurprisal(const std::string& text);
+  bool LmLoaded() const { return p_.light ? ngram_.Loaded() : scorer_.Loaded(); }
   std::thread thread_;
 };
 

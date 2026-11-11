@@ -325,7 +325,26 @@ static void TestSeibunkaRules() {
                                 u8"\"suggestions\":[{\"from\":\"ひきょう\",\"to\":\"秘境\",\"gain\":3.000}]}");
 }
 
+static void TestTermGraph() {
+  TermGraph g(4, 3);
+  g.AddFinal({"会議室", "予算"});
+  g.AddFinal({"予算", "資料"});
+  g.AddFinal({"予算", "会議室", "誤認識"});
+  /* recurring terms only; the hub of the graph first */
+  const std::vector<std::string> top = g.Top(10, 2);
+  CHECK(top.size() == 2 && top[0] == "予算" && top[1] == "会議室");
+  CHECK(g.Top(1, 1).size() == 1);
+  /* bounded: the rarest, oldest node goes */
+  g.AddFinal({"新語"});
+  g.AddFinal({"別語"});
+  CHECK(g.size() == 4);
+  CHECK(g.Top(10, 2).size() == 2);
+  g.Clear();
+  CHECK(g.size() == 0 && g.Top(10, 1).empty());
+}
+
 int main() {
+  TestTermGraph();
   TestSeibunkaRules();
   TestSeibunkaWordBounds();
   TestCorrectionHelpers();

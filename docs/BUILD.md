@@ -59,9 +59,11 @@ cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" -DFETCHCONTENT_SOURCE_DIR_
 
 `-DFETCHCONTENT_SOURCE_DIR_KALDI_NATIVE_FBANK=<dir>` (tag v1.23.0) makes the build fully offline.
 
-### Context correction (opt-in: llama.cpp in-process)
+### Context correction with LFM2.5 (opt-in: llama.cpp in-process)
 
-`correction_suggest=1` scores finals with LFM2.5 inside the library (no llama-server;
+The context correction is on by default and needs no llama.cpp: the character
+n-gram and a session keyword graph do the scoring ([LIGHT_CORRECTION.md](LIGHT_CORRECTION.md)).
+`correction_lm=lfm` scores finals with LFM2.5 inside the library instead (no llama-server;
 [LFM_CORRECTION.md](LFM_CORRECTION.md)). It needs llama.cpp's C API at build time:
 
 ```bash

@@ -65,9 +65,9 @@
       <label class="row tp-row"><input id="tp-seibunka" type="checkbox">
         <span><b>正文化</b>（既定 ON）— 意味のないフィラーを除き、読みが同じで一般的な漢字表記にそろえます。言い換え・語の追加・削除はしません。文字 n-gram（3.6 MB）で判定し、LFM は不要です。</span></label>
       <label class="row tp-row"><input id="tp-correction" type="checkbox">
-        <span><b>文脈補正</b> — 怪しい語を聞き直し、LFM2.5-230M が選びます（llama.cpp 入りのエンジンが必要）。決めきれないものは提案として表示します。</span></label>
+        <span><b>文脈補正</b>（既定 ON）— 怪しい確定をビームサーチで聞き直し、文字 n-gram と ASR の確信度で選びます（LFM 不要）。決めきれないものは提案として表示します。</span></label>
       <label class="row tp-row"><input id="tp-session" type="checkbox">
-        <span><b>会議の語を再投入</b> — 会議中に出た語で聞き直します（文脈補正を含みます）。</span></label>
+        <span><b>会議の語を再投入</b>（既定 ON）— 会議中に繰り返し出た中心的な語（語の共起グラフ）をホットワードにして聞き直します（文脈補正を含みます）。</span></label>
       <label class="row tp-row"><input id="tp-guard" type="checkbox">
         <span><b>欠落ガード</b> — 句が丸ごと消えた確定をデコードし直します（ASR の負荷が少し増えます）。</span></label>
       <div id="tp-status" class="muted" style="margin-top:6px">読み込み中…</div>

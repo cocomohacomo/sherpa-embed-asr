@@ -74,32 +74,10 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   *why = "built without sherpa-onnx";
   return false;
 #else
-  /* the re-decode recognizer: same model, beam search for hotwords, 1 thread.
-   * Measured against sharing the engine's recognizer (beam search for every
-   * final): sharing saves ~236 MB but the ASR got 50 % slower (RTF 0.029 ->
-   * 0.043) with no CER gain, so the finals keep greedy search. */
+  /* the re-decode recognizer (Engine::VerifyRecognizer): created on the first
+   * re-decode, so the engine is ready without waiting for a second model load */
   const bool correction = impl_->opt.correction_suggest;
-  SherpaOnnxOfflineRecognizerConfig c;
-  memset(&c, 0, sizeof(c));
-  c.model_config.transducer.encoder = impl_->encoder.c_str();
-  c.model_config.transducer.decoder = impl_->decoder.c_str();
-  c.model_config.transducer.joiner = impl_->joiner.c_str();
-  c.model_config.tokens = impl_->tokens.c_str();
-  c.model_config.model_type = "transducer"; /* no extra encoder load to detect the type */
-  c.model_config.num_threads = 1;
-  c.model_config.provider = "cpu";
-  c.decoding_method = "modified_beam_search";
-  c.max_active_paths = 4;
-  c.hotwords_score = impl_->opt.correction_hotword_score;
-  c.feat_config.sample_rate = kSampleRate;
-  c.feat_config.feature_dim = 80;
-  if (correction) {
-    impl_->verify_recognizer = SherpaOnnxCreateOfflineRecognizer(&c);
-    if (!impl_->verify_recognizer) {
-      *why = "cannot create the re-decode recognizer";
-      return false;
-    }
-  }
+  impl_->verify_wanted = correction;
   impl_->token_chars = LoadTokenChars(impl_->tokens);
   CorrectionParams p;
   p.auto_prob = impl_->opt.correction_auto_prob;
@@ -112,6 +90,11 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.comma_delta = impl_->opt.correction_comma_delta;
   p.repack = impl_->opt.correction_repack;
   p.session_terms = std::max<int32_t>(0, impl_->opt.correction_session_terms);
+  p.light = impl_->opt.correction_lm != "lfm";
+  p.light_lm = impl_->opt.seibunka_lm.empty() ? ResolveUnder(impl_->root, "configs/seibunka_ngram.bin")
+                                              : ResolveUnder(impl_->root, impl_->opt.seibunka_lm);
+  p.light_surprisal = impl_->opt.correction_ngram_surprisal;
+  p.term_min_count = std::max<int32_t>(1, impl_->opt.correction_term_min_count);
   p.correction = correction;
   p.seibunka = impl_->opt.seibunka;
   p.sb.window = std::max<int32_t>(0, impl_->opt.seibunka_window);
@@ -136,16 +119,14 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   std::string err;
   if (!correction_->Init(model, p, std::move(h), &err)) {
     *why = err;
-    if (impl_->verify_recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->verify_recognizer); /* 236 MB */
-    impl_->verify_recognizer = nullptr;
+    impl_->verify_wanted = false;
     return false;
   }
   if (impl_->opt.seibunka && !correction_->SeibunkaOn()) *why = "seibunka: " + correction_->SeibunkaWarning();
   if (correction && !correction_->CorrectionOn()) {
     /* 正文化 runs on the n-gram, but the correction needs LFM2.5 */
     *why = (why->empty() ? "" : *why + "; ") + "correction: " + correction_->CorrectionWarning();
-    if (impl_->verify_recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->verify_recognizer);
-    impl_->verify_recognizer = nullptr;
+    impl_->verify_wanted = false;
   }
   return true;
 #endif
@@ -472,14 +453,19 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     const std::string opts_s(options);
     const bool asked_seibunka = opts_s.find("seibunka=1") != std::string::npos ||
                                 opts_s.find("seibunka=true") != std::string::npos;
+    /* the correction too is on by default (docs/LIGHT_CORRECTION.md): warn
+     * only when the host asked for it */
+    const bool asked_correction = opts_s.find("correction_suggest=1") != std::string::npos ||
+                                  opts_s.find("correction_suggest=true") != std::string::npos ||
+                                  opts_s.find("correction_lm=lfm") != std::string::npos;
     const std::string& why = text_why;
     if (!text_ok) {
-      if (impl_->opt.correction_suggest) warn += "correction_unavailable: " + why + "; ";
+      if (asked_correction) warn += "correction_unavailable: " + why + "; ";
       else if (asked_seibunka) warn += "seibunka_unavailable: " + why + "; ";
       correction_.reset();
-    } else if (impl_->opt.correction_suggest && !correction_->CorrectionOn()) {
+    } else if (asked_correction && !correction_->CorrectionOn()) {
       warn += "correction_unavailable: " + why + "; ";
-    } else if (!why.empty() && (asked_seibunka || impl_->opt.correction_suggest)) {
+    } else if (!why.empty() && asked_seibunka) {
       warn += "seibunka_unavailable: " + why + "; ";
     }
   }
@@ -616,6 +602,8 @@ EngineStats Engine::StatsSnapshot() const {
     out.seibunka_lfm = std::string(correction_->SeibunkaScorer()) == "lfm" ? 1 : 0;
     out.seibunka_ranker = std::string(correction_->SeibunkaScorer()) == "ngram+ranker" ? 1 : 0;
     out.correction_active = correction_->CorrectionOn() ? 1 : 0;
+    out.correction_lfm = std::string(correction_->CorrectionScorer()) == "lfm" ? 1 : 0;
+    out.session_terms = static_cast<int32_t>(correction_->SessionTerms().size());
     out.text_degraded = correction_->Degraded();
     out.text_latency_max_sec = correction_->LatencyMaxSec();
     out.text_latency_mean_sec = correction_->LatencyMeanSec();

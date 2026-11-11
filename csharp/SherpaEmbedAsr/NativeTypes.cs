@@ -19,8 +19,9 @@ public enum AsrEventType
     /// <summary>Option llm_context=1: right after each final, Text = llm_context JSON
     /// (docs/LLM_INTERFACE.md; "reading" is null, the host adds a kana reading).</summary>
     LlmContext = 10,
-    /// <summary>Option correction_suggest=1: Text = LLM suggestion, RawText = recognized
-    /// text, TurnIndex = suggestion id. Never applied; show it for the user to accept.</summary>
+    /// <summary>Context correction (on by default, docs/LIGHT_CORRECTION.md): Text = corrected or
+    /// suggested text, RawText = the final, CorrectionApplied = 1 when already applied to the
+    /// exports, else a suggestion for the user to accept.</summary>
     Correction = 11,
     /// <summary>正文化 of a final: Text = written style, RawText = the final, CorrectionOptions = edits JSON.</summary>
     Normalized = 12,

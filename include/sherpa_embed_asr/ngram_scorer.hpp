@@ -26,6 +26,10 @@ class NgramScorer : public TextScorer {
   double LogLikAfter(const std::string& prefix, const std::string& text) override;
   /** log P(c_i | c_<i) for each char of BOS + prefix + text at positions >= start. */
   double LogLikU32(const std::u32string& s, size_t start) const;
+  /** log P(text) from the sentence start (the light correction's choice). */
+  double LogLik(const std::string& text) { return LogLikAfter("", text); }
+  /** -log P of each code point of @p text from the sentence start (detection). */
+  std::vector<double> Surprisal(const std::string& text) const;
   int32_t Order() const { return order_; }
   size_t Bytes() const { return bytes_; }
 

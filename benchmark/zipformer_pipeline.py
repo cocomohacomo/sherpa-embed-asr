@@ -250,7 +250,8 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
 # docs/LFM_CORRECTION.md, docs/CER_TARGET.md). seibunka follows the library
 # default (on); the others are opt-in. Env ASR_SEIBUNKA / ASR_CORRECTION /
 # ASR_SESSION_TERMS / ASR_DELETION_GUARD (1/0) override the defaults.
-TEXT_OPTION_DEFAULTS = {"seibunka": True, "correction": False, "session_terms": False, "deletion_guard": False}
+# full spec by default, like the library (docs/LIGHT_CORRECTION.md)
+TEXT_OPTION_DEFAULTS = {"seibunka": True, "correction": True, "session_terms": True, "deletion_guard": False}
 _TEXT_ENV = {"seibunka": "ASR_SEIBUNKA", "correction": "ASR_CORRECTION",
              "session_terms": "ASR_SESSION_TERMS", "deletion_guard": "ASR_DELETION_GUARD"}
 
@@ -271,11 +272,9 @@ def resolve_text_options(given: dict | None = None) -> dict[str, bool]:
 
 def native_text_options(opts: dict[str, bool]) -> str:
     """The C++ options string of the text worker settings."""
-    parts = [f"seibunka={1 if opts['seibunka'] else 0}"]
-    if opts["correction"]:
-        parts.append("correction_suggest=1")
-    if opts["session_terms"]:
-        parts.append("correction_session_terms=100")
+    parts = [f"seibunka={1 if opts['seibunka'] else 0}",
+             f"correction_suggest={1 if opts['correction'] else 0}",
+             f"correction_session_terms={50 if opts['session_terms'] else 0}"]
     if opts["deletion_guard"]:
         parts += ["asr_redecode_gap_sec=1.2", "asr_redecode_min_cps=3"]
     return ";".join(parts)
@@ -557,12 +556,14 @@ class ZipformerRealtimePipeline:
                                       "seibunka": bool(status.get("seibunka")),
                                       "seibunka_scorer": status.get("seibunka_scorer", ""),
                                       "correction": bool(status.get("correction")),
+                                      "correction_scorer": status.get("correction_scorer", ""),
                                       "deletion_guard": bool(self.text_options["deletion_guard"] and native)}
                 missing = [k for k in ("seibunka", "correction") if self.text_options[k] and not self.textproc_info[k]]
                 scorer = {"ngram": "文字 n-gram", "ngram+ranker": "文字 n-gram＋BiGRU",
                           "lfm": "LFM2.5-230M"}.get(self.textproc_info["seibunka_scorer"], "")
                 on = [n for k, n in (("seibunka", f"正文化（{scorer}）" if scorer else "正文化"),
-                                     ("correction", "文脈補正（LFM2.5-230M）")) if self.textproc_info[k]]
+                                     ("correction", "文脈補正（LFM2.5-230M）" if self.textproc_info["correction_scorer"] == "lfm"
+                                      else "文脈補正（文字 n-gram＋語のグラフ）")) if self.textproc_info[k]]
                 if on:
                     self._emit("textproc", "テキスト処理 ON: " + "・".join(on) + "（プロセス内）")
                 if missing:
@@ -570,7 +571,7 @@ class ZipformerRealtimePipeline:
                                "テキスト処理を使えません（" + "・".join(
                                    {"seibunka": "正文化", "correction": "文脈補正"}[k] for k in missing) +
                                "）: 正文化は C++ エンジンと models/seibunka/kana_kanji.tsv、"
-                               "文脈補正はさらに llama.cpp と models/lfm が必要です。")
+                               "文脈補正は configs/seibunka_ngram.bin が必要です（correction_lm=lfm のときは llama.cpp と models/lfm）。")
                 self.dictionary_info = describe_dictionary(
                     dict_path, getattr(engine, "_hotwords", ""), dict_errors[0] if dict_errors else ""
                 )

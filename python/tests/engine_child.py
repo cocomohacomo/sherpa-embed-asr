@@ -63,7 +63,7 @@ def run(spec: dict) -> dict:
         from sherpa_embed_asr.native_engine import NativeStreamingAsr
 
         # parity with the Python engine, which has no 正文化
-        eng = NativeStreamingAsr(cfg, on_event=on_event, root=REPO, seibunka=False)
+        eng = NativeStreamingAsr(cfg, on_event=on_event, root=REPO, seibunka=False, correction=False)
     else:
         from sherpa_embed_asr.pipeline import SimulateStreamingAsr
 

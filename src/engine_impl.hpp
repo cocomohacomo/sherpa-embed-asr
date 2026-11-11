@@ -23,6 +23,7 @@
 #endif
 
 #include <algorithm>
+#include <mutex>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -167,7 +168,13 @@ struct Engine::Impl : StreamState {
   const SherpaOnnxVoiceActivityDetector* vad = nullptr;
   const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
   /* correction: modified_beam_search with hotwords, 1 thread (its worker) */
+  /* the correction's re-decode recognizer: created on first use, on the
+   * text worker's side (engine creation does not wait for it) */
   const SherpaOnnxOfflineRecognizer* verify_recognizer = nullptr;
+  bool verify_wanted = false;
+  std::once_flag verify_once;
+  /** verify_recognizer, created on the first call (nullptr when not wanted / failed). */
+  const SherpaOnnxOfflineRecognizer* VerifyRecognizer();
 #endif
   AsrConfig config{};
   EngineOptionsNative opt;

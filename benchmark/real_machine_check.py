@@ -43,9 +43,9 @@ for _p in (_ROOT / "python", _BENCH):
         sys.path.insert(0, str(_p))
 
 CASES = {
-    "base": ("configs/asr_default.json", "seibunka=0;punct_nn_model="),
-    "default": ("configs/asr_default.json", ""),
-    "lfm": ("configs/asr_default.json", "seibunka_lm="),
+    "base": ("configs/asr_default.json", "seibunka=0;correction_suggest=0;punct_nn_model="),
+    "default": ("configs/asr_default.json", ""),  # full spec: 正文化 + light correction + session terms
+    "lfm": ("configs/asr_default.json", "seibunka_lm=;correction_lm=lfm"),
     "diar": ("configs/asr_diarization.json", ""),
 }
 
@@ -167,7 +167,7 @@ def run_case(name: str, root: Path, wav: Path | None, repeat: int) -> dict:
     norms = [e["text"] for e in events if e["type"] == "normalized"]
     warnings = sorted({f'{e.get("text")}: {e.get("warning")}' for e in events
                        if e.get("type") == "metrics" and e.get("warning")})
-    if name == "lfm" and status.get("seibunka_scorer") != "lfm":
+    if name == "lfm" and (status.get("seibunka_scorer") != "lfm" or status.get("correction_scorer") != "lfm"):
         return {"case": name, "ok": None, "skipped": "LFM scorer unavailable (llama.cpp / models/lfm)",
                 "warnings": warnings}
     return {
@@ -176,6 +176,8 @@ def run_case(name: str, root: Path, wav: Path | None, repeat: int) -> dict:
         "asr_rtf": round(wall / audio, 3) if audio else None, "text_wait_sec": round(text_wait, 2),
         "peak_rss_mb": round(peak_rss_mb(), 0), "rss_before_mb": round(rss0, 0),
         "seibunka": status.get("seibunka"), "seibunka_scorer": status.get("seibunka_scorer"),
+        "correction": status.get("correction"), "correction_scorer": status.get("correction_scorer"),
+        "correction_applied": stats.get("correction_applied"), "session_terms": stats.get("session_terms"),
         "normalized": status.get("normalized"), "text_cpu_sec": round(float(status.get("cpu_sec", 0.0)), 2),
         "text_cpu_rtf": round(float(status.get("cpu_sec", 0.0)) / audio, 3) if audio else None,
         "punct_wall_sec": stats.get("punctuation_wall_sec"), "punct_model": stats.get("punct_model"),
@@ -219,13 +221,15 @@ def main(argv: list[str] | None = None) -> int:
     m = report["machine"]
     lines = [f"# 実機チェック: {m.get('cpu')}（{m.get('cores')} スレッド、RAM {m.get('ram_gb')} GB）", "",
              f"- OS: {m.get('os')}／Python {m.get('python')}", f"- 音声: {report['wav']}", "",
-             "| ケース | 結果 | 読み込み 秒 | ASR RTF | 最大メモリ MB | 正文化 | 正文化 CPU RTF | 確定数 | 警告 |",
-             "|---|---|---|---|---|---|---|---|---|"]
+             "| ケース | 結果 | 読み込み 秒 | ASR RTF | 最大メモリ MB | 正文化 | 文脈補正 | テキスト CPU RTF | 確定数 | 警告 |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for r in report["cases"]:
         ok = "スキップ" if r.get("ok") is None else ("OK" if r.get("ok") else "NG")
         sb = f"{r.get('seibunka_scorer') or 'off'}（{r.get('normalized', 0)} 件）" if "seibunka" in r else "—"
+        co = (f"{r.get('correction_scorer') or 'off'}（確定 {r.get('correction_applied') or 0} 件、語 {r.get('session_terms') or 0}）"
+              if "correction" in r else "—")
         lines.append(f"| {r['case']} | {ok} | {r.get('load_sec', '—')} | {r.get('asr_rtf', '—')} | "
-                     f"{r.get('peak_rss_mb', '—')} | {sb} | {r.get('text_cpu_rtf', '—')} | {r.get('finals', '—')} | "
+                     f"{r.get('peak_rss_mb', '—')} | {sb} | {co} | {r.get('text_cpu_rtf', '—')} | {r.get('finals', '—')} | "
                      f"{'; '.join(r.get('warnings', [])) or r.get('skipped', '') or r.get('error', '')[:200]} |")
     for r in report["cases"]:
         if r.get("first_finals"):

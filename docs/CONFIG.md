@@ -191,7 +191,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `debug` | debug | AsrConfig.debug | `false` |
 | `llm.context` | llm_context | llm_context | `false` |
 | `llm.low_logprob` | llm_context_low_logprob | llm_low_logprob | `-0.5` |
-| `correction.suggest` | — | correction_suggest | `false` |
+| `correction.suggest` | — | correction_suggest | `true` |
 | `correction.model` | — | correction_model | `models/lfm/LFM2.5-230M-ja-Q8_0.gguf` |
 | `correction.auto_prob` | — | correction_auto_prob | `0.9` |
 | `correction.suggest_prob` | — | correction_suggest_prob | `0.1` |
@@ -199,7 +199,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `correction.lm_min_logprob` | — | correction_lm_min_logprob | `-0.05` |
 | `correction.candidates` | — | correction_candidates | `4` |
 | `correction.hotword_score` | — | correction_hotword_score | `2.0` |
-| `correction.session_terms` | — | correction_session_terms | `0` |
+| `correction.session_terms` | — | correction_session_terms | `50` |
 | `seibunka.enabled` | — | seibunka | `true` |
 | `seibunka.window` | — | seibunka_window | `3` |
 | `seibunka.margin` | — | seibunka_margin | `1.0` |
@@ -214,6 +214,9 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `text.flush_timeout_sec` | — | flush_text_timeout_sec | `30.0` |
 | `correction.repack` | — | correction_repack | `true` |
 | `correction.comma_delta` | — | correction_comma_delta | `-3.0` |
+| `correction.lm` | — | correction_lm | `ngram` |
+| `correction.ngram_surprisal` | — | correction_ngram_surprisal | `11.0` |
+| `correction.term_min_count` | — | correction_term_min_count | `2` |
 | `llm.reading` | llm_context_reading | — | `auto` |
 | `diarization.pause_change_threshold` | — | pause_change_threshold | `0.0` |
 | `diarization.relabel_min_cluster_sec` | — | relabel_min_cluster_sec | `15.0` |

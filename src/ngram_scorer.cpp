@@ -142,6 +142,17 @@ double NgramScorer::LogLikU32(const std::u32string& s, size_t start) const {
   return total;
 }
 
+std::vector<double> NgramScorer::Surprisal(const std::string& text) const {
+  std::vector<double> out;
+  if (!Loaded()) return out;
+  std::u32string s;
+  s.push_back(kBos);
+  s += Utf8ToU32(text);
+  out.reserve(s.size() - 1);
+  for (size_t i = 1; i < s.size(); ++i) out.push_back(-std::log(Prob(s, i)));
+  return out;
+}
+
 double NgramScorer::LogLikAfter(const std::string& prefix, const std::string& text) {
   if (!Loaded()) return std::numeric_limits<double>::quiet_NaN();
   const std::u32string p = Utf8ToU32(prefix);

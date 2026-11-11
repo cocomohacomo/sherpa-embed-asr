@@ -80,13 +80,23 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
       p_.seibunka = false;
     }
   }
+  /* light correction: the character n-gram, no LFM (docs/LIGHT_CORRECTION.md) */
+  if (p_.correction && p_.light && !ngram_.Loaded()) {
+    std::string nerr;
+    if (p_.light_lm.empty() || !ngram_.Load(p_.light_lm, &nerr)) {
+      correction_warning_ = "correction n-gram not found: " + p_.light_lm;
+      p_.correction = false;
+    }
+  }
   /* one thread: the correction stays off the ASR cores as much as possible */
-  if (p_.correction || (p_.seibunka && !ngram)) {
+  if ((p_.correction && !p_.light) || (p_.seibunka && !ngram)) {
     std::string lerr;
     if (!scorer_.Load(model, 1, p_.repack, &lerr)) {
-      if (p_.correction) correction_warning_ = lerr;
+      if (p_.correction && !p_.light) {
+        correction_warning_ = lerr;
+        p_.correction = false;
+      }
       if (p_.seibunka && !ngram) seibunka_warning_ = lerr;
-      p_.correction = false;
       if (!ngram) p_.seibunka = false;
     }
   }
@@ -146,12 +156,22 @@ int64_t CorrectionRuntime::Pending() {
 void CorrectionRuntime::ClearSession() {
   std::lock_guard<std::mutex> lock(mu_);
   terms_.clear();
+  graph_.Clear();
   clear_window_ = true; /* the worker drops the 正文化 window before its next final */
 }
 
 std::vector<std::string> CorrectionRuntime::SessionTerms() {
   std::lock_guard<std::mutex> lock(mu_);
+  if (p_.light) return graph_.Top(static_cast<size_t>(std::max<int32_t>(0, p_.session_terms)), p_.term_min_count);
   return std::vector<std::string>(terms_.begin(), terms_.end());
+}
+
+double CorrectionRuntime::LmLogLik(const std::string& text) {
+  return p_.light ? ngram_.LogLik(text) : scorer_.LogLik(text);
+}
+
+std::vector<double> CorrectionRuntime::LmSurprisal(const std::string& text) {
+  return p_.light ? ngram_.Surprisal(text) : scorer_.Surprisal(text);
 }
 
 void CorrectionRuntime::Wait() {
@@ -222,18 +242,30 @@ std::vector<AsrToken> CorrectionRuntime::RedecodeOffThread(const std::vector<flo
    * first re-decode (CPUs with AMX). A short-lived thread keeps them apart. */
   std::vector<AsrToken> out;
   std::thread t([&] {
+    /* as low as the worker: Windows threads do not inherit the priority
+     * (Linux threads inherit SCHED_IDLE) — the finals never wait for it */
+#if defined(_WIN32)
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+#elif defined(__linux__)
+    sched_param sp{};
+    pthread_setschedparam(pthread_self(), SCHED_IDLE, &sp);
+#endif
+    const double c0 = ThreadCpuSec();
     try {
       out = hooks_.redecode(audio, hot);
     } catch (...) {
       out.clear();
     }
+    cpu_us_ += static_cast<int64_t>((ThreadCpuSec() - c0) * 1e6); /* the re-decode is the correction's cost too */
   });
   t.join();
   return out;
 }
 
 std::string CorrectionRuntime::DropCommas(const std::string& text) {
-  if (p_.comma_delta >= 0.0) return text;
+  /* LFM only: the n-gram's choice did not help the comma F1 or the CER
+   * (docs/LIGHT_CORRECTION.md §3) */
+  if (p_.comma_delta >= 0.0 || p_.light) return text;
   const std::u32string t = Utf8ToU32(text);
   /* plain text and the plain index each comma follows (eval_lfm_punct.py) */
   std::u32string plain;
@@ -246,14 +278,14 @@ std::string CorrectionRuntime::DropCommas(const std::string& text) {
     plain += t[i];
   }
   if (commas.empty()) return text;
-  const double ll0 = scorer_.LogLik(U32ToUtf8(plain));
+  const double ll0 = LmLogLik(U32ToUtf8(plain));
   if (std::isnan(ll0)) return text;
   std::vector<bool> drop(t.size(), false);
   bool any = false;
   for (const auto& c : commas) {
     std::u32string with = plain;
     with.insert(c.second, 1, U'、');
-    const double ll1 = scorer_.LogLik(U32ToUtf8(with));
+    const double ll1 = LmLogLik(U32ToUtf8(with));
     if (!std::isnan(ll1) && ll1 - ll0 <= p_.comma_delta) {
       drop[c.first] = true;
       any = true;
@@ -296,13 +328,13 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
   std::vector<CorrectionResult> out;
   std::vector<double> lps;
   const std::u32string plain = TokenChars(job.tokens, &lps);
-  if (plain.empty() || !scorer_.Loaded()) return out;
+  if (plain.empty() || !LmLoaded()) return out;
   const std::string plain8 = U32ToUtf8(plain);
 
   /* 1. detect: the whole final through the LM once */
-  const std::vector<double> sur = scorer_.Surprisal(plain8);
+  const std::vector<double> sur = LmSurprisal(plain8);
   const std::vector<CharSpan> spans =
-      FlagSpans(lps, sur, p_.low_logprob, p_.lm_surprisal, p_.lm_min_logprob);
+      FlagSpans(lps, sur, p_.low_logprob, p_.light ? p_.light_surprisal : p_.lm_surprisal, p_.lm_min_logprob);
 
   /* 2.-4. propose, hear, choose */
   std::u32string alt;
@@ -310,7 +342,19 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
   bool acoustic_ok = false;
   /* session terms recognized earlier (not this final's own) */
   const std::vector<std::string> pool = p_.session_terms > 0 ? SessionTerms() : std::vector<std::string>();
-  if (p_.session_terms > 0) {
+  if (p_.session_terms > 0 && p_.light) {
+    /* light: this final's terms the ASR was sure of go into the session's
+     * co-occurrence graph; only recurring, central ones come back (Top) */
+    std::vector<std::string> mine;
+    for (const CharSpan& t : TermSpans(plain)) {
+      double a = 0.0;
+      for (size_t i = t.first; i < t.second; ++i) a += lps[i];
+      if (a / static_cast<double>(t.second - t.first) >= p_.term_asr_min)
+        mine.push_back(U32ToUtf8(plain.substr(t.first, t.second - t.first)));
+    }
+    std::lock_guard<std::mutex> lock(mu_);
+    graph_.AddFinal(mine);
+  } else if (p_.session_terms > 0) {
     /* this final's terms join the pool when the ASR was sure of them and
      * LFM does not find them out of place: a wrong term would push the
      * same error into later finals */
@@ -348,10 +392,11 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
     for (const CharSpan& s : pick) {
       const std::string left = U32ToUtf8(plain.substr(0, s.first));
       const std::string span = U32ToUtf8(plain.substr(s.first, s.second - s.first));
+      if (p_.light) continue; /* no proposer: the beam search hears the span again */
       for (std::string& c : scorer_.Propose(left, span, p_.candidates))
         if (std::find(cands.begin(), cands.end(), c) == cands.end()) cands.push_back(std::move(c));
     }
-    if (!cands.empty() || !pool.empty()) {
+    if (!cands.empty() || !pool.empty() || p_.light) {
       std::string hot;
       char score[32], tscore[32];
       std::snprintf(score, sizeof(score), " :%.3g", static_cast<double>(p_.hotword_score));
@@ -359,7 +404,7 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
       for (const std::string& c : cands) hot += (hot.empty() ? "" : "\n") + c + score;
       for (const std::string& t : pool)
         if (std::find(cands.begin(), cands.end(), t) == cands.end()) hot += (hot.empty() ? "" : "\n") + t + tscore;
-      if (!hooks_.dictionary_hotwords.empty()) hot += "\n" + hooks_.dictionary_hotwords;
+      if (!hooks_.dictionary_hotwords.empty()) hot += (hot.empty() ? "" : "\n") + hooks_.dictionary_hotwords;
       std::vector<double> heard_lp;
       const std::u32string heard = TokenChars(RedecodeOffThread(job.audio, hot), &heard_lp);
       std::vector<std::u32string> pool32;
@@ -368,8 +413,8 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
         /* a pure term swap sounds the same: the session's spelling, decided
          * by LFM's choice alone; anything else needs the ASR's agreement */
         acoustic_ok = term_swap || AcousticallyBetter(plain, lps, heard, heard_lp, p_.low_logprob);
-        const double ll0 = scorer_.LogLik(plain8);
-        const double ll1 = scorer_.LogLik(U32ToUtf8(heard));
+        const double ll0 = LmLogLik(plain8);
+        const double ll1 = LmLogLik(U32ToUtf8(heard));
         if (!std::isnan(ll0) && !std::isnan(ll1)) {
           p_alt = 1.0 / (1.0 + std::exp(ll0 - ll1));
           alt = heard;

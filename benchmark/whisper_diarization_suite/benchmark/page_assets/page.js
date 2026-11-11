@@ -982,7 +982,7 @@ function patchTextproc(eng, busy) {
   if (wanted.length) {
     text += tp.native === false
       ? `（${wanted.join("・")}は C++ エンジンのときだけ使えます）`
-      : `（${wanted.join("・")}を使えません: 正文化は models/seibunka/kana_kanji.tsv、文脈補正は llama.cpp 入りのライブラリと models/lfm を確認してください）`;
+      : `（${wanted.join("・")}を使えません: 正文化は models/seibunka/kana_kanji.tsv、文脈補正は configs/seibunka_ngram.bin を確認してください）`;
   }
   status.textContent = text;
   status.className = wanted.length ? "warn" : "muted";
