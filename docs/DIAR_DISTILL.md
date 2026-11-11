@@ -4,7 +4,7 @@
 今の CAM++ と**同じ構造・同じ速さ**のまま CAM++ に覚えさせる。結果の ONNX はそのまま差し替えられる
 （エンジンのコード変更なし。sherpa-onnx の経路と共有トランク経路の両方）。
 
-GPU 機での実行指示（Cursor エージェント用）: [CURSOR_DISTILL.md](CURSOR_DISTILL.md)。
+GPU 機での実行指示（Cursor エージェント用）: [CURSOR_DISTILL.md](CURSOR_DISTILL.md)。Colab / Kaggle の無料 GPU で Claude Code に実行させる差分: [COLAB_DISTILL.md](COLAB_DISTILL.md)。
 スクリプト: `scripts/distill/`（`train.py`、`evaluate.py`、`export.py`、`make_manifest.py`、`common.py`）。
 開発機（CPU）で全工程を小さく通して動作を確かめた（§6）。本番の学習は GPU 機で行う。
 

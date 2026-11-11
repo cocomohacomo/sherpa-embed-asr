@@ -73,3 +73,9 @@ third_party/nuget-tmp/
 # Fetched llama.cpp binaries (see scripts/*/fetch_polish_model*)
 tools/llama.cpp/**
 !tools/llama.cpp/.gitkeep
+
+# CAM++ distillation runs (docs/DIAR_DISTILL.md); on Colab `runs` is a symlink to Drive
+/runs
+*.pt
+# Claude Code per-machine notes (colab/setup_colab.sh writes one)
+CLAUDE.local.md
