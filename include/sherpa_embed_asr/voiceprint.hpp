@@ -38,8 +38,9 @@ struct VoiceprintOptions {
    * centroid) when that is >= closed_floor and ahead of the second by
    * >= closed_margin; otherwise anonymous clustering as before. */
   bool closed_set = false;
-  float closed_floor = 0.3f;
-  float closed_margin = 0.0f;
+  float closed_floor = 0.0f;
+  float closed_margin = 0.05f;
+  bool closed_center = true; /* compare after removing the mean of the enrolled centroids */
 };
 
 struct VoiceprintSpeaker {

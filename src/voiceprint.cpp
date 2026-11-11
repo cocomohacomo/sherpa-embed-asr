@@ -312,13 +312,37 @@ std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
   if (vp_.closed_set && !enrolled.empty() && !in.empty()) {
     std::vector<float> emb = in;
     L2Normalize(&emb);
-    int best = -1;
-    double c1 = -2.0, c2 = -2.0;
+    /* the enrolled centroids' mean: what all voices share (language, room,
+     * microphone); removing it widens the gap between similar voices
+     * (docs/DIAR_SAME_GENDER.md), as the end-of-meeting relabel does */
+    std::vector<std::vector<float>> cents;
+    std::vector<size_t> where;
+    std::vector<float> mean(emb.size(), 0.0f);
     for (size_t i = 0; i < prototypes_.size(); ++i) {
-      if (!enrolled.count(prototypes_[i].spk_id)) continue;
+      if (!enrolled.count(prototypes_[i].spk_id) || prototypes_[i].centroid.size() != emb.size()) continue;
       std::vector<float> c = prototypes_[i].centroid;
       L2Normalize(&c);
-      const double s = Dot(emb, c);
+      for (size_t k = 0; k < c.size(); ++k) mean[k] += c[k];
+      cents.push_back(std::move(c));
+      where.push_back(i);
+    }
+    const bool center = vp_.closed_center && cents.size() >= 2;
+    std::vector<float> q = emb;
+    if (center) {
+      for (float& m : mean) m /= static_cast<float>(cents.size());
+      for (size_t k = 0; k < q.size(); ++k) q[k] -= mean[k];
+      L2Normalize(&q);
+    }
+    int best = -1;
+    double c1 = -2.0, c2 = -2.0;
+    for (size_t j = 0; j < cents.size(); ++j) {
+      std::vector<float>& c = cents[j];
+      if (center) {
+        for (size_t k = 0; k < c.size(); ++k) c[k] -= mean[k];
+        L2Normalize(&c);
+      }
+      const size_t i = where[j];
+      const double s = Dot(q, c);
       if (s > c1) {
         c2 = c1;
         c1 = s;

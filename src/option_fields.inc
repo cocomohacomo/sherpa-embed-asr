@@ -58,6 +58,7 @@ SEA_OPTION("voiceprint_promote_every_sec", voiceprint_promote_every_sec, FLOAT, 
 SEA_OPTION("voiceprint_closed_set", voiceprint_closed_set, BOOL, false)
 SEA_OPTION("voiceprint_closed_floor", voiceprint_closed_floor, FLOAT, false)
 SEA_OPTION("voiceprint_closed_margin", voiceprint_closed_margin, FLOAT, false)
+SEA_OPTION("voiceprint_closed_center", voiceprint_closed_center, BOOL, false)
 SEA_OPTION("voiceprint_create_store", voiceprint_create_store, BOOL, false)
 SEA_OPTION("early_commit_sec", early_commit_sec, DOUBLE, false)
 SEA_OPTION("early_commit_guard_sec", early_commit_guard_sec, DOUBLE, false)
