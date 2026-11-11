@@ -284,7 +284,8 @@ def main() -> int:
     ap.add_argument("--p-noise", type=float, default=0.4)
     ap.add_argument("--noise-snr", type=float, nargs=2, default=(5.0, 25.0))
     ap.add_argument("--noise-dir", type=Path, help="wav/flac noise files (e.g. MUSAN noise); default synthetic")
-    ap.add_argument("--freeze-bn", action="store_true", help="keep BatchNorm statistics fixed")
+    ap.add_argument("--train-bn", dest="freeze_bn", action="store_false",
+                    help="let BatchNorm statistics follow the (augmented) training batches; default: keep the shipped ones")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--save-every", type=int, default=1000)
     ap.add_argument("--valid-every", type=int, default=2000)
