@@ -32,6 +32,7 @@ struct EngineOptionsNative {
   double early_commit_sec{};
   double early_commit_guard_sec{};
   float vad_threshold{};
+  float vad_threshold_diarization{}; /* used instead when diarization is on (0 = vad_threshold) */
   float vad_min_silence{}; /* Phase 15 (was 0.25): fewer mid-sentence cuts */
   double early_commit_force_factor{};
   float vad_min_speech{};

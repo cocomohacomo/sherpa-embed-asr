@@ -4,6 +4,7 @@
     {"key": "model_dir", "json": ["asr.model_dir"], "struct": "model_dir", "default": "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"},
     {"key": "vad_model_path", "json": ["vad.model"], "struct": "vad_model_path", "default": "models/silero_vad.int8.onnx"},
     {"key": "vad_threshold", "json": ["vad.threshold"], "native": "vad_threshold", "default": 0.25, "cxx": "vad_threshold", "cxx_type": "float"},
+    {"key": "vad_threshold_diarization", "json": ["vad.threshold_diarization"], "native": "vad_threshold_diarization", "default": 0.35, "cxx": "vad_threshold_diarization", "cxx_type": "float"},
     {"key": "vad_min_silence_duration", "json": ["vad.min_silence_duration"], "native": "vad_min_silence", "default": 0.5, "cxx": "vad_min_silence", "cxx_type": "float"},
     {"key": "vad_min_speech_duration", "json": ["vad.min_speech_duration"], "native": "vad_min_speech", "default": 0.1, "cxx": "vad_min_speech", "cxx_type": "float"},
     {"key": "vad_speech_pad_sec", "json": ["vad.speech_pad_sec"], "native": "speech_pad_sec", "default": 0.35, "cxx": "speech_pad_sec", "cxx_type": "double"},

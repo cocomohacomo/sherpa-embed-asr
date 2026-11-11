@@ -45,6 +45,11 @@ class AsrHarnessConfig:
     model_dir: str
     vad_model_path: str
     vad_threshold: float
+    # With diarization on, the VAD threshold is this instead (0 = vad_threshold):
+    # 0.25 with the raw input to the speaker embeddings made the end-of-meeting
+    # relabel worse (confusion +0.033 over 25 JA meetings); 0.35 keeps it and
+    # most of the CER gain (docs/VAD_TUNING.md §5).
+    vad_threshold_diarization: float
     # Phase 15: 0.5 s (was 0.25): fewer mid-sentence VAD cuts → lower CER
     # (ReazonSpeech del+sub 0.055→0.046); early commit bounds latency.
     vad_min_silence_duration: float

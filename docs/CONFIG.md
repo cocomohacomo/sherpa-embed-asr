@@ -74,6 +74,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `asr.model_dir` | model_dir | AsrConfig.model_dir | `models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01` |
 | `vad.model` | vad_model_path | AsrConfig.vad_model_path | `models/silero_vad.int8.onnx` |
 | `vad.threshold` | vad_threshold | vad_threshold | `0.25` |
+| `vad.threshold_diarization` | vad_threshold_diarization | vad_threshold_diarization | `0.35` |
 | `vad.min_silence_duration` | vad_min_silence_duration | vad_min_silence | `0.5` |
 | `vad.min_speech_duration` | vad_min_speech_duration | vad_min_speech | `0.1` |
 | `vad.speech_pad_sec` | vad_speech_pad_sec | speech_pad_sec | `0.35` |

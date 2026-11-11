@@ -407,7 +407,9 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     SherpaOnnxVadModelConfig vad_config;
     memset(&vad_config, 0, sizeof(vad_config));
     vad_config.silero_vad.model = impl_->vad_path.c_str();
-    vad_config.silero_vad.threshold = impl_->opt.vad_threshold;
+    vad_config.silero_vad.threshold =
+        (config.enable_diarization && impl_->opt.vad_threshold_diarization > 0.0f) ? impl_->opt.vad_threshold_diarization
+                                                                                  : impl_->opt.vad_threshold;
     vad_config.silero_vad.min_silence_duration = impl_->opt.vad_min_silence;
     vad_config.silero_vad.min_speech_duration = impl_->opt.vad_min_speech;
     vad_config.silero_vad.max_speech_duration = max_speech;
