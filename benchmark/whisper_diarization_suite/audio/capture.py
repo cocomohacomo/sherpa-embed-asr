@@ -103,8 +103,12 @@ class MicrophoneStream:
         *,
         sample_rate: int = 16000,
         frames_per_buffer: int = 1600,
+        channels: int = 1,
     ) -> None:
         self.device = prefer_stable_input_device(device)
+        # >1: one microphone per speaker on a multichannel interface
+        # (docs/MULTICHANNEL_PLAN.md); frames are then (n, channels)
+        self.channels = max(1, int(channels))
         self.sample_rate = sample_rate
         self.frames_per_buffer = frames_per_buffer
         self._stream = None
@@ -121,17 +125,28 @@ class MicrophoneStream:
             ) from exc
         self._sd = sd
         try:
-            self._stream = sd.InputStream(
-                samplerate=self.sample_rate,
-                channels=1,
-                dtype="float32",
-                blocksize=self.frames_per_buffer,
-                device=self.device,
-            )
-            self._stream.start()
+            self._stream = self._open(sd)
         except Exception as exc:  # noqa: BLE001
-            raise CaptureError(f"マイクを開けません: {exc}") from exc
+            if self.channels == 1:
+                raise CaptureError(f"マイクを開けません: {exc}") from exc
+            # the device refused that many channels at 16 kHz: one, as before
+            self.channels = 1
+            try:
+                self._stream = self._open(sd)
+            except Exception as exc2:  # noqa: BLE001
+                raise CaptureError(f"マイクを開けません: {exc2}") from exc2
         return self
+
+    def _open(self, sd):  # noqa: ANN001
+        stream = sd.InputStream(
+            samplerate=self.sample_rate,
+            channels=self.channels,
+            dtype="float32",
+            blocksize=self.frames_per_buffer,
+            device=self.device,
+        )
+        stream.start()
+        return stream
 
     def __exit__(self, *args) -> None:
         if self._stream is not None:
@@ -140,7 +155,7 @@ class MicrophoneStream:
             self._stream = None
 
     def describe(self) -> str:
-        return f"device={self.device!r}"
+        return f"device={self.device!r} channels={self.channels}"
 
     def frames(self, stop) -> Iterator[np.ndarray]:
         assert self._stream is not None
@@ -151,4 +166,5 @@ class MicrophoneStream:
                 self.dropped_seconds += (
                     self.frames_per_buffer / float(self.sample_rate)
                 )
-            yield np.asarray(data, dtype=np.float32).reshape(-1)
+            arr = np.asarray(data, dtype=np.float32)
+            yield arr.reshape(-1) if self.channels == 1 else arr.reshape(-1, self.channels)

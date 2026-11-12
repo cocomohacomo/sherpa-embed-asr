@@ -37,8 +37,11 @@ class LiveTranscriber:
         on_capture_restored: Callable[[str], None] | None = None,
         on_capture_end: Callable[[], None] | None = None,
         stream: Any | None = None,
+        channels: int = 1,
     ) -> None:
         self._pipeline = pipeline
+        self._channels = max(1, int(channels))
+        self._ch_meters: list[LevelMeter] = []
         self._device = device
         self._record_path = record_path
         self._journal_path = journal_path
@@ -119,6 +122,11 @@ class LiveTranscriber:
     def input_level(self):
         return self._meter.level()
 
+    @property
+    def channel_levels(self) -> list:
+        """Per-channel input level (multichannel capture); [] for one channel."""
+        return [m.level() for m in self._ch_meters]
+
     def describe(self) -> str:
         return f"device={self._device!r}"
 
@@ -166,13 +174,13 @@ class LiveTranscriber:
         note: Any = None
         try:
             if owns:
-                stream = MicrophoneStream(device=self._device)
+                stream = MicrophoneStream(device=self._device, channels=self._channels)
                 stream.__enter__()
             self._active_stream = stream
             self._capturing = True
             if self._record_path is not None:
                 self._wav = wave.open(str(self._record_path), "wb")
-                self._wav.setnchannels(1)
+                self._wav.setnchannels(self._channels)
                 self._wav.setsampwidth(2)
                 self._wav.setframerate(16000)
             if self._journal_path is not None:
@@ -188,15 +196,26 @@ class LiveTranscriber:
             note = getattr(self._pipeline, "note_live_audio", None)
             stop = self._stop
             for frame in stream.frames(stop):
+                multi = getattr(frame, "ndim", 1) == 2
+                if multi:
+                    # one microphone per speaker: a meter per channel, the
+                    # overall meter on the loudest
+                    while len(self._ch_meters) < frame.shape[1]:
+                        self._ch_meters.append(LevelMeter(16000))
+                    for k in range(frame.shape[1]):
+                        self._ch_meters[k].update(frame[:, k])
+                    level_frame = frame[:, int(np.argmax(np.mean(frame ** 2, axis=0)))]
+                else:
+                    level_frame = frame
                 # Level updates even while paused. Pause duration is wall-clock
                 # via pause()/paused_seconds (not only after resume).
-                self._meter.update(frame)
+                self._meter.update(level_frame)
                 if self._paused.is_set():
                     while self._paused.is_set() and not stop.is_set():
                         time.sleep(0.05)
                     if stop.is_set():
                         break
-                    self._meter.update(frame)
+                    self._meter.update(level_frame)
                 if stop.is_set():
                     break
                 self._heard += len(frame) / 16000.0
@@ -207,7 +226,10 @@ class LiveTranscriber:
                     )
                 if engine is not None:
                     t_asr = time.perf_counter()
-                    engine.push_pcm(frame)
+                    if multi and hasattr(engine, "push_pcm_channels"):
+                        engine.push_pcm_channels(frame)
+                    else:
+                        engine.push_pcm(frame.mean(axis=1) if multi else frame)
                     asr_wall = time.perf_counter() - t_asr
                     self._asr_wall += asr_wall
                     if callable(note):

@@ -443,7 +443,7 @@ class EngineHost:
         """正文化などテキスト処理の ON / OFF を変えてエンジンを読み直す。"""
         if not self.text_options_switchable:
             raise BusyError("このエンジンはテキスト処理の切り替えに対応していません。")
-        keys = ("seibunka", "correction", "session_terms", "deletion_guard")
+        keys = ("seibunka", "correction", "session_terms", "deletion_guard", "input_mode")
         with self._lock:
             self._refuse_if_transcribing()
             if self._switching or (self._loading is not None and not self._loading.done()):
@@ -451,12 +451,14 @@ class EngineHost:
             current = dict(self._text_options or {})
             for key in keys:
                 if key in options:
-                    current[key] = bool(options[key])
+                    current[key] = str(options[key]) if key == "input_mode" else bool(options[key])
             self._text_options = current
             device = self._device
         labels = {"seibunka": "正文化", "correction": "文脈補正", "session_terms": "語の再投入",
-                  "deletion_guard": "欠落ガード"}
-        summary = "・".join(f"{labels[k]} {'ON' if v else 'OFF'}" for k, v in current.items())
+                  "deletion_guard": "欠落ガード", "input_mode": "複数チャンネル"}
+        modes = {"auto": "自動", "mix": "混合", "separate": "話者ごとのマイク"}
+        summary = "・".join(f"{labels[k]} {modes.get(str(v), v) if k == 'input_mode' else ('ON' if v else 'OFF')}"
+                           for k, v in current.items() if k in labels)
         self._event("textproc", f"テキスト処理（{summary}）で読み直します。", "benchmark")
         self.load(device)
         return {"ok": True, "text_options": current}
@@ -1051,9 +1053,22 @@ class EngineHost:
             prepare = getattr(pipeline, "prepare_live", None)
             if callable(prepare):
                 prepare()
+            channels = 1
+            pick = getattr(pipeline, "live_channels", None)
+            if callable(pick) and stream is None:
+                try:
+                    from whisper_diarization_suite.audio.capture import list_input_devices
+
+                    devs = list_input_devices()
+                    dev = next((d for d in devs if device is not None and (d.get("index") == device or d.get("name") == device)),
+                               next((d for d in devs if d.get("is_default")), None))
+                    channels = pick(int((dev or {}).get("channels", 1)))
+                except Exception:  # noqa: BLE001 — no device list: one channel as before
+                    channels = 1
             transcriber = LiveTranscriber(
                 pipeline,
                 device=device,
+                channels=channels,
                 record_path=None if record_dir is None else record_dir / "mic.wav",
                 journal_path=None if record_dir is None else record_dir / "mic.jsonl",
                 on_segment=lambda segment: self._live_segment(holder, segment),
@@ -1222,6 +1237,18 @@ class EngineHost:
             status = None
         if level is None and live.state == "running":
             level = transcriber.input_level.to_dict()
+        channel_levels = []
+        try:
+            channel_levels = [lv.to_dict() for lv in transcriber.channel_levels]
+        except Exception:  # noqa: BLE001
+            channel_levels = []
+        input_status = None
+        st = getattr(transcriber, "_pipeline", None)
+        if st is not None and hasattr(st, "input_status") and channel_levels:
+            try:
+                input_status = st.input_status()
+            except Exception:  # noqa: BLE001
+                input_status = None
         # 発話は確定した区間から毎回作り直す（まとめ方を途中で変えても揃う）。
         # 録音中は、まだ伸びうる発話から後を「未確定」として送り直す。
         turns, stable = _live_turns(confirmed, options, running=running)
@@ -1229,6 +1256,8 @@ class EngineHost:
         return {
             "state": live.state,
             "error": live.error,
+            "channel_levels": channel_levels,
+            "input_status": input_status,
             "speakers": counts["speakers"],
             "identified_segments": counts["identified_segments"],
             "identified_speakers": counts["identified_speakers"],

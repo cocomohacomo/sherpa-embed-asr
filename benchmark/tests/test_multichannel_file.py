@@ -1,0 +1,79 @@
+"""Bench: multichannel files (docs/MULTICHANNEL_PLAN.md stage 4) — one
+microphone per speaker is transcribed per channel (speaker = channel), a
+stereo recording of one place is mixed as before."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+_ROOT = Path(__file__).resolve().parents[2]
+for _p in (_ROOT / "benchmark", _ROOT / "python", _ROOT):
+    if str(_p) not in sys.path:
+        sys.path.insert(0, str(_p))
+os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
+os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
+
+sf = pytest.importorskip("soundfile")
+_WAVS = _ROOT / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01" / "test_wavs"
+
+
+def _two_mics(sr_out: int = 16000) -> np.ndarray:
+    a, sr = sf.read(str(_WAVS / "1.wav"), dtype="float32")
+    b, _ = sf.read(str(_WAVS / "5.wav"), dtype="float32")
+    b0 = sr + len(a) // 3
+    n = b0 + len(b) + sr
+    own_a = np.zeros(n, np.float32)
+    own_b = np.zeros(n, np.float32)
+    own_a[sr: sr + len(a)] = a
+    own_b[b0: b0 + len(b)] = b
+    rng = np.random.default_rng(0)
+    g = 10 ** (-12 / 20)
+    ch0 = own_a + g * np.roll(own_b, 48) + rng.standard_normal(n).astype(np.float32) * 3e-4
+    ch1 = own_b + g * np.roll(own_a, 48) + rng.standard_normal(n).astype(np.float32) * 3e-4
+    return np.stack([ch0, ch1], axis=1)
+
+
+def test_channels_loader(tmp_path: Path) -> None:
+    from zipformer_pipeline import load_audio_channels_16k
+
+    x = np.zeros((48000, 2), np.float32)
+    x[:, 0] = 0.1
+    path = tmp_path / "two.wav"
+    sf.write(str(path), x, 48000)
+    pcm, meta = load_audio_channels_16k(path)
+    assert pcm.ndim == 2 and pcm.shape[1] == 2 and abs(pcm.shape[0] - 16000) < 16
+    assert meta["source_channels"] == 2 and meta["resampled"]
+    mono = tmp_path / "one.wav"
+    sf.write(str(mono), x[:, 0], 16000)
+    assert load_audio_channels_16k(mono)[0].ndim == 1
+
+
+@pytest.mark.skipif(not (_WAVS / "1.wav").is_file(), reason="model missing")
+def test_file_with_one_microphone_per_speaker(tmp_path: Path) -> None:
+    from zipformer_pipeline import ZipformerRealtimePipeline, engine_kind
+
+    if engine_kind(_ROOT) != "native":
+        pytest.skip("native engine required")
+    path = tmp_path / "meeting.wav"
+    sf.write(str(path), _two_mics(), 16000)
+    pipe = ZipformerRealtimePipeline(device="CPU", root=_ROOT, enable_diarization=True,
+                                     text_options={"input_mode": "auto"})
+    pipe.start_warmup().result(timeout=180)
+    res = pipe.transcribe_file(path)
+    speakers = {s.speaker for s in res.segments}
+    assert speakers == {"ch_0", "ch_1"}, speakers
+    assert any("話者ごとのマイク" in w for w in res.warnings), res.warnings
+    b = "".join(s.text for s in res.segments if s.speaker == "ch_1")
+    assert "看板" in b and "傘" in b, b
+    # a stereo recording of one place: mixed, speakers from diarization as before
+    mono = _two_mics().mean(axis=1)
+    path2 = tmp_path / "stereo.wav"
+    sf.write(str(path2), np.stack([mono, 0.8 * mono], axis=1), 16000)
+    res2 = pipe.transcribe_file(path2)
+    assert not any(s.speaker and s.speaker.startswith("ch_") for s in res2.segments)
+    assert any("混合" in w for w in res2.warnings), res2.warnings

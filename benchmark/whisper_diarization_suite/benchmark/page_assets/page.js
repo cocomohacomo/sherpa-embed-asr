@@ -1264,6 +1264,11 @@ function patchTextproc(eng, busy) {
     if (document.activeElement !== box && key in opts) box.checked = !!opts[key];
     box.disabled = !switchable || !!busy || !!eng.loading;
   }
+  const sel = $("tp-input-mode");
+  if (sel) {
+    if (document.activeElement !== sel && opts.input_mode) sel.value = opts.input_mode;
+    sel.disabled = !switchable || !!busy || !!eng.loading;
+  }
   const status = $("tp-status");
   if (!status) return;
   if (eng.loading) { status.textContent = "読み込み中…"; return; }
@@ -1295,6 +1300,36 @@ Object.entries(TP_IDS).forEach(([, id]) => {
     refresh();
   });
 });
+if ($("tp-input-mode")) $("tp-input-mode").addEventListener("change", async () => {
+  const sel = $("tp-input-mode");
+  sel.disabled = true;
+  try { await post("/api/textproc", {input_mode: sel.value}); } catch (error) { showError(error); }
+  refresh();
+});
+// 話者ごとのマイク: チャンネルごとの音量と、自動判定の結果
+const INPUT_MODE_LABEL = {separate: "話者ごとのマイク（話者 = チャンネル）", mix: "混合（1 チャンネル）"};
+function renderChannelLevels(levels, input) {
+  const box = $("channel-meters");
+  if (!box) return;
+  if (!levels || levels.length < 2) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+  box.classList.remove("hidden");
+  const pos = (db) => Math.max(0, Math.min(100, (db + 60) / 60 * 100));
+  if (box.children.length !== levels.length + 1) {
+    box.innerHTML = levels.map((_, k) => `<div class="row ch-row"><span class="muted ch-label">ch ${k}</span>`
+      + `<div class="meter ch-meter"><div class="rms"></div><div class="peak"></div></div></div>`).join("")
+      + `<div class="muted ch-mode"></div>`;
+  }
+  levels.forEach((lv, k) => {
+    const m = box.children[k].querySelector(".meter");
+    m.querySelector(".rms").style.width = pos(lv.rms_dbfs) + "%";
+    m.querySelector(".peak").style.left = "calc(" + pos(lv.peak_dbfs) + "% - 3px)";
+    m.classList.toggle("hot", lv.peak_dbfs > -1);
+  });
+  const mode = box.querySelector(".ch-mode");
+  if (!input || !input.mode) mode.textContent = `${levels.length} チャンネル: 自動判定中（最初の約 3 秒の発話を聞いています）`;
+  else mode.textContent = `${levels.length} チャンネル: ${INPUT_MODE_LABEL[input.mode] || input.mode}`
+    + (input.level_diff_db ? `（音量差 ${input.level_diff_db.toFixed(1)} dB・到着の差 ${(input.lag_ms || 0).toFixed(1)} ms）` : "");
+}
 document.querySelectorAll(".textmode").forEach((group) => {
   group.addEventListener("click", (event) => {
     const button = event.target.closest("button");
@@ -1621,6 +1656,7 @@ async function pollLive() {
   if (live.relabel_rev !== undefined) liveRev = live.relabel_rev;
   liveSnap = {state: live.state || "idle", paused: !!live.paused};
   renderLevel(live.level);
+  renderChannelLevels(live.channel_levels, live.input_status);
   if (live.state !== "idle") renderLive(live);
   applyControls();
   const active = live.state === "running" || live.state === "stopping" || live.mictest;
