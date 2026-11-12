@@ -19,10 +19,11 @@ MANIFEST = "sherpa_embed_asr_manifest.json"
 REQUIRED_FILES = (
     "models/silero_vad.int8.onnx",
     "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/encoder-epoch-99-avg-1.int8.onnx",
-    "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/decoder-epoch-99-avg-1.onnx",
+    "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/decoder-epoch-99-avg-1.int8.onnx",
     "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/joiner-epoch-99-avg-1.int8.onnx",
     "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt",
-    "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+    # speaker embedding: the split CAM++ (C++ default) or the whole model ("a|b": either)
+    "models/campplus_split/campplus_trunk.onnx|models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
     "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
     "configs/punct_ja_conv.bin",
 )
@@ -49,7 +50,7 @@ def validate_bundle(
 ) -> list[str]:
     """Problems found (empty list = complete). Optionally checks sha256."""
     base = discover_install_root(root)
-    problems = [f"missing: {f}" for f in REQUIRED_FILES if not (base / f).is_file()]
+    problems = [f"missing: {f}" for f in REQUIRED_FILES if not any((base / x).is_file() for x in f.split("|"))]
     man = base / MANIFEST
     if verify_hashes and man.is_file():
         for entry in json.loads(man.read_text(encoding="utf-8")).get("files", []):

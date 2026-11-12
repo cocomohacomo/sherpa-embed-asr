@@ -1099,6 +1099,9 @@ class NativeStreamingAsr:
                         "t0_unix": e.t0_unix, "t1_unix": e.t1_unix})
         elif kind == "llm_context":
             rec = json.loads(_s(e.text))
+            if rec.get("type") == "llm_update":  # schema /2: a later change to an earlier final
+                self._emit(rec)
+                return
             if self._llm_reading is not None and rec.get("raw_text"):
                 try:
                     rec["reading"] = self._llm_reading(rec["raw_text"])

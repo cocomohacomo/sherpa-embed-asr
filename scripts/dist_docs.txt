@@ -1,0 +1,24 @@
+# User-facing documents bundled into docs/ by the packaging scripts
+# (scripts/pack_distro.sh, scripts/pack_distro_windows_cross.sh,
+# scripts/windows/pack_distro.ps1). One file name per line, under docs/.
+CONFIG.md
+ENGINE.md
+DICTIONARY.md
+REALTIME_FEEDBACK.md
+MULTICHANNEL_PLAN.md
+USER_EVAL.md
+SEIBUNKA.md
+SEIBUNKA_RANKER.md
+LIGHT_CORRECTION.md
+LFM_CORRECTION.md
+TEXT_WORKER.md
+AUDIO_CONDITIONING.md
+VAD_TUNING.md
+DIAR_VOICEPRINT_CLOSED.md
+LLM_INTERFACE.md
+SPEC_REPORT.md
+TARGET_PROJECTION.md
+DISTRIBUTION.md
+BUILD.md
+WINDOWS.md
+DOWNSIZING.md

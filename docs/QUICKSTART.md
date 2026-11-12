@@ -19,6 +19,8 @@ Python・ネットワーク・環境変数は不要で、このフォルダを�
 | `python/` | Windows 配布: 埋め込み CPython（ベンチ用）。Linux 配布: 参照実装 wheel |
 | `benchmark/` | ベンチ UI（suite 由来 MIT）+ Zipformer 接続 |
 | `licenses/`、`sherpa_embed_asr_manifest.json` | 第三者ライセンス、全ファイルの sha256 |
+| `docs/` | 設定（`CONFIG.md`）、会議中の修正（`REALTIME_FEEDBACK.md`）、話者ごとのマイク（`MULTICHANNEL_PLAN.md`）、自分の録音での評価（`USER_EVAL.md`）など |
+| `scripts/eval_user_recordings.py` | 自分の録音で CER・話者別 CER を測る（`docs/USER_EVAL.md`） |
 
 ```bash
 bin/asr_bundle_check          # "bundle: OK" なら同梱物はそろっている
@@ -82,6 +84,30 @@ asr_engine_destroy(e);
   - `turn_commit=1`
   - `emit_partials=1`
 
+## 会議中の修正・話者ごとのマイク（C API）
+
+```c
+/* 用語を会議の途中で足す（次の確定から効く。初回はビームサーチの認識器を裏で作る） */
+asr_engine_set_hotwords(e, "落石\nヤンバルクイナ");
+/* 確定文を利用者が直す（書き出しに反映。learn=1 で直した語を用語に追加） */
+asr_engine_edit_final(e, t0, t1, "直した文", 1, added_json, sizeof added_json);
+/* 話者の修正（RELABEL イベント text="user" で知らせる） */
+asr_engine_rename_speaker(e, "spk_1", "田中");
+asr_engine_merge_speakers(e, "spk_3", "spk_1");      /* 1 人が 2 人に分かれたとき */
+asr_engine_move_segment(e, t0, t1, "spk_0", id, sizeof id);
+
+/* 1 人 1 本のマイク（オーディオインターフェースの多チャンネル入力）:
+   オプション input_mode=auto（または separate）で、回り込みを除いてマイクごとに文字起こし。
+   重なった発言も両方取れ、話者 = マイク（ch_0, ch_1 …、channel_speakers=田中,佐藤 で名前） */
+AsrEngine* m = asr_engine_create_ex(&cfg, "input_mode=auto");
+asr_engine_push_pcm_interleaved(m, frames, n_frames, n_channels);   /* WAV / サウンドカードの並び */
+```
+
+- `input_mode`: `mix`（既定。平均して 1 チャンネル）／`separate`／`auto`（最初の約 3 秒の発話で判定。ステレオ録音機・ノート PC のマイクは mix）
+- final / speaker / partial イベントの末尾に `channel`（チャンネル番号）。統計 JSON に `input_mode_used` など
+- 模擬では話者別 CER 30.4% → 12〜14%（`docs/MULTICHANNEL_PLAN.md`）
+- 自分の録音で測る: `python3 scripts/eval_user_recordings.py <フォルダ> --input-mode auto --report report.md`
+
 ## C# から使う
 
 `csharp/SherpaEmbedAsr/` をプロジェクトに追加し、`lib/` の中身を実行ファイルの横に置く。
@@ -90,6 +116,7 @@ asr_engine_destroy(e);
 using var asr = new AsrEngine(new AsrEngineOptions { EnableDiarization = true });
 asr.Final += (_, e) => Console.WriteLine($"{e.SpkId}: {e.Text}  ({e.CharTimes.Length} chars timed)");
 asr.PushPcm(samples); asr.Flush();
+// 話者ごとのマイク（options に input_mode=auto）: asr.PushPcmInterleaved(frames, channels); e.Channel でチャンネル番号
 File.WriteAllText("meeting.srt", asr.Export("srt"));
 ```
 

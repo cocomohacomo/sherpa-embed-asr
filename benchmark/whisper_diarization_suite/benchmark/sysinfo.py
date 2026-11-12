@@ -56,6 +56,7 @@ def collect_system_info() -> dict[str, Any]:
         "onnxruntime": _guard(_onnxruntime_info),
         "packages": _guard(_package_versions),
         "bundle": _guard(_bundle_info),
+        "native_engine": _guard(_native_engine_found),
         "audio": _guard(_audio_info),
     }
 
@@ -434,6 +435,14 @@ def _package_versions() -> dict[str, str | None]:
         except importlib.metadata.PackageNotFoundError:
             versions[name] = None
     return versions
+
+
+def _native_engine_found() -> bool:
+    """The C++ engine library is there (the bench then needs no sherpa-onnx wheel)."""
+    from sherpa_embed_asr.native_engine import resolve_engine
+    from whisper_diarization_suite.paths import install_root
+
+    return resolve_engine(None, install_root())[0] == "native"
 
 
 def _bundle_info() -> dict[str, Any]:

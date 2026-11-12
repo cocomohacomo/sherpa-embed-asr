@@ -81,7 +81,7 @@ bool RejectInCallback(AsrEngine* engine) {
 extern "C" {
 
 #ifndef SHERPA_EMBED_ASR_VERSION_STRING
-#define SHERPA_EMBED_ASR_VERSION_STRING "0.13.0-phase19"
+#define SHERPA_EMBED_ASR_VERSION_STRING "0.14.0"
 #endif
 /* Single source: CMake project(VERSION) → asr_version(), package config, .pc */
 ASR_API const char* asr_version(void) { return SHERPA_EMBED_ASR_VERSION_STRING; }
@@ -195,7 +195,16 @@ ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_le
   std::string out;
   int count = 0;
   for (const auto& f : sherpa_embed_asr::BundleRequiredFiles()) {
-    if (!sherpa_embed_asr::PathExists(sherpa_embed_asr::ResolveUnder(r, f))) {
+    /* "a|b": either file will do */
+    bool found = false;
+    for (size_t pos = 0; pos <= f.size() && !found;) {
+      const size_t bar = f.find('|', pos);
+      const std::string one = f.substr(pos, bar == std::string::npos ? std::string::npos : bar - pos);
+      found = sherpa_embed_asr::PathExists(sherpa_embed_asr::ResolveUnder(r, one));
+      if (bar == std::string::npos) break;
+      pos = bar + 1;
+    }
+    if (!found) {
       ++count;
       out += f + "\n";
     }

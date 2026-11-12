@@ -77,3 +77,13 @@ def test_file_with_one_microphone_per_speaker(tmp_path: Path) -> None:
     res2 = pipe.transcribe_file(path2)
     assert not any(s.speaker and s.speaker.startswith("ch_") for s in res2.segments)
     assert any("混合" in w for w in res2.warnings), res2.warnings
+
+
+def test_requirements_sherpa_wheel_only_without_the_native_engine() -> None:
+    """Distribution (C++ engine): no sherpa-onnx wheel needed (docs/DOWNSIZING.md)."""
+    from whisper_diarization_suite.benchmark.requirements import _packages
+
+    pk = {"numpy": "1.26", "soundfile": "0.12"}
+    assert _packages({"packages": pk, "native_engine": True}).status == "ok"
+    assert _packages({"packages": pk, "native_engine": False}).status == "fail"
+    assert _packages({"packages": pk}).status == "fail"

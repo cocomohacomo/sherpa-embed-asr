@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build a self-contained, offline distribution of the C ABI library.
 #
-#   SHERPA_ONNX_ROOT=<sherpa-onnx with include/ + lib/> [LLAMA_CPP_ROOT=<llama.cpp include/ + lib/>] \
-#     ./scripts/pack_distro.sh [--no-models] [--no-runtime] [--no-fetch] [--out DIR]
+#   SHERPA_ONNX_ROOT=<sherpa-onnx with include/ + lib/> \
+#     ./scripts/pack_distro.sh [--no-models] [--no-runtime] [--no-fetch] [--with-lfm] [--out DIR]
 #
 # Standalone by default: models (ASR, VAD, diarization, the kana-kanji table of 正文化 and, with
 # llama.cpp, LFM2.5-230M-ja for the opt-in correction) are collected (scripts/fetch_models.sh /
@@ -10,7 +10,9 @@
 # in configs/ (no llama.cpp needed, docs/SEIBUNKA_TINY.md),
 # and a relocatable CPython (python-build-standalone) with the benchmark app's dependencies goes
 # to runtime/ so ./asr-bench.sh starts the browser UI without a system Python.
-# LLAMA_CPP_ROOT defaults to .cache/llama_sdk when present (without it the correction stays off).
+# --with-lfm: also llama.cpp (LLAMA_CPP_ROOT, default .cache/llama_sdk) and LFM2.5-230M-ja (+190 MB) for the
+# opt-in LFM scorer. Without it (default) the package has neither: 正文化 and the light correction use the
+# n-gram / ranker in configs/, which is the product default anyway (docs/LIGHT_CORRECTION.md).
 # PACK_CMAKE_ARGS: extra cmake configure arguments.
 #
 # Layout (no network, no Python, no LD_LIBRARY_PATH needed at run time):
@@ -24,7 +26,7 @@
 #   <out>/lib/cmake/, lib/pkgconfig/   find_package(sherpa_embed_asr) / pkg-config
 #   <out>/examples/c/ minimal C consumer (WAV → SRT / JSON / text)
 #   <out>/python/     sherpa_embed_asr wheel (Python reference API, optional)
-#   <out>/QUICKSTART.md
+#   <out>/QUICKSTART.md, <out>/docs/ (scripts/dist_docs.txt), <out>/scripts/eval_user_recordings.py
 # and <dist>/sherpa-embed-asr-<version>-<os>-<arch>.tar.gz (+ .sha256)
 #   <out>/licenses/   third-party notices
 #   <out>/sherpa_embed_asr_manifest.json   version + sha256 of every file (install-root marker)
@@ -34,12 +36,14 @@ OUT="$ROOT/dist/sherpa-embed-asr"
 WITH_MODELS=1
 WITH_RUNTIME=1
 FETCH=1
+WITH_LFM=0
 PY_STANDALONE_URL="${ASR_PY_STANDALONE_URL:-https://github.com/astral-sh/python-build-standalone/releases/download/20241016/cpython-3.11.10+20241016-$(uname -m)-unknown-linux-gnu-install_only_stripped.tar.gz}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-models) WITH_MODELS=0 ;;
     --no-runtime) WITH_RUNTIME=0 ;;
     --no-fetch) FETCH=0 ;;
+    --with-lfm) WITH_LFM=1 ;;
     --out) OUT="$2"; shift ;;
     *) echo "unknown arg $1" >&2; exit 2 ;;
   esac
@@ -50,8 +54,12 @@ if [[ -z "${SHERPA_ONNX_ROOT:-}" ]]; then
   exit 2
 fi
 
-if [[ -z "${LLAMA_CPP_ROOT:-}" && -f "$ROOT/.cache/llama_sdk/include/llama.h" ]]; then
-  LLAMA_CPP_ROOT="$ROOT/.cache/llama_sdk"
+if [[ "$WITH_LFM" == 1 ]]; then
+  if [[ -z "${LLAMA_CPP_ROOT:-}" && -f "$ROOT/.cache/llama_sdk/include/llama.h" ]]; then
+    LLAMA_CPP_ROOT="$ROOT/.cache/llama_sdk"
+  fi
+else
+  LLAMA_CPP_ROOT=""  # no llama.cpp / ggml libraries in the package
 fi
 BUILD="$ROOT/build-dist"
 # Extra configure args (e.g. -DFETCHCONTENT_SOURCE_DIR_KISSFFT=<dir> for offline builds, docs/BUILD.md).
@@ -59,7 +67,7 @@ BUILD="$ROOT/build-dist"
 cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DLLAMA_CPP_ROOT="${LLAMA_CPP_ROOT:-}" ${PACK_CMAKE_ARGS:-} >/dev/null
 HAS_LLAMA=0
 [[ -n "${LLAMA_CPP_ROOT:-}" && -f "$LLAMA_CPP_ROOT/include/llama.h" ]] && HAS_LLAMA=1
-[[ "$HAS_LLAMA" == 1 ]] || echo "note: built without llama.cpp (LLAMA_CPP_ROOT unset) — the LFM correction stays off (正文化 uses the n-gram)" >&2
+[[ "$HAS_LLAMA" == 1 || "$WITH_LFM" == 0 ]] || echo "note: --with-lfm but no llama.cpp (LLAMA_CPP_ROOT) — the LFM scorer stays off" >&2
 grep -q "SHERPA_EMBED_ASR_HAS_SHERPA:INTERNAL=1\|sherpa-onnx found" "$BUILD/CMakeCache.txt" 2>/dev/null || true
 cmake --build "$BUILD" --parallel >/dev/null
 rm -rf "$OUT"
@@ -82,6 +90,13 @@ cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
+# user-facing documents (settings, realtime corrections, multichannel input, evaluation)
+grep -v '^\s*#' "$ROOT/scripts/dist_docs.txt" | while read -r d; do
+  [[ -n "$d" ]] && cp "$ROOT/docs/$d" "$OUT/docs/"
+done
+# measuring accuracy on one's own recordings (docs/USER_EVAL.md)
+mkdir -p "$OUT/scripts"
+cp "$ROOT/scripts/eval_user_recordings.py" "$OUT/scripts/"
 # Benchmark app sources (no Windows embed; no CC BY-NC samples/).
 tar -C "$ROOT/benchmark" --exclude '__pycache__' --exclude '.pytest_cache' --exclude 'samples' \
   --exclude 'tests' -cf - . | tar -C "$OUT/benchmark" -xf -
@@ -106,10 +121,13 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   fi
   SEG="sherpa-onnx-pyannote-segmentation-3-0"
   mkdir -p "$OUT/models/$ASR" "$OUT/models/$SEG"
-  for f in silero_vad.int8.onnx 3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx; do
-    cp "$M/$f" "$OUT/models/"
-  done
-  for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.onnx joiner-epoch-99-avg-1.int8.onnx tokens.txt README.md; do
+  cp "$M/silero_vad.int8.onnx" "$OUT/models/"
+  # speaker embedding: the split CAM++ (product default); the whole model only when the split is missing
+  if [[ ! -f "$M/campplus_split/campplus_trunk.onnx" ]]; then
+    cp "$M/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$OUT/models/"
+  fi
+  # int8 decoder (default since 0.14: 3 MB instead of 12 MB, CER no worse, docs/DOWNSIZING.md)
+  for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.int8.onnx joiner-epoch-99-avg-1.int8.onnx tokens.txt README.md; do
     cp "$M/$ASR/$f" "$OUT/models/$ASR/"
   done
   for f in model.onnx LICENSE README.md; do

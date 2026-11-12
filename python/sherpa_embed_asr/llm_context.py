@@ -1,4 +1,4 @@
-"""LLM accuracy interface (schema ``sherpa-embed-asr.llm-context/1``).
+"""LLM accuracy interface (schema ``sherpa-embed-asr.llm-context/2``).
 
 The engine streams, next to each ``final`` event, everything an LLM could
 use to improve the transcript (docs/LLM_INTERFACE.md). The interface is
@@ -28,7 +28,7 @@ from __future__ import annotations
 import difflib
 from typing import Any, Callable, Optional, Sequence
 
-SCHEMA = "sherpa-embed-asr.llm-context/1"
+SCHEMA = "sherpa-embed-asr.llm-context/2"
 GUARDS = ("punctuation", "terms", "free")
 
 ReadingProvider = Callable[[str], str]

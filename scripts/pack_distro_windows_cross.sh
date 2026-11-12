@@ -116,6 +116,11 @@ cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$ROOT/docs/QUICKSTART.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
+grep -v '^\s*#' "$ROOT/scripts/dist_docs.txt" | while read -r d; do
+  [[ -n "$d" ]] && cp "$ROOT/docs/$d" "$OUT/docs/"
+done
+mkdir -p "$OUT/scripts"
+cp "$ROOT/scripts/eval_user_recordings.py" "$OUT/scripts/"
 # Benchmark sources + launchers (embed CPython is Windows-native pack only).
 rsync -a --exclude '__pycache__' --exclude '.pytest_cache' --exclude 'samples' \
   --exclude 'tests' "$ROOT/benchmark/" "$OUT/benchmark/"
@@ -141,10 +146,15 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   ASR="sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
   SEG="sherpa-onnx-pyannote-segmentation-3-0"
   mkdir -p "$OUT/models/$ASR" "$OUT/models/$SEG"
-  for f in silero_vad.int8.onnx 3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx; do
-    cp "$M/$f" "$OUT/models/"
-  done
-  for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.onnx \
+  cp "$M/silero_vad.int8.onnx" "$OUT/models/"
+  # speaker embedding: the split CAM++ (product default); the whole model only when the split is missing
+  if [[ -f "$M/campplus_split/campplus_trunk.onnx" ]]; then
+    mkdir -p "$OUT/models/campplus_split"
+    cp "$M/campplus_split/campplus_trunk.onnx" "$M/campplus_split/campplus_head.onnx" "$OUT/models/campplus_split/"
+  else
+    cp "$M/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$OUT/models/"
+  fi
+  for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.int8.onnx \
            joiner-epoch-99-avg-1.int8.onnx tokens.txt README.md; do
     cp "$M/$ASR/$f" "$OUT/models/$ASR/"
   done

@@ -1,6 +1,8 @@
 ﻿# Build a self-contained, offline Windows distribution of the C ABI library.
 #
-#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-LlamaCppRoot C:\llama.cpp] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
+#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-WithLfm [-LlamaCppRoot C:\llama.cpp]] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
+# -WithLfm: also llama.cpp and LFM2.5-230M-ja (+190 MB) for the opt-in LFM scorer; without it (default)
+# neither is packed (正文化 and the light correction use the n-gram / ranker in configs\).
 #
 # -LlamaCppRoot: llama.cpp with include\llama.h + lib\llama.lib and bin\llama.dll / ggml*.dll
 # (default $env:LLAMA_CPP_ROOT): only the opt-in LFM correction needs it. 正文化 (default on)
@@ -25,6 +27,7 @@ param(
     [string]$Out = "",
     [string]$SherpaOnnxRoot = "",
     [string]$LlamaCppRoot = "",
+    [switch]$WithLfm,
     [switch]$NoFetch
 )
 $ErrorActionPreference = "Stop"
@@ -55,8 +58,9 @@ if (Test-Path $cacheFile) {
 }
 # VS multi-config: pass -A x64 so platform matches a prior cache (or wipe).
 if (-not $LlamaCppRoot) { $LlamaCppRoot = $env:LLAMA_CPP_ROOT }
+if (-not $WithLfm) { $LlamaCppRoot = "" }  # default: no llama.cpp / ggml DLLs, no LFM model
 $HasLlama = [bool]($LlamaCppRoot -and (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")))
-if (-not $HasLlama) { Write-Warning "llama.cpp not given (-LlamaCppRoot): the LFM correction stays off (正文化 uses the n-gram)"; $LlamaCppRoot = "" }
+if ($WithLfm -and -not $HasLlama) { Write-Warning "-WithLfm but no llama.cpp (-LlamaCppRoot): the LFM scorer stays off"; $LlamaCppRoot = "" }
 cmake -S $Root -B $Build -A x64 "-DLLAMA_CPP_ROOT=$LlamaCppRoot"
 if ($LASTEXITCODE -ne 0) { throw "cmake configure failed (exit $LASTEXITCODE)" }
 cmake --build $Build --config Release --parallel
@@ -94,14 +98,23 @@ Copy-Item -Recurse "$Root\benchmark\licenses\*" "$Out\licenses\"
 Copy-Item -Recurse "$Root\csharp\SherpaEmbedAsr" "$Out\csharp\"
 Copy-Item "$Root\README.md", "$Root\docs\QUICKSTART.md" "$Out\"
 Get-ChildItem "$Root\docs\PHASE1[2-9]*.md" -ErrorAction SilentlyContinue | Copy-Item -Destination "$Out\docs\"
+# user-facing documents (scripts\dist_docs.txt) and the recording evaluation (docs\USER_EVAL.md)
+Get-Content "$Root\scripts\dist_docs.txt" | Where-Object { $_ -and -not $_.TrimStart().StartsWith("#") } |
+    ForEach-Object { Copy-Item (Join-Path "$Root\docs" $_.Trim()) "$Out\docs\" }
+New-Item -ItemType Directory -Force -Path "$Out\scripts" | Out-Null
+Copy-Item "$Root\scripts\eval_user_recordings.py" "$Out\scripts\"
 
 if (-not $NoModels) {
     $M = Join-Path $Root "models"
     $Asr = "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
     $Seg = "sherpa-onnx-pyannote-segmentation-3-0"
     New-Item -ItemType Directory -Force -Path @("$Out\models\$Asr", "$Out\models\$Seg", "$Out\models\campplus_split") | Out-Null
-    Copy-Item "$M\silero_vad.int8.onnx", "$M\3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$Out\models\"
-    foreach ($f in @("encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt", "README.md")) {
+    Copy-Item "$M\silero_vad.int8.onnx" "$Out\models\"
+    # speaker embedding: the split CAM++ (product default); the whole model only when the split is missing
+    if (-not (Test-Path (Join-Path $M "campplus_split\campplus_trunk.onnx"))) {
+        Copy-Item "$M\3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$Out\models\"
+    }
+    foreach ($f in @("encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.int8.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt", "README.md")) {
         Copy-Item "$M\$Asr\$f" "$Out\models\$Asr\"
     }
     foreach ($f in @("model.onnx", "LICENSE", "README.md")) { Copy-Item "$M\$Seg\$f" "$Out\models\$Seg\" }
@@ -161,7 +174,8 @@ if ($smokeRc -ne 0) { throw "engine smoke failed on the packed folder (exit $smo
 
 # Manifest = install-root marker + integrity list.
 $pv = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'project\(sherpa_embed_asr VERSION ([0-9.]+)').Matches[0].Groups[1].Value
-$suf = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'VERSION_STRING="\$\{PROJECT_VERSION\}(-[a-z0-9]+)"').Matches[0].Groups[1].Value
+$sufMatch = Select-String -Path "$Root\CMakeLists.txt" -Pattern 'VERSION_STRING="\$\{PROJECT_VERSION\}(-[a-z0-9]+)"'
+$suf = if ($sufMatch) { $sufMatch.Matches[0].Groups[1].Value } else { "" }  # no suffix on a release
 $version = "$pv$suf"
 $files = Get-ChildItem -Recurse -File $Out | ForEach-Object {
     [ordered]@{

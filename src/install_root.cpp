@@ -118,10 +118,11 @@ const std::vector<std::string>& BundleRequiredFiles() {
   static const std::vector<std::string> k = {
       "models/silero_vad.int8.onnx",
       "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/encoder-epoch-99-avg-1.int8.onnx",
-      "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/decoder-epoch-99-avg-1.onnx",
+      "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/decoder-epoch-99-avg-1.int8.onnx",
       "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/joiner-epoch-99-avg-1.int8.onnx",
       "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt",
-      "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+      /* speaker embedding: the split CAM++ (product default) or the whole model */
+      "models/campplus_split/campplus_trunk.onnx|models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
       "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
       "configs/punct_ja_conv.bin",
   };

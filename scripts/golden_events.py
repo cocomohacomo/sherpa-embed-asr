@@ -18,6 +18,7 @@ import argparse
 import concurrent.futures as cf
 import difflib
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -63,7 +64,8 @@ def run_case(binary: Path, wav: Path, diar: bool, options: str) -> str:
                          encoding="utf-8", timeout=1800)
     if res.returncode != 0:
         raise SystemExit(f"{wav.name}: exit {res.returncode}\n{res.stderr[-2000:]}")
-    return res.stdout
+    # llm_context (schema /2) carries the final's wall-clock time: not part of the gate
+    return re.sub(r'\\*"t[01]_unix\\*":[-0-9.e+]+,?', "", res.stdout)
 
 
 def main() -> int:
