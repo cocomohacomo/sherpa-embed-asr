@@ -34,6 +34,7 @@ class TranscriptSegment:
     emitted_speaker: str | None = None
     speaker_rev: int = 0
     speaker_by: str | None = None
+    edited: bool = False  # the user corrected the text on screen
     # text worker (C++ engine): text is the 正文 once it arrived, raw_text the
     # final as recognized; corrected = an applied context correction;
     # suggestions = edits left for the user ({"kind", "from", "to", ...}).

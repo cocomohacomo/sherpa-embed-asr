@@ -186,6 +186,16 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? terms);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_edit_final(
+        AsrEngineHandle engine,
+        double t0,
+        double t1,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string text,
+        int learnHotwords,
+        byte[]? addedJson,
+        int addedLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_hotwords_json(
         AsrEngineHandle engine,
         byte[]? output,

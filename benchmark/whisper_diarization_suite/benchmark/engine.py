@@ -873,6 +873,13 @@ class EngineHost:
     def move_segment(self, t0: float, t1: float, into_id: str | None) -> dict[str, Any]:
         return self._feedback("move_segment", t0, t1, into_id or None)
 
+    def edit_final(self, t0: float, t1: float, text: str, learn: bool = True) -> dict[str, Any]:
+        if not str(text or "").strip():
+            raise ValueError("空の文にはできません。")
+        if len(text) > 2000:
+            raise ValueError("文が長すぎます。")
+        return self._feedback("edit_final", t0, t1, text, learn)
+
     def hotwords(self) -> dict[str, Any]:
         pipeline = self._pipeline
         fn = getattr(pipeline, "hotwords", None) if pipeline is not None and pipeline.ready else None

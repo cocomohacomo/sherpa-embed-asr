@@ -1368,6 +1368,43 @@ class ZipformerRealtimePipeline:
         self._apply_voiceprint_relabel(list(getattr(engine, "_relabel", [])[before:]), by="user")
         return {"ok": True, "speaker": new_id, "speakers": self.speakers()}
 
+    def edit_final(self, t0: float, t1: float, text: str, learn: bool = True) -> dict[str, Any]:
+        """The user corrected a final on screen (its speech span [t0, t1]): the
+        engine's transcript takes it and learns the new words as hotwords; the
+        shown segment changes too."""
+        engine = self._feedback_engine("edit_final")
+        text = str(text or "").strip()
+        if not text:
+            raise RuntimeError("空の文にはできません。")
+        added = engine.edit_final(float(t0), float(t1), text, learn)
+
+        def best_of(segs: list) -> Any:
+            best, best_ov = None, 0.0
+            for seg in segs:
+                a = seg.speech_t0 if seg.speech_t0 is not None else seg.start
+                b = seg.speech_t1 if seg.speech_t1 is not None else seg.end
+                ov = min(float(t1), float(b)) - max(float(t0), float(a))
+                if ov > best_ov:
+                    best, best_ov = seg, ov
+            return best
+
+        with self._live_lock:
+            pools = [[x[0] for x in self._live_track], [x[0] for x in self._file_track or []]]
+            if self._last_file is not None:
+                pools.append(list(self._last_file["raw"]))
+            for pool in pools:
+                seg = best_of(pool)
+                if seg is not None:
+                    if seg.raw_text is None:
+                        seg.raw_text = seg.text  # keep what was recognized (原文)
+                    seg.text = text
+                    seg.edited = True
+                    seg.suggestions = []  # the user decided
+            self.relabel_rev += 1  # the live screen fetches the transcript again
+        state = self.hotwords()
+        state["added"] = added
+        return state
+
     def set_hotwords(self, terms: list[str]) -> dict[str, Any]:
         engine = self._feedback_engine("set_hotwords")
         engine.set_hotwords([str(t).strip() for t in terms if str(t).strip()])

@@ -234,6 +234,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(host.move_segment(float(body.get("t0") or 0), float(body.get("t1") or 0),
                                              str(body.get("into") or "") or None))
                 return
+            elif path == "/api/segment/edit":
+                self._json(host.edit_final(float(body.get("t0") or 0), float(body.get("t1") or 0),
+                                           str(body.get("text") or ""), bool(body.get("learn", True))))
+                return
             elif path == "/api/hotwords":
                 terms = body.get("terms")
                 if not isinstance(terms, list):

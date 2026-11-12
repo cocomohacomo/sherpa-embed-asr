@@ -376,8 +376,21 @@ static void TestConditioningSplit() {
   CHECK(da < 1e-7);  /* ASR feed = high-pass only */
 }
 
+static void TestTermsFromEdit() {
+  using V = std::vector<std::string>;
+  CHECK(TermsFromEdit("屋根からの落雪に注意", "屋根からの落石に注意") == V{"落石"});
+  CHECK(TermsFromEdit("やんばるくいなとの出会い", "ヤンバルクイナとの出会い") == V{"ヤンバルクイナ"});
+  CHECK(TermsFromEdit("ほんとにそうですね", "本当にそうですね") == V{"本当"});
+  CHECK(TermsFromEdit("そうですね。", "そうですよね、") == V{});        /* kana / punctuation only */
+  CHECK(TermsFromEdit("会議で話した", "会議で話した") == V{});            /* nothing changed */
+  CHECK(TermsFromEdit("くばねてすを使う", "Kubernetesを使う") == V{"Kubernetes"});
+  CHECK(TermsFromEdit("田中さんと鈴木さん", "田仲さんと鈴樹さん") == (V{"田仲", "鈴樹"}));
+  CHECK(TermsFromEdit("あ", "字") == V{});                               /* one character: no term */
+}
+
 int main() {
   TestConditioningSplit();
+  TestTermsFromEdit();
   TestTermGraph();
   TestSeibunkaRules();
   TestSeibunkaWordBounds();

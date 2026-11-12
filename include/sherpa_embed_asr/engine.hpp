@@ -147,6 +147,9 @@ class Engine {
    * the number of terms the recognizer can spell, -1 + last error */
   int32_t SetHotwords(const char* terms);
   std::string HotwordsJson() const;
+  /* the user's edit of a final: transcript + (learn) the new words as live
+   * hotwords. Terms added -> *added; -1 when no final overlaps. */
+  int32_t EditFinal(double t0, double t1, const char* text, bool learn, std::vector<std::string>* added);
   bool SaveVoiceprint(const std::string& path);
   std::string VoiceprintProfilesJson() const;
   int32_t EnrollSpeaker(const float* samples, int32_t n,

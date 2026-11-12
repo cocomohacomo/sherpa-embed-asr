@@ -126,6 +126,14 @@ class HotwordTests(unittest.TestCase):
             self.assertIn("落石", after)
             eng.set_hotwords("")
             self.assertFalse(eng.hotwords()["active"])
+            # the user edits a final: the transcript takes it and the new word is learned
+            f = [e for e in events if e["type"] == "final" and "雪崩" in e["text"]][0]
+            edited = f["text"].replace("雪崩", "ナダレ")
+            added = eng.edit_final(f["speech_t0"], f["speech_t1"], edited)
+            self.assertEqual(added, ["ナダレ"])
+            self.assertIn("ナダレ", eng.hotwords()["terms"])
+            self.assertIn("ナダレ", eng.export("txt"))
+            self.assertEqual(eng.edit_final(f["speech_t0"], f["speech_t1"], edited + "ね"), [])  # kana only
             events.clear()
             _push(eng, pcm)
             self.assertIn("落雪", "".join(e["text"] for e in events if e["type"] == "final"))

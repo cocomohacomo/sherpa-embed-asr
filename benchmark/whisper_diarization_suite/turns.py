@@ -64,6 +64,7 @@ class SpeakerTurnMerger:
             "suggestions": list(segment.suggestions),
             "corrected": bool(segment.corrected),
             "engine_speaker": segment.engine_speaker,
+            "edited": bool(getattr(segment, "edited", False)),
         }
         same_speaker = bool(self.turns) and self.turns[-1].speaker == spk
         if spk is None and not self.options.merge_unknown:

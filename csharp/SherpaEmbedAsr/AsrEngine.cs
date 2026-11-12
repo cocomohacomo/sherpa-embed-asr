@@ -267,6 +267,22 @@ public sealed class AsrEngine : IDisposable
         return n;
     }
 
+    /// <summary>The user corrected the final overlapping [t0, t1]: the transcript takes
+    /// <paramref name="text"/>; with <paramref name="learnHotwords"/> the words the edit introduced
+    /// become live hotwords. Returns the JSON array of the terms added.</summary>
+    public string EditFinal(double t0, double t1, string text, bool learnHotwords = true)
+    {
+        ThrowIfDisposed();
+        var buf = new byte[4096];
+        var n = NativeMethods.asr_engine_edit_final(_handle, t0, t1, text, learnHotwords ? 1 : 0, buf, buf.Length);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_edit_final failed: {LastError}");
+        }
+        var len = Array.IndexOf(buf, (byte)0);
+        return Encoding.UTF8.GetString(buf, 0, len < 0 ? buf.Length : len);
+    }
+
     /// <summary>JSON {terms, rejected, active, pending, dictionary}.</summary>
     public string HotwordsJson() => ReadJson(NativeMethods.asr_engine_hotwords_json, "asr_engine_hotwords_json");
 

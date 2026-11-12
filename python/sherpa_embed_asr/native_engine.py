@@ -283,6 +283,8 @@ def load_library(path: Path) -> ctypes.CDLL:
             ("asr_engine_speakers_json", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
             ("asr_engine_set_hotwords", [ctypes.c_void_p, ctypes.c_char_p]),
             ("asr_engine_hotwords_json", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
+            ("asr_engine_edit_final", [ctypes.c_void_p, ctypes.c_double, ctypes.c_double, ctypes.c_char_p,
+                                       ctypes.c_int32, ctypes.c_char_p, ctypes.c_int32]),
         ):
             fn = getattr(lib, fname, None)
             if fn is not None:
@@ -842,6 +844,24 @@ class NativeStreamingAsr:
             n = self._lib.asr_engine_set_hotwords(self._handle, text.encode("utf-8"))
             self._check(-1 if n < 0 else 0, "set_hotwords")
         return int(n)
+
+    def edit_final(self, t0: float, t1: float, text: str, learn_hotwords: bool = True) -> list[str]:
+        """The user corrected the final overlapping ``[t0, t1]`` (its speech span):
+        the session transcript takes ``text``; with ``learn_hotwords`` the words
+        the edit introduced become live hotwords. Returns the terms added."""
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        if getattr(self._lib, "asr_engine_edit_final", None) is None:
+            raise RuntimeError("asr_engine_edit_final: the native library is too old")
+        out = ctypes.create_string_buffer(4096)
+        with self._lock:
+            n = self._lib.asr_engine_edit_final(self._handle, float(t0), float(t1), str(text).encode("utf-8"),
+                                                1 if learn_hotwords else 0, out, len(out))
+            self._check(-1 if n < 0 else 0, "edit_final")
+        try:
+            return [str(t) for t in json.loads(out.value.decode("utf-8") or "[]")]
+        except json.JSONDecodeError:
+            return []
 
     def hotwords(self) -> dict[str, Any]:
         """{terms, rejected, active, pending, dictionary}."""

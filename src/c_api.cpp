@@ -528,6 +528,29 @@ ASR_API int asr_engine_set_hotwords(AsrEngine* engine, const char* terms) {
   return Guarded(engine, -1, [&]() -> int { return engine->core.SetHotwords(terms); });
 }
 
+ASR_API int asr_engine_edit_final(AsrEngine* engine, double t0, double t1, const char* text,
+                                  int32_t learn_hotwords, char* added_json, int32_t added_len) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int {
+    std::vector<std::string> added;
+    const int n = engine->core.EditFinal(t0, t1, text, learn_hotwords != 0, &added);
+    if (n >= 0 && added_json && added_len > 0) {
+      std::string js = "[";
+      for (size_t i = 0; i < added.size(); ++i) {
+        js += i ? ",\"" : "\"";
+        for (char c : added[i]) {
+          if (c == '"' || c == '\\') js += '\\';
+          js += c;
+        }
+        js += "\"";
+      }
+      CopyOut(js + "]", added_json, added_len);
+    }
+    return n;
+  });
+}
+
 ASR_API int asr_engine_hotwords_json(const AsrEngine* engine, char* out, int32_t out_len) {
   if (!engine) return -1;
   return Guarded(const_cast<AsrEngine*>(engine), -1,

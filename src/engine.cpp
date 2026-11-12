@@ -887,6 +887,51 @@ int32_t Engine::SetHotwords(const char* terms) {
 #endif
 }
 
+int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn, std::vector<std::string>* added) {
+  std::string before;
+  const std::string after = text ? text : "";
+  if (after.empty()) {
+    SetLastError("empty text");
+    return -1;
+  }
+  if (!transcript_.EditText(t0 + time_offset_, t1 + time_offset_, after, &before)) {
+    SetLastError("no final at that time (the session transcript was cleared?)");
+    return -1;
+  }
+  if (!learn) return 0;
+  std::vector<std::string> terms = TermsFromEdit(before, after);
+  if (terms.empty()) return 0;
+  std::vector<std::string> all;
+  {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    all = impl_->live_terms;
+#endif
+  }
+  std::vector<std::string> fresh;
+  for (const auto& t : terms)
+    if (std::find(all.begin(), all.end(), t) == all.end()) {
+      all.push_back(t);
+      fresh.push_back(t);
+    }
+  if (fresh.empty()) return 0;
+  std::string joined;
+  for (const auto& t : all) joined += (joined.empty() ? "" : "\n") + t;
+  if (SetHotwords(joined.c_str()) < 0) return -1;
+  int32_t n = 0;
+  {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    for (const auto& t : fresh)
+      if (std::find(impl_->live_terms.begin(), impl_->live_terms.end(), t) != impl_->live_terms.end()) {
+        if (added) added->push_back(t);
+        ++n;
+      }
+#endif
+  }
+  return n;
+}
+
 std::string Engine::HotwordsJson() const {
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   return "{}";

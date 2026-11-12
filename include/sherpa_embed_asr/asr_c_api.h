@@ -415,6 +415,19 @@ ASR_API int asr_engine_set_hotwords(AsrEngine* engine, const char* terms);
 /** {"terms":[..],"rejected":[..],"active":bool,"pending":bool,"dictionary":bool};
  *  same buffer rules as asr_engine_stats_json. */
 ASR_API int asr_engine_hotwords_json(const AsrEngine* engine, char* out, int32_t out_len);
+/**
+ * The user corrected a final on screen: the final overlapping [t0, t1]
+ * (current stream clock, its speech span) takes `text` in the session
+ * transcript (exports use it). With learn_hotwords != 0 the words the edit
+ * introduced (the differing span widened to its run of kanji / katakana /
+ * Latin letters: "落雪" -> "落石" gives 落石; kana-only and punctuation edits
+ * give none) join the live hotwords, so the following finals hear them.
+ * added_json (may be NULL) gets the JSON array of the terms added.
+ * Returns the number added (0 = only the text changed), -1 when no final
+ * overlaps (last_error).
+ */
+ASR_API int asr_engine_edit_final(AsrEngine* engine, double t0, double t1, const char* text,
+                                  int32_t learn_hotwords, char* added_json, int32_t added_len);
 /** JSON array of {t0,t1,speaker,why,score}. Same buffer rules as stats_json. */
 ASR_API int asr_engine_voiceprint_suggest(AsrEngine* engine, int32_t k,
                                           char* out, int32_t out_len);
