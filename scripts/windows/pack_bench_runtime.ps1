@@ -74,7 +74,7 @@ foreach ($wav in @("sample_16k.wav", "mic_clip_5s.wav")) {
     "| ``asr-bench.cmd`` | ウィンドウ版（wx 無ければコンソール） |",
     "",
     "同梱の ``python\python.exe`` で動きます。システム Python は不要です。",
-    "認識エンジンは C++ ライブラリ（``bin\sherpa_embed_asr.dll``）。``--engine python`` で参照実装に切り替え。",
+    "認識エンジンは C++ ライブラリ（``bin\sherpa_embed_asr.dll``）。``--engine python``（参照実装）は sherpa-onnx の wheel が別途必要（同梱しない）。",
     "動作確認（画面なし）: ``python\python.exe benchmark\smoke_engine.py``",
     "サンプル音声: ``testdata\fixtures\mic_clip_5s.wav``",
     "",
@@ -110,7 +110,7 @@ New-Item -ItemType Directory -Force -Path $wheelhouse | Out-Null
 Write-Host "Fetching bench wheels with $hostPy → $wheelhouse"
 & $hostPy -m pip download -d $wheelhouse --only-binary=:all: `
     --python-version 311 --platform win_amd64 `
-    "numpy>=1.24,<2.3" "soundfile>=0.12" "sherpa-onnx>=1.10.0,<3" `
+    "numpy>=1.24,<2.3" "soundfile>=0.12" `
     "sounddevice>=0.4" "av>=12" "cffi" "pycparser" "typing_extensions"
 if ($LASTEXITCODE -ne 0) { throw "pip download bench deps failed (exit $LASTEXITCODE)" }
 & $hostPy -m pip wheel --no-deps -q (Join-Path $Root "python") -w $wheelhouse
@@ -153,7 +153,8 @@ foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "ms
 }
 
 # Quick import smoke (no model load).
-& $py -c "import numpy, soundfile, sherpa_onnx, sounddevice, av, sherpa_embed_asr; print('bench-runtime: OK')"
+# no sherpa-onnx wheel: the bench runs the bundled C++ engine (bin\sherpa_embed_asr.dll), docs/DOWNSIZING.md
+& $py -c "import numpy, soundfile, sounddevice, av, sherpa_embed_asr; print('bench-runtime: OK')"
 if ($LASTEXITCODE -ne 0) { throw "embed import smoke failed" }
 
 $pyHome = Join-Path $Out "python"
