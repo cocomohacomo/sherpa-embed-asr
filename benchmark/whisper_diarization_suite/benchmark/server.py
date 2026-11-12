@@ -158,6 +158,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True})
                 self.server.stop_soon()
                 return
+            if path == "/api/bye":
+                # the page's window closed (pagehide): end soon unless a page comes back
+                self._discard(_int(self.headers.get("Content-Length", "0")))
+                host.page_closed()
+                self._json({"ok": True})
+                return
             if path == "/api/transcribe":
                 self._upload()
                 return
@@ -599,18 +605,32 @@ def _running_instance(port: int) -> str | None:
         return None
 
 
-def _exit_when_unattended(engine: EngineHost, server: "BenchmarkServer", seconds: float) -> None:
-    """Windowless start (no console to close): stop when no page has asked
-    for ``seconds`` and nothing is being transcribed (the browser was closed
-    without 「終了」)."""
+CLOSED_GRACE_SECONDS = 6.0  # a reload's new page asks within this
+
+
+def _watch_pages(engine: EngineHost, server: "BenchmarkServer", unattended: float,
+                 grace: float = CLOSED_GRACE_SECONDS) -> None:
+    """End the app like 「終了」 when the page is gone:
+    - its window closed (✗ etc., /api/bye) and no page asked again within
+      ``grace`` seconds (a reload or another open tab does);
+    - ``unattended`` > 0 (windowless start): no page asked for that long and
+      nothing is being transcribed (the close was not reported)."""
     import time
 
     while True:
-        time.sleep(min(15.0, seconds / 4))
-        if engine.busy():
+        time.sleep(min(0.5, grace / 4))  # cheap: two reads
+        now = time.monotonic()
+        closed = engine.closed_at()
+        if closed is not None:
+            if engine.last_seen() > closed:
+                engine.page_reopened()  # reload / another tab
+            elif now - closed >= grace:
+                print("画面が閉じられたため終了します。", flush=True)
+                server.stop_soon()
+                return
             continue
-        if time.monotonic() - engine.last_seen() >= seconds:
-            print(f"画面からの問い合わせが {seconds:.0f} 秒ないため終了します。", flush=True)
+        if unattended > 0 and not engine.busy() and now - engine.last_seen() >= unattended:
+            print(f"画面からの問い合わせが {unattended:.0f} 秒ないため終了します。", flush=True)
             server.stop_soon()
             return
 
@@ -627,9 +647,10 @@ def serve(
     """エンジンの読み込みを始め、ブラウザを開いて、止めるまで応答する。
 
     ``reuse_running``: 同じ番号でベンチがもう動いていれば、その画面を開いて終わる
-    （2 回目のダブルクリックで 2 つ目を起動しない）。``exit_when_unattended`` 秒
+    （2 回目のダブルクリックで 2 つ目を起動しない）。ブラウザの画面を閉じる（✗ など）と、
+    数秒のうちに画面が戻らなければ「終了」と同じく終わる。``exit_when_unattended`` 秒
     （0 = しない）画面からの問い合わせが無く処理中でもなければ終了する（コンソールの
-    無い起動用）。"""
+    無い起動用、閉じた知らせが届かなかったとき）。"""
     if reuse_running:
         running = _running_instance(port)
         if running:
@@ -645,9 +666,8 @@ def serve(
     threading.Thread(target=engine.load, args=(device,), name="wds-bench-load", daemon=True).start()
     if open_browser:
         webbrowser.open(server.url)
-    if exit_when_unattended > 0:
-        threading.Thread(target=_exit_when_unattended, args=(engine, server, exit_when_unattended),
-                         name="wds-bench-unattended", daemon=True).start()
+    threading.Thread(target=_watch_pages, args=(engine, server, exit_when_unattended),
+                     name="wds-bench-pages", daemon=True).start()
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
