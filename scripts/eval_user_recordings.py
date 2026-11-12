@@ -66,22 +66,25 @@ def read_ref(path: Path) -> list[tuple[str, str]]:
     return out
 
 
-def load_audio(path: Path) -> np.ndarray:
+def load_audio(path: Path, keep_channels: bool = False) -> np.ndarray:
+    """16 kHz float32: mono (the channels' mean), or (frames, channels) when
+    keep_channels and the file has several (docs/MULTICHANNEL_PLAN.md)."""
     import soundfile as sf
 
     x, sr = sf.read(str(path), dtype="float32", always_2d=True)
-    x = x.mean(axis=1)
+    if not keep_channels or x.shape[1] == 1:
+        x = x.mean(axis=1)
     if sr != 16000:
         from math import gcd
 
         from scipy.signal import resample_poly
 
         g = gcd(sr, 16000)
-        x = resample_poly(x, 16000 // g, sr // g).astype(np.float32)
-    return x
+        x = resample_poly(x, 16000 // g, sr // g, axis=0).astype(np.float32)
+    return np.ascontiguousarray(x, dtype=np.float32)
 
 
-def run(wav: Path, cfg, opts: str, realtime: bool = False) -> dict:
+def run(wav: Path, cfg, opts: str, realtime: bool = False, input_mode: str = "mix") -> dict:
     from sherpa_embed_asr.native_engine import NativeStreamingAsr
 
     finals: list[dict] = []
@@ -100,24 +103,36 @@ def run(wav: Path, cfg, opts: str, realtime: bool = False) -> dict:
         elif t == "speaker_relabel":
             relabel[:] = ev["segments"]
 
-    x = load_audio(wav)
+    x = load_audio(wav, keep_channels=input_mode != "mix")
+    if x.ndim == 2:
+        opts = ";".join(p for p in (opts, f"input_mode={input_mode}") if p)
     eng = NativeStreamingAsr(cfg, on_event=on, native_options=opts, seibunka=False, correction=False)
     eng.init()
     t0 = time.perf_counter()
+    n = x.shape[0]
+    status: dict = {}
     try:
-        for i in range(0, x.size, 1600):
+        for i in range(0, n, 1600):
             if realtime:  # pace like a microphone so the finalisation delay means something
                 ahead = i / 16000 - (time.perf_counter() - t0)
                 if ahead > 0:
                     time.sleep(ahead)
-            eng.push_pcm(x[i: i + 1600])
-            pushed[0] = min(x.size, i + 1600)
+            if x.ndim == 2:
+                eng.push_pcm_channels(x[i: i + 1600])
+            else:
+                eng.push_pcm(x[i: i + 1600])
+            pushed[0] = min(n, i + 1600)
+        if x.ndim == 2:
+            status = eng.input_status()  # before the flush resets it
         eng.flush()
+        if x.ndim == 2 and not status.get("mode"):
+            status = eng.input_status()
     finally:
         eng.close()
     wall = time.perf_counter() - t0
-    return {"finals": finals, "turns": turns, "relabel": relabel, "sec": x.size / 16000, "wall": wall,
-            "delays": [d for d in delays if d >= 0] if realtime else []}
+    return {"finals": finals, "turns": turns, "relabel": relabel, "sec": n / 16000, "wall": wall,
+            "delays": [d for d in delays if d >= 0] if realtime else [],
+            "channels": 1 if x.ndim == 1 else int(x.shape[1]), "input_mode_used": status.get("mode", "")}
 
 
 def score(wav: Path, r: dict, ref: list[tuple[str, str]]) -> dict:
@@ -154,6 +169,9 @@ def score(wav: Path, r: dict, ref: list[tuple[str, str]]) -> dict:
     if len(ref_spk) > 1 or len(live) > 1:
         out["cpcer_live"] = cp_errors(ref_spk, live) / chars
         out["cpcer_relabel"] = cp_errors(ref_spk, rel) / chars
+        out["indiv_cer"], out["indiv_cer_worst"] = individual_cer(ref_spk, rel)
+    out["channels"] = r.get("channels", 1)
+    out["input_mode"] = r.get("input_mode_used") or ("mix" if r.get("channels", 1) > 1 else "")
     rttm = wav.with_suffix(".rttm")
     if rttm.is_file() and r["turns"]:
         ref_t = parse_rttm(rttm)
@@ -164,6 +182,22 @@ def score(wav: Path, r: dict, ref: list[tuple[str, str]]) -> dict:
                    confusion_live=s_live.confusion / max(s_live.reference_seconds, 1e-9),
                    confusion_relabel=s_rel.confusion / max(s_rel.reference_seconds, 1e-9))
     return out
+
+
+def individual_cer(ref_spk: dict[str, str], hyp_spk: dict[str, str]) -> tuple[float, float]:
+    """Each speaker's own CER under the best one-to-one speaker mapping
+    (mean, worst): what each participant would read about themselves."""
+    from scipy.optimize import linear_sum_assignment
+
+    from sherpa_embed_asr.cer import normalize_for_cer
+    from sherpa_embed_asr.meeting_eval import _errors
+
+    rk, hk = list(ref_spk), list(hyp_spk)
+    cost = np.array([[_errors(ref_spk[r], hyp_spk[h]) for h in hk] + [len(normalize_for_cer(ref_spk[r]))] * len(rk)
+                     for r in rk], dtype=float)
+    ri, ci = linear_sum_assignment(cost)
+    cers = [cost[r, c] / max(1, len(normalize_for_cer(ref_spk[rk[r]]))) for r, c in zip(ri, ci)]
+    return float(np.mean(cers)), float(np.max(cers))
 
 
 def fmt(v, pct: bool = False) -> str:
@@ -183,6 +217,9 @@ def main() -> int:
     ap.add_argument("--realtime", action="store_true",
                     help="push at real-time speed and report the finalisation delay (takes as long as the audio)")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="native engine option")
+    ap.add_argument("--input-mode", default="mix", choices=("mix", "auto", "separate"),
+                    help="multichannel recordings (one microphone per speaker, docs/MULTICHANNEL_PLAN.md): "
+                         "mix = the channels' mean as before; separate / auto = transcribe per microphone")
     a = ap.parse_args()
     from sherpa_embed_asr.pipeline import AsrHarnessConfig
 
@@ -202,7 +239,7 @@ def main() -> int:
             print(f"skip {wav.name}: no {ref_path.name} (make one with --draft)")
             continue
         print(f"{wav.name} ...", flush=True)
-        r = run(wav, cfg, opts, a.realtime)
+        r = run(wav, cfg, opts, a.realtime, a.input_mode)
         if a.draft:
             lines = [f"{f.get('spk_id') or 'spk'}: {f.get('text') or ''}" for f in r["finals"] if f.get("text")]
             d = wav.with_name(wav.stem + ".draft.txt")
@@ -226,20 +263,24 @@ def main() -> int:
         tot["rtf"] = sum(r["rtf"] * r["sec"] for r in rows) / tot["sec"]
     if all(r["delay_p90"] is not None for r in rows):
         tot["delay_p90"] = max(r["delay_p90"] for r in rows)
-    for k in ("cpcer_live", "cpcer_relabel"):
+    for k in ("cpcer_live", "cpcer_relabel", "indiv_cer"):
         if all(k in r for r in rows):
             tot[k] = sum(r[k] * r["chars"] for r in rows) / chars
+    if all("indiv_cer_worst" in r for r in rows):
+        tot["indiv_cer_worst"] = max(r["indiv_cer_worst"] for r in rows)
     for k in ("der_live", "der_relabel", "confusion_live", "confusion_relabel"):
         if all(k in r for r in rows):
             tot[k] = sum(r[k] * r["sec"] for r in rows) / tot["sec"]
     if a.report:
         cols = [("file", "録音", False), ("sec", "秒", False), ("cer", "CER", True),
                 ("cpcer_live", "話者別 CER 会議中", True), ("cpcer_relabel", "話者別 CER 振り直し後", True),
+                ("indiv_cer", "個別 CER 平均", True), ("indiv_cer_worst", "個別 CER 最悪", True),
+                ("channels", "ch", False), ("input_mode", "入力", False),
                 ("ref_speakers", "話者 正解", False), ("speakers_live", "話者 会議中", False),
                 ("speakers_relabel", "話者 振り直し後", False), ("der_live", "DER 会議中", True),
                 ("der_relabel", "DER 振り直し後", True), ("rtf", "RTF", False), ("delay_p90", "確定の遅れ p90 秒", False)]
         lines = ["# 録音での評価結果", "", f"設定: `{a.config}`" + (f"、`{opts}`" if opts else "") +
-                 ("、話者分離なし" if a.no_diarization else ""), "",
+                 ("、話者分離なし" if a.no_diarization else "") + (f"、複数チャンネル {a.input_mode}" if a.input_mode != "mix" else ""), "",
                  "| " + " | ".join(c[1] for c in cols) + " |", "|" + "---|" * len(cols)]
         for r in rows + [tot]:
             lines.append("| " + " | ".join(fmt(r.get(k), pct) if k != "sec" else f"{r[k]:.0f}" for k, _, pct in cols) + " |")
