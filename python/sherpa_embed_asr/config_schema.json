@@ -160,6 +160,7 @@
     {"key": "channel_gate_db", "json": ["input.channel_gate_db"], "native": "channel_gate_db", "default": 6.0, "python": false, "cxx": "channel_gate_db", "cxx_type": "double"},
     {"key": "channel_hold_sec", "json": ["input.channel_hold_sec"], "native": "channel_hold_sec", "default": 0.15, "python": false, "cxx": "channel_hold_sec", "cxx_type": "double"},
     {"key": "channel_min_share", "json": ["input.channel_min_share"], "native": "channel_min_share", "default": 0.2, "python": false, "cxx": "channel_min_share", "cxx_type": "double"},
+    {"key": "channel_xtc", "json": ["input.channel_xtc"], "native": "channel_xtc", "default": true, "python": false, "cxx": "channel_xtc", "cxx_type": "bool"},
     {"key": "channel_speakers", "json": ["input.channel_speakers"], "native": "channel_speakers", "default": "", "python": false, "cxx": "channel_speakers", "cxx_type": "string"},
     {"key": "audio_notch", "json": ["audio.notch"], "native": "audio_notch", "default": false, "python": false, "cxx": "audio_notch", "cxx_type": "bool"},
     {"key": "correction_lm", "json": ["correction.lm"], "native": "correction_lm", "default": "ngram", "python": false, "cxx": "correction_lm", "cxx_type": "string"},

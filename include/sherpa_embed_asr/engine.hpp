@@ -290,6 +290,8 @@ class Engine {
   void FlushChannel(ChannelState& ch, double sr);
   bool SetupChannels(int32_t n_ch);
   void GateFrames();
+  bool PushGated();
+  void FlushChannelInput();
   int32_t job_channel_ = -1; /* channel of the job being finalized (WorkLock); -1 = single-channel path */
   bool ContinuesAcrossVadCut() const;
   void EmitTurns(const std::vector<TurnEventNative>& evs);

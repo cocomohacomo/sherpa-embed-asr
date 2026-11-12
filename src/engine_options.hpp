@@ -109,6 +109,7 @@ struct EngineOptionsNative {
   double channel_hold_sec{};   /* gate held open after the own voice */
   double channel_min_share{};  /* drop a final with less own voice than this */
   std::string channel_speakers{}; /* comma-separated speaker ids (default ch_0, ch_1, ...) */
+  bool channel_xtc{};            /* cross-talk cancellation before the gate (crosstalk.hpp) */
   /* "ngram" = light correction (no LFM, docs/LIGHT_CORRECTION.md), "lfm" = LFM2.5 */
   std::string correction_lm{};
   double correction_ngram_surprisal{}; /* light: flag on n-gram surprisal (nats per char) */

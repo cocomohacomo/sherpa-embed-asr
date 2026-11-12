@@ -15,6 +15,7 @@
 #include "engine_options.hpp"
 #include "finalize_split.hpp"
 #include "stream_cuts.hpp"
+#include "crosstalk.hpp"
 #include "llm_context.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/voiceprint.hpp"
@@ -164,32 +165,17 @@ struct StreamState {
 };
 
 /* Own-voice gate of one channel (input_mode=separate): 10 ms frames. The
- * channel passes while its level is channel_gate_db above what the other
- * channels leak into it (their max over the last 300 ms + the learned
- * leak gain from each) and 15 dB above its own noise floor (+
+ * channel passes while Impl::gate_det (OwnVoiceDetector, margin
+ * channel_gate_db, 300 ms envelope) says it carries its own speaker (+
  * channel_hold_sec, 30 ms ramps); else it is muted before the VAD and the
- * recognizer. The leak gains are learned from frames where one channel is
- * clearly the loudest (median of the level differences), so microphones
- * with other gains and quieter voices are handled. */
+ * recognizer. */
 struct ChannelGate {
   static constexpr int32_t kFrame = 160;   /* 10 ms */
   static constexpr int32_t kEnvFrames = 31; /* 300 ms (+ this frame) */
-  std::vector<float> pending;              /* raw samples short of a frame */
-  float recent[kEnvFrames] = {};           /* this channel's last levels (dB) */
-  int32_t recent_pos = 0;
-  float recent_max = -120.f;
-  std::vector<float> floor_hist;           /* levels for the noise floor (10 s) */
-  size_t floor_pos = 0;
-  float floor_db = 0.f;
-  bool floor_set = false;
+  std::vector<float> pending;              /* samples short of a frame */
   int64_t frames = 0;                      /* frames processed this stream */
   int32_t hold = 0;
   float gain = 0.f;
-  /* leak[j]: level of channel j's speaker in this channel, relative to
-   * channel j (dB); samples for its median */
-  std::vector<float> leak;
-  std::vector<std::vector<float>> leak_samples;
-  std::vector<size_t> leak_pos;
   uint32_t dither = 22222u;
   /* per-frame history for the own-voice share of a final (FinalizeSpan) */
   int64_t hist_from = 0;
@@ -250,6 +236,9 @@ struct Engine::Impl {
   int64_t ring_capacity = 0;
   std::vector<float> mix_buf;       /* input_mode=mix: the channels' mean */
   std::vector<std::vector<float>> gated; /* separate: gated output per channel, reused */
+  CrosstalkCanceller xtc;           /* separate + channel_xtc */
+  OwnVoiceDetector gate_det;        /* the gate's own-voice decisions (after xtc) */
+  std::vector<std::vector<float>> xtc_out;
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   SherpaOnnxVadModelConfig vad_config{};
   float vad_buffer_sec = 30.f;

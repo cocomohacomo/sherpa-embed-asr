@@ -189,6 +189,10 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     return false;
   }
   if (async_ && WorkerFailed()) return false; /* python: raised from submit() */
+  if (impl_->separate) {
+    SetLastError("PushPcm: the stream has several channels (push_pcm_channels); reset or flush first");
+    return false;
+  }
   if (!stream_open_) OpenStream(num_samples);
   return PushChannel(impl_->Ch(0), samples, num_samples);
 #endif
@@ -406,6 +410,7 @@ void Engine::FlushChannel(ChannelState& ch, double sr) {
 bool Engine::Flush() {
   if (!impl_) return false;
   const double sr = kSampleRate;
+  FlushChannelInput();
   for (auto& c : impl_->channels) FlushChannel(*c, sr);
   const bool ok = Drain();
   /* the text worker: every final's 正文 / correction is out (and in the

@@ -230,6 +230,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `input.channel_gate_db` | — | channel_gate_db | `6.0` |
 | `input.channel_hold_sec` | — | channel_hold_sec | `0.15` |
 | `input.channel_min_share` | — | channel_min_share | `0.2` |
+| `input.channel_xtc` | — | channel_xtc | `true` |
 | `input.channel_speakers` | — | channel_speakers | `""` |
 | `audio.notch` | — | audio_notch | `false` |
 | `correction.lm` | — | correction_lm | `ngram` |

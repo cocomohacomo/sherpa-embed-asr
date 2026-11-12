@@ -123,6 +123,8 @@ class MultichannelTests(unittest.TestCase):
             eng.push_pcm_channels(x[:16000])
             with self.assertRaises(RuntimeError):
                 eng.push_pcm_channels(np.stack([self.ch0, self.ch1, self.ch1], axis=1)[16000:32000])
+            with self.assertRaises(RuntimeError):  # one channel in the middle of a multichannel stream
+                eng.push_pcm(self.ch0[16000:32000])
             eng.reset()
             # after a reset another channel count (here one: today's path) is fine
             eng.push_pcm(self.ch0[:32000])

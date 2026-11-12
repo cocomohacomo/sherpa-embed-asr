@@ -32,24 +32,6 @@ float FrameDb(const float* x, int32_t n) {
   return static_cast<float>(10.0 * std::log10(e / std::max(1, n) + 1e-12));
 }
 
-/* 10th percentile of the channel's levels over the last 10 s: its noise floor */
-void UpdateFloor(ChannelGate& g, float db) {
-  constexpr size_t kHist = 1000;
-  if (g.floor_hist.size() < kHist) {
-    g.floor_hist.push_back(db);
-  } else {
-    g.floor_hist[g.floor_pos] = db;
-    g.floor_pos = (g.floor_pos + 1) % kHist;
-  }
-  if (!g.floor_set || g.frames % 25 == 0) {
-    std::vector<float> v = g.floor_hist;
-    const size_t k = v.size() / 10;
-    std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(k), v.end());
-    g.floor_db = v[k];
-    g.floor_set = true;
-  }
-}
-
 }  // namespace
 
 bool Engine::SetupChannels(int32_t n_ch) {
@@ -78,6 +60,10 @@ bool Engine::SetupChannels(int32_t n_ch) {
     c.gate.Clear();
   }
   impl_->gated.assign(static_cast<size_t>(n_ch), {});
+  impl_->xtc_out.assign(static_cast<size_t>(n_ch), {});
+  impl_->gate_det.Init(n_ch, ChannelGate::kEnvFrames, 100);
+  if (impl_->opt.channel_xtc) impl_->xtc.Init(n_ch, 32, 0.3f, static_cast<float>(impl_->opt.channel_gate_db));
+  else impl_->xtc = CrosstalkCanceller{};
   impl_->separate = true;
   return true;
 #else
@@ -115,6 +101,10 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
   }
   if (async_ && WorkerFailed()) return false;
   if (!impl_->separate) {
+    if (stream_open_) { /* the worker may still finalize this stream's channel 0 */
+      SetLastError("PushChannels: the stream started with push_pcm; reset or flush first");
+      return false;
+    }
     if (!SetupChannels(n_ch)) return false;
   } else if (static_cast<int32_t>(impl_->gated.size()) != n_ch) {
     SetLastError("PushChannels: the channel count changed (" + std::to_string(impl_->gated.size()) + " -> " +
@@ -122,19 +112,49 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
     return false;
   }
   if (!stream_open_) OpenStream(n);
-  for (int32_t k = 0; k < n_ch; ++k) {
-    auto& p = impl_->Ch(static_cast<size_t>(k)).gate.pending;
-    p.insert(p.end(), channels[k], channels[k] + n);
+  if (impl_->xtc.Active()) {
+    /* cross-talk cancellation first: the gate then sees far less leak */
+    impl_->xtc.Push(channels, n, &impl_->xtc_out);
+    for (int32_t k = 0; k < n_ch; ++k) {
+      auto& p = impl_->Ch(static_cast<size_t>(k)).gate.pending;
+      auto& o = impl_->xtc_out[static_cast<size_t>(k)];
+      p.insert(p.end(), o.begin(), o.end());
+      o.clear();
+    }
+  } else {
+    for (int32_t k = 0; k < n_ch; ++k) {
+      auto& p = impl_->Ch(static_cast<size_t>(k)).gate.pending;
+      p.insert(p.end(), channels[k], channels[k] + n);
+    }
   }
   GateFrames();
-  for (int32_t k = 0; k < n_ch; ++k) {
-    auto& out = impl_->gated[static_cast<size_t>(k)];
+  return PushGated();
+#endif
+}
+
+bool Engine::PushGated() {
+  for (size_t k = 0; k < impl_->gated.size(); ++k) {
+    auto& out = impl_->gated[k];
     if (out.empty()) continue;
-    if (!PushChannel(impl_->Ch(static_cast<size_t>(k)), out.data(), static_cast<int32_t>(out.size()))) return false;
+    if (!PushChannel(impl_->Ch(k), out.data(), static_cast<int32_t>(out.size()))) return false;
     out.clear();
   }
   return true;
-#endif
+}
+
+/* Flush: the canceller's held tail through the gate (the rest of a frame
+ * is pushed by FlushChannel). */
+void Engine::FlushChannelInput() {
+  if (!impl_->separate || !impl_->xtc.Active()) return;
+  impl_->xtc.Flush(&impl_->xtc_out);
+  for (size_t k = 0; k < impl_->gated.size(); ++k) {
+    auto& p = impl_->Ch(k).gate.pending;
+    auto& o = impl_->xtc_out[k];
+    p.insert(p.end(), o.begin(), o.end());
+    o.clear();
+  }
+  GateFrames();
+  PushGated();
 }
 
 /* Whole 10 ms frames of every channel's pending input -> impl_->gated. */
@@ -150,58 +170,13 @@ void Engine::GateFrames() {
   const int32_t hang = std::max(0, static_cast<int32_t>(std::lround(impl_->opt.channel_hold_sec * 100.0)));
   const float ramp = 1.f / (3.f * F); /* 30 ms from closed to open */
   std::vector<float> db(C);
-  constexpr float kLeakInit = -9.f; /* before learning: about the fixed 3 dB window of the simulation */
-  constexpr size_t kLeakHist = 2000;
-  for (size_t k = 0; k < C; ++k) {
-    ChannelGate& g = impl_->Ch(k).gate;
-    if (g.leak.size() != C) {
-      g.leak.assign(C, kLeakInit);
-      g.leak_samples.assign(C, {});
-      g.leak_pos.assign(C, 0);
-    }
-  }
+  std::vector<uint8_t> own_flags(C);
   for (size_t f = 0; f < frames; ++f) {
+    for (size_t k = 0; k < C; ++k) db[k] = FrameDb(impl_->Ch(k).gate.pending.data() + f * F, F);
+    impl_->gate_det.Update(db.data(), delta, own_flags.data());
     for (size_t k = 0; k < C; ++k) {
       ChannelGate& g = impl_->Ch(k).gate;
-      db[k] = FrameDb(g.pending.data() + f * F, F);
-      g.recent[g.recent_pos] = db[k];
-      g.recent_pos = (g.recent_pos + 1) % ChannelGate::kEnvFrames;
-      g.recent_max = *std::max_element(std::begin(g.recent), std::end(g.recent));
-      UpdateFloor(g, db[k]);
-    }
-    /* leak learning: the loudest channel, clearly speaking -> what the
-     * others hear of it */
-    size_t top = 0;
-    for (size_t k = 1; k < C; ++k)
-      if (db[k] > db[top]) top = k;
-    {
-      const ChannelGate& gt = impl_->Ch(top).gate;
-      if (gt.floor_set && db[top] > gt.floor_db + 25.f) {
-        for (size_t k = 0; k < C; ++k) {
-          if (k == top) continue;
-          ChannelGate& g = impl_->Ch(k).gate;
-          auto& v = g.leak_samples[top];
-          const float d = std::min(0.f, db[k] - db[top]);
-          if (v.size() < kLeakHist) {
-            v.push_back(d);
-          } else {
-            v[g.leak_pos[top]] = d;
-            g.leak_pos[top] = (g.leak_pos[top] + 1) % kLeakHist;
-          }
-          if (v.size() >= 100 && v.size() % 20 == 0) {
-            std::vector<float> m = v;
-            std::nth_element(m.begin(), m.begin() + static_cast<std::ptrdiff_t>(m.size() / 2), m.end());
-            g.leak[top] = std::max(-40.f, m[m.size() / 2]);
-          }
-        }
-      }
-    }
-    for (size_t k = 0; k < C; ++k) {
-      ChannelGate& g = impl_->Ch(k).gate;
-      float expect = -120.f; /* the others' voices as heard in this channel */
-      for (size_t j = 0; j < C; ++j)
-        if (j != k) expect = std::max(expect, impl_->Ch(j).gate.recent_max + g.leak[j]);
-      const bool own = db[k] >= expect + delta && db[k] > g.floor_db + 15.f;
+      const bool own = own_flags[k] != 0;
       if (own) {
         g.hold = hang;
       } else if (g.hold > 0) {
