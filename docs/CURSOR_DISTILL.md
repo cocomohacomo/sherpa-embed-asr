@@ -134,6 +134,19 @@ python scripts/distill/evaluate.py \
 
 ## 6. 学習
 
+### 6-0. 2 回目の試運転の前に（2026-11-12 の 1 回目の結果を受けて）
+
+1 回目（[real_machine/DISTILL_RESULT_20261112_hacomo-DAIV-DQZ510.md](real_machine/DISTILL_RESULT_20261112_hacomo-DAIV-DQZ510.md)）は、
+学習率 3e-4 / 1e-4 のどちらも step 850 で損失が NaN になった。学習率で変わらないので、fp16（autocast）か特定のバッチが原因とみて、`train.py` を直した:
+
+- **fp16 は既定で使わない**（`--amp` で使う）。CAM++ の統計プーリングの平方根が fp16 で負になりうる。GTX 1060（Pascal）は fp16 がむしろ遅い。
+- 損失が NaN / inf のバッチは**更新しない**で飛ばす（ログに `non-finite loss` と出る）。20 回続いたら止まる（`--max-bad-steps`）。
+- ほぼ無音の窓（RMS 3e-3 以下）は別の位置を取り直す。
+
+`git pull origin claude/modest-hypatia-939e4o` で取り込み、`runs/trial` を別名に退避してから 6-1 をやり直す。
+1 回目の速さ（8.1 秒/step、40,000 ステップで約 90 時間）は fp16 が遅かった可能性があるので、2 回目の s/step を報告に書く。
+fp32 でも 1 ステップ 4 秒を超えるなら、6-2 は `--steps 15000 --w-crop 0`（先生の順伝播を 1 回に減らす）にする。
+
 ### 6-1. 試運転（約 2,000 ステップ）
 
 ```bash
@@ -145,7 +158,7 @@ python scripts/distill/train.py \
 
 確認すること（報告に書く）:
 
-- 最初に `procrustes on N windows: cos(student, teacher) 0.0x -> 0.8〜0.9` が出る。
+- 最初に `procrustes on N windows: cos(student, teacher) 0.0x -> 0.7〜0.9` が出る（1 回目は 0.727）。
 - `step ... s/step` の速さ。`nvidia-smi` で GPU 使用率を見る。50% 未満なら特徴量作り（CPU）が律速なので `--workers` を増やす。
 - `valid` の行: `sep_1.5s`（JVS の 1.5 秒片）が step 0（学習前の CAM++）から**下がり続けていないこと**。
   `teacher_cos_1.5s` は最初の数百ステップで下がることがある（開発機の試運転で 0.47 → 0.31。回転の初期値はきれいな音で合わせたため）。2,000 ステップまでに持ち直して上がっていくこと。
@@ -154,7 +167,8 @@ python scripts/distill/train.py \
 |---|---|
 | `sep_1.5s` が上がる、または横ばいで `teacher_cos_1.5s` が上がる | 6-2 へ |
 | `sep_1.5s` が 0.02 以上下がり続ける | `--lr 1e-4` で試運転をやり直す。それでも下がるなら `--lr 5e-5`。どれも下がるなら止まって報告 |
-| `nan` が出る | `--lr 1e-4` でやり直す。続くなら止まって報告 |
+| `non-finite loss` が時々出る（続かない） | そのまま続ける。何ステップ目に何回出たかを報告に書く |
+| `non-finite loss` が続いて止まる | `--lr 1e-4` でやり直す。それでも止まるなら、止まった step と直前のログを報告して止まる |
 | GPU メモリ不足 | `--batch 64` |
 | `teacher_cos_1.5s` が 2,000 ステップでも step 0 より低い | `--train-bn` で試運転をやり直して比べる（BatchNorm の統計を学習データに合わせる） |
 
