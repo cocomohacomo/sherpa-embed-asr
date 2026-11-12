@@ -636,11 +636,13 @@ function speakerBadge(s) {
   const [t0, t1] = speechSpan(s);
   const held = isPending(t0, t1);
   const status = held ? "pending" : (s.speaker_status || (s.speaker_enrolled ? "identified" : ""));
-  const label = held ? (s.speaker_name || s.speaker || "保留") : (s.speaker_name || s.speaker || "話者なし");
+  const label = held ? (s.speaker_name || s.speaker || "保留")
+    : (s.speaker_name || channelLabel(s.speaker) || s.speaker || "話者なし");
   const cls = status === "identified" || s.speaker_enrolled ? "spk identified"
     : status === "pending" ? "spk pending"
     : (status ? "spk unknown" : "spk");
-  const title = status ? `${status}${s.speaker_confidence != null ? " " + Number(s.speaker_confidence).toFixed(2) : ""}` : "";
+  const title = status ? `${status}${s.speaker_confidence != null ? " " + Number(s.speaker_confidence).toFixed(2) : ""}`
+    : (channelLabel(s.speaker) ? `${s.speaker}（話者ごとのマイク）` : "");
   const node = el("span", {class: cls, title}, label);
   // a name the user gave (rename): no voiceprint status next to it
   const userNamed = !s.speaker_enrolled && status !== "identified" && label && !/^spk_\d+$/.test(label) && label !== "話者なし";
@@ -674,7 +676,13 @@ function suggestedTerm(x, raw) {
   const mid = to.slice(i, to.length - j).replace(/^[、。？！\s]+|[、。？！\s]+$/g, "");
   return mid.length >= 2 && mid.length <= 12 ? mid : "";
 }
-function textParts(s, textMode) {
+// Suggestion lists the user opened, by line (kept across redraws).
+const openSuggestions = new Set();
+// The line's text, then its marks in one piece that never wraps on its own
+// (edit, 補正, 提案 N, extras such as （重なり） / N 区間), then — when opened —
+// the suggestions as a block under the line. A <details> here broke the line
+// after it in Chromium even with display: inline.
+function textParts(s, textMode, extras = [], key = "") {
   const text = shownText(s, textMode);
   const raw = s.raw_text === undefined || s.raw_text === null ? s.text : s.raw_text;
   const out = [];
@@ -685,13 +693,16 @@ function textParts(s, textMode) {
     const tip = [textMode !== "raw" && raw !== text ? "原文: " + raw : "", "ダブルクリックで直せます（直した語は用語に追加）"].filter(Boolean).join("\n");
     out.push(el("span", {class: "txt" + (edited ? " edited" : ""), title: tip}, text));
   }
-  out.push(el("button", {type: "button", class: "edit-btn", title: "この文を直す（直した語は用語に追加）", "aria-label": "この文を直す"}, "✎"));
-  if (s.corrected) out.push(el("span", {class: "tag", title: "文脈補正で直しました"}, "補正"));
+  const tail = el("span", {class: "seg-tail"},
+    el("button", {type: "button", class: "edit-btn", title: "この文を直す（直した語は用語に追加）", "aria-label": "この文を直す"}, "✎"));
+  if (s.corrected) tail.append(el("span", {class: "tag", title: "文脈補正で直しました"}, "補正"));
   const items = s.suggestions || [];
+  let list = null;
   if (items.length) {
-    // collapsed: the number only; open it to see them and take a word as a hotword
-    const box = el("details", {class: "sugg-box"},
-      el("summary", {title: "決めきれなかったため自動では直していない候補"}, `提案 ${items.length}`));
+    const open = openSuggestions.has(key);
+    tail.append(el("button", {type: "button", class: "sugg-toggle", "aria-expanded": open ? "true" : "false",
+      title: "決めきれなかったため自動では直していない候補（クリックで開閉）"}, `提案 ${items.length} ${open ? "▴" : "▾"}`));
+    list = el("div", {class: "sugg-list" + (open ? " open" : "")});
     const offered = new Set();
     for (const x of items) {
       const line = el("span", {class: "sugg-item"}, x.kind === "correction"
@@ -703,10 +714,12 @@ function textParts(s, textMode) {
         line.append(el("button", {type: "button", class: "hw-take", "data-hw": term,
           title: `「${term}」を用語に追加して、次の確定から認識しやすくします`}, `＋「${term}」を用語に`));
       }
-      box.append(line);
+      list.append(line);
     }
-    out.push(box);
   }
+  for (const x of extras) if (x) tail.append(x);
+  out.push(tail);
+  if (list) out.push(list);
   return out;
 }
 // Which speaker each line showed at the last render, per transcript box: a line
@@ -731,7 +744,7 @@ function segmentLine(s, textMode, boxId) {
     "data-parts": JSON.stringify([{t0, t1, text: shownText(s, textMode) || ""}])},
     el("span", {class: "time"}, `${clock(s.start)} – ${clock(s.end)}`),
     speakerBadge(s),
-    ...textParts(s, textMode), s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null);
+    ...textParts(s, textMode, [s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null], spanKey(t0, t1)));
 }
 function turnLine(t, open, textMode, boxId) {
   const parts = (t.parts || []).length;
@@ -746,8 +759,8 @@ function turnLine(t, open, textMode, boxId) {
     }))},
     el("span", {class: "time"}, `${clock(t.start)} – ${clock(t.end)}`),
     speakerBadge(t),
-    ...textParts(t, textMode), t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
-    parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null);
+    ...textParts(t, textMode, [t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
+      parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null], spanKey(t0, t1)));
 }
 function fillTranscript(box, segments, turns, mode, openFrom) {
   if (box.dataset.editing === "1") {
@@ -781,7 +794,20 @@ function bindTranscriptClicks(id) {
     if (event.target.closest(".editor")) return;
     const take = event.target.closest("[data-hw]");
     if (take) { event.stopPropagation(); hotwordAdd([take.dataset.hw]); return; }
-    if (event.target.closest("summary")) return;
+    const toggle = event.target.closest(".sugg-toggle");
+    if (toggle) {
+      event.stopPropagation();
+      const row = toggle.closest(".seg");
+      const list = row && row.querySelector(".sugg-list");
+      if (!list) return;
+      const key = spanKey(Number(row.dataset.t0), Number(row.dataset.t1));
+      const open = !list.classList.contains("open");
+      list.classList.toggle("open", open);
+      if (open) openSuggestions.add(key); else openSuggestions.delete(key);
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      toggle.textContent = toggle.textContent.replace(/[▴▾]$/, open ? "▴" : "▾");
+      return;
+    }
     const pen = event.target.closest(".edit-btn");
     if (pen) { event.stopPropagation(); startEdit(box, pen.closest(".seg")); return; }
     pick(event.target.closest(".seg"));
@@ -824,7 +850,7 @@ function labeledSelection() {
 }
 function patchPickBars() {
   const selected = selectedSeg
-    ? `選択 ${clock(selectedSeg.t0)}–${clock(selectedSeg.t1)} ${selectedSeg.speaker || ""}`
+    ? `選択 ${clock(selectedSeg.t0)}–${clock(selectedSeg.t1)} ${selectedSeg.speaker && /^ch_\d+$/.test(selectedSeg.speaker) ? channelLabel(selectedSeg.speaker) : (selectedSeg.speaker || "")}`
     : "文字起こしの行をクリックすると、ここに名前を付けられます。";
   document.querySelectorAll(".pick-status").forEach((node) => { node.textContent = selected; });
   const labeled = labeledSelection();
@@ -1077,7 +1103,7 @@ function startEdit(box, row) {
     el("div", {class: "row"}, save, cancel,
       el("label", {class: "muted", title: "漢字・カタカナ・英数字の語で、直した部分を含むものを用語に追加します"}, learn, " 直した語を用語に追加"),
       el("span", {class: "muted"}, "Enter で保存・Esc で取り消し（改行は Shift+Enter）")));
-  row.querySelectorAll(".txt, .edit-btn, .sugg-box, .tag").forEach((n) => n.remove());
+  row.querySelectorAll(".txt, .seg-tail, .sugg-list, .dropped").forEach((n) => n.remove());
   row.append(editor);
   areas[0].focus();
   const done = () => endEdit(box);
@@ -1125,9 +1151,18 @@ function selectedEngineId() {
   const hit = fbSpeakers.find((x) => x.label === selectedSeg.speaker || x.name === selectedSeg.speaker || x.id === selectedSeg.speaker);
   return hit ? hit.id : "";
 }
+// input_mode=separate: the speaker is the microphone (ch_0, ch_1, ...;
+// docs/MULTICHANNEL_PLAN.md). Shown as マイク 1, 2, ... until named.
+function channelLabel(id) {
+  const m = /^ch_(\d+)$/.exec(String(id || ""));
+  return m ? `マイク ${Number(m[1]) + 1}` : "";
+}
+function channelSpeakers() {
+  return fbSpeakers.length > 0 && fbSpeakers.every((x) => /^ch_\d+$/.test(x.id));
+}
 function fbLabel(x) {
   const m = Math.floor((x.seconds || 0) / 60), sec = Math.round((x.seconds || 0) % 60);
-  return `${x.label || x.id}（${m}:${String(sec).padStart(2, "0")}）`;
+  return `${x.name || channelLabel(x.id) || x.label || x.id}（${m}:${String(sec).padStart(2, "0")}）`;
 }
 function patchFeedback() {
   const eid = selectedEngineId();
@@ -1147,12 +1182,23 @@ function patchFeedback() {
     if (document.activeElement !== field) field.value = me ? (me.name || "") : "";
   });
   const noSel = !selectedSeg || !eid;
+  // speakers = microphones: a line cannot move to another microphone, and two
+  // microphones are never one person; only the name can change
+  const channels = channelSpeakers();
+  const relabelBox = $("file-relabel-box"); // re-clustering does not apply to microphones
+  if (relabelBox) relabelBox.classList.toggle("hidden", channels);
+  document.querySelectorAll(".fb-move, .fb-merge").forEach((sel) => {
+    const row = sel.closest(".row");
+    if (row) row.classList.toggle("hidden", channels);
+  });
   document.querySelectorAll("[data-fb]").forEach((btn) => {
     const act = btn.dataset.fb;
     btn.disabled = noSel || (act === "merge" && !others.length);
   });
   document.querySelectorAll(".fb-speakers").forEach((n) => {
-    n.textContent = fbSpeakers.length ? "話者: " + fbSpeakers.map(fbLabel).join("、") : "";
+    n.textContent = !fbSpeakers.length ? ""
+      : (channels ? "話者ごとのマイクで分けています（移す・まとめるは不要）。名前だけ付けられます。話者: " : "話者: ")
+        + fbSpeakers.map(fbLabel).join("、");
   });
 }
 async function refreshSpeakers() {

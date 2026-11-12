@@ -132,7 +132,7 @@ code { font-size: 12px; word-break: break-all; }
 .chip button { border: 0; background: none; padding: 0 4px; cursor: pointer; color: var(--muted); }
 .chip.pending { border-style: dashed; }
 .chip.rejected { color: var(--warn); text-decoration: line-through; }
-.sugg-box button.hw-take { margin-left: 4px; font-size: 12px; padding: 0 6px; }
+.sugg-list button.hw-take { margin-left: 4px; font-size: 12px; padding: 0 6px; }
 @keyframes spk-flash { from { background: var(--warn-bg, #fff3cd); } to { background: transparent; } }
 .seg.spk-changed .spk { animation: spk-flash 3s ease-out; border-radius: 3px; }
 .spk .fixed { font-size: 11px; color: var(--muted); margin-left: 3px; font-weight: normal; }
@@ -141,14 +141,19 @@ code { font-size: 12px; word-break: break-all; }
 #notice-toast { position: sticky; top: 52px; z-index: 3; display: flex; gap: 10px; align-items: center; }
 .notice.ok { background: var(--ok-bg); color: var(--ok); }
 .notice.ok button { margin-left: auto; }
-.seg .edit-btn { visibility: hidden; border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 4px; }
-.seg:hover .edit-btn, .seg:focus-within .edit-btn { visibility: visible; }
+/* always there (faint) so the marks after it do not leave a gap; full on hover */
+.seg .edit-btn { border: 0; background: none; cursor: pointer; color: var(--muted); padding: 0 4px; opacity: 0.35; }
+.seg:hover .edit-btn, .seg:focus-within .edit-btn { opacity: 1; }
 .seg .txt.edited { text-decoration: underline dotted var(--muted); }
 .seg .editor { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; }
 .seg .editor textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 4px 6px; resize: vertical; }
 .seg .editor .row { gap: 8px; }
-details.sugg-box { display: inline; margin-left: 6px; font-size: 12px; }
-details.sugg-box > summary { display: inline; cursor: pointer; color: var(--muted); list-style: none; }
-details.sugg-box > summary::-webkit-details-marker { display: none; }
-details.sugg-box[open] { display: block; margin: 2px 0 0 0; }
-details.sugg-box .sugg-item { display: block; color: var(--warn); }
+/* the marks after a final's text stay together on its last line */
+.seg .seg-tail { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; margin-left: 4px; vertical-align: baseline; }
+.seg .seg-tail .tag, .seg .seg-tail .parts { margin-left: 0; }
+.seg .edit-btn { padding: 0 2px; }
+.seg .sugg-toggle { border: 0; background: none; padding: 0; cursor: pointer; color: var(--muted); font-size: 12px; }
+.seg .sugg-toggle:hover, .seg .sugg-toggle[aria-expanded="true"] { color: var(--warn); }
+.seg .sugg-list { display: none; margin: 2px 0 0 0; font-size: 12px; }
+.seg .sugg-list.open { display: block; }
+.seg .sugg-list .sugg-item { display: block; color: var(--warn); }
