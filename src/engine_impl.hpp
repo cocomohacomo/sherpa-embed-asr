@@ -163,11 +163,39 @@ struct StreamState {
   std::chrono::steady_clock::time_point partial_clock{};
 };
 
-struct Engine::Impl : StreamState {
+/* One input channel (docs/MULTICHANNEL_PLAN.md stage 1): its position state,
+ * conditioner, ring and VAD. A single microphone is channel 0; the
+ * recognizer, queue, diarizer, transcript and hotwords stay shared. */
+struct ChannelState : StreamState {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  const SherpaOnnxVoiceActivityDetector* vad = nullptr;
+#endif
+  PcmRingNative ring;
+  AudioConditioner conditioner;     /* before the ring (VAD, ASR, diarization) */
+  std::vector<float> conditioned;   /* push buffer, reused */
+  /* split mode: the VAD hears its own feed (gain, extra high-pass); samples
+   * from vad_fed on, not yet given to the VAD */
+  bool vad_split = false;
+  std::vector<float> vad_feed, vad_pending;
+  AudioConditioningStats audio_stats; /* copied after each push (Impl::audio_stats_mu) */
+  ChannelState() = default;
+  ChannelState(const ChannelState&) = delete;
+  ChannelState& operator=(const ChannelState&) = delete;
+  ~ChannelState() {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    if (vad) SherpaOnnxDestroyVoiceActivityDetector(vad);
+#endif
+  }
+};
+
+struct Engine::Impl {
+  Impl() { channels.push_back(std::make_unique<ChannelState>()); }
+  std::vector<std::unique_ptr<ChannelState>> channels;
+  ChannelState& Ch(size_t i) { return *channels[i]; }
+  const ChannelState& Ch(size_t i) const { return *channels[i]; }
   /* AsrConfig strings read from config=<json> (config points into these) */
   std::map<std::string, std::string> owned_config;
 #if SHERPA_EMBED_ASR_HAS_SHERPA
-  const SherpaOnnxVoiceActivityDetector* vad = nullptr;
   const SherpaOnnxOfflineRecognizer* recognizer = nullptr; /* the one Init made (null once wrapped) */
   /* The recognizer finals decode with. Shared so a swap (greedy -> beam search
    * when the host adds hotwords during the session) never frees one a
@@ -204,15 +232,7 @@ struct Engine::Impl : StreamState {
   AsrConfig config{};
   EngineOptionsNative opt;
   std::string root, model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
-  PcmRingNative ring;
-  AudioConditioner conditioner;     /* before the ring (VAD, ASR, diarization) */
-  std::vector<float> conditioned;   /* push buffer, reused */
-  /* split mode: the VAD hears its own feed (gain, extra high-pass); samples
-   * from vad_fed on, not yet given to the VAD */
-  bool vad_split = false;
-  std::vector<float> vad_feed, vad_pending;
-  mutable std::mutex audio_stats_mu; /* conditioner stats, copied after each push for StatsSnapshot */
-  AudioConditioningStats audio_stats;
+  mutable std::mutex audio_stats_mu; /* channels' conditioner stats, for StatsSnapshot */
   float rtf_warn = 1.2f;
   SpeakerTurnMergerNative merger;
   PunctModelNative punct;

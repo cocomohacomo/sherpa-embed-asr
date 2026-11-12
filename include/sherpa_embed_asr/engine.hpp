@@ -30,6 +30,7 @@
 namespace sherpa_embed_asr {
 
 struct TurnEventNative;
+struct ChannelState; /* one input channel (engine_impl.hpp) */
 
 struct EngineStats {
   double audio_sec_total = 0.0;
@@ -85,7 +86,7 @@ struct EngineStats {
 /*
  * Threads (parallel_workers != 1):
  *  - push thread (push_pcm's caller): VAD, partials, the commit policies
- *    (early / turn / sentence) and Impl's StreamState. The turn-cut search
+ *    (early / turn / sentence) and the channels' state (ChannelState). The turn-cut search
  *    stays here because a cut moves the stream position at once; it only
  *    reads the diarizer (const) and its EmbedCache (locked).
  *  - ASR pool (pool_size_ threads): RunAsr on queued utterances, nothing else.
@@ -243,13 +244,13 @@ class Engine {
   void EmitRelabel(const std::vector<RelabelSegment>& segs, const char* kind);
   std::string ev_rel_names_; /* speaker_name of relabel events (packed) */
   TranscriptNative transcript_;
-  void DecodePartial(const std::vector<float>& pcm, double t0, double t1, int64_t origin);
-  void MaybeSentenceCommit(int64_t end);
-  void MaybeTurnCommit(int64_t end);
-  int64_t TakePreroll(int64_t start);
+  void DecodePartial(ChannelState& ch, const std::vector<float>& pcm, double t0, double t1, int64_t origin);
+  void MaybeSentenceCommit(ChannelState& ch, int64_t end);
+  void MaybeTurnCommit(ChannelState& ch, int64_t end);
+  int64_t TakePreroll(ChannelState& ch, int64_t start);
   /* cut_end: the utterance stops at a commit cut (speech continues), not a
    * pause — no forced sentence-end mark (python _finalize_span cut_end). */
-  void FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_start,
+  void FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end, int64_t pad_start,
                     int64_t pad_end, const std::vector<float>* fallback,
                     bool cut_end = false);
   void FinalizeAudio(const std::vector<float>& audio, double audio_t0,
@@ -276,9 +277,11 @@ class Engine {
    * *max_gap = longest stretch without a token (s, from the audio start). */
   std::string RunAsrOnce(const float* audio, int32_t n, double lead_sec, double tail_sec, double* wall_sec,
                          std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* max_gap);
-  void MaybeEarlyCommit(int64_t end);
+  void MaybeEarlyCommit(ChannelState& ch, int64_t end);
   /* Forced VAD cut at max_speech_sec (python _limit_vad_segment). */
-  void LimitVadSegment(bool detected);
+  void LimitVadSegment(ChannelState& ch, bool detected);
+  bool PushChannel(ChannelState& ch, const float* samples, int32_t num_samples);
+  void FlushChannel(ChannelState& ch, double sr);
   bool ContinuesAcrossVadCut() const;
   void EmitTurns(const std::vector<TurnEventNative>& evs);
   void FillIdentity(AsrEvent* ev, double t0, double t1, const std::string& spk);

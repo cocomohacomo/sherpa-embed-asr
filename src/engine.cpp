@@ -59,7 +59,10 @@ Engine::~Engine() {
   }
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   if (impl_) {
-    if (impl_->vad) SherpaOnnxDestroyVoiceActivityDetector(impl_->vad);
+    for (auto& c : impl_->channels) {
+      if (c->vad) SherpaOnnxDestroyVoiceActivityDetector(c->vad);
+      c->vad = nullptr;
+    }
     if (impl_->asr_builder.joinable()) impl_->asr_builder.join();
     impl_->asr.reset();
     if (impl_->recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
@@ -257,8 +260,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     ap.notch = impl_->opt.audio_notch;
     ap.vad_hpf_hz = std::max(0.0, impl_->opt.audio_vad_hpf_hz);
     ap.asr_filter = impl_->opt.audio_asr_filter;
-    impl_->conditioner.Init(ap);
-    impl_->vad_split = impl_->opt.audio_gain_scope == "vad" || ap.vad_hpf_hz > 0 || !ap.asr_filter;
+    impl_->Ch(0).conditioner.Init(ap);
+    impl_->Ch(0).vad_split = impl_->opt.audio_gain_scope == "vad" || ap.vad_hpf_hz > 0 || !ap.asr_filter;
   }
   queue_.Configure(
       async_ ? pool_size_ : 0, 32,
@@ -296,7 +299,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   double longest = max_speech;
   if (impl_->opt.early_commit_sec > 0.0 && impl_->opt.early_commit_force_factor > 0.0)
     longest = std::max(longest, impl_->opt.early_commit_force_factor * impl_->opt.early_commit_sec);
-  impl_->ring.SetCapacity(static_cast<int64_t>(
+  impl_->Ch(0).ring.SetCapacity(static_cast<int64_t>(
       (longest + 2.0 * impl_->opt.speech_pad_sec + 2.0) * kSampleRate));
   impl_->merger = SpeakerTurnMergerNative(impl_->opt.turns);
 
@@ -428,10 +431,11 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     vad_config.num_threads = 1;
     vad_config.debug = config.debug ? 1 : 0;
     vad_config.provider = "cpu";
-    if (impl_->vad) SherpaOnnxDestroyVoiceActivityDetector(impl_->vad);
-    impl_->vad = SherpaOnnxCreateVoiceActivityDetector(
+    ChannelState& ch0 = impl_->Ch(0);
+    if (ch0.vad) SherpaOnnxDestroyVoiceActivityDetector(ch0.vad);
+    ch0.vad = SherpaOnnxCreateVoiceActivityDetector(
         &vad_config, std::max(30.f, max_speech + 10.f));
-    if (!impl_->vad) {
+    if (!ch0.vad) {
       SetLastError("Failed to create Silero VAD");
       return false;
     }
@@ -640,11 +644,11 @@ EngineStats Engine::StatsSnapshot() const {
     out.text_latency_mean_sec = correction_->LatencyMeanSec();
   }
   out.diarization_active = diarizer_ ? 1 : 0;
-  if (impl_ && impl_->conditioner.Enabled()) {
+  if (impl_ && impl_->Ch(0).conditioner.Enabled()) {
     AudioConditioningStats a;
     {
       std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
-      a = impl_->audio_stats;
+      a = impl_->Ch(0).audio_stats;
     }
     out.audio_conditioning = 1;
     out.audio_gain_db = a.gain_db;
