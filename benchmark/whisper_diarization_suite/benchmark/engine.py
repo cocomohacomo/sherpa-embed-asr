@@ -835,6 +835,54 @@ class EngineHost:
             self._event("voiceprint_label", f"声紋を登録しました（{sid}）", "benchmark")
         return result
 
+    # ---- realtime feedback (docs/REALTIME_FEEDBACK.md) -------------------
+    def _feedback(self, method: str, *args: Any) -> dict[str, Any]:
+        """Speaker / hotword corrections on the C++ engine: any time, also while
+        a live session or a file runs (the engine serializes them)."""
+        with self._lock:
+            pipeline = self._ready_pipeline()
+            fn = getattr(pipeline, method, None)
+            if not callable(fn):
+                raise BusyError("この操作に対応していないエンジンです。")
+        try:
+            result = fn(*args)
+        except RuntimeError as exc:
+            raise BusyError(str(exc)) from exc
+        if method != "set_hotwords":
+            with self._lock:
+                run = self._refresh_file_from_pipeline(pipeline)
+                if run is not None:
+                    result["file"] = self._file_voiceprint_payload(run)
+        return result
+
+    def speakers(self) -> dict[str, Any]:
+        pipeline = self._pipeline
+        fn = getattr(pipeline, "speakers", None) if pipeline is not None and pipeline.ready else None
+        return {"speakers": fn() if callable(fn) else []}
+
+    def rename_speaker(self, engine_id: str, name: str) -> dict[str, Any]:
+        if not engine_id:
+            raise ValueError("話者を選んでください。")
+        return self._feedback("rename_speaker", engine_id, name.strip())
+
+    def merge_speakers(self, from_id: str, into_id: str) -> dict[str, Any]:
+        if not from_id or not into_id or from_id == into_id:
+            raise ValueError("まとめる 2 人を選んでください。")
+        return self._feedback("merge_speakers", from_id, into_id)
+
+    def move_segment(self, t0: float, t1: float, into_id: str | None) -> dict[str, Any]:
+        return self._feedback("move_segment", t0, t1, into_id or None)
+
+    def hotwords(self) -> dict[str, Any]:
+        pipeline = self._pipeline
+        fn = getattr(pipeline, "hotwords", None) if pipeline is not None and pipeline.ready else None
+        return fn() if callable(fn) else {"available": False}
+
+    def set_hotwords(self, terms: list[str]) -> dict[str, Any]:
+        if len(terms) > 500:
+            raise ValueError("用語は 500 個までにしてください。")
+        return self._feedback("set_hotwords", [str(t)[:64] for t in terms])
+
     def reject_speaker(
         self, t0: float, t1: float, speaker_id: str
     ) -> dict[str, Any]:

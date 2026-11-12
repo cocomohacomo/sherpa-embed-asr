@@ -28,6 +28,12 @@ class TranscriptSegment:
     speech_t0: float | None = None
     speech_t1: float | None = None
     engine_speaker: str | None = None
+    # realtime feedback (docs/REALTIME_FEEDBACK.md): the engine id at emission
+    # (relabel rows refer to it), how often the shown speaker changed since and
+    # who changed it last ("auto" relabel / "user" correction) for the screen
+    emitted_speaker: str | None = None
+    speaker_rev: int = 0
+    speaker_by: str | None = None
     # text worker (C++ engine): text is the 正文 once it arrived, raw_text the
     # final as recognized; corrected = an applied context correction;
     # suggestions = edits left for the user ({"kind", "from", "to", ...}).

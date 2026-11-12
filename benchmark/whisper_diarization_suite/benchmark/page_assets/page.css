@@ -117,3 +117,19 @@ code { font-size: 12px; word-break: break-all; }
 .tp-row { align-items: flex-start; margin: 4px 0; }
 .tp-row input { margin-top: 3px; }
 .tp-row span { line-height: 1.45; }
+
+/* realtime feedback (docs/REALTIME_FEEDBACK.md) */
+.fb-actions .row { margin-top: 6px; gap: 6px; flex-wrap: wrap; }
+.fb-label { min-width: 5.5em; }
+.fb-speakers { margin-top: 8px; font-size: 12px; }
+.fb-status { margin-top: 4px; min-height: 1.2em; }
+.vp-actions { margin-top: 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 4px 1px 8px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; }
+.chip button { border: 0; background: none; padding: 0 4px; cursor: pointer; color: var(--muted); }
+.chip.pending { border-style: dashed; }
+.chip.rejected { color: var(--warn); text-decoration: line-through; }
+.sugg button.hw-take { margin-left: 4px; font-size: 12px; padding: 0 6px; }
+@keyframes spk-flash { from { background: var(--warn-bg, #fff3cd); } to { background: transparent; } }
+.seg.spk-changed .spk { animation: spk-flash 3s ease-out; border-radius: 3px; }
+.spk .fixed { font-size: 11px; color: var(--muted); margin-left: 3px; font-weight: normal; }

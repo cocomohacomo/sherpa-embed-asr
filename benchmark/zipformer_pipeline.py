@@ -242,6 +242,7 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
         speech_t0=speech_t0,
         speech_t1=speech_t1,
         engine_speaker=engine_spk,
+        emitted_speaker=engine_spk,
         unix_t0=None if ev.get("t0_unix") is None else float(ev["t0_unix"]),
     )
 
@@ -318,10 +319,20 @@ class _SpeakerNames:
 
     def __init__(self) -> None:
         self._map: dict[str, str] = {}
+        self._user: dict[str, str] = {}  # engine id -> name the user gave (rename)
+
+    def set_user(self, names: dict[str, str]) -> None:
+        """Names from the engine's relabel events (they list every named id)."""
+        self._user = {str(k): str(v) for k, v in (names or {}).items() if v}
+
+    def user_named(self, spk: str | None) -> bool:
+        return spk is not None and spk in self._user
 
     def __call__(self, spk: str | None) -> str | None:
         if spk is None:
             return None
+        if spk in self._user:
+            return self._user[spk]
         if not is_anonymous_speaker(spk):
             self._map[spk] = spk
             return spk
@@ -331,26 +342,36 @@ class _SpeakerNames:
         return self._map[spk]
 
 
-def _apply_live_relabel(track: list, relabel: list[dict], names: "_SpeakerNames") -> bool:
+def _apply_live_relabel(track: list, relabel: list[dict], names: "_SpeakerNames", by: str = "auto") -> bool:
     """Rewrite shown segments with a re-labeling (in place): each entry of
-    ``track`` is (segment, engine id at emission, speech t0, speech t1)."""
+    ``track`` is (segment, engine id at emission, speech t0, speech t1).
+
+    Relabel rows map the id a piece was EMITTED with to its id now, so the
+    emitted id stays in the track (rewriting it made every later correction
+    of the same line miss: a line could only be relabeled once)."""
     from sherpa_embed_asr.meeting_eval import apply_relabel
 
     changed = False
-    for i, (seg, raw, a, b) in enumerate(track):
+    for seg, raw, a, b in track:
         if raw is None:
             continue
         engine_new = apply_relabel(a, b, raw, relabel)
         new = names(engine_new)
-        if engine_new != raw:
-            track[i] = (seg, engine_new, a, b)
+        if engine_new != seg.engine_speaker:
+            seg.engine_speaker = engine_new
             changed = True
         if new != seg.speaker:
             seg.speaker = new
-            if new and not is_anonymous_speaker(new):
+            seg.speaker_rev += 1
+            seg.speaker_by = by
+            if names.user_named(engine_new):
+                seg.speaker_name = new  # a name the user gave: not a voiceprint identification
+            elif new and not is_anonymous_speaker(new):
                 seg.speaker_name = new
                 seg.speaker_enrolled = True
                 seg.speaker_status = "identified"
+            else:
+                seg.speaker_name = None
             changed = True
     return changed
 
@@ -677,7 +698,10 @@ class ZipformerRealtimePipeline:
         kind = ev.get("type")
         if kind == "speaker_relabel":
             with self._live_lock:
-                if _apply_live_relabel(self._live_track, list(ev.get("segments") or []), self._live_names):
+                if "names" in ev:
+                    self._live_names.set_user(ev.get("names") or {})
+                by = "user" if ev.get("kind") == "user" else "auto"
+                if _apply_live_relabel(self._live_track, list(ev.get("segments") or []), self._live_names, by):
                     self.relabel_rev += 1
             return
         if kind in ("normalized", "correction"):
@@ -949,9 +973,12 @@ class ZipformerRealtimePipeline:
                         float(ev.get("t1", 0.0) or 0.0),
                     )
             elif kind == "speaker_relabel":
+                if "names" in ev:
+                    names.set_user(ev.get("names") or {})
                 if ev.get("final"):
                     relabel[:] = list(ev.get("segments") or [])
-                elif _apply_live_relabel(track, list(ev.get("segments") or []), names):
+                elif _apply_live_relabel(track, list(ev.get("segments") or []), names,
+                                         "user" if ev.get("kind") == "user" else "auto"):
                     self.relabel_rev += 1  # the preview shows the corrected labels
 
         previous = engine.on_event
@@ -1033,7 +1060,10 @@ class ZipformerRealtimePipeline:
             )
             for s, ev in zip(box, finals)
         ]
-        segments = compact_speakers(_relabeled(finals, raw, relabel))
+        # ids after the end-of-meeting relabel (emitted_speaker keeps the id a
+        # final came with: later relabel rows refer to that one)
+        raw = _relabeled(finals, raw, relabel)
+        segments = compact_speakers(raw)
         segments = [
             _replace(s, speaker=s.speaker_name or s.speaker) for s in segments
         ]
@@ -1077,9 +1107,8 @@ class ZipformerRealtimePipeline:
         segs = relabel(int(num_speakers or 0))
         from dataclasses import replace as _replace
 
-        out = compact_speakers(
-            _relabeled(last["finals"], last["raw"], list(segs or []))
-        )
+        last["raw"] = _relabeled(last["finals"], last["raw"], list(segs or []))
+        out = compact_speakers(list(last["raw"]))
         return [
             _replace(s, speaker=s.speaker_name or s.speaker) for s in out
         ]
@@ -1159,19 +1188,23 @@ class ZipformerRealtimePipeline:
             out.append({"t0": t0, "t1": t1, "from": old, "to": new})
         return out
 
-    def _apply_voiceprint_relabel(self, rows: list[dict[str, Any]]) -> None:
+    def _apply_voiceprint_relabel(self, rows: list[dict[str, Any]], by: str = "auto") -> None:
         """Rewrite live / in-flight-file / last-file labels after a name."""
         if not rows:
             return
         with self._live_lock:
-            if _apply_live_relabel(self._live_track, rows, self._live_names):
+            if by == "user":
+                names = {r["to"]: r["name"] for r in rows if r.get("name")}
+                self._live_names.set_user(names)
+                self._file_names.set_user(names)
+            if _apply_live_relabel(self._live_track, rows, self._live_names, by):
                 self.relabel_rev += 1
             for seg, raw, _a, _b in self._live_track:
                 if seg.speaker_name:
                     seg.speaker = seg.speaker_name
             if self._file_track:
                 _apply_live_relabel(
-                    self._file_track, rows, self._file_names
+                    self._file_track, rows, self._file_names, by
                 )
         last = self._last_file
         if last is None:
@@ -1179,14 +1212,18 @@ class ZipformerRealtimePipeline:
         from dataclasses import replace as _replace
         from sherpa_embed_asr.meeting_eval import apply_relabel
 
+        user = {r["to"]: r["name"] for r in rows if r.get("name")}
         updated = []
         for seg in last["raw"]:
-            spk = seg.engine_speaker or seg.speaker
+            emitted = seg.emitted_speaker or seg.engine_speaker or seg.speaker
             t0 = float(seg.speech_t0 if seg.speech_t0 is not None else seg.start)
             t1 = float(seg.speech_t1 if seg.speech_t1 is not None else seg.end)
-            if spk:
-                spk = apply_relabel(t0, t1, str(spk), rows)
-            updated.append(_replace(seg, speaker=spk, engine_speaker=spk))
+            spk = apply_relabel(t0, t1, str(emitted), rows) if emitted else emitted
+            if spk == (seg.engine_speaker or seg.speaker) and not user.get(spk):
+                updated.append(seg)
+                continue
+            updated.append(_replace(seg, speaker=spk, engine_speaker=spk, speaker_name=user.get(spk),
+                                    speaker_rev=seg.speaker_rev + 1, speaker_by="user"))
         last["raw"] = updated
 
     def file_segments(self) -> list[TranscriptSegment] | None:
@@ -1275,6 +1312,71 @@ class ZipformerRealtimePipeline:
         self._save_voiceprints_quietly()
         state = self.voiceprint_state()
         state.update(ok=True, warning=result.get("warning"), relabel=len(rows))
+        return state
+
+    # ---- realtime feedback (docs/REALTIME_FEEDBACK.md): C++ engine only ----
+    def _feedback_engine(self, method: str) -> Any:
+        engine = self.streaming_engine
+        if engine is None or not callable(getattr(engine, method, None)):
+            raise RuntimeError("この操作は C++ エンジン（native）でだけ使えます。")
+        return engine
+
+    def _display_of(self, engine_id: str) -> str:
+        """What the screen shows for an engine speaker id (the same
+        compaction / names as the transcript, so the two always agree)."""
+        # the session is the file when one ran after the last live start
+        # (prepare_live clears _last_file); otherwise the live transcript
+        if self._file_track or self._last_file is not None:
+            shown = [seg for seg in self.file_segments() or []]
+        else:
+            shown = [seg for seg, _raw, _a, _b in list(self._live_track)]
+        for seg in shown:
+            if seg.engine_speaker == engine_id and seg.speaker:
+                return seg.speaker
+        return engine_id
+
+    def speakers(self) -> list[dict[str, Any]]:
+        """Speakers of the current session: engine id, what the screen shows, talk time."""
+        engine = self.streaming_engine
+        fn = getattr(engine, "speakers", None)
+        if not callable(fn):
+            return []
+        out = []
+        for row in fn():
+            label = row.get("name") or self._display_of(str(row.get("id")))
+            out.append({"id": row.get("id"), "label": label, "name": row.get("name") or "",
+                        "seconds": row.get("seconds", 0.0), "pieces": row.get("pieces", 0)})
+        return out
+
+    def rename_speaker(self, engine_id: str, name: str) -> dict[str, Any]:
+        engine = self._feedback_engine("rename_speaker")
+        before = len(getattr(engine, "_relabel", []))
+        engine.rename_speaker(engine_id, name)
+        self._apply_voiceprint_relabel(list(getattr(engine, "_relabel", [])[before:]), by="user")
+        return {"ok": True, "speakers": self.speakers()}
+
+    def merge_speakers(self, from_id: str, into_id: str) -> dict[str, Any]:
+        engine = self._feedback_engine("merge_speakers")
+        rows = engine.merge_speakers(from_id, into_id)
+        self._apply_voiceprint_relabel(list(rows), by="user")
+        return {"ok": True, "changed": sum(1 for r in rows if r["from"] != r["to"]), "speakers": self.speakers()}
+
+    def move_segment(self, t0: float, t1: float, into_id: str | None) -> dict[str, Any]:
+        engine = self._feedback_engine("move_segment")
+        before = len(getattr(engine, "_relabel", []))
+        new_id = engine.move_segment(float(t0), float(t1), into_id or None)
+        self._apply_voiceprint_relabel(list(getattr(engine, "_relabel", [])[before:]), by="user")
+        return {"ok": True, "speaker": new_id, "speakers": self.speakers()}
+
+    def set_hotwords(self, terms: list[str]) -> dict[str, Any]:
+        engine = self._feedback_engine("set_hotwords")
+        engine.set_hotwords([str(t).strip() for t in terms if str(t).strip()])
+        return self.hotwords()
+
+    def hotwords(self) -> dict[str, Any]:
+        fn = getattr(self.streaming_engine, "hotwords", None)
+        state = fn() if callable(fn) else {}
+        state["available"] = callable(getattr(self.streaming_engine, "set_hotwords", None))
         return state
 
     def enroll_speaker(

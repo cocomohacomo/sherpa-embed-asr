@@ -139,7 +139,15 @@
             <button id="file-stop" disabled title="ここまでの結果を残して終える">停止</button>
             <button id="file-cancel" disabled title="結果を残さずに取り消す">キャンセル</button>
           </div>
-          <p class="muted" style="margin:8px 0 0">用語は「環境」タブの辞書が次の文字起こしから効きます。</p>
+          <div class="hw-panel" style="margin-top:10px">
+            <h3 style="margin:0 0 6px">用語（その場で追加）</h3>
+            <div class="row">
+              <input class="hw-input" placeholder="例: 落石、ヤンバルクイナ" autocomplete="off" aria-label="追加する用語">
+              <button type="button" class="hw-add">追加</button>
+            </div>
+            <div class="hw-list chips" style="margin-top:6px"></div>
+            <p class="hw-status muted" style="margin:6px 0 0" aria-live="polite">足した語は、処理中なら次の確定から効きます（リアルタイムと共通）。</p>
+          </div>
           <details style="margin-top:10px">
             <summary class="muted">話者数の振り直し（クラスタ。声紋の名前付けとは別）</summary>
             <div class="row" id="file-relabel-row" style="margin-top:10px">
@@ -155,15 +163,31 @@
           </div>
         </div>
         <div id="file-vp-slot" class="panel pick-bar">
-          <h2>選択した発話</h2>
-          <p class="pick-status muted">文字起こしの行をクリックすると、ここに名前を付けられます。</p>
-          <div class="actions">
-            <input class="pick-name" placeholder="表示名（例: 田中）" autocomplete="off">
-            <button type="button" class="primary" data-vp="label">この人にする</button>
-            <button type="button" data-vp="reject">この人ではない</button>
-            <button type="button" data-vp="hold">保留にする</button>
-            <button type="button" data-vp="reassign">別の人にする</button>
+          <h2>話者を直す</h2>
+          <p class="pick-status muted">文字起こしの行をクリックすると、その行の話者を直せます。直した結果は、その後の自動の振り直しでも保たれます。</p>
+          <div class="fb-actions">
+            <div class="row"><span class="muted fb-label">名前</span>
+              <input class="fb-name" placeholder="この話者の名前（例: 田中）" autocomplete="off">
+              <button type="button" class="primary" data-fb="rename" title="この話者の行すべての表示名を変えます">名前を付ける</button></div>
+            <div class="row"><span class="muted fb-label">この行だけ</span>
+              <select class="fb-move" aria-label="この行を移す先"></select>
+              <button type="button" data-fb="move" title="選んだ行だけ、別の話者（または新しい人）にします">移す</button></div>
+            <div class="row"><span class="muted fb-label">同じ人</span>
+              <select class="fb-merge" aria-label="同じ人としてまとめる相手"></select>
+              <button type="button" data-fb="merge" title="1 人が 2 人に分かれたとき、この話者の行をすべて相手にまとめます">まとめる</button></div>
+            <div class="fb-speakers muted"></div>
+            <div class="fb-status muted" aria-live="polite"></div>
           </div>
+          <details class="vp-actions">
+            <summary class="muted">声紋で識別する（登録・訂正）</summary>
+            <div class="actions">
+              <input class="pick-name" placeholder="表示名（例: 田中）" autocomplete="off">
+              <button type="button" class="primary" data-vp="label">この人にする</button>
+              <button type="button" data-vp="reject">この人ではない</button>
+              <button type="button" data-vp="hold">保留にする</button>
+              <button type="button" data-vp="reassign">別の人にする</button>
+            </div>
+          </details>
         </div>
       </div>
     </div>
@@ -208,21 +232,45 @@
             <button id="live-pause" disabled>一時停止</button>
             <button id="live-stop" disabled>停止</button>
           </div>
-          <p class="muted" style="margin:8px 0 0">用語は「環境」タブの辞書が次の開始から効きます。</p>
+          <div class="hw-panel" style="margin-top:10px">
+            <h3 style="margin:0 0 6px">用語（その場で追加）</h3>
+            <div class="row">
+              <input class="hw-input" placeholder="例: 落石、ヤンバルクイナ" autocomplete="off" aria-label="追加する用語">
+              <button type="button" class="hw-add">追加</button>
+            </div>
+            <div class="hw-list chips" style="margin-top:6px"></div>
+            <p class="hw-status muted" style="margin:6px 0 0" aria-live="polite">誤認識された語を足すと、次の確定から効きます。「環境」タブの辞書も引き続き効きます。</p>
+          </div>
           <div class="row" style="margin-top:10px">
             <button id="live-clear" type="button">文字起こし結果を削除</button>
           </div>
         </div>
         <div id="live-vp-slot" class="panel pick-bar">
-          <h2>選択した発話</h2>
-          <p class="pick-status muted">文字起こしの行をクリックすると、ここに名前を付けられます。</p>
-          <div class="actions">
-            <input class="pick-name" placeholder="表示名（例: 田中）" autocomplete="off">
-            <button type="button" class="primary" data-vp="label">この人にする</button>
-            <button type="button" data-vp="reject">この人ではない</button>
-            <button type="button" data-vp="hold">保留にする</button>
-            <button type="button" data-vp="reassign">別の人にする</button>
+          <h2>話者を直す</h2>
+          <p class="pick-status muted">文字起こしの行をクリックすると、その行の話者を直せます。直した結果は、その後の自動の振り直しでも保たれます。</p>
+          <div class="fb-actions">
+            <div class="row"><span class="muted fb-label">名前</span>
+              <input class="fb-name" placeholder="この話者の名前（例: 田中）" autocomplete="off">
+              <button type="button" class="primary" data-fb="rename" title="この話者の行すべての表示名を変えます">名前を付ける</button></div>
+            <div class="row"><span class="muted fb-label">この行だけ</span>
+              <select class="fb-move" aria-label="この行を移す先"></select>
+              <button type="button" data-fb="move" title="選んだ行だけ、別の話者（または新しい人）にします">移す</button></div>
+            <div class="row"><span class="muted fb-label">同じ人</span>
+              <select class="fb-merge" aria-label="同じ人としてまとめる相手"></select>
+              <button type="button" data-fb="merge" title="1 人が 2 人に分かれたとき、この話者の行をすべて相手にまとめます">まとめる</button></div>
+            <div class="fb-speakers muted"></div>
+            <div class="fb-status muted" aria-live="polite"></div>
           </div>
+          <details class="vp-actions">
+            <summary class="muted">声紋で識別する（登録・訂正）</summary>
+            <div class="actions">
+              <input class="pick-name" placeholder="表示名（例: 田中）" autocomplete="off">
+              <button type="button" class="primary" data-vp="label">この人にする</button>
+              <button type="button" data-vp="reject">この人ではない</button>
+              <button type="button" data-vp="hold">保留にする</button>
+              <button type="button" data-vp="reassign">別の人にする</button>
+            </div>
+          </details>
         </div>
       </div>
     </div>
