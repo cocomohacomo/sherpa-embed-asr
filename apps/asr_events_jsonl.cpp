@@ -22,9 +22,11 @@
 
 namespace {
 
+/* 16-bit PCM WAV; interleaved when it has several channels (*channels). */
 bool LoadWavPcm16Mono(const std::string& path,
                       std::vector<float>* out,
-                      int32_t* sample_rate) {
+                      int32_t* sample_rate,
+                      uint16_t* channels = nullptr) {
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs) {
     return false;
@@ -68,10 +70,12 @@ bool LoadWavPcm16Mono(const std::string& path,
       ifs.seekg(size, std::ios::cur);
     }
   }
-  if (audio_format != 1 || num_channels != 1 || bits != 16 || data.empty()) {
+  if (audio_format != 1 || num_channels < 1 || bits != 16 || data.empty()) {
     return false;
   }
   *sample_rate = static_cast<int32_t>(sr);
+  if (channels) *channels = num_channels;
+  else if (num_channels != 1) return false;
   const size_t n = data.size() / 2;
   out->resize(n);
   const auto* pcm = reinterpret_cast<const int16_t*>(data.data());
@@ -154,15 +158,28 @@ int main(int argc, char** argv) {
   if (!vad.empty()) cfg.vad_model_path = vad.c_str();
   std::vector<float> pcm;
   int32_t sr = 0;
-  if (!LoadWavPcm16Mono(argv[1], &pcm, &sr) || sr != 16000) {
-    std::cerr << "need 16 kHz 16-bit mono WAV\n";
+  uint16_t nch = 1;
+  if (!LoadWavPcm16Mono(argv[1], &pcm, &sr, &nch) || sr != 16000) {
+    std::cerr << "need 16 kHz 16-bit WAV\n";
     return 1;
   }
   AsrEngine* eng = asr_engine_create_ex(&cfg, options.c_str());
   asr_engine_set_callback(eng, OnEvent, nullptr);
   const char* err = asr_engine_last_error(eng);
   if (err && *err) std::fprintf(stderr, "last_error: %s\n", err);
-  for (size_t i = 0; i < pcm.size(); i += static_cast<size_t>(chunk)) {
+  if (nch > 1) {
+    /* several channels (docs/MULTICHANNEL_PLAN.md): interleaved frames; the
+     * option input_mode decides mix / separate / auto */
+    const size_t frames = pcm.size() / nch;
+    for (size_t i = 0; i < frames; i += static_cast<size_t>(chunk)) {
+      const int32_t n = static_cast<int32_t>(std::min<size_t>(chunk, frames - i));
+      if (asr_engine_push_pcm_interleaved(eng, pcm.data() + i * nch, n, nch) != 0) {
+        std::fprintf(stderr, "push failed: %s\n", asr_engine_last_error(eng));
+        return 1;
+      }
+    }
+  }
+  for (size_t i = 0; nch == 1 && i < pcm.size(); i += static_cast<size_t>(chunk)) {
     const int32_t n = static_cast<int32_t>(std::min<size_t>(chunk, pcm.size() - i));
     if (asr_engine_push_pcm(eng, pcm.data() + i, n) != 0) {
       std::fprintf(stderr, "push failed: %s\n", asr_engine_last_error(eng));
