@@ -150,7 +150,7 @@ void Engine::EmitTurns(const std::vector<TurnEventNative>& evs) {
     ev.turn_index = t.index;
     ev.overlapped = t.turn.overlapped ? 1 : 0;
     ev.backchannel = t.turn.backchannel ? 1 : 0;
-    ev.speaker_count = DiarizationSpeakerCount();
+    ev.speaker_count = impl_->separate ? static_cast<int32_t>(impl_->gated.size()) : DiarizationSpeakerCount();
     StampUnix(&ev, job_offset_);
     Emit(ev);
   }
@@ -376,6 +376,14 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   tseg.overlapped = !ov_t.empty();
   tseg.backchannel = bc;
   transcript_.AddFinal(std::move(tseg));
+  if (job_channel_ >= 0 && !impl_->opt.channel_diarization && !spk.empty()) {
+    auto& cs = impl_->channel_speakers[spk];
+    cs.sec += speech_t1 - speech_t0;
+    cs.pieces += 1;
+    cs.first = std::min(cs.first, job_offset_ + speech_t0);
+    cs.last = std::max(cs.last, job_offset_ + speech_t1);
+    cs.spans.emplace_back(job_offset_ + speech_t0, job_offset_ + speech_t1);
+  }
   Emit(ev);
   if (correction_ && (correction_->SeibunkaOn() || !tokens->empty())) {
     /* off the ASR path: LFM and the re-decode run on the correction worker */
@@ -451,10 +459,8 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
       StampUnix(&oe, job_offset_);
       Emit(oe);
     }
-    if (diarizer_ && job_channel_ < 0) {
-      SegmentNative seg{speech_t0, speech_t1, text, spk, !ov_t.empty(), bc};
-      EmitTurns(impl_->merger.Add(seg));
-    }
+    SegmentNative seg{speech_t0, speech_t1, text, spk, !ov_t.empty(), bc};
+    EmitTurns(impl_->merger.Add(seg)); /* channel speakers: turns across the channels, in finalize order */
   }
   if (impl_->config.polish_level != ASR_POLISH_OFF && !raw.empty())
     RequestPolish(impl_->config.polish_level, text.c_str(), t0, t1);
@@ -477,7 +483,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   if (audio.empty()) return;
   const double sr = kSampleRate;
   /* input_mode=separate: the speaker is the channel, no diarization */
-  OnlineSpeakerClusterer* dia = job_channel_ < 0 ? diarizer_.get() : nullptr;
+  OnlineSpeakerClusterer* dia = (job_channel_ < 0 || impl_->opt.channel_diarization) ? diarizer_.get() : nullptr;
   const std::string channel_spk =
       job_channel_ >= 0 && job_channel_ < static_cast<int32_t>(impl_->channels.size()) ? impl_->Ch(job_channel_).speaker : std::string();
   const int32_t n = static_cast<int32_t>(audio.size());
@@ -657,7 +663,15 @@ void Engine::FillIdentity(AsrEvent* ev, double t0, double t1,
   ev->speaker_name = nullptr;
   ev->speaker_confidence = 0.0;
   ev->speaker_candidates = nullptr;
-  if (!diarizer_ || job_channel_ >= 0) return;
+  if (job_channel_ >= 0 && !impl_->opt.channel_diarization) {
+    const auto it = impl_->channel_speakers.find(spk);
+    if (it != impl_->channel_speakers.end() && !it->second.name.empty()) {
+      ev_spk_name_ = it->second.name;
+      ev->speaker_name = ev_spk_name_.c_str();
+    }
+    return;
+  }
+  if (!diarizer_) return;
   if (!diarizer_->VoiceprintEnabled()) {
     ev_spk_name_ = diarizer_->DisplayName(spk); /* a name the user gave (rename) */
     if (!ev_spk_name_.empty()) ev->speaker_name = ev_spk_name_.c_str();
@@ -675,6 +689,12 @@ void Engine::FillIdentity(AsrEvent* ev, double t0, double t1,
   if (!ev_spk_cands_.empty()) ev->speaker_candidates = ev_spk_cands_.c_str();
 }
 
+std::string Engine::SpeakerDisplayName(const std::string& id) const {
+  const auto it = impl_->channel_speakers.find(id);
+  if (it != impl_->channel_speakers.end()) return it->second.name;
+  return diarizer_ ? diarizer_->DisplayName(id) : std::string();
+}
+
 void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch) {
   EmitRelabel(segs, final_batch ? "final" : "live");
 }
@@ -683,7 +703,7 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, const char* ki
   if (segs.empty()) return;
   transcript_.SetRelabel(segs);
   std::vector<std::string> names(segs.size());
-  for (size_t i = 0; i < segs.size(); ++i) names[i] = diarizer_ ? diarizer_->DisplayName(segs[i].to) : std::string();
+  for (size_t i = 0; i < segs.size(); ++i) names[i] = SpeakerDisplayName(segs[i].to);
   for (size_t i = 0; i < segs.size(); ++i) {
     AsrEvent ev{};
     ev.type = ASR_EVENT_RELABEL;

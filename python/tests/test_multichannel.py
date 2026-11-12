@@ -16,11 +16,11 @@ sys.path.insert(0, str(REPO / "python"))
 WAVS = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs"
 
 
-def _engine(events: list, options: str = ""):
+def _engine(events: list, options: str = "", config: str = "configs/asr_default.json"):
     from sherpa_embed_asr.native_engine import NativeStreamingAsr
     from sherpa_embed_asr.pipeline import AsrHarnessConfig
 
-    cfg = AsrHarnessConfig.from_json(REPO / "configs/asr_default.json").resolve(REPO)
+    cfg = AsrHarnessConfig.from_json(REPO / config).resolve(REPO)
     cfg.emit_partials = False
     eng = NativeStreamingAsr(cfg, on_event=events.append, seibunka=False, correction=False, native_options=options)
     eng.init()
@@ -144,6 +144,48 @@ class MultichannelTests(unittest.TestCase):
         xy = np.stack([a + 0.3 * b, 0.3 * a + b], axis=1)  # each voice ~10 dB to one side, coherent
         st, _ = self._auto(xy)
         self.assertEqual(st["mode"], "mix", st)
+
+    def test_channel_speakers_rename_list_and_turns(self) -> None:
+        x = np.stack([self.ch0, self.ch1], axis=1)
+        events: list = []
+        eng = _engine(events, "input_mode=separate")
+        try:
+            for i in range(0, x.shape[0], 1600):
+                eng.push_pcm_channels(x[i: i + 1600])
+            eng.drain()
+            sp = eng.speakers()
+            self.assertEqual({r["id"] for r in sp}, {"ch_0", "ch_1"})
+            self.assertTrue(all(r["seconds"] > 0 and r["pieces"] > 0 for r in sp))
+            eng.rename_speaker("ch_1", "佐藤")
+            user = [e for e in events if e["type"] == "speaker_relabel" and e.get("kind") == "user"]
+            self.assertTrue(user and user[-1]["names"].get("ch_1") == "佐藤", user[-1:])
+            self.assertEqual({r["id"]: r["name"] for r in eng.speakers()}["ch_1"], "佐藤")
+            with self.assertRaises(RuntimeError):  # the speakers are the microphones
+                eng.merge_speakers("ch_1", "ch_0")
+            eng.flush()
+        finally:
+            eng.close()
+        turns = [e for e in events if e["type"] == "turn"]
+        self.assertTrue(turns)
+        self.assertTrue({t["spk_id"] for t in turns} <= {"ch_0", "ch_1"})
+        self.assertTrue(any(t["kind"] == "closed" for t in turns))
+
+    def test_channel_diarization_labels_by_voice(self) -> None:
+        """channel_diarization=1: the channels still split the overlap, the
+        speaker ids come from diarization (a microphone shared by two)."""
+        x = np.stack([self.ch0, self.ch1], axis=1)
+        events: list = []
+        eng = _engine(events, "input_mode=separate;channel_diarization=1", "configs/asr_diarization.json")
+        try:
+            for i in range(0, x.shape[0], 1600):
+                eng.push_pcm_channels(x[i: i + 1600])
+            eng.flush()
+        finally:
+            eng.close()
+        finals = _finals(events)
+        self.assertTrue(finals)
+        self.assertTrue(all(e.get("speaker", "").startswith("spk_") for e in finals), [e.get("speaker") for e in finals])
+        self.assertEqual({e["channel"] for e in finals}, {0, 1})
 
     def test_default_speaker_ids_and_count_change(self) -> None:
         x = np.stack([self.ch0, self.ch1], axis=1)

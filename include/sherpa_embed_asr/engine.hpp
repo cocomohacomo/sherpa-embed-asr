@@ -306,6 +306,7 @@ class Engine {
   bool ContinuesAcrossVadCut() const;
   void EmitTurns(const std::vector<TurnEventNative>& evs);
   void FillIdentity(AsrEvent* ev, double t0, double t1, const std::string& spk);
+  std::string SpeakerDisplayName(const std::string& id) const; /* diarization or channel speaker (WorkLock) */
   std::string ev_spk_status_;
   std::string ev_spk_assign_;
   std::string ev_spk_name_;

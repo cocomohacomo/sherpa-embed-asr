@@ -114,7 +114,8 @@ int64_t Engine::TakePreroll(ChannelState& ch, int64_t start) {
 }
 
 void Engine::MaybeTurnCommit(ChannelState& ch, int64_t end) {
-  if (!impl_->opt.turn_commit || !diarizer_ || !diarizer_->EmbeddingLoaded() || ch.index >= 0) return;
+  if (!impl_->opt.turn_commit || !diarizer_ || !diarizer_->EmbeddingLoaded() ||
+      (ch.index >= 0 && !impl_->opt.channel_diarization)) return;
   const double sr = kSampleRate;
   const int64_t start = std::max(ch.buffer_start, ch.committed);
   const int64_t win = static_cast<int64_t>(impl_->opt.turn_commit_window_sec * sr);
@@ -418,10 +419,10 @@ bool Engine::Flush() {
    * transcript) before Flush returns, so an export right after is complete.
    * Bounded: LFM on a slow CPU may lag; its events then still arrive later. */
   if (correction_ && impl_->opt.flush_text_timeout_sec > 0.0) correction_->WaitFor(impl_->opt.flush_text_timeout_sec);
-  if (diarizer_) {
+  if (diarizer_ || impl_->separate) {
     auto lock = WorkLock();
     EmitTurns(impl_->merger.CloseOpen());
-    if (impl_->opt.relabel_on_flush) Relabel();
+    if (diarizer_ && impl_->opt.relabel_on_flush) Relabel();
   }
   return Reset() && ok;
 }

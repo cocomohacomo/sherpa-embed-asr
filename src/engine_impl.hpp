@@ -245,6 +245,15 @@ struct Engine::Impl {
   int32_t input_channels = 1;
   const char* input_mode_used = "";
   double input_level_diff_db = 0.0, input_coherence = 0.0, input_lag_ms = 0.0;
+  /* input_mode=separate speakers (WorkLock): names the user gave
+   * (rename_speaker) and the finals of each, for speakers_json / relabel */
+  struct ChannelSpeaker {
+    std::string name;
+    double sec = 0.0, first = 1e300, last = -1e300;
+    int32_t pieces = 0;
+    std::vector<std::pair<double, double>> spans; /* session time */
+  };
+  std::map<std::string, ChannelSpeaker> channel_speakers;
   CrosstalkCanceller xtc;           /* separate + channel_xtc */
   OwnVoiceDetector gate_det;        /* the gate's own-voice decisions (after xtc) */
   std::vector<std::vector<float>> xtc_out;

@@ -692,6 +692,7 @@ bool Engine::ResetDiarization() {
   transcript_.Clear();
   if (correction_) correction_->ClearSession();
   if (diarizer_) diarizer_->Reset();
+  impl_->channel_speakers.clear();
   impl_->merger.Clear();
   PublishStats();
   return ok;
@@ -773,6 +774,10 @@ int32_t Engine::UnlabelSpeaker(double t0, double t1) {
 }
 
 int32_t Engine::MergeSpeakers(const char* from, const char* into) {
+  if (impl_->separate || !impl_->channel_speakers.empty()) {
+    SetLastError("the speakers are the input channels (input_mode=separate): rename them instead");
+    return -1;
+  }
   if (!diarizer_) {
     SetLastError("diarization off");
     return -1;
@@ -790,6 +795,10 @@ int32_t Engine::MergeSpeakers(const char* from, const char* into) {
 }
 
 int32_t Engine::MoveSegment(double t0, double t1, const char* speaker_id, std::string* new_id) {
+  if (impl_->separate || !impl_->channel_speakers.empty()) {
+    SetLastError("the speakers are the input channels (input_mode=separate): rename them instead");
+    return -1;
+  }
   if (!diarizer_) {
     SetLastError("diarization off");
     return -1;
@@ -808,6 +817,24 @@ int32_t Engine::MoveSegment(double t0, double t1, const char* speaker_id, std::s
 }
 
 int32_t Engine::RenameSpeaker(const char* speaker_id, const char* display_name) {
+  if (speaker_id && *speaker_id) {
+    Drain();
+    auto lock = WorkLock();
+    auto it = impl_->channel_speakers.find(speaker_id);
+    if (it == impl_->channel_speakers.end()) {
+      /* a channel that has not spoken yet: its id is known from channel_speakers / ch_N */
+      for (const auto& c : impl_->channels)
+        if (c->index >= 0 && c->speaker == speaker_id) it = impl_->channel_speakers.emplace(speaker_id, Impl::ChannelSpeaker{}).first;
+    }
+    if (it != impl_->channel_speakers.end()) {
+      it->second.name = display_name ? display_name : "";
+      std::vector<RelabelSegment> segs;
+      for (const auto& sp : it->second.spans) segs.push_back({sp.first, sp.second, speaker_id, speaker_id});
+      if (segs.empty()) return 0;
+      EmitRelabel(segs, "user");
+      return static_cast<int32_t>(segs.size());
+    }
+  }
   if (!diarizer_) {
     SetLastError("diarization off");
     return -1;
@@ -976,6 +1003,31 @@ std::string Engine::HotwordsJson() const {
 
 std::string Engine::SpeakersJson() const {
   auto lock = WorkLock();
+  if (!impl_->channel_speakers.empty()) {
+    /* input_mode=separate: the channels' speakers (same fields as diarization) */
+    std::vector<std::pair<std::string, const Impl::ChannelSpeaker*>> rows;
+    for (const auto& kv : impl_->channel_speakers)
+      if (kv.second.pieces > 0) rows.emplace_back(kv.first, &kv.second);
+    std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.second->sec > b.second->sec; });
+    auto esc = [](const std::string& s) {
+      std::string o;
+      for (char c : s) {
+        if (c == '"' || c == '\\') o += '\\';
+        if (static_cast<unsigned char>(c) < 0x20) continue;
+        o += c;
+      }
+      return o;
+    };
+    std::string js = "[";
+    char buf[160];
+    for (size_t i = 0; i < rows.size(); ++i) {
+      const auto& r = *rows[i].second;
+      std::snprintf(buf, sizeof(buf), ",\"seconds\":%.2f,\"pieces\":%d,\"first\":%.2f,\"last\":%.2f}", r.sec,
+                    r.pieces, r.first, r.last);
+      js += (i ? "," : "") + std::string("{\"id\":\"") + esc(rows[i].first) + "\",\"name\":\"" + esc(r.name) + "\"" + buf;
+    }
+    return js + "]";
+  }
   return diarizer_ ? diarizer_->SpeakersJson() : "[]";
 }
 

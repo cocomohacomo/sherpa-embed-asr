@@ -1059,6 +1059,8 @@ class NativeStreamingAsr:
                 ev["channel"] = int(e.channel)
                 if not dia and _s(e.spk_id):  # input_mode=separate: the speaker is the channel
                     ev.update(speaker=_s(e.spk_id), spk_id=_s(e.spk_id))
+                    if _s(e.speaker_name):  # a name the user gave (rename_speaker)
+                        ev["speaker_name"] = _s(e.speaker_name)
             if dia:
                 spk = _s(e.spk_id) or None
                 ev.update(speaker=spk, spk_id=spk, overlapped=bool(e.overlapped), overlap_ranges=[],
