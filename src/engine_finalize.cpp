@@ -151,7 +151,7 @@ void Engine::EmitTurns(const std::vector<TurnEventNative>& evs) {
     ev.overlapped = t.turn.overlapped ? 1 : 0;
     ev.backchannel = t.turn.backchannel ? 1 : 0;
     ev.speaker_count = impl_->separate ? static_cast<int32_t>(impl_->gated.size()) : DiarizationSpeakerCount();
-    StampUnix(&ev, job_offset_);
+    StampUnix(&ev, job_.offset);
     Emit(ev);
   }
 }
@@ -332,13 +332,13 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
                    (sp <= bc_sec && Utf8Length(stripped) <= 4));
 
   /* a speaker: diarization, or the channel (input_mode=separate) */
-  const bool spk_on = diarizer_ || job_channel_ >= 0;
+  const bool spk_on = diarizer_ || ChannelSpeakerJob();
   AsrEvent ev{};
   ev.type = ASR_EVENT_FINAL;
   ev.text = text.c_str();
   ev.raw_text = raw.c_str();
   ev.spk_id = spk_on ? spk.c_str() : nullptr;
-  ev.channel = job_channel_ < 0 ? 0 : job_channel_;
+  ev.channel = job_.channel < 0 ? 0 : job_.channel;
   ev.t0_sec = t0;
   ev.t1_sec = t1;
   ev.speech_t0_sec = speech_t0;
@@ -361,29 +361,23 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
       abs_times.reserve(times.size());
       for (size_t i = 0; i < times.size(); ++i) {
         abs_times.push_back(t0 + static_cast<double>(times[i]));
-        tseg.chars.emplace_back(U32ToUtf8(plain.substr(i, 1)), job_offset_ + abs_times.back());
+        tseg.chars.emplace_back(U32ToUtf8(plain.substr(i, 1)), job_.offset + abs_times.back());
       }
     }
   }
   ev.char_times = abs_times.empty() ? nullptr : abs_times.data();
   ev.char_count = static_cast<int32_t>(abs_times.size());
-  FillIdentity(&ev, job_offset_ + speech_t0, job_offset_ + speech_t1, spk);
-  StampUnix(&ev, job_offset_);
-  tseg.start = job_offset_ + speech_t0; /* session time: no overlap after a reset */
-  tseg.end = job_offset_ + speech_t1;
+  FillIdentity(&ev, job_.offset + speech_t0, job_.offset + speech_t1, spk);
+  StampUnix(&ev, job_.offset);
+  tseg.start = job_.offset + speech_t0; /* session time: no overlap after a reset */
+  tseg.end = job_.offset + speech_t1;
   tseg.text = text;
   tseg.speaker_live = spk_on ? spk : std::string();
   tseg.overlapped = !ov_t.empty();
   tseg.backchannel = bc;
   transcript_.AddFinal(std::move(tseg));
-  if (job_channel_ >= 0 && !impl_->opt.channel_diarization && !spk.empty()) {
-    auto& cs = impl_->channel_speakers[spk];
-    cs.sec += speech_t1 - speech_t0;
-    cs.pieces += 1;
-    cs.first = std::min(cs.first, job_offset_ + speech_t0);
-    cs.last = std::max(cs.last, job_offset_ + speech_t1);
-    cs.spans.emplace_back(job_offset_ + speech_t0, job_offset_ + speech_t1);
-  }
+  if (ChannelSpeakerJob() && !spk.empty())
+    impl_->channel_speakers.AddFinal(spk, job_.offset + speech_t0, job_.offset + speech_t1);
   Emit(ev);
   if (correction_ && (correction_->SeibunkaOn() || !tokens->empty())) {
     /* off the ASR path: LFM and the re-decode run on the correction worker */
@@ -399,8 +393,8 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     job.overlapped = !ov_t.empty();
     job.t0_unix = ev.t0_unix;
     job.t1_unix = ev.t1_unix;
-    job.session_t0 = job_offset_ + speech_t0;
-    job.session_t1 = job_offset_ + speech_t1;
+    job.session_t0 = job_.offset + speech_t0;
+    job.session_t1 = job_.offset + speech_t1;
     correction_->Enqueue(std::move(job));
   }
   if (llm) {
@@ -434,7 +428,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     le.spk_id = ev.spk_id;
     le.turn_index = -1;
     le.speaker_count = speaker_count;
-    StampUnix(&le, job_offset_);
+    StampUnix(&le, job_.offset);
     Emit(le);
   }
 
@@ -444,7 +438,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     se.t0_sec = speech_t0;
     se.t1_sec = speech_t1;
     se.raw_text = nullptr;
-    StampUnix(&se, job_offset_);
+    StampUnix(&se, job_.offset);
     Emit(se);
     for (size_t i = 0; i < ov_t.size(); ++i) {
       AsrEvent oe{};
@@ -456,7 +450,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
       oe.backchannel = (ov_t[i].second - ov_t[i].first) <= bc_sec ? 1 : 0;
       oe.turn_index = -1;
       oe.speaker_count = speaker_count;
-      StampUnix(&oe, job_offset_);
+      StampUnix(&oe, job_.offset);
       Emit(oe);
     }
     SegmentNative seg{speech_t0, speech_t1, text, spk, !ov_t.empty(), bc};
@@ -483,9 +477,10 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   if (audio.empty()) return;
   const double sr = kSampleRate;
   /* input_mode=separate: the speaker is the channel, no diarization */
-  OnlineSpeakerClusterer* dia = (job_channel_ < 0 || impl_->opt.channel_diarization) ? diarizer_.get() : nullptr;
-  const std::string channel_spk =
-      job_channel_ >= 0 && job_channel_ < static_cast<int32_t>(impl_->channels.size()) ? impl_->Ch(job_channel_).speaker : std::string();
+  OnlineSpeakerClusterer* dia = ChannelSpeakerJob() ? nullptr : diarizer_.get();
+  const std::string channel_spk = ChannelSpeakerJob() && job_.channel < static_cast<int32_t>(impl_->channels.size())
+                                      ? impl_->Ch(static_cast<size_t>(job_.channel)).speaker
+                                      : std::string();
   const int32_t n = static_cast<int32_t>(audio.size());
   int32_t c0 = std::min(n, std::max(0, static_cast<int32_t>(std::lround((speech_t0 - audio_t0) * sr))));
   int32_t c1 = std::min(n, std::max(c0, static_cast<int32_t>(std::lround((speech_t1 - audio_t0) * sr))));
@@ -520,7 +515,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
     });
   }
   if (dia) {
-    const double t_core = job_offset_ + audio_t0 + c0 / sr; /* session time (A3) */
+    const double t_core = job_.offset + audio_t0 + c0 / sr; /* session time (A3) */
     const auto dia_t0 = std::chrono::steady_clock::now();
     try {
       const auto labeled = dia->LabelSegment(audio.data() + c0, c1 - c0, t_core);
@@ -630,7 +625,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   /* Phase 19 (python _live_relabel): periodic re-clustering → live
    * prototypes, after the retraction (a rebuild makes them non-retractable) */
   std::vector<RelabelSegment> live;
-  const bool relabeled = dia && dia->MaybeLiveRelabel(job_offset_ + audio_t0 + c1 / sr, &live);
+  const bool relabeled = dia && dia->MaybeLiveRelabel(job_.offset + audio_t0 + c1 / sr, &live);
   for (size_t i = 0; i < pieces.size(); ++i) {
     const auto& p = pieces[i];
     EmitFinal(audio.data() + p.lo, p.hi - p.lo, audio_t0 + p.lo / sr, audio_t0 + p.hi / sr,
@@ -663,12 +658,9 @@ void Engine::FillIdentity(AsrEvent* ev, double t0, double t1,
   ev->speaker_name = nullptr;
   ev->speaker_confidence = 0.0;
   ev->speaker_candidates = nullptr;
-  if (job_channel_ >= 0 && !impl_->opt.channel_diarization) {
-    const auto it = impl_->channel_speakers.find(spk);
-    if (it != impl_->channel_speakers.end() && !it->second.name.empty()) {
-      ev_spk_name_ = it->second.name;
-      ev->speaker_name = ev_spk_name_.c_str();
-    }
+  if (ChannelSpeakerJob()) {
+    ev_spk_name_ = impl_->channel_speakers.Name(spk);
+    if (!ev_spk_name_.empty()) ev->speaker_name = ev_spk_name_.c_str();
     return;
   }
   if (!diarizer_) return;
@@ -690,9 +682,12 @@ void Engine::FillIdentity(AsrEvent* ev, double t0, double t1,
 }
 
 std::string Engine::SpeakerDisplayName(const std::string& id) const {
-  const auto it = impl_->channel_speakers.find(id);
-  if (it != impl_->channel_speakers.end()) return it->second.name;
+  if (impl_->channel_speakers.Has(id)) return impl_->channel_speakers.Name(id);
   return diarizer_ ? diarizer_->DisplayName(id) : std::string();
+}
+
+bool Engine::ChannelSpeakerJob() const {
+  return job_.channel >= 0 && !(impl_->opt.channel_diarization && diarizer_);
 }
 
 void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch) {

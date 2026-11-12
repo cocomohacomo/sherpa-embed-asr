@@ -227,7 +227,15 @@ class Engine {
   std::atomic<double> time_offset_{0.0}; /* session time of this stream's sample 0 */
   double session_end_ = 0.0;            /* session time where the last stream ended */
   bool stream_open_ = false;
-  double job_offset_ = 0.0;             /* time_offset_ of the job being finalized (WorkLock) */
+  /* The utterance the finalization step works on (set under WorkLock by
+   * the worker, or by the push thread in sync mode). */
+  struct JobContext {
+    double offset = 0.0;  /* time_offset_ of its stream: stream time -> session time */
+    int32_t channel = -1; /* input_mode=separate: its channel; -1 = single-channel path */
+  };
+  JobContext job_;
+  /* the job's speaker is its channel (separate mode without channel_diarization) */
+  bool ChannelSpeakerJob() const;
   void OpenStream(int32_t first_samples);
   void StampUnix(AsrEvent* ev, double offset) const;
   /* ASR pool + ordered worker (FinalizeQueue); pool_size_ decode threads */
@@ -302,7 +310,6 @@ class Engine {
   void GateFrames();
   bool PushGated();
   void FlushChannelInput();
-  int32_t job_channel_ = -1; /* channel of the job being finalized (WorkLock); -1 = single-channel path */
   bool ContinuesAcrossVadCut() const;
   void EmitTurns(const std::vector<TurnEventNative>& evs);
   void FillIdentity(AsrEvent* ev, double t0, double t1, const std::string& spk);

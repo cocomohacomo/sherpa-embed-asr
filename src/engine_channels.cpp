@@ -153,20 +153,28 @@ int32_t AnalyzeInput(const std::vector<std::vector<float>>& x, double* gap_db, d
 
 }  // namespace
 
+bool Engine::Impl::InitChannel(ChannelState& c) {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  if (c.vad) SherpaOnnxDestroyVoiceActivityDetector(c.vad);
+  c.vad = SherpaOnnxCreateVoiceActivityDetector(&vad_config, vad_buffer_sec);
+  if (!c.vad) return false;
+#endif
+  c.ring.SetCapacity(ring_capacity);
+  if (cond_on) {
+    c.conditioner.Init(cond_params);
+    c.vad_split = vad_split;
+  }
+  return true;
+}
+
 bool Engine::SetupChannels(int32_t n_ch) {
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   const std::vector<std::string> names = SplitSpeakers(impl_->opt.channel_speakers);
   while (static_cast<int32_t>(impl_->channels.size()) < n_ch) {
     auto c = std::make_unique<ChannelState>();
-    c->vad = SherpaOnnxCreateVoiceActivityDetector(&impl_->vad_config, impl_->vad_buffer_sec);
-    if (!c->vad) {
+    if (!impl_->InitChannel(*c)) {
       SetLastError("Failed to create Silero VAD for a channel");
       return false;
-    }
-    c->ring.SetCapacity(impl_->ring_capacity);
-    if (impl_->cond_on) {
-      c->conditioner.Init(impl_->cond_params);
-      c->vad_split = impl_->Ch(0).vad_split;
     }
     impl_->channels.push_back(std::move(c));
   }

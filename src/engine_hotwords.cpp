@@ -1,0 +1,159 @@
+/**
+ * @file engine_hotwords.cpp
+ * @brief Engine: hotwords added during the session (greedy -> beam search swap) and
+ *        the user's edits of finals (docs/REALTIME_FEEDBACK.md).
+ */
+#include "engine_impl.hpp"
+
+namespace sherpa_embed_asr {
+
+int32_t Engine::SetHotwords(const char* terms) {
+#if !SHERPA_EMBED_ASR_HAS_SHERPA
+  (void)terms;
+  SetLastError("built without sherpa-onnx");
+  return -1;
+#else
+  if (!impl_->asr) {
+    SetLastError("engine not ready");
+    return -1;
+  }
+  if (impl_->token_chars.empty()) impl_->token_chars = LoadTokenChars(impl_->tokens);
+  std::vector<std::string> ok, bad;
+  std::string lines, lines_corr;
+  const std::string all = terms ? terms : "";
+  size_t pos = 0;
+  while (pos <= all.size()) {
+    size_t end = all.find('\n', pos);
+    if (end == std::string::npos) end = all.size();
+    std::string term = all.substr(pos, end - pos);
+    pos = end + 1;
+    /* "term", "term:score" or "term<TAB>score" */
+    double score = 0.0;
+    const size_t sep = term.find_last_of(":\t");
+    if (sep != std::string::npos && sep + 1 < term.size()) {
+      char* stop = nullptr;
+      const double v = std::strtod(term.c_str() + sep + 1, &stop);
+      if (stop && *stop == '\0' && v > 0.0) {
+        score = v;
+        term.resize(sep);
+      }
+    }
+    while (!term.empty() && std::isspace(static_cast<unsigned char>(term.back()))) term.pop_back();
+    size_t b = 0;
+    while (b < term.size() && std::isspace(static_cast<unsigned char>(term[b]))) ++b;
+    term = term.substr(b);
+    if (term.empty() || std::find(ok.begin(), ok.end(), term) != ok.end()) continue;
+    const std::u32string u = Utf8ToU32(term);
+    const std::string line = TermDictionaryNative::HotwordLine(u, score, impl_->opt.hotwords_score, impl_->token_chars);
+    if (line.empty()) {
+      bad.push_back(term); /* a character the model cannot output */
+      continue;
+    }
+    ok.push_back(term);
+    lines += (lines.empty() ? "" : "\n") + line;
+    lines_corr += (lines_corr.empty() ? "" : "\n") +
+                  TermDictionaryNative::HotwordLine(u, score, impl_->opt.correction_hotword_score, impl_->token_chars);
+  }
+  bool build = false;
+  {
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    impl_->live_terms = ok;
+    impl_->live_rejected = bad;
+    impl_->live_hotwords = lines;
+    impl_->live_hotwords_corr = lines_corr;
+    if (!lines.empty() && !impl_->asr_beam && !impl_->asr_building) {
+      impl_->asr_building = true;
+      build = true;
+    }
+  }
+  if (build) {
+    /* greedy search ignores hotwords and sherpa-onnx cannot switch a made
+     * recognizer: make a beam-search one in the background (1 s here, several
+     * on a slow PC) and swap it in; finals keep decoding meanwhile */
+    if (impl_->asr_builder.joinable()) impl_->asr_builder.join();
+    impl_->asr_builder = std::thread([this] {
+      const SherpaOnnxOfflineRecognizer* r = impl_->CreateAsr(impl_->asr_provider, true);
+      std::lock_guard<std::mutex> lock(impl_->asr_mu);
+      if (r) {
+        impl_->asr = std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
+            r, [](const SherpaOnnxOfflineRecognizer* p) { SherpaOnnxDestroyOfflineRecognizer(p); });
+        impl_->asr_beam = true;
+      }
+      impl_->asr_building = false;
+    });
+  }
+  return static_cast<int32_t>(ok.size());
+#endif
+}
+
+int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn, std::vector<std::string>* added) {
+  std::string before;
+  const std::string after = text ? text : "";
+  if (after.empty()) {
+    SetLastError("empty text");
+    return -1;
+  }
+  if (!transcript_.EditText(t0 + time_offset_, t1 + time_offset_, after, &before)) {
+    SetLastError("no final at that time (the session transcript was cleared?)");
+    return -1;
+  }
+  if (!learn) return 0;
+  std::vector<std::string> terms = TermsFromEdit(before, after);
+  if (terms.empty()) return 0;
+  std::vector<std::string> all;
+  {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    all = impl_->live_terms;
+#endif
+  }
+  std::vector<std::string> fresh;
+  for (const auto& t : terms)
+    if (std::find(all.begin(), all.end(), t) == all.end()) {
+      all.push_back(t);
+      fresh.push_back(t);
+    }
+  if (fresh.empty()) return 0;
+  std::string joined;
+  for (const auto& t : all) joined += (joined.empty() ? "" : "\n") + t;
+  if (SetHotwords(joined.c_str()) < 0) return -1;
+  int32_t n = 0;
+  {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    for (const auto& t : fresh)
+      if (std::find(impl_->live_terms.begin(), impl_->live_terms.end(), t) != impl_->live_terms.end()) {
+        if (added) added->push_back(t);
+        ++n;
+      }
+#endif
+  }
+  return n;
+}
+
+std::string Engine::HotwordsJson() const {
+#if !SHERPA_EMBED_ASR_HAS_SHERPA
+  return "{}";
+#else
+  std::lock_guard<std::mutex> lock(impl_->asr_mu);
+  auto list = [](const std::vector<std::string>& v) {
+    std::string s = "[";
+    for (size_t i = 0; i < v.size(); ++i) {
+      s += i ? ",\"" : "\"";
+      for (char c : v[i]) {
+        if (c == '"' || c == '\\') s += '\\';
+        if (static_cast<unsigned char>(c) >= 0x20) s += c;
+      }
+      s += "\"";
+    }
+    return s + "]";
+  };
+  /* active: finals decode with them now; pending: the beam-search recognizer is being made */
+  const bool active = impl_->asr_beam && !impl_->live_terms.empty();
+  return "{\"terms\":" + list(impl_->live_terms) + ",\"rejected\":" + list(impl_->live_rejected) +
+         ",\"active\":" + (active ? "true" : "false") + ",\"pending\":" + (impl_->asr_building ? "true" : "false") +
+         ",\"dictionary\":" + (impl_->dict_hotwords.empty() ? "false" : "true") + "}";
+#endif
+}
+
+}  // namespace sherpa_embed_asr

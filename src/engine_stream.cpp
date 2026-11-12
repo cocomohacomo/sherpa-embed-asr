@@ -61,8 +61,8 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
   }
   if (!async_) {
     auto lock = WorkLock();
-    job_offset_ = time_offset_;
-    job_channel_ = ch.index;
+    job_.offset = time_offset_;
+    job_.channel = ch.index;
     FinalizeAudio(audio, pad_start / sr, core_start / sr, speech_t1, cut_end);
     return;
   }

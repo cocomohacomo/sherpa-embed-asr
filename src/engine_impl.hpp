@@ -16,6 +16,7 @@
 #include "finalize_split.hpp"
 #include "stream_cuts.hpp"
 #include "crosstalk.hpp"
+#include "channel_speakers.hpp"
 #include "llm_context.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/voiceprint.hpp"
@@ -231,8 +232,10 @@ struct Engine::Impl {
   std::vector<std::unique_ptr<ChannelState>> channels;
   /* what Init gave channel 0, for the channels input_mode=separate adds */
   bool separate = false;            /* channels set up by the first PushChannels */
+  /* what every channel starts with (Init; InitChannel) */
   AudioConditioningParams cond_params;
   bool cond_on = false;
+  bool vad_split = false;           /* split mode: the VAD hears its own feed */
   int64_t ring_capacity = 0;
   std::vector<float> mix_buf;       /* input_mode=mix: the channels' mean */
   std::vector<std::vector<float>> gated; /* separate: gated output per channel, reused */
@@ -245,15 +248,7 @@ struct Engine::Impl {
   int32_t input_channels = 1;
   const char* input_mode_used = "";
   double input_level_diff_db = 0.0, input_coherence = 0.0, input_lag_ms = 0.0;
-  /* input_mode=separate speakers (WorkLock): names the user gave
-   * (rename_speaker) and the finals of each, for speakers_json / relabel */
-  struct ChannelSpeaker {
-    std::string name;
-    double sec = 0.0, first = 1e300, last = -1e300;
-    int32_t pieces = 0;
-    std::vector<std::pair<double, double>> spans; /* session time */
-  };
-  std::map<std::string, ChannelSpeaker> channel_speakers;
+  ChannelSpeakerBook channel_speakers; /* input_mode=separate speakers (WorkLock) */
   CrosstalkCanceller xtc;           /* separate + channel_xtc */
   OwnVoiceDetector gate_det;        /* the gate's own-voice decisions (after xtc) */
   std::vector<std::vector<float>> xtc_out;
@@ -261,6 +256,8 @@ struct Engine::Impl {
   SherpaOnnxVadModelConfig vad_config{};
   float vad_buffer_sec = 30.f;
 #endif
+  /** A channel's VAD (new), ring and conditioner as Init configured them. */
+  bool InitChannel(ChannelState& c);
   ChannelState& Ch(size_t i) { return *channels[i]; }
   const ChannelState& Ch(size_t i) const { return *channels[i]; }
   /* AsrConfig strings read from config=<json> (config points into these) */
