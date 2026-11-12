@@ -24,7 +24,7 @@
 #   <out>/lib/cmake/, lib/pkgconfig/   find_package(sherpa_embed_asr) / pkg-config
 #   <out>/examples/c/ minimal C consumer (WAV → SRT / JSON / text)
 #   <out>/python/     sherpa_embed_asr wheel (Python reference API, optional)
-#   <out>/QUICKSTART.md
+#   <out>/QUICKSTART.md, <out>/docs/ (scripts/dist_docs.txt), <out>/scripts/eval_user_recordings.py
 # and <dist>/sherpa-embed-asr-<version>-<os>-<arch>.tar.gz (+ .sha256)
 #   <out>/licenses/   third-party notices
 #   <out>/sherpa_embed_asr_manifest.json   version + sha256 of every file (install-root marker)
@@ -82,6 +82,13 @@ cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
+# user-facing documents (settings, realtime corrections, multichannel input, evaluation)
+grep -v '^\s*#' "$ROOT/scripts/dist_docs.txt" | while read -r d; do
+  [[ -n "$d" ]] && cp "$ROOT/docs/$d" "$OUT/docs/"
+done
+# measuring accuracy on one's own recordings (docs/USER_EVAL.md)
+mkdir -p "$OUT/scripts"
+cp "$ROOT/scripts/eval_user_recordings.py" "$OUT/scripts/"
 # Benchmark app sources (no Windows embed; no CC BY-NC samples/).
 tar -C "$ROOT/benchmark" --exclude '__pycache__' --exclude '.pytest_cache' --exclude 'samples' \
   --exclude 'tests' -cf - . | tar -C "$OUT/benchmark" -xf -

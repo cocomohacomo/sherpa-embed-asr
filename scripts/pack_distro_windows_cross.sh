@@ -116,6 +116,11 @@ cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$ROOT/docs/QUICKSTART.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
+grep -v '^\s*#' "$ROOT/scripts/dist_docs.txt" | while read -r d; do
+  [[ -n "$d" ]] && cp "$ROOT/docs/$d" "$OUT/docs/"
+done
+mkdir -p "$OUT/scripts"
+cp "$ROOT/scripts/eval_user_recordings.py" "$OUT/scripts/"
 # Benchmark sources + launchers (embed CPython is Windows-native pack only).
 rsync -a --exclude '__pycache__' --exclude '.pytest_cache' --exclude 'samples' \
   --exclude 'tests' "$ROOT/benchmark/" "$OUT/benchmark/"

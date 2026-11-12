@@ -75,12 +75,12 @@ def load_audio(path: Path, keep_channels: bool = False) -> np.ndarray:
     if not keep_channels or x.shape[1] == 1:
         x = x.mean(axis=1)
     if sr != 16000:
-        from math import gcd
+        # sherpa_embed_asr.audio_io.resample: polyphase with scipy, linear without
+        # (the distribution's Python runtime has no scipy)
+        from sherpa_embed_asr.audio_io import resample
 
-        from scipy.signal import resample_poly
-
-        g = gcd(sr, 16000)
-        x = resample_poly(x, 16000 // g, sr // g, axis=0).astype(np.float32)
+        x = (np.stack([resample(x[:, k], sr, 16000) for k in range(x.shape[1])], axis=1) if x.ndim == 2
+             else resample(x, sr, 16000))
     return np.ascontiguousarray(x, dtype=np.float32)
 
 
@@ -187,15 +187,24 @@ def score(wav: Path, r: dict, ref: list[tuple[str, str]]) -> dict:
 def individual_cer(ref_spk: dict[str, str], hyp_spk: dict[str, str]) -> tuple[float, float]:
     """Each speaker's own CER under the best one-to-one speaker mapping
     (mean, worst): what each participant would read about themselves."""
-    from scipy.optimize import linear_sum_assignment
-
     from sherpa_embed_asr.cer import normalize_for_cer
     from sherpa_embed_asr.meeting_eval import _errors
 
     rk, hk = list(ref_spk), list(hyp_spk)
     cost = np.array([[_errors(ref_spk[r], hyp_spk[h]) for h in hk] + [len(normalize_for_cer(ref_spk[r]))] * len(rk)
                      for r in rk], dtype=float)
-    ri, ci = linear_sum_assignment(cost)
+    try:
+        from scipy.optimize import linear_sum_assignment
+
+        ri, ci = linear_sum_assignment(cost)
+    except ImportError:  # no scipy (distribution runtime): greedy, cheapest pairs first
+        ri, ci, used = [], [], set()
+        for r, c in sorted(((r, c) for r in range(cost.shape[0]) for c in range(cost.shape[1])), key=lambda rc: cost[rc]):
+            if r in ri or c in used:
+                continue
+            ri.append(r)
+            ci.append(c)
+            used.add(c)
     cers = [cost[r, c] / max(1, len(normalize_for_cer(ref_spk[rk[r]]))) for r, c in zip(ri, ci)]
     return float(np.mean(cers)), float(np.max(cers))
 

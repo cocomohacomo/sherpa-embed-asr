@@ -94,6 +94,11 @@ Copy-Item -Recurse "$Root\benchmark\licenses\*" "$Out\licenses\"
 Copy-Item -Recurse "$Root\csharp\SherpaEmbedAsr" "$Out\csharp\"
 Copy-Item "$Root\README.md", "$Root\docs\QUICKSTART.md" "$Out\"
 Get-ChildItem "$Root\docs\PHASE1[2-9]*.md" -ErrorAction SilentlyContinue | Copy-Item -Destination "$Out\docs\"
+# user-facing documents (scripts\dist_docs.txt) and the recording evaluation (docs\USER_EVAL.md)
+Get-Content "$Root\scripts\dist_docs.txt" | Where-Object { $_ -and -not $_.TrimStart().StartsWith("#") } |
+    ForEach-Object { Copy-Item (Join-Path "$Root\docs" $_.Trim()) "$Out\docs\" }
+New-Item -ItemType Directory -Force -Path "$Out\scripts" | Out-Null
+Copy-Item "$Root\scripts\eval_user_recordings.py" "$Out\scripts\"
 
 if (-not $NoModels) {
     $M = Join-Path $Root "models"
@@ -161,7 +166,8 @@ if ($smokeRc -ne 0) { throw "engine smoke failed on the packed folder (exit $smo
 
 # Manifest = install-root marker + integrity list.
 $pv = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'project\(sherpa_embed_asr VERSION ([0-9.]+)').Matches[0].Groups[1].Value
-$suf = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'VERSION_STRING="\$\{PROJECT_VERSION\}(-[a-z0-9]+)"').Matches[0].Groups[1].Value
+$sufMatch = Select-String -Path "$Root\CMakeLists.txt" -Pattern 'VERSION_STRING="\$\{PROJECT_VERSION\}(-[a-z0-9]+)"'
+$suf = if ($sufMatch) { $sufMatch.Matches[0].Groups[1].Value } else { "" }  # no suffix on a release
 $version = "$pv$suf"
 $files = Get-ChildItem -Recurse -File $Out | ForEach-Object {
     [ordered]@{

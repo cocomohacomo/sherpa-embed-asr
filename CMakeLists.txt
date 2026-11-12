@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sherpa_embed_asr VERSION 0.13.0 LANGUAGES CXX)
+project(sherpa_embed_asr VERSION 0.14.0 LANGUAGES CXX)
 
 # Prefer g++ on mixed clang/g++ hosts (e.g. some cloud images).
 # Override with -DCMAKE_CXX_COMPILER=...
@@ -121,7 +121,7 @@ target_include_directories(sherpa_embed_asr
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/oed/include"
 )
 target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_BUILD
-  SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}-phase19")
+  SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}")
 if(MSVC)
   set_source_files_properties(
     third_party/oed/src/decision.cpp
