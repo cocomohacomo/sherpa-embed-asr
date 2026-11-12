@@ -3,6 +3,8 @@
  * @brief Session relabeling: history, offline re-clustering, live relabel.
  *        (split from diarization.cpp; python/sherpa_embed_asr/diarization/).
  */
+#include <cmath>
+#include <cstdio>
 #include "diarization_internal.hpp"
 
 namespace sherpa_embed_asr {
@@ -60,6 +62,12 @@ constexpr double kRelabelKShare = 0.02;
 }  // namespace
 
 std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers, bool live) {
+  std::vector<RelabelSegment> rows = RelabelAuto(num_speakers, live);
+  ApplyUserEdits(&rows);
+  return rows;
+}
+
+std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_speakers, bool live) {
   size_t k = num_speakers > 0 ? static_cast<size_t>(num_speakers) : 0;
   std::vector<RelabelSegment> out;
   if (history_.empty()) return out;
@@ -412,6 +420,150 @@ void OnlineSpeakerClusterer::ApplyRelabel(const std::vector<RelabelSegment>& seg
   if (!history_.empty()) last_spk_ = history_.back().current;
   for (auto& p : prototypes_) p.retractable = false; /* ids / centroids rebuilt */
   EnforceSoftCap();
+}
+
+/* ---- user feedback (docs/REALTIME_FEEDBACK.md) ---------------------------- */
+
+std::pair<int64_t, int64_t> OnlineSpeakerClusterer::PieceKey(double t0, double t1) {
+  return {std::llround(t0 * 1000.0), std::llround(t1 * 1000.0)};
+}
+
+std::string OnlineSpeakerClusterer::Resolve(const std::string& id) const {
+  std::string cur = id;
+  for (int guard = 0; guard < 64; ++guard) {
+    const auto it = merged_.find(cur);
+    if (it == merged_.end()) break;
+    cur = it->second;
+  }
+  return cur;
+}
+
+std::vector<RelabelSegment> OnlineSpeakerClusterer::CurrentRows() const {
+  std::vector<RelabelSegment> rows;
+  rows.reserve(history_.size());
+  for (const auto& h : history_) rows.push_back({h.t0, h.t1, h.spk, h.current});
+  return rows;
+}
+
+void OnlineSpeakerClusterer::ApplyUserEdits(std::vector<RelabelSegment>* rows) const {
+  if (!rows || (merged_.empty() && user_pins_.empty())) return;
+  for (auto& r : *rows) {
+    const auto it = user_pins_.find(PieceKey(r.t0, r.t1));
+    r.to = Resolve(it != user_pins_.end() ? it->second : r.to);
+  }
+}
+
+std::vector<RelabelSegment> OnlineSpeakerClusterer::MergeSpeakers(const std::string& from, const std::string& into,
+                                                                  std::string* err) {
+  const std::string a = Resolve(from), b = Resolve(into);
+  if (a.empty() || b.empty() || a == b) {
+    if (err) *err = "merge needs two different speakers";
+    return {};
+  }
+  bool found_a = false;
+  for (const auto& h : history_) found_a |= Resolve(h.current) == a;
+  if (!found_a) {
+    if (err) *err = "unknown speaker: " + from;
+    return {};
+  }
+  merged_[a] = b;
+  /* the user said these are one person: keep every piece of both together
+   * through later relabels (new pieces stay automatic) */
+  for (auto& h : history_) {
+    if (Resolve(h.current) == b) {
+      h.current = b;
+      user_pins_[PieceKey(h.t0, h.t1)] = b;
+    }
+  }
+  for (auto& p : user_pins_)
+    if (p.second == a) p.second = b;
+  if (!names_.count(b) && names_.count(a)) names_[b] = names_[a];
+  names_.erase(a);
+  if (last_spk_ == a) last_spk_ = b;
+  const std::vector<RelabelSegment> rows = CurrentRows();
+  ApplyRelabel(rows); /* centroids from the pieces as they now stand */
+  prototypes_.erase(std::remove_if(prototypes_.begin(), prototypes_.end(),
+                                   [&](const Prototype& p) { return p.spk_id == a; }),
+                    prototypes_.end());
+  return rows;
+}
+
+std::vector<RelabelSegment> OnlineSpeakerClusterer::MoveSegment(double t0, double t1, const std::string& id,
+                                                                std::string* err, std::string* new_id) {
+  int best = -1;
+  double best_ov = 0.0;
+  for (size_t i = 0; i < history_.size(); ++i) {
+    const double ov = std::min(t1, history_[i].t1) - std::max(t0, history_[i].t0);
+    if (ov > best_ov) {
+      best_ov = ov;
+      best = static_cast<int>(i);
+    }
+  }
+  if (best < 0) {
+    if (err) *err = "no speaker piece overlaps the given time";
+    return {};
+  }
+  const std::string target = id.empty() ? "spk_" + std::to_string(next_id_++) : Resolve(id);
+  if (new_id) *new_id = target;
+  HistoryItem& h = history_[static_cast<size_t>(best)];
+  h.current = target;
+  user_pins_[PieceKey(h.t0, h.t1)] = target;
+  const std::vector<RelabelSegment> rows = CurrentRows();
+  ApplyRelabel(rows);
+  return rows;
+}
+
+void OnlineSpeakerClusterer::RenameSpeaker(const std::string& id, const std::string& name) {
+  const std::string r = Resolve(id);
+  if (r.empty()) return;
+  if (name.empty()) names_.erase(r);
+  else names_[r] = name;
+}
+
+std::string OnlineSpeakerClusterer::DisplayName(const std::string& id) const {
+  const auto it = names_.find(Resolve(id));
+  return it == names_.end() ? std::string() : it->second;
+}
+
+std::string OnlineSpeakerClusterer::SpeakersJson() const {
+  struct Row {
+    std::string id;
+    double sec = 0.0, first = 1e300, last = -1e300;
+    int32_t pieces = 0;
+  };
+  std::vector<Row> rows;
+  for (const auto& h : history_) {
+    const std::string id = Resolve(h.current);
+    auto it = std::find_if(rows.begin(), rows.end(), [&](const Row& r) { return r.id == id; });
+    if (it == rows.end()) {
+      rows.push_back(Row{id});
+      it = rows.end() - 1;
+    }
+    it->sec += h.t1 - h.t0;
+    it->pieces += 1;
+    it->first = std::min(it->first, h.t0);
+    it->last = std::max(it->last, h.t1);
+  }
+  std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.sec > b.sec; });
+  auto esc = [](const std::string& s) {
+    std::string o;
+    for (char c : s) {
+      if (c == '"' || c == '\\') o += '\\';
+      if (static_cast<unsigned char>(c) < 0x20) continue;
+      o += c;
+    }
+    return o;
+  };
+  std::string js = "[";
+  char buf[160];
+  for (size_t i = 0; i < rows.size(); ++i) {
+    const Row& r = rows[i];
+    std::snprintf(buf, sizeof(buf), ",\"seconds\":%.2f,\"pieces\":%d,\"first\":%.2f,\"last\":%.2f}", r.sec,
+                  r.pieces, r.first, r.last);
+    js += (i ? "," : "") + std::string("{\"id\":\"") + esc(r.id) + "\",\"name\":\"" + esc(DisplayName(r.id)) + "\"" +
+          buf;
+  }
+  return js + "]";
 }
 
 }  // namespace sherpa_embed_asr

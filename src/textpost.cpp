@@ -552,29 +552,38 @@ std::u32string HotwordPhrase(const std::u32string& term) {
 }
 }  // namespace
 
+std::string TermDictionaryNative::HotwordLine(const std::u32string& term, double score, double base_score,
+                                              const std::unordered_set<char32_t>& vocab) {
+  if (vocab.empty() || term.empty()) return {};
+  std::u32string upper = term;
+  for (char32_t& c : upper)
+    if (c >= 'a' && c <= 'z') c -= 32;
+  const std::u32string* cands[2] = {&term, &upper};
+  for (const std::u32string* t : cands) {
+    bool ok = true;
+    for (char32_t c : *t)
+      if (!IsSpace(c) && !vocab.count(c)) { ok = false; break; }
+    if (!ok) continue;
+    const double s = score > 0.0 ? score : base_score * HotwordLengthFactor(term.size());
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), " :%.3g", s);
+    return U32ToUtf8(HotwordPhrase(*t)) + buf;
+  }
+  return {};
+}
+
 std::string TermDictionaryNative::Hotwords(const std::unordered_set<char32_t>& vocab,
                                            double base_score) const {
   std::string out;
   if (vocab.empty()) return out;
   for (const auto& term : terms_) {
-    std::u32string upper = term;
-    for (char32_t& c : upper)
-      if (c >= 'a' && c <= 'z') c -= 32;
-    const std::u32string* cands[2] = {&term, &upper};
-    for (const std::u32string* t : cands) {
-      bool ok = true;
-      for (char32_t c : *t)
-        if (!IsSpace(c) && !vocab.count(c)) { ok = false; break; }
-      if (!ok) continue;
-      double score = base_score * HotwordLengthFactor(term.size());
-      for (const auto& b : boosts_)
-        if (b.first == term) score = b.second;
-      char buf[32];
-      std::snprintf(buf, sizeof(buf), " :%.3g", score);
-      if (!out.empty()) out += "\n";
-      out += U32ToUtf8(HotwordPhrase(*t)) + buf;
-      break;
-    }
+    double score = 0.0;
+    for (const auto& b : boosts_)
+      if (b.first == term) score = b.second;
+    const std::string line = HotwordLine(term, score, base_score, vocab);
+    if (line.empty()) continue;
+    if (!out.empty()) out += "\n";
+    out += line;
   }
   return out;
 }
@@ -900,6 +909,60 @@ std::string ConvertNumerals(const std::string& text) {
     pos = b;
   }
   out += U32ToUtf8(s.substr(pos));
+  return out;
+}
+
+
+// ---------------------------------------------------------------------------
+// Terms from a user's edit (docs/REALTIME_FEEDBACK.md).
+// ---------------------------------------------------------------------------
+namespace {
+bool IsTermChar(char32_t c) {
+  return (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) || c == 0x3005 /* 々 */ ||
+         (c >= 0x30A1 && c <= 0x30FA) || c == 0x30FC /* ー */ || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+         (c >= '0' && c <= '9') || (c >= 0xFF21 && c <= 0xFF3A) || (c >= 0xFF41 && c <= 0xFF5A) ||
+         (c >= 0xFF10 && c <= 0xFF19);
+}
+}  // namespace
+
+std::vector<std::string> TermsFromEdit(const std::string& before, const std::string& after) {
+  const std::u32string a = Utf8ToU32(before), b = Utf8ToU32(after);
+  std::vector<std::string> out;
+  if (b.empty() || a.size() > 2000 || b.size() > 2000) return out;
+  /* LCS alignment: which characters of the edited text are new */
+  const size_t n = a.size(), m = b.size();
+  std::vector<std::vector<uint16_t>> L(n + 1, std::vector<uint16_t>(m + 1, 0));
+  for (size_t i = n; i-- > 0;)
+    for (size_t j = m; j-- > 0;)
+      L[i][j] = a[i] == b[j] ? static_cast<uint16_t>(L[i + 1][j + 1] + 1) : std::max(L[i + 1][j], L[i][j + 1]);
+  std::vector<bool> fresh(m, true);
+  for (size_t i = 0, j = 0; i < n && j < m;) {
+    if (a[i] == b[j]) {
+      fresh[j] = false;
+      ++i;
+      ++j;
+    } else if (L[i + 1][j] >= L[i][j + 1]) {
+      ++i;
+    } else {
+      ++j;
+    }
+  }
+  for (size_t j = 0; j < m;) {
+    if (!fresh[j] || !IsTermChar(b[j])) {
+      ++j;
+      continue;
+    }
+    /* the run of term characters around a new one */
+    size_t s = j, e = j + 1;
+    while (s > 0 && IsTermChar(b[s - 1])) --s;
+    while (e < m && IsTermChar(b[e])) ++e;
+    const std::u32string term = b.substr(s, e - s);
+    if (term.size() >= 2 && term.size() <= 16) {
+      const std::string t8 = U32ToUtf8(term);
+      if (std::find(out.begin(), out.end(), t8) == out.end()) out.push_back(t8);
+    }
+    j = e;
+  }
   return out;
 }
 

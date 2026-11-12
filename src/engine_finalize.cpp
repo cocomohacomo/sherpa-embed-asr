@@ -72,13 +72,14 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
     n += lead_n + tail_n;
   }
   const auto w0 = std::chrono::steady_clock::now();
-  const SherpaOnnxOfflineStream* stream =
-      impl_->hotwords.empty()
-          ? SherpaOnnxCreateOfflineStream(impl_->recognizer)
-          : SherpaOnnxCreateOfflineStreamWithHotwords(impl_->recognizer, impl_->hotwords.c_str());
+  std::string hot;
+  const auto rec = impl_->Asr(&hot); /* held for the decode: a swap cannot free it */
+  if (!rec) throw std::runtime_error("sherpa-onnx: no recognizer");
+  const SherpaOnnxOfflineStream* stream = hot.empty() ? SherpaOnnxCreateOfflineStream(rec.get())
+                                                      : SherpaOnnxCreateOfflineStreamWithHotwords(rec.get(), hot.c_str());
   if (!stream) throw std::runtime_error("sherpa-onnx: cannot create an offline stream");
   SherpaOnnxAcceptWaveformOffline(stream, kSampleRate, audio, n);
-  SherpaOnnxDecodeOfflineStream(impl_->recognizer, stream);
+  SherpaOnnxDecodeOfflineStream(rec.get(), stream);
   const SherpaOnnxOfflineRecognizerResult* r = SherpaOnnxGetOfflineStreamResult(stream);
   std::string text = (r && r->text) ? r->text : "";
   if (max_gap && r && r->timestamps && r->count > 0) {
@@ -168,6 +169,29 @@ std::string Engine::PostprocessText(const std::string& raw, const std::vector<fl
 }
 
 #if SHERPA_EMBED_ASR_HAS_SHERPA
+const SherpaOnnxOfflineRecognizer* Engine::Impl::CreateAsr(const std::string& provider_name, bool beam) const {
+  SherpaOnnxOfflineRecognizerConfig c;
+  memset(&c, 0, sizeof(c));
+  c.model_config.transducer.encoder = encoder.c_str();
+  c.model_config.transducer.decoder = decoder.c_str();
+  c.model_config.transducer.joiner = joiner.c_str();
+  c.model_config.tokens = tokens.c_str();
+  /* Given, sherpa-onnx does not open the 155 MB encoder an extra time to read
+   * the model type from its metadata: recognizer creation 2.3-3.0 s -> 1.1 s. */
+  c.model_config.model_type = "transducer";
+  c.model_config.num_threads = asr_threads;
+  c.model_config.debug = asr_debug ? 1 : 0;
+  c.model_config.provider = provider_name.c_str();
+  /* sherpa-onnx cannot switch the decoder of a made recognizer (SetConfig
+   * keeps greedy search; checked), so beam search needs a new one */
+  c.decoding_method = beam ? "modified_beam_search" : "greedy_search";
+  c.max_active_paths = std::max<int32_t>(1, opt.max_active_paths);
+  c.hotwords_score = opt.hotwords_score;
+  c.feat_config.sample_rate = kSampleRate;
+  c.feat_config.feature_dim = 80;
+  return SherpaOnnxCreateOfflineRecognizer(&c);
+}
+
 const SherpaOnnxOfflineRecognizer* Engine::Impl::VerifyRecognizer() {
   if (!verify_wanted) return nullptr;
   std::call_once(verify_once, [this] {
@@ -624,11 +648,16 @@ void Engine::FillIdentity(AsrEvent* ev, double t0, double t1,
   ev->speaker_name = nullptr;
   ev->speaker_confidence = 0.0;
   ev->speaker_candidates = nullptr;
-  if (!diarizer_ || !diarizer_->VoiceprintEnabled()) return;
+  if (!diarizer_) return;
+  if (!diarizer_->VoiceprintEnabled()) {
+    ev_spk_name_ = diarizer_->DisplayName(spk); /* a name the user gave (rename) */
+    if (!ev_spk_name_.empty()) ev->speaker_name = ev_spk_name_.c_str();
+    return;
+  }
   const SpeakerIdentity id = diarizer_->SpeakerInfo(t0, t1, spk);
   ev_spk_status_ = id.status;
   ev_spk_assign_ = id.assignment;
-  ev_spk_name_ = id.name;
+  ev_spk_name_ = id.name.empty() ? diarizer_->DisplayName(spk) : id.name;
   ev_spk_cands_ = id.candidates_json;
   if (!ev_spk_status_.empty()) ev->speaker_status = ev_spk_status_.c_str();
   if (!ev_spk_assign_.empty()) ev->speaker_assignment = ev_spk_assign_.c_str();
@@ -638,9 +667,14 @@ void Engine::FillIdentity(AsrEvent* ev, double t0, double t1,
 }
 
 void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch) {
+  EmitRelabel(segs, final_batch ? "final" : "live");
+}
+
+void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, const char* kind) {
   if (segs.empty()) return;
   transcript_.SetRelabel(segs);
-  const char* kind = final_batch ? "final" : "live";
+  std::vector<std::string> names(segs.size());
+  for (size_t i = 0; i < segs.size(); ++i) names[i] = diarizer_ ? diarizer_->DisplayName(segs[i].to) : std::string();
   for (size_t i = 0; i < segs.size(); ++i) {
     AsrEvent ev{};
     ev.type = ASR_EVENT_RELABEL;
@@ -656,6 +690,7 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_bat
     ev.speaker_count = static_cast<int32_t>(segs.size());
     ev.provider_used = impl_->provider_used.c_str();
     ev.text = kind;
+    if (!names[i].empty()) ev.speaker_name = names[i].c_str(); /* user-given display name */
     StampUnix(&ev, off);
     Emit(ev);
   }

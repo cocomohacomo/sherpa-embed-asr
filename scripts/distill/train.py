@@ -105,8 +105,12 @@ class Windows(torch.utils.data.Dataset):
         x = read_audio(self.rows[i]["path"])
         if len(x) < self.n:
             x = np.pad(x, (0, self.n - len(x)), mode="wrap")
-        a = random.randint(0, len(x) - self.n)
-        x = x[a: a + self.n]
+        for _ in range(4):  # avoid (near) silent windows: no voice to learn from
+            a = random.randint(0, len(x) - self.n)
+            w = x[a: a + self.n]
+            if np.sqrt(np.mean(w ** 2)) > 3e-3:
+                break
+        x = w
         peak = np.max(np.abs(x)) + 1e-6
         return (x / peak * min(peak, 0.9)).astype(np.float32)
 
@@ -287,6 +291,8 @@ def main() -> int:
     ap.add_argument("--train-bn", dest="freeze_bn", action="store_false",
                     help="let BatchNorm statistics follow the (augmented) training batches; default: keep the shipped ones")
     ap.add_argument("--workers", type=int, default=8)
+    ap.add_argument("--amp", action="store_true", help="fp16 autocast (GPUs with tensor cores; off: fp32)")
+    ap.add_argument("--max-bad-steps", type=int, default=20, help="stop after this many non-finite losses in a row")
     ap.add_argument("--save-every", type=int, default=1000)
     ap.add_argument("--valid-every", type=int, default=2000)
     ap.add_argument("--valid-n", type=int, default=300)
@@ -300,7 +306,11 @@ def main() -> int:
     torch.manual_seed(a.seed)
     a.out.mkdir(parents=True, exist_ok=True)
     dev = torch.device(a.device)
-    amp = dev.type == "cuda"
+    # fp16 autocast is opt-in: on the first GPU run (GTX 1060, Pascal) the loss
+    # went NaN at the same step for lr 3e-4 and 1e-4 (CAM++ stats pooling takes
+    # sqrt(E[x^2] - E[x]^2), which fp16 can drive negative), and Pascal's fp16
+    # is slower than fp32 anyway. Use --amp on GPUs with tensor cores.
+    amp = dev.type == "cuda" and a.amp
 
     rows = read_manifest(a.train, a.ctx_sec * 0.75)
     valid_rows = read_manifest(a.valid, 2.0) if a.valid else []
@@ -321,7 +331,7 @@ def main() -> int:
     loader = torch.utils.data.DataLoader(
         Windows(rows, a.ctx_sec, a.seed), batch_size=a.batch, shuffle=True, drop_last=True,
         num_workers=a.workers, collate_fn=Collate(a, noise), persistent_workers=a.workers > 0,
-        pin_memory=amp)
+        pin_memory=dev.type == "cuda")
     rot = Rotation(torch.eye(192)).to(dev)
     # Learning rate RELATIVE to each tensor's RMS: the exported graph has
     # BatchNorm folded into the convolutions, so weight scales differ by
@@ -374,6 +384,7 @@ def main() -> int:
         print("valid", json.dumps(v), flush=True)
 
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
+    bad_in_row = 0
     t0, run = time.time(), {"ctx": 0.0, "crop": 0.0, "rel": 0.0, "n": 0}
     while step < a.steps:
         for ctx, crop, aug in loader:
@@ -390,11 +401,29 @@ def main() -> int:
                 ls = losses(rot(s.float()), t_ctx, t_crop)
                 loss = a.w_ctx * ls["ctx"] + a.w_crop * ls["crop"] + a.w_rel * ls["rel"]
             opt.zero_grad(set_to_none=True)
+            if not torch.isfinite(loss):
+                # never step on a non-finite loss (it would spread NaN into the
+                # weights); a run of them means something is wrong, stop with
+                # the last good checkpoint
+                bad_in_row += 1
+                print(f"step {step}: non-finite loss (ctx {float(ls['ctx']):.4g} crop {float(ls['crop']):.4g} "
+                      f"rel {float(ls['rel']):.4g}), batch skipped", flush=True)
+                if bad_in_row >= a.max_bad_steps:
+                    raise SystemExit(f"{bad_in_row} non-finite losses in a row; last good checkpoint: {last}")
+                continue
+            bad_in_row = 0
             scaler.scale(loss).backward()
             scaler.unscale_(opt)
-            torch.nn.utils.clip_grad_norm_(list(student.parameters()) + list(rot.parameters()), 5.0)
+            gn = torch.nn.utils.clip_grad_norm_(list(student.parameters()) + list(rot.parameters()), 5.0)
+            if not torch.isfinite(gn):
+                print(f"step {step}: non-finite gradient, step skipped", flush=True)
+                opt.zero_grad(set_to_none=True)
+                scaler.update()
+                continue
             scaler.step(opt)
             scaler.update()
+            if not all(torch.isfinite(p).all() for p in student.parameters()):
+                raise SystemExit(f"step {step}: non-finite weights after the update; last good checkpoint: {last}")
             step += 1
             for k in ("ctx", "crop", "rel"):
                 run[k] += float(ls[k].detach())

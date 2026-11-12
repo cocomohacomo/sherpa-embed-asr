@@ -642,6 +642,9 @@ function speakerBadge(s) {
     : (status ? "spk unknown" : "spk");
   const title = status ? `${status}${s.speaker_confidence != null ? " " + Number(s.speaker_confidence).toFixed(2) : ""}` : "";
   const node = el("span", {class: cls, title}, label);
+  // a name the user gave (rename): no voiceprint status next to it
+  const userNamed = !s.speaker_enrolled && status !== "identified" && label && !/^spk_\d+$/.test(label) && label !== "話者なし";
+  if (userNamed && !held) return node;
   if (held || status === "pending") node.append(" ", el("span", {class: "status warn"}, "保留"));
   else if (status === "identified") node.append(" ", el("span", {class: "status ok"}, "確定"));
   else if (status === "unidentifiable") node.append(" ", el("span", {class: "status warn"}, "保留"));
@@ -656,6 +659,21 @@ function shownText(s, textMode) {
   const raw = s.raw_text === undefined || s.raw_text === null ? s.text : s.raw_text;
   return textMode === "raw" ? raw : s.text;
 }
+// The word a suggestion proposes (what differs from the recognized text), or
+// "" when there is none worth adding as a hotword: a 【】 mark only flags a
+// doubtful span (no alternative was heard), and a long rewrite is no term.
+function suggestedTerm(x, raw) {
+  const to = String(x.to || "");
+  if (!to || /[【】]/.test(to)) return "";
+  if (x.kind !== "correction") return to.length <= 16 ? to : "";
+  const a = String(raw || "");
+  let i = 0;
+  while (i < a.length && i < to.length && a[i] === to[i]) i++;
+  let j = 0;
+  while (j < a.length - i && j < to.length - i && a[a.length - 1 - j] === to[to.length - 1 - j]) j++;
+  const mid = to.slice(i, to.length - j).replace(/^[、。？！\s]+|[、。？！\s]+$/g, "");
+  return mid.length >= 2 && mid.length <= 12 ? mid : "";
+}
 function textParts(s, textMode) {
   const text = shownText(s, textMode);
   const raw = s.raw_text === undefined || s.raw_text === null ? s.text : s.raw_text;
@@ -663,39 +681,84 @@ function textParts(s, textMode) {
   if (!text && raw && textMode !== "raw") {
     out.push(el("span", {class: "dropped", title: "原文: " + raw}, "（間投詞のみ・正文では省略）"));
   } else {
-    out.push(el("span", {title: textMode !== "raw" && raw !== text ? "原文: " + raw : ""}, text));
+    const edited = s.edited || (s.parts || []).some((p) => p.edited);
+    const tip = [textMode !== "raw" && raw !== text ? "原文: " + raw : "", "ダブルクリックで直せます（直した語は用語に追加）"].filter(Boolean).join("\n");
+    out.push(el("span", {class: "txt" + (edited ? " edited" : ""), title: tip}, text));
   }
+  out.push(el("button", {type: "button", class: "edit-btn", title: "この文を直す（直した語は用語に追加）", "aria-label": "この文を直す"}, "✎"));
   if (s.corrected) out.push(el("span", {class: "tag", title: "文脈補正で直しました"}, "補正"));
-  const sugg = (s.suggestions || []).map((x) => x.kind === "correction"
-    ? `補正案「${x.to}」${x.prob ? "（" + Math.round(x.prob * 100) + "%）" : ""}`
-    : `表記「${x.from}→${x.to}」`);
-  if (sugg.length) out.push(el("span", {class: "sugg", title: "決めきれなかったため自動では直していません"}, "提案: " + sugg.join(" / ")));
+  const items = s.suggestions || [];
+  if (items.length) {
+    // collapsed: the number only; open it to see them and take a word as a hotword
+    const box = el("details", {class: "sugg-box"},
+      el("summary", {title: "決めきれなかったため自動では直していない候補"}, `提案 ${items.length}`));
+    const offered = new Set();
+    for (const x of items) {
+      const line = el("span", {class: "sugg-item"}, x.kind === "correction"
+        ? `補正案「${x.to}」${x.prob ? "（" + Math.round(x.prob * 100) + "%）" : ""}`
+        : `表記「${x.from}→${x.to}」`);
+      const term = suggestedTerm(x, raw);
+      if (term && !offered.has(term)) {
+        offered.add(term);
+        line.append(el("button", {type: "button", class: "hw-take", "data-hw": term,
+          title: `「${term}」を用語に追加して、次の確定から認識しやすくします`}, `＋「${term}」を用語に`));
+      }
+      box.append(line);
+    }
+    out.push(box);
+  }
   return out;
 }
-function segmentLine(s, textMode) {
+// Which speaker each line showed at the last render, per transcript box: a line
+// whose speaker changed since flashes, so automatic relabels are noticed but
+// do not move anything (docs/REALTIME_FEEDBACK.md).
+const shownSpeakers = {};
+function speakerMark(boxId, t0, t1, s) {
+  const seen = shownSpeakers[boxId] || (shownSpeakers[boxId] = new Map());
+  const key = spanKey(t0, t1);
+  const now = s.speaker || "";
+  const before = seen.get(key);
+  seen.set(key, now);
+  if (before === undefined || before === now) return "";
+  return s.speaker_by === "user" ? "user" : "auto";
+}
+function segmentLine(s, textMode, boxId) {
   const [t0, t1] = speechSpan(s);
-  return el("div", {class: "seg" + (isPicked(t0, t1) ? " picked" : ""), tabindex: "0", role: "button",
-    "data-t0": String(t0), "data-t1": String(t1), "data-speaker": s.speaker || ""},
+  const changed = speakerMark(boxId || "", t0, t1, s);
+  return el("div", {class: "seg" + (isPicked(t0, t1) ? " picked" : "") + (changed ? " spk-changed" : ""), tabindex: "0", role: "button",
+    title: changed === "auto" ? "話者を自動で直しました（会議中の振り直し）" : (changed === "user" ? "話者を直しました" : ""),
+    "data-t0": String(t0), "data-t1": String(t1), "data-speaker": s.speaker || "", "data-eid": s.engine_speaker || "",
+    "data-parts": JSON.stringify([{t0, t1, text: shownText(s, textMode) || ""}])},
     el("span", {class: "time"}, `${clock(s.start)} – ${clock(s.end)}`),
     speakerBadge(s),
     ...textParts(s, textMode), s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null);
 }
-function turnLine(t, open, textMode) {
+function turnLine(t, open, textMode, boxId) {
   const parts = (t.parts || []).length;
   const [t0, t1] = speechSpan(t);
-  return el("div", {class: "seg" + (open ? " open" : "") + (isPicked(t0, t1) ? " picked" : ""), tabindex: "0", role: "button",
-    "data-t0": String(t0), "data-t1": String(t1), "data-speaker": t.speaker || ""},
+  const changed = speakerMark(boxId || "", t0, t1, t);
+  return el("div", {class: "seg" + (open ? " open" : "") + (isPicked(t0, t1) ? " picked" : "") + (changed ? " spk-changed" : ""), tabindex: "0", role: "button",
+    title: changed === "auto" ? "話者を自動で直しました（会議中の振り直し）" : (changed === "user" ? "話者を直しました" : ""),
+    "data-t0": String(t0), "data-t1": String(t1), "data-speaker": t.speaker || "", "data-eid": t.engine_speaker || "",
+    "data-parts": JSON.stringify((t.parts && t.parts.length ? t.parts : [t]).map((p) => {
+      const [a, b] = speechSpan(p);
+      return {t0: a, t1: b, text: shownText(p, textMode) || ""};
+    }))},
     el("span", {class: "time"}, `${clock(t.start)} – ${clock(t.end)}`),
     speakerBadge(t),
     ...textParts(t, textMode), t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
     parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null);
 }
 function fillTranscript(box, segments, turns, mode, openFrom) {
+  if (box.dataset.editing === "1") {
+    box._pending = [segments, turns, mode, openFrom]; // shown after the edit
+    return;
+  }
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   const textMode = textModes[box.id === "live-transcript" ? "live" : "file"];
   const lines = mode === "turns"
-    ? turns.map((t, i) => turnLine(t, openFrom !== null && i >= openFrom, textMode))
-    : segments.map((s) => segmentLine(s, textMode));
+    ? turns.map((t, i) => turnLine(t, openFrom !== null && i >= openFrom, textMode, box.id + ":turns"))
+    : segments.map((s) => segmentLine(s, textMode, box.id + ":segs"));
   box.replaceChildren(...(lines.length ? lines : [el("span", {class: "muted"}, "文字は出ませんでした。")]));
   if (atBottom) box.scrollTop = box.scrollHeight;
 }
@@ -705,14 +768,29 @@ function bindTranscriptClicks(id) {
   box.dataset.vpBound = "1";
   const pick = (row) => {
     if (!row || row.dataset.t0 == null) return;
-    selectedSeg = {t0: Number(row.dataset.t0), t1: Number(row.dataset.t1), speaker: row.dataset.speaker || ""};
+    selectedSeg = {t0: Number(row.dataset.t0), t1: Number(row.dataset.t1), speaker: row.dataset.speaker || "",
+      eid: row.dataset.eid || ""};
     box.querySelectorAll(".seg").forEach((s) => s.classList.toggle("picked", s === row));
     const other = id === "file-transcript" ? $("live-transcript") : $("file-transcript");
     if (other) other.querySelectorAll(".seg.picked").forEach((s) => s.classList.remove("picked"));
     patchPickBars();
     patchVoiceprint();
+    refreshSpeakers();
   };
-  box.addEventListener("click", (event) => pick(event.target.closest(".seg")));
+  box.addEventListener("click", (event) => {
+    if (event.target.closest(".editor")) return;
+    const take = event.target.closest("[data-hw]");
+    if (take) { event.stopPropagation(); hotwordAdd([take.dataset.hw]); return; }
+    if (event.target.closest("summary")) return;
+    const pen = event.target.closest(".edit-btn");
+    if (pen) { event.stopPropagation(); startEdit(box, pen.closest(".seg")); return; }
+    pick(event.target.closest(".seg"));
+  });
+  box.addEventListener("dblclick", (event) => {
+    if (event.target.closest(".editor")) return;
+    const txt = event.target.closest(".txt");
+    if (txt) { event.preventDefault(); startEdit(box, txt.closest(".seg")); }
+  });
   box.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return;
     const row = event.target.closest(".seg");
@@ -957,6 +1035,223 @@ document.querySelectorAll(".pick-bar").forEach((bar) => {
     else if (act === "reassign") voiceprintReassign();
   });
 });
+// ---- 確定文をその場で直す（直した語は用語に追加） ----
+let noticeTimer = null;
+function showNotice(text, actionLabel, action) {
+  const box = $("notice-toast");
+  box.replaceChildren(el("span", {}, text));
+  if (actionLabel && action) {
+    const b = el("button", {type: "button"}, actionLabel);
+    b.addEventListener("click", () => { box.classList.add("hidden"); action(); });
+    box.append(b);
+  }
+  box.classList.remove("hidden");
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => box.classList.add("hidden"), 10000);
+}
+function endEdit(box) {
+  delete box.dataset.editing;
+  const pending = box._pending;
+  box._pending = null;
+  // redraw from the current state (renders deferred while editing are stale
+  // once the edit is saved)
+  if (box.id === "file-transcript" && fileResult) fillTranscript(box, fileResult.segments, fileResult.turns || [], views.file, null);
+  else if (box.id === "live-transcript") renderLiveTranscript(null);
+  else if (pending) fillTranscript(box, ...pending);
+}
+function startEdit(box, row) {
+  if (!row || box.dataset.editing === "1") return;
+  let parts;
+  try { parts = JSON.parse(row.dataset.parts || "[]"); } catch (e) { parts = []; }
+  if (!parts.length) return;
+  box.dataset.editing = "1";
+  const learn = el("input", {type: "checkbox", checked: ""});
+  const areas = parts.map((p) => {
+    const ta = el("textarea", {rows: String(Math.min(6, Math.max(1, Math.ceil(p.text.length / 60)))), "aria-label": "直した文"});
+    ta.value = p.text;
+    return ta;
+  });
+  const save = el("button", {type: "button", class: "primary"}, "保存");
+  const cancel = el("button", {type: "button"}, "取り消す");
+  const editor = el("div", {class: "editor"}, ...areas,
+    el("div", {class: "row"}, save, cancel,
+      el("label", {class: "muted", title: "漢字・カタカナ・英数字の語で、直した部分を含むものを用語に追加します"}, learn, " 直した語を用語に追加"),
+      el("span", {class: "muted"}, "Enter で保存・Esc で取り消し（改行は Shift+Enter）")));
+  row.querySelectorAll(".txt, .edit-btn, .sugg-box, .tag").forEach((n) => n.remove());
+  row.append(editor);
+  areas[0].focus();
+  const done = () => endEdit(box);
+  cancel.addEventListener("click", done);
+  const submit = async () => {
+    save.disabled = true;
+    const added = [];
+    let changed = 0;
+    try {
+      for (let i = 0; i < parts.length; i++) {
+        const text = areas[i].value.trim();
+        if (!text || text === parts[i].text) continue;
+        const r = await post("/api/segment/edit", {t0: parts[i].t0, t1: parts[i].t1, text, learn: learn.checked});
+        changed++;
+        added.push(...(r.added || []));
+        if (r.file) applyVoiceprintFile(r);
+        hwState = r;
+      }
+    } catch (error) { showError(error); save.disabled = false; return; }
+    hwRender();
+    liveRev = null; liveNext = 0; liveSegs = []; liveTurns = []; liveTurnStable = 0;
+    done();
+    refresh();
+    if (!changed) return;
+    if (added.length) {
+      showNotice(`直しました。${added.map((t) => "「" + t + "」").join("")}を用語に追加しました（次の確定から効きます）。`,
+        "用語は取り消す", () => hwSet([...(hwState.terms || []), ...(hwState.rejected || [])].filter((t) => !added.includes(t))));
+    } else {
+      showNotice("直しました。");
+    }
+  };
+  save.addEventListener("click", submit);
+  editor.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.preventDefault(); done(); }
+    else if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
+  });
+}
+
+// ---- 話者を直す・用語をその場で足す（docs/REALTIME_FEEDBACK.md） ----
+let fbSpeakers = [];
+function fbStatus(text) { document.querySelectorAll(".fb-status").forEach((n) => { n.textContent = text || ""; }); }
+function selectedEngineId() {
+  if (!selectedSeg) return "";
+  if (selectedSeg.eid) return selectedSeg.eid;
+  const hit = fbSpeakers.find((x) => x.label === selectedSeg.speaker || x.name === selectedSeg.speaker || x.id === selectedSeg.speaker);
+  return hit ? hit.id : "";
+}
+function fbLabel(x) {
+  const m = Math.floor((x.seconds || 0) / 60), sec = Math.round((x.seconds || 0) % 60);
+  return `${x.label || x.id}（${m}:${String(sec).padStart(2, "0")}）`;
+}
+function patchFeedback() {
+  const eid = selectedEngineId();
+  const others = fbSpeakers.filter((x) => x.id !== eid);
+  document.querySelectorAll(".fb-move").forEach((sel) => {
+    const keep = sel.value;
+    sel.replaceChildren(el("option", {value: ""}, "新しい人にする"), ...others.map((x) => el("option", {value: x.id}, fbLabel(x) + " の行にする")));
+    if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  });
+  document.querySelectorAll(".fb-merge").forEach((sel) => {
+    const keep = sel.value;
+    sel.replaceChildren(...others.map((x) => el("option", {value: x.id}, fbLabel(x) + " と同じ人")));
+    if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  });
+  const me = fbSpeakers.find((x) => x.id === eid);
+  document.querySelectorAll(".fb-name").forEach((field) => {
+    if (document.activeElement !== field) field.value = me ? (me.name || "") : "";
+  });
+  const noSel = !selectedSeg || !eid;
+  document.querySelectorAll("[data-fb]").forEach((btn) => {
+    const act = btn.dataset.fb;
+    btn.disabled = noSel || (act === "merge" && !others.length);
+  });
+  document.querySelectorAll(".fb-speakers").forEach((n) => {
+    n.textContent = fbSpeakers.length ? "話者: " + fbSpeakers.map(fbLabel).join("、") : "";
+  });
+}
+async function refreshSpeakers() {
+  try {
+    const r = await api("/api/speakers");
+    fbSpeakers = r.speakers || [];
+  } catch (e) { fbSpeakers = []; }
+  patchFeedback();
+}
+function afterFeedback(r, message) {
+  if (r && r.speakers) fbSpeakers = r.speakers;
+  if (r && r.file) applyVoiceprintFile(r);
+  liveRev = null; liveNext = 0; liveSegs = []; liveTurns = []; liveTurnStable = 0;
+  patchFeedback();
+  fbStatus(message);
+  refresh();
+}
+async function feedbackAction(act, bar) {
+  const eid = selectedEngineId();
+  if (!selectedSeg || !eid) { showError(new Error("先に文字起こしの行をクリックしてください。")); return; }
+  try {
+    if (act === "rename") {
+      const name = (bar.querySelector(".fb-name").value || "").trim();
+      const r = await post("/api/speaker/rename", {id: eid, name});
+      afterFeedback(r, name ? `この話者を「${name}」と表示します。` : "名前を外しました。");
+    } else if (act === "move") {
+      const into = bar.querySelector(".fb-move").value;
+      const r = await post("/api/speaker/move", {t0: selectedSeg.t0, t1: selectedSeg.t1, into});
+      selectedSeg.eid = r.speaker || "";
+      afterFeedback(r, into ? "この行を移しました。" : "この行を新しい人にしました。");
+    } else if (act === "merge") {
+      const into = bar.querySelector(".fb-merge").value;
+      const target = fbSpeakers.find((x) => x.id === into);
+      const me = fbSpeakers.find((x) => x.id === eid);
+      const r = await post("/api/speaker/merge", {from: eid, into});
+      selectedSeg.eid = into;
+      afterFeedback(r, `${me ? (me.label || me.id) : eid} の ${me ? me.pieces : ""} 区間を ${target ? (target.label || target.id) : into} にまとめました。`);
+    }
+  } catch (error) { showError(error); }
+}
+document.querySelectorAll(".pick-bar").forEach((bar) => {
+  bar.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-fb]");
+    if (btn) feedbackAction(btn.dataset.fb, bar);
+  });
+  bar.querySelectorAll(".fb-name").forEach((field) => field.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); feedbackAction("rename", bar); }
+  }));
+});
+
+let hwState = {terms: []};
+function hwRender() {
+  const st = hwState || {};
+  const terms = st.terms || [], rejected = st.rejected || [];
+  document.querySelectorAll(".hw-list").forEach((list) => {
+    list.replaceChildren(
+      ...terms.map((t) => el("span", {class: "chip" + (st.pending ? " pending" : "")}, t,
+        el("button", {type: "button", "data-hw-remove": t, title: `「${t}」を外す`, "aria-label": `${t} を外す`}, "×"))),
+      ...rejected.map((t) => el("span", {class: "chip rejected", title: "モデルが書けない文字を含むため使えません"}, t,
+        el("button", {type: "button", "data-hw-remove": t, "aria-label": `${t} を外す`}, "×"))));
+  });
+  let msg;
+  if (st.available === false) msg = "C++ エンジンでだけ使えます。";
+  else if (st.pending) msg = "準備しています（初回だけ数秒）。終わるまでの確定には効きません。";
+  else if (st.active) msg = `${terms.length} 語が効いています（次の確定から）。`;
+  else msg = null;
+  if (rejected.length) msg = (msg ? msg + " " : "") + `${rejected.length} 語はモデルが書けない文字を含むため使えません。`;
+  if (msg) document.querySelectorAll(".hw-status").forEach((n) => { n.textContent = msg; });
+  if (st.pending) { clearTimeout(hwRender.timer); hwRender.timer = setTimeout(hwLoad, 1000); }
+}
+async function hwLoad() {
+  try { hwState = await api("/api/hotwords"); } catch (e) { return; }
+  hwRender();
+}
+async function hwSet(terms) {
+  try { hwState = await post("/api/hotwords", {terms}); hwRender(); } catch (error) { showError(error); }
+}
+function hotwordAdd(words) {
+  const now = [...(hwState.terms || []), ...(hwState.rejected || [])];
+  const add = words.flatMap((w) => String(w).split(/[、,，\n]/)).map((w) => w.trim()).filter((w) => w && !now.includes(w));
+  if (!add.length) return;
+  hwSet([...now, ...add]);
+}
+document.querySelectorAll(".hw-panel").forEach((panel) => {
+  const input = panel.querySelector(".hw-input");
+  const add = () => { hotwordAdd([input.value]); input.value = ""; };
+  panel.querySelector(".hw-add").addEventListener("click", add);
+  input.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); add(); } });
+  panel.addEventListener("click", (event) => {
+    const rm = event.target.closest("[data-hw-remove]");
+    if (!rm) return;
+    const t = rm.dataset.hwRemove;
+    hwSet([...(hwState.terms || []), ...(hwState.rejected || [])].filter((x) => x !== t));
+  });
+});
+hwLoad();
+patchFeedback();
+setInterval(() => { if (liveSnap && liveSnap.state === "running") refreshSpeakers(); }, 5000);
+
 // ---- テキスト処理（正文化 / 文脈補正 / 語の再投入 / 欠落ガード） ----
 const TP_IDS = {seibunka: "tp-seibunka", correction: "tp-correction", session_terms: "tp-session", deletion_guard: "tp-guard"};
 function patchTextproc(eng, busy) {

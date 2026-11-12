@@ -112,6 +112,10 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(host.state())
             elif url.path == "/api/dictionary":
                 self._json(host.dictionary_state())
+            elif url.path == "/api/speakers":
+                self._json(host.speakers())
+            elif url.path == "/api/hotwords":
+                self._json(host.hotwords())
             elif url.path == "/api/live":
                 self._json(
                     host.live_state(
@@ -219,6 +223,26 @@ class _Handler(BaseHTTPRequestHandler):
                         float(body.get("t1") or 0),
                     )
                 )
+                return
+            elif path == "/api/speaker/rename":
+                self._json(host.rename_speaker(str(body.get("id") or ""), str(body.get("name") or "")))
+                return
+            elif path == "/api/speaker/merge":
+                self._json(host.merge_speakers(str(body.get("from") or ""), str(body.get("into") or "")))
+                return
+            elif path == "/api/speaker/move":
+                self._json(host.move_segment(float(body.get("t0") or 0), float(body.get("t1") or 0),
+                                             str(body.get("into") or "") or None))
+                return
+            elif path == "/api/segment/edit":
+                self._json(host.edit_final(float(body.get("t0") or 0), float(body.get("t1") or 0),
+                                           str(body.get("text") or ""), bool(body.get("learn", True))))
+                return
+            elif path == "/api/hotwords":
+                terms = body.get("terms")
+                if not isinstance(terms, list):
+                    raise ValueError("terms は文字列の配列で送ってください。")
+                self._json(host.set_hotwords([str(t) for t in terms]))
                 return
             elif path == "/api/voiceprint/save":
                 self._json(host.save_voiceprints())

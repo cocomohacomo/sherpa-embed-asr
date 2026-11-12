@@ -138,6 +138,18 @@ class Engine {
   int32_t RejectSpeaker(double t0, double t1, const char* speaker_id);
   int32_t UnlabelSpeaker(double t0, double t1);
   std::string VoiceprintSuggestJson(int32_t k) const;
+  /* user feedback on speakers (docs/REALTIME_FEEDBACK.md); -1 + last error */
+  int32_t MergeSpeakers(const char* from, const char* into);
+  int32_t MoveSegment(double t0, double t1, const char* speaker_id, std::string* new_id);
+  int32_t RenameSpeaker(const char* speaker_id, const char* display_name);
+  std::string SpeakersJson() const;
+  /* live hotwords (docs/REALTIME_FEEDBACK.md): replace the session's list;
+   * the number of terms the recognizer can spell, -1 + last error */
+  int32_t SetHotwords(const char* terms);
+  std::string HotwordsJson() const;
+  /* the user's edit of a final: transcript + (learn) the new words as live
+   * hotwords. Terms added -> *added; -1 when no final overlaps. */
+  int32_t EditFinal(double t0, double t1, const char* text, bool learn, std::vector<std::string>* added);
   bool SaveVoiceprint(const std::string& path);
   std::string VoiceprintProfilesJson() const;
   int32_t EnrollSpeaker(const float* samples, int32_t n,
@@ -226,6 +238,10 @@ class Engine {
 
   void Emit(const AsrEvent& event);
   void EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch);
+  /* kind: "live" (automatic, during the meeting), "final" (end of meeting),
+   * "user" (the user's correction) */
+  void EmitRelabel(const std::vector<RelabelSegment>& segs, const char* kind);
+  std::string ev_rel_names_; /* speaker_name of relabel events (packed) */
   TranscriptNative transcript_;
   void DecodePartial(const std::vector<float>& pcm, double t0, double t1, int64_t origin);
   void MaybeSentenceCommit(int64_t end);

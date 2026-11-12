@@ -158,6 +158,7 @@ struct CorrectionHooks {
   std::function<std::string(const std::string& raw, const std::vector<float>& times, bool cut_end)> postprocess;
   std::function<void(const CorrectionResult&)> emit;
   std::string dictionary_hotwords; /* user terms, already in sherpa format */
+  std::function<std::string()> live_hotwords; /* terms added during the session (sherpa format) */
 };
 
 class CorrectionRuntime {

@@ -37,6 +37,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <unordered_set>
 #include <sstream>
 #include <stdexcept>
@@ -167,7 +168,30 @@ struct Engine::Impl : StreamState {
   std::map<std::string, std::string> owned_config;
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   const SherpaOnnxVoiceActivityDetector* vad = nullptr;
-  const SherpaOnnxOfflineRecognizer* recognizer = nullptr;
+  const SherpaOnnxOfflineRecognizer* recognizer = nullptr; /* the one Init made (null once wrapped) */
+  /* The recognizer finals decode with. Shared so a swap (greedy -> beam search
+   * when the host adds hotwords during the session) never frees one a
+   * worker is decoding with. Read with Asr(). */
+  std::shared_ptr<const SherpaOnnxOfflineRecognizer> asr;
+  bool asr_beam = false;          /* asr runs modified_beam_search (hotwords work) */
+  bool asr_building = false;      /* a beam-search recognizer is being made */
+  std::thread asr_builder;
+  std::string asr_provider;       /* what Init used, for a rebuild */
+  int32_t asr_threads = 2;
+  bool asr_debug = false;
+  /* hotwords: dictionary (Init) + live terms (asr_engine_set_hotwords) */
+  std::string dict_hotwords;
+  std::vector<std::string> live_terms, live_rejected;
+  std::string live_hotwords, live_hotwords_corr; /* sherpa lines (finals / correction re-decode) */
+  std::shared_ptr<const SherpaOnnxOfflineRecognizer> Asr(std::string* hotwords) {
+    std::lock_guard<std::mutex> lock(asr_mu);
+    if (hotwords) {
+      *hotwords = asr_beam ? dict_hotwords : std::string();
+      if (asr_beam && !live_hotwords.empty()) *hotwords += (hotwords->empty() ? "" : "\n") + live_hotwords;
+    }
+    return asr;
+  }
+  const SherpaOnnxOfflineRecognizer* CreateAsr(const std::string& provider_name, bool beam) const;
   /* correction: modified_beam_search with hotwords, 1 thread (its worker) */
   /* the correction's re-decode recognizer: created on first use, on the
    * text worker's side (engine creation does not wait for it) */
@@ -193,7 +217,8 @@ struct Engine::Impl : StreamState {
   SpeakerTurnMergerNative merger;
   PunctModelNative punct;
   TermDictionaryNative dictionary;
-  std::string hotwords;
+  std::string hotwords; /* dictionary hotwords of Init (dict_hotwords keeps them) */
+  mutable std::mutex asr_mu;
   std::unordered_set<char32_t> token_chars; /* correction: ASR vocabulary */
 };
 

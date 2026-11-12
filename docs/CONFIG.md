@@ -145,6 +145,10 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `voiceprint.link_unverified` | voiceprint_link_unverified | voiceprint_link_unverified | `true` |
 | `voiceprint.promote_min_sec` | voiceprint_promote_min_sec | voiceprint_promote_min_sec | `4.0` |
 | `voiceprint.promote_every_sec` | voiceprint_promote_every_sec | voiceprint_promote_every_sec | `5.0` |
+| `voiceprint.closed_set` | — | voiceprint_closed_set | `false` |
+| `voiceprint.closed_floor` | — | voiceprint_closed_floor | `0.0` |
+| `voiceprint.closed_margin` | — | voiceprint_closed_margin | `0.05` |
+| `voiceprint.closed_center` | — | voiceprint_closed_center | `true` |
 | `voiceprint.create_store` | voiceprint_create_store | voiceprint_create_store | `true` |
 | `polish_level` | polish_level | AsrConfig.polish_level | `off` |
 | `polish_residency` / `polish.residency` | polish_residency | polish_residency | `lazy_unload` |

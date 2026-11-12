@@ -492,6 +492,71 @@ ASR_API int asr_engine_unlabel_speaker(AsrEngine* engine, double t0, double t1) 
   });
 }
 
+ASR_API int asr_engine_merge_speakers(AsrEngine* engine, const char* from_id, const char* into_id) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int { return engine->core.MergeSpeakers(from_id, into_id); });
+}
+
+ASR_API int asr_engine_move_segment(AsrEngine* engine, double t0, double t1, const char* speaker_id,
+                                    char* new_id, int32_t new_id_len) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int {
+    std::string id;
+    const int n = engine->core.MoveSegment(t0, t1, speaker_id, &id);
+    if (n >= 0 && new_id && new_id_len > 0) CopyOut(id, new_id, new_id_len);
+    return n;
+  });
+}
+
+ASR_API int asr_engine_rename_speaker(AsrEngine* engine, const char* speaker_id, const char* display_name) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int { return engine->core.RenameSpeaker(speaker_id, display_name); });
+}
+
+ASR_API int asr_engine_speakers_json(const AsrEngine* engine, char* out, int32_t out_len) {
+  if (!engine) return -1;
+  return Guarded(const_cast<AsrEngine*>(engine), -1,
+                 [&]() -> int { return CopyOut(engine->core.SpeakersJson(), out, out_len); });
+}
+
+ASR_API int asr_engine_set_hotwords(AsrEngine* engine, const char* terms) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int { return engine->core.SetHotwords(terms); });
+}
+
+ASR_API int asr_engine_edit_final(AsrEngine* engine, double t0, double t1, const char* text,
+                                  int32_t learn_hotwords, char* added_json, int32_t added_len) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int {
+    std::vector<std::string> added;
+    const int n = engine->core.EditFinal(t0, t1, text, learn_hotwords != 0, &added);
+    if (n >= 0 && added_json && added_len > 0) {
+      std::string js = "[";
+      for (size_t i = 0; i < added.size(); ++i) {
+        js += i ? ",\"" : "\"";
+        for (char c : added[i]) {
+          if (c == '"' || c == '\\') js += '\\';
+          js += c;
+        }
+        js += "\"";
+      }
+      CopyOut(js + "]", added_json, added_len);
+    }
+    return n;
+  });
+}
+
+ASR_API int asr_engine_hotwords_json(const AsrEngine* engine, char* out, int32_t out_len) {
+  if (!engine) return -1;
+  return Guarded(const_cast<AsrEngine*>(engine), -1,
+                 [&]() -> int { return CopyOut(engine->core.HotwordsJson(), out, out_len); });
+}
+
 ASR_API int asr_engine_voiceprint_suggest(AsrEngine* engine, int32_t k,
                                           char* out, int32_t out_len) {
   if (!engine) return -1;

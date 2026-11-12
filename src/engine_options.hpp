@@ -173,6 +173,10 @@ struct EngineOptionsNative {
   bool voiceprint_create_store{};
   float voiceprint_promote_min_sec{};
   float voiceprint_promote_every_sec{};
+  bool voiceprint_closed_set{};     /* all participants enrolled: closest enrolled speaker (docs/DIAR_VOICEPRINT_CLOSED.md) */
+  float voiceprint_closed_floor{};
+  float voiceprint_closed_margin{};
+  bool voiceprint_closed_center{};
 };
 
 bool ParseBool(const std::string& v);

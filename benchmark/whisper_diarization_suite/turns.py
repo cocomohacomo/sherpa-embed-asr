@@ -33,6 +33,9 @@ class MergedTurn:
     raw_text: str = ""
     suggestions: list[dict[str, Any]] = field(default_factory=list)
     corrected: bool = False
+    # the engine's id of the speaker (what speaker corrections are sent with);
+    # ``speaker`` is what the screen shows (compacted number or a name)
+    engine_speaker: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -60,6 +63,8 @@ class SpeakerTurnMerger:
             "raw_text": segment.raw_text if segment.raw_text is not None else segment.text,
             "suggestions": list(segment.suggestions),
             "corrected": bool(segment.corrected),
+            "engine_speaker": segment.engine_speaker,
+            "edited": bool(getattr(segment, "edited", False)),
         }
         same_speaker = bool(self.turns) and self.turns[-1].speaker == spk
         if spk is None and not self.options.merge_unknown:
@@ -95,6 +100,7 @@ class SpeakerTurnMerger:
                 raw_text=part["raw_text"],
                 suggestions=list(part["suggestions"]),
                 corrected=part["corrected"],
+                engine_speaker=segment.engine_speaker,
             )
         )
         self.open_index = len(self.turns) - 1

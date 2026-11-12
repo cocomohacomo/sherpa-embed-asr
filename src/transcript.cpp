@@ -116,6 +116,27 @@ bool TranscriptNative::ReplaceText(double start, double end, const std::string& 
   return false;
 }
 
+bool TranscriptNative::EditText(double start, double end, const std::string& text, std::string* before) {
+  const std::string t = Trim(text);
+  std::lock_guard<std::mutex> lock(mu_);
+  TranscriptSegmentNative* best = nullptr;
+  double best_ov = 0.0;
+  for (auto& s : segments_) {
+    const double ov = std::min(end, s.end) - std::max(start, s.start);
+    if (ov > best_ov) {
+      best_ov = ov;
+      best = &s;
+    }
+  }
+  if (!best) return false;
+  if (before) *before = best->has_normalized ? best->normalized : best->text;
+  if (best->chars.size() != PlainCount(t)) best->chars.clear();
+  best->text = t;
+  best->normalized = t;
+  best->has_normalized = true;
+  return true;
+}
+
 std::string TranscriptNative::SpeakerOf(const TranscriptSegmentNative& s) const {
   std::string best = s.speaker_live;
   double best_ov = 0.0;

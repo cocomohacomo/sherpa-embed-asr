@@ -45,6 +45,11 @@ class TermDictionaryNative {
    *  in @p vocab; score = boost, else base * length factor (python
    *  TermDictionary.hotword_score). */
   std::string Hotwords(const std::unordered_set<char32_t>& vocab, double base_score) const;
+  /** One sherpa hotword line ("term :score") for a term the vocabulary can
+   *  spell (as written, or with Latin letters upper-cased); "" when it cannot.
+   *  score <= 0: base_score scaled by the term length (short terms less). */
+  static std::string HotwordLine(const std::u32string& term, double score, double base_score,
+                                 const std::unordered_set<char32_t>& vocab);
   const std::vector<std::u32string>& Terms() const { return terms_; }
 
   struct Entry {
@@ -77,6 +82,12 @@ std::unordered_set<char32_t> LoadTokenChars(const std::string& tokens_path);
 int32_t EditDistance(const std::u32string& a, const std::u32string& b, int32_t limit);
 std::u32string Utf8ToU32(const std::string& s);
 std::string U32ToUtf8(const std::u32string& u);
+/** Words a user's edit of a final introduced (docs/REALTIME_FEEDBACK.md):
+ *  the spans of @p after that differ from @p before, widened to the whole
+ *  run of kanji / katakana / Latin letters / digits around them ("落雪" ->
+ *  "落石" gives 落石, not 石), without kana-only or punctuation edits.
+ *  2..16 characters each, in order, without repeats. */
+std::vector<std::string> TermsFromEdit(const std::string& before, const std::string& after);
 /** Kanji numerals → digits (python textpost.convert_numerals, numerals=digits). */
 std::string ConvertNumerals(const std::string& text);
 

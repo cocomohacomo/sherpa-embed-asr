@@ -160,6 +160,8 @@ def main() -> int:
     ap.add_argument("--epochs", type=float, default=1.0)
     ap.add_argument("--lr", type=float, default=3e-3)
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--resume", action="store_true", help="continue from <out>/ckpt.pt (same arguments)")
+    ap.add_argument("--save-every", type=int, default=2000)
     a = ap.parse_args()
     torch.manual_seed(0)
     torch.set_num_threads(a.threads)
@@ -229,8 +231,17 @@ def main() -> int:
     steps = int(a.epochs * len(train) / a.batch)
     opt = torch.optim.Adam(model.parameters(), lr=a.lr)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.05)
+    start = 0
+    ck = a.out / "ckpt.pt"
+    if a.resume and ck.is_file():  # the examples are rebuilt identically (fixed seeds)
+        st = torch.load(ck, weights_only=False)
+        model.load_state_dict(st["model"])
+        opt.load_state_dict(st["opt"])
+        sched.load_state_dict(st["sched"])
+        start = st["step"]
+        print(f"resumed at step {start}/{steps}", flush=True)
     t0 = time.time()
-    for step in range(steps):
+    for step in range(start, steps):
         exs = train[(step * a.batch) % len(train):(step * a.batch) % len(train) + a.batch]
         ids, s1, s2, owner, ans, n = batch_tensors(exs)
         loss = listwise_loss(model(ids, s1, s2), owner, ans, n)
@@ -239,6 +250,11 @@ def main() -> int:
         nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
         sched.step()
+        if (step + 1) % a.save_every == 0:
+            tmp = ck.with_suffix(".tmp")
+            torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "sched": sched.state_dict(),
+                        "step": step + 1}, tmp)
+            tmp.replace(ck)
         if (step + 1) % 500 == 0 or step + 1 == steps:
             acc, keep_acc = evaluate(test[:5000])
             print(f"step {step + 1}/{steps} loss {loss.item():.3f} held top1 {acc:.3f} keep {keep_acc:.3f} "
