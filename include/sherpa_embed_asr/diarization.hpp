@@ -352,6 +352,28 @@ class OnlineSpeakerClusterer {
   bool Retract(const std::string& spk_id, int32_t uses,
                const std::vector<std::pair<std::string, int32_t>>& movable,
                std::vector<std::pair<std::string, std::string>>* renames);
+  /* ---- user feedback while the meeting runs (docs/REALTIME_FEEDBACK.md).
+   * Work with or without voiceprint; the pieces they touch keep the user's
+   * speaker through later automatic relabels. Each returns the history as
+   * relabel rows (emitted as one "user" batch), empty + err on failure. */
+  /** One person split in two: every piece of `from` becomes `into`; `from`
+   *  is not used again. */
+  std::vector<RelabelSegment> MergeSpeakers(const std::string& from, const std::string& into, std::string* err);
+  /** The piece overlapping [t0, t1] (session time) belongs to `id`; an empty
+   *  id makes a new speaker (its id in *new_id). */
+  std::vector<RelabelSegment> MoveSegment(double t0, double t1, const std::string& id, std::string* err,
+                                          std::string* new_id = nullptr);
+  /** Display name of a speaker (follows merges and relabels); "" clears it. */
+  void RenameSpeaker(const std::string& id, const std::string& name);
+  std::string DisplayName(const std::string& id) const;
+  /** Speakers of the session by speaking time:
+   *  [{"id","name","seconds","pieces","first","last"}]. */
+  std::string SpeakersJson() const;
+  /** The session's pieces as relabel rows (emitted id -> current id). */
+  std::vector<RelabelSegment> HistoryRows() const { return CurrentRows(); }
+  /** Current id of a (possibly merged-away) speaker. */
+  std::string Resolve(const std::string& id) const;
+
   /** Merge down to the soft cap now (after deferred creations). */
   void EnforceSoftCapNow() { EnforceSoftCap(); }
   /** Engine flow: merge for the soft cap only after retraction. */
@@ -368,6 +390,16 @@ class OnlineSpeakerClusterer {
     bool retractable = true;  /* false once merged / rebuilt */
   };
   std::vector<std::string> created_; /* speakers the last LabelSegment created */
+  /* user feedback: merged-away id -> target, display names, pinned pieces */
+  std::map<std::string, std::string> merged_;
+  std::map<std::string, std::string> names_;
+  std::map<std::pair<int64_t, int64_t>, std::string> user_pins_;
+  static std::pair<int64_t, int64_t> PieceKey(double t0, double t1);
+  std::vector<RelabelSegment> RelabelAuto(int32_t num_speakers, bool live);
+  /** Rows of the history as it stands (emitted id -> current id). */
+  std::vector<RelabelSegment> CurrentRows() const;
+  /** Merges and pinned pieces over an automatic relabel result. */
+  void ApplyUserEdits(std::vector<RelabelSegment>* rows) const;
   bool defer_soft_cap_ = false;
   struct Extractor;
   struct HistoryItem {

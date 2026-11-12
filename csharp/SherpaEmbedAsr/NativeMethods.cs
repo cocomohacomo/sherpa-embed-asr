@@ -154,6 +154,44 @@ internal static class NativeMethods
         double t1);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_merge_speakers(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string fromId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string intoId);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_move_segment(
+        AsrEngineHandle engine,
+        double t0,
+        double t1,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? speakerId,
+        byte[]? newId,
+        int newIdLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_rename_speaker(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? displayName);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_speakers_json(
+        AsrEngineHandle engine,
+        byte[]? output,
+        int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_set_hotwords(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? terms);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_hotwords_json(
+        AsrEngineHandle engine,
+        byte[]? output,
+        int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_enroll_speaker(
         AsrEngineHandle engine,
         float[] samples,

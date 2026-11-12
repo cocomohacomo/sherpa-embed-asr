@@ -552,29 +552,38 @@ std::u32string HotwordPhrase(const std::u32string& term) {
 }
 }  // namespace
 
+std::string TermDictionaryNative::HotwordLine(const std::u32string& term, double score, double base_score,
+                                              const std::unordered_set<char32_t>& vocab) {
+  if (vocab.empty() || term.empty()) return {};
+  std::u32string upper = term;
+  for (char32_t& c : upper)
+    if (c >= 'a' && c <= 'z') c -= 32;
+  const std::u32string* cands[2] = {&term, &upper};
+  for (const std::u32string* t : cands) {
+    bool ok = true;
+    for (char32_t c : *t)
+      if (!IsSpace(c) && !vocab.count(c)) { ok = false; break; }
+    if (!ok) continue;
+    const double s = score > 0.0 ? score : base_score * HotwordLengthFactor(term.size());
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), " :%.3g", s);
+    return U32ToUtf8(HotwordPhrase(*t)) + buf;
+  }
+  return {};
+}
+
 std::string TermDictionaryNative::Hotwords(const std::unordered_set<char32_t>& vocab,
                                            double base_score) const {
   std::string out;
   if (vocab.empty()) return out;
   for (const auto& term : terms_) {
-    std::u32string upper = term;
-    for (char32_t& c : upper)
-      if (c >= 'a' && c <= 'z') c -= 32;
-    const std::u32string* cands[2] = {&term, &upper};
-    for (const std::u32string* t : cands) {
-      bool ok = true;
-      for (char32_t c : *t)
-        if (!IsSpace(c) && !vocab.count(c)) { ok = false; break; }
-      if (!ok) continue;
-      double score = base_score * HotwordLengthFactor(term.size());
-      for (const auto& b : boosts_)
-        if (b.first == term) score = b.second;
-      char buf[32];
-      std::snprintf(buf, sizeof(buf), " :%.3g", score);
-      if (!out.empty()) out += "\n";
-      out += U32ToUtf8(HotwordPhrase(*t)) + buf;
-      break;
-    }
+    double score = 0.0;
+    for (const auto& b : boosts_)
+      if (b.first == term) score = b.second;
+    const std::string line = HotwordLine(term, score, base_score, vocab);
+    if (line.empty()) continue;
+    if (!out.empty()) out += "\n";
+    out += line;
   }
   return out;
 }

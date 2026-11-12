@@ -254,6 +254,10 @@ class JobStagesMixin:
                     "segments": rows,
                     "changed": sum(1 for x in rows if x["from"] != x["to"]),
                     "final": final,
+                    # same keys as the C++ engine (docs/REALTIME_FEEDBACK.md); the
+                    # python reference has no user edits, so no "user" batches / names
+                    "kind": "final" if final else "live",
+                    "names": {},
                 }
             )
         return rows

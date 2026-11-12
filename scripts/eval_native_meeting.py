@@ -64,14 +64,32 @@ def run_one(args) -> dict:
     turns_h: list[tuple[float, float, str]] = []
     relabel: list[dict] = []
 
+    shown: list[str] = []      # the label each final currently shows (live)
+    flips = [0, 0]             # label changes of shown finals, live relabel batches
+    flipped: set[int] = set()
+    flip_log: list[tuple[int, str, str]] = []
+    snaps: list[tuple[float, list[str]]] = []  # (audio time, labels on screen) after each change
+
     def on(ev: dict) -> None:
         t = ev.get("type")
         if t == "final":
             finals.append(ev)
+            shown.append(ev.get("spk_id") or "?")
+            snaps.append((float(ev.get("speech_t1") or 0.0), list(shown)))
         elif t in ("speaker", "overlap") and ev.get("spk_id"):
             turns_h.append((ev["t0"], ev["t1"], ev["spk_id"]))
         elif t == "speaker_relabel":
             relabel[:] = ev["segments"]
+            if not ev.get("final"):
+                flips[1] += 1
+                for i, f in enumerate(finals):
+                    now = apply_relabel(f["speech_t0"], f["speech_t1"], f.get("spk_id") or "?", ev["segments"])
+                    if now != shown[i]:
+                        flips[0] += 1
+                        flipped.add(i)
+                        flip_log.append((i, shown[i], now))
+                        shown[i] = now
+                snaps.append((max((f["speech_t1"] for f in finals), default=0.0), list(shown)))
 
     if enroll_sec > 0:
         import tempfile
@@ -109,6 +127,35 @@ def run_one(args) -> dict:
     rel_spk = per_spk(lambda f: apply_relabel(f["speech_t0"], f["speech_t1"], f.get("spk_id") or "?", relabel))
     ref = parse_rttm(wav.with_suffix(".rttm"))
     rel_turns = [(a, b, apply_relabel(a, b, k, relabel)) for a, b, k in turns_h]
+    # was a label change towards the right person? Judge with the reference
+    # speaker of each final (most overlap) and the mapping of the shown labels
+    # at the end of the meeting to reference speakers (majority by duration).
+    def ref_of(a: float, b: float) -> str:
+        best, ov = "?", 0.0
+        for r0, r1, rs in ref:
+            o = min(b, r1) - max(a, r0)
+            if o > ov:
+                best, ov = rs, o
+        return best
+
+    truth = [ref_of(f["speech_t0"], f["speech_t1"]) for f in finals]
+    votes: dict[str, dict[str, float]] = {}
+    for i, f in enumerate(finals):
+        votes.setdefault(shown[i], {}).setdefault(truth[i], 0.0)
+        votes[shown[i]][truth[i]] += f["speech_t1"] - f["speech_t0"]
+    to_ref = {h: max(v, key=v.get) for h, v in votes.items()}
+    # what the user saw: duration-weighted share of the lines on screen whose
+    # label is the right person, averaged over the meeting time
+    dur = [f["speech_t1"] - f["speech_t0"] for f in finals]
+    seen_ok = seen_all = 0.0
+    for k, (t, lab) in enumerate(snaps):
+        t_next = snaps[k + 1][0] if k + 1 < len(snaps) else t + 5.0
+        w = max(0.0, t_next - t)
+        for i, l in enumerate(lab):
+            seen_all += w * dur[i]
+            seen_ok += w * dur[i] * (to_ref.get(l) == truth[i])
+    good = sum(1 for i, a, b in flip_log if to_ref.get(b) == truth[i] and to_ref.get(a) != truth[i])
+    bad = sum(1 for i, a, b in flip_log if to_ref.get(a) == truth[i] and to_ref.get(b) != truth[i])
     s_live = score_diarization(ref, turns_h)
     s_rel = score_diarization(ref, rel_turns)
     # speakers that carry text (what a user sees)
@@ -123,6 +170,8 @@ def run_one(args) -> dict:
         "chars": len(normalize_for_cer(ref_all)), "err": _errors(ref_all, hyp_all),
         "cp_err": cp_errors(ref_spk, live_spk), "cp_err_rel": cp_errors(ref_spk, rel_spk),
         "finals": len(finals),
+        "flips": flips[0], "flipped": len(flipped), "live_batches": flips[1],
+        "flips_good": good, "flips_bad": bad, "seen_ok": seen_ok, "seen_all": seen_all,
     }
 
 
@@ -144,6 +193,11 @@ def summarize(rows: list[dict]) -> dict:
         "cpcer": sum(r["cp_err"] for r in rows) / ch,
         "cpcer_rel": sum(r["cp_err_rel"] for r in rows) / ch,
         "finals": sum(r["finals"] for r in rows),
+        "flips_per_min": 60 * sum(r["flips"] for r in rows) / sum(r["ref_sec"] for r in rows),
+        "flipped_share": sum(r["flipped"] for r in rows) / max(1, sum(r["finals"] for r in rows)),
+        "flips": sum(r["flips"] for r in rows),
+        "flips_good": sum(r["flips_good"] for r in rows), "flips_bad": sum(r["flips_bad"] for r in rows),
+        "seen_acc": sum(r["seen_ok"] for r in rows) / max(1e-9, sum(r["seen_all"] for r in rows)),
     }
 
 
@@ -175,7 +229,9 @@ def main() -> int:
             report.setdefault(d.name, {})[n] = s
             print(f"{n:9} {s['der']:.3f} / {s['der_rel']:.3f}      {s['conf']:.3f} / {s['conf_rel']:.3f}        "
                   f"{s['miss']:.3f} {s['fa']:.3f}  {s['spk_ref']:3d} / {s['spk_live']:3d} / {s['spk_rel']:3d}           "
-                  f"{s['cer']:.4f} {s['cpcer']:.3f} / {s['cpcer_rel']:.3f}")
+                  f"{s['cer']:.4f} {s['cpcer']:.3f} / {s['cpcer_rel']:.3f}   label changes {s['flips_per_min']:.2f}/min, "
+                  f"{100 * s['flipped_share']:.0f}% of lines (right {s['flips_good']} / wrong {s['flips_bad']} / other "
+                  f"{s['flips'] - s['flips_good'] - s['flips_bad']}), seen right {100 * s['seen_acc']:.1f}%")
     if a.out:
         a.out.write_text(json.dumps({"summary": report, "rows": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0

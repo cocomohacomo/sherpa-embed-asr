@@ -505,6 +505,7 @@ std::vector<RelabelSegment> IdentifyingClusterer::Relabel(int32_t num_speakers,
       if (it != ch.end()) s.to = it->second;
     }
   }
+  ApplyUserEdits(&segs); /* the user's corrections win over voiceprint pins */
   return segs;
 }
 
@@ -527,6 +528,7 @@ bool IdentifyingClusterer::MaybeLiveRelabel(double t_now,
     const auto it = ch.find(Key(s.t0, s.t1));
     if (it != ch.end()) s.to = it->second;
   }
+  ApplyUserEdits(out);
   ApplyRelabel(*out);
   return true;
 }

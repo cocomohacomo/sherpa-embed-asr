@@ -45,6 +45,11 @@ class TermDictionaryNative {
    *  in @p vocab; score = boost, else base * length factor (python
    *  TermDictionary.hotword_score). */
   std::string Hotwords(const std::unordered_set<char32_t>& vocab, double base_score) const;
+  /** One sherpa hotword line ("term :score") for a term the vocabulary can
+   *  spell (as written, or with Latin letters upper-cased); "" when it cannot.
+   *  score <= 0: base_score scaled by the term length (short terms less). */
+  static std::string HotwordLine(const std::u32string& term, double score, double base_score,
+                                 const std::unordered_set<char32_t>& vocab);
   const std::vector<std::u32string>& Terms() const { return terms_; }
 
   struct Entry {

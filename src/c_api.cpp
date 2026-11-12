@@ -492,6 +492,48 @@ ASR_API int asr_engine_unlabel_speaker(AsrEngine* engine, double t0, double t1) 
   });
 }
 
+ASR_API int asr_engine_merge_speakers(AsrEngine* engine, const char* from_id, const char* into_id) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int { return engine->core.MergeSpeakers(from_id, into_id); });
+}
+
+ASR_API int asr_engine_move_segment(AsrEngine* engine, double t0, double t1, const char* speaker_id,
+                                    char* new_id, int32_t new_id_len) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int {
+    std::string id;
+    const int n = engine->core.MoveSegment(t0, t1, speaker_id, &id);
+    if (n >= 0 && new_id && new_id_len > 0) CopyOut(id, new_id, new_id_len);
+    return n;
+  });
+}
+
+ASR_API int asr_engine_rename_speaker(AsrEngine* engine, const char* speaker_id, const char* display_name) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int { return engine->core.RenameSpeaker(speaker_id, display_name); });
+}
+
+ASR_API int asr_engine_speakers_json(const AsrEngine* engine, char* out, int32_t out_len) {
+  if (!engine) return -1;
+  return Guarded(const_cast<AsrEngine*>(engine), -1,
+                 [&]() -> int { return CopyOut(engine->core.SpeakersJson(), out, out_len); });
+}
+
+ASR_API int asr_engine_set_hotwords(AsrEngine* engine, const char* terms) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int { return engine->core.SetHotwords(terms); });
+}
+
+ASR_API int asr_engine_hotwords_json(const AsrEngine* engine, char* out, int32_t out_len) {
+  if (!engine) return -1;
+  return Guarded(const_cast<AsrEngine*>(engine), -1,
+                 [&]() -> int { return CopyOut(engine->core.HotwordsJson(), out, out_len); });
+}
+
 ASR_API int asr_engine_voiceprint_suggest(AsrEngine* engine, int32_t k,
                                           char* out, int32_t out_len) {
   if (!engine) return -1;

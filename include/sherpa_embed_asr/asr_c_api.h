@@ -373,6 +373,48 @@ ASR_API int asr_engine_label_speaker(AsrEngine* engine, double t0, double t1,
 ASR_API int asr_engine_reject_speaker(AsrEngine* engine, double t0, double t1,
                                       const char* speaker_id);
 ASR_API int asr_engine_unlabel_speaker(AsrEngine* engine, double t0, double t1);
+
+/*
+ * Speaker corrections while the meeting runs (docs/REALTIME_FEEDBACK.md).
+ * They work with or without voiceprint. Each emits one batch of
+ * ASR_EVENT_RELABEL events with text = "user" (every piece of the session:
+ * spk_id = its id now, other_spk_id = the id it was emitted with,
+ * speaker_name = the display name) so a host redraws the affected lines at
+ * once; later automatic relabels ("live", "final") keep the corrected pieces.
+ * Returns the number of relabel events, or -1 (last_error). Not allowed from
+ * inside the event callback.
+ */
+/** One person was split in two: every piece of `from_id` becomes `into_id`. */
+ASR_API int asr_engine_merge_speakers(AsrEngine* engine, const char* from_id, const char* into_id);
+/** The piece overlapping [t0, t1] (current stream clock) is `speaker_id`'s.
+ *  NULL / "" = a new speaker; its id is written to new_id (when not NULL,
+ *  up to new_id_len - 1 bytes). */
+ASR_API int asr_engine_move_segment(AsrEngine* engine, double t0, double t1, const char* speaker_id,
+                                    char* new_id, int32_t new_id_len);
+/** Display name of a speaker ("" clears). Finals, speaker and relabel events
+ *  carry it in speaker_name from now on; it follows merges and relabels. */
+ASR_API int asr_engine_rename_speaker(AsrEngine* engine, const char* speaker_id, const char* display_name);
+/** Speakers of the session by speaking time, JSON
+ *  [{"id","name","seconds","pieces","first","last"}] (session seconds).
+ *  Same buffer rules as asr_engine_stats_json. */
+ASR_API int asr_engine_speakers_json(const AsrEngine* engine, char* out, int32_t out_len);
+
+/*
+ * Hotwords added while the session runs (docs/REALTIME_FEEDBACK.md): e.g. a
+ * name or term the user just saw misrecognized. `terms` = one per line,
+ * "term", "term:score" or "term<TAB>score" (score default hotwords_score,
+ * less for short terms); replaces the previous live list ("" clears). They
+ * apply to finals decoded from now on and to the correction re-decode; the
+ * dictionary's terms stay. The first call on an engine without dictionary
+ * hotwords makes a beam-search recognizer in the background (greedy search
+ * cannot use hotwords): until it is ready (asr_engine_hotwords_json
+ * "pending"), finals decode as before. Returns the number of terms the model
+ * can spell (the others are listed as "rejected"), or -1.
+ */
+ASR_API int asr_engine_set_hotwords(AsrEngine* engine, const char* terms);
+/** {"terms":[..],"rejected":[..],"active":bool,"pending":bool,"dictionary":bool};
+ *  same buffer rules as asr_engine_stats_json. */
+ASR_API int asr_engine_hotwords_json(const AsrEngine* engine, char* out, int32_t out_len);
 /** JSON array of {t0,t1,speaker,why,score}. Same buffer rules as stats_json. */
 ASR_API int asr_engine_voiceprint_suggest(AsrEngine* engine, int32_t k,
                                           char* out, int32_t out_len);

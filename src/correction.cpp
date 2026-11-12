@@ -453,6 +453,10 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
       for (const std::string& t : pool)
         if (std::find(cands.begin(), cands.end(), t) == cands.end()) hot += (hot.empty() ? "" : "\n") + t + tscore;
       if (!hooks_.dictionary_hotwords.empty()) hot += (hot.empty() ? "" : "\n") + hooks_.dictionary_hotwords;
+      if (hooks_.live_hotwords) {
+        const std::string live = hooks_.live_hotwords();
+        if (!live.empty()) hot += (hot.empty() ? "" : "\n") + live;
+      }
       std::vector<double> heard_lp;
       const std::u32string heard = TokenChars(RedecodeOffThread(job.audio, hot), &heard_lp);
       std::vector<std::u32string> pool32;

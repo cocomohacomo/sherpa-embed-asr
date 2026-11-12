@@ -172,7 +172,7 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
   SetLastError("Built without sherpa-onnx");
   return false;
 #else
-  if (!impl_->vad || !impl_->recognizer) {
+  if (!impl_->vad || !impl_->asr) {
     SetLastError("Engine not initialized");
     return false;
   }

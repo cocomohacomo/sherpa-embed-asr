@@ -274,6 +274,20 @@ def load_library(path: Path) -> ctypes.CDLL:
             ctypes.c_char_p,
         ]
         lib.asr_engine_enroll_speaker.restype = ctypes.c_int
+        # realtime feedback (docs/REALTIME_FEEDBACK.md); older libraries lack them
+        for fname, args in (
+            ("asr_engine_merge_speakers", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]),
+            ("asr_engine_move_segment", [ctypes.c_void_p, ctypes.c_double, ctypes.c_double, ctypes.c_char_p,
+                                         ctypes.c_char_p, ctypes.c_int32]),
+            ("asr_engine_rename_speaker", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]),
+            ("asr_engine_speakers_json", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
+            ("asr_engine_set_hotwords", [ctypes.c_void_p, ctypes.c_char_p]),
+            ("asr_engine_hotwords_json", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
+        ):
+            fn = getattr(lib, fname, None)
+            if fn is not None:
+                fn.argtypes = args
+                fn.restype = ctypes.c_int
         lib.asr_engine_llm_session_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
         lib.asr_engine_llm_session_json.restype = ctypes.c_int
         lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
@@ -775,6 +789,70 @@ class NativeStreamingAsr:
             rows = self._relabel[before:]
         return {"relabel": [(r["t0"], r["t1"], r["from"], r["to"]) for r in rows], "warning": None}
 
+    # ---- realtime feedback (docs/REALTIME_FEEDBACK.md) ----------------------
+    def _user_edit(self, what: str, call) -> list[dict]:  # noqa: ANN001
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        if getattr(self._lib, what, None) is None:
+            raise RuntimeError(f"{what}: the native library is too old")
+        with self._lock:
+            before = len(self._relabel)
+            n = call()
+            self._check(-1 if n < 0 else 0, what)
+            return self._relabel[before:]
+
+    def merge_speakers(self, from_id: str, into_id: str) -> list[dict]:
+        """One person was split in two: every piece of ``from_id`` becomes ``into_id``.
+        Returns the relabel rows of the "user" batch (also emitted as an event)."""
+        return self._user_edit("asr_engine_merge_speakers", lambda: self._lib.asr_engine_merge_speakers(
+            self._handle, str(from_id).encode("utf-8"), str(into_id).encode("utf-8")))
+
+    def move_segment(self, t0: float, t1: float, speaker_id: Optional[str] = None) -> str:
+        """The piece overlapping ``[t0, t1]`` is ``speaker_id``'s (None = a new speaker).
+        Returns the id it now has."""
+        out = ctypes.create_string_buffer(256)
+        self._user_edit("asr_engine_move_segment", lambda: self._lib.asr_engine_move_segment(
+            self._handle, float(t0), float(t1), speaker_id.encode("utf-8") if speaker_id else None, out, 256))
+        return out.value.decode("utf-8")
+
+    def rename_speaker(self, speaker_id: str, display_name: str) -> None:
+        """Display name of a speaker ("" clears); events carry it from now on."""
+        self._user_edit("asr_engine_rename_speaker", lambda: self._lib.asr_engine_rename_speaker(
+            self._handle, str(speaker_id).encode("utf-8"), str(display_name or "").encode("utf-8")))
+
+    def speakers(self) -> list[dict[str, Any]]:
+        """[{id, name, seconds, pieces, first, last}] by speaking time."""
+        if self._handle is None or getattr(self._lib, "asr_engine_speakers_json", None) is None:
+            return []
+        text = self._read_text(self._lib.asr_engine_speakers_json)
+        try:
+            return list(json.loads(text)) if text else []
+        except json.JSONDecodeError:
+            return []
+
+    def set_hotwords(self, terms: list[str] | str) -> int:
+        """Hotwords for the rest of the session (replaces the previous list).
+        Returns how many the model can spell; see hotwords() for the others."""
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        if getattr(self._lib, "asr_engine_set_hotwords", None) is None:
+            raise RuntimeError("asr_engine_set_hotwords: the native library is too old")
+        text = terms if isinstance(terms, str) else "\n".join(str(t) for t in terms)
+        with self._lock:
+            n = self._lib.asr_engine_set_hotwords(self._handle, text.encode("utf-8"))
+            self._check(-1 if n < 0 else 0, "set_hotwords")
+        return int(n)
+
+    def hotwords(self) -> dict[str, Any]:
+        """{terms, rejected, active, pending, dictionary}."""
+        if self._handle is None or getattr(self._lib, "asr_engine_hotwords_json", None) is None:
+            return {}
+        text = self._read_text(self._lib.asr_engine_hotwords_json)
+        try:
+            return dict(json.loads(text)) if text else {}
+        except json.JSONDecodeError:
+            return {}
+
     def suggest_labels(self, k: int = 3) -> list[dict[str, Any]]:
         if self._handle is None:
             return []
@@ -923,6 +1001,8 @@ class NativeStreamingAsr:
                 spk = _s(e.spk_id) or None
                 ev.update(speaker=spk, spk_id=spk, overlapped=bool(e.overlapped), overlap_ranges=[],
                           overlap_speakers=[], backchannel=bool(e.backchannel))
+                if _s(e.speaker_name):  # a voiceprint name or one the user gave (rename_speaker)
+                    ev["speaker_name"] = _s(e.speaker_name)
                 status = _s(e.speaker_status)
                 if status:
                     ev["speaker_status"] = status
@@ -998,14 +1078,20 @@ class NativeStreamingAsr:
                         "backchannel": turn["backchannel"]})
         elif kind == "relabel":
             seg = {"t0": e.t0_sec, "t1": e.t1_sec, "from": _s(e.other_spk_id), "to": _s(e.spk_id)}
+            name = _s(getattr(e, "speaker_name", None))
+            if name:
+                seg["name"] = name
             batch = self._relabel_batch = getattr(self, "_relabel_batch", [])
             batch.append(seg)
             if int(e.turn_index) >= int(e.speaker_count) - 1:
                 self._relabel_batch = []
                 self._relabel.extend(batch)
+                # kind: "live" (automatic, during the meeting), "final" (end),
+                # "user" (merge / move / rename by the user)
                 self._emit({"type": "speaker_relabel", "segments": batch,
                             "changed": sum(1 for x in batch if x["from"] != x["to"]),
-                            "final": _s(e.text) == "final"})
+                            "final": _s(e.text) == "final", "kind": _s(e.text) or "live",
+                            "names": {x["to"]: x["name"] for x in batch if x.get("name")}})
         elif kind == "metrics":
             ev = {"type": "metrics", "text": _s(e.text)}
             if e.raw_text:
