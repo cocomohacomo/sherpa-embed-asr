@@ -58,6 +58,23 @@ python scripts/eval_user_recordings.py meetings --report report.md
 - `--set vad_threshold=0.3` など: エンジンの設定を変えて比べる（docs/CONFIG.md）
 - `--realtime`: マイク入力と同じ速さで流して、確定の遅れを測る
 - `--json out.json`: 数値を JSON でも保存
+- `--input-mode auto / separate`: 複数チャンネルの録音を話者ごとのマイクとして（下記）
+
+### 話者ごとのマイク（複数チャンネルの録音）
+
+1 人 1 本のマイク（ピンマイク、ヘッドセット、各自の前の机上マイク・指向性マイク）を、オーディオインターフェースで
+1 つの多チャンネル WAV（または FLAC）に録ったものを測れます（docs/MULTICHANNEL_PLAN.md）。
+ベンチアプリのリアルタイムで「録音を残す」にすると、多チャンネルのマイクはチャンネルを分けたまま保存されます。
+
+```bash
+python scripts/eval_user_recordings.py meetings --input-mode mix --report report_mix.md        # 今まで（混ぜて話者分離）
+python scripts/eval_user_recordings.py meetings --input-mode auto --report report_channels.md  # 話者ごとのマイクとして
+```
+
+- `--input-mode auto`: 話者ごとのマイクかを自動で判定（ステレオ録音は混ぜる）。`separate` は判定せずにチャンネルごと。
+- 正解の書き起こしの話者名は何でもよい（話者の対応は最良のものを取る）。チャンネルの話者 id は `ch_0`, `ch_1`, …。
+- 列「個別 CER 平均 / 最悪」: 一人ひとりが自分の発言を読んだときの誤り率（話者の対応は最良のもの）。「入力」: 実際に使った方式（separate / mix）。
+- 話者ごとのマイクでは、重なった発言が両方とも別々に出るため、話者を問わない「CER」は文の並びが正解と変わって高く出ることがある。話者別 CER・個別 CER で比べる。
 
 ## 4. 報告
 

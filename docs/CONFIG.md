@@ -226,6 +226,13 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `audio.gain_scope` | — | audio_gain_scope | `vad` |
 | `audio.vad_hpf_hz` | — | audio_vad_hpf_hz | `0.0` |
 | `audio.asr_filter` | — | audio_asr_filter | `false` |
+| `input.mode` | — | input_mode | `mix` |
+| `input.channel_gate_db` | — | channel_gate_db | `6.0` |
+| `input.channel_hold_sec` | — | channel_hold_sec | `0.15` |
+| `input.channel_min_share` | — | channel_min_share | `0.2` |
+| `input.channel_xtc` | — | channel_xtc | `true` |
+| `input.channel_diarization` | — | channel_diarization | `false` |
+| `input.channel_speakers` | — | channel_speakers | `""` |
 | `audio.notch` | — | audio_notch | `false` |
 | `correction.lm` | — | correction_lm | `ngram` |
 | `correction.ngram_surprisal` | — | correction_ngram_surprisal | `11.0` |

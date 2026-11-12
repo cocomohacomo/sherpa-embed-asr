@@ -133,6 +133,32 @@ public sealed class AsrEngine : IDisposable
         NativeMethods.asr_diarization_set_soft_cap(_handle, maxPrototypes);
     }
 
+    /// <summary>
+    /// Push several time-aligned channels, interleaved (frame 0 of every channel, then frame 1, ...).
+    /// Option input_mode=mix (default) pushes their mean; input_mode=separate (one microphone per
+    /// speaker) transcribes each channel on its own with speaker id = the channel
+    /// (docs/MULTICHANNEL_PLAN.md).
+    /// </summary>
+    public void PushPcmInterleaved(ReadOnlySpan<float> frames, int channels)
+    {
+        ThrowIfDisposed();
+        if (channels <= 0 || frames.Length % channels != 0)
+        {
+            throw new ArgumentException("frames.Length must be a multiple of channels", nameof(frames));
+        }
+        if (frames.IsEmpty)
+        {
+            return;
+        }
+        var buf = frames.ToArray();
+        var rc = NativeMethods.asr_engine_push_pcm_interleaved(_handle, buf, buf.Length / channels, channels);
+        if (rc != 0)
+        {
+            throw new InvalidOperationException(
+                $"asr_engine_push_pcm_interleaved failed: {LastError}");
+        }
+    }
+
     /// <summary>Push mono PCM float samples in [-1, 1] at config sample rate.</summary>
     public void PushPcm(ReadOnlySpan<float> samples)
     {

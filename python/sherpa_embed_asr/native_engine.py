@@ -85,6 +85,7 @@ class _AsrEvent(ctypes.Structure):
         ("t0_unix", ctypes.c_double), ("t1_unix", ctypes.c_double),
         ("correction_applied", ctypes.c_int32), ("correction_prob", ctypes.c_double),
         ("correction_options", ctypes.c_char_p),
+        ("channel", ctypes.c_int32),
     ]
 
 
@@ -219,6 +220,9 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_engine_destroy.argtypes = [ctypes.c_void_p]
         lib.asr_engine_set_callback.argtypes = [ctypes.c_void_p, _CALLBACK, ctypes.c_void_p]
         lib.asr_engine_push_pcm.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float), ctypes.c_int32]
+        lib.asr_engine_push_pcm_interleaved.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float),
+                                                        ctypes.c_int32, ctypes.c_int32]
+        lib.asr_engine_push_pcm_interleaved.restype = ctypes.c_int
         for fn in ("asr_engine_flush", "asr_engine_reset", "asr_engine_relabel", "asr_engine_fell_back_to_cpu"):
             getattr(lib, fn).argtypes = [ctypes.c_void_p]
             getattr(lib, fn).restype = ctypes.c_int
@@ -686,6 +690,40 @@ class NativeStreamingAsr:
                 self._flush_pending()
             self._check(rc, "push_pcm")
 
+    def push_pcm_channels(self, samples) -> None:  # noqa: ANN001
+        """Several time-aligned channels: array (frames, channels) as from a WAV
+        or a sound card (docs/MULTICHANNEL_PLAN.md). Native option input_mode
+        decides: "mix" (default) = their mean, like push_pcm; "separate" = one
+        microphone per speaker: each channel is transcribed on its own, finals
+        carry speaker = the channel's speaker id and "channel"."""
+        if self._handle is None:
+            raise RuntimeError("NativeStreamingAsr.init() must be called before push_pcm_channels()")
+        x = np.asarray(samples, dtype=np.float32)
+        if x.ndim == 1:
+            return self.push_pcm(x)
+        x = np.ascontiguousarray(x)
+        if x.shape[0] == 0:
+            return None
+        self._multi = True
+        with self._lock:
+            self._apply_runtime_options()
+            rc = self._lib.asr_engine_push_pcm_interleaved(
+                self._handle, x.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), int(x.shape[0]), int(x.shape[1])
+            )
+            if not self._async:
+                self._flush_pending()
+            self._check(rc, "push_pcm_channels")
+        return None
+
+    def input_status(self) -> dict:
+        """Multichannel input: channels, the mode in use ("" while input_mode=auto
+        is still listening) and what auto decided on (level gap dB, coherence)."""
+        text = self._read_text(self._lib.asr_engine_stats_json) if getattr(self, "_handle", None) else None
+        st = json.loads(text) if text else {}
+        return {"channels": int(st.get("input_channels", 1)), "mode": st.get("input_mode_used", ""),
+                "level_diff_db": float(st.get("input_level_diff_db", 0.0)), "coherence": float(st.get("input_coherence", 0.0)),
+                "lag_ms": float(st.get("input_lag_ms", 0.0))}
+
     def text_status(self) -> dict:
         """The text worker (正文化 / correction): active stages and finals still queued."""
         text = self._read_text(self._lib.asr_engine_stats_json) if getattr(self, "_handle", None) else None
@@ -1017,6 +1055,12 @@ class NativeStreamingAsr:
                 "audio_sec": e.audio_sec, "wall_sec": e.wall_sec, "provider_used": self.provider_used,
                 "chars": self._chars(raw, e),
             }
+            if getattr(self, "_multi", False):
+                ev["channel"] = int(e.channel)
+                if not dia and _s(e.spk_id):  # input_mode=separate: the speaker is the channel
+                    ev.update(speaker=_s(e.spk_id), spk_id=_s(e.spk_id))
+                    if _s(e.speaker_name):  # a name the user gave (rename_speaker)
+                        ev["speaker_name"] = _s(e.speaker_name)
             if dia:
                 spk = _s(e.spk_id) or None
                 ev.update(speaker=spk, spk_id=spk, overlapped=bool(e.overlapped), overlap_ranges=[],
@@ -1069,9 +1113,14 @@ class NativeStreamingAsr:
             sample = self.metrics.add(audio_sec=e.audio_sec, wall_sec=e.wall_sec, text=_s(e.text), is_final=False)
             self.metrics.partial_wall_sec += float(e.wall_sec)
             self.metrics.partial_calls += 1
-            self._emit({"type": "partial", "text": _s(e.text), "t0": e.t0_sec, "t1": e.t1_sec,
-                        "t0_unix": e.t0_unix, "t1_unix": e.t1_unix, "rtf": sample.rtf,
-                        "audio_sec": e.audio_sec, "wall_sec": e.wall_sec, "provider_used": self.provider_used})
+            pe = {"type": "partial", "text": _s(e.text), "t0": e.t0_sec, "t1": e.t1_sec,
+                  "t0_unix": e.t0_unix, "t1_unix": e.t1_unix, "rtf": sample.rtf,
+                  "audio_sec": e.audio_sec, "wall_sec": e.wall_sec, "provider_used": self.provider_used}
+            if getattr(self, "_multi", False):
+                pe["channel"] = int(e.channel)
+                if _s(e.spk_id):
+                    pe["speaker"] = _s(e.spk_id)
+            self._emit(pe)
         elif kind == "speaker":
             spk = _s(e.spk_id) or None
             sev = {"type": "speaker", "spk_id": spk, "speaker": spk, "text": _s(e.text), "t0": e.t0_sec,

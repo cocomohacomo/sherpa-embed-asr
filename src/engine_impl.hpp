@@ -15,6 +15,8 @@
 #include "engine_options.hpp"
 #include "finalize_split.hpp"
 #include "stream_cuts.hpp"
+#include "crosstalk.hpp"
+#include "channel_speakers.hpp"
 #include "llm_context.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/voiceprint.hpp"
@@ -163,11 +165,104 @@ struct StreamState {
   std::chrono::steady_clock::time_point partial_clock{};
 };
 
-struct Engine::Impl : StreamState {
+/* Own-voice gate of one channel (input_mode=separate): 10 ms frames. The
+ * channel passes while Impl::gate_det (OwnVoiceDetector, margin
+ * channel_gate_db, 300 ms envelope) says it carries its own speaker (+
+ * channel_hold_sec, 30 ms ramps); else it is muted before the VAD and the
+ * recognizer. */
+struct ChannelGate {
+  static constexpr int32_t kFrame = 160;   /* 10 ms */
+  static constexpr int32_t kEnvFrames = 31; /* 300 ms (+ this frame) */
+  std::vector<float> pending;              /* samples short of a frame */
+  int64_t frames = 0;                      /* frames processed this stream */
+  int32_t hold = 0;
+  float gain = 0.f;
+  uint32_t dither = 22222u;
+  /* per-frame history for the own-voice share of a final (FinalizeSpan) */
+  int64_t hist_from = 0;
+  std::vector<float> hist_db;
+  std::vector<uint8_t> hist_own;
+  void Clear() { *this = ChannelGate{}; }
+  /** Own-voice share over frames [a, b) among those above -55 dB; -1 = no such frame. */
+  double Share(int64_t a, int64_t b) const {
+    int32_t loud = 0, own = 0;
+    for (int64_t f = std::max(a, hist_from); f < b && f - hist_from < static_cast<int64_t>(hist_db.size()); ++f) {
+      const size_t i = static_cast<size_t>(f - hist_from);
+      if (hist_db[i] > -55.f) {
+        ++loud;
+        own += hist_own[i];
+      }
+    }
+    return loud ? static_cast<double>(own) / loud : -1.0;
+  }
+};
+
+/* One input channel (docs/MULTICHANNEL_PLAN.md stage 1): its position state,
+ * conditioner, ring and VAD. A single microphone is channel 0; the
+ * recognizer, queue, diarizer, transcript and hotwords stay shared. */
+struct ChannelState : StreamState {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  const SherpaOnnxVoiceActivityDetector* vad = nullptr;
+#endif
+  PcmRingNative ring;
+  AudioConditioner conditioner;     /* before the ring (VAD, ASR, diarization) */
+  std::vector<float> conditioned;   /* push buffer, reused */
+  /* split mode: the VAD hears its own feed (gain, extra high-pass); samples
+   * from vad_fed on, not yet given to the VAD */
+  bool vad_split = false;
+  std::vector<float> vad_feed, vad_pending;
+  AudioConditioningStats audio_stats; /* copied after each push (Impl::audio_stats_mu) */
+  /* input_mode=separate (docs/MULTICHANNEL_PLAN.md): the channel's number
+   * and speaker id; -1 = the single-channel path (no channel speaker) */
+  int32_t index = -1;
+  std::string speaker;
+  ChannelGate gate;
+  ChannelState() = default;
+  ChannelState(const ChannelState&) = delete;
+  ChannelState& operator=(const ChannelState&) = delete;
+  ~ChannelState() {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    if (vad) SherpaOnnxDestroyVoiceActivityDetector(vad);
+#endif
+  }
+};
+
+struct Engine::Impl {
+  Impl() { channels.push_back(std::make_unique<ChannelState>()); }
+  std::vector<std::unique_ptr<ChannelState>> channels;
+  /* what Init gave channel 0, for the channels input_mode=separate adds */
+  bool separate = false;            /* channels set up by the first PushChannels */
+  /* what every channel starts with (Init; InitChannel) */
+  AudioConditioningParams cond_params;
+  bool cond_on = false;
+  bool vad_split = false;           /* split mode: the VAD hears its own feed */
+  int64_t ring_capacity = 0;
+  std::vector<float> mix_buf;       /* input_mode=mix: the channels' mean */
+  std::vector<std::vector<float>> gated; /* separate: gated output per channel, reused */
+  /* input_mode=auto: the stream's first seconds, held until mix / separate
+   * is decided (docs/MULTICHANNEL_PLAN.md stage 3), then replayed */
+  std::string auto_mode;            /* "" undecided, "mix", "separate" */
+  std::vector<std::vector<float>> auto_buf;
+  size_t auto_checked = 0;          /* buffer length at the last check */
+  /* under audio_stats_mu (StatsSnapshot) */
+  int32_t input_channels = 1;
+  const char* input_mode_used = "";
+  double input_level_diff_db = 0.0, input_coherence = 0.0, input_lag_ms = 0.0;
+  ChannelSpeakerBook channel_speakers; /* input_mode=separate speakers (WorkLock) */
+  CrosstalkCanceller xtc;           /* separate + channel_xtc */
+  OwnVoiceDetector gate_det;        /* the gate's own-voice decisions (after xtc) */
+  std::vector<std::vector<float>> xtc_out;
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  SherpaOnnxVadModelConfig vad_config{};
+  float vad_buffer_sec = 30.f;
+#endif
+  /** A channel's VAD (new), ring and conditioner as Init configured them. */
+  bool InitChannel(ChannelState& c);
+  ChannelState& Ch(size_t i) { return *channels[i]; }
+  const ChannelState& Ch(size_t i) const { return *channels[i]; }
   /* AsrConfig strings read from config=<json> (config points into these) */
   std::map<std::string, std::string> owned_config;
 #if SHERPA_EMBED_ASR_HAS_SHERPA
-  const SherpaOnnxVoiceActivityDetector* vad = nullptr;
   const SherpaOnnxOfflineRecognizer* recognizer = nullptr; /* the one Init made (null once wrapped) */
   /* The recognizer finals decode with. Shared so a swap (greedy -> beam search
    * when the host adds hotwords during the session) never frees one a
@@ -204,15 +299,7 @@ struct Engine::Impl : StreamState {
   AsrConfig config{};
   EngineOptionsNative opt;
   std::string root, model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
-  PcmRingNative ring;
-  AudioConditioner conditioner;     /* before the ring (VAD, ASR, diarization) */
-  std::vector<float> conditioned;   /* push buffer, reused */
-  /* split mode: the VAD hears its own feed (gain, extra high-pass); samples
-   * from vad_fed on, not yet given to the VAD */
-  bool vad_split = false;
-  std::vector<float> vad_feed, vad_pending;
-  mutable std::mutex audio_stats_mu; /* conditioner stats, copied after each push for StatsSnapshot */
-  AudioConditioningStats audio_stats;
+  mutable std::mutex audio_stats_mu; /* channels' conditioner stats, for StatsSnapshot */
   float rtf_warn = 1.2f;
   SpeakerTurnMergerNative merger;
   PunctModelNative punct;

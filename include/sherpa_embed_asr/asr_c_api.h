@@ -171,6 +171,10 @@ typedef struct AsrEvent {
   int32_t correction_applied;
   double correction_prob;
   const char* correction_options; /* JSON [{"text":..,"prob":..}] or NULL */
+  /* ---- Multichannel input (appended; docs/MULTICHANNEL_PLAN.md) -------
+   *  FINAL / SPEAKER / PARTIAL: the input channel (0 for single-channel
+   *  input and input_mode=mix). */
+  int32_t channel;
 } AsrEvent;
 
 /* Event callback. It runs on the thread that made the event (push_pcm's
@@ -281,6 +285,30 @@ ASR_API void asr_engine_set_callback(AsrEngine* engine,
 ASR_API int asr_engine_push_pcm(AsrEngine* engine,
                                 const float* samples,
                                 int32_t num_samples);
+
+/**
+ * Several time-aligned input channels (docs/MULTICHANNEL_PLAN.md), each
+ * num_samples long (16 kHz mono float). Option input_mode:
+ *   "mix" (default): their mean is pushed as one channel (= push_pcm).
+ *   "separate": one microphone per speaker. Each channel passes only while
+ *     it carries its own speaker (louder than the others by the gate), is
+ *     transcribed on its own, and its finals carry spk_id = the channel's
+ *     speaker (channel_speakers, default ch_0, ch_1, ...) and channel = its
+ *     number; overlapping speech of two people comes out as two finals.
+ *     Diarization is not used. The channel count is fixed by the first call
+ *     until reset / flush.
+ * Same threading and return values as asr_engine_push_pcm.
+ */
+ASR_API int asr_engine_push_pcm_channels(AsrEngine* engine,
+                                         const float* const* channels,
+                                         int32_t num_channels,
+                                         int32_t num_samples);
+
+/** Interleaved frames (WAV / sound card layout): num_frames * num_channels floats. */
+ASR_API int asr_engine_push_pcm_interleaved(AsrEngine* engine,
+                                            const float* frames,
+                                            int32_t num_frames,
+                                            int32_t num_channels);
 
 /** Force-flush any buffered speech as a final segment. */
 ASR_API int asr_engine_flush(AsrEngine* engine);

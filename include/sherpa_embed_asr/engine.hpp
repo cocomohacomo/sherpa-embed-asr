@@ -30,6 +30,7 @@
 namespace sherpa_embed_asr {
 
 struct TurnEventNative;
+struct ChannelState; /* one input channel (engine_impl.hpp) */
 
 struct EngineStats {
   double audio_sec_total = 0.0;
@@ -64,6 +65,14 @@ struct EngineStats {
   double audio_noise_dbfs = -90.0;
   double audio_hum_hz = 0.0;
   int64_t audio_clipped = 0;
+  /* multichannel input (docs/MULTICHANNEL_PLAN.md): channels of the stream,
+   * the mode in use ("" until input_mode=auto decided), the measures auto
+   * decided on */
+  int32_t input_channels = 1;
+  const char* input_mode_used = "";
+  double input_level_diff_db = 0.0;
+  double input_coherence = 0.0;
+  double input_lag_ms = 0.0;        /* median arrival-time difference of the loudest two channels */
   double init_total_sec = 0.0;      /* engine creation (docs/WEAKNESS_FIXES.md §1) */
   double init_asr_sec = 0.0;        /* ... the recognizer + VAD */
   double init_diarization_sec = 0.0; /* ... diarization models (parallel) */
@@ -85,7 +94,7 @@ struct EngineStats {
 /*
  * Threads (parallel_workers != 1):
  *  - push thread (push_pcm's caller): VAD, partials, the commit policies
- *    (early / turn / sentence) and Impl's StreamState. The turn-cut search
+ *    (early / turn / sentence) and the channels' state (ChannelState). The turn-cut search
  *    stays here because a cut moves the stream position at once; it only
  *    reads the diarizer (const) and its EmbedCache (locked).
  *  - ASR pool (pool_size_ threads): RunAsr on queued utterances, nothing else.
@@ -105,6 +114,12 @@ class Engine {
   bool Init(const AsrConfig& config, const char* options = nullptr);
   void SetCallback(AsrEventCallback callback, void* user_data);
   bool PushPcm(const float* samples, int32_t num_samples);
+  /** n_ch time-aligned channels of n samples each (docs/MULTICHANNEL_PLAN.md).
+   *  input_mode=mix (default): their mean goes through PushPcm. separate:
+   *  one microphone per speaker; each channel is gated to its own speaker
+   *  and transcribed on its own (speaker id = channel). The channel count
+   *  is fixed by the first call until Reset. */
+  bool PushChannels(const float* const* channels, int32_t n_ch, int32_t n);
   bool Flush();
   /** Emit ASR_EVENT_RELABEL for the session; returns the event count.
    *  num_speakers > 0: re-cluster to exactly that many speakers. */
@@ -212,7 +227,15 @@ class Engine {
   std::atomic<double> time_offset_{0.0}; /* session time of this stream's sample 0 */
   double session_end_ = 0.0;            /* session time where the last stream ended */
   bool stream_open_ = false;
-  double job_offset_ = 0.0;             /* time_offset_ of the job being finalized (WorkLock) */
+  /* The utterance the finalization step works on (set under WorkLock by
+   * the worker, or by the push thread in sync mode). */
+  struct JobContext {
+    double offset = 0.0;  /* time_offset_ of its stream: stream time -> session time */
+    int32_t channel = -1; /* input_mode=separate: its channel; -1 = single-channel path */
+  };
+  JobContext job_;
+  /* the job's speaker is its channel (separate mode without channel_diarization) */
+  bool ChannelSpeakerJob() const;
   void OpenStream(int32_t first_samples);
   void StampUnix(AsrEvent* ev, double offset) const;
   /* ASR pool + ordered worker (FinalizeQueue); pool_size_ decode threads */
@@ -243,13 +266,13 @@ class Engine {
   void EmitRelabel(const std::vector<RelabelSegment>& segs, const char* kind);
   std::string ev_rel_names_; /* speaker_name of relabel events (packed) */
   TranscriptNative transcript_;
-  void DecodePartial(const std::vector<float>& pcm, double t0, double t1, int64_t origin);
-  void MaybeSentenceCommit(int64_t end);
-  void MaybeTurnCommit(int64_t end);
-  int64_t TakePreroll(int64_t start);
+  void DecodePartial(ChannelState& ch, const std::vector<float>& pcm, double t0, double t1, int64_t origin);
+  void MaybeSentenceCommit(ChannelState& ch, int64_t end);
+  void MaybeTurnCommit(ChannelState& ch, int64_t end);
+  int64_t TakePreroll(ChannelState& ch, int64_t start);
   /* cut_end: the utterance stops at a commit cut (speech continues), not a
    * pause — no forced sentence-end mark (python _finalize_span cut_end). */
-  void FinalizeSpan(int64_t core_start, int64_t core_end, int64_t pad_start,
+  void FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end, int64_t pad_start,
                     int64_t pad_end, const std::vector<float>* fallback,
                     bool cut_end = false);
   void FinalizeAudio(const std::vector<float>& audio, double audio_t0,
@@ -276,12 +299,21 @@ class Engine {
    * *max_gap = longest stretch without a token (s, from the audio start). */
   std::string RunAsrOnce(const float* audio, int32_t n, double lead_sec, double tail_sec, double* wall_sec,
                          std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* max_gap);
-  void MaybeEarlyCommit(int64_t end);
+  void MaybeEarlyCommit(ChannelState& ch, int64_t end);
   /* Forced VAD cut at max_speech_sec (python _limit_vad_segment). */
-  void LimitVadSegment(bool detected);
+  void LimitVadSegment(ChannelState& ch, bool detected);
+  bool PushChannel(ChannelState& ch, const float* samples, int32_t num_samples);
+  void FlushChannel(ChannelState& ch, double sr);
+  bool SetupChannels(int32_t n_ch);
+  bool PushChannelsAs(bool separate, const float* const* channels, int32_t n_ch, int32_t n);
+  bool DecideAutoInput(bool force);
+  void GateFrames();
+  bool PushGated();
+  void FlushChannelInput();
   bool ContinuesAcrossVadCut() const;
   void EmitTurns(const std::vector<TurnEventNative>& evs);
   void FillIdentity(AsrEvent* ev, double t0, double t1, const std::string& spk);
+  std::string SpeakerDisplayName(const std::string& id) const; /* diarization or channel speaker (WorkLock) */
   std::string ev_spk_status_;
   std::string ev_spk_assign_;
   std::string ev_spk_name_;

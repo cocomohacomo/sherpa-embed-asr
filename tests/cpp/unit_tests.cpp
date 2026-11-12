@@ -18,6 +18,7 @@
 #include <thread>
 
 #include "finalize_split.hpp"
+#include "crosstalk.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "stream_cuts.hpp"
 #include "sherpa_embed_asr/audio_conditioning.hpp"
@@ -388,9 +389,39 @@ static void TestTermsFromEdit() {
   CHECK(TermsFromEdit("あ", "字") == V{});                               /* one character: no term */
 }
 
+/* The canceller keeps the time axis: with nothing to learn (no channel ever
+ * carries a speaker above its floor) the output is the input, sample for
+ * sample, also across odd push sizes and the flush. */
+static void TestCrosstalkAlignment() {
+  using sherpa_embed_asr::CrosstalkCanceller;
+  CrosstalkCanceller x;
+  x.Init(2);
+  const int n = 16000 + 77;
+  std::vector<float> a(n), b(n);
+  uint32_t r = 1;
+  for (int i = 0; i < n; ++i) {
+    r = r * 1664525u + 1013904223u;
+    a[i] = (static_cast<float>(r >> 8) / 16777216.f - 0.5f) * 1e-3f;
+    b[i] = std::sin(0.01f * i) * 1e-3f;
+  }
+  std::vector<std::vector<float>> out(2);
+  for (int i = 0; i < n;) {
+    const int m = std::min(n - i, 333);
+    const float* in[2] = {a.data() + i, b.data() + i};
+    x.Push(in, m, &out);
+    i += m;
+  }
+  x.Flush(&out);
+  CHECK(out[0].size() == a.size() && out[1].size() == b.size());
+  double err = 0.0;
+  for (int i = 0; i < n; ++i) err = std::max(err, static_cast<double>(std::fabs(out[0][i] - a[i]) + std::fabs(out[1][i] - b[i])));
+  CHECK(err < 1e-6);
+}
+
 int main() {
   TestConditioningSplit();
   TestTermsFromEdit();
+  TestCrosstalkAlignment();
   TestTermGraph();
   TestSeibunkaRules();
   TestSeibunkaWordBounds();

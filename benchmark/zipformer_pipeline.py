@@ -255,27 +255,38 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
 TEXT_OPTION_DEFAULTS = {"seibunka": True, "correction": True, "session_terms": True, "deletion_guard": False}
 _TEXT_ENV = {"seibunka": "ASR_SEIBUNKA", "correction": "ASR_CORRECTION",
              "session_terms": "ASR_SESSION_TERMS", "deletion_guard": "ASR_DELETION_GUARD"}
+# Multichannel input (docs/MULTICHANNEL_PLAN.md): files with several channels
+# and multichannel microphones. auto = one microphone per speaker is detected
+# (else the channels are mixed, as before); env ASR_INPUT_MODE.
+INPUT_MODES = ("auto", "mix", "separate")
+INPUT_MODE_DEFAULT = "auto"
 
 
-def resolve_text_options(given: dict | None = None) -> dict[str, bool]:
-    out = dict(TEXT_OPTION_DEFAULTS)
+def resolve_text_options(given: dict | None = None) -> dict[str, Any]:
+    out: dict[str, Any] = dict(TEXT_OPTION_DEFAULTS)
     for key, env in _TEXT_ENV.items():
         val = os.environ.get(env, "").strip().lower()
         if val:
             out[key] = val in ("1", "true", "yes", "on")
+    out["input_mode"] = os.environ.get("ASR_INPUT_MODE", "").strip().lower() or INPUT_MODE_DEFAULT
     for key, val in (given or {}).items():
-        if key in out and val is not None:
+        if key == "input_mode" and val is not None:
+            out["input_mode"] = str(val).strip().lower()
+        elif key in out and val is not None:
             out[key] = bool(val)
+    if out["input_mode"] not in INPUT_MODES:
+        out["input_mode"] = INPUT_MODE_DEFAULT
     if out["session_terms"]:
         out["correction"] = True  # the terms feed the correction's re-decode
     return out
 
 
-def native_text_options(opts: dict[str, bool]) -> str:
-    """The C++ options string of the text worker settings."""
+def native_text_options(opts: dict[str, Any]) -> str:
+    """The C++ options string of the text worker (and input) settings."""
     parts = [f"seibunka={1 if opts['seibunka'] else 0}",
              f"correction_suggest={1 if opts['correction'] else 0}",
-             f"correction_session_terms={50 if opts['session_terms'] else 0}"]
+             f"correction_session_terms={50 if opts['session_terms'] else 0}",
+             f"input_mode={opts.get('input_mode', INPUT_MODE_DEFAULT)}"]
     if opts["deletion_guard"]:
         parts += ["asr_redecode_gap_sec=1.2", "asr_redecode_min_cps=3"]
     return ";".join(parts)
@@ -890,8 +901,9 @@ class ZipformerRealtimePipeline:
         if not self.ready or self.streaming_engine is None:
             raise RuntimeError("エンジンが準備できていません。")
         path = Path(path)
-        pcm, meta = load_audio_mono_16k(path)
         engine = self.streaming_engine
+        multi_ok = (self.text_options.get("input_mode", "mix") != "mix" and hasattr(engine, "push_pcm_channels"))
+        pcm, meta = load_audio_channels_16k(path) if multi_ok else load_audio_mono_16k(path)
         engine.reset()
         self._reset_speakers(engine)
         self._last_file = None
@@ -999,7 +1011,10 @@ class ZipformerRealtimePipeline:
                         paused_wall += time.monotonic() - p0
                     if control.ended:
                         break
-                engine.push_pcm(pcm[i : i + chunk])
+                if pcm.ndim == 2:
+                    engine.push_pcm_channels(pcm[i : i + chunk])
+                else:
+                    engine.push_pcm(pcm[i : i + chunk])
                 fed = min(len(pcm), i + chunk)
                 now = time.monotonic()
                 if now - last_tick >= 0.25:
@@ -1079,7 +1094,16 @@ class ZipformerRealtimePipeline:
                 f"（{meta.get('format', path.suffix)}）"
             )
         if int(meta.get("source_channels", 1)) > 1:
-            warnings.append("ステレオをモノラルに混合しました")
+            st = engine.input_status() if pcm.ndim == 2 and hasattr(engine, "input_status") else {}
+            if st.get("mode") == "separate":
+                warnings.append(f"{pcm.shape[1]} チャンネルを話者ごとのマイクとして文字起こししました"
+                                f"（話者 = チャンネル、docs/MULTICHANNEL_PLAN.md）")
+            elif st.get("mode") == "mix":
+                warnings.append(f"{pcm.shape[1]} チャンネルを混合しました（話者ごとのマイクではないと判定:"
+                                f" 音量差 {st.get('level_diff_db', 0):.1f} dB / 到着の差 {st.get('lag_ms', 0):.1f} ms）")
+            else:
+                warnings.append("ステレオをモノラルに混合しました")
+        self.last_input = (engine.input_status() if pcm.ndim == 2 and hasattr(engine, "input_status") else None)
         return TranscriptResult(
             segments=segments,
             audio_seconds=audio_sec,
@@ -1089,6 +1113,17 @@ class ZipformerRealtimePipeline:
             stopped=stopped,
             total_audio_seconds=duration,
         )
+
+    def live_channels(self, device_channels: int) -> int:
+        """Channels to capture live: all of a multichannel interface (up to 8)
+        unless input_mode=mix (docs/MULTICHANNEL_PLAN.md)."""
+        if self.text_options.get("input_mode", "mix") == "mix" or not hasattr(self.streaming_engine, "push_pcm_channels"):
+            return 1
+        return max(1, min(8, int(device_channels or 1)))
+
+    def input_status(self) -> dict | None:
+        engine = self.streaming_engine
+        return engine.input_status() if engine is not None and hasattr(engine, "input_status") else None
 
     def relabel_file(self, num_speakers: int = 0) -> list[TranscriptSegment]:
         """Re-label the last file's speakers by voice features.
@@ -1647,6 +1682,29 @@ def load_audio_mono_16k(path: Path | str) -> tuple[np.ndarray, dict[str, Any]]:
         "format": str(fmt or suffix.lstrip(".")).upper(),
         "path": str(path),
     }
+
+
+def load_audio_channels_16k(path: Path | str) -> tuple[np.ndarray, dict[str, Any]]:
+    """Every channel at 16 kHz: (frames, channels) float32 (multichannel input,
+    docs/MULTICHANNEL_PLAN.md). One channel, or a file soundfile cannot read:
+    load_audio_mono_16k's 1-D array."""
+    path = Path(path)
+    try:
+        import soundfile as sf
+
+        data, sr = sf.read(str(path), always_2d=True, dtype="float32")
+    except Exception:  # noqa: BLE001 — FFmpeg containers etc.: mono as before
+        return load_audio_mono_16k(path)
+    if data.ndim != 2 or data.shape[1] < 2:
+        return load_audio_mono_16k(path)
+    chans = [data[:, k] if int(sr) == _TARGET_SR else _resample_mono(data[:, k], int(sr), _TARGET_SR)
+             for k in range(data.shape[1])]
+    n = min(len(c) for c in chans)
+    pcm = np.ascontiguousarray(np.stack([c[:n] for c in chans], axis=1), dtype=np.float32)
+    if pcm.size == 0:
+        raise ValueError(f"無音または空のファイルです: {path.name}")
+    return pcm, {"source_rate": int(sr), "source_channels": int(data.shape[1]),
+                 "resampled": int(sr) != _TARGET_SR, "format": path.suffix.lstrip(".").upper(), "path": str(path)}
 
 
 def _read_with_soundfile(

@@ -67,6 +67,13 @@ internal static class NativeMethods
         int numSamples);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_push_pcm_interleaved(
+        AsrEngineHandle engine,
+        float[] frames,
+        int numFrames,
+        int numChannels);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_flush(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

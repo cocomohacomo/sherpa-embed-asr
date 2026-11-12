@@ -71,6 +71,14 @@
         <span><b>会議の語を再投入</b>（既定 ON）— 会議中に繰り返し出た中心的な語（語の共起グラフ）をホットワードにして聞き直します（文脈補正を含みます）。</span></label>
       <label class="row tp-row"><input id="tp-guard" type="checkbox">
         <span><b>欠落ガード</b> — 句が丸ごと消えた確定をデコードし直します（ASR の負荷が少し増えます）。</span></label>
+      <label class="row tp-row" title="docs/MULTICHANNEL_PLAN.md">
+        <span><b>複数チャンネルの入力</b>（ファイル・多チャンネルのオーディオインターフェース）
+        <select id="tp-input-mode">
+          <option value="auto">自動（話者ごとのマイクなら分ける）</option>
+          <option value="separate">話者ごとのマイク（話者 = チャンネル）</option>
+          <option value="mix">混合（1 チャンネルにまとめる）</option>
+        </select><br>
+        <span class="muted">話者ごとのマイクでは、回り込んだ他人の声を差し引き、本人の声だけをチャンネルごとに文字起こしします。重なった発言も両方取れます。ステレオ録音（1 か所のマイク）は自動で混合になります。</span></span></label>
       <div id="tp-status" class="muted" style="margin-top:6px">読み込み中…</div>
     </div>
     <div class="panel">
@@ -205,6 +213,7 @@
             <span id="meter-text" class="muted" style="min-width:150px">-- dBFS</span>
           </div>
           <div id="meter-warning" class="notice warn hidden"></div>
+          <div id="channel-meters" class="hidden" style="margin-top:6px"></div>
           <div id="live-cards" class="cards" style="margin-top:10px"></div>
           <div id="live-verdict"></div>
           <div id="live-recording" class="row"></div>

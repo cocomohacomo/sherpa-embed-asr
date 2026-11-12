@@ -253,3 +253,43 @@ def test_live_verdict_flags_true_slow_rtf() -> None:
     )
     assert bad["ok"] is False
     assert any("RTF" in reason for reason in bad["reasons"])
+
+
+class _TwoChannelStream(_ToneStream):
+    """A multichannel interface: frames (n, 2), the second channel quieter."""
+
+    def frames(self, stop: threading.Event | None = None) -> Iterator[np.ndarray]:
+        for frame in super().frames(stop):
+            yield np.stack([frame, frame * 0.1], axis=1)
+
+
+class _ChannelEngine(_FakeEngine):
+    def __init__(self) -> None:
+        self.shapes: list[tuple] = []
+
+    def push_pcm_channels(self, frame) -> None:
+        self.shapes.append(tuple(frame.shape))
+
+
+def test_live_multichannel_frames_reach_the_engine(tmp_path: Path) -> None:
+    """docs/MULTICHANNEL_PLAN.md stage 4: (n, C) frames go to push_pcm_channels,
+    each channel has a level, the recording keeps the channels."""
+    import wave
+
+    from whisper_diarization_suite.live import LiveTranscriber
+
+    pipe = _FakePipe()
+    engine = _ChannelEngine()
+    pipe.streaming_engine = engine
+    rec = tmp_path / "mic.wav"
+    live = LiveTranscriber(pipe, stream=_TwoChannelStream(0.5), record_path=rec, channels=2)
+    live.start()
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline and len(engine.shapes) < 1:
+        time.sleep(0.02)
+    levels = live.channel_levels
+    live.stop()
+    assert engine.shapes and engine.shapes[0][1] == 2
+    assert len(levels) == 2 and levels[0].rms_dbfs > levels[1].rms_dbfs + 15
+    with wave.open(str(rec)) as w:
+        assert w.getnchannels() == 2
