@@ -369,8 +369,11 @@ function renderEngine(engine) {
     const flags = engineFlagList(engine);
     const flagText = flags.length ? "・" + flags.join("・") : "";
     badge.className = "badge " + (fell ? "warn" : "ok");
-    badge.textContent = `準備完了（ASR: ${engine.asr_device || "CPU"}${fell ? "・OpenVINO から CPU へフォールバック" : ""}${flagText}、読み込み ${fmtSec(engine.load_seconds)}）`;
+    // short in the header (one line); the details on hover and in the 環境 tab
+    badge.title = `準備完了（ASR: ${engine.asr_device || "CPU"}${fell ? "・OpenVINO から CPU へフォールバック" : ""}${flagText}、読み込み ${fmtSec(engine.load_seconds)}）`;
+    badge.textContent = fell ? "準備完了（CPU へフォールバック）" : "準備完了";
   } else { badge.className = "badge"; badge.textContent = "準備中…"; }
+  if (engine.error || engine.loading) badge.title = badge.textContent;
   const select = $("engine-device");
   if (document.activeElement !== select) {
     const want = engine.requested_device || "CPU";
@@ -767,14 +770,42 @@ function fillTranscript(box, segments, turns, mode, openFrom) {
     box._pending = [segments, turns, mode, openFrom]; // shown after the edit
     return;
   }
-  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-  const textMode = textModes[box.id === "live-transcript" ? "live" : "file"];
+  const target = box.id === "live-transcript" ? "live" : "file";
+  const newest = orders[target] === "newest";
+  const atEdge = newest ? box.scrollTop < 40 : box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const textMode = textModes[target];
   const lines = mode === "turns"
     ? turns.map((t, i) => turnLine(t, openFrom !== null && i >= openFrom, textMode, box.id + ":turns"))
     : segments.map((s) => segmentLine(s, textMode, box.id + ":segs"));
+  if (newest) lines.reverse(); // the latest line on top: no scrolling to follow a meeting
   box.replaceChildren(...(lines.length ? lines : [el("span", {class: "muted"}, "文字は出ませんでした。")]));
-  if (atBottom) box.scrollTop = box.scrollHeight;
+  if (atEdge) box.scrollTop = newest ? 0 : box.scrollHeight;
 }
+// Transcript order per tab (newest first by default; remembered in this browser).
+const orders = {file: "newest", live: "newest"};
+try {
+  for (const k of Object.keys(orders)) {
+    const v = localStorage.getItem("order:" + k);
+    if (v === "newest" || v === "oldest") orders[k] = v;
+  }
+} catch (e) { /* storage blocked: defaults */ }
+document.querySelectorAll(".order").forEach((group) => {
+  const target = group.dataset.target;
+  group.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.order === orders[target]));
+  group.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    orders[target] = button.dataset.order;
+    try { localStorage.setItem("order:" + target, orders[target]); } catch (e) { /* ignore */ }
+    group.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === button));
+    if (target === "file" && fileResult) {
+      fillTranscript($("file-transcript"), fileResult.segments, fileResult.turns || [], views.file, null);
+    }
+    if (target === "live" && (liveSegs.length || liveTurns.length)) renderLiveTranscript(null);
+    const box = $(target === "live" ? "live-transcript" : "file-transcript");
+    box.scrollTop = orders[target] === "newest" ? 0 : box.scrollHeight;
+  });
+});
 function bindTranscriptClicks(id) {
   const box = $(id);
   if (!box || box.dataset.vpBound) return;
@@ -1657,8 +1688,9 @@ function renderLevel(level) {
   if (!level) {
     meter.querySelector(".rms").style.width = "0";
     meter.querySelector(".peak").style.left = "0";
-    $("meter-text").textContent = "-- dBFS";
-    $("meter-warning").classList.add("hidden");
+    $("meter-text").textContent = "-- dB";
+    $("meter-warning").textContent = "";
+    $("meter-warning").classList.remove("warn-on");
     quietSince = null; levelSince = null;
     return;
   }
@@ -1667,7 +1699,9 @@ function renderLevel(level) {
   meter.querySelector(".rms").style.width = pos(level.rms_dbfs) + "%";
   meter.querySelector(".peak").style.left = "calc(" + pos(level.peak_dbfs) + "% - 3px)";
   meter.classList.toggle("hot", level.peak_dbfs > -1);
-  $("meter-text").textContent = `RMS ${level.rms_dbfs.toFixed(0)} / ピーク ${level.peak_dbfs.toFixed(0)} dBFS`;
+  const fmt = (v) => String(Math.max(-99, Math.round(v))).padStart(3, "\u2007"); // fixed width: no reflow
+  $("meter-text").textContent = `${fmt(level.rms_dbfs)} / ${fmt(level.peak_dbfs)} dB`;
+  $("meter-text").title = `RMS ${level.rms_dbfs.toFixed(1)} / ピーク ${level.peak_dbfs.toFixed(1)} dBFS`;
   const warn = $("meter-warning");
   const now = Date.now();
   let message = null;
@@ -1677,9 +1711,13 @@ function renderLevel(level) {
     if (now - quietSince > 3000) message = "数秒間ほぼ無音です。ミュートや入力デバイスの選び間違いがないか確認してください。";
   } else quietSince = null;
   if (level.peak_dbfs > -1) message = "入力が大きすぎて音割れしています。マイクの音量を下げてください。";
-  warn.classList.toggle("hidden", !message);
-  warn.textContent = message || "";
+  // hold a warning for 3 s: loud speech toggled it every poll (the layout flickered)
+  if (message) { warnMessage = message; warnUntil = now + 3000; }
+  const shown = now < warnUntil ? warnMessage : "";
+  warn.textContent = shown;
+  warn.classList.toggle("warn-on", !!shown);
 }
+let warnMessage = "", warnUntil = 0;
 let liveTimer = null;
 async function pollLive() {
   clearTimeout(liveTimer);
