@@ -2,11 +2,15 @@
 <header>
   <h1>sherpa-embed-asr ベンチマーク</h1>
   <span id="engine-badge" class="badge">起動中…</span>
+  <nav role="tablist">
+    <button data-tab="system" class="active" role="tab" aria-selected="true">環境</button>
+    <button data-tab="file" role="tab" aria-selected="false">ファイル</button>
+    <button data-tab="live" role="tab" aria-selected="false">リアルタイム</button>
+    <button data-tab="voiceprint" role="tab" aria-selected="false">声紋</button>
+    <button data-tab="report" role="tab" aria-selected="false">レポート</button>
+  </nav>
   <div class="modes">
-    <label class="row muted">ASR 実行
-      <select id="engine-device"><option value="CPU">CPU（既定）</option></select>
-    </label>
-    <button id="engine-reload">読み直し</button>
+    <button id="engine-reload" title="モデルを読み直します（実行デバイスは「環境」タブ）">読み直し</button>
     <label class="row muted" title="切り替えるとモデルを読み直します（処理中は切り替えられません）">
       <input id="engine-diar" type="checkbox"> 話者分離</label>
     <label class="row muted" title="声紋を事前登録するか、文字起こし中の発話に名前を付けると次回から氏名で出ます。">
@@ -29,13 +33,6 @@
   <div id="toast" class="notice bad hidden" role="alert"></div>
   <div id="notice-toast" class="notice ok hidden" role="status" aria-live="polite"></div>
   <div id="fatal" class="notice bad hidden"></div>
-  <nav role="tablist">
-    <button data-tab="system" class="active" role="tab" aria-selected="true">環境</button>
-    <button data-tab="file" role="tab" aria-selected="false">ファイル</button>
-    <button data-tab="live" role="tab" aria-selected="false">リアルタイム</button>
-    <button data-tab="voiceprint" role="tab" aria-selected="false">声紋</button>
-    <button data-tab="report" role="tab" aria-selected="false">レポート</button>
-  </nav>
   <div id="events-panel" class="panel hidden">
     <h2>警告とできごと</h2>
     <div id="events" class="events muted">まだありません。</div>
@@ -55,6 +52,10 @@
     </div>
     <div class="panel">
       <h2>いまのエンジン</h2>
+      <label class="row muted" style="margin-bottom:8px">ASR の実行デバイス
+        <select id="engine-device"><option value="CPU">CPU（既定）</option></select>
+        <span>（変えたらヘッダーの「読み直し」）</span>
+      </label>
       <p class="muted">ヘッダーの「話者分離」「声紋識別」で切り替わります（処理中は切り替えられません）。ブラウザ版は話者分離と声紋が既定 ON です。声紋は C++ native（無いときだけ Python / oed）です。ファイルとリアルタイムの処理中に発話をクリックして名前を付けられます。確定後は保留にするか、別の人として付け直せます。</p>
       <div class="table-wrap"><table id="engine-now-table"></table></div>
       <label class="row muted" style="margin-top:10px" title="Phase 20: 会議向け DER 閾値（change 0.40 / absorb 0.08）。読み直します。">
@@ -114,30 +115,24 @@
   <section id="tab-file" class="tab">
     <div class="columns">
       <div class="pane-left">
-        <div class="panel">
-          <h2>処理状況</h2>
-          <div id="file-status" class="muted">右の設定からファイルを選ぶと、進行状況がここに出ます。</div>
-        </div>
-        <div id="file-result" class="panel">
-          <h2>文字起こし</h2>
-          <div id="file-cards" class="cards"></div>
-          <div id="file-warnings"></div>
-          <details><summary>工程ごとの時間と詳細</summary>
-            <div class="table-wrap"><table id="file-stages"></table></div>
-          </details>
-          <div class="row" style="margin-top:10px"><span class="muted">表示</span>
-            <span class="view" data-target="file"><button data-mode="turns" class="on">発話（話者ごとにまとめる）</button><button data-mode="segments">区間</button></span>
-            <span class="textmode" data-target="file" title="正文 = 正文化・補正のあと / 原文 = 認識したまま"><button data-mode="normalized" class="on">正文</button><button data-mode="raw">原文</button></span>
-            <span class="muted turn-summary"></span>
-            <span class="spacer"></span>
-            <button id="file-copy" type="button" title="表示中の文をクリップボードへ">コピー</button>
-            <button id="file-dl-txt" type="button">TXT 保存</button>
-            <button id="file-dl-srt" type="button">SRT 保存</button></div>
-          <div class="turn-settings-slot"></div>
-          <div id="file-transcript" class="transcript" style="margin-top:8px"><span class="muted">ファイルを選んで「文字起こし」すると、ここに出ます。声紋 ON なら行をクリックして名前を付けられます。</span></div>
+        <div class="panel transcript-panel">
+          <div class="row"><h2 style="margin:0">文字起こし</h2><span class="spacer"></span>
+            <span class="order" data-target="file" title="並び順"><button data-order="newest" class="on">新しい順</button><button data-order="oldest">古い順</button></span></div>
+          <div id="file-transcript" class="transcript" style="margin-top:8px"><span class="muted">右の「設定」でファイルを選んで「文字起こし」すると、ここに出ます。行をクリックすると右で話者を直せます。</span></div>
         </div>
       </div>
       <div class="pane-right">
+        <div class="panel status-panel">
+          <h2>処理状況</h2>
+          <div id="file-status" class="muted">ファイルを選ぶと、進行状況がここに出ます。</div>
+          <div id="file-result">
+            <div id="file-cards" class="cards compact"></div>
+            <div id="file-warnings"></div>
+            <details><summary class="muted">工程ごとの時間と詳細</summary>
+              <div class="table-wrap"><table id="file-stages"></table></div>
+            </details>
+          </div>
+        </div>
         <div class="panel">
           <h2>設定</h2>
           <div id="drop" class="drop">ここに音声ファイル（WAV / FLAC / OGG / MP3 / AIFF など・任意サンプリングレート）をドロップ、または
@@ -170,6 +165,17 @@
           <div class="row" style="margin-top:10px">
             <button id="file-clear" type="button">文字起こし結果を削除</button>
           </div>
+        </div>
+        <div class="panel">
+          <h2>表示と保存</h2>
+          <div class="row"><span class="view" data-target="file"><button data-mode="turns" class="on">発話（話者ごと）</button><button data-mode="segments">区間</button></span>
+            <span class="textmode" data-target="file" title="正文 = 正文化・補正のあと / 原文 = 認識したまま"><button data-mode="normalized" class="on">正文</button><button data-mode="raw">原文</button></span></div>
+          <div class="muted turn-summary" style="margin-top:6px"></div>
+          <div class="row" style="margin-top:8px">
+            <button id="file-copy" type="button" title="表示中の文をクリップボードへ">コピー</button>
+            <button id="file-dl-txt" type="button">TXT 保存</button>
+            <button id="file-dl-srt" type="button">SRT 保存</button></div>
+          <div class="turn-settings-slot"></div>
         </div>
         <div id="file-vp-slot" class="panel pick-bar">
           <h2>話者を直す</h2>
@@ -205,30 +211,26 @@
   <section id="tab-live" class="tab">
     <div class="columns">
       <div class="pane-left">
-        <div class="panel">
-          <h2>処理状況</h2>
-          <div id="live-status" class="muted">右の設定から開始すると、進行状況がここに出ます。</div>
-          <div class="row" style="margin-top:10px">
-            <div class="meter" id="meter"><div class="rms"></div><div class="peak"></div></div>
-            <span id="meter-text" class="muted" style="min-width:150px">-- dBFS</span>
-          </div>
-          <div id="meter-warning" class="notice warn hidden"></div>
-          <div id="channel-meters" class="hidden" style="margin-top:6px"></div>
-          <div id="live-cards" class="cards" style="margin-top:10px"></div>
-          <div id="live-verdict"></div>
-          <div id="live-recording" class="row"></div>
-        </div>
-        <div class="panel">
-          <h2>文字起こし</h2>
-          <div class="row"><span class="muted">表示</span>
-            <span class="view" data-target="live"><button data-mode="turns" class="on">発話（話者ごとにまとめる）</button><button data-mode="segments">区間</button></span>
-            <span class="textmode" data-target="live" title="正文 = 正文化・補正のあと / 原文 = 認識したまま"><button data-mode="normalized" class="on">正文</button><button data-mode="raw">原文</button></span>
-            <span class="muted"><span class="turn-summary"></span>枠線付きはまだ伸びる発話。</span></div>
-          <div class="turn-settings-slot"></div>
-          <div id="live-transcript" class="transcript" style="margin-top:8px"><span class="muted">開始すると、確定した文がここに出ます（1 窓 30 秒ごと）。声紋 ON なら処理中に発話をクリックして名前を付けられます。確定後は保留にするか、別の人として付け直せます。</span></div>
+        <div class="panel transcript-panel">
+          <div class="row"><h2 style="margin:0">文字起こし</h2><span class="spacer"></span>
+            <span class="order" data-target="live" title="並び順"><button data-order="newest" class="on">新しい順</button><button data-order="oldest">古い順</button></span></div>
+          <div id="live-transcript" class="transcript" style="margin-top:8px"><span class="muted">右の「設定」で開始すると、確定した文がここに出ます。行をクリックすると右で話者を直せます。</span></div>
         </div>
       </div>
       <div class="pane-right">
+        <div class="panel status-panel">
+          <h2>処理状況</h2>
+          <div id="live-status" class="muted">開始すると、進行状況がここに出ます。</div>
+          <div class="row meter-row">
+            <div class="meter" id="meter"><div class="rms"></div><div class="peak"></div></div>
+            <span id="meter-text" class="muted meter-text">-- dB</span>
+          </div>
+          <div id="meter-warning" class="meter-warning muted"></div>
+          <div id="channel-meters" class="hidden"></div>
+          <div id="live-cards" class="cards compact"></div>
+          <div id="live-verdict"></div>
+          <div id="live-recording" class="row"></div>
+        </div>
         <div class="panel">
           <h2>設定</h2>
           <div class="row">
@@ -254,6 +256,13 @@
           <div class="row" style="margin-top:10px">
             <button id="live-clear" type="button">文字起こし結果を削除</button>
           </div>
+        </div>
+        <div class="panel">
+          <h2>表示</h2>
+          <div class="row"><span class="view" data-target="live"><button data-mode="turns" class="on">発話（話者ごと）</button><button data-mode="segments">区間</button></span>
+            <span class="textmode" data-target="live" title="正文 = 正文化・補正のあと / 原文 = 認識したまま"><button data-mode="normalized" class="on">正文</button><button data-mode="raw">原文</button></span></div>
+          <div class="muted" style="margin-top:6px"><span class="turn-summary"></span>枠線付きはまだ伸びる発話。</div>
+          <div class="turn-settings-slot"></div>
         </div>
         <div id="live-vp-slot" class="panel pick-bar">
           <h2>話者を直す</h2>

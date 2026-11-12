@@ -1368,6 +1368,16 @@ class EngineHost:
     def touch(self) -> None:
         self._last_seen = time.monotonic()
 
+    def last_seen(self) -> float:
+        """``time.monotonic()`` of the page's last request."""
+        return self._last_seen
+
+    def busy(self) -> bool:
+        """A file or a live session is being transcribed."""
+        file_run = self._file is not None and self._file.state == "running"
+        live_run = self._live is not None and self._live.state in ("running", "stopping")
+        return file_run or live_run
+
     def state(self) -> dict[str, Any]:
         self.touch()
         with self._lock:

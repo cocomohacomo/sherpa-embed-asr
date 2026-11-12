@@ -15,16 +15,20 @@
 body { margin: 0; background: var(--bg); color: var(--text);
   font: 14px/1.6 "Segoe UI", "Yu Gothic UI", "Meiryo", system-ui, sans-serif; }
 header { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line);
-  padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+  padding: 8px 16px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
 header h1 { font-size: 16px; margin: 0 8px 0 0; }
-header .modes { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; flex: 1 1 22em; }
+header .modes { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; flex: 0 1 auto; }
+#events-toggle { margin-left: auto; }
+header .badge { max-width: 22em; cursor: help; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 13px; background: var(--meter);
   max-width: min(100%, 48em); white-space: normal; line-height: 1.4; }
 main { max-width: 1280px; margin: 0 auto; padding: 16px; }
-.columns { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.9fr); gap: 14px; align-items: start; }
+.columns { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 0.9fr); gap: 14px; align-items: start; }
 .pane-left, .pane-right { min-width: 0; }
 @media (max-width: 900px) { .columns { grid-template-columns: 1fr; } }
-nav { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 12px; }
+nav { display: flex; gap: 2px; flex-wrap: wrap; }
+header nav { margin: 0 4px 0 0; }
+header nav button { padding: 5px 10px; }
 nav button { background: transparent; color: var(--muted); border: 1px solid transparent; }
 nav button.active { background: var(--panel); color: var(--text); border-color: var(--line); }
 section.tab { display: none; }
@@ -157,3 +161,29 @@ code { font-size: 12px; word-break: break-all; }
 .seg .sugg-list { display: none; margin: 2px 0 0 0; font-size: 12px; }
 .seg .sugg-list.open { display: block; }
 .seg .sugg-list .sugg-item { display: block; color: var(--warn); }
+
+/* layout (2026-11-12): the transcript fills the left pane; status, settings
+   and display controls sit compactly on the right */
+.pane-left .transcript-panel { position: sticky; top: 64px; }
+.pane-left .transcript { min-height: 55vh; max-height: calc(100vh - 150px); }
+.pane-right .panel { padding: 10px 12px; margin-bottom: 10px; }
+.pane-right .panel h2 { margin-bottom: 6px; }
+.pane-right .drop { padding: 12px; }
+select { max-width: 100%; }
+#mic-device { flex: 1 1 10em; min-width: 0; }
+.order { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.order button { border: 0; border-radius: 0; padding: 2px 10px; font-size: 13px; }
+.order button.on { background: var(--accent); color: var(--accent-text); }
+.cards.compact { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 6px; margin: 8px 0 6px; }
+.cards.compact .card { padding: 4px 8px; }
+.cards.compact .card .value { font-size: 15px; }
+/* level meter: one fixed line, so loud speech does not reflow the panel */
+.meter-row { flex-wrap: nowrap; margin-top: 6px; gap: 8px; }
+.meter-row .meter { min-width: 0; height: 12px; }
+.meter-text { flex: 0 0 auto; width: 8.5em; text-align: right; white-space: nowrap; font-size: 12px;
+  font-variant-numeric: tabular-nums; }
+.meter-warning { min-height: 1.5em; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meter-warning.warn-on { color: var(--warn); }
+#channel-meters .ch-row { margin-top: 2px; flex-wrap: nowrap; }
+#channel-meters .ch-meter { min-width: 0; height: 8px; }
+#channel-meters .ch-mode { font-size: 12px; }
