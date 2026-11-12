@@ -7,6 +7,7 @@ path (parallel_workers=1), with and without diarization.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -26,7 +27,8 @@ def _events(options: str, diarization: bool) -> list[str]:
         cmd.insert(2, "--diarization")
     out = subprocess.run(cmd, cwd=REPO, env=subprocess_env(), capture_output=True, text=True,
                          encoding="utf-8", timeout=600, check=True)
-    return [line for line in out.stdout.splitlines() if line.strip()]
+    # llm_context (schema /2) carries the final's wall-clock time: differs between runs
+    return [re.sub(r'\\*"t[01]_unix\\*":[-0-9.e+]+,?', "", line) for line in out.stdout.splitlines() if line.strip()]
 
 
 @unittest.skipUnless(BIN is not None and has_sherpa() and ASR.is_file(),

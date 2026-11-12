@@ -417,6 +417,57 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     f.edits = std::move(edits);
     f.punctuation = impl_->opt.punctuation == 2 ? "model" : (impl_->opt.punctuation == 1 ? "rule" : "off");
     f.numerals = impl_->opt.numerals_digits ? "digits" : "kanji";
+    /* schema /2 runtime fields: what the host knows of this final, short of
+     * speaker features (embeddings stay inside) */
+    f.runtime = true;
+    f.t0_unix = ev.t0_unix;
+    f.t1_unix = ev.t1_unix;
+    f.channel = ev.channel;
+    if (ev.speaker_name) f.speaker_name = ev.speaker_name;
+    if (ev.speaker_status) {
+      f.speaker_status = ev.speaker_status;
+      if (ev.speaker_assignment) f.speaker_assignment = ev.speaker_assignment;
+      if (ev.speaker_candidates) f.speaker_candidates_json = ev.speaker_candidates;
+      f.speaker_confidence = ev.speaker_confidence;
+    }
+    for (size_t i = 0; i < ov_t.size(); ++i) f.overlaps.push_back({ov_p[i]->speaker, ov_t[i].first, ov_t[i].second});
+    f.char_times = &abs_times;
+    if (audio && n > 0) {
+      /* the final's own audio: speech level (RMS of 20 ms frames within
+       * 40 dB of the loudest), peak, clipped samples — how reliable the
+       * input was, for the LLM's judgement */
+      constexpr int32_t F = 320;
+      std::vector<double> fe;
+      double peak = 0.0;
+      int32_t clipped = 0;
+      for (int32_t i = 0; i < n; ++i) {
+        const double a = std::fabs(audio[i]);
+        peak = std::max(peak, a);
+        clipped += a >= 0.999;
+      }
+      for (int32_t i = 0; i + F <= n; i += F) {
+        double e = 0.0;
+        for (int32_t k = 0; k < F; ++k) e += static_cast<double>(audio[i + k]) * audio[i + k];
+        fe.push_back(e / F);
+      }
+      const double top = fe.empty() ? 0.0 : *std::max_element(fe.begin(), fe.end());
+      double se = 0.0;
+      int32_t sn = 0;
+      for (double e : fe)
+        if (e >= top * 1e-4) {
+          se += e;
+          ++sn;
+        }
+      f.has_audio = true;
+      f.audio_speech_dbfs = 10.0 * std::log10((sn ? se / sn : 0.0) + 1e-12);
+      f.audio_peak_dbfs = 20.0 * std::log10(peak + 1e-9);
+      f.audio_clipped = clipped;
+    }
+    {
+      std::lock_guard<std::mutex> lk(llm_mu_);
+      llm_refs_.push_back({f.id, job_.offset + speech_t0, job_.offset + speech_t1, ev.t0_unix, spk_on ? spk : std::string()});
+      if (llm_refs_.size() > 4096) llm_refs_.pop_front();
+    }
     const std::string json = LlmContextJson(f);
     AsrEvent le{};
     le.type = ASR_EVENT_LLM_CONTEXT;
@@ -696,6 +747,7 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_bat
 
 void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, const char* kind) {
   if (segs.empty()) return;
+  EmitLlmSpeakerUpdates(segs, kind);
   transcript_.SetRelabel(segs);
   std::vector<std::string> names(segs.size());
   for (size_t i = 0; i < segs.size(); ++i) names[i] = SpeakerDisplayName(segs[i].to);
@@ -718,6 +770,58 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, const char* ki
     StampUnix(&ev, off);
     Emit(ev);
   }
+}
+
+}  // namespace sherpa_embed_asr
+
+namespace sherpa_embed_asr {
+
+/* llm_context schema /2: a final's speaker changed (relabel live / final /
+ * the user's correction) -> llm_update kind=speaker for its id */
+void Engine::EmitLlmSpeakerUpdates(const std::vector<RelabelSegment>& segs, const char* kind) {
+  if (!impl_->opt.llm_context) return;
+  std::vector<std::string> out;
+  {
+    std::lock_guard<std::mutex> lk(llm_mu_);
+    for (auto& r : llm_refs_) {
+      const double len = std::max(1e-6, r.s1 - r.s0);
+      for (const auto& g : segs) {
+        if (std::min(r.s1, g.t1) - std::max(r.s0, g.t0) < 0.5 * len) continue;
+        const bool renamed = std::string(kind) == "user" && g.to == r.speaker;
+        if (g.to == r.speaker && !renamed) break;
+        r.speaker = g.to;
+        const std::string name = SpeakerDisplayName(g.to);
+        out.push_back(LlmUpdateJson(r.id, "speaker", ",\"speaker\":" + LlmJsonStr(g.to) + ",\"speaker_name\":" +
+                                                        (name.empty() ? std::string("null") : LlmJsonStr(name)) +
+                                                        ",\"by\":" + LlmJsonStr(kind)));
+        break;
+      }
+    }
+  }
+  for (const auto& j : out) EmitLlmUpdate(j);
+}
+
+void Engine::EmitLlmUpdate(const std::string& json) {
+  AsrEvent le{};
+  le.type = ASR_EVENT_LLM_CONTEXT;
+  le.text = json.c_str();
+  le.turn_index = -1;
+  Emit(le);
+}
+
+int64_t Engine::LlmIdAt(double t0_unix) {
+  std::lock_guard<std::mutex> lk(llm_mu_);
+  for (auto it = llm_refs_.rbegin(); it != llm_refs_.rend(); ++it)
+    if (std::fabs(it->unix0 - t0_unix) < 1e-3) return it->id;
+  return 0;
+}
+
+std::vector<int64_t> Engine::LlmIdsIn(double s0, double s1) {
+  std::vector<int64_t> ids;
+  std::lock_guard<std::mutex> lk(llm_mu_);
+  for (const auto& r : llm_refs_)
+    if (std::min(r.s1, s1) - std::max(r.s0, s0) > 0.5 * std::max(1e-6, std::min(r.s1 - r.s0, s1 - s0))) ids.push_back(r.id);
+  return ids;
 }
 
 }  // namespace sherpa_embed_asr

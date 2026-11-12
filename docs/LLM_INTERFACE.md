@@ -1,4 +1,4 @@
-# LLM 精度向上インターフェース（スキーマ `sherpa-embed-asr.llm-context/1`）
+# LLM 精度向上インターフェース（スキーマ `sherpa-embed-asr.llm-context/2`）
 
 LLM（ローカル GGUF / ONNX、クラウド API など）で書き起こしの精度を上げるための**受け渡しの約束**。
 エンジンは確定ごとに、LLM の推論に役立つ情報（確信度・かな読み・用語辞書・時刻・話者）をまとめて流す。
@@ -25,7 +25,7 @@ Python エンジンと C++ エンジン（C ABI / C#）の両方が同じレコ�
 
 ### `llm_session`（`init()` 時に 1 回）
 ```json
-{"type": "llm_session", "schema": "sherpa-embed-asr.llm-context/1", "language": "ja",
+{"type": "llm_session", "schema": "sherpa-embed-asr.llm-context/2", "language": "ja",
  "asr_model": "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01", "sample_rate": 16000,
  "dictionary": [{"term": "クバネティス", "reading": "くばねてぃす", "aliases": ["kube"], "boost": null}]}
 ```
@@ -33,7 +33,7 @@ Python エンジンと C++ エンジン（C ABI / C#）の両方が同じレコ�
 
 ### `llm_context`（確定 1 件ごと、`final` の直後、同じ `id`。例は一部省略・説明用に値を整えている）
 ```json
-{"type": "llm_context", "schema": "sherpa-embed-asr.llm-context/1", "id": 2,
+{"type": "llm_context", "schema": "sherpa-embed-asr.llm-context/2", "id": 2,
  "t0": 1.79, "t1": 8.298, "speech_t0": 2.14, "speech_t1": 7.73,
  "speaker": "spk_1", "overlapped": false, "backchannel": false,
  "text": "部屋に入った瞬間、異臭がして、私は気持ち悪くなってしまった。",
@@ -57,6 +57,50 @@ Python エンジンと C++ エンジン（C ABI / C#）の両方が同じレコ�
 | `reading` | `raw_text` のかな読み（null 可） | 同音異字・変換違いの修正、辞書の読みとの照合 |
 | `dictionary_edits` | 辞書で行った置き換え（`alias` / `reading` / `fuzzy`） | 辞書の誤置換の見直し |
 | `postprocess` | 句読点・数字の後処理モード | 表記方針の把握 |
+
+## スキーマ /2 の追加（2026-11-12、C++ エンジン）
+
+/1 のフィールドはそのまま（Python 参照実装と一致、`tests/test_native_engine.py`）。C++ エンジンは、会議中に分かることを加えて出す。
+**話者の特徴量（埋め込み・声紋のベクトル）は出さない**（エンジンの中にとどまる）。
+
+### `llm_context` に追加
+
+| フィールド | 内容 |
+|---|---|
+| `t0_unix` `t1_unix` | 確定の壁時計時刻（秒、小数 3 桁）。`normalized` / `correction` イベントの対応付けに使う値と同じ |
+| `channel` | 入力チャンネル（1 チャンネル・`mix` は 0。話者ごとのマイクでは `ch_N` の N） |
+| `speaker_name` | 利用者が付けた名前、または声紋の名前（null 可） |
+| `speaker_identity` | 声紋での識別の結果 `{status, assignment, confidence, candidates}`（声紋 OFF なら null）。候補は名前と類似度のみ |
+| `overlaps` | この確定に重なった他の声 `[{speaker, t0, t1}]`（秒、ストリーム時刻） |
+| `char_times` | `raw_text` の各文字（句読点を除く）の開始時刻（絶対、秒） |
+| `audio` | この確定の音声そのものの `speech_dbfs`（発話部分の音量）・`peak_dbfs`・`clipped`（音割れのサンプル数）。小さい声・音割れの確定は認識も怪しい |
+
+### `llm_update`（新しいレコード。後から分かった変化を、同じ `id` で知らせる）
+
+```json
+{"type": "llm_update", "schema": "sherpa-embed-asr.llm-context/2", "id": 11, "kind": "normalized",
+ "text": "また、ステレオタイプな考え方を持っている人がいるんだ。", "edits": {"applied": [], "suggestions": []}}
+```
+
+| `kind` | フィールド | いつ |
+|---|---|---|
+| `normalized` | `text`（正文）、`edits`（正文化の変更と提案） | 正文化が終わったとき（確定の少し後） |
+| `correction` | `text`、`original`、`applied`（自動で直した / 提案）、`prob`、`options` | 文脈補正の結果 |
+| `user_edit` | `text`（利用者が直した文）、`before` | `asr_engine_edit_final` |
+| `speaker` | `speaker`、`speaker_name`、`by`（`live` 会議中の振り直し / `final` 会議後 / `user` 利用者の修正・名前） | 話者が変わった・名前が付いたとき |
+
+LLM に渡す文は「`llm_context.text` → `normalized` → `correction`（applied）→ `user_edit`」の順に最新のものを使う。
+
+### `llm_session` に追加（`asr_engine_llm_session_json` でいつでも取り直せる。会議中に変わる）
+
+| フィールド | 内容 |
+|---|---|
+| `library_version` | ライブラリの版 |
+| `live_hotwords` | 会議中に追加した用語（`asr_engine_set_hotwords`、確定文の修正で学んだ語） |
+| `session_terms` | 会議の中心的な語（文脈補正が聞き直しに使う、語の共起グラフ） |
+| `speakers` | 話者の一覧 `[{id, name, seconds, pieces, first, last}]`（`asr_engine_speakers_json` と同じ） |
+| `input` | `{channels, mode, configured}`（話者ごとのマイクかどうか、`mode` は自動判定の結果） |
+| `text_processing` | `{seibunka, correction, punctuation, diarization}` の動作状況 |
 
 ## 利用側での LLM 結果の扱い
 エンジンは LLM の結果を受け取らない。利用側は `id` で `final` と `llm_context` を対応付け、LLM の修正案を
@@ -84,6 +128,7 @@ ReazonSpeech 400 発話（CER 13.28 %）の誤り 1,229 字の内訳: 読みが�
 ## C ABI / C#
 - オプション `llm_context=1`、`llm_low_logprob=-0.5`（設定ファイルの `llm.context` / `llm.low_logprob`）。
 - `ASR_EVENT_LLM_CONTEXT`（= 10、C# `AsrEventType.LlmContext`）: 各 `final` の直後に 1 件、`text` に `llm_context` の JSON。
+  後からの変化も同じイベントで `llm_update` の JSON（`type` で見分ける）。
   `id` は 1 から連番（`reset` でも戻らない）。出力のみで、修正を戻す関数は設けない。
 - `asr_engine_llm_session_json`（C# `AsrEngine.LlmSessionJson()`）: `llm_session` の JSON。ホストが最初に一度送る。
 - かな読み（`reading`）は C++ では `null`。ホストが付ける（Python の `NativeStreamingAsr` は `llm.reading` に従い pykakasi で付ける）。

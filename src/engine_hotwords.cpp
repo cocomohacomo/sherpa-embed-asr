@@ -4,6 +4,7 @@
  *        the user's edits of finals (docs/REALTIME_FEEDBACK.md).
  */
 #include "engine_impl.hpp"
+#include "llm_context.hpp"
 
 namespace sherpa_embed_asr {
 
@@ -97,6 +98,9 @@ int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn, st
     SetLastError("no final at that time (the session transcript was cleared?)");
     return -1;
   }
+  if (impl_->opt.llm_context) /* schema /2: the user's text for the final(s) */
+    for (int64_t id : LlmIdsIn(t0 + time_offset_, t1 + time_offset_))
+      EmitLlmUpdate(LlmUpdateJson(id, "user_edit", ",\"text\":" + LlmJsonStr(after) + ",\"before\":" + LlmJsonStr(before)));
   if (!learn) return 0;
   std::vector<std::string> terms = TermsFromEdit(before, after);
   if (terms.empty()) return 0;

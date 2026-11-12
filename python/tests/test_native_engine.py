@@ -107,6 +107,25 @@ def _events(result: dict) -> list:
     return [_norm(e) for e in result["events"] if e["type"] != "metrics"]
 
 
+# llm_context schema /2: fields only the C++ engine knows (runtime state:
+# unix times, channel, speaker identity, overlaps, char times, input level,
+# the session's live terms / speakers) and its llm_update records. The rest
+# must match the python reference record by record.
+LLM_NATIVE_ONLY = {"channel", "speaker_name", "speaker_identity", "overlaps", "char_times", "audio",
+                   "library_version", "live_hotwords", "session_terms", "speakers", "input", "text_processing"}
+
+
+def _llm_shared(events: list) -> list:
+    out = []
+    for e in events:
+        if e["type"] == "llm_update":
+            continue
+        if e["type"] in ("llm_context", "llm_session"):
+            e = {k: v for k, v in e.items() if k not in LLM_NATIVE_ONLY}
+        out.append(e)
+    return out
+
+
 def _run(engine_cls, cfg, pcm: np.ndarray, **kw) -> tuple[list[dict], object]:  # noqa: ANN001
     events: list[dict] = []
     eng = engine_cls(cfg, on_event=events.append, **kw)
@@ -180,7 +199,7 @@ class NativeEngineTests(unittest.TestCase):
                     over = {"llm_context": True, "llm_context_reading": "off", "dictionary_path": str(path),
                             "llm_context_low_logprob": -0.3}
                     py = _events(_child_run("python", name, **over))
-                    nat = _events(_child_run("native", name, **over))
+                    nat = _llm_shared(_events(_child_run("native", name, **over)))
                     ctx = [e for e in py if e["type"] == "llm_context"]
                     self.assertTrue(ctx and ctx[0]["tokens"])
                     self.assertTrue(any(e["dictionary_edits"] for e in ctx))

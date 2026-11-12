@@ -265,6 +265,19 @@ class Engine {
    * "user" (the user's correction) */
   void EmitRelabel(const std::vector<RelabelSegment>& segs, const char* kind);
   std::string ev_rel_names_; /* speaker_name of relabel events (packed) */
+  /* llm_context schema /2: finals by id (session span, unix start, speaker)
+   * for the llm_update records that follow them */
+  struct LlmRef {
+    int64_t id;
+    double s0, s1, unix0;
+    std::string speaker;
+  };
+  std::mutex llm_mu_;
+  std::deque<LlmRef> llm_refs_;
+  void EmitLlmUpdate(const std::string& json);
+  void EmitLlmSpeakerUpdates(const std::vector<RelabelSegment>& segs, const char* kind);
+  int64_t LlmIdAt(double t0_unix);
+  std::vector<int64_t> LlmIdsIn(double s0, double s1);
   TranscriptNative transcript_;
   void DecodePartial(ChannelState& ch, const std::vector<float>& pcm, double t0, double t1, int64_t origin);
   void MaybeSentenceCommit(ChannelState& ch, int64_t end);

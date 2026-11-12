@@ -160,6 +160,19 @@ void Engine::EmitCorrection(const CorrectionResult& r) {
     ev.correction_options = r.options_json.empty() ? nullptr : r.options_json.c_str();
     deliver(ev);
   });
+  /* llm_context schema /2: the same change as an llm_update of the final's id */
+  if (impl_->opt.llm_context) {
+    const int64_t id = LlmIdAt(r.t0_unix);
+    if (id > 0) {
+      const std::string opts = r.options_json.empty() ? "[]" : r.options_json;
+      EmitLlmUpdate(r.normalized
+                        ? LlmUpdateJson(id, "normalized", ",\"text\":" + LlmJsonStr(r.text) + ",\"edits\":" + opts)
+                        : LlmUpdateJson(id, "correction", ",\"text\":" + LlmJsonStr(r.text) + ",\"original\":" +
+                                                              LlmJsonStr(r.original) + ",\"applied\":" +
+                                                              (r.applied ? "true" : "false") + ",\"prob\":" +
+                                                              std::to_string(r.prob) + ",\"options\":" + opts));
+    }
+  }
 }
 
 int32_t Engine::PoolAsrThreads(int32_t asr_threads) const {
@@ -713,7 +726,43 @@ std::string Engine::LlmSessionJson() const {
   while (!name.empty() && (name.back() == '/' || name.back() == '\\')) name.pop_back();
   const size_t cut = name.find_last_of("/\\");
   if (cut != std::string::npos) name = name.substr(cut + 1);
-  return sherpa_embed_asr::LlmSessionJson("ja", name, &impl_->dictionary, kSampleRate);
+  /* schema /2: what the session knows now (the host may ask again any time) */
+  auto list = [](const std::vector<std::string>& v) {
+    std::string o = "[";
+    for (size_t i = 0; i < v.size(); ++i) o += (i ? "," : "") + LlmJsonStr(v[i]);
+    return o + "]";
+  };
+  std::vector<std::string> live;
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  {
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    live = impl_->live_terms;
+  }
+#endif
+  std::vector<std::string> session_terms;
+  bool seibunka = false, correction = false;
+  if (correction_) {
+    session_terms = correction_->SessionTerms();
+    seibunka = correction_->SeibunkaOn();
+    correction = correction_->CorrectionOn();
+  }
+  int32_t channels = 1;
+  std::string mode;
+  {
+    std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
+    channels = impl_->input_channels;
+    mode = impl_->input_mode_used ? impl_->input_mode_used : "";
+  }
+  std::string extra = ",\"library_version\":" + LlmJsonStr(asr_version()) + ",\"live_hotwords\":" + list(live) +
+                      ",\"session_terms\":" + list(session_terms) + ",\"speakers\":" + SpeakersJson() +
+                      ",\"input\":{\"channels\":" + std::to_string(channels) + ",\"mode\":" +
+                      (mode.empty() ? std::string("null") : LlmJsonStr(mode)) + ",\"configured\":" +
+                      LlmJsonStr(impl_->opt.input_mode) + "}" + ",\"text_processing\":{\"seibunka\":" +
+                      (seibunka ? "true" : "false") + ",\"correction\":" + (correction ? "true" : "false") +
+                      ",\"punctuation\":" +
+                      LlmJsonStr(impl_->opt.punctuation == 2 ? "model" : (impl_->opt.punctuation == 1 ? "rule" : "off")) +
+                      ",\"diarization\":" + (diarizer_ ? "true" : "false") + "}";
+  return sherpa_embed_asr::LlmSessionJson("ja", name, &impl_->dictionary, kSampleRate, extra);
 }
 
 }  // namespace sherpa_embed_asr

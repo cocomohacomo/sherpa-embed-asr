@@ -12,7 +12,7 @@
 namespace sherpa_embed_asr {
 namespace {
 
-const char* kSchema = "sherpa-embed-asr.llm-context/1";
+const char* kSchema = "sherpa-embed-asr.llm-context/2";
 
 std::string Str(const std::string& s) {
   std::string o = "\"";
@@ -56,8 +56,10 @@ std::u32string Strip(const std::u32string& s) {
 
 }  // namespace
 
+std::string LlmJsonStr(const std::string& s) { return Str(s); }
+
 std::string LlmSessionJson(const std::string& language, const std::string& asr_model,
-                           const TermDictionaryNative* dictionary, int32_t sample_rate) {
+                           const TermDictionaryNative* dictionary, int32_t sample_rate, const std::string& extra) {
   std::string o = "{\"type\":\"llm_session\",\"schema\":" + Str(kSchema) + ",\"language\":" + Str(language) +
                   ",\"asr_model\":" + Str(asr_model) + ",\"sample_rate\":" + std::to_string(sample_rate) +
                   ",\"dictionary\":[";
@@ -72,7 +74,7 @@ std::string LlmSessionJson(const std::string& language, const std::string& asr_m
       o += "],\"boost\":" + (e.has_boost ? Num(e.boost) : std::string("null")) + "}";
     }
   }
-  return o + "]}";
+  return o + "]" + extra + "}";
 }
 
 std::string LlmContextJson(const LlmFinal& f) {
@@ -129,8 +131,37 @@ std::string LlmContextJson(const LlmFinal& f) {
   for (size_t i = 0; i < f.edits.size(); ++i)
     o += (i ? "," : "") + std::string("{\"from\":") + Str(f.edits[i].from) + ",\"to\":" + Str(f.edits[i].to) +
          ",\"kind\":" + Str(f.edits[i].kind) + "}";
-  o += "],\"postprocess\":{\"punctuation\":" + Str(f.punctuation) + ",\"numerals\":" + Str(f.numerals) + "}}";
-  return o;
+  o += "],\"postprocess\":{\"punctuation\":" + Str(f.punctuation) + ",\"numerals\":" + Str(f.numerals) + "}";
+  if (f.runtime) {
+    o += ",\"t0_unix\":" + Fixed(f.t0_unix, 3) + ",\"t1_unix\":" + Fixed(f.t1_unix, 3);
+    o += ",\"channel\":" + std::to_string(f.channel);
+    o += ",\"speaker_name\":" + (f.speaker_name.empty() ? std::string("null") : Str(f.speaker_name));
+    if (f.speaker_status.empty()) {
+      o += ",\"speaker_identity\":null";
+    } else {
+      o += ",\"speaker_identity\":{\"status\":" + Str(f.speaker_status) + ",\"assignment\":" +
+           (f.speaker_assignment.empty() ? std::string("null") : Str(f.speaker_assignment)) +
+           ",\"confidence\":" + Fixed(f.speaker_confidence, 4) + ",\"candidates\":" +
+           (f.speaker_candidates_json.empty() ? std::string("[]") : f.speaker_candidates_json) + "}";
+    }
+    o += ",\"overlaps\":[";
+    for (size_t i = 0; i < f.overlaps.size(); ++i)
+      o += (i ? "," : "") + std::string("{\"speaker\":") + Str(f.overlaps[i].speaker) + ",\"t0\":" +
+           Fixed(f.overlaps[i].t0, 3) + ",\"t1\":" + Fixed(f.overlaps[i].t1, 3) + "}";
+    o += "],\"char_times\":[";
+    if (f.char_times)
+      for (size_t i = 0; i < f.char_times->size(); ++i) o += (i ? "," : "") + Fixed((*f.char_times)[i], 3);
+    o += "]";
+    o += f.has_audio ? ",\"audio\":{\"speech_dbfs\":" + Fixed(f.audio_speech_dbfs, 1) + ",\"peak_dbfs\":" +
+                           Fixed(f.audio_peak_dbfs, 1) + ",\"clipped\":" + std::to_string(f.audio_clipped) + "}"
+                     : ",\"audio\":null";
+  }
+  return o + "}";
+}
+
+std::string LlmUpdateJson(int64_t id, const std::string& kind, const std::string& fields) {
+  return "{\"type\":\"llm_update\",\"schema\":" + Str(kSchema) + ",\"id\":" + std::to_string(id) +
+         ",\"kind\":" + Str(kind) + fields + "}";
 }
 
 }  // namespace sherpa_embed_asr
