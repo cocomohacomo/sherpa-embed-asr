@@ -146,7 +146,11 @@ def _packages(info: Mapping[str, Any]) -> Check:
     if packages is None:
         return Check("packages", "実行に要るパッケージ", True, expected, "取得できません", "unknown")
     problems = []
-    for name, least in MIN_PACKAGES.items():
+    # the C++ engine (distribution) needs no sherpa-onnx wheel: only the
+    # python reference engine does
+    native = info.get("native_engine") is True
+    wanted = {k: v for k, v in MIN_PACKAGES.items() if not (native and k == "sherpa-onnx")}
+    for name, least in wanted.items():
         found = packages.get(name)
         if not found:
             problems.append(f"{name} なし")
@@ -157,7 +161,7 @@ def _packages(info: Mapping[str, Any]) -> Check:
             "packages", "実行に要るパッケージ", True, expected, "、".join(problems), "fail",
             "配布フォルダを作り直すか（scripts/build_dist.py）、pip install -e . を実行してください。",
         )
-    actual = "、".join(f"{name} {packages.get(name)}" for name in MIN_PACKAGES)
+    actual = "、".join(f"{name} {packages.get(name)}" for name in wanted)
     return Check("packages", "実行に要るパッケージ", True, expected, actual, "ok")
 
 

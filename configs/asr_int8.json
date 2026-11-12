@@ -1,7 +1,0 @@
-{
-  "language": "ja",
-  "provider_fallback": "cpu",
-  "asr": {
-    "decoder": "decoder-epoch-99-avg-1.int8.onnx"
-  }
-}

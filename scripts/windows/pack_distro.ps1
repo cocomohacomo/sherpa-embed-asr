@@ -1,6 +1,8 @@
 ﻿# Build a self-contained, offline Windows distribution of the C ABI library.
 #
-#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-LlamaCppRoot C:\llama.cpp] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
+#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-WithLfm [-LlamaCppRoot C:\llama.cpp]] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
+# -WithLfm: also llama.cpp and LFM2.5-230M-ja (+190 MB) for the opt-in LFM scorer; without it (default)
+# neither is packed (正文化 and the light correction use the n-gram / ranker in configs\).
 #
 # -LlamaCppRoot: llama.cpp with include\llama.h + lib\llama.lib and bin\llama.dll / ggml*.dll
 # (default $env:LLAMA_CPP_ROOT): only the opt-in LFM correction needs it. 正文化 (default on)
@@ -25,6 +27,7 @@ param(
     [string]$Out = "",
     [string]$SherpaOnnxRoot = "",
     [string]$LlamaCppRoot = "",
+    [switch]$WithLfm,
     [switch]$NoFetch
 )
 $ErrorActionPreference = "Stop"
@@ -55,8 +58,9 @@ if (Test-Path $cacheFile) {
 }
 # VS multi-config: pass -A x64 so platform matches a prior cache (or wipe).
 if (-not $LlamaCppRoot) { $LlamaCppRoot = $env:LLAMA_CPP_ROOT }
+if (-not $WithLfm) { $LlamaCppRoot = "" }  # default: no llama.cpp / ggml DLLs, no LFM model
 $HasLlama = [bool]($LlamaCppRoot -and (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")))
-if (-not $HasLlama) { Write-Warning "llama.cpp not given (-LlamaCppRoot): the LFM correction stays off (正文化 uses the n-gram)"; $LlamaCppRoot = "" }
+if ($WithLfm -and -not $HasLlama) { Write-Warning "-WithLfm but no llama.cpp (-LlamaCppRoot): the LFM scorer stays off"; $LlamaCppRoot = "" }
 cmake -S $Root -B $Build -A x64 "-DLLAMA_CPP_ROOT=$LlamaCppRoot"
 if ($LASTEXITCODE -ne 0) { throw "cmake configure failed (exit $LASTEXITCODE)" }
 cmake --build $Build --config Release --parallel
@@ -105,8 +109,12 @@ if (-not $NoModels) {
     $Asr = "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
     $Seg = "sherpa-onnx-pyannote-segmentation-3-0"
     New-Item -ItemType Directory -Force -Path @("$Out\models\$Asr", "$Out\models\$Seg", "$Out\models\campplus_split") | Out-Null
-    Copy-Item "$M\silero_vad.int8.onnx", "$M\3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$Out\models\"
-    foreach ($f in @("encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt", "README.md")) {
+    Copy-Item "$M\silero_vad.int8.onnx" "$Out\models\"
+    # speaker embedding: the split CAM++ (product default); the whole model only when the split is missing
+    if (-not (Test-Path (Join-Path $M "campplus_split\campplus_trunk.onnx"))) {
+        Copy-Item "$M\3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$Out\models\"
+    }
+    foreach ($f in @("encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.int8.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt", "README.md")) {
         Copy-Item "$M\$Asr\$f" "$Out\models\$Asr\"
     }
     foreach ($f in @("model.onnx", "LICENSE", "README.md")) { Copy-Item "$M\$Seg\$f" "$Out\models\$Seg\" }
