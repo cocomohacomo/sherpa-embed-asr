@@ -157,6 +157,27 @@ def run_engine(pcm: np.ndarray, diar: bool) -> tuple[list[dict], list[tuple], li
     return finals, turns, relabel
 
 
+def run_engine_channels(chs: list[np.ndarray], options: str) -> list[dict]:
+    """The C++ engine with several channels (push_pcm_channels; native options)."""
+    from sherpa_embed_asr.native_engine import NativeStreamingAsr
+    from sherpa_embed_asr.pipeline import AsrHarnessConfig
+
+    cfg = AsrHarnessConfig.from_json(REPO / "configs/asr_default.json").resolve(REPO)
+    cfg.emit_partials = False
+    finals: list[dict] = []
+    eng = NativeStreamingAsr(cfg, on_event=lambda ev: finals.append(ev) if ev.get("type") == "final" and ev.get("text") else None,
+                             seibunka=False, correction=False, native_options=options)
+    eng.init()
+    x = np.stack(chs, axis=1)
+    try:
+        for i in range(0, x.shape[0], 1600):
+            eng.push_pcm_channels(x[i: i + 1600])
+        eng.flush()
+    finally:
+        eng.close()
+    return finals
+
+
 def loudest_signal(chs: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
     db = np.stack([frame_db(c) for c in chs])  # (C, n)
     n = db.shape[1]
@@ -449,6 +470,12 @@ def job(args) -> list[dict]:
                     fs += [(e, spks[k]) for e in run_engine(gate_signal(clean[k], dominance(cdb, k, delta + 6.0)), False)[0]]
                 rows.append({"method": f"xtc_gate{delta:g}", "leak": leak, "seed": seed,
                              **score(ref, fs, [(e["speech_t0"], e["speech_t1"], s) for e, s in fs], T / SR)})
+        if "native" in methods:
+            # the library itself: input_mode=separate (gate + share backup in C++)
+            f = run_engine_channels(chs, f"input_mode=separate;channel_gate_db={delta:g};channel_speakers={','.join(spks)}")
+            fs = [(e, e.get("speaker") or "?") for e in f]
+            rows.append({"method": f"native{delta:g}", "leak": leak, "seed": seed,
+                         **score(ref, fs, [(e["speech_t0"], e["speech_t1"], s) for e, s in fs], T / SR)})
         if "gate_sig" in methods:
             fs = []
             for k in range(len(chs)):

@@ -3,6 +3,7 @@
  * @brief C ABI (asr_c_api.h): thin, exception-safe wrappers over Engine.
  */
 #include "sherpa_embed_asr/asr_c_api.h"
+#include <vector>
 
 #include <algorithm>
 #include <cstdint>
@@ -263,6 +264,34 @@ ASR_API int asr_engine_push_pcm(AsrEngine* engine,
   }
   if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&] { return engine->core.PushPcm(samples, num_samples) ? 0 : -1; });
+}
+
+ASR_API int asr_engine_push_pcm_channels(AsrEngine* engine, const float* const* channels, int32_t num_channels,
+                                         int32_t num_samples) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1,
+                 [&] { return engine->core.PushChannels(channels, num_channels, num_samples) ? 0 : -1; });
+}
+
+ASR_API int asr_engine_push_pcm_interleaved(AsrEngine* engine, const float* frames, int32_t num_frames,
+                                            int32_t num_channels) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&] {
+    if (!frames || num_frames <= 0 || num_channels <= 0 || num_channels > 64) {
+      engine->core.PushPcm(nullptr, 0); /* sets the error */
+      return -1;
+    }
+    std::vector<std::vector<float>> planes(static_cast<size_t>(num_channels),
+                                           std::vector<float>(static_cast<size_t>(num_frames)));
+    for (int32_t i = 0; i < num_frames; ++i)
+      for (int32_t c = 0; c < num_channels; ++c)
+        planes[static_cast<size_t>(c)][static_cast<size_t>(i)] = frames[static_cast<size_t>(i) * num_channels + c];
+    std::vector<const float*> ptr;
+    for (const auto& p : planes) ptr.push_back(p.data());
+    return engine->core.PushChannels(ptr.data(), num_channels, num_frames) ? 0 : -1;
+  });
 }
 
 ASR_API int asr_engine_flush(AsrEngine* engine) {

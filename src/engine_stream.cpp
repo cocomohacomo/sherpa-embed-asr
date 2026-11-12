@@ -33,6 +33,8 @@ void Engine::DecodePartial(ChannelState& ch, const std::vector<float>& pcm, doub
   ev.rtf = audio_sec > 0 ? wall / audio_sec : 0.0;
   ev.provider_used = impl_->provider_used.c_str();
   ev.turn_index = -1;
+  ev.channel = ch.index < 0 ? 0 : ch.index;
+  if (ch.index >= 0) ev.spk_id = ch.speaker.c_str();
   StampUnix(&ev, time_offset_);
   Emit(ev);
 }
@@ -49,9 +51,18 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
     pad_start = std::max(pad_start, ch.ring.Start());
   }
   const double speech_t1 = std::min(core_end, pad_start + static_cast<int64_t>(audio.size())) / sr;
+  if (ch.index >= 0 && impl_->opt.channel_min_share > 0.0) {
+    /* input_mode=separate, the backup of the gate: an utterance with little
+     * of the channel's own speaker is someone else's voice leaking in */
+    const int64_t f0 = core_start / ChannelGate::kFrame;
+    const int64_t f1 = std::max(f0 + 1, core_end / ChannelGate::kFrame);
+    const double share = ch.gate.Share(f0, f1);
+    if (share < impl_->opt.channel_min_share) return;
+  }
   if (!async_) {
     auto lock = WorkLock();
     job_offset_ = time_offset_;
+    job_channel_ = ch.index;
     FinalizeAudio(audio, pad_start / sr, core_start / sr, speech_t1, cut_end);
     return;
   }
@@ -63,6 +74,7 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
   job.speech_t1 = speech_t1;
   job.cut_end = cut_end;
   job.time_offset = time_offset_;
+  job.channel = ch.index;
   /* asr_unit=piece with diarization decodes per speaker piece: no whole decode */
   queue_.Submit(std::move(job), impl_->opt.segment_decode || !diarizer_);
 }
@@ -102,7 +114,7 @@ int64_t Engine::TakePreroll(ChannelState& ch, int64_t start) {
 }
 
 void Engine::MaybeTurnCommit(ChannelState& ch, int64_t end) {
-  if (!impl_->opt.turn_commit || !diarizer_ || !diarizer_->EmbeddingLoaded()) return;
+  if (!impl_->opt.turn_commit || !diarizer_ || !diarizer_->EmbeddingLoaded() || ch.index >= 0) return;
   const double sr = kSampleRate;
   const int64_t start = std::max(ch.buffer_start, ch.committed);
   const int64_t win = static_cast<int64_t>(impl_->opt.turn_commit_window_sec * sr);
@@ -373,6 +385,15 @@ void Engine::LimitVadSegment(ChannelState& ch, bool detected) {
 }
 
 void Engine::FlushChannel(ChannelState& ch, double sr) {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  if (ch.index >= 0 && !ch.gate.pending.empty()) {
+    /* the last < 10 ms of a channel: through with the gate's current gain */
+    std::vector<float> tail = ch.gate.pending;
+    for (float& v : tail) v *= ch.gate.gain;
+    ch.gate.pending.clear();
+    PushChannel(ch, tail.data(), static_cast<int32_t>(tail.size()));
+  }
+#endif
   const int64_t end = ch.ring.End();
   if (ch.speech_started && end > ch.buffer_start) {
     const int64_t pad = static_cast<int64_t>(impl_->opt.speech_pad_sec * sr);
@@ -409,6 +430,13 @@ bool Engine::Reset() {
     session_end_ = std::max(session_end_, time_offset_ + static_cast<double>(impl_->Ch(0).vad_fed) / kSampleRate);
     stream_open_ = false;
   }
+  /* a new stream may come with another channel count (or one channel) */
+  if (impl_->channels.size() > 1) impl_->channels.resize(1);
+  impl_->Ch(0).index = -1;
+  impl_->Ch(0).speaker.clear();
+  impl_->Ch(0).gate.Clear();
+  impl_->separate = false;
+  impl_->gated.clear();
   for (auto& c : impl_->channels) {
     static_cast<StreamState&>(*c) = StreamState{};
     c->ring.Clear();

@@ -261,6 +261,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     ap.vad_hpf_hz = std::max(0.0, impl_->opt.audio_vad_hpf_hz);
     ap.asr_filter = impl_->opt.audio_asr_filter;
     impl_->Ch(0).conditioner.Init(ap);
+    impl_->cond_params = ap;
+    impl_->cond_on = true;
     impl_->Ch(0).vad_split = impl_->opt.audio_gain_scope == "vad" || ap.vad_hpf_hz > 0 || !ap.asr_filter;
   }
   queue_.Configure(
@@ -272,6 +274,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       [this](FinalJob& job) {
         auto lock = WorkLock();
         job_offset_ = job.time_offset;
+        job_channel_ = job.channel;
         FinalizeAudio(*job.audio, job.audio_t0, job.speech_t0, job.speech_t1, job.cut_end, job.pre.get());
       });
   /* Relative paths resolve against the install root, not the host cwd. */
@@ -299,8 +302,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   double longest = max_speech;
   if (impl_->opt.early_commit_sec > 0.0 && impl_->opt.early_commit_force_factor > 0.0)
     longest = std::max(longest, impl_->opt.early_commit_force_factor * impl_->opt.early_commit_sec);
-  impl_->Ch(0).ring.SetCapacity(static_cast<int64_t>(
-      (longest + 2.0 * impl_->opt.speech_pad_sec + 2.0) * kSampleRate));
+  impl_->ring_capacity = static_cast<int64_t>((longest + 2.0 * impl_->opt.speech_pad_sec + 2.0) * kSampleRate);
+  impl_->Ch(0).ring.SetCapacity(impl_->ring_capacity);
   impl_->merger = SpeakerTurnMergerNative(impl_->opt.turns);
 
   if (!FileExists(impl_->vad_path)) {
@@ -435,6 +438,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     if (ch0.vad) SherpaOnnxDestroyVoiceActivityDetector(ch0.vad);
     ch0.vad = SherpaOnnxCreateVoiceActivityDetector(
         &vad_config, std::max(30.f, max_speech + 10.f));
+    impl_->vad_config = vad_config;
+    impl_->vad_buffer_sec = std::max(30.f, max_speech + 10.f);
     if (!ch0.vad) {
       SetLastError("Failed to create Silero VAD");
       return false;

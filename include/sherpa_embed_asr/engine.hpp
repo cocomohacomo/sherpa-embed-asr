@@ -106,6 +106,12 @@ class Engine {
   bool Init(const AsrConfig& config, const char* options = nullptr);
   void SetCallback(AsrEventCallback callback, void* user_data);
   bool PushPcm(const float* samples, int32_t num_samples);
+  /** n_ch time-aligned channels of n samples each (docs/MULTICHANNEL_PLAN.md).
+   *  input_mode=mix (default): their mean goes through PushPcm. separate:
+   *  one microphone per speaker; each channel is gated to its own speaker
+   *  and transcribed on its own (speaker id = channel). The channel count
+   *  is fixed by the first call until Reset. */
+  bool PushChannels(const float* const* channels, int32_t n_ch, int32_t n);
   bool Flush();
   /** Emit ASR_EVENT_RELABEL for the session; returns the event count.
    *  num_speakers > 0: re-cluster to exactly that many speakers. */
@@ -282,6 +288,9 @@ class Engine {
   void LimitVadSegment(ChannelState& ch, bool detected);
   bool PushChannel(ChannelState& ch, const float* samples, int32_t num_samples);
   void FlushChannel(ChannelState& ch, double sr);
+  bool SetupChannels(int32_t n_ch);
+  void GateFrames();
+  int32_t job_channel_ = -1; /* channel of the job being finalized (WorkLock); -1 = single-channel path */
   bool ContinuesAcrossVadCut() const;
   void EmitTurns(const std::vector<TurnEventNative>& evs);
   void FillIdentity(AsrEvent* ev, double t0, double t1, const std::string& spk);

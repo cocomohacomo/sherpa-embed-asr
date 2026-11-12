@@ -49,6 +49,7 @@ struct FinalJob {
   double audio_t0 = 0, speech_t0 = 0, speech_t1 = 0;
   bool cut_end = false;
   double time_offset = 0.0; /* session time of the stream's sample 0 */
+  int32_t channel = -1;      /* input_mode=separate: the channel (speaker); -1 = single */
   /* null: the process step decodes itself */
   std::shared_ptr<PreDecode> pre;
 };

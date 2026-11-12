@@ -104,6 +104,8 @@ public struct AsrEventNative
     public int CorrectionApplied;
     public double CorrectionProb;
     public IntPtr CorrectionOptions;
+    // ---- Multichannel input (appended) ----
+    public int Channel;
 }
 
 /// <summary>Managed mirror of a native ASR event.</summary>
@@ -150,6 +152,8 @@ public sealed class AsrEventArgs : EventArgs
     public double CorrectionProb { get; init; }
     /// <summary>Correction: JSON [{"text","prob"}]; empty when none.</summary>
     public string CorrectionOptions { get; init; } = "";
+    /// <summary>Final / speaker / partial: the input channel (0 for single-channel input).</summary>
+    public int Channel { get; init; }
     public DateTimeOffset? Start => T0Unix > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)(T0Unix * 1000)) : null;
 
     internal static AsrEventArgs FromNative(ref AsrEventNative ev)
@@ -186,6 +190,7 @@ public sealed class AsrEventArgs : EventArgs
             CorrectionApplied = ev.CorrectionApplied != 0,
             CorrectionProb = ev.CorrectionProb,
             CorrectionOptions = NativeMethods.PtrToUtf8(ev.CorrectionOptions),
+            Channel = ev.Channel,
         };
     }
 

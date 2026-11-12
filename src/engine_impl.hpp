@@ -163,6 +163,53 @@ struct StreamState {
   std::chrono::steady_clock::time_point partial_clock{};
 };
 
+/* Own-voice gate of one channel (input_mode=separate): 10 ms frames. The
+ * channel passes while its level is channel_gate_db above what the other
+ * channels leak into it (their max over the last 300 ms + the learned
+ * leak gain from each) and 15 dB above its own noise floor (+
+ * channel_hold_sec, 30 ms ramps); else it is muted before the VAD and the
+ * recognizer. The leak gains are learned from frames where one channel is
+ * clearly the loudest (median of the level differences), so microphones
+ * with other gains and quieter voices are handled. */
+struct ChannelGate {
+  static constexpr int32_t kFrame = 160;   /* 10 ms */
+  static constexpr int32_t kEnvFrames = 31; /* 300 ms (+ this frame) */
+  std::vector<float> pending;              /* raw samples short of a frame */
+  float recent[kEnvFrames] = {};           /* this channel's last levels (dB) */
+  int32_t recent_pos = 0;
+  float recent_max = -120.f;
+  std::vector<float> floor_hist;           /* levels for the noise floor (10 s) */
+  size_t floor_pos = 0;
+  float floor_db = 0.f;
+  bool floor_set = false;
+  int64_t frames = 0;                      /* frames processed this stream */
+  int32_t hold = 0;
+  float gain = 0.f;
+  /* leak[j]: level of channel j's speaker in this channel, relative to
+   * channel j (dB); samples for its median */
+  std::vector<float> leak;
+  std::vector<std::vector<float>> leak_samples;
+  std::vector<size_t> leak_pos;
+  uint32_t dither = 22222u;
+  /* per-frame history for the own-voice share of a final (FinalizeSpan) */
+  int64_t hist_from = 0;
+  std::vector<float> hist_db;
+  std::vector<uint8_t> hist_own;
+  void Clear() { *this = ChannelGate{}; }
+  /** Own-voice share over frames [a, b) among those above -55 dB; -1 = no such frame. */
+  double Share(int64_t a, int64_t b) const {
+    int32_t loud = 0, own = 0;
+    for (int64_t f = std::max(a, hist_from); f < b && f - hist_from < static_cast<int64_t>(hist_db.size()); ++f) {
+      const size_t i = static_cast<size_t>(f - hist_from);
+      if (hist_db[i] > -55.f) {
+        ++loud;
+        own += hist_own[i];
+      }
+    }
+    return loud ? static_cast<double>(own) / loud : -1.0;
+  }
+};
+
 /* One input channel (docs/MULTICHANNEL_PLAN.md stage 1): its position state,
  * conditioner, ring and VAD. A single microphone is channel 0; the
  * recognizer, queue, diarizer, transcript and hotwords stay shared. */
@@ -178,6 +225,11 @@ struct ChannelState : StreamState {
   bool vad_split = false;
   std::vector<float> vad_feed, vad_pending;
   AudioConditioningStats audio_stats; /* copied after each push (Impl::audio_stats_mu) */
+  /* input_mode=separate (docs/MULTICHANNEL_PLAN.md): the channel's number
+   * and speaker id; -1 = the single-channel path (no channel speaker) */
+  int32_t index = -1;
+  std::string speaker;
+  ChannelGate gate;
   ChannelState() = default;
   ChannelState(const ChannelState&) = delete;
   ChannelState& operator=(const ChannelState&) = delete;
@@ -191,6 +243,17 @@ struct ChannelState : StreamState {
 struct Engine::Impl {
   Impl() { channels.push_back(std::make_unique<ChannelState>()); }
   std::vector<std::unique_ptr<ChannelState>> channels;
+  /* what Init gave channel 0, for the channels input_mode=separate adds */
+  bool separate = false;            /* channels set up by the first PushChannels */
+  AudioConditioningParams cond_params;
+  bool cond_on = false;
+  int64_t ring_capacity = 0;
+  std::vector<float> mix_buf;       /* input_mode=mix: the channels' mean */
+  std::vector<std::vector<float>> gated; /* separate: gated output per channel, reused */
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  SherpaOnnxVadModelConfig vad_config{};
+  float vad_buffer_sec = 30.f;
+#endif
   ChannelState& Ch(size_t i) { return *channels[i]; }
   const ChannelState& Ch(size_t i) const { return *channels[i]; }
   /* AsrConfig strings read from config=<json> (config points into these) */
