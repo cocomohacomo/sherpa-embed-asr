@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import tempfile
 import sys
 from pathlib import Path
 
@@ -99,6 +100,38 @@ else:
         pass
 
 
+def _log_path() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_STATE_HOME") or ""
+    root = Path(base) / "sherpa-embed-asr" if base else Path(tempfile.gettempdir()) / "sherpa-embed-asr"
+    root.mkdir(parents=True, exist_ok=True)
+    return root / "bench-web.log"
+
+
+def _windowless_output() -> None:
+    """pythonw.exe has no console (sys.stdout / stderr are None): write the
+    output to a log file instead."""
+    try:
+        log = open(_log_path(), "w", encoding="utf-8", buffering=1)  # noqa: SIM115 - lives as long as the process
+    except OSError:
+        return
+    sys.stdout = log
+    sys.stderr = log
+
+
+def _show_error(message: str) -> None:
+    """Windowless start: nobody sees the log, so a failure gets a message box."""
+    text = f"ベンチマークアプリを起動できませんでした。\n\n{message}\n\nログ: {_log_path()}"
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            ctypes.windll.user32.MessageBoxW(None, text, "sherpa-embed-asr ベンチマーク", 0x10)
+            return
+        except Exception:  # noqa: BLE001
+            pass
+    print(text, file=sys.stderr, flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="asr-bench",
@@ -114,6 +147,9 @@ def main(argv: list[str] | None = None) -> int:
         help="ASR 実行デバイス（既定 CPU。GPU/AUTO は SHERPA_ONNX_OPENVINO=1 時）",
     )
     parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--windowless", action="store_true",
+                        help="コンソールなし（pythonw.exe、ベンチマーク起動.cmd）: 出力はログファイルへ、"
+                        "起動の失敗はメッセージボックス、画面を閉じて 5 分で終了")
     parser.add_argument(
         "--engine",
         choices=("auto", "native", "python"),
@@ -158,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--session-terms", action="store_true", help="会議の語の再投入 ON（文脈補正を含む）")
     parser.add_argument("--deletion-guard", action="store_true", help="欠落ガード ON（句が消えた確定をデコードし直す）")
     args = parser.parse_args(argv)
+    if args.windowless:
+        _windowless_output()
     # text worker settings → env (zipformer_pipeline.resolve_text_options); the
     # screen can change them later
     if args.no_seibunka:
@@ -245,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
             device=device,
             open_browser=not args.no_browser,
             host=host,
+            exit_when_unattended=300.0 if args.windowless else 0.0,
         )
 
     if args.console:
@@ -274,4 +313,15 @@ def main(argv: list[str] | None = None) -> int:
     return run_console(device=device, host=host)
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    if "--windowless" not in sys.argv:
+        raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except BaseException as exc:  # noqa: BLE001 - no console: say it in a message box
+        import traceback
+
+        traceback.print_exc()
+        _show_error(f"{type(exc).__name__}: {exc}")
+        raise SystemExit(1) from exc

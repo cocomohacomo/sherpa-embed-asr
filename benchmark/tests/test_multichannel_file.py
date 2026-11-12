@@ -87,3 +87,39 @@ def test_requirements_sherpa_wheel_only_without_the_native_engine() -> None:
     assert _packages({"packages": pk, "native_engine": True}).status == "ok"
     assert _packages({"packages": pk, "native_engine": False}).status == "fail"
     assert _packages({"packages": pk}).status == "fail"
+
+
+def test_windowless_exit_when_unattended_and_reuse() -> None:
+    """ベンチマーク起動.cmd (pythonw, no console): the app ends when no page has
+    asked for a while and nothing runs; a second start reuses the first."""
+    import threading
+    import time
+
+    from whisper_diarization_suite.benchmark import server as srv
+
+    class _Engine:
+        def __init__(self) -> None:
+            self.seen = time.monotonic()
+            self.running = True
+
+        def busy(self) -> bool:
+            return self.running
+
+        def last_seen(self) -> float:
+            return self.seen
+
+    class _Server:
+        stopped = threading.Event()
+
+        def stop_soon(self) -> None:
+            self.stopped.set()
+
+    eng, s = _Engine(), _Server()
+    eng.seen -= 10
+    t = threading.Thread(target=srv._exit_when_unattended, args=(eng, s, 0.4), daemon=True)
+    t.start()
+    time.sleep(0.5)
+    assert not s.stopped.is_set()  # still transcribing
+    eng.running = False
+    assert s.stopped.wait(2.0)
+    assert srv._running_instance(1) is None  # nothing there

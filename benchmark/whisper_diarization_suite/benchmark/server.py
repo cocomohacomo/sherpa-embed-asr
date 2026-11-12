@@ -583,14 +583,60 @@ def make_server(host: EngineHost, port: int = DEFAULT_PORT) -> BenchmarkServer:
         return BenchmarkServer(("127.0.0.1", 0), host)
 
 
+def _running_instance(port: int) -> str | None:
+    """The URL of a benchmark already answering on ``port`` (a second
+    double-click), else None."""
+    import json
+    import urllib.request
+
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # localhost: no proxy
+        with opener.open(url + "api/state", timeout=1.5) as res:
+            data = json.loads(res.read().decode("utf-8"))
+        return url if isinstance(data, dict) and "engine" in data else None
+    except Exception:  # noqa: BLE001 - nothing (or something else) on the port
+        return None
+
+
+def _exit_when_unattended(engine: EngineHost, server: "BenchmarkServer", seconds: float) -> None:
+    """Windowless start (no console to close): stop when no page has asked
+    for ``seconds`` and nothing is being transcribed (the browser was closed
+    without 「終了」)."""
+    import time
+
+    while True:
+        time.sleep(min(15.0, seconds / 4))
+        if engine.busy():
+            continue
+        if time.monotonic() - engine.last_seen() >= seconds:
+            print(f"画面からの問い合わせが {seconds:.0f} 秒ないため終了します。", flush=True)
+            server.stop_soon()
+            return
+
+
 def serve(
     *,
     port: int = DEFAULT_PORT,
     device: str = "AUTO",
     open_browser: bool = True,
     host: EngineHost | None = None,
+    reuse_running: bool = True,
+    exit_when_unattended: float = 0.0,
 ) -> int:
-    """エンジンの読み込みを始め、ブラウザを開いて、止めるまで応答する。"""
+    """エンジンの読み込みを始め、ブラウザを開いて、止めるまで応答する。
+
+    ``reuse_running``: 同じ番号でベンチがもう動いていれば、その画面を開いて終わる
+    （2 回目のダブルクリックで 2 つ目を起動しない）。``exit_when_unattended`` 秒
+    （0 = しない）画面からの問い合わせが無く処理中でもなければ終了する（コンソールの
+    無い起動用）。"""
+    if reuse_running:
+        running = _running_instance(port)
+        if running:
+            print(f"ベンチマークアプリはもう動いています: {running}", flush=True)
+            if open_browser:
+                webbrowser.open(running)
+            return 0
     engine = host or EngineHost()
     server = make_server(engine, port)
     server.force_exit_after = 15.0
@@ -599,6 +645,9 @@ def serve(
     threading.Thread(target=engine.load, args=(device,), name="wds-bench-load", daemon=True).start()
     if open_browser:
         webbrowser.open(server.url)
+    if exit_when_unattended > 0:
+        threading.Thread(target=_exit_when_unattended, args=(engine, server, exit_when_unattended),
+                         name="wds-bench-unattended", daemon=True).start()
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:
