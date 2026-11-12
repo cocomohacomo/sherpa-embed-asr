@@ -402,6 +402,16 @@ $("engine-vp").addEventListener("change", async () => {
 $("engine-reload").addEventListener("click", async () => {
   try { await post("/api/engine", {device: $("engine-device").value}); refresh(); } catch (error) { showError(error); }
 });
+// The window / tab closes (✗, Alt+F4, closing the browser): tell the server.
+// It ends the app the same way as 「終了」 unless a page comes back within
+// a few seconds (a reload does). keepalive: the request outlives the page.
+window.addEventListener("pagehide", (event) => {
+  if (event.persisted || closed) return; // kept in the back/forward cache, or 「終了」 already
+  try {
+    fetch("/api/bye", {method: "POST", keepalive: true,
+      headers: {...HEADERS, "Content-Type": "application/json"}, body: "{}"});
+  } catch (e) { /* the server ends by itself later (no page asking) */ }
+});
 function stopPolling() {
   closed = true;
   if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }

@@ -108,6 +108,9 @@ def test_windowless_exit_when_unattended_and_reuse() -> None:
         def last_seen(self) -> float:
             return self.seen
 
+        def closed_at(self):  # noqa: ANN202
+            return None
+
     class _Server:
         stopped = threading.Event()
 
@@ -116,10 +119,55 @@ def test_windowless_exit_when_unattended_and_reuse() -> None:
 
     eng, s = _Engine(), _Server()
     eng.seen -= 10
-    t = threading.Thread(target=srv._exit_when_unattended, args=(eng, s, 0.4), daemon=True)
+    t = threading.Thread(target=srv._watch_pages, args=(eng, s, 0.4), daemon=True)
     t.start()
     time.sleep(0.5)
     assert not s.stopped.is_set()  # still transcribing
     eng.running = False
     assert s.stopped.wait(2.0)
     assert srv._running_instance(1) is None  # nothing there
+
+
+def test_closing_the_browser_ends_the_app_unless_a_page_comes_back() -> None:
+    """✗ / closing the browser (/api/bye): ends like 「終了」; a reload (a new
+    request within the grace) keeps it running."""
+    import threading
+    import time
+
+    from whisper_diarization_suite.benchmark import server as srv
+
+    class _Engine:
+        def __init__(self) -> None:
+            self.seen = time.monotonic()
+            self.closed = None
+
+        def busy(self) -> bool:
+            return True  # even while transcribing: the user closed the window
+
+        def last_seen(self) -> float:
+            return self.seen
+
+        def closed_at(self):  # noqa: ANN202
+            return self.closed
+
+        def page_reopened(self) -> None:
+            self.closed = None
+
+    class _Server:
+        def __init__(self) -> None:
+            self.stopped = threading.Event()
+
+        def stop_soon(self) -> None:
+            self.stopped.set()
+
+    # reload: the page asks again within the grace -> keeps running
+    eng, s = _Engine(), _Server()
+    threading.Thread(target=srv._watch_pages, args=(eng, s, 0.0, 0.6), daemon=True).start()
+    eng.closed = time.monotonic()
+    time.sleep(0.2)
+    eng.seen = time.monotonic()
+    time.sleep(1.0)
+    assert not s.stopped.is_set() and eng.closed is None
+    # closed for good -> ends
+    eng.closed = time.monotonic()
+    assert s.stopped.wait(2.0)

@@ -1372,6 +1372,17 @@ class EngineHost:
         """``time.monotonic()`` of the page's last request."""
         return self._last_seen
 
+    def page_closed(self) -> None:
+        """The page's window closed (/api/bye). Not a request of a live page."""
+        self._closed_at = time.monotonic()
+        self._last_seen = min(self._last_seen, self._closed_at - 1e-3)
+
+    def page_reopened(self) -> None:
+        self._closed_at = None
+
+    def closed_at(self) -> float | None:
+        return getattr(self, "_closed_at", None)
+
     def busy(self) -> bool:
         """A file or a live session is being transcribed."""
         file_run = self._file is not None and self._file.state == "running"
