@@ -55,9 +55,9 @@ class MultichannelTests(unittest.TestCase):
         own_a[sr: sr + len(cls.a)] = cls.a
         own_b[b0: b0 + len(cls.b)] = cls.b
         rng = np.random.default_rng(0)
-        leak = 10 ** (-12 / 20)  # each microphone hears the other person 12 dB lower
-        cls.ch0 = own_a + leak * np.roll(own_b, 24) + rng.standard_normal(n).astype(np.float32) * 3e-4
-        cls.ch1 = own_b + leak * np.roll(own_a, 24) + rng.standard_normal(n).astype(np.float32) * 3e-4
+        leak = 10 ** (-12 / 20)  # each microphone hears the other person 12 dB lower, 1 m further (3 ms)
+        cls.ch0 = own_a + leak * np.roll(own_b, 48) + rng.standard_normal(n).astype(np.float32) * 3e-4
+        cls.ch1 = own_b + leak * np.roll(own_a, 48) + rng.standard_normal(n).astype(np.float32) * 3e-4
 
     def _run(self, x: np.ndarray, options: str) -> list[dict]:
         events: list = []
@@ -114,6 +114,36 @@ class MultichannelTests(unittest.TestCase):
 
         ref_b = "持ち主とはぐれた傘が風で舞い看板もなぎ倒されてしまったようです。"
         self.assertLess(character_error_ops(_plain(ref_b), _plain(b)).cer, 0.35, b)
+
+    def _auto(self, x: np.ndarray) -> tuple[dict, list[dict]]:
+        events: list = []
+        eng = _engine(events, "input_mode=auto")
+        try:
+            for i in range(0, x.shape[0], 1600):
+                eng.push_pcm_channels(x[i: i + 1600])
+            eng.flush()
+            st = eng.input_status()
+        finally:
+            eng.close()
+        return st, _finals(events)
+
+    def test_auto_picks_separate_for_one_microphone_per_speaker(self) -> None:
+        st, finals = self._auto(np.stack([self.ch0, self.ch1], axis=1))
+        self.assertEqual(st["mode"], "separate", st)
+        self.assertEqual({e.get("speaker") for e in finals}, {"ch_0", "ch_1"})
+
+    def test_auto_picks_mix_for_stereo_of_one_place(self) -> None:
+        """One microphone on two channels, and a coincident stereo pair (the
+        voices louder on one side, but the same waveform): mix, today's path."""
+        mono = (self.ch0 + self.ch1) / 2
+        st, finals = self._auto(np.stack([mono, mono * 0.8], axis=1))
+        self.assertEqual(st["mode"], "mix", st)
+        self.assertTrue(finals and all(e.get("speaker") is None for e in finals))
+        a = np.roll(self.ch0, 0)
+        b = self.ch1
+        xy = np.stack([a + 0.3 * b, 0.3 * a + b], axis=1)  # each voice ~10 dB to one side, coherent
+        st, _ = self._auto(xy)
+        self.assertEqual(st["mode"], "mix", st)
 
     def test_default_speaker_ids_and_count_change(self) -> None:
         x = np.stack([self.ch0, self.ch1], axis=1)

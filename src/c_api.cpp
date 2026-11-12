@@ -397,6 +397,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 "\"diarization_active\":%d,\"punct_model\":\"%s\","
                 "\"audio_conditioning\":%d,\"audio_gain_db\":%.3g,\"audio_speech_dbfs\":%.4g,"
                 "\"audio_noise_dbfs\":%.4g,\"audio_hum_hz\":%.3g,\"audio_clipped\":%lld,"
+                "\"input_channels\":%d,\"input_mode_used\":\"%s\",\"input_level_diff_db\":%.3g,\"input_coherence\":%.3g,\"input_lag_ms\":%.3g,"
                 "\"init_total_sec\":%.4g,\"init_asr_sec\":%.4g,\"init_diarization_sec\":%.4g,\"init_text_sec\":%.4g}",
                 s.audio_sec_total, s.wall_sec_total, s.diarization_wall_sec, s.punctuation_wall_sec,
                 static_cast<long long>(s.segment_count),
@@ -413,7 +414,8 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 static_cast<long long>(s.text_degraded), s.text_latency_max_sec, s.text_latency_mean_sec,
                 static_cast<int>(s.diarization_active), s.punct_model ? s.punct_model : "",
                 static_cast<int>(s.audio_conditioning), s.audio_gain_db, s.audio_speech_dbfs, s.audio_noise_dbfs,
-                s.audio_hum_hz, static_cast<long long>(s.audio_clipped), s.init_total_sec, s.init_asr_sec, s.init_diarization_sec, s.init_text_sec);
+                s.audio_hum_hz, static_cast<long long>(s.audio_clipped), static_cast<int>(s.input_channels),
+                s.input_mode_used ? s.input_mode_used : "", s.input_level_diff_db, s.input_coherence, s.input_lag_ms, s.init_total_sec, s.init_asr_sec, s.init_diarization_sec, s.init_text_sec);
   return CopyOut(buf, out, out_len);
   });
 }

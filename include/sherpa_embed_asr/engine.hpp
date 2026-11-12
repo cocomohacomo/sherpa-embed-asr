@@ -65,6 +65,14 @@ struct EngineStats {
   double audio_noise_dbfs = -90.0;
   double audio_hum_hz = 0.0;
   int64_t audio_clipped = 0;
+  /* multichannel input (docs/MULTICHANNEL_PLAN.md): channels of the stream,
+   * the mode in use ("" until input_mode=auto decided), the measures auto
+   * decided on */
+  int32_t input_channels = 1;
+  const char* input_mode_used = "";
+  double input_level_diff_db = 0.0;
+  double input_coherence = 0.0;
+  double input_lag_ms = 0.0;        /* median arrival-time difference of the loudest two channels */
   double init_total_sec = 0.0;      /* engine creation (docs/WEAKNESS_FIXES.md §1) */
   double init_asr_sec = 0.0;        /* ... the recognizer + VAD */
   double init_diarization_sec = 0.0; /* ... diarization models (parallel) */
@@ -289,6 +297,8 @@ class Engine {
   bool PushChannel(ChannelState& ch, const float* samples, int32_t num_samples);
   void FlushChannel(ChannelState& ch, double sr);
   bool SetupChannels(int32_t n_ch);
+  bool PushChannelsAs(bool separate, const float* const* channels, int32_t n_ch, int32_t n);
+  bool DecideAutoInput(bool force);
   void GateFrames();
   bool PushGated();
   void FlushChannelInput();

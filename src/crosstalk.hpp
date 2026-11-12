@@ -21,16 +21,20 @@ namespace sherpa_embed_asr {
  * other channels are expected to leak into it (their max over the last
  * env frames + the leak gain from each) and 15 dB above its own noise
  * floor (10th percentile of the last 10 s). The leak gains are learned
- * from frames where one channel is clearly the loudest (median of the
- * level differences), so microphones with other gains and quieter voices
- * are handled. Used by the gate (10 ms frames, after the canceller) and by
+ * from frames where one channel is clearly the loudest (20th percentile
+ * of the level differences: in overlapped speech the other channel's own
+ * voice raises the difference, never lowers it), so microphones with other
+ * gains and quieter voices are handled. Used by the gate (10 ms frames, after the canceller) and by
  * the canceller's adaptation guard (its hops, raw input).
  */
 class OwnVoiceDetector {
  public:
   void Init(int32_t channels, int32_t env_frames, int32_t frames_per_sec);
   int32_t Channels() const { return C_; }
-  void Update(const float* db, float margin_db, uint8_t* own);
+  /* own[k]: channel k carries its speaker; explained[k] (optional): its
+   * level is no more than 3 dB above the leak expected from the others
+   * (safe to learn cross-talk into it) */
+  void Update(const float* db, float margin_db, uint8_t* own, uint8_t* explained = nullptr);
   float Leak(int32_t k, int32_t j) const { return leak_[static_cast<size_t>(k)][static_cast<size_t>(j)]; }
 
  private:

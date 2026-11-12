@@ -715,6 +715,15 @@ class NativeStreamingAsr:
             self._check(rc, "push_pcm_channels")
         return None
 
+    def input_status(self) -> dict:
+        """Multichannel input: channels, the mode in use ("" while input_mode=auto
+        is still listening) and what auto decided on (level gap dB, coherence)."""
+        text = self._read_text(self._lib.asr_engine_stats_json) if getattr(self, "_handle", None) else None
+        st = json.loads(text) if text else {}
+        return {"channels": int(st.get("input_channels", 1)), "mode": st.get("input_mode_used", ""),
+                "level_diff_db": float(st.get("input_level_diff_db", 0.0)), "coherence": float(st.get("input_coherence", 0.0)),
+                "lag_ms": float(st.get("input_lag_ms", 0.0))}
+
     def text_status(self) -> dict:
         """The text worker (正文化 / correction): active stages and finals still queued."""
         text = self._read_text(self._lib.asr_engine_stats_json) if getattr(self, "_handle", None) else None

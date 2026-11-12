@@ -48,7 +48,7 @@ void OwnVoiceDetector::Init(int32_t channels, int32_t env_frames, int32_t frames
   leak_pos_.assign(C, std::vector<size_t>(C, 0));
 }
 
-void OwnVoiceDetector::Update(const float* db, float margin_db, uint8_t* own) {
+void OwnVoiceDetector::Update(const float* db, float margin_db, uint8_t* own, uint8_t* explained) {
   const size_t C = static_cast<size_t>(C_);
   const size_t floor_len = static_cast<size_t>(fps_) * 10;
   for (size_t k = 0; k < C; ++k) {
@@ -81,8 +81,9 @@ void OwnVoiceDetector::Update(const float* db, float margin_db, uint8_t* own) {
       }
       if (v.size() >= 100 && v.size() % 20 == 0) {
         std::vector<float> m = v;
-        std::nth_element(m.begin(), m.begin() + static_cast<std::ptrdiff_t>(m.size() / 2), m.end());
-        leak_[k][top] = std::max(-40.f, m[m.size() / 2]);
+        const size_t q = m.size() / 5;
+        std::nth_element(m.begin(), m.begin() + static_cast<std::ptrdiff_t>(q), m.end());
+        leak_[k][top] = std::max(-40.f, m[q]);
       }
     }
   }
@@ -91,6 +92,7 @@ void OwnVoiceDetector::Update(const float* db, float margin_db, uint8_t* own) {
     for (size_t j = 0; j < C; ++j)
       if (j != k) expect = std::max(expect, recent_max_[j] + leak_[k][j]);
     own[k] = (db[k] >= expect + margin_db && db[k] > floor_[k] + 15.f) ? 1 : 0;
+    if (explained) explained[k] = db[k] <= expect + 3.f ? 1 : 0;
   }
   ++frames_;
 }
@@ -165,8 +167,8 @@ void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
     for (int32_t i = kN - kHop; i < kN; ++i) e += static_cast<double>(buf[static_cast<size_t>(i)]) * buf[static_cast<size_t>(i)];
     db[c] = static_cast<float>(10.0 * std::log10(e / kHop + 1e-12));
   }
-  std::vector<uint8_t> own(C);
-  own_.Update(db.data(), delta_, own.data());
+  std::vector<uint8_t> own(C), explained(C);
+  own_.Update(db.data(), delta_, own.data(), explained.data());
   /* analysis */
   hist_pos_ = (hist_pos_ + 1) % taps_;
   for (size_t c = 0; c < C; ++c) {
@@ -188,7 +190,7 @@ void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
       }
       ++r;
     }
-    if (!own[j]) {
+    if (!own[j] && explained[j]) { /* nothing of channel j's own speaker in it */
       r = 0;
       for (size_t k = 0; k < C; ++k) {
         if (k == j) continue;

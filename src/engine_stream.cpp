@@ -410,6 +410,7 @@ void Engine::FlushChannel(ChannelState& ch, double sr) {
 bool Engine::Flush() {
   if (!impl_) return false;
   const double sr = kSampleRate;
+  if (impl_->opt.input_mode == "auto" && impl_->auto_mode.empty()) DecideAutoInput(true);
   FlushChannelInput();
   for (auto& c : impl_->channels) FlushChannel(*c, sr);
   const bool ok = Drain();
@@ -442,6 +443,9 @@ bool Engine::Reset() {
   impl_->Ch(0).gate.Clear();
   impl_->separate = false;
   impl_->gated.clear();
+  impl_->auto_mode.clear(); /* the next stream may come from other microphones */
+  impl_->auto_buf.clear();
+  impl_->auto_checked = 0;
   for (auto& c : impl_->channels) {
     static_cast<StreamState&>(*c) = StreamState{};
     c->ring.Clear();

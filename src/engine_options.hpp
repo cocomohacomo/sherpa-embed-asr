@@ -103,7 +103,8 @@ struct EngineOptionsNative {
   double audio_vad_hpf_hz{};
   bool audio_asr_filter{};         /* split mode: false = ASR / diarization get the raw input */       /* extra high-pass on the VAD feed (split mode) */
   /* multichannel input (docs/MULTICHANNEL_PLAN.md): "mix" (sum to one
-   * channel, today's path) | "separate" (one microphone per speaker) */
+   * channel, today's path) | "separate" (one microphone per speaker) |
+   * "auto" (decided on the first ~3 s of speech; unsure = mix) */
   std::string input_mode{};
   double channel_gate_db{};    /* own voice: this far above the leak expected from the others */
   double channel_hold_sec{};   /* gate held open after the own voice */

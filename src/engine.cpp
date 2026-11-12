@@ -662,6 +662,14 @@ EngineStats Engine::StatsSnapshot() const {
     out.audio_hum_hz = a.hum_hz;
     out.audio_clipped = a.clipped;
   }
+  if (impl_) {
+    std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
+    out.input_channels = impl_->input_channels;
+    out.input_mode_used = impl_->input_mode_used;
+    out.input_level_diff_db = impl_->input_level_diff_db;
+    out.input_coherence = impl_->input_coherence;
+    out.input_lag_ms = impl_->input_lag_ms;
+  }
   out.init_total_sec = init_total_sec_;
   out.init_asr_sec = init_asr_sec_;
   out.init_diarization_sec = init_dia_sec_;

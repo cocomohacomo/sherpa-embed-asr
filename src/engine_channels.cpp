@@ -7,6 +7,8 @@
  */
 #include "engine_impl.hpp"
 
+#include <complex>
+
 namespace sherpa_embed_asr {
 
 namespace {
@@ -30,6 +32,123 @@ float FrameDb(const float* x, int32_t n) {
   double e = 0.0;
   for (int32_t i = 0; i < n; ++i) e += static_cast<double>(x[i]) * x[i];
   return static_cast<float>(10.0 * std::log10(e / std::max(1, n) + 1e-12));
+}
+
+/* input_mode=auto: on the speech frames of the held input, the level gap
+ * between the loudest and the next channel (median, dB) and the coherence
+ * of every channel pair (mean magnitude-squared coherence 200-3000 Hz; the
+ * largest pair). One microphone per speaker: a large gap and incoherent
+ * channels; a stereo recorder (XY / ORTF) or one microphone on two
+ * channels: coherent. */
+int32_t AnalyzeInput(const std::vector<std::vector<float>>& x, double* gap_db, double* coh, double* lag_ms) {
+  constexpr int32_t N = 512, H = 256;
+  const size_t C = x.size();
+  const int32_t frames = x.empty() ? 0 : (static_cast<int32_t>(x[0].size()) - N) / H + 1;
+  *gap_db = 0.0;
+  *coh = 1.0;
+  *lag_ms = 0.0;
+  if (frames <= 0 || C < 2) return 0;
+  std::vector<std::vector<float>> db(C, std::vector<float>(static_cast<size_t>(frames)));
+  std::vector<float> mx(static_cast<size_t>(frames), -120.f);
+  for (size_t c = 0; c < C; ++c)
+    for (int32_t f = 0; f < frames; ++f) {
+      db[c][static_cast<size_t>(f)] = FrameDb(x[c].data() + static_cast<size_t>(f) * H, N);
+      mx[static_cast<size_t>(f)] = std::max(mx[static_cast<size_t>(f)], db[c][static_cast<size_t>(f)]);
+    }
+  std::vector<float> v = mx;
+  std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 10), v.end());
+  const float floor = v[v.size() / 10];
+  std::vector<int32_t> speech;
+  for (int32_t f = 0; f < frames; ++f)
+    if (mx[static_cast<size_t>(f)] > floor + 15.f && mx[static_cast<size_t>(f)] > -60.f) speech.push_back(f);
+  if (speech.empty()) return 0;
+  std::vector<float> gaps;
+  std::vector<std::pair<size_t, size_t>> top2;
+  for (int32_t f : speech) {
+    float a = -200.f, b = -200.f;
+    size_t ia = 0, ib = 0;
+    for (size_t c = 0; c < C; ++c) {
+      const float d = db[c][static_cast<size_t>(f)];
+      if (d > a) {
+        b = a;
+        ib = ia;
+        a = d;
+        ia = c;
+      } else if (d > b) {
+        b = d;
+        ib = c;
+      }
+    }
+    gaps.push_back(a - b);
+    top2.emplace_back(ia, ib);
+  }
+  std::nth_element(gaps.begin(), gaps.begin() + static_cast<std::ptrdiff_t>(gaps.size() / 2), gaps.end());
+  *gap_db = gaps[gaps.size() / 2];
+  /* Welch coherence per pair over the speech frames */
+  constexpr int32_t B = N / 2 + 1;
+  const int32_t lo = 200 * N / 16000, hi = 3000 * N / 16000;
+  std::vector<float> win(N);
+  for (int32_t i = 0; i < N; ++i) win[static_cast<size_t>(i)] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * 3.14159265358979323846 * i / N));
+  std::vector<std::vector<std::complex<float>>> spec(C, std::vector<std::complex<float>>(N));
+  std::vector<std::vector<double>> pxx(C, std::vector<double>(B, 0.0));
+  std::vector<std::vector<std::vector<std::complex<double>>>> pxy(
+      C, std::vector<std::vector<std::complex<double>>>(C, std::vector<std::complex<double>>(B)));
+  /* time difference of arrival (GCC-PHAT) between the loudest two channels:
+   * microphones at the speakers are a metre or so apart (several ms), a
+   * stereo recorder's or a laptop's within 30 cm (under 1 ms) */
+  std::vector<float> lags;
+  std::vector<std::complex<float>> cross(N);
+  constexpr int32_t kMaxLag = 160; /* 10 ms */
+  for (size_t si = 0; si < speech.size(); ++si) {
+    const int32_t f = speech[si];
+    for (size_t c = 0; c < C; ++c) {
+      for (int32_t i = 0; i < N; ++i)
+        spec[c][static_cast<size_t>(i)] = {x[c][static_cast<size_t>(f) * H + static_cast<size_t>(i)] * win[static_cast<size_t>(i)], 0.f};
+      Fft(spec[c], false);
+      for (int32_t b = lo; b <= hi; ++b) pxx[c][static_cast<size_t>(b)] += std::norm(spec[c][static_cast<size_t>(b)]);
+    }
+    {
+      const auto& sa = spec[top2[si].first];
+      const auto& sb = spec[top2[si].second];
+      for (int32_t b = 0; b < N; ++b) {
+        const std::complex<float> r = sa[static_cast<size_t>(b)] * std::conj(sb[static_cast<size_t>(b)]);
+        const float m = std::abs(r);
+        cross[static_cast<size_t>(b)] = m > 1e-20f ? r / m : std::complex<float>(0.f, 0.f);
+      }
+      Fft(cross, true);
+      int32_t best_k = 0;
+      float best_v = -1.f, sum = 0.f;
+      for (int32_t k = -kMaxLag; k <= kMaxLag; ++k) {
+        const float v = cross[static_cast<size_t>((k + N) % N)].real();
+        sum += std::fabs(v);
+        if (v > best_v) {
+          best_v = v;
+          best_k = k;
+        }
+      }
+      if (best_v > 3.f * sum / (2 * kMaxLag + 1)) lags.push_back(std::fabs(static_cast<float>(best_k)));
+    }
+    for (size_t a = 0; a < C; ++a)
+      for (size_t c = a + 1; c < C; ++c)
+        for (int32_t b = lo; b <= hi; ++b)
+          pxy[a][c][static_cast<size_t>(b)] += std::complex<double>(spec[a][static_cast<size_t>(b)]) *
+                                               std::conj(std::complex<double>(spec[c][static_cast<size_t>(b)]));
+  }
+  double best = 0.0;
+  for (size_t a = 0; a < C; ++a)
+    for (size_t c = a + 1; c < C; ++c) {
+      double m = 0.0;
+      for (int32_t b = lo; b <= hi; ++b)
+        m += std::norm(pxy[a][c][static_cast<size_t>(b)]) /
+             (pxx[a][static_cast<size_t>(b)] * pxx[c][static_cast<size_t>(b)] + 1e-30);
+      best = std::max(best, m / (hi - lo + 1));
+    }
+  *coh = best;
+  if (!lags.empty()) {
+    std::nth_element(lags.begin(), lags.begin() + static_cast<std::ptrdiff_t>(lags.size() / 2), lags.end());
+    *lag_ms = lags[lags.size() / 2] / 16.0;
+  }
+  return static_cast<int32_t>(speech.size());
 }
 
 }  // namespace
@@ -83,7 +202,71 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
       return false;
     }
   if (n_ch == 1) return PushPcm(channels[0], n);
-  if (impl_->opt.input_mode != "separate") {
+  if (impl_->opt.input_mode == "auto" && impl_->auto_mode.empty()) {
+    if (!impl_->auto_buf.empty() && static_cast<int32_t>(impl_->auto_buf.size()) != n_ch) {
+      SetLastError("PushChannels: the channel count changed; reset first");
+      return false;
+    }
+    impl_->auto_buf.resize(static_cast<size_t>(n_ch));
+    for (int32_t k = 0; k < n_ch; ++k)
+      impl_->auto_buf[static_cast<size_t>(k)].insert(impl_->auto_buf[static_cast<size_t>(k)].end(), channels[k], channels[k] + n);
+    return DecideAutoInput(false);
+  }
+  const bool separate = impl_->opt.input_mode == "separate" ||
+                        (impl_->opt.input_mode == "auto" && impl_->auto_mode == "separate");
+  return PushChannelsAs(separate, channels, n_ch, n);
+}
+
+/* input_mode=auto: decide once ~3 s of speech (or 20 s of input, or a
+ * flush) is held, then replay the held input on the chosen path. Unsure
+ * means mix: today's path, never a wrong speaker = channel. */
+bool Engine::DecideAutoInput(bool force) {
+  if (impl_->auto_buf.empty() || impl_->auto_buf[0].empty()) return true;
+  const size_t len = impl_->auto_buf[0].size();
+  if (!force && len < impl_->auto_checked + kSampleRate / 2) return true; /* check every 0.5 s */
+  impl_->auto_checked = len;
+  double gap = 0.0, coh = 1.0, lag = 0.0;
+  const int32_t speech = AnalyzeInput(impl_->auto_buf, &gap, &coh, &lag); /* 16 ms frames */
+  const bool enough = speech >= 190 || len >= static_cast<size_t>(20 * kSampleRate);
+  if (!enough && !force) return true;
+  /* one microphone per speaker: each voice louder in one channel and the
+   * channels far apart (the leak arrives >= 1.5 ms late; a stereo recorder
+   * or a laptop: under 0.9 ms), or much louder and unrelated (reverberant
+   * leak). Unsure: mix (scripts: docs/MULTICHANNEL_PLAN.md stage 3). */
+  const bool separate = speech >= 60 && ((gap >= 4.0 && lag >= 1.5) || (gap >= 6.0 && coh < 0.2));
+  impl_->auto_mode = separate ? "separate" : "mix";
+  {
+    std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
+    impl_->input_mode_used = separate ? "separate" : "mix";
+    impl_->input_level_diff_db = gap;
+    impl_->input_coherence = coh;
+    impl_->input_lag_ms = lag;
+  }
+  std::vector<std::vector<float>> held;
+  held.swap(impl_->auto_buf);
+  impl_->auto_checked = 0;
+  std::vector<const float*> ptr;
+  for (const auto& h : held) ptr.push_back(h.data());
+  /* the stream's clock: its first sample was captured when the hold began */
+  if (!stream_open_) OpenStream(static_cast<int32_t>(held[0].size()));
+  /* replay in push-sized blocks (partials and commits run as live) */
+  const int32_t n_ch = static_cast<int32_t>(held.size());
+  const int32_t total = static_cast<int32_t>(held[0].size());
+  for (int32_t i = 0; i < total; i += 1600) {
+    std::vector<const float*> p(ptr);
+    for (auto& q : p) q += i;
+    if (!PushChannelsAs(separate, p.data(), n_ch, std::min(1600, total - i))) return false;
+  }
+  return true;
+}
+
+bool Engine::PushChannelsAs(bool separate, const float* const* channels, int32_t n_ch, int32_t n) {
+  {
+    std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
+    impl_->input_channels = n_ch;
+    if (impl_->opt.input_mode != "auto") impl_->input_mode_used = separate ? "separate" : "mix";
+  }
+  if (!separate) {
     /* mix: the channels' mean, today's single-channel path */
     impl_->mix_buf.assign(static_cast<size_t>(n), 0.f);
     const float w = 1.f / static_cast<float>(n_ch);
@@ -101,7 +284,7 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
   }
   if (async_ && WorkerFailed()) return false;
   if (!impl_->separate) {
-    if (stream_open_) { /* the worker may still finalize this stream's channel 0 */
+    if (impl_->Ch(0).ring.End() > 0) { /* the worker may still finalize this stream's channel 0 */
       SetLastError("PushChannels: the stream started with push_pcm; reset or flush first");
       return false;
     }

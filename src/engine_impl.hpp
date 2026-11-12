@@ -236,6 +236,15 @@ struct Engine::Impl {
   int64_t ring_capacity = 0;
   std::vector<float> mix_buf;       /* input_mode=mix: the channels' mean */
   std::vector<std::vector<float>> gated; /* separate: gated output per channel, reused */
+  /* input_mode=auto: the stream's first seconds, held until mix / separate
+   * is decided (docs/MULTICHANNEL_PLAN.md stage 3), then replayed */
+  std::string auto_mode;            /* "" undecided, "mix", "separate" */
+  std::vector<std::vector<float>> auto_buf;
+  size_t auto_checked = 0;          /* buffer length at the last check */
+  /* under audio_stats_mu (StatsSnapshot) */
+  int32_t input_channels = 1;
+  const char* input_mode_used = "";
+  double input_level_diff_db = 0.0, input_coherence = 0.0, input_lag_ms = 0.0;
   CrosstalkCanceller xtc;           /* separate + channel_xtc */
   OwnVoiceDetector gate_det;        /* the gate's own-voice decisions (after xtc) */
   std::vector<std::vector<float>> xtc_out;
