@@ -197,9 +197,9 @@ def dominance(chs_db: np.ndarray, k: int, delta: float) -> np.ndarray:
     return (chs_db[k] >= env - delta) & (chs_db[k] > floor + 15.0)
 
 
-def gate_signal(ch: np.ndarray, dom: np.ndarray) -> np.ndarray:
+def gate_signal(ch: np.ndarray, dom: np.ndarray, hang: int = 15) -> np.ndarray:
+    """Mute the channel outside its own speaker's frames (hang: frames kept after, 10 ms each)."""
     m = dom.astype(np.float64)
-    hang = 15  # 150 ms
     out = m.copy()
     last = -10 ** 9
     for i in range(len(m)):
@@ -214,6 +214,79 @@ def gate_signal(ch: np.ndarray, dom: np.ndarray) -> np.ndarray:
     y[: len(gs)] = ch[: len(gs)] * gs.astype(np.float32)
     y += np.random.default_rng(0).standard_normal(len(y)).astype(np.float32) * 10 ** (-70 / 20)
     return y
+
+
+def filter_chars(finals: list[dict], dom: np.ndarray, before: float = 0.05, after: float = 0.15) -> list[dict]:
+    """Per-channel transcript, character level: keep the characters whose
+    start time falls where the channel carries its own speaker (a char
+    lasts ~0.1-0.2 s after its start). Finals without char times are kept
+    or dropped as a whole by their own-voice share."""
+    out = []
+    n = len(dom)
+    for e in finals:
+        cs = e.get("chars") or []
+        if not cs:
+            a, b = int(e["speech_t0"] * 100), max(int(e["speech_t1"] * 100), int(e["speech_t0"] * 100) + 1)
+            if b <= n and np.mean(dom[a:b]) >= 0.4:
+                out.append(e)
+            continue
+        keep = []
+        for c in cs:
+            a = max(0, int((c["t"] - before) * 100))
+            b = min(n, int((c["t"] + after) * 100) + 1)
+            if a < b and dom[a:b].any():
+                keep.append(c["c"])
+        if keep:
+            out.append({**e, "text": "".join(keep)})
+    return out
+
+
+def crosstalk_cancel(chs: list[np.ndarray], chs_db: np.ndarray, delta: float, taps: int = 32,
+                     mu: float = 0.3, nfft: int = 512, hop: int = 128) -> list[np.ndarray]:
+    """Cross-talk cancellation (subband NLMS, as echo cancellers do): each
+    channel minus the other channels filtered by an adaptive filter (taps
+    frames of hop samples per frequency bin, 256 ms by default). A filter
+    j <- k learns only while channel k carries its own speaker and channel
+    j does not (double-talk guard), so channel j's own voice is never
+    learned as cross-talk; in overlaps the filter is applied, not adapted.
+    Causal: online in a real engine (one hop of delay + the STFT window)."""
+    C = len(chs)
+    T = len(chs[0])
+    win = np.sqrt(np.hanning(nfft + 1)[:-1]).astype(np.float64)
+    nfr = (T - nfft) // hop + 1
+    X = np.stack([np.stack([np.fft.rfft(win * c[i * hop: i * hop + nfft]) for i in range(nfr)]) for c in chs])  # C,F,bins
+    dom = np.stack([dominance(chs_db, k, delta) for k in range(C)])  # C, 10 ms frames
+    def dom_at(k, i):
+        f = int((i * hop + nfft / 2) / FR)
+        return bool(dom[k, min(f, dom.shape[1] - 1)])
+    nb = X.shape[2]
+    Y = np.zeros_like(X)
+    for j in range(C):
+        refs = [k for k in range(C) if k != j]
+        W = np.zeros((len(refs), taps, nb), dtype=np.complex128)
+        for i in range(nfr):
+            lo = max(0, i - taps + 1)
+            buf = np.zeros((len(refs), taps, nb), dtype=np.complex128)
+            seg = X[refs, lo: i + 1][:, ::-1]  # newest first
+            buf[:, : seg.shape[1]] = seg
+            e = X[j, i] - np.sum(W * buf, axis=(0, 1))
+            Y[j, i] = e
+            if dom_at(j, i):
+                continue
+            for r, k in enumerate(refs):
+                if not dom_at(k, i):
+                    continue
+                p = np.sum(np.abs(buf[r]) ** 2, axis=0) + 1e-8
+                W[r] += mu * np.conj(buf[r]) * e / p
+    out = []
+    for j in range(C):
+        y = np.zeros(T)
+        for i in range(nfr):
+            y[i * hop: i * hop + nfft] += win * np.fft.irfft(Y[j, i], nfft)
+        y *= hop / np.sum(win ** 2) * 1.0  # overlap-add normalisation (sqrt-Hann, 75 % overlap)
+        y += np.random.default_rng(j).standard_normal(T) * 10 ** (-70 / 20)
+        out.append(y.astype(np.float32))
+    return out
 
 
 # ---------------------------------------------------------------- scoring ---
@@ -248,7 +321,22 @@ def score(turns_ref, finals_spk: list[tuple[dict, str]], hyp_turns, n_audio: flo
         own = sum(max(0.0, min(b, t["end"]) - max(a, t["start"])) for t in turns_ref if t["spk"] == s)
         if own < 0.2 * (b - a):
             leak_only += 1
-    return {"chars": chars, "cp_err": cp_errors(ref_spk, hyp_spk),
+    # individual CER: each speaker's own text against their own reference
+    # (labels are the true speaker ids for channel methods; mono: the cp mapping)
+    rk = list(ref_spk)
+    hk = [k for k in hyp_spk if k not in ref_spk]
+    if hk:  # anonymous labels (mono): the best one-to-one mapping
+        from scipy.optimize import linear_sum_assignment
+
+        cand = list(hyp_spk)
+        cost = np.array([[_errors(ref_spk[r], hyp_spk[h]) for h in cand] + [len(normalize_for_cer(ref_spk[r]))] * len(rk) for r in rk])
+        ri, ci = linear_sum_assignment(cost)
+        mapped = {rk[r]: (hyp_spk[cand[c]] if c < len(cand) else "") for r, c in zip(ri, ci)}
+    else:
+        mapped = {r: hyp_spk.get(r, "") for r in rk}
+    spk_cer = [_errors(ref_spk[r], mapped[r]) / max(1, len(normalize_for_cer(ref_spk[r]))) for r in rk]
+    return {"chars": chars, "cp_err": cp_errors(ref_spk, hyp_spk), "spk_cer": float(np.mean(spk_cer)),
+            "spk_cer_max": float(np.max(spk_cer)),
             "ov_chars": sum(len(normalize_for_cer(v)) for v in ov_ref_spk.values()),
             "ov_err": cp_errors(ov_ref_spk, ov_hyp_spk) if ov_ref_spk else 0, "der": der, "ref_sec": sum(t["end"] - t["start"] for t in turns_ref),
             "leak_only": leak_only, "finals": len(finals_spk),
@@ -299,7 +387,16 @@ def job(args) -> list[dict]:
             fs.append((e, spks[k]))
         rows.append({"method": "loudest", "leak": leak, "seed": seed,
                      **score(ref, fs, [(e["speech_t0"], e["speech_t1"], s) for e, s in fs], T / SR)})
-    per = [run_engine(c, False)[0] for c in chs] if ("perch" in methods or "gate_seg" in methods) else None
+    if "oracle" in methods and leak == methods["mono_leak"]:
+        # ceiling: each speaker's own voice alone (own-mic room sound, no one else)
+        fs = []
+        for k, sp in enumerate(spks):
+            clean = np.convolve(tracks[sp], rir(np.random.default_rng(seed + k), 0.3, 0.05), "full")[:T].astype(np.float32)
+            clean += np.random.default_rng(seed + 50 + k).standard_normal(T).astype(np.float32) * 10 ** (-65 / 20)
+            fs += [(e, sp) for e in run_engine(clean, False)[0]]
+        rows.append({"method": "oracle", "leak": leak, "seed": seed,
+                     **score(ref, fs, [(e["speech_t0"], e["speech_t1"], s) for e, s in fs], T / SR)})
+    per = [run_engine(c, False)[0] for c in chs] if any(m in methods for m in ("perch", "gate_seg", "perch_char")) else None
     if "perch" in methods:
         fs = [(e, spks[k]) for k in range(len(chs)) for e in per[k]]
         rows.append({"method": "perch", "leak": leak, "seed": seed,
@@ -317,6 +414,41 @@ def job(args) -> list[dict]:
                         fs.append((e, spks[k]))
             rows.append({"method": f"gate_seg{delta:g}", "leak": leak, "seed": seed,
                          **score(ref, fs, [(e["speech_t0"], e["speech_t1"], s) for e, s in fs], T / SR)})
+        if "perch_char" in methods:
+            # per-channel transcripts of the whole channel, then only the
+            # characters spoken while the channel carried its own speaker
+            fs = []
+            for k in range(len(chs)):
+                fs += [(e, spks[k]) for e in filter_chars(per[k], dominance(chs_db, k, delta))]
+            rows.append({"method": f"perch_char{delta:g}", "leak": leak, "seed": seed,
+                         **score(ref, fs, [(e["speech_t0"], e["speech_t1"], s) for e, s in fs], T / SR)})
+        if "gate_char" in methods:
+            # softer gate (400 ms hold: the recognizer keeps more context,
+            # fewer chopped words) + the character filter for what leaks in
+            fs = []
+            for k in range(len(chs)):
+                dom = dominance(chs_db, k, delta)
+                f, _, _ = run_engine(gate_signal(chs[k], dom, hang=40), False)
+                fs += [(e, spks[k]) for e in filter_chars(f, dom)]
+            rows.append({"method": f"gate_char{delta:g}", "leak": leak, "seed": seed,
+                         **score(ref, fs, [(e["speech_t0"], e["speech_t1"], s) for e, s in fs], T / SR)})
+        if "xtc" in methods or "xtc_gate" in methods:
+            # cross-talk cancellation, then each channel transcribed on its own
+            clean = crosstalk_cancel(chs, chs_db, delta)
+            if "xtc" in methods:
+                fs = []
+                for k in range(len(chs)):
+                    fs += [(e, spks[k]) for e in run_engine(clean[k], False)[0]]
+                rows.append({"method": f"xtc{delta:g}", "leak": leak, "seed": seed,
+                             **score(ref, fs, [(e["speech_t0"], e["speech_t1"], s) for e, s in fs], T / SR)})
+            if "xtc_gate" in methods:
+                cdb = np.stack([frame_db(c) for c in clean])
+                fs = []
+                for k in range(len(chs)):
+                    # the gate on the cleaned channels: leaks are far smaller, so a wide delta
+                    fs += [(e, spks[k]) for e in run_engine(gate_signal(clean[k], dominance(cdb, k, delta + 6.0)), False)[0]]
+                rows.append({"method": f"xtc_gate{delta:g}", "leak": leak, "seed": seed,
+                             **score(ref, fs, [(e["speech_t0"], e["speech_t1"], s) for e, s in fs], T / SR)})
         if "gate_sig" in methods:
             fs = []
             for k in range(len(chs)):
@@ -353,11 +485,11 @@ def main() -> int:
     print("inter-channel level difference on speech (median |dB|):", {k: round(float(v), 1) for k, v in ild.items()})
     same = [r["ild_same_median"] for r in rows if r["method"] == "_ild"]
     print(f"same signal as two channels (one microphone in stereo): median |dB| {np.median(same):.1f}, max {np.max(same):.1f}")
-    names = sorted({r["method"] for r in rows if r["method"] != "_ild"}, key=lambda m: ["mono", "loudest", "perch"].index(m) if m in ("mono", "loudest", "perch") else 9)
-    print(f"{'leak':>5} {'method':12} {'cpCER':>7} {'overlap CER':>11} {'DER':>6} {'leak-only finals':>16} {'ASR s/audio s':>13}")
+    names = sorted({r["method"] for r in rows if r["method"] != "_ild"}, key=lambda m: ["oracle", "mono", "loudest", "perch"].index(m) if m in ("oracle", "mono", "loudest", "perch") else 9)
+    print(f"{'leak':>5} {'method':12} {'cpCER':>7} {'overlap CER':>11} {'DER':>6} {'leak-only finals':>16} {'ASR s/audio s':>13} {'indiv CER mean/worst':>20}")
     for lk in leaks:
         for m in names:
-            R = [r for r in rows if r["method"] == m and (r["leak"] == lk or m == "mono")]
+            R = [r for r in rows if r["method"] == m and (r["leak"] == lk or m in ("mono", "oracle"))]
             if not R:
                 continue
             ch = sum(r["chars"] for r in R)
@@ -366,7 +498,8 @@ def main() -> int:
             print(f"{lk:5g} {m:12} {100 * sum(r['cp_err'] for r in R) / ch:6.2f}% {100 * sum(r['ov_err'] for r in R) / oc:10.2f}% "
                   f"{sum(r['der'] * r['ref_sec'] for r in R) / sec:6.3f} "
                   f"{('   n/a' if R[0]['leak_only'] is None else format(sum(r['leak_only'] for r in R), '6d'))} / {sum(r['finals'] for r in R):<6d} "
-                  f"{sum(r['asr_sec'] for r in R) / sum(r['audio_sec'] for r in R):12.2f}")
+                  f"{sum(r['asr_sec'] for r in R) / sum(r['audio_sec'] for r in R):12.2f} "
+                  f"{100 * np.mean([r['spk_cer'] for r in R]):9.2f}% / {100 * np.mean([r['spk_cer_max'] for r in R]):6.2f}%")
     return 0
 
 
