@@ -206,6 +206,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `correction.lm_min_logprob` | — | correction_lm_min_logprob | `-0.05` |
 | `correction.candidates` | — | correction_candidates | `4` |
 | `correction.hotword_score` | — | correction_hotword_score | `2.0` |
+| `correction.share_asr` | — | correction_share_asr | `true` |
 | `correction.session_terms` | — | correction_session_terms | `50` |
 | `seibunka.enabled` | — | seibunka | `true` |
 | `seibunka.window` | — | seibunka_window | `3` |

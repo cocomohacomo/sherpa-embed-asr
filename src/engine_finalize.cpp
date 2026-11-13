@@ -216,6 +216,8 @@ const SherpaOnnxOfflineRecognizer* Engine::Impl::VerifyRecognizer() {
     c.feat_config.sample_rate = kSampleRate;
     c.feat_config.feature_dim = 80;
     verify_recognizer = SherpaOnnxCreateOfflineRecognizer(&c);
+    std::lock_guard<std::mutex> lock(asr_mu);
+    verify_made = verify_recognizer != nullptr;
   });
   return verify_recognizer;
 }
@@ -228,7 +230,16 @@ std::vector<AsrToken> Engine::Redecode(const std::vector<float>& audio, const st
   return {};
 #else
   if (audio.empty()) return {};
-  const SherpaOnnxOfflineRecognizer* rec = impl_->VerifyRecognizer();
+  /* the engine's recognizer is already beam search (a dictionary or live
+   * hotwords): hear the final again on it instead of making a second one
+   * (correction_share_asr). The hotwords are per stream with their own score,
+   * so the recognizers' hotwords_score does not matter here. */
+  std::shared_ptr<const SherpaOnnxOfflineRecognizer> shared;
+  if (impl_->opt.correction_share_asr) {
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    if (impl_->asr_beam && !impl_->verify_made) shared = impl_->asr;
+  }
+  const SherpaOnnxOfflineRecognizer* rec = shared ? shared.get() : impl_->VerifyRecognizer();
   if (!rec) return {};
   /* same padding as RunAsr: lead pad, minimum length */
   const int32_t lead_n = static_cast<int32_t>(impl_->opt.asr_lead_pad_sec * kSampleRate + 0.5);
