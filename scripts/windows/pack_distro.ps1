@@ -10,6 +10,10 @@
 # -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
 # + lib\ / bin\ *.dll). Default: $env:SHERPA_ONNX_ROOT, else the one the dev
 # build was configured with (build\CMakeCache.txt, e.g. install-openvino).
+# Use a build without TTS: sherpa-onnx's default release statically links espeak-ng (GPL-3.0).
+# The official "-no-tts" archive (sherpa-onnx-v<ver>-win-x64-shared-no-tts) or a build with
+# -DSHERPA_ONNX_ENABLE_TTS=OFF (build_sherpa_openvino.ps1) is fine;
+# scripts\check_distro_licenses.py rejects the packed folder otherwise.
 #
 # The packed bench app uses the C++ engine (ASR_ENGINE=auto finds
 # bin\sherpa_embed_asr.dll); benchmark\smoke_engine.py checks it on the packed
@@ -26,6 +30,7 @@ param(
     [switch]$NoFetch
 )
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot\vc_redist.ps1"
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Out) { $Out = Join-Path $Root "dist\sherpa-embed-asr" }
 if ($SherpaOnnxRoot) { $env:SHERPA_ONNX_ROOT = $SherpaOnnxRoot }
@@ -81,11 +86,9 @@ foreach ($dll in @("sherpa-onnx-c-api.dll", "onnxruntime.dll", "onnxruntime_prov
 Remove-Item -Force -ErrorAction SilentlyContinue @(
     "$Out\bin\*.lib", "$Out\bin\*.exp", "$Out\bin\*.a", "$Out\bin\*.def")
 
-# VC++ runtime next to the DLLs (embed hosts may not have the redistributable).
-foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll")) {
-    $src = Join-Path $env:SystemRoot "System32\$dll"
-    if (Test-Path $src) { Copy-Item $src "$Out\bin\" }
-}
+# VC++ runtime next to the DLLs (embed hosts may not have the redistributable), from the
+# Visual Studio redist folder (the files its license lets us redistribute).
+Copy-VcRuntime -Dest "$Out\bin" | Out-Null
 
 New-Item -ItemType Directory -Force -Path @("$Out\configs", "$Out\licenses", "$Out\csharp", "$Out\docs") | Out-Null
 Copy-Item "$Root\configs\*.json", "$Root\configs\*.config", "$Root\configs\punct_ja_cv.tsv", "$Root\configs\punct_ja_conv.bin", "$Root\configs\punct_ja_gru.bin", "$Root\configs\seibunka_ngram.bin", "$Root\configs\seibunka_keep.tsv", "$Root\configs\seibunka_ranker.bin" "$Out\configs\"
@@ -152,6 +155,10 @@ $smoke = & "$Out\python\python.exe" @smokeArgs
 $smokeRc = $LASTEXITCODE
 Write-Host "engine smoke: $smoke"
 if ($smokeRc -ne 0) { throw "engine smoke failed on the packed folder (exit $smokeRc): $smoke" }
+
+# Every bundled component must be notice-only (no GPL / LGPL / LFM / ASIO / espeak-ng).
+& "$Out\python\python.exe" -I -B (Join-Path $Root "scripts\check_distro_licenses.py") $Out
+if ($LASTEXITCODE -ne 0) { throw "license check failed on the packed folder" }
 
 # Manifest = install-root marker + integrity list.
 $pv = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'project\(sherpa_embed_asr VERSION ([0-9.]+)').Matches[0].Groups[1].Value

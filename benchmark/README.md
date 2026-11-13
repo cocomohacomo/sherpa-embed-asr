@@ -102,7 +102,7 @@ C:\py311\python.exe -m pip install sounddevice
 
 ## ファイル文字起こし（入力音声）
 
-- 対応例: **WAV / FLAC / OGG / MP3 / M4A / AAC / AIFF / CAF**（`soundfile` / libsndfile、M4A・AAC・MP4 は PyAV（`av`、FFmpeg 同梱）。無ければ PATH の `ffmpeg`）
+- 対応例: **WAV / FLAC / OGG / MP3 / M4A / AAC / AIFF / CAF**。配布物はコーデックを同梱しない（FFmpeg・libsndfile は LGPL / GPL のため）。WAV（PCM / float / RF64）は自前で読み、それ以外は OS のデコーダ（Windows は Media Foundation: M4A / AAC / MP3 / WMA / FLAC / ALAC、macOS は afconvert）で読む。OGG / OPUS / AIFF / CAF や Linux では PATH の `ffmpeg`（利用者が入れた soundfile / PyAV があればそれも使う）。`benchmark/audio_decoders.py`
 - サンプリングレートは **任意**（内部で **16 kHz モノラル**へリサンプル・ダウンミックス）
 - 旧実装の「16 kHz WAV のみ」制約は撤廃
 - 処理中は **途中テキスト（partial）と確定区間（final）** を `/api/state`・Web/コンソール/ウィンドウへ逐次表示（完了後の最終結果は従来どおり）

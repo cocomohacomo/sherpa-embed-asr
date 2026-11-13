@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build a self-contained, offline distribution of the C ABI library.
 #
-#   SHERPA_ONNX_ROOT=<sherpa-onnx with include/ + lib/> \
+#   SHERPA_ONNX_ROOT=<sherpa-onnx with include/ + lib/, built without TTS> \
 #     ./scripts/pack_distro.sh [--no-models] [--no-runtime] [--no-fetch] [--out DIR]
 #
 # Standalone by default: models (ASR, VAD, diarization, the kana-kanji table of 正文化) are collected
@@ -12,6 +12,9 @@
 # The package never contains llama.cpp / ggml or an LFM model (LFM Open License): 正文化 and the light
 # correction use the n-gram / ranker in configs/ (docs/LIGHT_CORRECTION.md). Hosts that want LLM
 # correction bring their own model through the LLM interfaces (docs/LLM_INTERFACE.md).
+# SHERPA_ONNX_ROOT must be a build without TTS: sherpa-onnx's default release statically links
+# espeak-ng (GPL-3.0). Use the official "-no-tts" archive (sherpa-onnx-v<ver>-linux-x64-shared-no-tts)
+# or -DSHERPA_ONNX_ENABLE_TTS=OFF; scripts/check_distro_licenses.py rejects the package otherwise.
 # PACK_CMAKE_ARGS: extra cmake configure arguments.
 #
 # Layout (no network, no Python, no LD_LIBRARY_PATH needed at run time):
@@ -35,7 +38,8 @@ OUT="$ROOT/dist/sherpa-embed-asr"
 WITH_MODELS=1
 WITH_RUNTIME=1
 FETCH=1
-PY_STANDALONE_URL="${ASR_PY_STANDALONE_URL:-https://github.com/astral-sh/python-build-standalone/releases/download/20241016/cpython-3.11.10+20241016-$(uname -m)-unknown-linux-gnu-install_only_stripped.tar.gz}"
+PY_STANDALONE_URL="${ASR_PY_STANDALONE_URL:-https://github.com/astral-sh/python-build-standalone/releases/download/20260610/cpython-3.11.15+20260610-$(uname -m)-unknown-linux-gnu-install_only_stripped.tar.gz}"
+# Licenses of that runtime (scripts/licenses/python-build-standalone/README.txt); bump both together.
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-models) WITH_MODELS=0 ;;
@@ -144,12 +148,20 @@ if [[ "$WITH_RUNTIME" == 1 ]]; then
   mkdir -p "$OUT/runtime"
   tar -C "$OUT/runtime" -xzf "$TGZ"       # → runtime/python/{bin,lib}
   RPY="$OUT/runtime/python/bin/python3"
+  # numpy from source without BLAS: the manylinux wheels bundle OpenBLAS with libgfortran and
+  # libquadmath (LGPL-2.1). The bench does no heavy linear algebra (the C++ engine does the work),
+  # so numpy's own lapack_lite (BSD) is enough. Needs a C/C++ compiler (~2 min).
   "$RPY" -m pip install -q --no-warn-script-location --disable-pip-version-check \
+    --no-binary numpy -Csetup-args=-Dallow-noblas=true -Csetup-args=-Dblas=none -Csetup-args=-Dlapack=none \
     -r "$ROOT/benchmark/requirements-dist.txt"
   rm -rf "$OUT/runtime/python/share" "$OUT/runtime/python/include"
+  # Berkeley DB (Sleepycat license) lives only in the _dbm module; the bench never uses dbm.
+  rm -f "$OUT"/runtime/python/lib/python3.*/lib-dynload/_dbm.*
   find "$OUT/runtime" -name '__pycache__' -type d -prune -exec rm -rf {} +
   find "$OUT/runtime/python/lib" -maxdepth 2 -type d -name test -path '*/python3.*/test' -prune -exec rm -rf {} +
   cp "$OUT/runtime/python/lib/python3."*/LICENSE.txt "$OUT/licenses/CPython_LICENSE.txt" 2>/dev/null || true
+  mkdir -p "$OUT/licenses/python-runtime"
+  cp "$ROOT"/scripts/licenses/python-build-standalone/* "$OUT/licenses/python-runtime/"
 fi
 
 # Smoke: the packed folder transcribes with the C++ engine (and 正文化 when bundled).
@@ -161,6 +173,9 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   PYTHONDONTWRITEBYTECODE=1 SHERPA_EMBED_ASR_LIB= "$SMOKE_PY" -I -B "$OUT/benchmark/smoke_engine.py" \
     --root "$OUT" --engine native "${EXPECT[@]}" || { echo "smoke_engine failed on $OUT" >&2; exit 1; }
 fi
+
+# Every bundled component must be notice-only (no GPL / LGPL / LFM / espeak-ng / Berkeley DB).
+python3 -I "$ROOT/scripts/check_distro_licenses.py" "$OUT"
 
 # Manifest = install-root marker + integrity list.
 PV="$(sed -n 's/^project(sherpa_embed_asr VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"

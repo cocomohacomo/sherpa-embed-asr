@@ -1,4 +1,4 @@
-PortAudio — http://www.portaudio.com/ (bundled in the sounddevice wheel on Windows/macOS)
+PortAudio — http://www.portaudio.com/ (bundled in the sounddevice wheel on Windows: the package keeps only libportaudio64bit.dll; the ASIO builds, which use the Steinberg ASIO SDK, are removed)
 License: MIT-style (text below, copied from the upstream LICENSE.txt).
 ----------------------------------------------------------------------
 

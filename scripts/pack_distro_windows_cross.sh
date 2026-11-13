@@ -3,7 +3,7 @@
 #
 #   ./scripts/pack_distro_windows_cross.sh [--no-models] [--out DIR]
 #
-# Downloads sherpa-onnx win-x64 shared (if missing), builds sherpa_embed_asr.dll,
+# Downloads sherpa-onnx win-x64 shared, no-TTS variant (if missing), builds sherpa_embed_asr.dll,
 # stages the same layout as scripts/windows/pack_distro.ps1, and writes:
 #   dist/sherpa-embed-asr-<version>-windows-x64.zip (+ .sha256)
 #
@@ -33,9 +33,11 @@ need zip
 
 TP="$ROOT/third_party"
 mkdir -p "$TP"
-ARCHIVE="sherpa-onnx-v${SHERPA_VER}-win-x64-shared.tar.bz2"
+# "-no-tts": the default release statically links espeak-ng (GPL-3.0) for TTS, which this
+# library never uses (scripts/check_distro_licenses.py rejects it).
+ARCHIVE="sherpa-onnx-v${SHERPA_VER}-win-x64-shared-no-tts.tar.bz2"
 URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VER}/${ARCHIVE}"
-SROOT="$TP/sherpa-onnx-v${SHERPA_VER}-win-x64-shared"
+SROOT="$TP/sherpa-onnx-v${SHERPA_VER}-win-x64-shared-no-tts"
 
 if [[ ! -f "$SROOT/include/sherpa-onnx/c-api/c-api.h" ]]; then
   if [[ ! -f "$TP/$ARCHIVE" ]]; then
@@ -98,8 +100,8 @@ if [[ -f "$wp" ]]; then
   cp -f "$wp" "$OUT/bin/"
 fi
 
-# VC++ runtime: pack_distro.ps1 copies vcruntime140/msvcp140 from System32 when
-# packing on Windows. Cross-packing cannot legally/ reliably extract those from
+# VC++ runtime: pack_distro.ps1 copies vcruntime140/msvcp140 from the Visual Studio
+# redist folder when packing on Windows. Cross-packing cannot legally/ reliably extract those from
 # the Burn bootstrapper here — require the PC to have
 # "Microsoft Visual C++ 2015–2022 Redistributable (x64)" installed (onnxruntime
 # already depends on it). Native Windows packs still embed the DLLs.
@@ -164,6 +166,9 @@ if [[ "$WITH_MODELS" == 1 ]]; then
     cp "$M/$SEG/$f" "$OUT/models/$SEG/"
   done
 fi
+
+# Every bundled component must be notice-only (no GPL / LGPL / LFM / espeak-ng).
+python3 -I "$ROOT/scripts/check_distro_licenses.py" "$OUT"
 
 PV="$(sed -n 's/^project(sherpa_embed_asr VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
 SUF="$(sed -n 's/.*SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}\(-[a-z0-9]*\)".*/\1/p' "$ROOT/CMakeLists.txt")"

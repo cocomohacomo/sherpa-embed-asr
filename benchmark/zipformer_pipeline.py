@@ -6,7 +6,6 @@ import os
 import sys
 import threading
 import time
-import wave
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
@@ -1616,8 +1615,10 @@ def zipformer_pipeline_factory(
 
 
 _TARGET_SR = 16000
-# UI / dialogs. Decode: soundfile (libsndfile) → PyAV (bundled FFmpeg; AAC /
-# M4A / MP4 …) → ffmpeg on PATH → stdlib wave for 16-bit PCM WAV.
+# UI / dialogs. Decode (benchmark/audio_decoders.py): WAV with numpy; other formats with the
+# OS decoder (Windows Media Foundation / macOS afconvert); then, when the user installed them,
+# soundfile / PyAV; last ffmpeg on PATH. The distribution ships no codec (no FFmpeg /
+# libsndfile: LGPL / GPL), so OGG / OPUS / AIFF / CAF need ffmpeg on PATH (or soundfile).
 SUPPORTED_AUDIO_LABEL = "WAV / FLAC / OGG / MP3 / M4A / AAC / AIFF / CAF"
 SUPPORTED_AUDIO_SUFFIXES = (
     ".wav",
@@ -1635,8 +1636,7 @@ SUPPORTED_AUDIO_SUFFIXES = (
     ".w64",
     ".rf64",
 )
-# libsndfile cannot read these containers / codecs: go straight to FFmpeg.
-_FFMPEG_FIRST = (".m4a", ".mp4", ".aac", ".m4b", ".mov", ".webm", ".3gp", ".wma")
+_WAV_SUFFIXES = (".wav", ".rf64", ".wave")
 
 
 def load_audio_mono_16k(path: Path | str) -> tuple[np.ndarray, dict[str, Any]]:
@@ -1645,11 +1645,9 @@ def load_audio_mono_16k(path: Path | str) -> tuple[np.ndarray, dict[str, Any]]:
     if not path.is_file():
         raise FileNotFoundError(str(path))
     suffix = path.suffix.lower()
-    readers = [_read_with_soundfile, _read_with_av, _read_with_ffmpeg_cli]
-    if suffix in _FFMPEG_FIRST:
-        readers = [_read_with_av, _read_with_ffmpeg_cli, _read_with_soundfile]
-    if suffix == ".wav":
-        readers.append(_read_wav_pcm)
+    readers = [_read_with_os_decoder, _read_with_soundfile, _read_with_av, _read_with_ffmpeg_cli]
+    if suffix in _WAV_SUFFIXES:
+        readers = [_read_wav_numpy, *readers]
     errors: list[str] = []
     for reader in readers:
         try:
@@ -1662,8 +1660,9 @@ def load_audio_mono_16k(path: Path | str) -> tuple[np.ndarray, dict[str, Any]]:
             errors.append(f"{reader.__name__.removeprefix('_read_')}: {exc}")
     else:
         hint = ""
-        if suffix in _FFMPEG_FIRST:
-            hint = "（M4A / AAC は PyAV が必要です: pip install av）"
+        if suffix not in _WAV_SUFFIXES:
+            hint = ("（WAV 以外は Windows では Media Foundation、macOS では afconvert で読みます。"
+                    "読めない形式は ffmpeg を PATH に置くか、WAV / FLAC に変換してください）")
         raise ValueError(
             f"未対応または破損した音声です（{path.name} / {suffix or 'noext'}）。"
             f"対応: {SUPPORTED_AUDIO_LABEL}{hint}。詳細: {' / '.join(errors)}"
@@ -1690,10 +1689,15 @@ def load_audio_channels_16k(path: Path | str) -> tuple[np.ndarray, dict[str, Any
     load_audio_mono_16k's 1-D array."""
     path = Path(path)
     try:
-        import soundfile as sf
+        if path.suffix.lower() in _WAV_SUFFIXES:
+            from audio_decoders import read_wav
 
-        data, sr = sf.read(str(path), always_2d=True, dtype="float32")
-    except Exception:  # noqa: BLE001 — FFmpeg containers etc.: mono as before
+            data, sr, _fmt = read_wav(path)
+        else:
+            import soundfile as sf  # only when the user installed it
+
+            data, sr = sf.read(str(path), always_2d=True, dtype="float32")
+    except Exception:  # noqa: BLE001 — other containers / decoders: mono as before
         return load_audio_mono_16k(path)
     if data.ndim != 2 or data.shape[1] < 2:
         return load_audio_mono_16k(path)
@@ -1707,15 +1711,33 @@ def load_audio_channels_16k(path: Path | str) -> tuple[np.ndarray, dict[str, Any
                  "resampled": int(sr) != _TARGET_SR, "format": path.suffix.lstrip(".").upper(), "path": str(path)}
 
 
+def _mono_of(frames: np.ndarray) -> np.ndarray:
+    return (frames.mean(axis=1) if frames.shape[1] > 1 else frames[:, 0]).astype(np.float32, copy=False)
+
+
+def _read_wav_numpy(path: Path) -> tuple[np.ndarray, int, int, str]:
+    """RIFF / RF64 WAV (PCM 8–32 bit, float 32 / 64, extensible) with numpy."""
+    from audio_decoders import read_wav
+
+    frames, sr, fmt = read_wav(path)
+    return _mono_of(frames), int(sr), int(frames.shape[1]), fmt
+
+
+def _read_with_os_decoder(path: Path) -> tuple[np.ndarray, int, int, str]:
+    """Windows Media Foundation / macOS afconvert (no codec of our own)."""
+    from audio_decoders import read_with_os_decoder
+
+    frames, sr, fmt = read_with_os_decoder(path)
+    return _mono_of(frames), int(sr), int(frames.shape[1]), fmt
+
+
 def _read_with_soundfile(
     path: Path,
 ) -> tuple[np.ndarray, int, int, str]:
     try:
         import soundfile as sf
     except ImportError as exc:
-        raise RuntimeError(
-            "soundfile が必要です: pip install soundfile"
-        ) from exc
+        raise RuntimeError("soundfile がありません（任意）") from exc
     data, sr = sf.read(str(path), always_2d=True, dtype="float32")
     channels = int(data.shape[1]) if data.ndim == 2 else 1
     if channels > 1:
@@ -1732,7 +1754,7 @@ def _read_with_av(path: Path) -> tuple[np.ndarray, int, int, str, int]:
     try:
         import av  # type: ignore
     except ImportError as exc:
-        raise RuntimeError("PyAV がありません（pip install av）") from exc
+        raise RuntimeError("PyAV がありません（任意）") from exc
     with av.open(str(path)) as container:
         if not container.streams.audio:
             raise ValueError("音声トラックがありません")
@@ -1767,16 +1789,6 @@ def _read_with_ffmpeg_cli(path: Path) -> tuple[np.ndarray, int, int, str]:
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip()[-300:])
     return np.frombuffer(proc.stdout, dtype="<f4").copy(), _TARGET_SR, 1, path.suffix.lstrip(".").upper()
-
-
-def _read_wav_pcm(path: Path) -> tuple[np.ndarray, int, int, str]:
-    """Minimal stdlib fallback for 16-bit PCM WAV (sherpa_embed_asr.audio_io)."""
-    from sherpa_embed_asr.audio_io import read_wav
-
-    with wave.open(str(path), "rb") as wf:
-        channels = int(wf.getnchannels())
-    pcm, sr = read_wav(path)
-    return pcm, int(sr), channels, "WAV"
 
 
 def _resample_mono(pcm: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:

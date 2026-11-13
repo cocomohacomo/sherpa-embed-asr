@@ -53,32 +53,53 @@ Do **not** silently rebundle these without notices. Suite `pack_embed.py` writes
 | `configs/punct_ja_cv.tsv` | CC0-1.0 | Count table derived from Common Voice ja sentences (CC0), evaluation rows excluded |
 
 
-## Native runtime and benchmark-runtime libraries (shipped in the distro)
+## Distribution policy: notice-only components (2026-11-13)
 
-Copied into `<out>/licenses/` by `scripts/pack_distro.sh`, `scripts/pack_distro_windows_cross.sh` and `scripts/windows/pack_distro.ps1`. License texts were taken from each upstream repository or from the wheels themselves (2026-11-13).
+Everything the pack scripts ship must need no more than a license / copyright notice (MIT, BSD,
+Apache-2.0, zlib, PSF, CC0, MPL-2.0 for unmodified Eigen with a source link). The last step of
+`scripts/pack_distro.sh`, `scripts/pack_distro_windows_cross.sh` and `scripts/windows/pack_distro.ps1`
+runs `scripts/check_distro_licenses.py`, which rejects the folder when it finds a known copyleft or
+restricted piece (list in that script). Exception: the CC BY-SA model files below (share-alike).
+
+### Shipped
 
 | Component | Shipped as | License | File(s) |
 |---|---|---|---|
-| sherpa-onnx | `sherpa-onnx-c-api` .so/.dll | Apache-2.0 | `sherpa_onnx.LICENSE.txt` |
+| sherpa-onnx v1.12.23 **no-TTS build** | `sherpa-onnx-c-api` .so/.dll | Apache-2.0 | `sherpa_onnx.LICENSE.txt` |
+| — statically linked into it | kaldi-native-fbank, kissfft, kaldi-decoder, kaldifst/OpenFst, simple-sentencepiece, fastcluster, Eigen 3.4 (Dense) | Apache-2.0 / BSD-3 / BSD-2 / MPL-2.0 | `sherpa_onnx_bundled.NOTICE.txt`, `kissfft.LICENSE.txt`, `MPL-2.0.txt` |
 | ONNX Runtime | `onnxruntime*` .so/.dll, `third_party/ort_c_api` headers | MIT (+ third-party notices) | `onnxruntime.LICENSE.txt`, `onnxruntime.ThirdPartyNotices.txt` |
-| kaldi-native-fbank v1.23.0 | statically linked (CAM++ trunk) | Apache-2.0 | `kaldi_native_fbank.LICENSE.txt` |
-| OpenVINO | OpenVINO-enabled sherpa / Python `openvino` (opt-in) | Apache-2.0 | `openvino.LICENSE.txt` |
+| kaldi-native-fbank v1.23.0 (+ kissfft) | statically linked (CAM++ trunk) | Apache-2.0, BSD-3 | `kaldi_native_fbank.LICENSE.txt`, `kissfft.LICENSE.txt` |
+| OpenVINO | only an OpenVINO-enabled sherpa / Python `openvino` (opt-in) | Apache-2.0 | `openvino.LICENSE.txt` |
 | mingw-w64 winpthreads | `bin/libwinpthread-1.dll` (cross build) | MIT-style | `libwinpthread.LICENSE.txt` |
-| NumPy (+ OpenBLAS) | `runtime/python` | BSD-3-Clause (+ bundled notices) | `numpy.LICENSE.txt` |
-| python-soundfile | `runtime/python` | BSD-3-Clause | `python_soundfile.LICENSE.txt` |
-| libsndfile (+ codecs) | inside the soundfile wheel | LGPL-2.1+ (mixed BSD) | `libsndfile.NOTICE.txt`, `LGPL-2.1.txt` |
-| python-sounddevice | `runtime/python` | MIT | `python_sounddevice.LICENSE.txt` |
-| PortAudio | inside the sounddevice wheel | MIT-style | `portaudio.LICENSE.txt` |
-| PyAV (`av`) | `runtime/python` | BSD-3-Clause | `pyav.LICENSE.txt` |
-| FFmpeg + codecs | `av.libs/` inside the PyAV wheel | LGPL-3.0+ (FFmpeg); **GPL-2.0+ (x264, x265)** | `ffmpeg.NOTICE.txt`, `LGPL-3.0.txt`, `GPL-2.0.txt`, `GPL-3.0.txt` |
-| CPython | `runtime/python` | PSF | `CPython_LICENSE.txt` (written by `pack_distro.sh`) |
+| VC++ runtime | `bin\`, `python\` (Windows) — copied from the Visual Studio `redist` folder only | Microsoft Distributable Code | — |
+| Zipformer ja ReazonSpeech | `models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/` | Apache-2.0 | `reazonspeech_zipformer.NOTICE.txt` |
+| Silero VAD (int8) | `models/silero_vad.int8.onnx` | MIT | `silero_vad.LICENSE.txt` |
+| CAM++ (3D-Speaker), split by us | `models/campplus_split/` (or the whole model) | Apache-2.0 (modified: graph split) | `3dspeaker.NOTICE.txt` |
+| pyannote segmentation-3.0 | `models/sherpa-onnx-pyannote-segmentation-3-0/` | MIT | `pyannote_segmentation3.LICENSE.txt` |
+| Mozc dictionary_oss (IPAdic, ICOT, Okinawa) | `models/seibunka/kana_kanji.tsv` | notice-only (+ public domain) | `mozc_dictionary_oss.NOTICE.txt` |
+| Punctuation table (CC0) | `configs/punct_ja_cv.tsv` | CC0-1.0 | `punct_ja_cv.NOTICE.txt` |
+| **Punctuation / 正文化 models** | `configs/punct_ja_conv.bin`, `punct_ja_gru.bin`, `seibunka_ngram.bin`, `seibunka_keep.tsv`, `seibunka_ranker.bin` | **CC BY-SA 4.0** (share-alike on these files) | `punct_ja_conv.NOTICE.txt`, `seibunka_ngram.NOTICE.txt` |
+| CPython (Windows: python.org embeddable 3.11) | `python\` | PSF (+ libraries listed in it) | `CPython_LICENSE.txt` |
+| CPython (Linux: python-build-standalone 3.11.15+20260610) | `runtime/python/` without `_dbm` | PSF + notice-only libraries | `python-runtime/` |
+| NumPy | Windows wheel (OpenBLAS, BSD); Linux built from source **without BLAS** | BSD-3-Clause | `numpy.LICENSE.txt` |
+| python-sounddevice + PortAudio | x64 non-ASIO DLL only (Windows); system PortAudio (Linux) | MIT | `python_sounddevice.LICENSE.txt`, `portaudio.LICENSE.txt` |
+| cffi / pycparser | bench runtime | MIT / BSD-3 | their `dist-info` |
 
-Not shipped: LFM2.5 models (LFM Open License v1.0, commercial-use conditions) and llama.cpp / ggml / libgomp. The pack scripts build without llama.cpp and never copy `models/lfm/`.
+### Not shipped (and why)
+
+| Component | Reason | Replacement |
+|---|---|---|
+| sherpa-onnx default (TTS) build | statically links espeak-ng / piper-phonemize (GPL-3.0) | the `-no-tts` release archives |
+| LFM2.5, llama.cpp / ggml, libgomp | LFM Open License commercial conditions; libgomp GPL | hosts bring their own model (docs/LLM_INTERFACE.md) |
+| PyAV (FFmpeg) | LGPL FFmpeg plus GPL x264 / x265 in the wheel | WAV parser + Windows Media Foundation / macOS afconvert (`benchmark/audio_decoders.py`); ffmpeg on PATH if the user has it |
+| python-soundfile (libsndfile) | LGPL-2.1 | same as above |
+| PortAudio ASIO builds | Steinberg ASIO SDK terms | WASAPI / MME / DirectSound build |
+| numpy manylinux wheel | bundles libquadmath (LGPL-2.1) | numpy built without BLAS (`pack_distro.sh`) |
+| python-build-standalone `_dbm` | Berkeley DB (Sleepycat) | removed; the bench does not use dbm |
 
 ### Open items
 
 | Item | Status |
 |---|---|
-| PyAV wheel bundles libx264 / libx265 (GPL) | Unused (audio decode only), but shipped. Pin `av` and prefer an audio-only / LGPL FFmpeg build, or meet GPL source obligations — see `ffmpeg.NOTICE.txt` |
-| VC++ runtime (`vcruntime140*.dll`, `msvcp140*.dll`) | `pack_distro.ps1` copies them from `System32`; redistribution rights cover the files in the Visual Studio `redist` folder — copy from there instead |
-| `third_party/oed` (onnx-embed-diarization) | `third_party/oed/NOTICE` states provenance but no license — add the upstream license |
+| CC BY-SA punctuation / 正文化 models | Commercial use is allowed; attribution and share-alike apply to those files (and models retrained from them). Notice-only needs retraining on CC0 / CC BY / public-domain text |
+| `third_party/oed` (onnx-embed-diarization) | Upstream repository has no license file — its owner should add one (or state the terms in `third_party/oed/NOTICE`) |

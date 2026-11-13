@@ -39,8 +39,9 @@ in the zip.
 - Suite UI (console / wx / web) adapted from whisper-diarization-suite (**MIT**)
 - ASR backend: **Zipformer** via `pipeline_factory` (`benchmark/zipformer_pipeline.py`)
 - Runtime: embeddable **CPython 3.11** under `python\` (double-click; no system
-  Python). Deps: `numpy` / `soundfile` / `sherpa-onnx` (CPU ORT) /
-  `sounddevice` (mic). See `benchmark/requirements-dist.txt`.
+  Python). Deps: `numpy` / `sounddevice` (mic) only — no soundfile / PyAV
+  (LGPL / GPL codecs; audio is decoded by `benchmark/audio_decoders.py`). See
+  `benchmark/requirements-dist.txt` and `benchmark/licenses/THIRD_PARTY_AND_SECRETS.md`.
   OpenVINO is **not** bundled (CPU default; opt-in separately).
 - Do **not** redistribute suite `samples/` (**CC BY-NC**)
 - Diarization / speaker embedding ONNX ships with the default model set when

@@ -8,9 +8,15 @@ Previous default (still selectable via config "embedding_model"):
 Upstream release (sherpa-onnx packaging):
   https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models
 
-Model family:
-  3D-Speaker (ModelScope / Alibaba) — typically Apache License 2.0.
-  Confirm the specific checkpoint notice when redistributing weights.
+Model family / license:
+  3D-Speaker (Alibaba Tongyi Lab, https://github.com/modelscope/3D-Speaker) — Apache License 2.0
+  (repository LICENSE). Full text: sherpa_onnx.LICENSE.txt (identical Apache-2.0 text).
+
+Modified files (Apache-2.0 section 4(b)):
+  models/campplus_split/campplus_trunk.onnx and campplus_head.onnx are derived from
+  3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx by this project with
+  scripts/split_campplus_trunk.py: the ONNX graph is cut at stats pooling into a frame-level
+  trunk and a pooling / dense head. The weights are unchanged.
 
 Product policy (Phase 7):
   - Embedding ONNX is opt-in: set ASR_FETCH_EMBEDDING=1 when running

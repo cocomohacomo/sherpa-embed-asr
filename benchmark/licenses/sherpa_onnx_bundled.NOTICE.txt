@@ -1,0 +1,41 @@
+Components statically linked into the sherpa-onnx C API library (sherpa-onnx-c-api .so / .dll)
+=============================================================================================
+
+The package ships sherpa-onnx's "-no-tts" build (v1.12.23): it contains no espeak-ng /
+piper-phonemize (GPL-3.0); scripts/check_distro_licenses.py verifies this. Linked in:
+
+| Component | Source | License |
+|---|---|---|
+| sherpa-onnx | https://github.com/k2-fsa/sherpa-onnx | Apache-2.0 (sherpa_onnx.LICENSE.txt) |
+| kaldi-native-fbank | https://github.com/csukuangfj/kaldi-native-fbank | Apache-2.0 (kaldi_native_fbank.LICENSE.txt) |
+| kissfft (via kaldi-native-fbank) | https://github.com/mborgerding/kissfft | BSD-3-Clause (kissfft.LICENSE.txt) |
+| kaldi-decoder v0.2.10 | https://github.com/k2-fsa/kaldi-decoder | Apache-2.0 (same text as sherpa_onnx.LICENSE.txt) |
+| kaldifst / OpenFst | https://github.com/csukuangfj/kaldifst | Apache-2.0 (same text) |
+| simple-sentencepiece v0.7 | https://github.com/pkufool/simple-sentencepiece | Apache-2.0 (same text) |
+| hclust-cpp (fastcluster) | https://github.com/csukuangfj/hclust-cpp | BSD-2-Clause (below) |
+| Eigen 3.4.0 (Eigen/Dense only) | https://gitlab.com/libeigen/eigen/-/tree/3.4.0 | MPL-2.0 (MPL-2.0.txt) |
+
+Eigen: the Source Code Form of the unmodified Eigen 3.4.0 used here is available at
+https://gitlab.com/libeigen/eigen/-/archive/3.4.0/eigen-3.4.0.tar.gz (MPL-2.0, section 3.2).
+kaldi-decoder includes only "Eigen/Dense", which contains no LGPL code (Eigen COPYING.README).
+
+ONNX Runtime is a separate shared library: onnxruntime.LICENSE.txt and
+onnxruntime.ThirdPartyNotices.txt.
+
+----------------------------------------------------------------------
+hclust-cpp / fastcluster (copied from https://github.com/csukuangfj/hclust-cpp/blob/master/LICENSE)
+----------------------------------------------------------------------
+
+﻿Copyright:
+  * fastcluster_dm.cpp & fastcluster_R_dm.cpp:
+     © 2011 Daniel Müllner <http://danifold.net>
+  * fastcluster.(h|cpp) & demo.cpp & plotresult.r:
+     © 2018 Christoph Dalitz <http://www.hsnr.de/ipattern/>
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+  * Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

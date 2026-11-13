@@ -31,7 +31,7 @@ LFM（文脈補正・正文化の LLM 採点）は同梱しない（2026-11-13 �
 
 | 候補 | 見込み | 注意・必要なこと |
 |---|---|---|
-| ベンチ用 Python から PyAV（M4A / AAC の読み込み）を外す、または選択式に | −103 MB | スマートフォンの録音（M4A）がそのまま読めなくなる。FFmpeg が PATH にあればそれを使う経路はある。既定は残した |
+| ベンチ用 Python から PyAV（M4A / AAC の読み込み）を外す、または選択式に | −103 MB | **2026-11-13 に実施**（ライセンス: FFmpeg は LGPL、ホイールに GPL の x264 / x265）。M4A / AAC は Windows の Media Foundation・macOS の afconvert で読む（`benchmark/audio_decoders.py`） |
 | 認識モデルのエンコーダ（155 MB、全体の 8 割）を 4 bit 量子化（ONNX Runtime の MatMulNBits） | −50〜70 MB | CER の悪化を JVNV / ReazonSpeech / 会議で確かめる必要。ORT の版と CPU（AVX2 / VNNI）で速さが変わる |
 | かな漢字表（`kana_kanji.tsv` 10.5 MB）を二進形式に | −6〜7 MB | 読み込み処理の変更。正文化の結果は変わらない形で |
 | 配布を「ライブラリ」と「ベンチ」の 2 つに分ける | ライブラリのみ 約 110 MB（tar.gz） | パッケージの作り方と案内の変更 |

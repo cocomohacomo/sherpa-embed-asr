@@ -1,3 +1,9 @@
+製品（C++ エンジン / 配布物）の VAD: models/silero_vad.int8.onnx
+  Silero VAD（https://github.com/snakers4/silero-vad、MIT、下記）の int8 量子化版。
+  sherpa-onnx が配布しているもの（https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models）を
+  そのまま同梱する。
+
+ベンチマークアプリ（suite 由来コード）の Silero 関連は次のとおり:
 silero_vad_v6.onnx はモデル本体、audio/silero.py の推論と区間判定は
 次の 2 つ（いずれも MIT）から取った。
 

@@ -1,4 +1,5 @@
-"""File runs decode M4A / AAC (PyAV) like WAV."""
+"""File runs decode M4A / AAC like WAV (PyAV, when the user installed it; the distribution
+uses the OS decoder instead — test_audio_decoders.py)."""
 
 from __future__ import annotations
 
@@ -52,15 +53,6 @@ def test_m4a_decodes_to_mono_16k(tmp_path: Path) -> None:
     spec = np.abs(np.fft.rfft(pcm[4000:28000]))
     peak = np.argmax(spec) * 16000 / 24000
     assert abs(peak - 440) < 5
-
-
-def test_unreadable_m4a_error_names_formats(tmp_path: Path) -> None:
-    from zipformer_pipeline import load_audio_mono_16k
-
-    bad = tmp_path / "broken.m4a"
-    bad.write_bytes(b"not audio")
-    with pytest.raises(ValueError, match="M4A"):
-        load_audio_mono_16k(bad)
 
 
 @pytest.mark.skipif(not (_MODEL / "test_wavs" / "1.wav").is_file(), reason="model missing")

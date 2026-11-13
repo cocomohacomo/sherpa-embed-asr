@@ -39,7 +39,6 @@ MIN_PYTHON = (3, 10)
 MIN_PACKAGES: dict[str, tuple[int, ...]] = {
     "sherpa-onnx": (1, 10),
     "numpy": (),
-    "soundfile": (),
 }
 _GIB = 1024**3
 

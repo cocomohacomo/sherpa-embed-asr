@@ -1,0 +1,13 @@
+models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/ — Japanese ASR (Zipformer transducer)
+
+Source:   reazon-research/reazonspeech-k2-v2 (https://huggingface.co/reazon-research/reazonspeech-k2-v2),
+          converted to ONNX / int8 by the sherpa-onnx project:
+          https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models
+License:  Apache License 2.0 (model card: "license: apache-2.0").
+          Full text: sherpa_onnx.LICENSE.txt (identical Apache-2.0 text).
+Authors:  the ReazonSpeech project (see the model card).
+Changes:  none by this project (the files are shipped as released by sherpa-onnx).
+
+Training data note (not a condition of the model license): the model was trained on the
+ReazonSpeech corpus, whose own terms limit use of the corpus to the purposes of Article 30-4
+of the Japanese Copyright Act. Re-training on that corpus is bound by those terms.

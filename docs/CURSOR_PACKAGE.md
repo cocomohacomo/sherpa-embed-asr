@@ -45,7 +45,7 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 | Visual Studio 2022（C++） | `& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property displayName` | 表示される |
 | CMake | `cmake --version` | 3.20 以上 |
 | Python 3.11 | `& $PY --version` | 3.11.x |
-| sherpa-onnx C API | `$env:SHERPA_ONNX_ROOT`、または `build\CMakeCache.txt` の `SHERPA_ONNX_ROOT` | `include\sherpa-onnx\c-api\c-api.h` がある |
+| sherpa-onnx C API（**TTS なし**） | `$env:SHERPA_ONNX_ROOT`、または `build\CMakeCache.txt` の `SHERPA_ONNX_ROOT` | `include\sherpa-onnx\c-api\c-api.h` がある。公式の `sherpa-onnx-v1.12.23-win-x64-shared-no-tts.tar.bz2`（または `-DSHERPA_ONNX_ENABLE_TTS=OFF` のビルド）。通常版は espeak-ng（GPL-3.0）を含むので、手順 2 のライセンス検査で止まる |
 | ディスクの空き | `Get-PSDrive D` | 5 GB 以上 |
 
 ### 1. モデルと資産
@@ -72,6 +72,8 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 成功の条件（ログの最後）:
 
 - `engine smoke: {... "ok": true ... "seibunka": true ...}`
+- `License check OK: ...`（`scripts\check_distro_licenses.py`。失敗したら表示された項目を報告に書く）
+- `VC++ runtime from ...\VC\Redist\MSVC\...` が出る（出ずに警告なら、その文面を報告に書く）
 - `bundle: OK`
 - `dist\sherpa-embed-asr-0.14.0-windows-x64.zip` と `.sha256` ができる
 
@@ -92,6 +94,9 @@ Get-ChildItem $D\models -Recurse -File | Select-Object FullName, Length | Format
 Get-ChildItem $D\docs -Name                # CONFIG.md, MULTICHANNEL_PLAN.md, USER_EVAL.md, LLM_INTERFACE.md, DOWNSIZING.md など
 Test-Path $D\scripts\eval_user_recordings.py
 & $D\python\python.exe -c "import sherpa_onnx" 2>&1   # ModuleNotFoundError になること（wheel を同梱しない）
+& $D\python\python.exe -c "import av" 2>&1            # ModuleNotFoundError（FFmpeg を同梱しない）
+& $D\python\python.exe -c "import soundfile" 2>&1     # ModuleNotFoundError（libsndfile を同梱しない）
+Get-ChildItem $D\python\Lib\site-packages\_sounddevice_data\portaudio-binaries -Name   # libportaudio64bit.dll だけ
 ```
 
 期待:
@@ -124,13 +129,16 @@ LLM インターフェース /2 の確認（`llm_context` に `t0_unix`・`chann
 
 ```powershell
 & $P\python\python.exe -c @"
-import numpy as np, soundfile as sf
-a, sr = sf.read(r'$P\testdata\fixtures\mic_clip_5s.wav', dtype='float32')
+import numpy as np, wave
+with wave.open(r'$P\testdata\fixtures\mic_clip_5s.wav', 'rb') as w:
+    sr = w.getframerate(); a = np.frombuffer(w.readframes(w.getnframes()), '<i2') / 32768.0
 n = len(a) * 2 + sr
 x = np.zeros((n, 2), np.float32)
 x[:len(a), 0] = a; x[len(a)//2:len(a)//2+len(a), 1] += a * 0.9
 x[:, 1] += 0.25 * np.roll(x[:, 0], 48); x[:, 0] += 0.25 * np.roll(x[:, 1], 48)
-sf.write(r'C:\tmp\mc_test.wav', x, sr, subtype='PCM_16')
+with wave.open(r'C:\tmp\mc_test.wav', 'wb') as w:
+    w.setnchannels(2); w.setsampwidth(2); w.setframerate(sr)
+    w.writeframes((np.clip(x, -1, 1) * 32767).astype('<i2').tobytes())
 "@
 & $P\bin\asr_events_jsonl.exe C:\tmp\mc_test.wav --options "emit_partials=0;input_mode=separate" 2>&1 |
     Select-String '"type":"final"' | Tee-Object -Append benchmark_out\package\logs\4.log
@@ -154,6 +162,11 @@ cd $P
 4. 「話者を直す」で名前を付けると表示が変わる。「移す」「まとめる」が出ない
 5. 確定文の末尾の印（✎、提案 N、（重なり））が、文の最後の行で改行されずに並ぶ
 6. `testdata\fixtures\mic_clip_5s.wav`（1 チャンネル）は従来どおり（spk_0 など、「移す」「まとめる」が出る）
+6b. M4A / MP3 の読み込み（Windows の Media Foundation）: スマートフォンの録音（.m4a）と .mp3 を 1 つずつ
+   ファイルタブで文字起こしし、文字が出ること・注意書き / エラーの有無を書く。手元に無ければ Windows の
+   「サウンド レコーダー」アプリで録音すると .m4a ができる。コマンドで確かめる場合:
+   `& $P\python\python.exe -c "import sys; sys.path[:0]=[r'$P\benchmark']; from audio_decoders import read_with_media_foundation as r; f,sr,c=r(r'<録音.m4a>'); print(f.shape, sr, c)"`
+   → `(フレーム数, チャンネル数) サンプリング周波数 AAC` が出ること
 
 7. 起動時にコンソール（黒い画面）が出ない。ブラウザのタブを ✗ で閉じると、数秒（約 6 秒）でアプリが終わる（タスクマネージャーで pythonw.exe が消える）。再読み込み（F5）では終わらない
 

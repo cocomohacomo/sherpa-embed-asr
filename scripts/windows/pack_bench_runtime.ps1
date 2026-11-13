@@ -15,6 +15,7 @@ param(
     [switch]$SkipEmbed
 )
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot\vc_redist.ps1"
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not (Test-Path $Out)) { throw "Out folder missing: $Out" }
 
@@ -111,8 +112,9 @@ New-Item -ItemType Directory -Force -Path $wheelhouse | Out-Null
 Write-Host "Fetching bench wheels with $hostPy → $wheelhouse"
 & $hostPy -m pip download -d $wheelhouse --only-binary=:all: `
     --python-version 311 --platform win_amd64 `
-    "numpy>=1.24,<2.3" "soundfile>=0.12" `
-    "sounddevice>=0.4" "av>=12" "cffi" "pycparser" "typing_extensions"
+    "numpy>=1.24,<2.3" "sounddevice>=0.4" "cffi" "pycparser" "typing_extensions"
+# No soundfile (libsndfile, LGPL) / av (FFmpeg LGPL + GPL x264/x265): the bench decodes WAV
+# itself and other formats with Windows Media Foundation (benchmark/zipformer_pipeline.py).
 if ($LASTEXITCODE -ne 0) { throw "pip download bench deps failed (exit $LASTEXITCODE)" }
 & $hostPy -m pip wheel --no-deps -q (Join-Path $Root "python") -w $wheelhouse
 if ($LASTEXITCODE -ne 0) { throw "pip wheel harness failed (exit $LASTEXITCODE)" }
@@ -143,24 +145,42 @@ Get-ChildItem $wheelhouse -Filter "*.whl" | ForEach-Object {
     Remove-Item $tmpZip -Force -ErrorAction SilentlyContinue
 }
 
+# Notice-only runtime: drop PortAudio's ASIO builds (Steinberg ASIO SDK; sounddevice loads them
+# only with SD_ENABLE_ASIO) and the 32-bit / arm64 DLLs this x64 runtime never loads.
+$paBin = Join-Path $site "_sounddevice_data\portaudio-binaries"
+if (Test-Path $paBin) {
+    Get-ChildItem $paBin -Filter "*.dll" | Where-Object { $_.Name -ne "libportaudio64bit.dll" } |
+        Remove-Item -Force
+}
+# Leftovers of a wheelhouse cached before the switch.
+foreach ($d in @("av", "av.libs", "_soundfile_data")) {
+    $p = Join-Path $site $d
+    if (Test-Path $p) { Remove-Item -Recurse -Force $p }
+}
+Get-ChildItem $site -Filter "soundfile*" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+Get-ChildItem $site -Directory -Filter "av-*.dist-info" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
+
 Get-ChildItem -Path $site -Recurse -Directory -Filter "__pycache__" `
     -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 
 $py = Join-Path $stage "python.exe"
-# VC++ runtime beside python.exe (same set as bin\).
-foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll")) {
-    $src = Join-Path $env:SystemRoot "System32\$dll"
-    if (Test-Path $src) { Copy-Item $src $stage -Force }
-}
+# VC++ runtime beside python.exe (same set as bin\), from the Visual Studio redist folder.
+Copy-VcRuntime -Dest $stage | Out-Null
 
 # Quick import smoke (no model load).
 # no sherpa-onnx wheel: the bench runs the bundled C++ engine (bin\sherpa_embed_asr.dll), docs/DOWNSIZING.md
-& $py -c "import numpy, soundfile, sounddevice, av, sherpa_embed_asr; print('bench-runtime: OK')"
+& $py -c "import numpy, sounddevice, sherpa_embed_asr; print('bench-runtime: OK')"
 if ($LASTEXITCODE -ne 0) { throw "embed import smoke failed" }
 
 $pyHome = Join-Path $Out "python"
 if (Test-Path $pyHome) { Remove-Item -Recurse -Force $pyHome }
 Move-Item $stage $pyHome
+# CPython (PSF) + the libraries of the python.org Windows build: the embeddable zip's LICENSE.txt.
+$pyLicense = Join-Path $pyHome "LICENSE.txt"
+if (Test-Path $pyLicense) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $Out "licenses") | Out-Null
+    Copy-Item $pyLicense (Join-Path $Out "licenses\CPython_LICENSE.txt") -Force
+}
 
 Write-Host "Bench runtime staged under $Out"
 exit 0

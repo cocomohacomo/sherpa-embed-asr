@@ -574,7 +574,7 @@ def _device(value: Any) -> int | str | None:
 
 
 def _suffix(name: str) -> str:
-    """一時ファイルの拡張子（soundfile が形式を見分けるため。英数字だけ）。"""
+    """一時ファイルの拡張子（デコーダが形式を見分けるため。英数字だけ）。"""
     suffix = Path(name).suffix.lower()
     return suffix if re.fullmatch(r"\.[a-z0-9]{1,5}", suffix) else ""
 
