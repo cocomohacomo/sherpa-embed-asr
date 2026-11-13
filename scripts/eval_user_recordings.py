@@ -226,7 +226,7 @@ def main() -> int:
     ap.add_argument("--realtime", action="store_true",
                     help="push at real-time speed and report the finalisation delay (takes as long as the audio)")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="native engine option")
-    ap.add_argument("--input-mode", default="mix", choices=("mix", "auto", "separate"),
+    ap.add_argument("--input-mode", default="mix", choices=("mix", "auto", "separate", "array"),
                     help="multichannel recordings (one microphone per speaker, docs/MULTICHANNEL_PLAN.md): "
                          "mix = the channels' mean as before; separate / auto = transcribe per microphone")
     a = ap.parse_args()

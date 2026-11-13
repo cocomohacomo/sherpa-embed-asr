@@ -1471,7 +1471,7 @@ if ($("tp-input-mode")) $("tp-input-mode").addEventListener("change", async () =
   refresh();
 });
 // 話者ごとのマイク: チャンネルごとの音量と、自動判定の結果
-const INPUT_MODE_LABEL = {separate: "話者ごとのマイク（話者 = チャンネル）", mix: "混合（1 チャンネル）"};
+const INPUT_MODE_LABEL = {separate: "話者ごとのマイク（話者 = チャンネル）", array: "近いマイクの音源分離（話者は声で）", mix: "混合（1 チャンネル）"};
 function renderChannelLevels(levels, input) {
   const box = $("channel-meters");
   if (!box) return;

@@ -515,7 +515,7 @@ class EngineHost:
         self._save_settings(text_options=current)
         labels = {"seibunka": "正文化", "correction": "文脈補正", "session_terms": "語の再投入",
                   "deletion_guard": "欠落ガード", "input_mode": "複数チャンネル"}
-        modes = {"auto": "自動", "mix": "混合", "separate": "話者ごとのマイク"}
+        modes = {"auto": "自動", "mix": "混合", "separate": "話者ごとのマイク", "array": "近いマイクの音源分離"}
         summary = "・".join(f"{labels[k]} {modes.get(str(v), v) if k == 'input_mode' else ('ON' if v else 'OFF')}"
                            for k, v in current.items() if k in labels)
         self._event("textproc", f"テキスト処理（{summary}）で読み直します。", "benchmark")
