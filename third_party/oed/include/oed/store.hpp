@@ -7,6 +7,8 @@
 #define OED_STORE_HPP_
 
 #include <cstdint>
+#include <istream>
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -35,6 +37,9 @@ class Store {
 
   bool Load(const std::string& path, std::string* err = nullptr);
   bool Save(const std::string& path, std::string* err = nullptr) const;
+  /** The same OEDSTOR2 bytes in memory (sherpa-embed-asr: the encrypted store wraps them). */
+  bool LoadBytes(const std::string& bytes, std::string* err = nullptr);
+  std::string SaveBytes() const;
 
   const std::string& ModelKey() const { return model_key_; }
   const std::string& ModelId() const { return model_id_; }
@@ -62,6 +67,8 @@ class Store {
   bool HasActive(const Profile& p) const;
 
  private:
+  bool Read(std::istream& f, std::string* err);
+  bool Write(std::ostream& f, std::string* err) const;
   Profile* FindMut(const std::string& id);
   std::string NewSampleId();
   std::string model_key_, model_id_;

@@ -150,7 +150,7 @@ void Engine::EmitTurns(const std::vector<TurnEventNative>& evs) {
     ev.turn_index = t.index;
     ev.overlapped = t.turn.overlapped ? 1 : 0;
     ev.backchannel = t.turn.backchannel ? 1 : 0;
-    ev.speaker_count = impl_->separate ? static_cast<int32_t>(impl_->gated.size()) : DiarizationSpeakerCount();
+    ev.speaker_count = impl_->separate && !SpeakersByVoice() ? static_cast<int32_t>(impl_->gated.size()) : DiarizationSpeakerCount();
     StampUnix(&ev, job_.offset);
     Emit(ev);
   }
@@ -737,9 +737,11 @@ std::string Engine::SpeakerDisplayName(const std::string& id) const {
   return diarizer_ ? diarizer_->DisplayName(id) : std::string();
 }
 
-bool Engine::ChannelSpeakerJob() const {
-  return job_.channel >= 0 && !(impl_->opt.channel_diarization && diarizer_);
+bool Engine::SpeakersByVoice() const {
+  return (impl_->opt.channel_diarization || impl_->by_voice) && diarizer_;
 }
+
+bool Engine::ChannelSpeakerJob() const { return job_.channel >= 0 && !SpeakersByVoice(); }
 
 void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch) {
   EmitRelabel(segs, final_batch ? "final" : "live");

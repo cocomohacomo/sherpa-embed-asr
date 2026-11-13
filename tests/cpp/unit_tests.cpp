@@ -19,6 +19,10 @@
 
 #include "finalize_split.hpp"
 #include "crosstalk.hpp"
+#include "aux_iva.hpp"
+#include "fft.hpp"
+#include "secure_store.hpp"
+#include "oed/store.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "stream_cuts.hpp"
 #include "sherpa_embed_asr/audio_conditioning.hpp"
@@ -401,8 +405,12 @@ static void TestCrosstalkAlignment() {
   uint32_t r = 1;
   for (int i = 0; i < n; ++i) {
     r = r * 1664525u + 1013904223u;
+    /* two steady noises of the same level: never "own voice" (nothing
+     * stands above its noise floor), so the filters stay zero and the output
+     * must be the input, sample for sample */
     a[i] = (static_cast<float>(r >> 8) / 16777216.f - 0.5f) * 1e-3f;
-    b[i] = std::sin(0.01f * i) * 1e-3f;
+    r = r * 1664525u + 1013904223u;
+    b[i] = (static_cast<float>(r >> 8) / 16777216.f - 0.5f) * 1e-3f;
   }
   std::vector<std::vector<float>> out(2);
   for (int i = 0; i < n;) {
@@ -418,7 +426,162 @@ static void TestCrosstalkAlignment() {
   CHECK(err < 1e-6);
 }
 
+static std::string Slurp(const std::string& p) {
+  std::ifstream f(p, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+static void TestSecureStore() {
+  namespace fs = std::filesystem;
+  using namespace sherpa_embed_asr;
+  if (!SecureStoreAvailable()) {
+    std::fprintf(stderr, "secure store: no crypto backend, skipped\n");
+    return;
+  }
+  const fs::path dir = fs::temp_directory_path() / ("sea_secure_" + std::to_string(std::rand()));
+  fs::create_directories(dir);
+  const std::string path = (dir / "voiceprints.oed").string();
+  oed::Store st("campplus", "campplus");
+  std::vector<double> emb(192, 0.0);
+  emb[3] = 1.0;
+  st.AddUserSample("yamada", emb, 5.0, "enroll", 1.0, "enroll", "山田", "");
+  SecureStoreOptions opt;
+  std::string err;
+  CHECK(SaveSecureStore(path, opt, st, &err));
+  const std::string disk = Slurp(path);
+  CHECK(disk.compare(0, 8, "SEAVPE01") == 0);
+  CHECK(disk.find("yamada") == std::string::npos && disk.find("山田") == std::string::npos);
+  CHECK(IsEncryptedStoreFile(path));
+#ifndef _WIN32
+  CHECK((fs::status(path).permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+  CHECK((fs::status(path + ".key").permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+#endif
+  oed::Store back;
+  CHECK(LoadSecureStore(path, opt, &back, &err) == StoreLoad::kLoaded);
+  CHECK(back.Profiles().size() == 1 && back.Profiles()[0].name == "山田");
+  /* a fresh key and nonce per save: same content, different bytes */
+  CHECK(SaveSecureStore(path, opt, st, &err));
+  CHECK(Slurp(path) != disk);
+  /* tampering with any byte (header or body) is detected */
+  for (size_t at : {size_t(9), disk.size() / 2, disk.size() - 1}) {
+    std::string bad = Slurp(path);
+    bad[at] = static_cast<char>(bad[at] ^ 0x01);
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << bad;
+    oed::Store x;
+    CHECK(LoadSecureStore(path, opt, &x, &err) == StoreLoad::kFailed);
+    CHECK(x.Profiles().empty());
+  }
+  CHECK(SaveSecureStore(path, opt, st, &err));
+#ifndef _WIN32
+  /* another key cannot open it; a key readable by others is refused */
+  SecureStoreOptions other;
+  other.key_file = (dir / "other.key").string();
+  {
+    oed::Store tmp("campplus", "campplus");
+    CHECK(SaveSecureStore((dir / "x.oed").string(), other, tmp, &err)); /* creates other.key */
+  }
+  oed::Store y;
+  CHECK(LoadSecureStore(path, other, &y, &err) == StoreLoad::kFailed);
+  fs::permissions(path + ".key", fs::perms::others_read, fs::perm_options::add);
+  CHECK(LoadSecureStore(path, opt, &y, &err) == StoreLoad::kFailed);
+  CHECK(err.find("readable by others") != std::string::npos);
+  fs::permissions(path + ".key", fs::perms::others_read, fs::perm_options::remove);
+#endif
+  /* an older plaintext OEDSTOR2 is read as such (the engine re-saves it encrypted) */
+  CHECK(st.Save(path, &err));
+  oed::Store plain;
+  CHECK(LoadSecureStore(path, opt, &plain, &err) == StoreLoad::kLoadedPlain);
+  CHECK(plain.Profiles().size() == 1);
+  CHECK(LoadSecureStore((dir / "none.oed").string(), opt, &plain, &err) == StoreLoad::kMissing);
+  fs::remove_all(dir);
+}
+
+static void TestAuxIva() {
+  /* two sources, two microphones: s1 arrives 2 samples later at mic 2, s2 2
+   * samples earlier (about 4 cm). After adaptation each output carries one
+   * source well above the other; silence stays finite; output length = input. */
+  using sherpa_embed_asr::OnlineAuxIva;
+  const int n = 16000 * 30;
+  std::vector<float> s1(n), s2(n), m0(n), m1(n);
+  uint32_t r = 7;
+  auto noise = [&r]() { r = r * 1664525u + 1013904223u; return static_cast<float>(r >> 8) / 16777216.f - 0.5f; };
+  /* speech-like: noise with a slow on/off envelope, the two not in step */
+  for (int i = 0; i < n; ++i) {
+    const float e1 = std::sin(i * 3.1416f / 8000.f) > -0.2f ? 1.f : 0.05f;
+    const float e2 = std::sin(i * 3.1416f / 11000.f + 1.f) > -0.2f ? 1.f : 0.05f;
+    s1[i] = noise() * 0.1f * e1;
+    s2[i] = noise() * 0.1f * e2;
+  }
+  for (int i = 0; i < n; ++i) {
+    m0[i] = s1[i] + s2[i];
+    m1[i] = (i >= 2 ? s1[i - 2] : 0.f) * 0.9f + (i + 2 < n ? s2[i + 2] : 0.f) * 1.1f;
+  }
+  OnlineAuxIva iva;
+  iva.Init();
+  std::vector<std::vector<float>> out(2);
+  for (int i = 0; i < n; i += 1000) {
+    const float* p[2] = {m0.data() + i, m1.data() + i};
+    iva.Push(p, std::min(1000, n - i), &out);
+  }
+  iva.Flush(&out);
+  CHECK(static_cast<int>(out[0].size()) == n && static_cast<int>(out[1].size()) == n);
+  /* the last 10 s: the share of each source in each output (least squares on s1, s2) */
+  double best = -1e9;
+  for (int k = 0; k < 2; ++k) {
+    double a11 = 0, a12 = 0, a22 = 0, b1 = 0, b2 = 0;
+    for (int i = n - 160000; i < n; ++i) {
+      a11 += double(s1[i]) * s1[i]; a12 += double(s1[i]) * s2[i]; a22 += double(s2[i]) * s2[i];
+      b1 += double(s1[i]) * out[k][i]; b2 += double(s2[i]) * out[k][i];
+    }
+    const double det = a11 * a22 - a12 * a12;
+    const double g1 = (b1 * a22 - b2 * a12) / det, g2 = (b2 * a11 - b1 * a12) / det;
+    best = std::max(best, 20.0 * std::log10(std::fabs(g1) / (std::fabs(g2) + 1e-12)));
+    best = std::max(best, 20.0 * std::log10(std::fabs(g2) / (std::fabs(g1) + 1e-12)));
+  }
+  CHECK(best > 10.0); /* the mixture itself: 0 dB */
+  for (const auto& o : out)
+    for (float v : o) CHECK(std::isfinite(v));
+  /* silence then signal: still finite */
+  OnlineAuxIva q;
+  q.Init();
+  std::vector<float> z(16000 * 5, 0.f);
+  std::vector<std::vector<float>> o2(2);
+  const float* pz[2] = {z.data(), z.data()};
+  q.Push(pz, static_cast<int>(z.size()), &o2);
+  const float* pm[2] = {m0.data(), m1.data()};
+  q.Push(pm, 16000, &o2);
+  for (const auto& o : o2)
+    for (float v : o) CHECK(std::isfinite(v));
+}
+
+static void TestRealFft() {
+  /* against a direct DFT, and forward -> inverse gives n x */
+  for (size_t n : {size_t(8), size_t(512), size_t(2048)}) {
+    std::vector<float> x(n), back(n);
+    uint32_t r = 11;
+    for (auto& v : x) { r = r * 1664525u + 1013904223u; v = static_cast<float>(r >> 8) / 16777216.f - 0.5f; }
+    sherpa_embed_asr::RealFft f(n);
+    std::vector<std::complex<float>> X(n / 2 + 1);
+    f.Forward(x.data(), X.data());
+    double err = 0.0, ref = 0.0;
+    for (size_t k = 0; k <= n / 2; ++k) {
+      std::complex<double> d = 0.0;
+      for (size_t t = 0; t < n; ++t) d += double(x[t]) * std::polar(1.0, -2.0 * 3.14159265358979323846 * double(k * t) / double(n));
+      err = std::max(err, std::abs(d - std::complex<double>(X[k])));
+      ref = std::max(ref, std::abs(d));
+    }
+    CHECK(err < 1e-4 * ref);
+    f.Inverse(X.data(), back.data());
+    double e2 = 0.0;
+    for (size_t t = 0; t < n; ++t) e2 = std::max(e2, std::fabs(back[t] / double(n) - x[t]));
+    CHECK(e2 < 1e-5);
+  }
+}
+
 int main() {
+  TestRealFft();
+  TestAuxIva();
+  TestSecureStore();
   TestConditioningSplit();
   TestTermsFromEdit();
   TestCrosstalkAlignment();

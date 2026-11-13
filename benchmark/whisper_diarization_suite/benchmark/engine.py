@@ -196,7 +196,11 @@ class EngineHost:
         diarization: bool | None = None,
         voiceprint: bool | None = None,
         der_profile: bool | None = None,
+        text_options: Mapping[str, Any] | None = None,
+        settings: Any = None,
     ) -> None:
+        """``settings``: userdata.UserSettings — the screen's choices are saved
+        there and the turn options / live hotwords come back from it."""
         if system_info is None:
             from whisper_diarization_suite.benchmark.sysinfo import collect_system_info
 
@@ -208,7 +212,8 @@ class EngineHost:
         self._der_profile = der_profile
         # 正文化 / 文脈補正 / 語の再投入 / 欠落ガード (C++ engine's text worker);
         # None = the pipeline's defaults (正文化 on, the rest off)
-        self._text_options: dict | None = None
+        self._text_options: dict | None = dict(text_options) if text_options else None
+        self._settings = settings
         if self._voiceprint:
             self._diarization = True
         self._stream_factory = stream_factory
@@ -235,6 +240,13 @@ class EngineHost:
         self._runs: list[dict[str, Any]] = []
         # 発話のまとめ方。変えると、記録済みの結果の発話も区間から作り直す。
         self._turn_options = TurnOptions()
+        saved_turns = settings.get("turn_options") if settings is not None else None
+        if isinstance(saved_turns, dict):
+            try:
+                known = {k: v for k, v in saved_turns.items() if k in _TURN_NUMBERS or k in _TURN_FLAGS}
+                self._turn_options = _turn_options(self._turn_options, known)
+            except (TypeError, ValueError):
+                pass  # 古い・壊れた値は既定に戻す
         self._events: list[dict[str, Any]] = []
         self._event_serial = 0
         self._system: dict[str, Any] | None = None
@@ -245,8 +257,44 @@ class EngineHost:
         self._released: bool | None = None
         self._close_lock = threading.Lock()  # close() を同時に 2 回走らせない
         self._temp = Path(tempfile.mkdtemp(prefix="wds-benchmark-"))
+        # 確定文の ▶ 再生に使う 16 kHz の WAV（file: 直近のファイル、live: 直近のリアルタイム）
+        self._playback: dict[str, Path | None] = {"file": None, "live": None}
         self._watchdog = threading.Thread(target=self._watch, name="wds-bench-watchdog", daemon=True)
         self._watchdog.start()
+
+    # --- 利用者の設定（userdata.py） ------------------------------------------------
+
+    def _save_settings(self, **values: Any) -> None:
+        if self._settings is not None:
+            self._settings.update(**values)
+
+    def _save_engine_switches(self) -> None:
+        self._save_settings(diarization=self._diarization, voiceprint=self._voiceprint,
+                            der_profile=self._der_profile)
+
+    def _save_hotwords(self, pipeline: Any) -> None:
+        """会議中の用語（手で入れた語＋訂正から学んだ語）を保存する。"""
+        if self._settings is None:
+            return
+        fn = getattr(pipeline, "hotwords", None)
+        try:
+            state = fn() if callable(fn) else {}
+        except Exception:  # noqa: BLE001 - 保存できなくても操作は成功
+            return
+        if not isinstance(state, dict) or "terms" not in state:
+            return
+        terms = [str(t) for t in list(state.get("terms") or []) + list(state.get("rejected") or [])]
+        self._save_settings(hotwords=list(dict.fromkeys(terms)))
+
+    def _restore_hotwords(self, pipeline: Any) -> None:
+        terms = self._settings.get("hotwords") if self._settings is not None else None
+        fn = getattr(pipeline, "set_hotwords", None)
+        if not terms or not isinstance(terms, list) or not callable(fn):
+            return
+        try:
+            fn([str(t)[:64] for t in terms[:500]])
+        except Exception as exc:  # noqa: BLE001 - 用語が戻らなくても文字起こしはできる
+            self._event("hotwords", f"保存していた会議中の用語を戻せませんでした: {exc}", "benchmark")
 
     # --- 環境 ------------------------------------------------------------------
 
@@ -320,13 +368,20 @@ class EngineHost:
             if not parsed:
                 raise ValueError("辞書に用語がありません（1 行に 1 語、または JSON / CSV で指定してください）。")
             entries = len(parsed)
-            for old in self._temp.glob("terms.*"):
-                old.unlink(missing_ok=True)
-            path = self._temp / f"terms.{fmt}"
-            path.write_text(content, encoding="utf-8")
+            if self._settings is not None:
+                path = self._settings.save_dictionary(content, fmt)
+            else:
+                for old in self._temp.glob("terms.*"):
+                    old.unlink(missing_ok=True)
+                path = self._temp / f"terms.{fmt}"
+                path.write_text(content, encoding="utf-8")
+        elif self._settings is not None:
+            self._settings.remove_dictionary_files()
         if hotwords_score is not None and not (0.0 <= float(hotwords_score) <= 10.0):
             raise ValueError("ホットワードの強さは 0〜10 です。")
         set_dictionary(path, hotwords_score)
+        self._save_settings(dictionary={"path": str(path) if path else None, "cleared": path is None,
+                                        "hotwords_score": hotwords_score})
         self.load(self._device)
         return {"ok": True, "path": str(path) if path else None, "entries": entries}
 
@@ -350,6 +405,7 @@ class EngineHost:
             self._load_seconds = None
             self._warmup_breakdown = {}
             self._load_started = time.monotonic()
+        self._save_settings(device=device)
         try:
             self._switch(old, device)
         finally:
@@ -372,6 +428,7 @@ class EngineHost:
             if not on:
                 self._voiceprint = False
             device = self._device
+        self._save_engine_switches()
         self._event("diarization", "話者分離 " + ("ON" if on else "OFF") + " で読み直します。", "benchmark")
         self.load(device)
         return {"ok": True, "diarization": bool(on)}
@@ -424,6 +481,7 @@ class EngineHost:
             if on:
                 self._diarization = True
             device = self._device
+        self._save_engine_switches()
         message = (
             "声紋識別を " + ("ON" if on else "OFF") + " にして読み直します。"
         )
@@ -454,9 +512,10 @@ class EngineHost:
                     current[key] = str(options[key]) if key == "input_mode" else bool(options[key])
             self._text_options = current
             device = self._device
+        self._save_settings(text_options=current)
         labels = {"seibunka": "正文化", "correction": "文脈補正", "session_terms": "語の再投入",
                   "deletion_guard": "欠落ガード", "input_mode": "複数チャンネル"}
-        modes = {"auto": "自動", "mix": "混合", "separate": "話者ごとのマイク"}
+        modes = {"auto": "自動", "mix": "混合", "separate": "話者ごとのマイク", "array": "近いマイクの音源分離"}
         summary = "・".join(f"{labels[k]} {modes.get(str(v), v) if k == 'input_mode' else ('ON' if v else 'OFF')}"
                            for k, v in current.items() if k in labels)
         self._event("textproc", f"テキスト処理（{summary}）で読み直します。", "benchmark")
@@ -479,6 +538,7 @@ class EngineHost:
             if on:
                 self._diarization = True
             device = self._device
+        self._save_engine_switches()
         self._event(
             "der_profile",
             "会議向け閾値を " + ("ON" if on else "OFF") + " にして読み直します。",
@@ -552,6 +612,8 @@ class EngineHost:
                 self._load_seconds = time.monotonic() - self._load_started
                 self._warmup_breakdown = dict(getattr(pipeline, "warmup_breakdown", {}))
             self._record_load(self._device, pipeline, self._load_started)
+        if error is None:
+            self._restore_hotwords(pipeline)
 
     def _record_load(self, device: str, pipeline: RealtimePipeline | None, started: float) -> None:
         self._loads.append(
@@ -632,6 +694,8 @@ class EngineHost:
 
     def _run_file(self, pipeline: RealtimePipeline, job: _FileJob, path: Path, remove: bool = True) -> None:
         started_at = _now()
+        play = threading.Thread(target=self._prepare_file_playback, args=(path,), name="wds-bench-play", daemon=True)
+        play.start()
         try:
             transcribe = pipeline.transcribe_file
 
@@ -661,6 +725,7 @@ class EngineHost:
                 )
             return
         finally:
+            play.join()  # 再生用の WAV を作り終えてから元のファイルを消す
             if remove:
                 path.unlink(missing_ok=True)
         stats = pipeline.stats
@@ -690,6 +755,36 @@ class EngineHost:
             }
             _attach_identification(job.run, result.segments)
             self._runs.append(job.run)
+
+    # --- 確定文の再生（▶） ---------------------------------------------------------
+
+    def _prepare_file_playback(self, path: Path) -> None:
+        """ファイルを 16 kHz・16 bit の WAV にして一時フォルダに置く（文字起こしと並行）。"""
+        with self._lock:
+            self._playback["file"] = None
+        dest = self._temp / "play-file.wav"
+        try:
+            pcm = _load_16k(path)
+            write_wav(dest, pcm)
+        except Exception as exc:  # noqa: BLE001 - 再生できないだけ
+            logging.getLogger(__name__).info("playback audio not prepared: %s", exc)
+            return
+        with self._lock:
+            self._playback["file"] = dest
+
+    def audio_clip(self, source: str, t0: float, t1: float, channel: int | None = None) -> bytes:
+        """``[t0, t1]`` 秒の音声（WAV、16 kHz モノラル）。``channel`` は話者ごとのマイクの番号。"""
+        if source not in ("file", "live"):
+            raise ValueError("source は file か live です。")
+        if not (math.isfinite(t0) and math.isfinite(t1)) or t1 <= t0 or t0 < 0:
+            raise ValueError("再生する区間が正しくありません。")
+        if t1 - t0 > 600:
+            raise ValueError("再生は 10 分までです。")
+        with self._lock:
+            path = self._playback.get(source)
+        if path is None or not Path(path).is_file():
+            raise BusyError("この結果の音声はありません（ファイルは読み込み中か、リアルタイムは開始前です）。")
+        return wav_clip(Path(path), t0, t1, channel)
 
     def _running_file(self) -> _FileJob:
         job = self._file
@@ -880,7 +975,10 @@ class EngineHost:
             raise ValueError("空の文にはできません。")
         if len(text) > 2000:
             raise ValueError("文が長すぎます。")
-        return self._feedback("edit_final", t0, t1, text, learn)
+        result = self._feedback("edit_final", t0, t1, text, learn)
+        if learn:
+            self._save_hotwords(self._pipeline)
+        return result
 
     def hotwords(self) -> dict[str, Any]:
         pipeline = self._pipeline
@@ -890,7 +988,9 @@ class EngineHost:
     def set_hotwords(self, terms: list[str]) -> dict[str, Any]:
         if len(terms) > 500:
             raise ValueError("用語は 500 個までにしてください。")
-        return self._feedback("set_hotwords", [str(t)[:64] for t in terms])
+        result = self._feedback("set_hotwords", [str(t)[:64] for t in terms])
+        self._save_hotwords(self._pipeline)
+        return result
 
     def reject_speaker(
         self, t0: float, t1: float, speaker_id: str
@@ -926,6 +1026,20 @@ class EngineHost:
             run = self._refresh_file_from_pipeline(pipeline)
             if run is not None:
                 result["file"] = self._file_voiceprint_payload(run)
+        return result
+
+    def delete_voiceprint(self, speaker_id: str) -> dict[str, Any]:
+        """登録した声紋を 1 人分だけ抹消する（DB ファイルからもすぐ消す）。"""
+        with self._lock:
+            pipeline = self._ready_pipeline()
+            delete = getattr(pipeline, "delete_voiceprint", None)
+            if not callable(delete):
+                raise BusyError("声紋の削除に対応していません。")
+        try:
+            result = delete(speaker_id)
+        except RuntimeError as exc:
+            raise BusyError(str(exc)) from exc
+        self._event("voiceprint_delete", f"声紋を抹消しました（{speaker_id}）", "benchmark")
         return result
 
     def save_voiceprints(self) -> dict[str, Any]:
@@ -1069,7 +1183,8 @@ class EngineHost:
                 pipeline,
                 device=device,
                 channels=channels,
-                record_path=None if record_dir is None else record_dir / "mic.wav",
+                # 確定文の ▶ 再生用に、録音しないときも一時フォルダに残す（終了時に消す）
+                record_path=self._temp / "play-live.wav" if record_dir is None else record_dir / "mic.wav",
                 journal_path=None if record_dir is None else record_dir / "mic.jsonl",
                 on_segment=lambda segment: self._live_segment(holder, segment),
                 on_capture_lost=lambda reason: self._event("capture_lost", reason, "capture"),
@@ -1081,6 +1196,7 @@ class EngineHost:
             )
             transcriber.start()  # 開けなければ CaptureError（HTTP で 400 にする）
             live = _Live(transcriber, device, _now(), record_dir=record_dir)
+            self._playback["live"] = self._temp / "play-live.wav" if record_dir is None else record_dir / "mic.wav"
             holder["live"] = live
             self._live = live
             self._last_seen = time.monotonic()
@@ -1359,6 +1475,8 @@ class EngineHost:
         with self._lock:
             options = _turn_options(self._turn_options, values)
             self._turn_options = options
+            self._save_settings(turn_options={k: v for k, v in asdict(options).items()
+                                              if k in _TURN_NUMBERS or k in _TURN_FLAGS})
             for run in self._runs:
                 if "segments" in run:
                     segments = [TranscriptSegment.from_dict(item) for item in run["segments"]]
@@ -1701,3 +1819,90 @@ def _run_summary(run: dict[str, Any]) -> dict[str, Any]:
     """画面の一覧用（本文と区間と時系列を除く）。"""
     return {key: value for key, value in run.items() if key not in ("segments", "turns", "text", "timeline")}
 
+
+# --- 再生用の WAV --------------------------------------------------------------
+
+def _load_16k(path: Path):  # noqa: ANN202
+    """16 kHz の PCM（モノラル (n,) か (n, C)）。"""
+    try:
+        from zipformer_pipeline import load_audio_channels_16k
+    except ImportError:
+        import soundfile as sf
+
+        data, sr = sf.read(str(path), dtype="float32", always_2d=False)
+        if sr != 16000:
+            raise ValueError(f"16 kHz 以外（{sr} Hz）は再生用に変換できません") from None
+        return data
+    pcm, _meta = load_audio_channels_16k(path)
+    return pcm
+
+
+def write_wav(path: Path, pcm) -> None:  # noqa: ANN001
+    import wave
+
+    import numpy as np
+
+    x = np.asarray(pcm, dtype=np.float32)
+    channels = 1 if x.ndim == 1 else int(x.shape[1])
+    tmp = path.with_suffix(".tmp")
+    with wave.open(str(tmp), "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes((np.clip(x, -1.0, 1.0) * 32767).astype("<i2").tobytes())
+    os.replace(tmp, path)
+
+
+def wav_clip(path: Path, t0: float, t1: float, channel: int | None = None, pad: float = 0.15) -> bytes:
+    """16 bit PCM の WAV から ``[t0 - pad, t1 + pad]`` を切り出してモノラルの WAV で返す。
+
+    書き込み中（リアルタイム）のファイルも読めるよう、ヘッダの長さではなく
+    ファイルの大きさから読める範囲を決める。"""
+    import io
+    import struct
+    import wave
+
+    import numpy as np
+
+    with open(path, "rb") as f:
+        head = f.read(12)
+        if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+            raise ValueError("再生用の音声が壊れています。")
+        channels = rate = bits = 0
+        data_at = -1
+        while True:
+            hdr = f.read(8)
+            if len(hdr) < 8:
+                break
+            cid, size = hdr[:4], struct.unpack("<I", hdr[4:])[0]
+            if cid == b"fmt ":
+                fmt = f.read(size)
+                channels, rate = struct.unpack("<HI", fmt[2:8])
+                bits = struct.unpack("<H", fmt[14:16])[0]
+            elif cid == b"data":
+                data_at = f.tell()
+                break
+            else:
+                f.seek(size + (size & 1), 1)
+        if data_at < 0 or bits != 16 or channels < 1 or rate <= 0:
+            raise ValueError("再生用の音声が壊れています。")
+        frame = 2 * channels
+        total = (os.path.getsize(path) - data_at) // frame
+        a = max(0, int((t0 - pad) * rate))
+        b = min(total, int((t1 + pad) * rate))
+        if b <= a:
+            raise BusyError("この区間の音声はまだありません。")
+        f.seek(data_at + a * frame)
+        raw = f.read((b - a) * frame)
+    x = np.frombuffer(raw[: len(raw) // frame * frame], dtype="<i2").reshape(-1, channels)
+    if channel is not None and 0 <= channel < channels:
+        mono = x[:, channel].astype(np.int16)
+    else:
+        mono = x.mean(axis=1).astype(np.int16)
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(mono.astype("<i2").tobytes())
+    return out.getvalue()

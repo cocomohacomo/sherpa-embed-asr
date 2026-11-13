@@ -37,6 +37,28 @@ bin/asr_bundle_check          # "bundle: OK" なら同梱物はそろってい�
 | `asr-bench-console.cmd` | コンソール版 |
 | `asr-bench.cmd` | ウィンドウ版（wx が無ければコンソール） |
 
+### 設定の引き継ぎ（ユーザーフォルダ）
+
+画面で変えた設定・声紋・用語は **`%LOCALAPPDATA%\sherpa-embed-asr\`** に保存し、次の起動で引き継ぎます
+（Linux `~/.local/share/sherpa-embed-asr/`、macOS `~/Library/Application Support/sherpa-embed-asr/`、
+環境変数 `SHERPA_EMBED_ASR_USER_DIR` で変更可）。
+
+| ファイル | 中身 |
+|---|---|
+| `settings.json` | デバイス、話者分離・声紋・会議向け閾値、テキスト処理（正文化など・複数チャンネル）、発話のまとめ方、会議中の用語（手で入れた語・訂正から学んだ語）、用語辞書の場所と強さ |
+| `voiceprints.oed` | 声紋 DB。**AES-256-GCM で暗号化**（Windows は DPAPI でこのユーザー専用。[VOICEPRINT_ENCRYPTION.md](VOICEPRINT_ENCRYPTION.md)）。以前の `.cache\bench\` のものは初回に移して暗号化する |
+| `terms.json` など | 画面で読み込んだ用語辞書 |
+| `bench-web.log` | コンソール無しで起動したときの出力 |
+
+- コマンドライン・環境変数で指定した項目はそちらが優先。`--no-user-settings` で設定を読まず保存もしない。
+- 声紋は「声紋」タブの一覧から**人ごとに抹消**できる（DB ファイルからもすぐ消える）。
+- 初期状態に戻す: アプリを終了してフォルダを削除。
+
+### 確定文の再生（▶）
+
+文字起こしの各行の **▶** で、その区間の音声を再生します（もう一度押すと止まる）。話者ごとのマイクの入力では、その人のマイクの音を流します。
+ファイルは 16 kHz に変換したもの、リアルタイムはマイクの音（「録音する」がオフでも再生用に一時フォルダに置く）を使い、**アプリの終了時に消します**。
+
 話者分離を試す: `set ASR_ENABLE_DIARIZATION=1` のうえ起動、または `python benchmark\asr_bench.py --web --diarization`。
 OpenVINO EP は default-on しません（`SHERPA_ONNX_OPENVINO=1` の opt-in）。
 

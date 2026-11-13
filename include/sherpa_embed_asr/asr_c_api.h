@@ -459,8 +459,13 @@ ASR_API int asr_engine_edit_final(AsrEngine* engine, double t0, double t1, const
 /** JSON array of {t0,t1,speaker,why,score}. Same buffer rules as stats_json. */
 ASR_API int asr_engine_voiceprint_suggest(AsrEngine* engine, int32_t k,
                                           char* out, int32_t out_len);
-/** Persist the OEDSTOR2 store. path NULL/"" uses voiceprint_store / OED_PROFILES. */
+/** Persist the voiceprint store, encrypted (docs/VOICEPRINT_ENCRYPTION.md).
+ *  path NULL/"" uses voiceprint_store / OED_PROFILES. */
 ASR_API int asr_engine_voiceprint_save(AsrEngine* engine, const char* path);
+/** Erase one enrolled speaker (all its samples) from the store and rewrite
+ *  the store file at once. Pieces this session already named keep the name.
+ *  0, or -1 (last_error: unknown id, diarization off, store not writable). */
+ASR_API int asr_engine_voiceprint_delete(AsrEngine* engine, const char* speaker_id);
 /** JSON array of {id,name,samples,seconds,status}. */
 ASR_API int asr_engine_voiceprint_profiles(const AsrEngine* engine, char* out,
                                            int32_t out_len);

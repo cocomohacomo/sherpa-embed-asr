@@ -748,6 +748,54 @@ function speakerMark(boxId, t0, t1, s) {
   if (before === undefined || before === now) return "";
   return s.speaker_by === "user" ? "user" : "auto";
 }
+// ▶ on each final: plays that span of the audio (the file, or the live
+// session's microphone) from the server; ■ while playing stops it.
+let player = null;
+function playButton(t0, t1, speaker) {
+  const ch = /^ch_(\d+)$/.exec(speaker || "");
+  const playing = player && player.t0 === t0 && player.t1 === t1;
+  return el("button", {type: "button", class: "play-btn" + (playing ? " playing" : ""),
+    title: "この区間の音声を再生", "aria-label": playing ? "再生を止める" : "この区間の音声を再生",
+    "data-t0": String(t0), "data-t1": String(t1), "data-ch": ch ? ch[1] : ""}, playing ? "■" : "▶");
+}
+function stopPlayer() {
+  if (!player) return;
+  player.audio.pause();
+  URL.revokeObjectURL(player.url);
+  document.querySelectorAll(".play-btn.playing").forEach((b) => {
+    b.classList.remove("playing"); b.textContent = "▶"; b.setAttribute("aria-label", "この区間の音声を再生");
+  });
+  player = null;
+}
+async function playClip(box, btn) {
+  const t0 = Number(btn.dataset.t0), t1 = Number(btn.dataset.t1);
+  const same = player && player.t0 === t0 && player.t1 === t1;
+  stopPlayer();
+  if (same) return;
+  const src = box.id === "live-transcript" ? "live" : "file";
+  const q = new URLSearchParams({src, t0: String(t0), t1: String(t1)});
+  if (btn.dataset.ch) q.set("ch", btn.dataset.ch);
+  const mine = {t0, t1, audio: new Audio(), url: ""};
+  player = mine;
+  btn.classList.add("playing"); btn.textContent = "■"; btn.setAttribute("aria-label", "再生を止める");
+  try {
+    const response = await fetch("/api/audio?" + q.toString(), {headers: HEADERS});
+    if (!response.ok) {
+      let msg = response.statusText;
+      try { msg = (await response.json()).error || msg; } catch (e) { /* not JSON */ }
+      throw new Error(msg);
+    }
+    const blob = await response.blob();
+    if (player !== mine) return; // another ▶ meanwhile
+    mine.url = URL.createObjectURL(blob);
+    mine.audio.src = mine.url;
+    mine.audio.addEventListener("ended", () => { if (player === mine) stopPlayer(); });
+    await mine.audio.play();
+  } catch (error) {
+    if (player === mine) stopPlayer();
+    showError(error);
+  }
+}
 function segmentLine(s, textMode, boxId) {
   const [t0, t1] = speechSpan(s);
   const changed = speakerMark(boxId || "", t0, t1, s);
@@ -755,6 +803,7 @@ function segmentLine(s, textMode, boxId) {
     title: changed === "auto" ? "話者を自動で直しました（会議中の振り直し）" : (changed === "user" ? "話者を直しました" : ""),
     "data-t0": String(t0), "data-t1": String(t1), "data-speaker": s.speaker || "", "data-eid": s.engine_speaker || "",
     "data-parts": JSON.stringify([{t0, t1, text: shownText(s, textMode) || ""}])},
+    playButton(s.start, s.end, s.speaker),
     el("span", {class: "time"}, `${clock(s.start)} – ${clock(s.end)}`),
     speakerBadge(s),
     ...textParts(s, textMode, [s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null], spanKey(t0, t1)));
@@ -770,6 +819,7 @@ function turnLine(t, open, textMode, boxId) {
       const [a, b] = speechSpan(p);
       return {t0: a, t1: b, text: shownText(p, textMode) || ""};
     }))},
+    playButton(t.start, t.end, t.speaker),
     el("span", {class: "time"}, `${clock(t.start)} – ${clock(t.end)}`),
     speakerBadge(t),
     ...textParts(t, textMode, [t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
@@ -851,6 +901,8 @@ function bindTranscriptClicks(id) {
     }
     const pen = event.target.closest(".edit-btn");
     if (pen) { event.stopPropagation(); startEdit(box, pen.closest(".seg")); return; }
+    const play = event.target.closest(".play-btn");
+    if (play) { event.stopPropagation(); playClip(box, play); return; }
     pick(event.target.closest(".seg"));
   });
   box.addEventListener("dblclick", (event) => {
@@ -860,6 +912,7 @@ function bindTranscriptClicks(id) {
   });
   box.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return;
+    if (event.target.closest("button")) return; // the line's own buttons (▶, ✎) act by themselves
     const row = event.target.closest(".seg");
     if (!row) return;
     event.preventDefault();
@@ -920,10 +973,7 @@ function patchVoiceprint() {
     notice.className = "muted";
     notice.textContent = "会議の前に 20 秒ほど登録するか、処理中の発話をクリックして名前を付けます。確定した区間は「保留にする」で声紋から外すか、「別の人にする」で付け直せます。";
   }
-  const profiles = vp.profiles || [];
-  $("vp-profiles").textContent = profiles.length
-    ? "登録: " + profiles.map((p) => `${p.name || p.id}（${p.samples} 本 / ${p.seconds} 秒）`).join("、")
-    : "まだ登録がありません（話者あたり合計 20 秒以上を推奨）";
+  renderProfiles(vp.profiles || []);
   if (enrollBusy) return;
   const suggestions = vp.suggestions || [];
   const key = JSON.stringify(suggestions);
@@ -939,6 +989,33 @@ function patchVoiceprint() {
       });
       return b;
     }));
+}
+function renderProfiles(profiles) {
+  const key = JSON.stringify(profiles);
+  if (key === renderProfiles._key) return;
+  renderProfiles._key = key;
+  const box = $("vp-profiles");
+  if (!profiles.length) {
+    box.replaceChildren("まだ登録がありません（話者あたり合計 20 秒以上を推奨）");
+    return;
+  }
+  box.replaceChildren(el("div", {class: "muted"}, `登録 ${profiles.length} 人（暗号化して保存）`),
+    ...profiles.map((p) => {
+      const name = p.name || p.id;
+      const b = el("button", {type: "button", class: "danger small", title: "この人の声紋を DB から完全に消します"}, "抹消");
+      b.addEventListener("click", () => voiceprintDelete(p.id, name));
+      return el("div", {class: "vp-profile"}, el("span", {}, `${name}（${p.samples} 本 / ${p.seconds} 秒）`), b);
+    }));
+}
+async function voiceprintDelete(id, name) {
+  if (!window.confirm(`「${name}」の声紋を抹消します。\n登録した音声の特徴量を DB ファイルからも消し、元に戻せません。`)) return;
+  try {
+    const r = await post("/api/voiceprint/delete", {speaker_id: id});
+    $("vp-enroll-status").textContent = `「${name}」の声紋を抹消しました。`;
+    renderProfiles._key = null;
+    if (r && r.profiles) renderProfiles(r.profiles);
+    await refresh();
+  } catch (error) { showError(error); }
 }
 function applyVoiceprintFile(r) {
   if (!(r && r.file && fileResult)) return;
@@ -1394,7 +1471,7 @@ if ($("tp-input-mode")) $("tp-input-mode").addEventListener("change", async () =
   refresh();
 });
 // 話者ごとのマイク: チャンネルごとの音量と、自動判定の結果
-const INPUT_MODE_LABEL = {separate: "話者ごとのマイク（話者 = チャンネル）", mix: "混合（1 チャンネル）"};
+const INPUT_MODE_LABEL = {separate: "話者ごとのマイク（話者 = チャンネル）", array: "近いマイクの音源分離（話者は声で）", mix: "混合（1 チャンネル）"};
 function renderChannelLevels(levels, input) {
   const box = $("channel-meters");
   if (!box) return;

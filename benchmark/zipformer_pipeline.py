@@ -116,9 +116,23 @@ def voiceprint_available() -> dict[str, Any]:
     return {"ok": True, "reason": None, "backend": "oed"}
 
 
+def _owner_only(path: Any) -> None:
+    """The voiceprint store holds biometric data: readable by its owner only (POSIX)."""
+    if os.name == "nt" or not path:
+        return
+    try:
+        os.chmod(str(path), 0o600)
+    except OSError:
+        pass
+
+
 def default_voiceprint_store(root: Path) -> Path:
-    """Persistent bench profile store (survives meetings and restarts)."""
-    return root / ".cache" / "bench" / "voiceprints.oed"
+    """Persistent bench profile store (survives meetings and restarts): in the
+    user's folder (userdata.py); an older store under ``<root>/.cache/bench``
+    is moved there once."""
+    from whisper_diarization_suite.benchmark.userdata import voiceprint_store
+
+    return voiceprint_store(root)
 
 
 # ---------------------------------------------------------------------------
@@ -258,7 +272,7 @@ _TEXT_ENV = {"seibunka": "ASR_SEIBUNKA", "correction": "ASR_CORRECTION",
 # Multichannel input (docs/MULTICHANNEL_PLAN.md): files with several channels
 # and multichannel microphones. auto = one microphone per speaker is detected
 # (else the channels are mixed, as before); env ASR_INPUT_MODE.
-INPUT_MODES = ("auto", "mix", "separate")
+INPUT_MODES = ("auto", "mix", "separate", "array")
 INPUT_MODE_DEFAULT = "auto"
 
 
@@ -1098,6 +1112,9 @@ class ZipformerRealtimePipeline:
             if st.get("mode") == "separate":
                 warnings.append(f"{pcm.shape[1]} チャンネルを話者ごとのマイクとして文字起こししました"
                                 f"（話者 = チャンネル、docs/MULTICHANNEL_PLAN.md）")
+            elif st.get("mode") == "array":
+                warnings.append(f"{pcm.shape[1]} チャンネルを 1 台の機器の近いマイクとして音源分離してから文字起こししました"
+                                f"（話者は声で判定、docs/MULTICHANNEL_PLAN.md §1e）")
             elif st.get("mode") == "mix":
                 warnings.append(f"{pcm.shape[1]} チャンネルを混合しました（話者ごとのマイクではないと判定:"
                                 f" 音量差 {st.get('level_diff_db', 0):.1f} dB / 到着の差 {st.get('lag_ms', 0):.1f} ms）")
@@ -1520,8 +1537,32 @@ class ZipformerRealtimePipeline:
         if dia is None or not hasattr(dia, "save_store"):
             raise RuntimeError("声紋識別が有効ではありません。")
         path = dia.save_store()
+        _owner_only(path)
         state = self.voiceprint_state()
         state.update(ok=True, saved=str(path))
+        return state
+
+    def delete_voiceprint(self, speaker_id: str) -> dict[str, Any]:
+        """Erase one enrolled speaker (all samples) from the store and the file."""
+        sid = str(speaker_id or "").strip()
+        if not sid:
+            raise RuntimeError("消す話者を選んでください。")
+        dia = self._diarizer()
+        delete = getattr(dia, "delete_profile", None)
+        if callable(delete):
+            try:
+                delete(sid)
+            except RuntimeError as exc:
+                raise RuntimeError(f"声紋を消せませんでした（{sid}）: {exc}") from exc
+        else:
+            store = getattr(dia, "store", None)  # Python / oed (reference path)
+            remove = getattr(store, "delete", None) or getattr(store, "remove", None)
+            if not callable(remove):
+                raise RuntimeError("このエンジンは声紋の削除に対応していません。")
+            remove(sid)
+            self._save_voiceprints_quietly()
+        state = self.voiceprint_state()
+        state.update(ok=True, deleted=sid)
         return state
 
     def _save_voiceprints_quietly(self) -> str | None:
@@ -1530,9 +1571,11 @@ class ZipformerRealtimePipeline:
         if not callable(save):
             return None
         try:
-            return str(save())
+            path = save()
         except Exception:  # noqa: BLE001 — labeling still applied
             return None
+        _owner_only(path)
+        return str(path)
 
     def close(self, timeout: float = 30.0) -> None:
         """Release the engine (parallel finalizer threads, LLM worker)."""

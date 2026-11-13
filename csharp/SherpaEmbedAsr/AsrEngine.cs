@@ -366,6 +366,16 @@ public sealed class AsrEngine : IDisposable
         }
     }
 
+    /// <summary>Erase one enrolled speaker from the (encrypted) voiceprint store at once.</summary>
+    public void DeleteVoiceprint(string speakerId)
+    {
+        ThrowIfDisposed();
+        if (NativeMethods.asr_engine_voiceprint_delete(_handle, speakerId) != 0)
+        {
+            throw new InvalidOperationException($"asr_engine_voiceprint_delete failed: {LastError}");
+        }
+    }
+
     /// <summary>JSON array of enrolled profiles.</summary>
     public string VoiceprintProfiles()
     {

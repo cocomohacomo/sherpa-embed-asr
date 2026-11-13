@@ -101,10 +101,24 @@ else:
 
 
 def _log_path() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_STATE_HOME") or ""
-    root = Path(base) / "sherpa-embed-asr" if base else Path(tempfile.gettempdir()) / "sherpa-embed-asr"
-    root.mkdir(parents=True, exist_ok=True)
-    return root / "bench-web.log"
+    """With the settings in the user folder (userdata.py): %LOCALAPPDATA%\\sherpa-embed-asr on Windows."""
+    try:
+        from whisper_diarization_suite.benchmark.userdata import user_dir
+
+        return user_dir() / "bench-web.log"
+    except Exception:  # noqa: BLE001 - the log must open even if the folder cannot be made
+        root = Path(tempfile.gettempdir()) / "sherpa-embed-asr"
+        root.mkdir(parents=True, exist_ok=True)
+        return root / "bench-web.log"
+
+
+def _env_given(name: str) -> bool:
+    return bool(os.environ.get(name, "").strip())
+
+
+def _saved_bool(settings, key: str):  # noqa: ANN001, ANN202
+    value = settings.get(key) if settings is not None else None
+    return value if isinstance(value, bool) else None
 
 
 def _windowless_output() -> None:
@@ -132,6 +146,15 @@ def _show_error(message: str) -> None:
     print(text, file=sys.stderr, flush=True)
 
 
+def _saved_text_options(settings, explicit: dict[str, bool]) -> dict | None:  # noqa: ANN001
+    """前回画面で選んだテキスト処理（コマンドライン・環境変数で指定した項目は除く）。"""
+    saved = settings.get("text_options") if settings is not None else None
+    if not isinstance(saved, dict):
+        return None
+    out = {k: v for k, v in saved.items() if k in explicit and not explicit[k]}
+    return out or None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="asr-bench",
@@ -143,8 +166,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--asr-device",
         choices=("auto", "GPU", "CPU", "AUTO", "gpu", "cpu"),
-        default="CPU",
-        help="ASR 実行デバイス（既定 CPU。GPU/AUTO は SHERPA_ONNX_OPENVINO=1 時）",
+        default=None,
+        help="ASR 実行デバイス（既定: 前回画面で選んだもの、無ければ CPU。GPU/AUTO は SHERPA_ONNX_OPENVINO=1 時）",
     )
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--windowless", action="store_true",
@@ -193,9 +216,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--correction", action="store_true", help="文脈補正 ON（LFM2.5 で聞き直して選ぶ）")
     parser.add_argument("--session-terms", action="store_true", help="会議の語の再投入 ON（文脈補正を含む）")
     parser.add_argument("--deletion-guard", action="store_true", help="欠落ガード ON（句が消えた確定をデコードし直す）")
+    parser.add_argument("--no-user-settings", action="store_true",
+                        help="ユーザーフォルダの設定（前回の画面の選択）を読まず、保存もしない")
     args = parser.parse_args(argv)
     if args.windowless:
         _windowless_output()
+    # 画面で変えた設定はユーザーフォルダに保存し、次の起動で戻す（userdata.py）。
+    # コマンドライン・環境変数で指定したものはそちらが優先。
+    settings = None
+    if not args.no_user_settings:
+        try:
+            from whisper_diarization_suite.benchmark.userdata import UserSettings
+
+            settings = UserSettings()
+        except Exception as exc:  # noqa: BLE001 - 設定が読めなくても起動する
+            print(f"ユーザーフォルダの設定を使えません: {exc}", file=sys.stderr)
+    text_explicit = {"seibunka": args.no_seibunka or _env_given("ASR_SEIBUNKA"),
+                     "correction": args.correction or _env_given("ASR_CORRECTION"),
+                     "session_terms": args.session_terms or _env_given("ASR_SESSION_TERMS"),
+                     "deletion_guard": args.deletion_guard or _env_given("ASR_DELETION_GUARD"),
+                     "input_mode": _env_given("ASR_INPUT_MODE")}
     # text worker settings → env (zipformer_pipeline.resolve_text_options); the
     # screen can change them later
     if args.no_seibunka:
@@ -205,14 +245,22 @@ def main(argv: list[str] | None = None) -> int:
         if flag:
             os.environ[env] = "1"
 
-    device = str(args.asr_device).upper()
+    saved_device = settings.get("device") if settings is not None else None
+    device = str(args.asr_device or (saved_device if isinstance(saved_device, str) else None) or "CPU").upper()
+    if device not in ("AUTO", "GPU", "CPU"):
+        device = "CPU"
     from zipformer_pipeline import zipformer_pipeline_factory
     from whisper_diarization_suite.benchmark.engine import EngineHost
 
     # ライブラリ仕様に合わせ話者分離は既定 OFF。ON は --diarization か
     # ASR_ENABLE_DIARIZATION=1（ランチャが明示設定した場合を含む）。
     # Web 版だけ話者分離と声紋を既定 ON（--no-diarization で両方 OFF）。
-    if args.no_diarization:
+    dia_explicit = (args.no_diarization or args.diarization or args.voiceprint or args.der_profile
+                    or _env_given("ASR_ENABLE_DIARIZATION"))
+    if not dia_explicit and _saved_bool(settings, "diarization") is not None:
+        enable_dia = bool(_saved_bool(settings, "diarization"))
+        os.environ["ASR_ENABLE_DIARIZATION"] = "1" if enable_dia else "0"
+    elif args.no_diarization:
         enable_dia = False
         os.environ["ASR_ENABLE_DIARIZATION"] = "0"
     elif args.diarization or args.voiceprint or args.der_profile:
@@ -238,16 +286,31 @@ def main(argv: list[str] | None = None) -> int:
     enable_der = bool(args.der_profile) or os.environ.get(
         "ASR_DER_PROFILE", ""
     ).strip().lower() in ("1", "true", "yes", "on")
+    if not dia_explicit and not _env_given("ASR_VOICEPRINT") and _saved_bool(settings, "voiceprint") is not None:
+        enable_vp = bool(_saved_bool(settings, "voiceprint")) and enable_dia
+    if not dia_explicit and not _env_given("ASR_DER_PROFILE") and _saved_bool(settings, "der_profile") is not None:
+        enable_der = bool(_saved_bool(settings, "der_profile")) and enable_dia
     if enable_vp:
         os.environ["ASR_VOICEPRINT"] = "1"
     if enable_der:
         os.environ["ASR_DER_PROFILE"] = "1"
 
+    saved_dict = settings.get("dictionary") if settings is not None else None
     if args.dictionary or args.hotwords_score is not None:
         from zipformer_pipeline import set_dictionary
 
         # Runtime setting: the web / console screens can replace it later.
         set_dictionary(args.dictionary, args.hotwords_score)
+    elif isinstance(saved_dict, dict) and not _env_given("ASR_DICTIONARY"):
+        from zipformer_pipeline import set_dictionary
+
+        score = saved_dict.get("hotwords_score")
+        score = float(score) if isinstance(score, (int, float)) and not isinstance(score, bool) else None
+        path = saved_dict.get("path")
+        if path and Path(str(path)).is_file():
+            set_dictionary(str(path), score)
+        elif saved_dict.get("cleared"):
+            set_dictionary(None, score)
 
     def _factory(
         dev: str,
@@ -273,6 +336,8 @@ def main(argv: list[str] | None = None) -> int:
         voiceprint=enable_vp,
         der_profile=enable_der,
         idle_stop_seconds=float("inf") if args.console else 60.0,
+        text_options=_saved_text_options(settings, text_explicit),
+        settings=settings,
     )
 
     if args.web:

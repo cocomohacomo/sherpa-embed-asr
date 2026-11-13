@@ -4,19 +4,20 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <sstream>
 
 namespace oed {
 namespace {
 
-template <class T> bool Rd(std::ifstream& f, T* v) { return bool(f.read(reinterpret_cast<char*>(v), sizeof(T))); }
-bool RdStr(std::ifstream& f, std::string* s) {
+template <class T> bool Rd(std::istream& f, T* v) { return bool(f.read(reinterpret_cast<char*>(v), sizeof(T))); }
+bool RdStr(std::istream& f, std::string* s) {
   uint32_t n = 0;
   if (!Rd(f, &n) || n > (1u << 24)) return false;
   s->assign(n, '\0');
   return n == 0 || bool(f.read(&(*s)[0], n));
 }
-template <class T> void Wr(std::ofstream& f, T v) { f.write(reinterpret_cast<const char*>(&v), sizeof(T)); }
-void WrStr(std::ofstream& f, const std::string& s) {
+template <class T> void Wr(std::ostream& f, T v) { f.write(reinterpret_cast<const char*>(&v), sizeof(T)); }
+void WrStr(std::ostream& f, const std::string& s) {
   Wr<uint32_t>(f, static_cast<uint32_t>(s.size()));
   f.write(s.data(), static_cast<std::streamsize>(s.size()));
 }
@@ -36,6 +37,15 @@ std::vector<float> L2f(const std::vector<double>& v) {
 
 bool Store::Load(const std::string& path, std::string* err) {
   std::ifstream f(path, std::ios::binary);
+  return Read(f, err);
+}
+
+bool Store::LoadBytes(const std::string& bytes, std::string* err) {
+  std::istringstream f(bytes, std::ios::binary);
+  return Read(f, err);
+}
+
+bool Store::Read(std::istream& f, std::string* err) {
   char magic[8];
   if (!f.read(magic, 8) || std::memcmp(magic, "OEDSTOR2", 8) != 0) return Fail(err, "not an OEDSTOR2 file");
   uint32_t ver = 0, n = 0;
@@ -70,6 +80,16 @@ bool Store::Load(const std::string& path, std::string* err) {
 bool Store::Save(const std::string& path, std::string* err) const {
   std::ofstream f(path, std::ios::binary | std::ios::trunc);
   if (!f) return Fail(err, "cannot open for writing");
+  return Write(f, err);
+}
+
+std::string Store::SaveBytes() const {
+  std::ostringstream f(std::ios::binary);
+  Write(f, nullptr);
+  return f.str();
+}
+
+bool Store::Write(std::ostream& f, std::string* err) const {
   f.write("OEDSTOR2", 8);
   Wr<uint32_t>(f, 2);
   WrStr(f, model_key_);

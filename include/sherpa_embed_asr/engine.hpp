@@ -166,6 +166,7 @@ class Engine {
    * hotwords. Terms added -> *added; -1 when no final overlaps. */
   int32_t EditFinal(double t0, double t1, const char* text, bool learn, std::vector<std::string>* added);
   bool SaveVoiceprint(const std::string& path);
+  bool DeleteVoiceprint(const std::string& speaker_id);
   std::string VoiceprintProfilesJson() const;
   int32_t EnrollSpeaker(const float* samples, int32_t n,
                         const char* speaker_id, const char* display_name);
@@ -317,8 +318,11 @@ class Engine {
   void LimitVadSegment(ChannelState& ch, bool detected);
   bool PushChannel(ChannelState& ch, const float* samples, int32_t num_samples);
   void FlushChannel(ChannelState& ch, double sr);
-  bool SetupChannels(int32_t n_ch);
-  bool PushChannelsAs(bool separate, const float* const* channels, int32_t n_ch, int32_t n);
+  bool SetupChannels(int32_t n_ch, bool xtc);
+  /* mode: 0 mix, 1 separate (a microphone per speaker), 2 array (two
+   * microphones a few cm apart: AuxIVA, then separate with speakers by voice) */
+  bool PushChannelsAs(int mode, const float* const* channels, int32_t n_ch, int32_t n);
+  bool SpeakersByVoice() const;
   bool DecideAutoInput(bool force);
   void GateFrames();
   bool PushGated();

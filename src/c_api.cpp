@@ -613,6 +613,12 @@ ASR_API int asr_engine_voiceprint_save(AsrEngine* engine, const char* path) {
   });
 }
 
+ASR_API int asr_engine_voiceprint_delete(AsrEngine* engine, const char* speaker_id) {
+  if (!engine || !speaker_id || !*speaker_id) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&] { return engine->core.DeleteVoiceprint(speaker_id) ? 0 : -1; });
+}
+
 ASR_API int asr_engine_voiceprint_profiles(const AsrEngine* engine, char* out,
                                            int32_t out_len) {
   if (!engine) return -1;

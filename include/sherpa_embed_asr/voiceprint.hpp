@@ -41,6 +41,10 @@ struct VoiceprintOptions {
   float closed_floor = 0.0f;
   float closed_margin = 0.05f;
   bool closed_center = true; /* compare after removing the mean of the enrolled centroids */
+  /* The store on disk is encrypted (docs/VOICEPRINT_ENCRYPTION.md); false only
+   * as an explicit opt-out. key_file: non-Windows master key (empty = <store>.key). */
+  bool encrypt = true;
+  std::string key_file;
 };
 
 struct VoiceprintSpeaker {
@@ -96,6 +100,7 @@ class IdentifyingClusterer : public OnlineSpeakerClusterer {
                                              std::string* err) override;
   std::string SuggestJson(int32_t k) const override;
   bool SaveVoiceprint(const std::string& path, std::string* err) override;
+  bool DeleteVoiceprint(const std::string& speaker_id, std::string* err) override;
   std::string ProfilesJson() const override;
   int32_t EnrollSpeaker(const float* samples, int32_t n,
                         const std::string& speaker_id,

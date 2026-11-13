@@ -298,6 +298,11 @@ class OnlineSpeakerClusterer {
     if (err) *err = "voiceprint not enabled";
     return false;
   }
+  /** Erase one enrolled speaker from the store (and the file). */
+  virtual bool DeleteVoiceprint(const std::string& /*speaker_id*/, std::string* err) {
+    if (err) *err = "voiceprint not enabled";
+    return false;
+  }
   virtual std::string ProfilesJson() const { return "[]"; }
   /** Pre-enroll from PCM (energy-trimmed 2–6 s windows). Returns the
    *  number of store samples, or -1. */

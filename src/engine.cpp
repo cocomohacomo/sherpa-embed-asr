@@ -361,6 +361,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     vp.pin_identified = impl_->opt.voiceprint_pin_identified;
     vp.link_unverified = impl_->opt.voiceprint_link_unverified;
     vp.create_store = impl_->opt.voiceprint_create_store;
+    vp.encrypt = impl_->opt.voiceprint_encrypt;
+    vp.key_file = impl_->opt.voiceprint_key_file;
     vp.promote_min_sec = impl_->opt.voiceprint_promote_min_sec;
     vp.promote_every_sec = impl_->opt.voiceprint_promote_every_sec;
     vp.closed_set = impl_->opt.voiceprint_closed_set;

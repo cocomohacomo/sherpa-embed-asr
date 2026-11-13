@@ -75,11 +75,12 @@
       <label class="row tp-row" title="docs/MULTICHANNEL_PLAN.md">
         <span><b>複数チャンネルの入力</b>（ファイル・多チャンネルのオーディオインターフェース）
         <select id="tp-input-mode">
-          <option value="auto">自動（話者ごとのマイクなら分ける）</option>
+          <option value="auto">自動（話者ごとのマイク・近いマイクの組を見分ける）</option>
           <option value="separate">話者ごとのマイク（話者 = チャンネル）</option>
+          <option value="array">1 台の機器の 2 本のマイク（音源分離、話者は声で）</option>
           <option value="mix">混合（1 チャンネルにまとめる）</option>
         </select><br>
-        <span class="muted">話者ごとのマイクでは、回り込んだ他人の声を差し引き、本人の声だけをチャンネルごとに文字起こしします。重なった発言も両方取れます。ステレオ録音（1 か所のマイク）は自動で混合になります。</span></span></label>
+        <span class="muted">話者ごとのマイクでは、回り込んだ他人の声を差し引き、本人の声だけをチャンネルごとに文字起こしします。重なった発言も両方取れます。ノート PC・会議用マイクなど 5 cm 以上離れた 2 本のマイクは、自動で音源分離してから文字起こしします（話者分離 ON のとき）。同じ音を 2 チャンネルにしたファイルや 2 cm 程度の近さは混合です。</span></span></label>
       <div id="tp-status" class="muted" style="margin-top:6px">読み込み中…</div>
     </div>
     <div class="panel">

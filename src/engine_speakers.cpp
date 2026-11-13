@@ -97,7 +97,7 @@ int32_t Engine::UnlabelSpeaker(double t0, double t1) {
 }
 
 int32_t Engine::MergeSpeakers(const char* from, const char* into) {
-  if (impl_->separate || !impl_->channel_speakers.Empty()) {
+  if ((impl_->separate && !SpeakersByVoice()) || !impl_->channel_speakers.Empty()) {
     SetLastError("the speakers are the input channels (input_mode=separate): rename them instead");
     return -1;
   }
@@ -118,7 +118,7 @@ int32_t Engine::MergeSpeakers(const char* from, const char* into) {
 }
 
 int32_t Engine::MoveSegment(double t0, double t1, const char* speaker_id, std::string* new_id) {
-  if (impl_->separate || !impl_->channel_speakers.Empty()) {
+  if ((impl_->separate && !SpeakersByVoice()) || !impl_->channel_speakers.Empty()) {
     SetLastError("the speakers are the input channels (input_mode=separate): rename them instead");
     return -1;
   }
@@ -191,6 +191,20 @@ bool Engine::SaveVoiceprint(const std::string& path) {
   std::string err;
   if (!diarizer_->SaveVoiceprint(path, &err)) {
     SetLastError(err.empty() ? "voiceprint save failed" : err);
+    return false;
+  }
+  return true;
+}
+
+bool Engine::DeleteVoiceprint(const std::string& speaker_id) {
+  if (!diarizer_) {
+    SetLastError("diarization off");
+    return false;
+  }
+  auto lock = WorkLock();
+  std::string err;
+  if (!diarizer_->DeleteVoiceprint(speaker_id, &err)) {
+    SetLastError(err.empty() ? "voiceprint delete failed" : err);
     return false;
   }
   return true;

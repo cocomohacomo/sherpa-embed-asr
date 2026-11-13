@@ -35,6 +35,11 @@ for _name in list(sys.modules):
 
 os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
+# Settings / voiceprint store go to the user's folder (userdata.py): never the
+# developer's real one from the tests.
+import tempfile  # noqa: E402
+
+os.environ["SHERPA_EMBED_ASR_USER_DIR"] = tempfile.mkdtemp(prefix="sea-bench-user-")
 
 
 import pytest  # noqa: E402
@@ -42,7 +47,8 @@ import pytest  # noqa: E402
 # asr_bench.main() and the GUI set these process-wide (e.g. ASR_VOICEPRINT=1
 # with --voiceprint); without a reset a later test that relies on the
 # defaults saw diarization forced on, depending on test order.
-_ENGINE_ENV = ("ASR_VOICEPRINT", "ASR_ENABLE_DIARIZATION", "ASR_DER_PROFILE", "ASR_ENGINE", "ASR_CONFIG")
+_ENGINE_ENV = ("ASR_VOICEPRINT", "ASR_ENABLE_DIARIZATION", "ASR_DER_PROFILE", "ASR_ENGINE", "ASR_CONFIG",
+               "ASR_SEIBUNKA", "ASR_CORRECTION", "ASR_SESSION_TERMS", "ASR_DELETION_GUARD")
 
 
 @pytest.fixture(autouse=True)

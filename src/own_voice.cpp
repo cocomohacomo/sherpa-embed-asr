@@ -5,6 +5,7 @@
 #include "own_voice.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace sherpa_embed_asr {
 
@@ -23,31 +24,41 @@ void OwnVoiceDetector::Init(int32_t channels, int32_t env_frames, int32_t frames
   leak_pos_.assign(C, std::vector<size_t>(C, 0));
 }
 
-void OwnVoiceDetector::Update(const float* db, float margin_db, uint8_t* own, uint8_t* explained) {
+void OwnVoiceDetector::Update(const float* raw_db, float margin_db, uint8_t* own, uint8_t* explained) {
   const size_t C = static_cast<size_t>(C_);
   const size_t floor_len = static_cast<size_t>(fps_) * 10;
+  /* the noise floor from the raw levels; the decisions on the levels above it
+   * (power minus the floor's power): in a room with fans / air conditioning
+   * the raw level of quiet speech is mostly noise */
+  std::vector<float>& db = clean_;
+  db.resize(C);
   for (size_t k = 0; k < C; ++k) {
-    recent_[k][static_cast<size_t>(frames_ % env_)] = db[k];
-    recent_max_[k] = *std::max_element(recent_[k].begin(), recent_[k].end());
     auto& fh = floor_hist_[k];
-    if (fh.size() < floor_len) fh.push_back(db[k]);
-    else fh[static_cast<size_t>(frames_ % static_cast<int64_t>(floor_len))] = db[k];
+    if (fh.size() < floor_len) fh.push_back(raw_db[k]);
+    else fh[static_cast<size_t>(frames_ % static_cast<int64_t>(floor_len))] = raw_db[k];
     if (frames_ % 25 == 0 || fh.size() < 25) {
       std::vector<float> v = fh;
       std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 10), v.end());
       floor_[k] = v[v.size() / 10];
     }
+    const double excess = std::pow(10.0, raw_db[k] / 10.0) - std::pow(10.0, floor_[k] / 10.0);
+    db[k] = static_cast<float>(10.0 * std::log10(std::max(excess, 1e-12)));
+    recent_[k][static_cast<size_t>(frames_ % env_)] = db[k];
+    recent_max_[k] = *std::max_element(recent_[k].begin(), recent_[k].end());
   }
   /* leak learning: the loudest channel, clearly speaking -> what the others hear of it */
   constexpr size_t kLeakHist = 2000;
   size_t top = 0;
   for (size_t k = 1; k < C; ++k)
     if (db[k] > db[top]) top = k;
-  if (db[top] > floor_[top] + 25.f) {
+  if (db[top] > floor_[top] + kLearnDb) {
     for (size_t k = 0; k < C; ++k) {
       if (k == top) continue;
       auto& v = leak_samples_[k][top];
-      const float d = std::min(0.f, db[k] - db[top]);
+      /* a leak buried in channel k's noise is at most its floor: learned as
+       * such, the gate then asks k's own voice to stand out of its noise */
+      const float heard = db[k] > floor_[k] + 3.f ? db[k] : floor_[k];
+      const float d = std::min(0.f, heard - db[top]);
       if (v.size() < kLeakHist) {
         v.push_back(d);
       } else {
@@ -66,7 +77,7 @@ void OwnVoiceDetector::Update(const float* db, float margin_db, uint8_t* own, ui
     float expect = -120.f; /* the others' voices as heard in channel k */
     for (size_t j = 0; j < C; ++j)
       if (j != k) expect = std::max(expect, recent_max_[j] + leak_[k][j]);
-    own[k] = (db[k] >= expect + margin_db && db[k] > floor_[k] + 15.f) ? 1 : 0;
+    own[k] = (db[k] >= expect + margin_db && db[k] > floor_[k] + kOwnDb) ? 1 : 0;
     if (explained) explained[k] = db[k] <= expect + 3.f ? 1 : 0;
   }
   ++frames_;

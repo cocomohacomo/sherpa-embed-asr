@@ -150,6 +150,8 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `voiceprint.closed_margin` | — | voiceprint_closed_margin | `0.05` |
 | `voiceprint.closed_center` | — | voiceprint_closed_center | `true` |
 | `voiceprint.create_store` | voiceprint_create_store | voiceprint_create_store | `true` |
+| `voiceprint.encrypt` | — | voiceprint_encrypt | `true` |
+| `voiceprint.key_file` | — | voiceprint_key_file | `""` |
 | `polish_level` | polish_level | AsrConfig.polish_level | `off` |
 | `polish_residency` / `polish.residency` | polish_residency | polish_residency | `lazy_unload` |
 | `emit_partials` | emit_partials | emit_partials | `true` |
@@ -232,6 +234,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `input.channel_min_share` | — | channel_min_share | `0.2` |
 | `input.channel_xtc` | — | channel_xtc | `true` |
 | `input.channel_diarization` | — | channel_diarization | `false` |
+| `input.auto_array` | — | input_auto_array | `true` |
 | `input.channel_speakers` | — | channel_speakers | `""` |
 | `audio.notch` | — | audio_notch | `false` |
 | `correction.lm` | — | correction_lm | `ngram` |

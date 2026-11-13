@@ -93,6 +93,9 @@ add_library(sherpa_embed_asr SHARED
   src/campplus_trunk.cpp
   src/voiceprint.cpp
   src/voiceprint_bundle.cpp
+  src/secure_store.cpp
+  src/aux_iva.cpp
+  src/fft.cpp
   src/segmentation.cpp
   src/turns.cpp
   src/textpost.cpp
@@ -122,6 +125,20 @@ target_include_directories(sherpa_embed_asr
 )
 target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_BUILD
   SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}")
+
+# Encrypted voiceprint store (docs/VOICEPRINT_ENCRYPTION.md): Windows uses CNG +
+# DPAPI (bcrypt/crypt32, linked below); elsewhere OpenSSL libcrypto. Without it the library still
+# builds, but refuses to save a voiceprint store unless voiceprint_encrypt=0.
+if(NOT WIN32)
+  find_package(OpenSSL COMPONENTS Crypto)
+  if(OpenSSL_FOUND)
+    target_link_libraries(sherpa_embed_asr PRIVATE OpenSSL::Crypto)
+    target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_OPENSSL=1)
+    message(STATUS "Voiceprint store encryption: OpenSSL ${OPENSSL_VERSION}")
+  else()
+    message(WARNING "Voiceprint store encryption: OFF (OpenSSL libcrypto not found); voiceprints cannot be saved")
+  endif()
+endif()
 if(MSVC)
   set_source_files_properties(
     third_party/oed/src/decision.cpp
@@ -237,8 +254,15 @@ endif()
 
 # Model-free C++ unit tests (smoke CI; ctest).
 # Internal functions are not exported from the DLL: compile them in.
-add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/lfm_scorer.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp)
-target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include "${CMAKE_CURRENT_BINARY_DIR}/generated")
+add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/lfm_scorer.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
+  src/secure_store.cpp src/aux_iva.cpp src/fft.cpp third_party/oed/src/store.cpp)
+target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include third_party/oed/include "${CMAKE_CURRENT_BINARY_DIR}/generated")
+if(OpenSSL_FOUND)
+  target_link_libraries(sherpa_embed_asr_unit_tests PRIVATE OpenSSL::Crypto)
+  target_compile_definitions(sherpa_embed_asr_unit_tests PRIVATE SHERPA_EMBED_ASR_HAS_OPENSSL=1)
+elseif(WIN32)
+  target_link_libraries(sherpa_embed_asr_unit_tests PRIVATE bcrypt crypt32)
+endif()
 enable_testing()
 add_test(NAME unit_tests COMMAND sherpa_embed_asr_unit_tests)
 
@@ -281,7 +305,7 @@ endif()
 if(WIN32)
   # MinGW ignores MSVC `#pragma comment(lib, ...)`; link WinHTTP / Winsock
   # explicitly for polish.cpp (llama-server HTTP client).
-  target_link_libraries(sherpa_embed_asr PRIVATE ws2_32)
+  target_link_libraries(sherpa_embed_asr PRIVATE ws2_32 bcrypt crypt32)  # bcrypt/crypt32: encrypted voiceprint store (CNG AES-GCM + DPAPI)
   if(MINGW)
     # Append after objects so -Bstatic wins over the earlier -Bdynamic from
     # toolchain INIT flags; avoids a runtime dep on libwinpthread-1.dll.
@@ -291,6 +315,7 @@ if(WIN32)
 elseif(UNIX)
   target_link_libraries(sherpa_embed_asr PRIVATE ${CMAKE_DL_LIBS})
 endif()
+
 
 install(TARGETS sherpa_embed_asr EXPORT sherpa_embed_asrTargets
   RUNTIME DESTINATION bin

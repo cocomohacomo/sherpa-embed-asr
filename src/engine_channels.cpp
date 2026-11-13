@@ -58,9 +58,15 @@ int32_t AnalyzeInput(const std::vector<std::vector<float>>& x, double* gap_db, d
   std::vector<float> v = mx;
   std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 10), v.end());
   const float floor = v[v.size() / 10];
+  /* speech: the level above the noise floor (power minus the floor's) at
+   * least 6 dB over the floor -- a fan or air conditioning must not hide it
+   * (docs/MULTICHANNEL_PLAN.md §1d) */
+  const double floor_p = std::pow(10.0, floor / 10.0);
   std::vector<int32_t> speech;
-  for (int32_t f = 0; f < frames; ++f)
-    if (mx[static_cast<size_t>(f)] > floor + 15.f && mx[static_cast<size_t>(f)] > -60.f) speech.push_back(f);
+  for (int32_t f = 0; f < frames; ++f) {
+    const double excess = std::pow(10.0, mx[static_cast<size_t>(f)] / 10.0) - floor_p;
+    if (excess > floor_p * std::pow(10.0, 0.6) && mx[static_cast<size_t>(f)] > -60.f) speech.push_back(f);
+  }
   if (speech.empty()) return 0;
   std::vector<float> gaps;
   std::vector<std::pair<size_t, size_t>> top2;
@@ -167,7 +173,7 @@ bool Engine::Impl::InitChannel(ChannelState& c) {
   return true;
 }
 
-bool Engine::SetupChannels(int32_t n_ch) {
+bool Engine::SetupChannels(int32_t n_ch, bool xtc) {
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   const std::vector<std::string> names = SplitSpeakers(impl_->opt.channel_speakers);
   while (static_cast<int32_t>(impl_->channels.size()) < n_ch) {
@@ -189,7 +195,7 @@ bool Engine::SetupChannels(int32_t n_ch) {
   impl_->gated.assign(static_cast<size_t>(n_ch), {});
   impl_->xtc_out.assign(static_cast<size_t>(n_ch), {});
   impl_->gate_det.Init(n_ch, ChannelGate::kEnvFrames, 100);
-  if (impl_->opt.channel_xtc) impl_->xtc.Init(n_ch, 32, 0.3f, static_cast<float>(impl_->opt.channel_gate_db));
+  if (xtc) impl_->xtc.Init(n_ch, 32, 0.3f, static_cast<float>(impl_->opt.channel_gate_db));
   else impl_->xtc = CrosstalkCanceller{};
   impl_->separate = true;
   return true;
@@ -220,9 +226,8 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
       impl_->auto_buf[static_cast<size_t>(k)].insert(impl_->auto_buf[static_cast<size_t>(k)].end(), channels[k], channels[k] + n);
     return DecideAutoInput(false);
   }
-  const bool separate = impl_->opt.input_mode == "separate" ||
-                        (impl_->opt.input_mode == "auto" && impl_->auto_mode == "separate");
-  return PushChannelsAs(separate, channels, n_ch, n);
+  const std::string& m = impl_->opt.input_mode == "auto" ? impl_->auto_mode : impl_->opt.input_mode;
+  return PushChannelsAs(m == "separate" ? 1 : (m == "array" ? 2 : 0), channels, n_ch, n);
 }
 
 /* input_mode=auto: decide once ~3 s of speech (or 20 s of input, or a
@@ -242,10 +247,18 @@ bool Engine::DecideAutoInput(bool force) {
    * or a laptop: under 0.9 ms), or much louder and unrelated (reverberant
    * leak). Unsure: mix (scripts: docs/MULTICHANNEL_PLAN.md stage 3). */
   const bool separate = speech >= 60 && ((gap >= 4.0 && lag >= 1.5) || (gap >= 6.0 && coh < 0.2));
-  impl_->auto_mode = separate ? "separate" : "mix";
+  /* two microphones of one device, about 5 to 30 cm apart: the voices are
+   * not apart in level, but the pair is far from one signal (coherence
+   * 200-3000 Hz: 0.35-0.70; 2 cm 0.87-0.93, where separating made it worse;
+   * a channel copied to both sides ~1). Separated by AuxIVA when the
+   * speakers can be told by voice (diarization on); else the mean (§1e). */
+  const bool array = !separate && speech >= 60 && impl_->auto_buf.size() == 2 && coh < 0.8 &&
+                     impl_->opt.input_auto_array && diarizer_;
+  const int mode = separate ? 1 : (array ? 2 : 0);
+  impl_->auto_mode = separate ? "separate" : (array ? "array" : "mix");
   {
     std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
-    impl_->input_mode_used = separate ? "separate" : "mix";
+    impl_->input_mode_used = separate ? "separate" : (array ? "array" : "mix");
     impl_->input_level_diff_db = gap;
     impl_->input_coherence = coh;
     impl_->input_lag_ms = lag;
@@ -263,18 +276,20 @@ bool Engine::DecideAutoInput(bool force) {
   for (int32_t i = 0; i < total; i += 1600) {
     std::vector<const float*> p(ptr);
     for (auto& q : p) q += i;
-    if (!PushChannelsAs(separate, p.data(), n_ch, std::min(1600, total - i))) return false;
+    if (!PushChannelsAs(mode, p.data(), n_ch, std::min(1600, total - i))) return false;
   }
   return true;
 }
 
-bool Engine::PushChannelsAs(bool separate, const float* const* channels, int32_t n_ch, int32_t n) {
+bool Engine::PushChannelsAs(int mode, const float* const* channels, int32_t n_ch, int32_t n) {
+  /* array needs two channels and speakers by voice; otherwise today's mean */
+  if (mode == 2 && (n_ch != 2 || !diarizer_)) mode = 0;
   {
     std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
     impl_->input_channels = n_ch;
-    if (impl_->opt.input_mode != "auto") impl_->input_mode_used = separate ? "separate" : "mix";
+    if (impl_->opt.input_mode != "auto") impl_->input_mode_used = mode == 1 ? "separate" : (mode == 2 ? "array" : "mix");
   }
-  if (!separate) {
+  if (mode == 0) {
     /* mix: the channels' mean, today's single-channel path */
     impl_->mix_buf.assign(static_cast<size_t>(n), 0.f);
     const float w = 1.f / static_cast<float>(n_ch);
@@ -296,14 +311,28 @@ bool Engine::PushChannelsAs(bool separate, const float* const* channels, int32_t
       SetLastError("PushChannels: the stream started with push_pcm; reset or flush first");
       return false;
     }
-    if (!SetupChannels(n_ch)) return false;
+    if (!SetupChannels(n_ch, mode == 1 && impl_->opt.channel_xtc)) return false;
+    if (mode == 2) {
+      impl_->iva.Init();
+      impl_->iva_out.assign(2, {});
+      impl_->by_voice = true;
+    }
   } else if (static_cast<int32_t>(impl_->gated.size()) != n_ch) {
     SetLastError("PushChannels: the channel count changed (" + std::to_string(impl_->gated.size()) + " -> " +
                  std::to_string(n_ch) + "); reset first");
     return false;
   }
   if (!stream_open_) OpenStream(n);
-  if (impl_->xtc.Active()) {
+  if (impl_->iva.Active()) {
+    /* array: demix first; the gate then keeps each output to what stands out in it */
+    impl_->iva.Push(channels, n, &impl_->iva_out);
+    for (int32_t k = 0; k < 2; ++k) {
+      auto& p = impl_->Ch(static_cast<size_t>(k)).gate.pending;
+      auto& o = impl_->iva_out[static_cast<size_t>(k)];
+      p.insert(p.end(), o.begin(), o.end());
+      o.clear();
+    }
+  } else if (impl_->xtc.Active()) {
     /* cross-talk cancellation first: the gate then sees far less leak */
     impl_->xtc.Push(channels, n, &impl_->xtc_out);
     for (int32_t k = 0; k < n_ch; ++k) {
@@ -336,6 +365,18 @@ bool Engine::PushGated() {
 /* Flush: the canceller's held tail through the gate (the rest of a frame
  * is pushed by FlushChannel). */
 void Engine::FlushChannelInput() {
+  if (impl_->separate && impl_->iva.Active()) {
+    impl_->iva.Flush(&impl_->iva_out);
+    for (size_t k = 0; k < impl_->gated.size() && k < impl_->iva_out.size(); ++k) {
+      auto& p = impl_->Ch(k).gate.pending;
+      auto& o = impl_->iva_out[k];
+      p.insert(p.end(), o.begin(), o.end());
+      o.clear();
+    }
+    GateFrames();
+    PushGated();
+    return;
+  }
   if (!impl_->separate || !impl_->xtc.Active()) return;
   impl_->xtc.Flush(&impl_->xtc_out);
   for (size_t k = 0; k < impl_->gated.size(); ++k) {

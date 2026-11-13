@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "fft.hpp"
 #include "own_voice.hpp"
 
 namespace sherpa_embed_asr {
@@ -53,15 +54,21 @@ class CrosstalkCanceller {
   std::vector<std::vector<float>> in_buf_;  /* last kN input samples per channel */
   std::vector<std::vector<float>> pending_; /* input not yet a full hop */
   std::vector<std::vector<float>> ola_;     /* overlap-add accumulator per channel (kN) */
-  /* X history: [channel][tap][bin], newest at hist_pos_ */
-  std::vector<std::vector<std::vector<std::complex<float>>>> hist_;
+  /* X history, real and imaginary parts apart (vectorizable loops):
+   * [(channel * taps + tap) * kBins + bin], newest tap at hist_pos_ */
+  std::vector<float> hre_, him_;
   int32_t hist_pos_ = 0;
-  /* W: [target][ref index][tap][bin] */
-  std::vector<std::vector<std::vector<std::vector<std::complex<float>>>>> w_;
+  /* W: [((target * (C-1) + ref index) * taps + tap) * kBins + bin] */
+  std::vector<float> wre_, wim_;
+  /* per hop: each reference's power over the taps (NLMS step), the error */
+  std::vector<float> pow_, ere_, eim_, db_;
+  std::vector<uint8_t> own_flag_, explained_;
   OwnVoiceDetector own_; /* adaptation guard on the raw levels per hop */
   int64_t hops_ = 0;
   int32_t skip_ = 0; /* warm-up output samples still to drop */
-  std::vector<std::complex<float>> fft_;
+  RealFft rfft_{kN};
+  std::vector<float> tbuf_ = std::vector<float>(kN);
+  std::vector<std::complex<float>> spec_ = std::vector<std::complex<float>>(kBins);
 };
 
 }  // namespace sherpa_embed_asr

@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures as cf
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -64,7 +65,7 @@ def array_signals(spks, tracks, spacing: float, seed: int):
             tail -= tracks[s]  # independent diffuse part only (direct removed)
             out[i] += direct + 0.6 * tail / max(1.0, np.linalg.norm(pos[s] - mics[i]))
     for i in range(2):
-        out[i] += rng.standard_normal(T) * 10 ** (-65 / 20)
+        out[i] += mc.room_noise(rng, T, mc.NOISE_DB)
     return [o.astype(np.float32) for o in out], true_lag, pos, mics
 
 
@@ -87,7 +88,8 @@ def kmeans1d(x: np.ndarray, k: int, iters: int = 50) -> np.ndarray:
 
 
 def job(args) -> list[dict]:
-    seed, spacing = args
+    seed, spacing, noise = args
+    mc.NOISE_DB = noise
     from sherpa_embed_asr.meeting_eval import apply_relabel
 
     clips = mc.load_clips()
@@ -101,6 +103,13 @@ def job(args) -> list[dict]:
     fs = [(e, apply_relabel(e["speech_t0"], e["speech_t1"], e.get("spk_id") or "?", rel)) for e in f]
     hyp = [(a, b, apply_relabel(a, b, k, rel)) for a, b, k in ht]
     rows.append({"method": "cam", "spacing": spacing, **mc.score(ref, fs, hyp, T / SR)})
+    # input_mode=mix today: the two microphones' mean
+    f, ht, rel = mc.run_engine(((x[0] + x[1]) * 0.5).astype(np.float32), True)
+    fs = [(e, apply_relabel(e["speech_t0"], e["speech_t1"], e.get("spk_id") or "?", rel)) for e in f]
+    hyp = [(a, b, apply_relabel(a, b, k, rel)) for a, b, k in ht]
+    rows.append({"method": "mean", "spacing": spacing, **mc.score(ref, fs, hyp, T / SR)})
+    if os.environ.get("SIM_ONLY_MIX"):
+        return rows
     # direction only (oracle speaker count)
     f, _, _ = mc.run_engine(x[0], False)
     max_lag = int(np.ceil(spacing / C * SR)) + 2
@@ -144,10 +153,11 @@ def main() -> int:
     ap.add_argument("--meetings", type=int, default=6)
     ap.add_argument("--spacings", default="0.1,0.3,1.0")
     ap.add_argument("--jobs", type=int, default=3)
+    ap.add_argument("--noise-db", type=float, default=-65.0)
     ap.add_argument("--out", type=Path, default=REPO / ".cache/eval_gate/direction.json")
     a = ap.parse_args()
     sp = [float(v) for v in a.spacings.split(",")]
-    jobs = [(1000 + i, s) for i in range(a.meetings) for s in sp]
+    jobs = [(1000 + i, s, a.noise_db) for i in range(a.meetings) for s in sp]
     rows: list[dict] = []
     with cf.ProcessPoolExecutor(a.jobs) as ex:
         for r in ex.map(job, jobs):
@@ -155,7 +165,7 @@ def main() -> int:
     a.out.write_text(json.dumps(rows, indent=0), encoding="utf-8")
     print(f"{'spacing':>7} {'method':6} {'cpCER':>7} {'overlap CER':>11} {'DER':>6} {'beam dB':>8} {'min lag gap (samples)':>22}")
     for s in sp:
-        for m in ("cam", "tdoa", "bf"):
+        for m in ("cam", "mean", "tdoa", "bf"):
             R = [r for r in rows if r["method"] == m and r["spacing"] == s]
             ch = sum(r["chars"] for r in R)
             oc = sum(r["ov_chars"] for r in R) or 1
