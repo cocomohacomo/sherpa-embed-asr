@@ -257,6 +257,8 @@ class EngineHost:
         self._released: bool | None = None
         self._close_lock = threading.Lock()  # close() を同時に 2 回走らせない
         self._temp = Path(tempfile.mkdtemp(prefix="wds-benchmark-"))
+        # 確定文の ▶ 再生に使う 16 kHz の WAV（file: 直近のファイル、live: 直近のリアルタイム）
+        self._playback: dict[str, Path | None] = {"file": None, "live": None}
         self._watchdog = threading.Thread(target=self._watch, name="wds-bench-watchdog", daemon=True)
         self._watchdog.start()
 
@@ -692,6 +694,8 @@ class EngineHost:
 
     def _run_file(self, pipeline: RealtimePipeline, job: _FileJob, path: Path, remove: bool = True) -> None:
         started_at = _now()
+        play = threading.Thread(target=self._prepare_file_playback, args=(path,), name="wds-bench-play", daemon=True)
+        play.start()
         try:
             transcribe = pipeline.transcribe_file
 
@@ -721,6 +725,7 @@ class EngineHost:
                 )
             return
         finally:
+            play.join()  # 再生用の WAV を作り終えてから元のファイルを消す
             if remove:
                 path.unlink(missing_ok=True)
         stats = pipeline.stats
@@ -750,6 +755,36 @@ class EngineHost:
             }
             _attach_identification(job.run, result.segments)
             self._runs.append(job.run)
+
+    # --- 確定文の再生（▶） ---------------------------------------------------------
+
+    def _prepare_file_playback(self, path: Path) -> None:
+        """ファイルを 16 kHz・16 bit の WAV にして一時フォルダに置く（文字起こしと並行）。"""
+        with self._lock:
+            self._playback["file"] = None
+        dest = self._temp / "play-file.wav"
+        try:
+            pcm = _load_16k(path)
+            write_wav(dest, pcm)
+        except Exception as exc:  # noqa: BLE001 - 再生できないだけ
+            logging.getLogger(__name__).info("playback audio not prepared: %s", exc)
+            return
+        with self._lock:
+            self._playback["file"] = dest
+
+    def audio_clip(self, source: str, t0: float, t1: float, channel: int | None = None) -> bytes:
+        """``[t0, t1]`` 秒の音声（WAV、16 kHz モノラル）。``channel`` は話者ごとのマイクの番号。"""
+        if source not in ("file", "live"):
+            raise ValueError("source は file か live です。")
+        if not (math.isfinite(t0) and math.isfinite(t1)) or t1 <= t0 or t0 < 0:
+            raise ValueError("再生する区間が正しくありません。")
+        if t1 - t0 > 600:
+            raise ValueError("再生は 10 分までです。")
+        with self._lock:
+            path = self._playback.get(source)
+        if path is None or not Path(path).is_file():
+            raise BusyError("この結果の音声はありません（ファイルは読み込み中か、リアルタイムは開始前です）。")
+        return wav_clip(Path(path), t0, t1, channel)
 
     def _running_file(self) -> _FileJob:
         job = self._file
@@ -993,6 +1028,20 @@ class EngineHost:
                 result["file"] = self._file_voiceprint_payload(run)
         return result
 
+    def delete_voiceprint(self, speaker_id: str) -> dict[str, Any]:
+        """登録した声紋を 1 人分だけ抹消する（DB ファイルからもすぐ消す）。"""
+        with self._lock:
+            pipeline = self._ready_pipeline()
+            delete = getattr(pipeline, "delete_voiceprint", None)
+            if not callable(delete):
+                raise BusyError("声紋の削除に対応していません。")
+        try:
+            result = delete(speaker_id)
+        except RuntimeError as exc:
+            raise BusyError(str(exc)) from exc
+        self._event("voiceprint_delete", f"声紋を抹消しました（{speaker_id}）", "benchmark")
+        return result
+
     def save_voiceprints(self) -> dict[str, Any]:
         """Persist enrolled voiceprints to disk."""
         with self._lock:
@@ -1134,7 +1183,8 @@ class EngineHost:
                 pipeline,
                 device=device,
                 channels=channels,
-                record_path=None if record_dir is None else record_dir / "mic.wav",
+                # 確定文の ▶ 再生用に、録音しないときも一時フォルダに残す（終了時に消す）
+                record_path=self._temp / "play-live.wav" if record_dir is None else record_dir / "mic.wav",
                 journal_path=None if record_dir is None else record_dir / "mic.jsonl",
                 on_segment=lambda segment: self._live_segment(holder, segment),
                 on_capture_lost=lambda reason: self._event("capture_lost", reason, "capture"),
@@ -1146,6 +1196,7 @@ class EngineHost:
             )
             transcriber.start()  # 開けなければ CaptureError（HTTP で 400 にする）
             live = _Live(transcriber, device, _now(), record_dir=record_dir)
+            self._playback["live"] = self._temp / "play-live.wav" if record_dir is None else record_dir / "mic.wav"
             holder["live"] = live
             self._live = live
             self._last_seen = time.monotonic()
@@ -1768,3 +1819,90 @@ def _run_summary(run: dict[str, Any]) -> dict[str, Any]:
     """画面の一覧用（本文と区間と時系列を除く）。"""
     return {key: value for key, value in run.items() if key not in ("segments", "turns", "text", "timeline")}
 
+
+# --- 再生用の WAV --------------------------------------------------------------
+
+def _load_16k(path: Path):  # noqa: ANN202
+    """16 kHz の PCM（モノラル (n,) か (n, C)）。"""
+    try:
+        from zipformer_pipeline import load_audio_channels_16k
+    except ImportError:
+        import soundfile as sf
+
+        data, sr = sf.read(str(path), dtype="float32", always_2d=False)
+        if sr != 16000:
+            raise ValueError(f"16 kHz 以外（{sr} Hz）は再生用に変換できません") from None
+        return data
+    pcm, _meta = load_audio_channels_16k(path)
+    return pcm
+
+
+def write_wav(path: Path, pcm) -> None:  # noqa: ANN001
+    import wave
+
+    import numpy as np
+
+    x = np.asarray(pcm, dtype=np.float32)
+    channels = 1 if x.ndim == 1 else int(x.shape[1])
+    tmp = path.with_suffix(".tmp")
+    with wave.open(str(tmp), "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes((np.clip(x, -1.0, 1.0) * 32767).astype("<i2").tobytes())
+    os.replace(tmp, path)
+
+
+def wav_clip(path: Path, t0: float, t1: float, channel: int | None = None, pad: float = 0.15) -> bytes:
+    """16 bit PCM の WAV から ``[t0 - pad, t1 + pad]`` を切り出してモノラルの WAV で返す。
+
+    書き込み中（リアルタイム）のファイルも読めるよう、ヘッダの長さではなく
+    ファイルの大きさから読める範囲を決める。"""
+    import io
+    import struct
+    import wave
+
+    import numpy as np
+
+    with open(path, "rb") as f:
+        head = f.read(12)
+        if len(head) < 12 or head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+            raise ValueError("再生用の音声が壊れています。")
+        channels = rate = bits = 0
+        data_at = -1
+        while True:
+            hdr = f.read(8)
+            if len(hdr) < 8:
+                break
+            cid, size = hdr[:4], struct.unpack("<I", hdr[4:])[0]
+            if cid == b"fmt ":
+                fmt = f.read(size)
+                channels, rate = struct.unpack("<HI", fmt[2:8])
+                bits = struct.unpack("<H", fmt[14:16])[0]
+            elif cid == b"data":
+                data_at = f.tell()
+                break
+            else:
+                f.seek(size + (size & 1), 1)
+        if data_at < 0 or bits != 16 or channels < 1 or rate <= 0:
+            raise ValueError("再生用の音声が壊れています。")
+        frame = 2 * channels
+        total = (os.path.getsize(path) - data_at) // frame
+        a = max(0, int((t0 - pad) * rate))
+        b = min(total, int((t1 + pad) * rate))
+        if b <= a:
+            raise BusyError("この区間の音声はまだありません。")
+        f.seek(data_at + a * frame)
+        raw = f.read((b - a) * frame)
+    x = np.frombuffer(raw[: len(raw) // frame * frame], dtype="<i2").reshape(-1, channels)
+    if channel is not None and 0 <= channel < channels:
+        mono = x[:, channel].astype(np.int16)
+    else:
+        mono = x.mean(axis=1).astype(np.int16)
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(mono.astype("<i2").tobytes())
+    return out.getvalue()

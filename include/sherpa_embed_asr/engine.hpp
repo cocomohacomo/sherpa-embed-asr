@@ -166,6 +166,7 @@ class Engine {
    * hotwords. Terms added -> *added; -1 when no final overlaps. */
   int32_t EditFinal(double t0, double t1, const char* text, bool learn, std::vector<std::string>* added);
   bool SaveVoiceprint(const std::string& path);
+  bool DeleteVoiceprint(const std::string& speaker_id);
   std::string VoiceprintProfilesJson() const;
   int32_t EnrollSpeaker(const float* samples, int32_t n,
                         const char* speaker_id, const char* display_name);

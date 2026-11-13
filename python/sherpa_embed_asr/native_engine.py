@@ -266,6 +266,9 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_engine_voiceprint_suggest.restype = ctypes.c_int
         lib.asr_engine_voiceprint_save.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         lib.asr_engine_voiceprint_save.restype = ctypes.c_int
+        if hasattr(lib, "asr_engine_voiceprint_delete"):
+            lib.asr_engine_voiceprint_delete.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+            lib.asr_engine_voiceprint_delete.restype = ctypes.c_int
         lib.asr_engine_voiceprint_profiles.argtypes = [
             ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32,
         ]
@@ -392,6 +395,9 @@ class _NativeVoiceprintDiarizer(_NativeDiarizer):
 
     def save_store(self, path: Optional[str] = None) -> str:
         return self._owner.save_voiceprint(path)
+
+    def delete_profile(self, speaker_id: str) -> None:
+        self._owner.delete_voiceprint(speaker_id)
 
     def enroll(
         self,
@@ -962,6 +968,15 @@ class NativeStreamingAsr:
             "voiceprint_save",
         )
         return path or str(getattr(self.config, "voiceprint_store", "") or "")
+
+    def delete_voiceprint(self, speaker_id: str) -> None:
+        """Erase one enrolled speaker from the store and rewrite the (encrypted) file."""
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        if getattr(self._lib, "asr_engine_voiceprint_delete", None) is None:
+            raise RuntimeError("asr_engine_voiceprint_delete: the native library is too old")
+        self._check(self._lib.asr_engine_voiceprint_delete(self._handle, str(speaker_id).encode("utf-8")),
+                    "voiceprint_delete")
 
     def voiceprint_profiles(self) -> list[dict[str, Any]]:
         if self._handle is None:

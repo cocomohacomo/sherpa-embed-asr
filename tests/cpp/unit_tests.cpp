@@ -19,6 +19,8 @@
 
 #include "finalize_split.hpp"
 #include "crosstalk.hpp"
+#include "secure_store.hpp"
+#include "oed/store.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "stream_cuts.hpp"
 #include "sherpa_embed_asr/audio_conditioning.hpp"
@@ -418,7 +420,78 @@ static void TestCrosstalkAlignment() {
   CHECK(err < 1e-6);
 }
 
+static std::string Slurp(const std::string& p) {
+  std::ifstream f(p, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+static void TestSecureStore() {
+  namespace fs = std::filesystem;
+  using namespace sherpa_embed_asr;
+  if (!SecureStoreAvailable()) {
+    std::fprintf(stderr, "secure store: no crypto backend, skipped\n");
+    return;
+  }
+  const fs::path dir = fs::temp_directory_path() / ("sea_secure_" + std::to_string(std::rand()));
+  fs::create_directories(dir);
+  const std::string path = (dir / "voiceprints.oed").string();
+  oed::Store st("campplus", "campplus");
+  std::vector<double> emb(192, 0.0);
+  emb[3] = 1.0;
+  st.AddUserSample("yamada", emb, 5.0, "enroll", 1.0, "enroll", "山田", "");
+  SecureStoreOptions opt;
+  std::string err;
+  CHECK(SaveSecureStore(path, opt, st, &err));
+  const std::string disk = Slurp(path);
+  CHECK(disk.compare(0, 8, "SEAVPE01") == 0);
+  CHECK(disk.find("yamada") == std::string::npos && disk.find("山田") == std::string::npos);
+  CHECK(IsEncryptedStoreFile(path));
+#ifndef _WIN32
+  CHECK((fs::status(path).permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+  CHECK((fs::status(path + ".key").permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+#endif
+  oed::Store back;
+  CHECK(LoadSecureStore(path, opt, &back, &err) == StoreLoad::kLoaded);
+  CHECK(back.Profiles().size() == 1 && back.Profiles()[0].name == "山田");
+  /* a fresh key and nonce per save: same content, different bytes */
+  CHECK(SaveSecureStore(path, opt, st, &err));
+  CHECK(Slurp(path) != disk);
+  /* tampering with any byte (header or body) is detected */
+  for (size_t at : {size_t(9), disk.size() / 2, disk.size() - 1}) {
+    std::string bad = Slurp(path);
+    bad[at] = static_cast<char>(bad[at] ^ 0x01);
+    std::ofstream(path, std::ios::binary | std::ios::trunc) << bad;
+    oed::Store x;
+    CHECK(LoadSecureStore(path, opt, &x, &err) == StoreLoad::kFailed);
+    CHECK(x.Profiles().empty());
+  }
+  CHECK(SaveSecureStore(path, opt, st, &err));
+#ifndef _WIN32
+  /* another key cannot open it; a key readable by others is refused */
+  SecureStoreOptions other;
+  other.key_file = (dir / "other.key").string();
+  {
+    oed::Store tmp("campplus", "campplus");
+    CHECK(SaveSecureStore((dir / "x.oed").string(), other, tmp, &err)); /* creates other.key */
+  }
+  oed::Store y;
+  CHECK(LoadSecureStore(path, other, &y, &err) == StoreLoad::kFailed);
+  fs::permissions(path + ".key", fs::perms::others_read, fs::perm_options::add);
+  CHECK(LoadSecureStore(path, opt, &y, &err) == StoreLoad::kFailed);
+  CHECK(err.find("readable by others") != std::string::npos);
+  fs::permissions(path + ".key", fs::perms::others_read, fs::perm_options::remove);
+#endif
+  /* an older plaintext OEDSTOR2 is read as such (the engine re-saves it encrypted) */
+  CHECK(st.Save(path, &err));
+  oed::Store plain;
+  CHECK(LoadSecureStore(path, opt, &plain, &err) == StoreLoad::kLoadedPlain);
+  CHECK(plain.Profiles().size() == 1);
+  CHECK(LoadSecureStore((dir / "none.oed").string(), opt, &plain, &err) == StoreLoad::kMissing);
+  fs::remove_all(dir);
+}
+
 int main() {
+  TestSecureStore();
   TestConditioningSplit();
   TestTermsFromEdit();
   TestCrosstalkAlignment();

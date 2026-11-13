@@ -80,6 +80,8 @@
     {"key": "voiceprint_closed_margin", "json": ["voiceprint.closed_margin"], "native": "voiceprint_closed_margin", "default": 0.05, "python": false, "cxx": "voiceprint_closed_margin", "cxx_type": "float"},
     {"key": "voiceprint_closed_center", "json": ["voiceprint.closed_center"], "native": "voiceprint_closed_center", "default": true, "python": false, "cxx": "voiceprint_closed_center", "cxx_type": "bool"},
     {"key": "voiceprint_create_store", "json": ["voiceprint.create_store"], "native": "voiceprint_create_store", "default": true, "cxx": "voiceprint_create_store", "cxx_type": "bool"},
+    {"key": "voiceprint_encrypt", "json": ["voiceprint.encrypt"], "native": "voiceprint_encrypt", "default": true, "python": false, "cxx": "voiceprint_encrypt", "cxx_type": "bool"},
+    {"key": "voiceprint_key_file", "json": ["voiceprint.key_file"], "native": "voiceprint_key_file", "default": "", "python": false, "cxx": "voiceprint_key_file", "cxx_type": "string"},
     {"key": "polish_level", "json": ["polish_level"], "struct": "polish_level", "default": "off"},
     {"key": "polish_residency", "json": ["polish_residency", "polish.residency"], "native": "polish_residency", "default": "lazy_unload"},
     {"key": "emit_partials", "json": ["emit_partials"], "native": "emit_partials", "default": true, "runtime": true},

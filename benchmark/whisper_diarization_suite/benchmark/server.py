@@ -38,7 +38,7 @@ _SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-        "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; "
+        "connect-src 'self'; img-src 'self' data:; media-src 'self' blob:; base-uri 'none'; form-action 'none'; "
         "frame-ancestors 'none'"
     ),
 }
@@ -132,6 +132,12 @@ class _Handler(BaseHTTPRequestHandler):
                     "application/json; charset=utf-8",
                     attachment="wds-benchmark-report.json",
                 )
+            elif url.path == "/api/audio":
+                # 確定文の ▶: その区間の音声（WAV）
+                ch = query.get("ch", [""])[0]
+                clip = host.audio_clip(query.get("src", ["file"])[0], float(query.get("t0", ["nan"])[0]),
+                                       float(query.get("t1", ["nan"])[0]), int(ch) if ch.isdigit() else None)
+                self._send(HTTPStatus.OK, clip, "audio/wav")
             elif url.path.startswith("/api/recording/"):
                 self._recording(unquote(url.path.rsplit("/", 1)[1]))
             else:
@@ -249,6 +255,9 @@ class _Handler(BaseHTTPRequestHandler):
                 if not isinstance(terms, list):
                     raise ValueError("terms は文字列の配列で送ってください。")
                 self._json(host.set_hotwords([str(t) for t in terms]))
+                return
+            elif path == "/api/voiceprint/delete":
+                self._json(host.delete_voiceprint(str(body.get("speaker_id") or "")))
                 return
             elif path == "/api/voiceprint/save":
                 self._json(host.save_voiceprints())

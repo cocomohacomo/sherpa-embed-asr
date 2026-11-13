@@ -1539,6 +1539,29 @@ class ZipformerRealtimePipeline:
         state.update(ok=True, saved=str(path))
         return state
 
+    def delete_voiceprint(self, speaker_id: str) -> dict[str, Any]:
+        """Erase one enrolled speaker (all samples) from the store and the file."""
+        sid = str(speaker_id or "").strip()
+        if not sid:
+            raise RuntimeError("消す話者を選んでください。")
+        dia = self._diarizer()
+        delete = getattr(dia, "delete_profile", None)
+        if callable(delete):
+            try:
+                delete(sid)
+            except RuntimeError as exc:
+                raise RuntimeError(f"声紋を消せませんでした（{sid}）: {exc}") from exc
+        else:
+            store = getattr(dia, "store", None)  # Python / oed (reference path)
+            remove = getattr(store, "delete", None) or getattr(store, "remove", None)
+            if not callable(remove):
+                raise RuntimeError("このエンジンは声紋の削除に対応していません。")
+            remove(sid)
+            self._save_voiceprints_quietly()
+        state = self.voiceprint_state()
+        state.update(ok=True, deleted=sid)
+        return state
+
     def _save_voiceprints_quietly(self) -> str | None:
         dia = self._diarizer()
         save = getattr(dia, "save_store", None)

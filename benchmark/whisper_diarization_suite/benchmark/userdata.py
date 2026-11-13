@@ -1,22 +1,23 @@
 """ベンチアプリの利用者データ（設定・声紋 DB・用語辞書・ログ）の置き場所。
 
-画面で変えた設定を次の起動に引き継ぐため、実行フォルダ（配布フォルダ・リポジトリ）の
-``userdata`` に保存する:
+画面で変えた設定を次の起動に引き継ぐ。置き場所はユーザーフォルダ:
 
-- ``<実行フォルダ>/userdata/``（既定）
-- ``SHERPA_EMBED_ASR_USER_DIR`` で変えられる（テスト・別の場所に置きたいとき）
-- 実行フォルダに書けない（Program Files など）ときだけ、OS のユーザーフォルダ
-  （Windows ``%LOCALAPPDATA%\\sherpa-embed-asr``、Linux ``~/.local/share/sherpa-embed-asr``）
+- Windows: ``%LOCALAPPDATA%\\sherpa-embed-asr``
+- macOS: ``~/Library/Application Support/sherpa-embed-asr``
+- Linux: ``$XDG_DATA_HOME/sherpa-embed-asr``（既定 ``~/.local/share/sherpa-embed-asr``）
+- ``SHERPA_EMBED_ASR_USER_DIR`` で変えられる（テスト・持ち運び用）
 
 中身:
 
 - ``settings.json``: 画面で変えた設定（デバイス、話者分離・声紋・会議向け閾値、
   テキスト処理、発話のまとめ方、会議中の用語、用語辞書の場所）
-- ``voiceprints.oed``: 声紋 DB（以前の ``<実行フォルダ>/.cache/bench/`` から移す）
+- ``voiceprints.oed``: 声紋 DB（C++ エンジンが暗号化して書く。
+  docs/VOICEPRINT_ENCRYPTION.md）。以前の ``<実行フォルダ>/.cache/bench/`` と
+  ``<実行フォルダ>/userdata/`` にあれば初回に移す
 - ``terms.<json|csv|tsv>``: 画面で読み込んだ用語辞書
 - ``bench-web.log``: コンソール無しで起動したときの出力
 
-POSIX ではフォルダを 0700、ファイルを 0600 にする（声紋は生体情報）。
+POSIX ではフォルダを 0700、ファイルを 0600 にする。
 """
 
 from __future__ import annotations
@@ -56,30 +57,34 @@ def _install_root() -> Path:
     return install_root()
 
 
-def _writable_dir(path: Path) -> bool:
-    try:
-        path.mkdir(parents=True, exist_ok=True)
-        probe = path / ".write_test"
-        probe.write_bytes(b"")
-        probe.unlink()
-        return True
-    except OSError:
-        return False
-
-
 def user_dir(create: bool = True) -> Path:
-    """利用者のデータを置くフォルダ（無ければ作る）: 実行フォルダの ``userdata``。"""
+    """利用者のデータを置くフォルダ（無ければ作る）。"""
     override = os.environ.get(ENV_USER_DIR, "").strip()
-    if override:
-        path = Path(override).expanduser()
-    else:
-        path = _install_root() / DATA_DIR_NAME
-        if create and not _writable_dir(path):
-            path = _base_dir() / APP_DIR_NAME  # 実行フォルダに書けない
+    path = Path(override).expanduser() if override else _base_dir() / APP_DIR_NAME
     if create:
         path.mkdir(parents=True, exist_ok=True)
         _private(path, 0o700)
+        if not override:
+            _adopt_run_folder_data(path)
     return path
+
+
+def _adopt_run_folder_data(path: Path) -> None:
+    """一時期 ``<実行フォルダ>/userdata`` に置いていた設定などを一度だけ移す。"""
+    try:
+        old = _install_root() / DATA_DIR_NAME
+    except Exception:  # noqa: BLE001
+        return
+    if not old.is_dir() or old.resolve() == path.resolve():
+        return
+    for item in old.iterdir():
+        dest = path / item.name
+        if item.is_file() and not dest.exists():
+            try:
+                shutil.move(str(item), str(dest))
+                _private(dest, 0o600)
+            except OSError:
+                pass
 
 
 def _private(path: Path, mode: int) -> None:

@@ -229,6 +229,11 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? path);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_voiceprint_delete(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_voiceprint_profiles(
         AsrEngineHandle engine,
         byte[]? output,

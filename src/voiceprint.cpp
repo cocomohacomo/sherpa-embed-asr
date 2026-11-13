@@ -7,6 +7,7 @@
 
 #include "oed/labeling.hpp"
 #include "oed/store.hpp"
+#include "secure_store.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -106,7 +107,20 @@ struct IdentifyingClusterer::Impl {
   oed::Store store;
   oed::LabelingConfig cfg;
   std::unique_ptr<oed::LabelingSession> session;
+  /* the store file exists but could not be opened (another user / key,
+   * altered): never overwrite it with what this session has */
+  bool store_locked = false;
+  std::string store_error;
 };
+
+namespace {
+SecureStoreOptions SecureOpts(const VoiceprintOptions& vp) {
+  SecureStoreOptions o;
+  o.encrypt = vp.encrypt;
+  o.key_file = vp.key_file;
+  return o;
+}
+}  // namespace
 
 IdentifyingClusterer::IdentifyingClusterer(DiarizationOptions dia,
                                            VoiceprintOptions vp,
@@ -143,15 +157,29 @@ IdentifyingClusterer::IdentifyingClusterer(DiarizationOptions dia,
   }
 
   if (!vp_.store.empty()) {
-    std::ifstream probe(vp_.store, std::ios::binary);
-    if (probe) {
-      std::string err;
-      oed::Store loaded;
-      if (loaded.Load(vp_.store, &err)) {
+    std::string err;
+    oed::Store loaded;
+    switch (LoadSecureStore(vp_.store, SecureOpts(vp_), &loaded, &err)) {
+      case StoreLoad::kMissing:
+        break;
+      case StoreLoad::kLoaded:
         impl_->store = std::move(loaded);
-      } else if (warn) {
-        *warn += "voiceprint_store: " + err + "; ";
-      }
+        break;
+      case StoreLoad::kLoadedPlain: /* an older unencrypted store: encrypt it in place */
+        impl_->store = std::move(loaded);
+        if (vp_.encrypt) {
+          std::string serr;
+          if (!SaveSecureStore(vp_.store, SecureOpts(vp_), impl_->store, &serr) && warn)
+            *warn += "voiceprint_store: could not encrypt the existing store: " + serr + "; ";
+          else if (warn)
+            *warn += "voiceprint_store: encrypted the existing unencrypted store; ";
+        }
+        break;
+      case StoreLoad::kFailed:
+        impl_->store_locked = true;
+        impl_->store_error = err;
+        if (warn) *warn += "voiceprint_store: " + err + " (left as it is; not overwritten); ";
+        break;
     }
   }
 
@@ -684,7 +712,31 @@ bool IdentifyingClusterer::SaveVoiceprint(const std::string& path,
     if (err) *err = "no voiceprint store path";
     return false;
   }
-  return impl_->store.Save(dest, err);
+  if (impl_->store_locked && dest == vp_.store) {
+    if (err) *err = "the voiceprint store could not be opened (" + impl_->store_error + "); not overwriting it";
+    return false;
+  }
+  return SaveSecureStore(dest, SecureOpts(vp_), impl_->store, err);
+}
+
+bool IdentifyingClusterer::DeleteVoiceprint(const std::string& speaker_id, std::string* err) {
+  if (!impl_) {
+    if (err) *err = "no voiceprint store";
+    return false;
+  }
+  if (!impl_->store.Delete(speaker_id)) {
+    if (err) *err = "no enrolled speaker " + speaker_id;
+    return false;
+  }
+  /* the seeded prototype carried its centroid: drop it unless this session
+   * already used the speaker (those pieces keep their name) */
+  prototypes_.erase(std::remove_if(prototypes_.begin(), prototypes_.end(),
+                                   [&](const Prototype& p) {
+                                     return p.spk_id == speaker_id && !enrolled_uses_.count(speaker_id);
+                                   }),
+                    prototypes_.end());
+  if (vp_.store.empty()) return true; /* nothing on disk */
+  return SaveVoiceprint("", err);     /* erase it from the file now */
 }
 
 int32_t IdentifyingClusterer::EnrollSpeaker(const float* samples, int32_t n,

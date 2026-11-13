@@ -157,7 +157,12 @@ cd $P
 
 7. 起動時にコンソール（黒い画面）が出ない。ブラウザのタブを ✗ で閉じると、数秒（約 6 秒）でアプリが終わる（タスクマネージャーで pythonw.exe が消える）。再読み込み（F5）では終わらない
 8. 設定タブでテキスト処理（例: 正文化 OFF）と会議中の用語を変えて終了し、もう一度起動すると同じ設定で始まる。
-   展開したフォルダの `userdata\` に `settings.json`（声紋を保存したら `voiceprints.oed`）がある
+   `%LOCALAPPDATA%\sherpa-embed-asr\` に `settings.json` がある
+9. ファイルタブで文字起こしした行の **▶** で、その区間の音声が流れる（■ で止まる）。リアルタイムでも確定した行の ▶ で流れる
+10. 声紋タブで「ファイルから事前登録」→「声紋を保存」。`%LOCALAPPDATA%\sherpa-embed-asr\voiceprints.oed` の先頭 8 バイトが `SEAVPE01` で、
+    登録名が中に読めないこと（`Select-String -Path ... -Pattern <登録名> -Encoding UTF8` が何も返さない）。アプリを再起動して登録が残っている。
+    一覧の「抹消」で消え、再起動しても戻らない
+11. （できれば）別の Windows ユーザーで同じ `voiceprints.oed` を `SHERPA_EMBED_ASR_USER_DIR` で指して起動すると、声紋が読めず（警告）、ファイルが上書きされない
 
 終わったら（7 で閉じていなければ）画面の「終了」で閉じる。
 
@@ -177,7 +182,7 @@ cd $P
 | 2 作成 | | zip の大きさ・sha256、展開前の大きさ、engine smoke、bundle check |
 | 3 中身 | | llama.dll / lfm / 分割前 CAM++ / fp32 デコーダが無いこと、docs と scripts、sherpa_onnx が import できないこと |
 | 4 展開後の動作 | | bundle check、final、llm-context/2 のフィールド、複数チャンネル（ch_0 / ch_1） |
-| 5 ベンチ | | 1〜8 の確認結果 |
+| 5 ベンチ | | 1〜11 の確認結果 |
 
 気づいたこと:
 ```

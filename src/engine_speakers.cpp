@@ -196,6 +196,20 @@ bool Engine::SaveVoiceprint(const std::string& path) {
   return true;
 }
 
+bool Engine::DeleteVoiceprint(const std::string& speaker_id) {
+  if (!diarizer_) {
+    SetLastError("diarization off");
+    return false;
+  }
+  auto lock = WorkLock();
+  std::string err;
+  if (!diarizer_->DeleteVoiceprint(speaker_id, &err)) {
+    SetLastError(err.empty() ? "voiceprint delete failed" : err);
+    return false;
+  }
+  return true;
+}
+
 std::string Engine::VoiceprintProfilesJson() const {
   auto lock = WorkLock();
   return diarizer_ ? diarizer_->ProfilesJson() : "[]";

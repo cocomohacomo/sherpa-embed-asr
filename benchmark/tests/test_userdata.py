@@ -35,19 +35,20 @@ def test_user_dir_is_private_and_settings_round_trip(udir: Path) -> None:
     assert not list(udir.glob("*.tmp"))
 
 
-def test_default_is_userdata_in_the_install_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_default_is_the_os_user_folder_and_run_folder_data_moves(tmp_path: Path,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
     root = tmp_path / "dist"
-    root.mkdir()
+    (root / "userdata").mkdir(parents=True)
+    (root / "userdata" / "settings.json").write_text('{"device": "AUTO"}', encoding="utf-8")
     monkeypatch.delenv(userdata.ENV_USER_DIR, raising=False)
     monkeypatch.setenv("SHERPA_EMBED_ASR_ROOT", str(root))
-    assert userdata.user_dir() == root.resolve() / "userdata"
-    s = UserSettings()
-    s.update(device="CPU")
-    assert (root / "userdata" / "settings.json").is_file()
-    # 実行フォルダに書けないときは OS のユーザーフォルダ
-    monkeypatch.setattr(userdata, "_writable_dir", lambda p: False)
-    monkeypatch.setattr(userdata, "_base_dir", lambda: tmp_path / "home")
-    assert userdata.user_dir() == tmp_path / "home" / "sherpa-embed-asr"
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "local"))
+    monkeypatch.setattr(userdata.sys, "platform", "linux")
+    d = userdata.user_dir()
+    assert d == tmp_path / "local" / "sherpa-embed-asr"
+    assert UserSettings().get("device") == "AUTO"  # 実行フォルダの userdata から引き継いだ
+    assert not (root / "userdata" / "settings.json").exists()
 
 
 def test_broken_settings_are_set_aside(udir: Path) -> None:

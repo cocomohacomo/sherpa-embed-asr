@@ -101,7 +101,7 @@ else:
 
 
 def _log_path() -> Path:
-    """With the settings in <root>/userdata (userdata.py)."""
+    """With the settings in the user folder (userdata.py): %LOCALAPPDATA%\\sherpa-embed-asr on Windows."""
     try:
         from whisper_diarization_suite.benchmark.userdata import user_dir
 
