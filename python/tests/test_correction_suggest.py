@@ -36,6 +36,20 @@ class CorrectionSuggestTests(unittest.TestCase):
         st = self._correction_events("")
         self.assertEqual(st["correction_scorer"], "ngram")
 
+    def test_correction_on_the_engines_beam_recognizer(self) -> None:
+        """A dictionary makes the engine's recognizer beam search: the re-decode
+        runs on it (correction_share_asr, default) instead of a second one;
+        the same events come out (docs/DOWNSIZING.md §3)."""
+        import json
+
+        with tempfile.TemporaryDirectory() as d:
+            terms = Path(d) / "terms.json"
+            terms.write_text(json.dumps([{"term": "気象庁"}, {"term": "落雪"}], ensure_ascii=False), encoding="utf-8")
+            st = self._correction_events(f"dictionary={terms};parallel_workers=2;")
+            self.assertEqual(st["correction_scorer"], "ngram")
+            off = self._correction_events(f"dictionary={terms};correction_share_asr=0;")
+            self.assertEqual(off["correction_scorer"], "ngram")
+
     def test_choice_correction_events_lfm(self) -> None:
         """Context correction with in-process LFM (correction_lm=lfm)."""
         if not LFM.is_file():

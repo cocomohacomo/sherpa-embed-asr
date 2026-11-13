@@ -298,6 +298,7 @@ struct Engine::Impl {
    * text worker's side (engine creation does not wait for it) */
   const SherpaOnnxOfflineRecognizer* verify_recognizer = nullptr;
   bool verify_wanted = false;
+  bool verify_made = false; /* (asr_mu) once made, the re-decodes keep it */
   std::once_flag verify_once;
   /** verify_recognizer, created on the first call (nullptr when not wanted / failed). */
   const SherpaOnnxOfflineRecognizer* VerifyRecognizer();

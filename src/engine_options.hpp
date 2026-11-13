@@ -90,6 +90,7 @@ struct EngineOptionsNative {
   double correction_lm_min_logprob{}; /* ... and ASR log-prob at most this */
   int32_t correction_candidates{};    /* LFM candidates per flagged span */
   float correction_hotword_score{};   /* boost of the candidates in the re-decode */
+  bool correction_share_asr{true};     /* re-decode on the engine's recognizer when it is beam search already */
   double correction_comma_delta{};    /* drop 、 when LL(with) - LL(without) <= this; 0 = off */
   bool correction_repack{};
   int32_t correction_session_terms{}; /* session term pool fed back as hotwords; 0 = off */
