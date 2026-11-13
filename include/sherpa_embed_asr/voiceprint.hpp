@@ -118,7 +118,6 @@ class IdentifyingClusterer : public OnlineSpeakerClusterer {
   struct Impl;
   std::unique_ptr<Impl> impl_;
   VoiceprintOptions vp_;
-  std::map<std::pair<int64_t, int64_t>, std::string> pinned_;
   std::map<std::string, int32_t> enrolled_uses_;
   std::vector<std::tuple<double, double, std::string, SpeakerIdentity>> infos_;
   double last_promote_ = -1e9;

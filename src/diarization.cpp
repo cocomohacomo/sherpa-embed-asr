@@ -129,9 +129,7 @@ void OnlineSpeakerClusterer::Reset() {
   dim_ = 0;
   history_.clear();
   micro_.clear();
-  merged_.clear();
-  names_.clear();
-  user_pins_.clear();
+  book_.Clear();
   created_.clear();
   last_live_relabel_ = 0.0;
   mu_sum_.clear();
@@ -472,37 +470,6 @@ void OnlineSpeakerClusterer::EnforceSoftCap() {
   }
 }
 
-int OnlineSpeakerClusterer::ExemplarSpeaker(const std::vector<float>& emb, double chosen_centred) const {
-  if (!opt_.user_exemplars || user_pins_.empty() || mu_w_ <= 0.0 || mu_sum_.size() != emb.size()) return -1;
-  std::vector<double> mu(mu_sum_.size()), e(emb.size());
-  double ne = 0.0;
-  for (size_t i = 0; i < mu.size(); ++i) {
-    mu[i] = mu_sum_[i] / mu_w_;
-    e[i] = static_cast<double>(emb[i]) - mu[i];
-    ne += e[i] * e[i];
-  }
-  ne = std::sqrt(ne) + 1e-12;
-  double best = -2.0;
-  std::string who;
-  for (const auto& h : history_) {
-    const auto it = user_pins_.find(PieceKey(h.t0, h.t1));
-    if (it == user_pins_.end() || h.emb.size() != e.size()) continue;
-    double d = 0.0, nh = 0.0;
-    for (size_t i = 0; i < e.size(); ++i) {
-      const double x = h.emb[i] - mu[i];
-      d += x * e[i];
-      nh += x * x;
-    }
-    d /= ne * (std::sqrt(nh) + 1e-12);
-    if (d > best) {
-      best = d;
-      who = it->second;
-    }
-  }
-  if (who.empty() || best <= chosen_centred) return -1;
-  return IndexOf(Resolve(who));
-}
-
 std::string OnlineSpeakerClusterer::AssignEmbedding(const std::vector<float>& in, double t0,
                                                     double t1, bool allow_sticky) {
   if (in.empty()) return GapOrNew(t0, t1);
@@ -531,21 +498,9 @@ std::string OnlineSpeakerClusterer::AssignEmbedding(const std::vector<float>& in
     if (bc >= 0) best_i = bc;
   }
   (void)best_sim;
-  if (best_i >= 0 && joinable[static_cast<size_t>(best_i)]) {
-    const int ex = ExemplarSpeaker(emb, centred.empty() ? -2.0 : centred[static_cast<size_t>(best_i)]);
-    return UpdateProto(ex >= 0 ? ex : best_i, emb, t1, dur);
-  }
+  if (best_i >= 0 && joinable[static_cast<size_t>(best_i)]) return UpdateProto(best_i, emb, t1, dur);
   const bool short_piece = best_i >= 0 && dur < opt_.min_new_speaker_sec;
-  if (short_piece && opt_.short_centred && !centred.empty()) {
-    int bc = 0;
-    for (size_t i = 1; i < centred.size(); ++i)
-      if (centred[i] > centred[static_cast<size_t>(bc)]) bc = static_cast<int>(i);
-    best_i = bc;
-  }
-  if (short_piece) {
-    const int ex = ExemplarSpeaker(emb, centred.empty() ? -2.0 : centred[static_cast<size_t>(best_i)]);
-    return TouchProto(ex >= 0 ? ex : best_i, t1); /* nearest, not sticky */
-  }
+  if (short_piece) return TouchProto(best_i, t1); /* nearest, not sticky */
   if (allow_sticky && dur < opt_.sticky_max_sec && !last_spk_.empty() &&
       (t0 - last_end_) <= opt_.speaker_gap_seconds) {
     const int li = IndexOf(last_spk_);

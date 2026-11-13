@@ -64,77 +64,7 @@ constexpr double kRelabelKShare = 0.02;
 std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers, bool live) {
   std::vector<RelabelSegment> rows = RelabelAuto(num_speakers, live);
   ApplyUserEdits(&rows);
-  PropagateAnchors(&rows);
   return rows;
-}
-
-void OnlineSpeakerClusterer::PropagateAnchors(std::vector<RelabelSegment>* rows) const {
-  if (opt_.user_anchor_margin < 0.f || user_pins_.empty() || !rows || rows->size() != history_.size()) return;
-  /* session-centred vectors (the speakers' common part out, as the relabel) */
-  std::vector<double> mu;
-  if (mu_w_ > 0.0) {
-    mu = mu_sum_;
-    for (double& x : mu) x /= mu_w_;
-  }
-  auto centred = [&](const std::vector<double>& e) {
-    std::vector<double> v(e);
-    if (mu.size() == v.size())
-      for (size_t d = 0; d < v.size(); ++d) v[d] -= mu[d];
-    double nn = 0.0;
-    for (double x : v) nn += x * x;
-    nn = std::sqrt(nn) + 1e-12;
-    for (double& x : v) x /= nn;
-    return v;
-  };
-  /* anchors: the pinned pieces with a reliable embedding, per (resolved) speaker */
-  std::map<std::string, std::vector<double>> cent;
-  std::vector<bool> pinned(history_.size(), false);
-  for (size_t i = 0; i < history_.size(); ++i) {
-    const auto& h = history_[i];
-    const auto it = user_pins_.find(PieceKey(h.t0, h.t1));
-    if (it == user_pins_.end()) continue;
-    pinned[i] = true;
-    if (h.micro < 0 || h.emb.empty()) continue;
-    const std::string s = Resolve(it->second);
-    const std::vector<double> v = centred(h.emb);
-    auto& c = cent[s];
-    if (c.empty()) c.assign(v.size(), 0.0);
-    if (c.size() != v.size()) continue;
-    const double w = h.t1 - h.t0;
-    for (size_t d = 0; d < v.size(); ++d) c[d] += w * v[d];
-  }
-  if (cent.size() < 2) return;
-  for (auto& kv : cent) {
-    double nn = 0.0;
-    for (double x : kv.second) nn += x * x;
-    nn = std::sqrt(nn) + 1e-12;
-    for (double& x : kv.second) x /= nn;
-  }
-  for (size_t i = 0; i < history_.size(); ++i) {
-    const auto& h = history_[i];
-    auto& row = (*rows)[i];
-    if (pinned[i] || h.micro < 0 || h.emb.empty()) continue;
-    const auto cur = cent.find(Resolve(row.to));
-    if (cur == cent.end() || cur->second.size() != h.emb.size()) continue; /* only between confirmed speakers */
-    const std::vector<double> v = centred(h.emb);
-    auto dot = [&](const std::vector<double>& c) {
-      double s = 0.0;
-      for (size_t d = 0; d < v.size(); ++d) s += v[d] * c[d];
-      return s;
-    };
-    const double s_cur = dot(cur->second);
-    const std::string* best = nullptr;
-    double s_best = s_cur;
-    for (const auto& kv : cent) {
-      if (kv.first == cur->first || kv.second.size() != v.size()) continue;
-      const double s = dot(kv.second);
-      if (s > s_best) {
-        s_best = s;
-        best = &kv.first;
-      }
-    }
-    if (best && s_best - s_cur >= opt_.user_anchor_margin) row.to = *best;
-  }
 }
 
 std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_speakers, bool live) {
@@ -494,19 +424,7 @@ void OnlineSpeakerClusterer::ApplyRelabel(const std::vector<RelabelSegment>& seg
 
 /* ---- user feedback (docs/REALTIME_FEEDBACK.md) ---------------------------- */
 
-std::pair<int64_t, int64_t> OnlineSpeakerClusterer::PieceKey(double t0, double t1) {
-  return {std::llround(t0 * 1000.0), std::llround(t1 * 1000.0)};
-}
-
-std::string OnlineSpeakerClusterer::Resolve(const std::string& id) const {
-  std::string cur = id;
-  for (int guard = 0; guard < 64; ++guard) {
-    const auto it = merged_.find(cur);
-    if (it == merged_.end()) break;
-    cur = it->second;
-  }
-  return cur;
-}
+std::string OnlineSpeakerClusterer::Resolve(const std::string& id) const { return book_.Resolve(id); }
 
 std::vector<RelabelSegment> OnlineSpeakerClusterer::CurrentRows() const {
   std::vector<RelabelSegment> rows;
@@ -515,13 +433,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::CurrentRows() const {
   return rows;
 }
 
-void OnlineSpeakerClusterer::ApplyUserEdits(std::vector<RelabelSegment>* rows) const {
-  if (!rows || (merged_.empty() && user_pins_.empty())) return;
-  for (auto& r : *rows) {
-    const auto it = user_pins_.find(PieceKey(r.t0, r.t1));
-    r.to = Resolve(it != user_pins_.end() ? it->second : r.to);
-  }
-}
+void OnlineSpeakerClusterer::ApplyUserEdits(std::vector<RelabelSegment>* rows) const { book_.ApplyUser(rows); }
 
 std::vector<RelabelSegment> OnlineSpeakerClusterer::MergeSpeakers(const std::string& from, const std::string& into,
                                                                   std::string* err) {
@@ -536,22 +448,17 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::MergeSpeakers(const std::str
     if (err) *err = "unknown speaker: " + from;
     return {};
   }
-  merged_[a] = b;
+  book_.Merge(a, b); /* the user's pins and the name follow */
   /* the user said these are one person: keep every piece of both together
    * through later relabels (new pieces stay automatic) */
   for (auto& h : history_) {
     if (Resolve(h.current) == b) {
       h.current = b;
-      user_pins_[PieceKey(h.t0, h.t1)] = b;
+      book_.Pin(PieceKey(h.t0, h.t1), b, SpeakerBook::Source::kUser);
     }
   }
-  for (auto& p : user_pins_)
-    if (p.second == a) p.second = b;
-  if (!names_.count(b) && names_.count(a)) names_[b] = names_[a];
-  names_.erase(a);
   if (last_spk_ == a) last_spk_ = b;
-  std::vector<RelabelSegment> rows = CurrentRows();
-  PropagateAnchors(&rows);
+  const std::vector<RelabelSegment> rows = CurrentRows();
   ApplyRelabel(rows); /* centroids from the pieces as they now stand */
   prototypes_.erase(std::remove_if(prototypes_.begin(), prototypes_.end(),
                                    [&](const Prototype& p) { return p.spk_id == a; }),
@@ -578,23 +485,18 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::MoveSegment(double t0, doubl
   if (new_id) *new_id = target;
   HistoryItem& h = history_[static_cast<size_t>(best)];
   h.current = target;
-  user_pins_[PieceKey(h.t0, h.t1)] = target;
-  std::vector<RelabelSegment> rows = CurrentRows();
-  PropagateAnchors(&rows);
+  book_.Pin(PieceKey(h.t0, h.t1), target, SpeakerBook::Source::kUser);
+  const std::vector<RelabelSegment> rows = CurrentRows();
   ApplyRelabel(rows);
   return rows;
 }
 
 void OnlineSpeakerClusterer::RenameSpeaker(const std::string& id, const std::string& name) {
-  const std::string r = Resolve(id);
-  if (r.empty()) return;
-  if (name.empty()) names_.erase(r);
-  else names_[r] = name;
+  book_.SetName(id, name);
 }
 
 std::string OnlineSpeakerClusterer::DisplayName(const std::string& id) const {
-  const auto it = names_.find(Resolve(id));
-  return it == names_.end() ? std::string() : it->second;
+  return book_.Name(id);
 }
 
 std::string OnlineSpeakerClusterer::SpeakersJson() const {

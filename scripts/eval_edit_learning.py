@@ -5,7 +5,8 @@ JVNV has sentences read by several speakers. For each such pair (A, B) of
 clips of one sentence: A goes through the C++ engine, the "user" replaces its
 final with the reference text (``edit_final``, learn_hotwords on → the words
 the edit introduced become session hotwords), then B is decoded. B's errors
-are compared with the same B decoded in a fresh session (no edit).
+are compared with A then B in one session without the edit (the same
+session state: input conditioning, recognizer).
 
 Also counted: errors of B that repeat A's error exactly (the same wrong
 string for the same reference span) — what a learned replacement rule
@@ -76,12 +77,14 @@ def main() -> int:
     t_start = time.time()
     for ra, rb in pairs:
         ref = normalize_for_cer(ra["text"])
-        # B alone (cached per clip)
-        if rb["wav"] not in plain_cache:
+        # control: A then B in one session without the edit (same session state)
+        key = (ra["wav"], rb["wav"])
+        if key not in plain_cache:
             eng, fin = session()
-            plain_cache[rb["wav"]] = decode(eng, fin, rb)[0]
+            decode(eng, fin, ra)
+            plain_cache[key] = decode(eng, fin, rb)[0]
             eng.close()
-        hb0 = normalize_for_cer(plain_cache[rb["wav"]])
+        hb0 = normalize_for_cer(plain_cache[key])
         e0 = character_error_ops(ref, hb0).distance if hb0 != ref else 0
         # A, edit, then B in the same session
         eng, fin = session()
@@ -104,7 +107,8 @@ def main() -> int:
         wa = {w for w in wrong_spans(ref, ha) if w[1]}
         wb = wrong_spans(ref, hb0)
         rep = sum(len(r) for r, h in wb if (r, h) in wa)
-        out.append({"a": ra["wav"], "b": rb["wav"], "ref_chars": len(ref), "a_wrong": ha != ref,
+        out.append({"a": ra["wav"], "b": rb["wav"], "ref": ref, "hyp_a": ha, "hyp_b_plain": hb0, "hyp_b_after": hb1,
+                    "ref_chars": len(ref), "a_wrong": ha != ref,
                     "learned": learned, "err_b_plain": e0, "err_b_after_edit": e1,
                     "b_err_chars_repeating_a": rep})
     n_ref = sum(r["ref_chars"] for r in out)

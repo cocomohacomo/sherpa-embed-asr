@@ -32,6 +32,7 @@
 
 #include "sherpa_embed_asr/config.hpp"
 #include "sherpa_embed_asr/segmentation.hpp"
+#include "sherpa_embed_asr/speaker_book.hpp"
 
 namespace sherpa_embed_asr {
 
@@ -70,19 +71,6 @@ struct DiarizationOptions {
   float relabel_absorb_share = SchemaFloat("relabel_absorb_share");
   /* Phase 19: periodic re-clustering fed back into live prototypes. */
   float live_relabel_sec = SchemaFloat("live_relabel_sec");
-  /* User corrections as anchors (docs/SPEAKER_HOTWORD_PLAN.md): a piece of
-   * a speaker the user confirmed (moved / merged pieces) moves to another
-   * confirmed speaker when its voice is closer to that speaker's corrected
-   * pieces by at least this margin (session-centred cosine). < 0 = off. */
-  float user_anchor_margin = SchemaFloat("user_anchor_margin");
-  /* Study switches (docs/SPEAKER_HOTWORD_PLAN.md), off by default:
-   * short_centred: a piece too short for a new speaker goes to the nearest
-   * speaker by the session-centred cosine (not the raw one);
-   * user_exemplars: a new piece goes to the speaker of the closest piece the
-   * user corrected (moved / merged, short ones too) when that is closer than
-   * the chosen speaker's centroid (session-centred). */
-  bool short_centred = SchemaBool("short_centred");
-  bool user_exemplars = SchemaBool("user_exemplars");
   int32_t live_relabel_min_pieces = 6;
   int32_t relabel_max_items = 20000;
   int32_t sample_rate = SchemaInt("sample_rate");
@@ -408,19 +396,14 @@ class OnlineSpeakerClusterer {
     bool retractable = true;  /* false once merged / rebuilt */
   };
   std::vector<std::string> created_; /* speakers the last LabelSegment created */
-  /* user feedback: merged-away id -> target, display names, pinned pieces */
-  std::map<std::string, std::string> merged_;
-  std::map<std::string, std::string> names_;
-  std::map<std::pair<int64_t, int64_t>, std::string> user_pins_;
-  static std::pair<int64_t, int64_t> PieceKey(double t0, double t1);
+  /* merged ids, display names, the user's and the voiceprints' pinned pieces */
+  SpeakerBook book_;
+  static std::pair<int64_t, int64_t> PieceKey(double t0, double t1) { return SpeakerBook::PieceKey(t0, t1); }
   std::vector<RelabelSegment> RelabelAuto(int32_t num_speakers, bool live);
   /** Rows of the history as it stands (emitted id -> current id). */
   std::vector<RelabelSegment> CurrentRows() const;
   /** Merges and pinned pieces over an automatic relabel result. */
   void ApplyUserEdits(std::vector<RelabelSegment>* rows) const;
-  /* user_anchor_margin: carry the user's corrections to similar pieces */
-  void PropagateAnchors(std::vector<RelabelSegment>* rows) const;
-  int ExemplarSpeaker(const std::vector<float>& emb, double chosen_centred) const;
   bool defer_soft_cap_ = false;
   struct Extractor;
   struct HistoryItem {

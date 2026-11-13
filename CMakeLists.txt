@@ -89,6 +89,7 @@ add_library(sherpa_embed_asr SHARED
   src/diarization.cpp
   src/diarization_turncut.cpp
   src/diarization_relabel.cpp
+  src/speaker_book.cpp
   src/diarization_segment.cpp
   src/campplus_trunk.cpp
   src/voiceprint.cpp
