@@ -52,3 +52,33 @@ Do **not** silently rebundle these without notices. Suite `pack_embed.py` writes
 | `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` | MIT (© CNRS) | Overlap / aizuchi; see `pyannote_segmentation3.LICENSE.txt` |
 | `configs/punct_ja_cv.tsv` | CC0-1.0 | Count table derived from Common Voice ja sentences (CC0), evaluation rows excluded |
 
+
+## Native runtime and benchmark-runtime libraries (shipped in the distro)
+
+Copied into `<out>/licenses/` by `scripts/pack_distro.sh`, `scripts/pack_distro_windows_cross.sh` and `scripts/windows/pack_distro.ps1`. License texts were taken from each upstream repository or from the wheels themselves (2026-11-13).
+
+| Component | Shipped as | License | File(s) |
+|---|---|---|---|
+| sherpa-onnx | `sherpa-onnx-c-api` .so/.dll | Apache-2.0 | `sherpa_onnx.LICENSE.txt` |
+| ONNX Runtime | `onnxruntime*` .so/.dll, `third_party/ort_c_api` headers | MIT (+ third-party notices) | `onnxruntime.LICENSE.txt`, `onnxruntime.ThirdPartyNotices.txt` |
+| kaldi-native-fbank v1.23.0 | statically linked (CAM++ trunk) | Apache-2.0 | `kaldi_native_fbank.LICENSE.txt` |
+| llama.cpp / ggml | `libllama`, `libggml*` (opt-in) | MIT | `llama_cpp_ggml.LICENSE.txt` |
+| libgomp | `lib/libgomp.so.1` (with ggml) | GPL-3.0 + GCC Runtime Library Exception 3.1 | `libgomp.NOTICE.txt`, `GPL-3.0.txt`, `GCC_RUNTIME_LIBRARY_EXCEPTION-3.1.txt` |
+| OpenVINO | OpenVINO-enabled sherpa / Python `openvino` (opt-in) | Apache-2.0 | `openvino.LICENSE.txt` |
+| mingw-w64 winpthreads | `bin/libwinpthread-1.dll` (cross build) | MIT-style | `libwinpthread.LICENSE.txt` |
+| NumPy (+ OpenBLAS) | `runtime/python` | BSD-3-Clause (+ bundled notices) | `numpy.LICENSE.txt` |
+| python-soundfile | `runtime/python` | BSD-3-Clause | `python_soundfile.LICENSE.txt` |
+| libsndfile (+ codecs) | inside the soundfile wheel | LGPL-2.1+ (mixed BSD) | `libsndfile.NOTICE.txt`, `LGPL-2.1.txt` |
+| python-sounddevice | `runtime/python` | MIT | `python_sounddevice.LICENSE.txt` |
+| PortAudio | inside the sounddevice wheel | MIT-style | `portaudio.LICENSE.txt` |
+| PyAV (`av`) | `runtime/python` | BSD-3-Clause | `pyav.LICENSE.txt` |
+| FFmpeg + codecs | `av.libs/` inside the PyAV wheel | LGPL-3.0+ (FFmpeg); **GPL-2.0+ (x264, x265)** | `ffmpeg.NOTICE.txt`, `LGPL-3.0.txt`, `GPL-2.0.txt`, `GPL-3.0.txt` |
+| CPython | `runtime/python` | PSF | `CPython_LICENSE.txt` (written by `pack_distro.sh`) |
+
+### Open items
+
+| Item | Status |
+|---|---|
+| PyAV wheel bundles libx264 / libx265 (GPL) | Unused (audio decode only), but shipped. Pin `av` and prefer an audio-only / LGPL FFmpeg build, or meet GPL source obligations — see `ffmpeg.NOTICE.txt` |
+| VC++ runtime (`vcruntime140*.dll`, `msvcp140*.dll`) | `pack_distro.ps1` copies them from `System32`; redistribution rights cover the files in the Visual Studio `redist` folder — copy from there instead |
+| `third_party/oed` (onnx-embed-diarization) | `third_party/oed/NOTICE` states provenance but no license — add the upstream license |

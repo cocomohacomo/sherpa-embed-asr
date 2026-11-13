@@ -1,0 +1,38 @@
+FFmpeg and codec libraries bundled in the PyAV ('av') wheel
+=========================================================
+
+The benchmark runtime (runtime/python, from benchmark/requirements-dist.txt) installs
+PyAV, whose binary wheels carry their own build of FFmpeg and codec libraries in
+site-packages/av.libs/. They are separate shared libraries loaded at run time.
+
+Build used by the wheel: https://github.com/PyAV-Org/pyav-ffmpeg
+FFmpeg source:          https://ffmpeg.org/download.html  (https://git.ffmpeg.org/ffmpeg.git)
+
+FFmpeg itself
+  The av 18.1.0 win_amd64 wheel (checked 2026-11-13) reports
+  "libavcodec license: LGPL version 3 or later" and was configured with
+  --enable-version3. FFmpeg licensing summary: https://ffmpeg.org/legal.html
+  Full texts: LGPL-3.0.txt (and GPL-3.0.txt, which LGPL 3 incorporates).
+
+Codec / support libraries found in av.libs/ of that wheel, with their usual licenses
+  libx264, libx265 ............. GNU GPL 2.0 or later   -> GPL-2.0.txt
+  libmp3lame, libiconv ......... GNU LGPL               -> LGPL-2.1.txt
+  libopencore-amrnb/-amrwb ..... Apache License 2.0
+  libdav1d ..................... BSD-2-Clause
+  libopus, libvpx, libwebp ..... BSD-3-Clause
+  libSvtAv1Enc ................. BSD-3-Clause-Clear (+ AOMedia patent license)
+  libvpl ....................... MIT
+  zlib ......................... zlib License
+  libstdc++, libgcc_s .......... GPL 3.0 with GCC Runtime Library Exception 3.1
+  libwinpthread ................ see libwinpthread.LICENSE.txt
+  The Linux wheel additionally carries e.g. libaom, libvorbis, libspeex, libsrt,
+  gnutls / nettle / gmp, krb5, openssl 1.0.2, libxcb.
+
+Notes for redistributors
+  - requirements-dist.txt pins only "av>=12": the bundled set changes with the PyAV
+    version and platform. Re-check av.libs/ when the version changes.
+  - libx264 / libx265 are GPL. Shipping them makes the GPL apply to that combination
+    (source availability of FFmpeg + x264 + x265 for the shipped versions).
+    The product only decodes audio, so these encoders are not used; a PyAV wheel or an
+    FFmpeg build without them would avoid the GPL obligation.
+  - Users may replace the shared libraries in av.libs/ (LGPL relinking requirement).
