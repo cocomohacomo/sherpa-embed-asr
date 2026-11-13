@@ -108,6 +108,9 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
     }
   }
   sb_scorer_ = ngram ? static_cast<TextScorer*>(&ngram_) : &scorer_;
+  /* homophone choices need the n-gram's masked estimate */
+  homo_on_ = p_.homophone && p_.seibunka && ngram;
+  if (homo_on_) homo_.Init(&ngram_, p_.homophone_params);
   if (!p_.correction && !p_.seibunka) {
     if (err) *err = !correction_warning_.empty() ? correction_warning_ : seibunka_warning_;
     return false;
@@ -165,6 +168,42 @@ void CorrectionRuntime::ClearSession() {
   terms_.clear();
   graph_.Clear();
   clear_window_ = true; /* the worker drops the 正文化 window before its next final */
+  std::lock_guard<std::mutex> hl(homo_mu_);
+  homo_.Clear();
+  homo_meta_.clear();
+}
+
+std::string CorrectionRuntime::HomophonesJson() {
+  std::lock_guard<std::mutex> lock(homo_mu_);
+  return HomophoneSession::Json(homo_.Pending());
+}
+
+std::vector<CorrectionResult> CorrectionRuntime::ChooseHomophone(int64_t choice_id, const std::string& text,
+                                                                 std::string* err) {
+  std::vector<CorrectionResult> out;
+  std::lock_guard<std::mutex> lock(homo_mu_);
+  if (!homo_on_) {
+    if (err) *err = "homophone choices are off (seibunka with the n-gram scorer required)";
+    return out;
+  }
+  for (const HomophoneUpdate& u : homo_.Choose(choice_id, text, err)) {
+    if (u.text == u.before) continue; /* the pick was the current text */
+    const auto m = homo_meta_.find(u.final_id);
+    if (m == homo_meta_.end()) continue;
+    CorrectionResult r;
+    r.normalized = true;
+    r.id = u.final_id;
+    r.original = u.before;
+    r.text = u.text;
+    r.t0_unix = m->second.t0_unix;
+    r.t1_unix = m->second.t1_unix;
+    r.session_t0 = m->second.session_t0;
+    r.session_t1 = m->second.session_t1;
+    r.options_json = std::string("{\"applied\":[],\"suggestions\":[],\"by\":\"") + (u.by_user ? "user" : "auto") +
+                     "\",\"choices\":" + HomophoneSession::Json(homo_.PendingOf(u.final_id)) + "}";
+    out.push_back(std::move(r));
+  }
+  return out;
 }
 
 std::vector<std::string> CorrectionRuntime::SessionTerms() {
@@ -347,6 +386,16 @@ std::vector<CorrectionResult> CorrectionRuntime::Process(const CorrectionJob& jo
     r.session_t0 = job.session_t0;
     r.session_t1 = job.session_t1;
     r.options_json = SeibunkaEditsJson(s);
+    if (homo_on_) {
+      /* the session's evidence decides what it can; the rest is pending
+       * ("choices": [原価/喧嘩/other] for the host) */
+      std::lock_guard<std::mutex> hl(homo_mu_);
+      r.text = homo_.AddFinal(job.id, s);
+      homo_meta_[job.id] = FinalMeta{job.t0_unix, job.t1_unix, job.session_t0, job.session_t1};
+      if (homo_meta_.size() > 4096) homo_meta_.erase(homo_meta_.begin());
+      r.options_json.pop_back();
+      r.options_json += ",\"choices\":" + HomophoneSession::Json(homo_.PendingOf(job.id)) + "}";
+    }
     out.push_back(std::move(r));
   }
   return out;

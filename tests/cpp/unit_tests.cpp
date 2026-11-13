@@ -26,6 +26,7 @@
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "sherpa_embed_asr/term_learner.hpp"
 #include "sherpa_embed_asr/punct_tidy.hpp"
+#include "sherpa_embed_asr/homophone.hpp"
 #include "stream_cuts.hpp"
 #include "sherpa_embed_asr/audio_conditioning.hpp"
 #include "sherpa_embed_asr/correction.hpp"
@@ -395,6 +396,47 @@ static void TestTermsFromEdit() {
   CHECK(TermsFromEdit("あ", "字") == V{});                               /* one character: no term */
 }
 
+/* Homophone choices (docs/HOMOPHONE.md), without an n-gram: options are
+ * equally likely, so the mechanics show — pending points, the user's pick,
+ * positions after a replacement, evidence deciding the rest. */
+static void TestHomophoneSession() {
+  using namespace sherpa_embed_asr;
+  HomophoneSession h;
+  HomophoneParams hp;
+  h.Init(nullptr, hp);
+  auto final_of = [](const std::string& text, size_t at, size_t len, const std::string& cur) {
+    SeibunkaOutput s;
+    s.text = text;
+    s.choices.push_back({at, len, "げんか", cur, {"原価", "喧嘩"}});
+    return s;
+  };
+  SeibunkaOutput two = final_of("げんかとげんかの話", 0, 3, "げんか");
+  two.choices.push_back({4, 3, "げんか", "げんか", {"原価", "喧嘩"}});
+  CHECK(h.AddFinal(1, two) == "げんかとげんかの話");
+  CHECK(h.AddFinal(2, final_of("またげんかした", 2, 3, "げんか")) == "またげんかした");
+  CHECK(h.Pending().size() == 3);
+  CHECK(h.Marked(2) == "また[げんか/原価/喧嘩/other]した");
+  /* one kana-vs-one-spelling point is not a homophone: never pending */
+  SeibunkaOutput style;
+  style.text = "おいしくできた";
+  style.choices.push_back({0, 4, "おいしく", "おいしく", {"美味しく"}});
+  h.AddFinal(3, style);
+  CHECK(h.Pending().size() == 3);
+  std::string err;
+  /* the pick: its final changes, the later point of the same final moves with it */
+  auto ups = h.Choose(h.Pending()[0].id, "喧嘩", &err);
+  CHECK(!ups.empty() && ups[0].by_user && ups[0].final_id == 1);
+  /* without an n-gram one pick (3 nats: 20 : 1 : 1 → 0.91) already decides the rest */
+  CHECK(h.Text(1) == "喧嘩と喧嘩の話");
+  CHECK(h.Text(2) == "また喧嘩した");
+  CHECK(h.Pending().empty());
+  CHECK(ups.size() == 2 && !ups[1].by_user && ups[1].before == "またげんかした");
+  CHECK(h.Choose(999, "喧嘩", &err).empty() && !err.empty());
+  CHECK(h.AddFinal(4, final_of("げんかはやめよう", 0, 3, "げんか")) == "喧嘩はやめよう"); /* later finals start from the evidence */
+  h.Clear();
+  CHECK(h.AddFinal(5, final_of("げんかはやめよう", 0, 3, "げんか")) == "げんかはやめよう");
+}
+
 /* Symbols kept around the punctuation model; wrong commas out (docs/POSTPROCESS.md). */
 static void TestPunctTidy() {
   using namespace sherpa_embed_asr;
@@ -637,6 +679,7 @@ int main() {
   TestTermsFromEdit();
   TestLearnTerms();
   TestPunctTidy();
+  TestHomophoneSession();
   TestCrosstalkAlignment();
   TestTermGraph();
   TestSeibunkaRules();

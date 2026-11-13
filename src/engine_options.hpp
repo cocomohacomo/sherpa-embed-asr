@@ -164,6 +164,12 @@ struct EngineOptionsNative {
   /* symbols kept around the model + TidyMarks (docs/POSTPROCESS.md); off = the model's text as is */
   bool punct_tidy{};
   bool relabel_on_flush{};
+  /* same-reading spellings the 正文化 stage is not sure of: pending choices
+   * for the user, re-estimated after every pick (docs/HOMOPHONE.md) */
+  bool homophone_choices{};
+  double homophone_confirm_prob{};
+  double homophone_auto_prob{};
+  double homophone_user_bonus{};
   /* words learned from the user's edits (docs/SPEAKER_HOTWORD_PLAN.md §5):
    * adaptive = dictionary completion + masked n-gram estimate, strength in
    * [learned_hotword_min, learned_hotword_max]; fixed = the run of new

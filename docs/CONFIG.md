@@ -224,6 +224,10 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `seibunka.ranker` | — | seibunka_ranker | `configs/seibunka_ranker.bin` |
 | `seibunka.ranker_weight` | — | seibunka_ranker_weight | `0.7` |
 | `seibunka.single_margin` | — | seibunka_single_margin | `5.0` |
+| `homophone.choices` | — | homophone_choices | `true` |
+| `homophone.confirm_prob` | — | homophone_confirm_prob | `0.99` |
+| `homophone.auto_prob` | — | homophone_auto_prob | `0.9` |
+| `homophone.user_bonus` | — | homophone_user_bonus | `3.0` |
 | `text.queue_max` | — | text_queue_max | `64` |
 | `text.flush_timeout_sec` | — | flush_text_timeout_sec | `30.0` |
 | `correction.repack` | — | correction_repack | `true` |

@@ -203,6 +203,18 @@ internal static class NativeMethods
         int addedLen);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_homophones_json(
+        AsrEngineHandle engine,
+        byte[]? output,
+        int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_choose_homophone(
+        AsrEngineHandle engine,
+        long choiceId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string text);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_hotwords_json(
         AsrEngineHandle engine,
         byte[]? output,

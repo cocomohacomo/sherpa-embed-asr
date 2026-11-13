@@ -112,6 +112,10 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.seibunka_ranker = impl_->opt.seibunka_ranker.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_ranker);
   p.seibunka_ranker_weight = impl_->opt.seibunka_ranker_weight;
   p.seibunka_single_margin = impl_->opt.seibunka_single_margin;
+  p.homophone = impl_->opt.homophone_choices;
+  p.homophone_params.confirm_prob = impl_->opt.homophone_confirm_prob;
+  p.homophone_params.auto_prob = impl_->opt.homophone_auto_prob;
+  p.homophone_params.user_bonus = impl_->opt.homophone_user_bonus;
   p.seibunka_keep = impl_->opt.seibunka_keep.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_keep);
   CorrectionHooks h;
   if (correction) h.redecode = [this](const std::vector<float>& a, const std::string& hw) { return Redecode(a, hw); };

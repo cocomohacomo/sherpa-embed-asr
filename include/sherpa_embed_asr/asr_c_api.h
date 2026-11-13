@@ -496,6 +496,51 @@ ASR_API int asr_engine_enroll_speaker(AsrEngine* engine, const float* samples,
                                       const char* speaker_id,
                                       const char* display_name);
 
+/*
+ * Same-reading spellings the 正文化 stage was not sure of (docs/HOMOPHONE.md).
+ * asr_engine_homophones_json: the pending decision points,
+ * [{"id","final","at","len","reading","current","options":[{"text","p"}]}]
+ * ("final" = turn_index of the final's ASR_EVENT_NORMALIZED, at / len in code
+ * points of its text; p = masked-estimate probability, most likely first).
+ * A host shows them as [原価/喧嘩/other]. They also arrive in the
+ * "choices" array of the NORMALIZED event's correction_options.
+ * asr_engine_choose_homophone: the user's pick (an option's text, or any
+ * other text). The final's text changes, every pending point of the session
+ * is estimated again with the pick as evidence, and the ones now above
+ * homophone_confirm_prob are decided too: one ASR_EVENT_NORMALIZED per final
+ * that changed (text = the new text, raw_text = the old one), exports follow.
+ * Returns the number of finals changed (0 = the text was already that), -1
+ * (last_error) for an unknown id. Not allowed from inside the event callback.
+ */
+ASR_API int asr_engine_homophones_json(AsrEngine* engine, char* out, int32_t out_len);
+ASR_API int asr_engine_choose_homophone(AsrEngine* engine, int64_t choice_id, const char* text);
+
+/*
+ * The text core alone, without a recognizer (docs/HOMOPHONE.md): 正文化, the
+ * masked estimate and the homophone choices on text the host has. options:
+ * "root=<install root>;seibunka_dict=...;homophone_confirm_prob=..." (the
+ * engine's option names, schema defaults). JSON results use the buffer rules
+ * of asr_engine_stats_json (return = full length, -1 on error).
+ *  normalize: one final → {"final":id,"text","marked":"…[a/b/other]…",
+ *             "edits":{"applied","suggestions"},"choices":[…]}
+ *  choose:    [{"final","by":"user"|"auto","before","text","choices":[ids]}]
+ *  pending:   every pending choice of the session
+ *  final:     a final's current text (marked != 0: with [a/b/other])
+ *  mask_probs: P(option) for the slot between left and right; options are
+ *             separated by '\n' → [p, …]
+ */
+typedef struct AsrText AsrText;
+ASR_API AsrText* asr_text_create(const char* options);
+ASR_API void asr_text_destroy(AsrText* text);
+ASR_API const char* asr_text_last_error(const AsrText* text);
+ASR_API int asr_text_normalize(AsrText* text, const char* final_text, char* out, int32_t out_len);
+ASR_API int asr_text_choose(AsrText* text, int64_t choice_id, const char* choice, char* out, int32_t out_len);
+ASR_API int asr_text_pending(AsrText* text, char* out, int32_t out_len);
+ASR_API int asr_text_final(AsrText* text, int64_t final_id, int32_t marked, char* out, int32_t out_len);
+ASR_API int asr_text_mask_probs(AsrText* text, const char* left, const char* options, const char* right, char* out,
+                                int32_t out_len);
+ASR_API void asr_text_reset(AsrText* text);
+
 /* Phase 4: async LLM polish (llama-server). Never blocks push_pcm. */
 ASR_API int asr_polish_available(void);
 ASR_API int asr_polish_request(AsrEngine* engine,

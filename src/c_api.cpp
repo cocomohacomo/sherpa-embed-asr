@@ -583,6 +583,17 @@ ASR_API int asr_engine_set_hotwords(AsrEngine* engine, const char* terms) {
   return Guarded(engine, -1, [&]() -> int { return engine->core.SetHotwords(terms); });
 }
 
+ASR_API int asr_engine_homophones_json(AsrEngine* engine, char* out, int32_t out_len) {
+  if (!engine) return -1;
+  return Guarded(engine, -1, [&]() -> int { return CopyOut(engine->core.HomophonesJson(), out, out_len); });
+}
+
+ASR_API int asr_engine_choose_homophone(AsrEngine* engine, int64_t choice_id, const char* text) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int { return engine->core.ChooseHomophone(choice_id, text); });
+}
+
 ASR_API int asr_engine_edit_final(AsrEngine* engine, double t0, double t1, const char* text,
                                   int32_t learn_hotwords, char* added_json, int32_t added_len) {
   if (!engine) return -1;

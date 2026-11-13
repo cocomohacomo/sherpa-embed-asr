@@ -160,6 +160,24 @@ int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn, st
   return n;
 }
 
+std::string Engine::HomophonesJson() { return correction_ ? correction_->HomophonesJson() : "[]"; }
+
+int32_t Engine::ChooseHomophone(int64_t choice_id, const char* text) {
+  if (!correction_) {
+    SetLastError("the text stages are off");
+    return -1;
+  }
+  correction_->Wait(); /* finals still in the text worker first: their points join the re-estimate */
+  std::string err;
+  const std::vector<CorrectionResult> ups = correction_->ChooseHomophone(choice_id, text ? text : "", &err);
+  if (!err.empty()) {
+    SetLastError(err);
+    return -1;
+  }
+  for (const CorrectionResult& r : ups) EmitCorrection(r); /* transcript + ASR_EVENT_NORMALIZED per final */
+  return static_cast<int32_t>(ups.size());
+}
+
 std::string Engine::HotwordsJson() const {
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   return "{}";

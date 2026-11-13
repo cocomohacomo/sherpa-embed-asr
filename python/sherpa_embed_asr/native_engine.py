@@ -292,6 +292,8 @@ def load_library(path: Path) -> ctypes.CDLL:
             ("asr_engine_hotwords_json", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
             ("asr_engine_edit_final", [ctypes.c_void_p, ctypes.c_double, ctypes.c_double, ctypes.c_char_p,
                                        ctypes.c_int32, ctypes.c_char_p, ctypes.c_int32]),
+            ("asr_engine_homophones_json", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
+            ("asr_engine_choose_homophone", [ctypes.c_void_p, ctypes.c_int64, ctypes.c_char_p]),
         ):
             fn = getattr(lib, fname, None)
             if fn is not None:
@@ -918,6 +920,30 @@ class NativeStreamingAsr:
         except json.JSONDecodeError:
             return []
 
+    def homophones(self) -> list[dict[str, Any]]:
+        """Pending same-reading choices: [{id, final, at, len, reading, current,
+        options: [{text, p}]}] — ``final`` is the ``id`` of the "normalized" event."""
+        if self._handle is None or getattr(self._lib, "asr_engine_homophones_json", None) is None:
+            return []
+        text = self._read_text(self._lib.asr_engine_homophones_json)
+        try:
+            return list(json.loads(text)) if text else []
+        except json.JSONDecodeError:
+            return []
+
+    def choose_homophone(self, choice_id: int, text: str) -> int:
+        """The user's pick for a pending choice (an option's text or any other
+        text). The finals that change — the picked one and the ones the
+        re-estimate decides — arrive as "normalized" events. Returns their number."""
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        if getattr(self._lib, "asr_engine_choose_homophone", None) is None:
+            raise RuntimeError("asr_engine_choose_homophone: the native library is too old")
+        with self._lock:
+            n = self._lib.asr_engine_choose_homophone(self._handle, int(choice_id), str(text).encode("utf-8"))
+            self._check(-1 if n < 0 else 0, "choose_homophone")
+        return int(n)
+
     def hotwords(self) -> dict[str, Any]:
         """{terms, rejected, active, pending, dictionary}."""
         if self._handle is None or getattr(self._lib, "asr_engine_hotwords_json", None) is None:
@@ -1122,6 +1148,8 @@ class NativeStreamingAsr:
             edits = _s(e.correction_options)
             self._emit({"type": "normalized", "id": int(e.turn_index), "text": _s(e.text),
                         "original": _s(e.raw_text), "edits": json.loads(edits) if edits else {},
+                        # homophone choices of this final: [原価/喧嘩/other] (docs/HOMOPHONE.md)
+                        "choices": (json.loads(edits) if edits else {}).get("choices", []),
                         "t0_unix": e.t0_unix, "t1_unix": e.t1_unix})
         elif kind == "llm_context":
             rec = json.loads(_s(e.text))

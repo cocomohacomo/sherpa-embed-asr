@@ -161,6 +161,9 @@ class Engine {
   int32_t MoveSegment(double t0, double t1, const char* speaker_id, std::string* new_id);
   int32_t RenameSpeaker(const char* speaker_id, const char* display_name);
   std::string SpeakersJson() const;
+  /* homophone choices (docs/HOMOPHONE.md) */
+  std::string HomophonesJson();
+  int32_t ChooseHomophone(int64_t choice_id, const char* text);
   /* live hotwords (docs/REALTIME_FEEDBACK.md): replace the session's list;
    * the number of terms the recognizer can spell, -1 + last error */
   int32_t SetHotwords(const char* terms);

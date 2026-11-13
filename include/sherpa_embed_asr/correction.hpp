@@ -23,6 +23,7 @@
 #ifndef SHERPA_EMBED_ASR_CORRECTION_HPP_
 #define SHERPA_EMBED_ASR_CORRECTION_HPP_
 
+#include <map>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -38,6 +39,7 @@
 #include "sherpa_embed_asr/decoded.hpp"
 #include "sherpa_embed_asr/lfm_scorer.hpp"
 #include "sherpa_embed_asr/ngram_scorer.hpp"
+#include "sherpa_embed_asr/homophone.hpp"
 #include "sherpa_embed_asr/seibunka.hpp"
 #include "sherpa_embed_asr/seibunka_ranker.hpp"
 #include "sherpa_embed_asr/term_graph.hpp"
@@ -123,6 +125,9 @@ struct CorrectionParams {
   std::string seibunka_ranker;   /* BiGRU candidate ranker mixed into the n-gram ("" = off) */
   double seibunka_ranker_weight = 0.5;
   double seibunka_single_margin = 5.0;
+  /* same-reading spellings: pending choices for the user (docs/HOMOPHONE.md) */
+  bool homophone = true;
+  HomophoneParams homophone_params;
 };
 
 struct CorrectionJob {
@@ -206,6 +211,11 @@ class CorrectionRuntime {
    * any thread; learned hotwords, docs/SPEAKER_HOTWORD_PLAN.md §5) */
   const KanaKanjiDict* Dict() const { return dict_.Loaded() ? &dict_ : nullptr; }
   const NgramScorer* Ngram() const { return ngram_.Loaded() ? &ngram_ : nullptr; }
+  /** Pending homophone choices of the session (JSON array, docs/HOMOPHONE.md). */
+  std::string HomophonesJson();
+  /** The user's pick: one normalized result per final whose text changed
+   *  (the caller emits them); empty + *err for an unknown id. */
+  std::vector<CorrectionResult> ChooseHomophone(int64_t choice_id, const std::string& text, std::string* err);
   double WallSec() const { return wall_us_ / 1e6; }
   double CpuSec() const { return cpu_us_ / 1e6; }
   /** The decision for one final (worker thread; synchronous for tests):
@@ -234,6 +244,14 @@ class CorrectionRuntime {
   std::atomic<int64_t> degraded_{0}, lat_max_us_{0}, lat_sum_us_{0}, lat_n_{0};
   KanaKanjiDict dict_;
   Seibunka seibunka_;          /* worker thread only */
+  /* homophone choices: the worker adds finals, the host's thread picks */
+  std::mutex homo_mu_;
+  HomophoneSession homo_;
+  bool homo_on_ = false;
+  struct FinalMeta {
+    double t0_unix, t1_unix, session_t0, session_t1;
+  };
+  std::map<int64_t, FinalMeta> homo_meta_;
   std::atomic<bool> clear_window_{false};
   std::string seibunka_warning_;
   std::deque<std::string> terms_; /* most recent last; guarded by mu_ */
