@@ -373,6 +373,7 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm) {
       struct Best {
         double gain;
         std::u32string src, dst;
+        bool compound = false; /* the rest of a compound with the kanji before it */
       };
       bool found = false;
       bool known_longer = false; /* a longer word starts here: not a prefix of it (つき|あう) */
@@ -386,7 +387,26 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm) {
         if (p_.word_bounds && dict_->IsWord(src)) known_longer = true;
         if (KeepKana(src) || (p_.word_bounds && crosses(i, L))) continue;
         std::vector<std::u32string> cands;
-        {
+        /* morphology: kana right after kanji is often the rest of a compound
+         * (夫婦げんか: げんか is 喧嘩 only inside 夫婦喧嘩, alone it is 原価).
+         * The kanji's reading + the span looked up as one word gives the
+         * compound's own spelling; when one exists, only it is a candidate. */
+        std::vector<std::u32string> compound;
+        if (i > 0 && IsKanji(text[i - 1])) {
+          size_t k0 = i;
+          while (k0 > 0 && IsKanji(text[k0 - 1]) && i - k0 < 4) --k0;
+          for (size_t k = k0; k < i && compound.empty(); ++k) { /* longest kanji run first */
+            const std::u32string head = text.substr(k, i - k);
+            std::u32string head_reading;
+            if (!dict_->ReadingOf(head, &head_reading)) continue;
+            for (const auto& en : dict_->Find(head_reading + src))
+              if (en.surface.size() > head.size() && en.surface.compare(0, head.size(), head) == 0)
+                compound.push_back(en.surface.substr(head.size()));
+          }
+        }
+        if (!compound.empty()) {
+          cands = compound;
+        } else {
           /* common words only: a rare reading match is usually a piece of
            * another word or a grammatical sequence (cost: Mozc, lower = commoner) */
           const std::vector<KanaKanjiDict::Entry> e = dict_->Find(src);
@@ -427,7 +447,7 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm) {
           const bool single = kanji == 1 && dst.size() <= 2 && p_.single_margin >= 0.0;
           const double need = in_window ? 0.0 : single ? p_.single_margin : p_.margin;
           if (g >= need && (!found || g > best.gain)) {
-            best = Best{g, src, dst};
+            best = Best{g, src, dst, !compound.empty()};
             found = true;
           }
         }
@@ -442,7 +462,7 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm) {
         continue;
       }
       const std::vector<KanaKanjiDict::Entry> e = dict_->Find(best.src);
-      const bool dominant = !e.empty() && e.front().surface == best.dst;
+      const bool dominant = best.compound || (!e.empty() && e.front().surface == best.dst);
       const auto sit = seen.find(best.src);
       const bool in_window = sit != seen.end() && sit->second.count(best.dst);
       if (!dominant && !in_window) {
