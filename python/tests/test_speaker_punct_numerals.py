@@ -41,6 +41,14 @@ class NumeralTests(unittest.TestCase):
                   "統一", "唯一"):
             self.assertEqual(convert_numerals(s), s, s)
 
+    def test_idioms_inside_numbers_and_decimal_points(self) -> None:
+        # docs/POSTPROCESS.md: 十分 is the idiom only on its own; 二日酔い / 四半期 stay;
+        # a full-width decimal point is a decimal point (一．五 → 1.5, not 15)
+        self.assertEqual(convert_numerals("三十分後に十分注意"), "30分後に十分注意")
+        self.assertEqual(convert_numerals("二日酔いの第一四半期"), "二日酔いの第一四半期")
+        self.assertEqual(convert_numerals("厚さ一．五cm"), "厚さ1.5cm")
+        self.assertEqual(convert_numerals("一点張り"), "一点張り")
+
     def test_malformed_runs_stay(self) -> None:
         for s in ("万億円", "一億万", "十十人"):
             self.assertEqual(convert_numerals(s), s)

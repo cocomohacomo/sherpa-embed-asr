@@ -25,6 +25,7 @@
 #include "oed/store.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "sherpa_embed_asr/term_learner.hpp"
+#include "sherpa_embed_asr/punct_tidy.hpp"
 #include "stream_cuts.hpp"
 #include "sherpa_embed_asr/audio_conditioning.hpp"
 #include "sherpa_embed_asr/correction.hpp"
@@ -394,6 +395,32 @@ static void TestTermsFromEdit() {
   CHECK(TermsFromEdit("あ", "字") == V{});                               /* one character: no term */
 }
 
+/* Symbols kept around the punctuation model; wrong commas out (docs/POSTPROCESS.md). */
+static void TestPunctTidy() {
+  using namespace sherpa_embed_asr;
+  /* caption brackets go with their times; ⁉ is kept as ？ */
+  PunctInput in = PreparePunctInput("［射抜け］", {0.f, 0.1f, 0.2f, 0.3f, 0.4f});
+  CHECK(in.text == "射抜け" && in.times.size() == 3 && in.times[0] == 0.1f);
+  in = PreparePunctInput("ですか⁉すごい", {0, 1, 2, 3, 4, 5, 6});
+  CHECK(in.text == "ですかすごい" && in.times.size() == 6 && in.kept.size() == 1);
+  CHECK(RestoreKeptMarks("ですか、すごい。", in.kept) == "ですか？すごい。");
+  /* a decimal point and a middle dot come back; the model's mark there gives way */
+  in = PreparePunctInput("一．五センチ", {});
+  CHECK(RestoreKeptMarks("一、五センチ", in.kept) == "一．五センチ");
+  in = PreparePunctInput("東京・府中市", {});
+  CHECK(RestoreKeptMarks("東京府中市。", in.kept) == "東京・府中市。");
+  CHECK(ConvertNumerals("厚さ一．五cm") == "厚さ1.5cm");
+  CHECK(ConvertNumerals("三十分後に十分注意") == "30分後に十分注意"); /* 十分 the idiom only on its own */
+  CHECK(ConvertNumerals("二日酔いの第一四半期") == "二日酔いの第一四半期");
+  /* rules without the n-gram */
+  CHECK(TidyMarks("合体が始まり、ます。", nullptr, -6) == "合体が始まります。");
+  CHECK(TidyMarks("似たような、訪問があった", nullptr, -6) == "似たような訪問があった");
+  CHECK(TidyMarks("瞬間、異臭がして", nullptr, -6) == "瞬間、異臭がして");
+  CHECK(TidyMarks("伝説は知っていましたが。", nullptr, -6) == "伝説は知っていましたが、");
+  CHECK(TidyMarks("本当に嫌だ。", nullptr, -6) == "本当に嫌だ。");
+  CHECK(TidyMarks("私たちは同僚、なんだろ", nullptr, -6) == "私たちは同僚なんだろ");
+}
+
 /* Learned hotwords (docs/SPEAKER_HOTWORD_PLAN.md §5): the word the edit
  * introduced, grown to the dictionary word, with what the recognizer wrote. */
 static void TestLearnTerms() {
@@ -609,6 +636,7 @@ int main() {
   TestConditioningSplit();
   TestTermsFromEdit();
   TestLearnTerms();
+  TestPunctTidy();
   TestCrosstalkAlignment();
   TestTermGraph();
   TestSeibunkaRules();

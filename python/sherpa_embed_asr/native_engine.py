@@ -432,6 +432,7 @@ class NativeStreamingAsr:
         correction: bool = True,
         conditioning: bool = True,
         continuous_time: bool = False,
+        punct_tidy: bool = True,
     ) -> None:
         """seibunka: the C++ 正文化 stage ("normalized" events after each final,
         docs/SEIBUNKA.md); correction: the context correction ("correction"
@@ -448,6 +449,7 @@ class NativeStreamingAsr:
         self._correction = correction
         self._conditioning = conditioning
         self._continuous_time = continuous_time
+        self._punct_tidy = punct_tidy
         # C++-only options (k=v;...): correction_suggest, seibunka_window,
         # asr_redecode_gap_sec, ... (docs/CONFIG.md) appended after the config's
         self._native_options = native_options.strip("; ")
@@ -532,6 +534,8 @@ class NativeStreamingAsr:
         if not getattr(self, "_conditioning", True):
             opts.append("audio_conditioning=0")
         opts.append(f"continuous_time={int(bool(getattr(self, '_continuous_time', False)))}")
+        if not getattr(self, "_punct_tidy", True):
+            opts.append("punct_tidy=0")  # the model's punctuation as the Python engine writes it
         extra = getattr(self, "_native_options", "")
         if extra:
             opts.append(extra)

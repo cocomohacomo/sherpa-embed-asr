@@ -161,6 +161,8 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `early_commit_quiet_rel` | early_commit_quiet_rel | early_commit_quiet_rel | `0.5` |
 | `numerals` | numerals | numerals | `digits` |
 | `punct_cut_end_threshold` | punct_cut_end_threshold | punct_cut_end_threshold | `-4.0` |
+| `punct_tidy` | — | punct_tidy | `true` |
+| `punct_tidy_threshold` | — | punct_tidy_threshold | `-6.0` |
 | `early_commit_force_factor` | early_commit_force_factor | early_commit_force_factor | `1.5` |
 | `partial_interval_sec` | partial_interval_sec | partial_interval_sec | `0.2` |
 | `partial_clock` | partial_clock | partial_clock | `wall` |

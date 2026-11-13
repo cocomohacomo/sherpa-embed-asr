@@ -101,6 +101,7 @@ add_library(sherpa_embed_asr SHARED
   src/turns.cpp
   src/textpost.cpp
   src/term_learner.cpp
+  src/punct_tidy.cpp
   src/punct_loglinear.cpp
   src/transcript.cpp
   src/install_root.cpp
@@ -256,7 +257,7 @@ endif()
 
 # Model-free C++ unit tests (smoke CI; ctest).
 # Internal functions are not exported from the DLL: compile them in.
-add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/term_learner.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/lfm_scorer.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
+add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/term_learner.cpp src/punct_tidy.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/lfm_scorer.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
   src/secure_store.cpp src/aux_iva.cpp src/fft.cpp third_party/oed/src/store.cpp)
 target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include third_party/oed/include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if(OpenSSL_FOUND)
@@ -271,6 +272,10 @@ add_test(NAME unit_tests COMMAND sherpa_embed_asr_unit_tests)
 add_executable(kana_kanji_check apps/kana_kanji_check.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp
   src/seibunka_ranker.cpp src/lfm_scorer.cpp src/textpost.cpp src/punct_loglinear.cpp)
 target_include_directories(kana_kanji_check PRIVATE src include "${CMAKE_CURRENT_BINARY_DIR}/generated")
+# Punctuate saved finals as the engine does (scripts/eval_punct_replay.py, docs/POSTPROCESS.md).
+add_executable(punct_replay apps/punct_replay.cpp src/punct_tidy.cpp src/turns.cpp src/punct_loglinear.cpp src/textpost.cpp src/seibunka.cpp
+  src/ngram_scorer.cpp src/term_graph.cpp src/seibunka_ranker.cpp src/lfm_scorer.cpp)
+target_include_directories(punct_replay PRIVATE src include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 if(SHERPA_EMBED_ASR_BUILD_APPS)
   add_executable(asr_demo_file apps/asr_demo_file.cpp)

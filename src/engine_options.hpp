@@ -158,6 +158,11 @@ struct EngineOptionsNative {
   bool diar_asr_parallel{};
   bool numerals_digits{}; /* numerals=digits|kanji (python convert_numerals) */
   double punct_cut_end_threshold{};
+  /* TidyMarks: a comma goes when the character n-gram finds the sentence
+   * this much less likely with it (masked estimate); >= 0: n-gram check off */
+  double punct_tidy_threshold{};
+  /* symbols kept around the model + TidyMarks (docs/POSTPROCESS.md); off = the model's text as is */
+  bool punct_tidy{};
   bool relabel_on_flush{};
   /* words learned from the user's edits (docs/SPEAKER_HOTWORD_PLAN.md §5):
    * adaptive = dictionary completion + masked n-gram estimate, strength in

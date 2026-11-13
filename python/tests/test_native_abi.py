@@ -68,7 +68,7 @@ def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
     opts = (
         f"config={REPO / 'configs/asr_diarization.json'};root={REPO};"
         # the Python engine has no input conditioning (C++ only, docs/AUDIO_CONDITIONING.md)
-        f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;audio_conditioning=0;" + extra
+        f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;audio_conditioning=0;punct_tidy=0;" + extra
     )
     out = subprocess.run(
         [str(BIN), str(wav), "--diarization", "--options", opts,

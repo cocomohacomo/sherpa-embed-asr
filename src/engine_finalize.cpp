@@ -3,6 +3,7 @@
  * @brief Engine: utterance decode, speaker labeling and split, final / speaker / turn / relabel events, the finalization queue hooks.
  */
 #include "engine_impl.hpp"
+#include "sherpa_embed_asr/punct_tidy.hpp"
 
 namespace sherpa_embed_asr {
 
@@ -161,7 +162,15 @@ std::string Engine::PostprocessText(const std::string& raw, const std::vector<fl
   /* Same order as python _postprocess_text. */
   const TermDictionaryNative& dict = impl_->dictionary;
   std::string text;
-  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end), ed);
+  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded() && !impl_->opt.punct_tidy) {
+    text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end), ed);
+  } else if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) {
+    /* symbols kept around the model, wrong commas out (docs/POSTPROCESS.md) */
+    const PunctInput in = PreparePunctInput(raw, times);
+    std::string p = RestoreKeptMarks(impl_->punct.Punctuate(in.text, in.times, cut_end), in.kept);
+    p = TidyMarks(p, correction_ ? correction_->Ngram() : nullptr, impl_->opt.punct_tidy_threshold);
+    text = dict.Apply(p, ed);
+  }
   else if (impl_->opt.punctuation >= 1 && !cut_end) text = PunctuateRule(dict.Apply(raw, ed));
   else text = dict.Apply(TrimAscii(raw), ed);
   if (impl_->opt.numerals_digits) text = ConvertNumerals(text);

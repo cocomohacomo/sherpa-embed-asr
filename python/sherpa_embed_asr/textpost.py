@@ -344,7 +344,7 @@ _NUM_DIGIT = {"〇": 0, "零": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五":
 _NUM_SMALL = {"十": 10, "百": 100, "千": 1000}
 _NUM_LARGE = ("兆", "億", "万")
 _NUM_CHARS = "".join(_NUM_DIGIT) + "".join(_NUM_SMALL) + "".join(_NUM_LARGE)
-_NUM_RUN = re.compile(f"[{_NUM_CHARS}]+(?:点[{_NUM_CHARS}]+)?")
+_NUM_RUN = re.compile(f"[{_NUM_CHARS}]+(?:[点．.][{_NUM_CHARS}]+)?")
 # Counters / units that make a lone numeral a quantity (longest first).
 NUMERAL_COUNTERS = tuple(sorted((
     "年", "月", "日", "時", "分", "秒", "歳", "才", "人", "名", "円", "個", "回",
@@ -367,6 +367,7 @@ NUMERAL_IDIOMS = tuple(sorted((
     "三日坊主", "三日月", "四日市", "二日市", "五日市", "八日市", "十日町",
     "八百屋", "八百長", "嘘八百", "唯一", "統一", "同一", "随一", "画一", "均一",
     "単一", "一環として", "第三者", "二の次", "三つ巴", "五月雨", "七夕", "十八番",
+    "二日酔い", "四半期", "四半世紀", "一点張り",
 ), key=len, reverse=True))
 
 
@@ -429,6 +430,9 @@ def convert_numerals(text: str, mode: str = "digits") -> str:
     protected: list[tuple[int, int]] = []
     i = 0
     while i < len(text):
+        if i > 0 and text[i - 1] in _NUM_CHARS and text[i] in _NUM_SMALL:  # 三十分: a number, not 十分
+            i += 1
+            continue
         for w in NUMERAL_IDIOMS:
             if text.startswith(w, i):
                 protected.append((i, i + len(w)))
@@ -446,8 +450,9 @@ def convert_numerals(text: str, mode: str = "digits") -> str:
         run = m.group(0)
         if is_protected(a, b) or run[0] in _NUM_LARGE:
             continue  # idiom, or 万 / 億 / 兆 with no coefficient (万年 …)
-        if "点" in run:
-            left, right = run.split("点", 1)
+        dot = next((d for d in "点．." if d in run), "")
+        if dot:
+            left, right = run.split(dot, 1)
             if any(ch not in _NUM_DIGIT for ch in right) or not is_kanji_number(left):
                 continue  # 一点張り etc.: not a decimal
             value = f"{kanji_number(left)}.{kanji_number(right)}"

@@ -91,6 +91,8 @@
     {"key": "early_commit_quiet_rel", "json": ["early_commit_quiet_rel"], "native": "early_commit_quiet_rel", "default": 0.5, "cxx": "early_commit_quiet_rel", "cxx_type": "double"},
     {"key": "numerals", "json": ["numerals"], "native": "numerals", "default": "digits"},
     {"key": "punct_cut_end_threshold", "json": ["punct_cut_end_threshold"], "native": "punct_cut_end_threshold", "default": -4.0, "cxx": "punct_cut_end_threshold", "cxx_type": "double"},
+    {"key": "punct_tidy", "json": ["punct_tidy"], "native": "punct_tidy", "default": true, "python": false, "cxx": "punct_tidy", "cxx_type": "bool"},
+    {"key": "punct_tidy_threshold", "json": ["punct_tidy_threshold"], "native": "punct_tidy_threshold", "default": -6.0, "python": false, "cxx": "punct_tidy_threshold", "cxx_type": "double"},
     {"key": "early_commit_force_factor", "json": ["early_commit_force_factor"], "native": "early_commit_force_factor", "default": 1.5, "cxx": "early_commit_force_factor", "cxx_type": "double"},
     {"key": "partial_interval_sec", "json": ["partial_interval_sec"], "native": "partial_interval_sec", "default": 0.2, "runtime": true},
     {"key": "partial_clock", "json": ["partial_clock"], "native": "partial_clock", "default": "wall", "runtime": true},
