@@ -230,7 +230,7 @@ def job(args) -> list[dict]:
             fs += [dict(e, spk=s) for e in run_channels(alone[None, :].repeat(2, 0), "input_mode=mix", False)]
         add("oracle", fs)
     if "native_array" in methods:  # the library: input_mode=array (C++ AuxIVA + gate + speakers by voice)
-        add("native_array", run_channels(x, "input_mode=array", True))
+        add("native_array", run_channels(x, "input_mode=array" + os.environ.get("ARRAY_EXTRA", ""), True))
     if "native_auto" in methods:  # the library's auto decision (array for a close pair)
         add("native_auto", run_channels(x, "input_mode=auto", True))
         rows[-1]["auto_mode"] = AUTO_MODE[0]

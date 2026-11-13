@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures as cf
 import json
+import os
 import random
 import sys
 from pathlib import Path
@@ -490,7 +491,8 @@ def job(args) -> list[dict]:
                              **score(ref, fs, [(e["speech_t0"], e["speech_t1"], s) for e, s in fs], T / SR)})
         if "native" in methods:
             # the library itself: input_mode=separate (gate + share backup in C++)
-            f = run_engine_channels(chs, f"input_mode=separate;channel_gate_db={delta:g};channel_speakers={','.join(spks)}")
+            f = run_engine_channels(chs, f"input_mode=separate;channel_gate_db={delta:g};channel_speakers={','.join(spks)}"
+                                    + os.environ.get("SIM_NATIVE_EXTRA", ""))
             fs = [(e, e.get("speaker") or "?") for e in f]
             rows.append({"method": f"native{delta:g}", "leak": leak, "seed": seed,
                          **score(ref, fs, [(e["speech_t0"], e["speech_t1"], s) for e, s in fs], T / SR)})
