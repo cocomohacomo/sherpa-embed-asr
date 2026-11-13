@@ -222,3 +222,13 @@ def test_asr_bench_starts_with_the_saved_choices_unless_given(udir: Path, monkey
     seen.clear()
     assert asr_bench.main(["--web", "--no-browser", "--no-user-settings"]) == 0
     assert seen["settings"] is None and seen["device"] == "CPU" and seen["voiceprint"] is True
+
+
+def test_python_reference_engine_never_uses_the_encrypted_store(udir: Path, tmp_path: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    import zipformer_pipeline as zp
+
+    monkeypatch.setattr(zp, "engine_kind", lambda root=None: "native")
+    assert zp.voiceprint_store_for(tmp_path) == udir / "voiceprints.oed"
+    monkeypatch.setattr(zp, "engine_kind", lambda root=None: "python")
+    assert zp.voiceprint_store_for(tmp_path) == udir / "voiceprints-python-plain.oed"

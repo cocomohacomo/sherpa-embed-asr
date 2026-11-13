@@ -38,7 +38,15 @@ class LiveTranscriber:
         on_capture_end: Callable[[], None] | None = None,
         stream: Any | None = None,
         channels: int = 1,
+        on_record_failed: Callable[[str], None] | None = None,
+        record_min_free_mb: float = 0.0,
     ) -> None:
+        """The recording is best effort: when it cannot be written (disk full,
+        folder gone) or the disk has less than ``record_min_free_mb`` left, it
+        stops (``on_record_failed``) and the transcription goes on."""
+        self._on_record_failed = on_record_failed
+        self._record_min_free_mb = float(record_min_free_mb)
+        self._record_checked = 0.0
         self._pipeline = pipeline
         self._channels = max(1, int(channels))
         self._ch_meters: list[LevelMeter] = []
@@ -62,6 +70,33 @@ class LiveTranscriber:
         self._segments: list[TranscriptSegment] = []
         self._capturing = False
         self._wav: wave.Wave_write | None = None
+
+    def _record(self, frame: np.ndarray) -> None:
+        try:
+            if self._record_min_free_mb > 0 and self._heard - self._record_checked >= 10.0:
+                self._record_checked = self._heard
+                import shutil
+
+                free = shutil.disk_usage(str(self._record_path.parent)).free / 1e6
+                if free < self._record_min_free_mb:
+                    self._record_stop(f"ディスクの空きが少ないため録音を止めました（残り {free:.0f} MB）")
+                    return
+            self._wav.writeframes((np.clip(frame, -1, 1) * 32767).astype(np.int16).tobytes())
+        except OSError as exc:
+            self._record_stop(f"録音を続けられませんでした: {exc}")
+
+    def _record_stop(self, reason: str) -> None:
+        wav, self._wav = self._wav, None
+        if wav is not None:
+            try:
+                wav.close()
+            except OSError:
+                pass
+        if self._on_record_failed:
+            try:
+                self._on_record_failed(reason)
+            except Exception:  # noqa: BLE001
+                pass
 
     def start(self) -> None:
         self._stop.clear()
@@ -179,13 +214,19 @@ class LiveTranscriber:
             self._active_stream = stream
             self._capturing = True
             if self._record_path is not None:
-                self._wav = wave.open(str(self._record_path), "wb")
-                self._wav.setnchannels(self._channels)
-                self._wav.setsampwidth(2)
-                self._wav.setframerate(16000)
+                try:
+                    self._wav = wave.open(str(self._record_path), "wb")
+                    self._wav.setnchannels(self._channels)
+                    self._wav.setsampwidth(2)
+                    self._wav.setframerate(16000)
+                except OSError as exc:
+                    self._record_stop(f"録音を始められませんでした: {exc}")
             if self._journal_path is not None:
-                self._journal_path.parent.mkdir(parents=True, exist_ok=True)
-                self._journal_path.write_text("", encoding="utf-8")
+                try:
+                    self._journal_path.parent.mkdir(parents=True, exist_ok=True)
+                    self._journal_path.write_text("", encoding="utf-8")
+                except OSError:
+                    self._journal_path = None
             # EngineHost may already have called prepare_live; call again so a
             # direct LiveTranscriber.start() path still resets file-job state.
             prepare = getattr(self._pipeline, "prepare_live", None)
@@ -220,10 +261,7 @@ class LiveTranscriber:
                     break
                 self._heard += len(frame) / 16000.0
                 if self._wav is not None:
-                    pcm = np.clip(frame, -1, 1)
-                    self._wav.writeframes(
-                        (pcm * 32767).astype(np.int16).tobytes()
-                    )
+                    self._record(frame)
                 if engine is not None:
                     t_asr = time.perf_counter()
                     if multi and hasattr(engine, "push_pcm_channels"):
@@ -286,7 +324,10 @@ class LiveTranscriber:
                             pass
             self._capturing = False
             if self._wav is not None:
-                self._wav.close()
+                try:
+                    self._wav.close()
+                except OSError:
+                    pass
                 self._wav = None
             if owns and stream is not None:
                 try:

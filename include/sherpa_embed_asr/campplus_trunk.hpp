@@ -74,6 +74,10 @@ class CampplusTrunkEmbedder {
   std::unique_ptr<Impl> impl_;
 };
 
+/** Write src optimized by this onnxruntime (graph level "basic") to dst:
+ *  the same outputs, a shorter session creation (docs/DOWNSIZING.md §5). */
+bool OptimizeOnnxModel(const std::string& src, const std::string& dst, std::string* err);
+
 }  // namespace sherpa_embed_asr
 
 #endif  /* SHERPA_EMBED_ASR_CAMPPLUS_TRUNK_HPP_ */

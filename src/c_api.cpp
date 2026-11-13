@@ -3,6 +3,7 @@
  * @brief C ABI (asr_c_api.h): thin, exception-safe wrappers over Engine.
  */
 #include "sherpa_embed_asr/asr_c_api.h"
+#include "sherpa_embed_asr/campplus_trunk.hpp"
 #include <vector>
 
 #include <algorithm>
@@ -187,6 +188,18 @@ ASR_API int asr_options_dump(const AsrConfig* config, const char* options, char*
   text += ",\"_unknown\":\"" + esc(unknown) + "\"}";
   return CopyOut(text, out, out_len);
   });
+}
+
+ASR_API int asr_optimize_model(const char* src, const char* dst, char* err, int32_t err_len) {
+  std::string e;
+  bool ok = false;
+  try {
+    ok = src && dst && sherpa_embed_asr::OptimizeOnnxModel(src, dst, &e);
+  } catch (const std::exception& ex) {
+    e = ex.what();
+  }
+  if (!ok && err && err_len > 0) std::snprintf(err, static_cast<size_t>(err_len), "%s", e.c_str());
+  return ok ? 0 : -1;
 }
 
 ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_len) {

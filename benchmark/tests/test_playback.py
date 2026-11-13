@@ -120,3 +120,35 @@ def test_host_plays_back_the_live_session_while_it_runs_and_after() -> None:
         assert abs(frames - 1.3 * 16000) <= 2
     finally:
         host.close()
+
+
+def test_recording_failure_does_not_stop_the_transcription(tmp_path: Path) -> None:
+    """Disk full / folder gone: the recording stops, the finals keep coming."""
+    from tests.test_benchmark import _FakeStream, _pipeline
+    from whisper_diarization_suite.live import LiveTranscriber
+
+    reasons: list[str] = []
+    p = _pipeline()
+    p.start_warmup().result(timeout=10)
+    live = LiveTranscriber(p, record_path=tmp_path / "gone" / "mic.wav", stream=_FakeStream(seconds=3.0),
+                           on_record_failed=reasons.append)
+    live.start()
+    deadline = time.monotonic() + 10
+    while not live.result().segments and time.monotonic() < deadline:
+        time.sleep(0.05)
+    live.stop()
+    assert live.result().segments and reasons and "録音" in reasons[0]
+
+    # the disk runs low while recording: stops by itself, transcription goes on
+    reasons.clear()
+    p2 = _pipeline()
+    p2.start_warmup().result(timeout=10)
+    live = LiveTranscriber(p2, record_path=tmp_path / "mic.wav", stream=_FakeStream(seconds=30.0),
+                           on_record_failed=reasons.append, record_min_free_mb=1e12)
+    live._record_checked = -100.0
+    live.start()
+    deadline = time.monotonic() + 10
+    while not (reasons and live.result().segments) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    live.stop()
+    assert reasons and "空き" in reasons[0] and live.result().segments

@@ -273,6 +273,8 @@ if(SHERPA_EMBED_ASR_BUILD_APPS)
   target_link_libraries(asr_events_jsonl PRIVATE sherpa_embed_asr)
   add_executable(asr_bundle_check apps/asr_bundle_check.cpp)
   target_link_libraries(asr_bundle_check PRIVATE sherpa_embed_asr)
+  add_executable(asr_optimize_model apps/asr_optimize_model.cpp)
+  target_link_libraries(asr_optimize_model PRIVATE sherpa_embed_asr)
   # Dev tool (not installed): train / apply the punctuation model.
   # Windows DLLs only export the C ABI (ASR_API); C++ LogLinearPunct
   # symbols are not visible to a separate EXE — keep this tool Unix-only.
@@ -298,9 +300,9 @@ endif()
 # onnxruntime next to itself; apps find the library in ../lib.
 set_target_properties(sherpa_embed_asr PROPERTIES INSTALL_RPATH "$ORIGIN")
 if(TARGET asr_events_jsonl)
-  set_target_properties(asr_demo_file asr_events_jsonl asr_bundle_check
+  set_target_properties(asr_demo_file asr_events_jsonl asr_bundle_check asr_optimize_model
                         PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
-  install(TARGETS asr_demo_file asr_events_jsonl asr_bundle_check RUNTIME DESTINATION bin)
+  install(TARGETS asr_demo_file asr_events_jsonl asr_bundle_check asr_optimize_model RUNTIME DESTINATION bin)
 endif()
 if(WIN32)
   # MinGW ignores MSVC `#pragma comment(lib, ...)`; link WinHTTP / Winsock
