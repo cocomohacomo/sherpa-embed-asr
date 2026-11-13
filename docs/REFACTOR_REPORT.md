@@ -132,8 +132,8 @@ TSan（話者分離 + 補正）データ競合 0、ASan + UBSan 検出なし。
 | 共有トランクの meet00 の DER（PLAN §5-4） | 再現した（単体 CAM++ 0.071、トランク 0.129）。ただし会議全体では一貫しない: ゲートの 6 本は isolated 0.0976 / 0.0963・continued 0.0685 / 0.0820（単体 / トランク）、ja_meet 10 本は isolated 0.157 / 0.168・continued 0.078 / 0.072。RTF は同じ。既定（トランク）は変えない |
 | meet02 だけ DER 0.29 | 男性 2 人（M1・M2）を会議後の振り直しが 1 人にまとめる（[DIAR_SAME_GENDER.md](DIAR_SAME_GENDER.md) の同性話者の統合）。話者数（4）を指定して振り直しても 0.294 で直らない。埋め込みの改善（PLAN §5-6 の flush 時 ERes2NetV2）が要る |
 | 早期確定・話者交代の確定の切れ目での二重（[DIAR_CHANGE_SPLIT.md](DIAR_CHANGE_SPLIT.md)） | ReazonSpeech 400 発話で確定の切れ目 326 か所中、検出器の判定 4 件、本物の二重は 1 件（「八回六対｜六対三」）。残りは別の語の偶然の一致（「…ました｜そうした」）や話し手の言い直し。VAD の切れ目 231 か所の 3 件も同様。CER への影響は 0.01 ポイント未満で、切り方を変える危険に見合わないので直さない |
-| B14: 共有トランク（`campplus_trunk.cpp`）のスレッド安全性 | コード上確定で安全: `Load` のあとは読むだけ（ORT のセッション・既定アロケータ・`OrtEnv`）。fbank は呼び出しごとの局所変数。ORT の `Run` は同じセッションへの並行呼び出しに対応している。TSan（nightly）も検出なし |
-| B13: Reset 後のタイムライン | A3（2 巡目）で決着済み: ストリームの時刻は Reset で 0 から、セッションの時刻（`t0_unix`・`session_t0`）は続く。新しい会議は `reset_diarization` |
+| B14: 共有トランク（`campplus_trunk.cpp`）のスレッド安全性 | コード上確定で安全: `Load` のあとは読むだけ（ORT のセッション・既定アロケータ・`OrtEnv`）。fbank は呼び出しごとの局所変数。ORT の `Run` は同じセッションへの並行呼び出しに対応している。TSan での確認は 5 巡目 |
+| B13: Reset 後のタイムライン | 内部（話者履歴・書き出し）は A3（2 巡目）でセッション時刻になっていたが、ホストに見える時刻は Reset で 0 に戻っていた。5 巡目で推奨方式を実施 |
 | 統計の `try_lock` スナップショット（R3 の残り） | 残す。確定ワーカーが `work_mu_` を持っている間は直前の `PublishStats` の値を返す（確定 1 件ごとに更新）。ブロックしないことが目的で、TSan も検出なし。atomic / seqlock にしても利用者に見える違いは無い |
 | Phase 番号のコメント（M8） | 残り 7 か所は対応する設計ドキュメント（`docs/PHASE*.md`）と Python 実装への参照として残す |
 
@@ -153,3 +153,42 @@ python scripts/prune_kana_kanji.py models/seibunka/kana_kanji.tsv /tmp/kk.tsv
 ./build/kana_kanji_check models/seibunka/kana_kanji.tsv /tmp/kk.tsv configs/seibunka_keep.tsv
 python -m sherpa_embed_asr.eval boundaries                                                 # 切れ目の二重
 ```
+
+---
+
+## 5 巡目: B13 / B14 を推奨方式で実施（2026-11-13）
+
+### B13: Reset 後も時刻を続け、新しい会議は `reset_diarization` だけが始める
+
+それまでは、内部（話者の履歴・書き出し）はセッション時刻なのに、ホストに見えるイベントの時刻は `flush` / `reset` のたびに 0 に戻っていた。
+そのため、前のストリームの確定を `label_speaker` / `move_segment` / `edit_final` で指定できず（同じ時刻は今のストリームを指す）、
+書き出しの時刻とイベントの時刻も別の軸だった。
+
+| | 変更前 | 変更後（既定 `continuous_time=1`） |
+|---|---|---|
+| `flush` 後の次のストリーム | 0 から | 前のストリームの終わり（または経過した実時間）から続く |
+| `reset_diarization` 後 | 0 から | 0 から（新しい会議。話者・書き出しも消える） |
+| イベント・文字ごと・`llm_context`・RELABEL の時刻 | ストリームごと | セッションの軸（書き出しと同じ） |
+| ホストが渡す時刻（編集・話者の訂正） | 今のストリームだけ | セッション全体（前のストリームの確定も指定できる） |
+| `t0_unix` | 戻らない | 戻らない（新しい会議の基準は「今」と「前の会議の終わり」の遅い方。ファイルは実時間より速く流れるため） |
+
+- `continuous_time=0` で従来の動作。Python の `NativeStreamingAsr` は Python 参照実装と同じく既定で 0（評価ツール・ベンチの再生が
+  ストリームごとの時刻を前提にしている）。`stats_json` に `continuous_time` と `stream_offset_sec` を足した。
+- ストリームの途中で `reset_diarization` を呼んだときは、そのストリームの残りと次のストリームが書き出しで重ならないよう時刻を続ける。
+- 検証: 新しいテスト `test_continuous_time`（2 本目が 1 本目の長さだけずれる・文字ごとの時刻も・新しい会議で 0 に戻る・`t0_unix` が戻らない・
+  1 本目の確定を編集できる・`continuous_time=0` の動作）、`test_unique_time` を新しい仕様に更新。ゴールデン 11 ケース一致
+  （1 ストリームでは時刻は変わらない）、`python/tests` 333 件・`benchmark/tests` 149 件・C++ 単体テスト成功。
+  途中で見つけた不具合: 新しい会議の `t0_unix` を「今」にすると、実時間より速く流したファイルの後では前の会議より戻る → 上の規則で修正。
+
+### B14: 共有トランクを TSan で確認
+
+`campplus_trunk_smoke --threads N` を追加した: 1 つの埋め込み器を N スレッドから同時に呼び（`Embed` と `EmbedWindows`、
+話者交代探索と確定ワーカーと同じ形）、結果がすべて 1 スレッドのときと一致することを確かめる。
+
+| 実行 | 結果 |
+|---|---|
+| `--threads 4`（通常ビルド） | 24 回の呼び出しがすべて逐次と同一 |
+| 同上（`-fsanitize=thread`） | データ競合 0、結果同一 |
+| nightly と同じ 3 分の詰めた会話（共有トランクあり、話者分離 + 非同期確定、今回の時刻の変更込み） | データ競合 0（確定 78 件） |
+
+nightly の tsan ジョブにこの並行ストレスを追加した（[CI.md](CI.md)）。

@@ -77,6 +77,9 @@ struct EngineStats {
   double init_asr_sec = 0.0;        /* ... the recognizer + VAD */
   double init_diarization_sec = 0.0; /* ... diarization models (parallel) */
   double init_text_sec = 0.0;       /* ... text worker: 正文化 table, n-gram, ranker (parallel) */
+  /* B13: event times on the session axis; where the current stream starts on it */
+  int32_t continuous_time = 0;
+  double stream_offset_sec = 0.0;
   int64_t text_degraded = 0;        /* finals whose correction was skipped under backlog (正文化 kept) */
   double text_latency_max_sec = 0.0;  /* Final -> NORMALIZED / CORRECTION (text worker) */
   double text_latency_mean_sec = 0.0;
@@ -228,6 +231,9 @@ class Engine {
   std::atomic<double> time_offset_{0.0}; /* session time of this stream's sample 0 */
   double session_end_ = 0.0;            /* session time where the last stream ended */
   bool stream_open_ = false;
+  /* continuous_time: reset_diarization starts a new meeting, whose session
+   * axis starts at 0 with the next stream */
+  bool restart_axis_ = false;
   /* The utterance the finalization step works on (set under WorkLock by
    * the worker, or by the push thread in sync mode). */
   struct JobContext {
@@ -238,7 +244,13 @@ class Engine {
   /* the job's speaker is its channel (separate mode without channel_diarization) */
   bool ChannelSpeakerJob() const;
   void OpenStream(int32_t first_samples);
+  /* t0_unix / t1_unix from the event's stream times, then the event's
+   * times onto the host axis (continuous_time: + the stream's offset). */
   void StampUnix(AsrEvent* ev, double offset) const;
+  /* B13: what to add to stream times for the host (0 = every stream from 0) */
+  double HostShift(double stream_offset) const;
+  /* a time the host gave (asr_engine_label_speaker …) → session time */
+  double ToSession(double host_t) const;
   /* ASR pool + ordered worker (FinalizeQueue); pool_size_ decode threads */
   int32_t pool_size_ = 0;
   int32_t PoolAsrThreads(int32_t asr_threads) const;

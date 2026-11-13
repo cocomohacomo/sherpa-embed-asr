@@ -55,7 +55,7 @@ R0 と R1 を実施した。R2 以降（`Engine` の分割など）は挙動不�
 | ENGINE.md | C# に `SetOptions` / `StatsJson` |
 | テスト | `python/tests/test_refactor_r1.py`、`benchmark/tests/conftest.py`（環境変数の復元） |
 
-B13（Reset 後のタイムライン仕様）と B14（trunk のスレッド安全性）は 2026-11-13 に確認した: B13 は 2 巡目の A3（セッション時刻）で決着、B14 は `Load` 後は読むだけなので安全（[REFACTOR_REPORT.md](REFACTOR_REPORT.md) 4 巡目）。
+B13（Reset 後のタイムライン仕様）と B14（trunk のスレッド安全性）は 2026-11-13 に推奨方式で実施した: B13 は Reset で時刻を続け、新しい会議は `reset_diarization` だけが始める（`continuous_time`、[ENGINE.md](ENGINE.md)「時刻の軸」）。B14 は共有トランクを 4 スレッドから同時に呼ぶストレスを TSan で確認し nightly に追加（[REFACTOR_REPORT.md](REFACTOR_REPORT.md) 5 巡目）。
 
 ---
 

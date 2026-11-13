@@ -159,6 +159,11 @@ struct EngineOptionsNative {
   bool numerals_digits{}; /* numerals=digits|kanji (python convert_numerals) */
   double punct_cut_end_threshold{};
   bool relabel_on_flush{};
+  /* REFACTOR B13: event and API times on the session axis — they go on
+   * across reset / flush and restart at 0 only for the stream after
+   * reset_diarization (a new meeting). false: every stream from 0 (the
+   * Python reference; NativeStreamingAsr passes it). */
+  bool continuous_time{};
   double asr_split_shift_sec{};
   double turn_commit_window_sec{};
   float turn_commit_threshold{};

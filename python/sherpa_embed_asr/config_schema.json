@@ -110,6 +110,7 @@
     {"key": "turn_commit_interval_sec", "json": ["turn_commit_interval_sec"], "native": "turn_commit_interval_sec", "default": 0.5, "cxx": "turn_commit_interval_sec", "cxx_type": "double"},
     {"key": "asr_unit", "json": ["asr_unit"], "native": "asr_unit", "default": "segment"},
     {"key": "relabel_on_flush", "json": ["relabel_on_flush"], "native": "relabel_on_flush", "default": true, "cxx": "relabel_on_flush", "cxx_type": "bool"},
+    {"key": "continuous_time", "json": ["continuous_time"], "native": "continuous_time", "default": true, "python": false, "cxx": "continuous_time", "cxx_type": "bool"},
     {"key": "asr_split_shift_sec", "json": ["asr_split_shift_sec"], "native": "asr_split_shift_sec", "default": 0.0, "cxx": "asr_split_shift_sec", "cxx_type": "double"},
     {"key": "sentence_commit", "json": ["sentence_commit"], "native": "sentence_commit", "default": false, "cxx": "sentence_commit", "cxx_type": "bool"},
     {"key": "sentence_commit_min_sec", "json": ["sentence_commit_min_sec"], "native": "sentence_commit_min_sec", "default": 2.0, "cxx": "sentence_commit_min_sec", "cxx_type": "double"},

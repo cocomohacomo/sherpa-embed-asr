@@ -42,9 +42,10 @@ typedef enum AsrEventType {
                               spk_id = partner (may be NULL/""),
                               other_spk_id = primary, t0/t1 = range */
   ASR_EVENT_RELABEL = 9,   /* Phase 17 session re-labeling, one event per
-                              labeled piece: t0/t1 = piece on the current
-                              stream's clock (pieces of streams before the
-                              last reset are negative; t0_unix is absolute),
+                              labeled piece: t0/t1 = piece on the event
+                              time axis (continuous_time=0: on the current
+                              stream's clock, pieces of earlier streams
+                              negative; t0_unix is absolute),
                               spk_id = corrected
                               id, other_spk_id = live id, turn_index = piece
                               index, speaker_count = pieces in this batch,
@@ -153,7 +154,13 @@ typedef struct AsrEvent {
   double speaker_confidence;
   const char* speaker_candidates; /* JSON array of {speaker,llr,posterior} */
   /* ---- Unique timestamps (appended; older readers ignore) ------------
-   *  t0_sec / t1_sec restart at 0 with every stream (after reset / flush).
+   *  Event times (t0_sec, speech_t0_sec, char_times, …) are on the session
+   *  axis: they go on across reset / flush, and the stream after
+   *  asr_engine_reset_diarization (a new meeting) starts at 0 again. The
+   *  times the host passes back (label_speaker, move_segment, edit_final …)
+   *  are on the same axis. Option continuous_time=0: every stream from 0
+   *  (the editing APIs then name pieces of the current stream only).
+   *  stats_json stream_offset_sec = where the current stream starts.
    *  t0_unix / t1_unix are seconds since 1970 (system clock): the session
    *  starts at the wall-clock time of its first sample and every later
    *  stream at max(elapsed wall clock, end of the previous stream), so they
@@ -353,8 +360,9 @@ ASR_API double asr_engine_pending_sec(AsrEngine* engine);
 
 /** New meeting: forget the speakers (numbering restarts at spk_0), the
  *  session transcript and open turns; keeps models and audio state. Call it
- *  between unrelated recordings / files (reset alone keeps the speakers so a
- *  live session can continue). 0 ok, -1 when a queued final failed. */
+ *  between unrelated recordings / files (reset alone keeps the speakers and
+ *  the time axis so a live session can continue): the next stream's event
+ *  times start at 0. 0 ok, -1 when a queued final failed. */
 ASR_API int asr_engine_reset_diarization(AsrEngine* engine);
 
 /** Reset VAD/ASR buffers; keeps loaded models (waits for queued finals). */
@@ -422,7 +430,7 @@ ASR_API int asr_engine_unlabel_speaker(AsrEngine* engine, double t0, double t1);
  */
 /** One person was split in two: every piece of `from_id` becomes `into_id`. */
 ASR_API int asr_engine_merge_speakers(AsrEngine* engine, const char* from_id, const char* into_id);
-/** The piece overlapping [t0, t1] (current stream clock) is `speaker_id`'s.
+/** The piece overlapping [t0, t1] (event times) is `speaker_id`'s.
  *  NULL / "" = a new speaker; its id is written to new_id (when not NULL,
  *  up to new_id_len - 1 bytes). */
 ASR_API int asr_engine_move_segment(AsrEngine* engine, double t0, double t1, const char* speaker_id,
@@ -453,7 +461,7 @@ ASR_API int asr_engine_set_hotwords(AsrEngine* engine, const char* terms);
 ASR_API int asr_engine_hotwords_json(const AsrEngine* engine, char* out, int32_t out_len);
 /**
  * The user corrected a final on screen: the final overlapping [t0, t1]
- * (current stream clock, its speech span) takes `text` in the session
+ * (event times, its speech span) takes `text` in the session
  * transcript (exports use it). With learn_hotwords != 0 the words the edit
  * introduced (the differing span widened to its run of kanji / katakana /
  * Latin letters: "落雪" -> "落石" gives 落石; kana-only and punctuation edits

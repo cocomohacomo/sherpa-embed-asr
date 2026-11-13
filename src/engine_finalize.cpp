@@ -380,6 +380,15 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   ev.char_count = static_cast<int32_t>(abs_times.size());
   FillIdentity(&ev, job_.offset + speech_t0, job_.offset + speech_t1, spk);
   StampUnix(&ev, job_.offset);
+  /* host axis (continuous_time, B13): the char times too, and below the
+   * llm_context times and the polish request */
+  const double hs = HostShift(job_.offset);
+  std::vector<double> host_times;
+  if (hs != 0.0 && !abs_times.empty()) {
+    host_times = abs_times;
+    for (double& x : host_times) x += hs;
+    ev.char_times = host_times.data();
+  }
   tseg.start = job_.offset + speech_t0; /* session time: no overlap after a reset */
   tseg.end = job_.offset + speech_t1;
   tseg.text = text;
@@ -412,10 +421,10 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     /* python _emit_llm_context: right after its final (same id) */
     LlmFinal f;
     f.id = ++llm_final_id_;
-    f.t0 = t0;
-    f.t1 = t1;
-    f.speech_t0 = speech_t0;
-    f.speech_t1 = speech_t1;
+    f.t0 = t0 + hs;
+    f.t1 = t1 + hs;
+    f.speech_t0 = speech_t0 + hs;
+    f.speech_t1 = speech_t1 + hs;
     f.speaker = spk_on ? &spk : nullptr;
     f.overlapped = !ov_t.empty();
     f.backchannel = bc;
@@ -423,7 +432,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     f.text = text;
     f.raw_text = raw;
     f.tokens = tokens;
-    f.token_t0 = t0;
+    f.token_t0 = t0 + hs;
     f.low_logprob = impl_->opt.llm_low_logprob;
     f.edits = std::move(edits);
     f.punctuation = impl_->opt.punctuation == 2 ? "model" : (impl_->opt.punctuation == 1 ? "rule" : "off");
@@ -441,8 +450,8 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
       if (ev.speaker_candidates) f.speaker_candidates_json = ev.speaker_candidates;
       f.speaker_confidence = ev.speaker_confidence;
     }
-    for (size_t i = 0; i < ov_t.size(); ++i) f.overlaps.push_back({ov_p[i]->speaker, ov_t[i].first, ov_t[i].second});
-    f.char_times = &abs_times;
+    for (size_t i = 0; i < ov_t.size(); ++i) f.overlaps.push_back({ov_p[i]->speaker, ov_t[i].first + hs, ov_t[i].second + hs});
+    f.char_times = host_times.empty() ? &abs_times : &host_times;
     if (audio && n > 0) {
       /* the final's own audio: speech level (RMS of 20 ms frames within
        * 40 dB of the loudest), peak, clipped samples — how reliable the
@@ -497,8 +506,8 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   if (spk_on) {
     AsrEvent se = ev;
     se.type = ASR_EVENT_SPEAKER;
-    se.t0_sec = speech_t0;
-    se.t1_sec = speech_t1;
+    se.t0_sec = se.speech_t0_sec = speech_t0; /* stream times: StampUnix moves them */
+    se.t1_sec = se.speech_t1_sec = speech_t1;
     se.raw_text = nullptr;
     StampUnix(&se, job_.offset);
     Emit(se);
@@ -519,7 +528,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     EmitTurns(impl_->merger.Add(seg)); /* channel speakers: turns across the channels, in finalize order */
   }
   if (impl_->config.polish_level != ASR_POLISH_OFF && !raw.empty())
-    RequestPolish(impl_->config.polish_level, text.c_str(), t0, t1);
+    RequestPolish(impl_->config.polish_level, text.c_str(), t0 + hs, t1 + hs);
 
   AsrEvent m{};
   m.type = ASR_EVENT_METRICS;
@@ -767,9 +776,9 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, const char* ki
   for (size_t i = 0; i < segs.size(); ++i) {
     AsrEvent ev{};
     ev.type = ASR_EVENT_RELABEL;
-    /* pieces are in session time; report them on the current stream's
-     * clock like every other event (pieces of earlier streams come out
-     * negative instead of colliding with this stream); t0_unix is absolute */
+    /* pieces are in session time: StampUnix puts them back on the session
+     * axis (continuous_time), else on the current stream's clock like every
+     * other event (pieces of earlier streams negative); t0_unix is absolute */
     const double off = time_offset_;
     ev.t0_sec = ev.speech_t0_sec = segs[i].t0 - off;
     ev.t1_sec = ev.speech_t1_sec = segs[i].t1 - off;

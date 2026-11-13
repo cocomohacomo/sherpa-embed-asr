@@ -94,12 +94,12 @@ int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn, st
     SetLastError("empty text");
     return -1;
   }
-  if (!transcript_.EditText(t0 + time_offset_, t1 + time_offset_, after, &before)) {
+  if (!transcript_.EditText(ToSession(t0), ToSession(t1), after, &before)) {
     SetLastError("no final at that time (the session transcript was cleared?)");
     return -1;
   }
   if (impl_->opt.llm_context) /* schema /2: the user's text for the final(s) */
-    for (int64_t id : LlmIdsIn(t0 + time_offset_, t1 + time_offset_))
+    for (int64_t id : LlmIdsIn(ToSession(t0), ToSession(t1)))
       EmitLlmUpdate(LlmUpdateJson(id, "user_edit", ",\"text\":" + LlmJsonStr(after) + ",\"before\":" + LlmJsonStr(before)));
   if (!learn) return 0;
   std::vector<std::string> terms = TermsFromEdit(before, after);

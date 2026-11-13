@@ -2,11 +2,20 @@
  * Dev smoke: CAM++ trunk/head embedder (Phase 21 P2).
  * Requires models/campplus_split/{campplus_trunk,campplus_head}.onnx
  * (python scripts/split_campplus_trunk.py --check).
+ *
+ *   campplus_trunk_smoke [trunk.onnx head.onnx] [--threads N]
+ *
+ * --threads N (REFACTOR B14): N threads call Embed / EmbedWindows on one
+ * embedder at once, as the push thread (turn-cut search) and the
+ * finalization worker do; every result must equal the single-thread one.
+ * Run under -fsanitize=thread in the nightly tsan job.
  */
 #include <cmath>
 #include <cstdlib>
+#include <atomic>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "sherpa_embed_asr/campplus_trunk.hpp"
@@ -50,12 +59,56 @@ float Cosine(const std::vector<float>& a, const std::vector<float>& b) {
 
 }  // namespace
 
+/* B14: one embedder, many threads; results must match the serial ones. */
+int Concurrent(const CampplusTrunkEmbedder& emb, int threads) {
+  constexpr int32_t sr = 16000;
+  std::vector<std::vector<float>> clips;
+  for (uint32_t k = 0; k < 4; ++k) clips.push_back(Noise(2.0f + 0.5f * static_cast<float>(k), sr, 7u + k));
+  const auto utt = Noise(6.0f, sr, 99u);
+  const int32_t win = sr * 3 / 2, hop = sr * 3 / 4;
+  std::vector<int32_t> starts;
+  for (int32_t s = 0; s + win <= static_cast<int32_t>(utt.size()); s += hop) starts.push_back(s);
+  std::vector<std::vector<float>> ref_clip;
+  for (const auto& c : clips) ref_clip.push_back(emb.Embed(c.data(), static_cast<int32_t>(c.size())));
+  const auto ref_win = emb.EmbedWindows(utt.data(), static_cast<int32_t>(utt.size()), starts, win);
+  std::atomic<int> bad{0}, calls{0};
+  std::vector<std::thread> pool;
+  for (int t = 0; t < threads; ++t) {
+    pool.emplace_back([&, t] {
+      for (int it = 0; it < 6; ++it) {
+        if ((t + it) % 2 == 0) {
+          const size_t k = static_cast<size_t>(t + it) % clips.size();
+          const auto e = emb.Embed(clips[k].data(), static_cast<int32_t>(clips[k].size()));
+          if (e != ref_clip[k]) ++bad;
+        } else {
+          const auto w = emb.EmbedWindows(utt.data(), static_cast<int32_t>(utt.size()), starts, win);
+          if (w != ref_win) ++bad;
+        }
+        ++calls;
+      }
+    });
+  }
+  for (auto& th : pool) th.join();
+  if (bad) {
+    std::cerr << "concurrent embeddings differ from the serial ones: " << bad << " of " << calls << "\n";
+    return 10;
+  }
+  std::cout << "ok concurrent threads=" << threads << " calls=" << calls << " (identical to serial)\n";
+  return 0;
+}
+
 int main(int argc, char** argv) {
   const char* trunk_path = "models/campplus_split/campplus_trunk.onnx";
   const char* head_path = "models/campplus_split/campplus_head.onnx";
-  if (argc >= 3) {
-    trunk_path = argv[1];
-    head_path = argv[2];
+  int threads = 0;
+  std::vector<const char*> pos;
+  for (int i = 1; i < argc; ++i) {
+    if (std::string(argv[i]) == "--threads" && i + 1 < argc) threads = std::atoi(argv[++i]);
+    else pos.push_back(argv[i]);
+  }
+  if (pos.size() >= 2) {
+    trunk_path = pos[0];
+    head_path = pos[1];
   }
 
   CampplusTrunkOptions opt;
@@ -71,6 +124,8 @@ int main(int argc, char** argv) {
     std::cerr << "load failed: " << err << "\n";
     return 2;
   }
+
+  if (threads > 0) return Concurrent(emb, threads);
 
   auto pcm = Tone(220.f, 3.0f, 16000);
   const auto a = emb.Embed(pcm.data(), static_cast<int32_t>(pcm.size()));

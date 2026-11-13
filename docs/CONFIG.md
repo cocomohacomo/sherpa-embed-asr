@@ -180,6 +180,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `turn_commit_interval_sec` | turn_commit_interval_sec | turn_commit_interval_sec | `0.5` |
 | `asr_unit` | asr_unit | asr_unit | `segment` |
 | `relabel_on_flush` | relabel_on_flush | relabel_on_flush | `true` |
+| `continuous_time` | — | continuous_time | `true` |
 | `asr_split_shift_sec` | asr_split_shift_sec | asr_split_shift_sec | `0.0` |
 | `sentence_commit` | sentence_commit | sentence_commit | `false` |
 | `sentence_commit_min_sec` | sentence_commit_min_sec | sentence_commit_min_sec | `2.0` |

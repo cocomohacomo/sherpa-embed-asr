@@ -431,17 +431,23 @@ class NativeStreamingAsr:
         native_options: str = "",
         correction: bool = True,
         conditioning: bool = True,
+        continuous_time: bool = False,
     ) -> None:
         """seibunka: the C++ 正文化 stage ("normalized" events after each final,
         docs/SEIBUNKA.md); correction: the context correction ("correction"
         events, docs/LIGHT_CORRECTION.md); conditioning: the input conditioning
         (docs/AUDIO_CONDITIONING.md). All on by default like the library, off to
-        mirror the Python engine exactly (it has none of them)."""
+        mirror the Python engine exactly (it has none of them).
+        continuous_time: event times on the library's session axis (they go on
+        across flush / reset, docs/ENGINE.md). Off by default here: like the
+        Python engine, every stream starts at 0 — the evaluation tools and the
+        benchmark app (per-run recordings) count on it."""
         from .pipeline import AsrHarnessConfig
 
         self._seibunka = seibunka
         self._correction = correction
         self._conditioning = conditioning
+        self._continuous_time = continuous_time
         # C++-only options (k=v;...): correction_suggest, seibunka_window,
         # asr_redecode_gap_sec, ... (docs/CONFIG.md) appended after the config's
         self._native_options = native_options.strip("; ")
@@ -525,6 +531,7 @@ class NativeStreamingAsr:
             opts.append("correction_suggest=0")
         if not getattr(self, "_conditioning", True):
             opts.append("audio_conditioning=0")
+        opts.append(f"continuous_time={int(bool(getattr(self, '_continuous_time', False)))}")
         extra = getattr(self, "_native_options", "")
         if extra:
             opts.append(extra)
