@@ -20,6 +20,7 @@
 #include "finalize_split.hpp"
 #include "crosstalk.hpp"
 #include "aux_iva.hpp"
+#include "fft.hpp"
 #include "secure_store.hpp"
 #include "oed/store.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
@@ -553,7 +554,32 @@ static void TestAuxIva() {
     for (float v : o) CHECK(std::isfinite(v));
 }
 
+static void TestRealFft() {
+  /* against a direct DFT, and forward -> inverse gives n x */
+  for (size_t n : {size_t(8), size_t(512), size_t(2048)}) {
+    std::vector<float> x(n), back(n);
+    uint32_t r = 11;
+    for (auto& v : x) { r = r * 1664525u + 1013904223u; v = static_cast<float>(r >> 8) / 16777216.f - 0.5f; }
+    sherpa_embed_asr::RealFft f(n);
+    std::vector<std::complex<float>> X(n / 2 + 1);
+    f.Forward(x.data(), X.data());
+    double err = 0.0, ref = 0.0;
+    for (size_t k = 0; k <= n / 2; ++k) {
+      std::complex<double> d = 0.0;
+      for (size_t t = 0; t < n; ++t) d += double(x[t]) * std::polar(1.0, -2.0 * 3.14159265358979323846 * double(k * t) / double(n));
+      err = std::max(err, std::abs(d - std::complex<double>(X[k])));
+      ref = std::max(ref, std::abs(d));
+    }
+    CHECK(err < 1e-4 * ref);
+    f.Inverse(X.data(), back.data());
+    double e2 = 0.0;
+    for (size_t t = 0; t < n; ++t) e2 = std::max(e2, std::fabs(back[t] / double(n) - x[t]));
+    CHECK(e2 < 1e-5);
+  }
+}
+
 int main() {
+  TestRealFft();
   TestAuxIva();
   TestSecureStore();
   TestConditioningSplit();

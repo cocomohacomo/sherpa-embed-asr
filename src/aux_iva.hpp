@@ -19,6 +19,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "fft.hpp"
+
 namespace sherpa_embed_asr {
 
 class OnlineAuxIva {
@@ -42,6 +44,8 @@ class OnlineAuxIva {
   std::vector<cf> w_;  /* bins * 4: w00 w01 w10 w11 */
   std::vector<cf> v_;  /* bins * 2 * 4 */
   std::vector<cf> x_[2], spec_;
+  RealFft rfft_;
+  std::vector<float> tbuf_;
   int32_t skip_ = 0;
 };
 

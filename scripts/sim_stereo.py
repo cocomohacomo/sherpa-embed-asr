@@ -138,7 +138,7 @@ def istft(X: np.ndarray, T: int, n: int = 1024, hop: int = 256) -> np.ndarray:
     return y / np.maximum(norm, 1e-8)
 
 
-def online_auxiva(X: np.ndarray, forget: float = 0.97, iters: int = 2) -> np.ndarray:
+def online_auxiva(X: np.ndarray, forget: float = 0.99, iters: int = 2) -> np.ndarray:
     """X: (M=2, T, F). Returns demixing W(t): (T, F, 2, 2) with projection back
     to microphone 1 applied (scale ambiguity removed). Causal (live-capable)."""
     M, T, F = X.shape

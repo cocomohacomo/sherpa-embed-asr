@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "crosstalk.hpp" /* Fft */
 
 namespace sherpa_embed_asr {
 
@@ -43,7 +42,9 @@ void OnlineAuxIva::Clear() {
       v_[static_cast<size_t>(b) * 8 + static_cast<size_t>(k) * 4 + 3] = 1e-6f;
     }
   }
-  spec_.assign(static_cast<size_t>(n_), {});
+  spec_.assign(static_cast<size_t>(bins_), {});
+  rfft_.Reset(static_cast<size_t>(n_));
+  tbuf_.assign(static_cast<size_t>(n_), 0.f);
   skip_ = n_ - hop_;
 }
 
@@ -79,9 +80,8 @@ void OnlineAuxIva::Frame(std::vector<std::vector<float>>* out) {
     std::move(b.begin() + hop_, b.end(), b.begin());
     std::copy(pending_[c].begin(), pending_[c].begin() + hop_, b.end() - hop_);
     pending_[c].erase(pending_[c].begin(), pending_[c].begin() + hop_);
-    for (int32_t i = 0; i < n_; ++i) spec_[static_cast<size_t>(i)] = {b[static_cast<size_t>(i)] * win_[static_cast<size_t>(i)], 0.f};
-    Fft(spec_, false);
-    std::copy(spec_.begin(), spec_.begin() + bins_, x_[c].begin());
+    for (int32_t i = 0; i < n_; ++i) tbuf_[static_cast<size_t>(i)] = b[static_cast<size_t>(i)] * win_[static_cast<size_t>(i)];
+    rfft_.Forward(tbuf_.data(), x_[c].data());
   }
   /* IP updates: y = W x; r_k = |y_k| over all bins; V_k = a V_k + (1-a) x x^H / r_k;
    * w_k = (W V_k)^-1 e_k, normalised by sqrt(w_k^H V_k w_k); row k of W = w_k^H */
@@ -145,11 +145,10 @@ void OnlineAuxIva::Frame(std::vector<std::vector<float>>* out) {
       const cf a0k = (k == 0 ? w[3] : -w[1]) / det; /* A[0][k] */
       spec_[b] = a0k * (w[k * 2] * x_[0][b] + w[k * 2 + 1] * x_[1][b]);
     }
-    for (size_t b = B; b < static_cast<size_t>(n_); ++b) spec_[b] = std::conj(spec_[static_cast<size_t>(n_) - b]);
-    Fft(spec_, true);
+    rfft_.Inverse(spec_.data(), tbuf_.data());
     auto& ola = ola_[k];
     const float scale = 1.f / (static_cast<float>(n_) * norm_);
-    for (int32_t i = 0; i < n_; ++i) ola[static_cast<size_t>(i)] += spec_[static_cast<size_t>(i)].real() * win_[static_cast<size_t>(i)] * scale;
+    for (int32_t i = 0; i < n_; ++i) ola[static_cast<size_t>(i)] += tbuf_[static_cast<size_t>(i)] * win_[static_cast<size_t>(i)] * scale;
     auto& o = (*out)[static_cast<size_t>(k)];
     const int32_t drop = std::min(skip_, hop_);
     o.insert(o.end(), ola.begin() + drop, ola.begin() + hop_);

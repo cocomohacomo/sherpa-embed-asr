@@ -9,25 +9,54 @@
 
 namespace sherpa_embed_asr {
 
-void Fft(std::vector<std::complex<float>>& a, bool inverse) {
-  const size_t n = a.size();
+namespace {
+/* bit-reversal order and twiddles exp(-2 pi i k / n), k < n/2, per size
+ * (the canceller 512, AuxIVA 2048, the auto analysis 512), per thread */
+struct FftPlan {
+  size_t n = 0;
+  std::vector<uint32_t> rev;
+  std::vector<std::complex<float>> tw;
+};
+const FftPlan& Plan(size_t n) {
+  thread_local std::vector<FftPlan> plans;
+  for (const auto& p : plans)
+    if (p.n == n) return p;
+  FftPlan p;
+  p.n = n;
+  p.rev.resize(n);
   for (size_t i = 1, j = 0; i < n; ++i) {
     size_t bit = n >> 1;
     for (; j & bit; bit >>= 1) j ^= bit;
     j ^= bit;
-    if (i < j) std::swap(a[i], a[j]);
+    p.rev[i] = static_cast<uint32_t>(j);
   }
+  p.tw.resize(n / 2);
+  for (size_t k = 0; k < n / 2; ++k) {
+    const double ang = -2.0 * 3.14159265358979323846 * static_cast<double>(k) / static_cast<double>(n);
+    p.tw[k] = {static_cast<float>(std::cos(ang)), static_cast<float>(std::sin(ang))};
+  }
+  plans.push_back(std::move(p));
+  return plans.back();
+}
+}  // namespace
+
+void Fft(std::vector<std::complex<float>>& a, bool inverse) {
+  const size_t n = a.size();
+  if (n < 2) return;
+  const FftPlan& p = Plan(n);
+  for (size_t i = 1; i < n; ++i)
+    if (i < p.rev[i]) std::swap(a[i], a[p.rev[i]]);
   for (size_t len = 2; len <= n; len <<= 1) {
-    const double ang = 2.0 * 3.14159265358979323846 / static_cast<double>(len) * (inverse ? 1.0 : -1.0);
-    const std::complex<float> wl(static_cast<float>(std::cos(ang)), static_cast<float>(std::sin(ang)));
+    const size_t half = len / 2, step = n / len;
     for (size_t i = 0; i < n; i += len) {
-      std::complex<float> w(1.f, 0.f);
-      for (size_t k = 0; k < len / 2; ++k) {
+      for (size_t k = 0; k < half; ++k) {
+        const std::complex<float> t = p.tw[k * step];
+        const float wr = t.real(), wi = inverse ? -t.imag() : t.imag();
         const std::complex<float> u = a[i + k];
-        const std::complex<float> v = a[i + k + len / 2] * w;
+        const std::complex<float> x = a[i + k + half];
+        const std::complex<float> v(x.real() * wr - x.imag() * wi, x.real() * wi + x.imag() * wr);
         a[i + k] = u + v;
-        a[i + k + len / 2] = u - v;
-        w *= wl;
+        a[i + k + half] = u - v;
       }
     }
   }
@@ -50,16 +79,22 @@ void CrosstalkCanceller::Clear() {
   in_buf_.assign(C, std::vector<float>(kN, 0.f));
   pending_.assign(C, {});
   ola_.assign(C, std::vector<float>(kN, 0.f));
-  hist_.assign(C, std::vector<std::vector<std::complex<float>>>(static_cast<size_t>(taps_),
-                                                                 std::vector<std::complex<float>>(kBins)));
+  const size_t T = static_cast<size_t>(taps_), B = static_cast<size_t>(kBins);
+  hre_.assign(C * T * B, 0.f);
+  him_.assign(C * T * B, 0.f);
   hist_pos_ = 0;
-  w_.assign(C, std::vector<std::vector<std::vector<std::complex<float>>>>(
-                   C > 0 ? C - 1 : 0, std::vector<std::vector<std::complex<float>>>(
-                                          static_cast<size_t>(taps_), std::vector<std::complex<float>>(kBins))));
+  const size_t R = C > 0 ? C - 1 : 0;
+  wre_.assign(C * R * T * B, 0.f);
+  wim_.assign(C * R * T * B, 0.f);
+  pow_.assign(C * B, 0.f);
+  ere_.assign(B, 0.f);
+  eim_.assign(B, 0.f);
+  db_.assign(C, 0.f);
+  own_flag_.assign(C, 0);
+  explained_.assign(C, 0);
   own_.Init(C_, kEnv, 16000 / kHop);
   hops_ = 0;
   skip_ = kN - kHop;
-  fft_.assign(kN, {});
 }
 
 void CrosstalkCanceller::Push(const float* const* in, int32_t n, std::vector<std::vector<float>>* out) {
@@ -85,15 +120,16 @@ void CrosstalkCanceller::Flush(std::vector<std::vector<float>>* out) {
     if (o.size() > keep) o.resize(keep);
   }
   /* the filters stay (same microphones in the next stream); the signal state restarts */
-  const auto w = w_;
+  const auto wr = wre_, wi = wim_;
   Clear();
-  w_ = w;
+  wre_ = wr;
+  wim_ = wi;
 }
 
 void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
   const size_t C = static_cast<size_t>(C_);
+  const size_t T = static_cast<size_t>(taps_), B = static_cast<size_t>(kBins);
   /* raw levels of this hop (adaptation guard) */
-  std::vector<float> db(C);
   for (size_t c = 0; c < C; ++c) {
     auto& buf = in_buf_[c];
     std::move(buf.begin() + kHop, buf.end(), buf.begin());
@@ -101,58 +137,85 @@ void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
     pending_[c].erase(pending_[c].begin(), pending_[c].begin() + kHop);
     double e = 0.0;
     for (int32_t i = kN - kHop; i < kN; ++i) e += static_cast<double>(buf[static_cast<size_t>(i)]) * buf[static_cast<size_t>(i)];
-    db[c] = static_cast<float>(10.0 * std::log10(e / kHop + 1e-12));
+    db_[c] = static_cast<float>(10.0 * std::log10(e / kHop + 1e-12));
   }
-  std::vector<uint8_t> own(C), explained(C);
-  own_.Update(db.data(), delta_, own.data(), explained.data());
+  own_.Update(db_.data(), delta_, own_flag_.data(), explained_.data());
   /* analysis */
   hist_pos_ = (hist_pos_ + 1) % taps_;
   for (size_t c = 0; c < C; ++c) {
-    for (int32_t i = 0; i < kN; ++i) fft_[static_cast<size_t>(i)] = {in_buf_[c][static_cast<size_t>(i)] * win_[static_cast<size_t>(i)], 0.f};
-    Fft(fft_, false);
-    std::copy(fft_.begin(), fft_.begin() + kBins, hist_[c][static_cast<size_t>(hist_pos_)].begin());
+    for (int32_t i = 0; i < kN; ++i) tbuf_[static_cast<size_t>(i)] = in_buf_[c][static_cast<size_t>(i)] * win_[static_cast<size_t>(i)];
+    rfft_.Forward(tbuf_.data(), spec_.data());
+    float* hr = &hre_[(c * T + static_cast<size_t>(hist_pos_)) * B];
+    float* hi = &him_[(c * T + static_cast<size_t>(hist_pos_)) * B];
+    for (size_t b = 0; b < B; ++b) {
+      hr[b] = spec_[b].real();
+      hi[b] = spec_[b].imag();
+    }
   }
-  std::vector<std::complex<float>> e(kBins);
+  /* each reference's power over the taps, once per hop (the NLMS step size) */
+  bool any_learn = false;
+  for (size_t j = 0; j < C; ++j) any_learn = any_learn || (!own_flag_[j] && explained_[j]);
+  if (any_learn) {
+    for (size_t k = 0; k < C; ++k) {
+      if (!own_flag_[k]) continue;
+      float* p = &pow_[k * B];
+      std::fill(p, p + B, 1e-8f);
+      for (size_t l = 0; l < T; ++l) {
+        const float* hr = &hre_[(k * T + l) * B];
+        const float* hi = &him_[(k * T + l) * B];
+        for (size_t b = 0; b < B; ++b) p[b] += hr[b] * hr[b] + hi[b] * hi[b];
+      }
+    }
+  }
+  float* er = ere_.data();
+  float* ei = eim_.data();
   for (size_t j = 0; j < C; ++j) {
-    const auto& xj = hist_[j][static_cast<size_t>(hist_pos_)];
-    std::copy(xj.begin(), xj.end(), e.begin());
+    std::copy_n(&hre_[(j * T + static_cast<size_t>(hist_pos_)) * B], B, er);
+    std::copy_n(&him_[(j * T + static_cast<size_t>(hist_pos_)) * B], B, ei);
     size_t r = 0;
     for (size_t k = 0; k < C; ++k) {
       if (k == j) continue;
-      for (int32_t l = 0; l < taps_; ++l) {
-        const auto& xk = hist_[k][static_cast<size_t>((hist_pos_ - l + taps_) % taps_)];
-        const auto& w = w_[j][r][static_cast<size_t>(l)];
-        for (int32_t b = 0; b < kBins; ++b) e[static_cast<size_t>(b)] -= w[static_cast<size_t>(b)] * xk[static_cast<size_t>(b)];
+      for (size_t l = 0; l < T; ++l) {
+        const size_t tap = (static_cast<size_t>(hist_pos_) + T - l) % T;
+        const float* xr = &hre_[(k * T + tap) * B];
+        const float* xi = &him_[(k * T + tap) * B];
+        const float* wr = &wre_[(((j * (C - 1)) + r) * T + l) * B];
+        const float* wi = &wim_[(((j * (C - 1)) + r) * T + l) * B];
+        for (size_t b = 0; b < B; ++b) { /* e -= w * x */
+          er[b] -= wr[b] * xr[b] - wi[b] * xi[b];
+          ei[b] -= wr[b] * xi[b] + wi[b] * xr[b];
+        }
       }
       ++r;
     }
-    if (!own[j] && explained[j]) { /* nothing of channel j's own speaker in it */
+    if (!own_flag_[j] && explained_[j]) { /* nothing of channel j's own speaker in it */
       r = 0;
       for (size_t k = 0; k < C; ++k) {
         if (k == j) continue;
-        if (own[k]) {
-          std::vector<float> p(kBins, 1e-8f);
-          for (int32_t l = 0; l < taps_; ++l) {
-            const auto& xk = hist_[k][static_cast<size_t>((hist_pos_ - l + taps_) % taps_)];
-            for (int32_t b = 0; b < kBins; ++b) p[static_cast<size_t>(b)] += std::norm(xk[static_cast<size_t>(b)]);
-          }
-          for (int32_t l = 0; l < taps_; ++l) {
-            const auto& xk = hist_[k][static_cast<size_t>((hist_pos_ - l + taps_) % taps_)];
-            auto& w = w_[j][r][static_cast<size_t>(l)];
-            for (int32_t b = 0; b < kBins; ++b)
-              w[static_cast<size_t>(b)] += mu_ * std::conj(xk[static_cast<size_t>(b)]) * e[static_cast<size_t>(b)] / p[static_cast<size_t>(b)];
+        if (own_flag_[k]) {
+          const float* p = &pow_[k * B];
+          for (size_t l = 0; l < T; ++l) {
+            const size_t tap = (static_cast<size_t>(hist_pos_) + T - l) % T;
+            const float* xr = &hre_[(k * T + tap) * B];
+            const float* xi = &him_[(k * T + tap) * B];
+            float* wr = &wre_[(((j * (C - 1)) + r) * T + l) * B];
+            float* wi = &wim_[(((j * (C - 1)) + r) * T + l) * B];
+            for (size_t b = 0; b < B; ++b) { /* w += mu conj(x) e / p */
+              const float g = mu_ / p[b];
+              wr[b] += g * (xr[b] * er[b] + xi[b] * ei[b]);
+              wi[b] += g * (xr[b] * ei[b] - xi[b] * er[b]);
+            }
           }
         }
         ++r;
       }
     }
     /* synthesis: real spectrum back to the time domain, overlap-add */
-    for (int32_t b = 0; b < kBins; ++b) fft_[static_cast<size_t>(b)] = e[static_cast<size_t>(b)];
-    for (int32_t b = kBins; b < kN; ++b) fft_[static_cast<size_t>(b)] = std::conj(e[static_cast<size_t>(kN - b)]);
-    Fft(fft_, true);
+    for (size_t b = 0; b < B; ++b) spec_[b] = {er[b], ei[b]};
+    rfft_.Inverse(spec_.data(), tbuf_.data());
     auto& ola = ola_[j];
     const float scale = static_cast<float>(kHop) / (0.5f * kN) / kN; /* sqrt-Hann^2 sums to N/(2 hop); ifft 1/N */
-    for (int32_t i = 0; i < kN; ++i) ola[static_cast<size_t>(i)] += fft_[static_cast<size_t>(i)].real() * win_[static_cast<size_t>(i)] * scale;
+    for (int32_t i = 0; i < kN; ++i) ola[static_cast<size_t>(i)] += tbuf_[static_cast<size_t>(i)] * win_[static_cast<size_t>(i)] * scale;
     /* the first hop is complete */
     auto& o = (*out)[j];
     const int32_t drop = std::min(skip_, kHop);
