@@ -15,10 +15,13 @@ namespace sherpa_embed_asr {
 
 /*
  * Which channels carry their own speaker, frame by frame (one microphone
- * per speaker). Channel k does while its level is margin dB above what the
- * other channels are expected to leak into it (their max over the last
- * env frames + the leak gain from each) and 15 dB above its own noise
- * floor (10th percentile of the last 10 s). The leak gains are learned
+ * per speaker). All levels are taken above each channel's noise floor
+ * (10th percentile of the last 10 s; the frame's power minus the floor's),
+ * so a room's fan or air conditioning does not hide quiet speech. Channel k
+ * carries its speaker while that level is margin dB above what the other
+ * channels are expected to leak into it (their max over the last env
+ * frames + the leak gain from each) and kOwnDb above its noise floor; a
+ * leak buried in k's noise is learned as being at the floor. The leak gains are learned
  * from frames where one channel is clearly the loudest (20th percentile
  * of the level differences: in overlapped speech the other channel's own
  * voice raises the difference, never lowers it), so microphones with other
@@ -45,6 +48,12 @@ class OwnVoiceDetector {
   std::vector<std::vector<float>> leak_;
   std::vector<std::vector<std::vector<float>>> leak_samples_;
   std::vector<std::vector<size_t>> leak_pos_;
+  std::vector<float> clean_; /* this frame's levels above the noise floor */
+  /* own voice: this far above the noise floor; leak learning: the loudest
+   * channel this far above its floor (both on the levels above the floor;
+   * docs/MULTICHANNEL_PLAN.md §1d: fans / air conditioning at -45..-38 dBFS) */
+  static constexpr float kOwnDb = 3.f;
+  static constexpr float kLearnDb = 8.f;
 };
 
 }  // namespace sherpa_embed_asr

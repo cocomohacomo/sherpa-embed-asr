@@ -58,9 +58,15 @@ int32_t AnalyzeInput(const std::vector<std::vector<float>>& x, double* gap_db, d
   std::vector<float> v = mx;
   std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 10), v.end());
   const float floor = v[v.size() / 10];
+  /* speech: the level above the noise floor (power minus the floor's) at
+   * least 6 dB over the floor -- a fan or air conditioning must not hide it
+   * (docs/MULTICHANNEL_PLAN.md §1d) */
+  const double floor_p = std::pow(10.0, floor / 10.0);
   std::vector<int32_t> speech;
-  for (int32_t f = 0; f < frames; ++f)
-    if (mx[static_cast<size_t>(f)] > floor + 15.f && mx[static_cast<size_t>(f)] > -60.f) speech.push_back(f);
+  for (int32_t f = 0; f < frames; ++f) {
+    const double excess = std::pow(10.0, mx[static_cast<size_t>(f)] / 10.0) - floor_p;
+    if (excess > floor_p * std::pow(10.0, 0.6) && mx[static_cast<size_t>(f)] > -60.f) speech.push_back(f);
+  }
   if (speech.empty()) return 0;
   std::vector<float> gaps;
   std::vector<std::pair<size_t, size_t>> top2;

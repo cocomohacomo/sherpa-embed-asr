@@ -117,9 +117,25 @@ def channels(spks, tracks, leak_db: float, seed: int) -> list[np.ndarray]:
             d = int(rng.uniform(0.001, 0.003) * SR)
             leak = np.convolve(tracks[o], rir(rng), "full")[:T] * g
             ch[d:] += leak[: T - d]
-        ch += rng.standard_normal(T) * 10 ** (-65 / 20)
+        ch += room_noise(rng, T, NOISE_DB)
         out.append(ch.astype(np.float32))
     return out
+
+
+def room_noise(rng: np.random.Generator, T: int, level_db: float) -> np.ndarray:
+    """Background noise at level_db RMS. Above -60 dB: air conditioning / PC
+    fans (most energy low, -3 dB/octave pink-ish), else the old white floor."""
+    w = rng.standard_normal(T)
+    if level_db <= -60:
+        return w * 10 ** (level_db / 20)
+    spec = np.fft.rfft(w)
+    f = np.fft.rfftfreq(T, 1 / SR)
+    spec /= np.sqrt(np.maximum(f, 50.0) / 50.0)  # pink above 50 Hz
+    x = np.fft.irfft(spec, T)
+    return x / (np.sqrt(np.mean(x ** 2)) + 1e-12) * 10 ** (level_db / 20)
+
+
+NOISE_DB = -65.0
 
 
 def frame_db(x: np.ndarray) -> np.ndarray:
@@ -366,6 +382,8 @@ def score(turns_ref, finals_spk: list[tuple[dict, str]], hyp_turns, n_audio: flo
 
 def job(args) -> list[dict]:
     seed, leak, n_spk, overlap, minutes, methods = args
+    global NOISE_DB
+    NOISE_DB = float(methods.get("noise_db", -65.0))
     clips = load_clips()
     spks, turns, tracks = make_meeting(seed, clips, n_spk, overlap, minutes)
     T = len(next(iter(tracks.values())))
@@ -373,7 +391,7 @@ def job(args) -> list[dict]:
     ref = [{k: v for k, v in t.items() if k != "x"} for t in turns]
     if "mono" in methods and leak == methods["mono_leak"]:
         mix = np.sum(list(tracks.values()), axis=0).astype(np.float32)
-        mix += np.random.default_rng(seed).standard_normal(T).astype(np.float32) * 10 ** (-65 / 20)
+        mix += room_noise(np.random.default_rng(seed), T, NOISE_DB).astype(np.float32)
         f, ht, rel = run_engine(mix, True)
         from sherpa_embed_asr.meeting_eval import apply_relabel
 
@@ -413,7 +431,7 @@ def job(args) -> list[dict]:
         fs = []
         for k, sp in enumerate(spks):
             clean = np.convolve(tracks[sp], rir(np.random.default_rng(seed + k), 0.3, 0.05), "full")[:T].astype(np.float32)
-            clean += np.random.default_rng(seed + 50 + k).standard_normal(T).astype(np.float32) * 10 ** (-65 / 20)
+            clean += room_noise(np.random.default_rng(seed + 50 + k), T, NOISE_DB).astype(np.float32)
             fs += [(e, sp) for e in run_engine(clean, False)[0]]
         rows.append({"method": "oracle", "leak": leak, "seed": seed,
                      **score(ref, fs, [(e["speech_t0"], e["speech_t1"], s) for e, s in fs], T / SR)})
@@ -496,12 +514,15 @@ def main() -> int:
     ap.add_argument("--deltas", default="3,6")
     ap.add_argument("--methods", default="mono,loudest,perch,gate_seg,gate_sig")
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--noise-db", type=float, default=-65.0,
+                    help="background noise RMS dBFS (speech is about -26); above -60: fan-like pink noise")
     ap.add_argument("--out", type=Path, default=REPO / ".cache/eval_gate/multichannel.json")
     a = ap.parse_args()
     leaks = [float(v) for v in a.leaks.split(",")]
     methods = {m: True for m in a.methods.split(",")}
     methods["deltas"] = [float(v) for v in a.deltas.split(",")]
     methods["mono_leak"] = leaks[0]
+    methods["noise_db"] = a.noise_db
     jobs = [(1000 + i, lk, a.speakers, a.overlap, a.minutes, methods) for i in range(a.meetings) for lk in leaks]
     rows: list[dict] = []
     with cf.ProcessPoolExecutor(a.jobs) as ex:

@@ -403,8 +403,12 @@ static void TestCrosstalkAlignment() {
   uint32_t r = 1;
   for (int i = 0; i < n; ++i) {
     r = r * 1664525u + 1013904223u;
+    /* two steady noises of the same level: never "own voice" (nothing
+     * stands above its noise floor), so the filters stay zero and the output
+     * must be the input, sample for sample */
     a[i] = (static_cast<float>(r >> 8) / 16777216.f - 0.5f) * 1e-3f;
-    b[i] = std::sin(0.01f * i) * 1e-3f;
+    r = r * 1664525u + 1013904223u;
+    b[i] = (static_cast<float>(r >> 8) / 16777216.f - 0.5f) * 1e-3f;
   }
   std::vector<std::vector<float>> out(2);
   for (int i = 0; i < n;) {

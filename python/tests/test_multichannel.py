@@ -115,6 +115,32 @@ class MultichannelTests(unittest.TestCase):
         ref_b = "持ち主とはぐれた傘が風で舞い看板もなぎ倒されてしまったようです。"
         self.assertLess(character_error_ops(_plain(ref_b), _plain(b)).cer, 0.35, b)
 
+    def test_noisy_room_keeps_both_speakers(self) -> None:
+        """A fan / air conditioning about 18 dB under the voices (each
+        microphone its own noise): the gate decides on the levels above the
+        noise floor; on raw levels it dropped most of the speech
+        (docs/MULTICHANNEL_PLAN.md §1d)."""
+        rng = np.random.default_rng(3)
+        n = self.ch0.size
+        speech = np.sqrt(np.mean(self.a[np.abs(self.a) > 0.01 * np.abs(self.a).max()] ** 2))
+        chans = []
+        for k, ch in enumerate((self.ch0, self.ch1)):
+            spec = np.fft.rfft(rng.standard_normal(n))
+            f = np.fft.rfftfreq(n, 1 / 16000)
+            noise = np.fft.irfft(spec / np.sqrt(np.maximum(f, 50.0) / 50.0), n)  # pink, mostly low
+            noise *= speech * 10 ** (-18 / 20) / np.sqrt(np.mean(noise ** 2))
+            chans.append((ch + noise).astype(np.float32))
+        finals = self._run(np.stack(chans, axis=1), "input_mode=separate")
+        by: dict = {}
+        for e in finals:
+            by[e.get("speaker")] = by.get(e.get("speaker"), "") + e["text"]
+        from sherpa_embed_asr.cer import character_error_ops
+
+        ref_a = "気象庁は、雪や路面の凍結による交通への影響、暴風雪や高波に警戒するとともに、雪崩や屋根からの落雪にも十分注意するよう呼びかけています。"
+        ref_b = "持ち主とはぐれた傘が風で舞い看板もなぎ倒されてしまったようです。"
+        self.assertLess(character_error_ops(_plain(ref_a), _plain(by.get("ch_0", ""))).cer, 0.3, by)
+        self.assertLess(character_error_ops(_plain(ref_b), _plain(by.get("ch_1", ""))).cer, 0.4, by)
+
     def _auto(self, x: np.ndarray) -> tuple[dict, list[dict]]:
         events: list = []
         eng = _engine(events, "input_mode=auto")
