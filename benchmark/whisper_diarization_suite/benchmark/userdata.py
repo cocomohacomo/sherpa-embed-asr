@@ -1,18 +1,18 @@
-"""ベンチアプリの利用者ごとのデータ（設定・声紋 DB・用語辞書・ログ）の置き場所。
+"""ベンチアプリの利用者データ（設定・声紋 DB・用語辞書・ログ）の置き場所。
 
-インストール先（配布フォルダ）は読み取り専用・複数人で共有のことがあるので、
-利用者のデータはユーザーフォルダに置く:
+画面で変えた設定を次の起動に引き継ぐため、実行フォルダ（配布フォルダ・リポジトリ）の
+``userdata`` に保存する:
 
-- Windows: ``%LOCALAPPDATA%\\sherpa-embed-asr``
-- macOS: ``~/Library/Application Support/sherpa-embed-asr``
-- Linux: ``$XDG_DATA_HOME/sherpa-embed-asr``（既定 ``~/.local/share/sherpa-embed-asr``）
-- ``SHERPA_EMBED_ASR_USER_DIR`` で変えられる（テスト・持ち運び用）
+- ``<実行フォルダ>/userdata/``（既定）
+- ``SHERPA_EMBED_ASR_USER_DIR`` で変えられる（テスト・別の場所に置きたいとき）
+- 実行フォルダに書けない（Program Files など）ときだけ、OS のユーザーフォルダ
+  （Windows ``%LOCALAPPDATA%\\sherpa-embed-asr``、Linux ``~/.local/share/sherpa-embed-asr``）
 
 中身:
 
 - ``settings.json``: 画面で変えた設定（デバイス、話者分離・声紋・会議向け閾値、
   テキスト処理、発話のまとめ方、会議中の用語、用語辞書の場所）
-- ``voiceprints.oed``: 声紋 DB（以前の ``<インストール先>/.cache/bench/`` から移す）
+- ``voiceprints.oed``: 声紋 DB（以前の ``<実行フォルダ>/.cache/bench/`` から移す）
 - ``terms.<json|csv|tsv>``: 画面で読み込んだ用語辞書
 - ``bench-web.log``: コンソール無しで起動したときの出力
 
@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 APP_DIR_NAME = "sherpa-embed-asr"
+DATA_DIR_NAME = "userdata"
 ENV_USER_DIR = "SHERPA_EMBED_ASR_USER_DIR"
 SETTINGS_FILE = "settings.json"
 VOICEPRINT_FILE = "voiceprints.oed"
@@ -49,10 +50,32 @@ def _base_dir() -> Path:
     return Path(xdg) if xdg else Path.home() / ".local" / "share"
 
 
+def _install_root() -> Path:
+    from whisper_diarization_suite.paths import install_root
+
+    return install_root()
+
+
+def _writable_dir(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".write_test"
+        probe.write_bytes(b"")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
 def user_dir(create: bool = True) -> Path:
-    """利用者のデータを置くフォルダ（無ければ作る）。"""
+    """利用者のデータを置くフォルダ（無ければ作る）: 実行フォルダの ``userdata``。"""
     override = os.environ.get(ENV_USER_DIR, "").strip()
-    path = Path(override).expanduser() if override else _base_dir() / APP_DIR_NAME
+    if override:
+        path = Path(override).expanduser()
+    else:
+        path = _install_root() / DATA_DIR_NAME
+        if create and not _writable_dir(path):
+            path = _base_dir() / APP_DIR_NAME  # 実行フォルダに書けない
     if create:
         path.mkdir(parents=True, exist_ok=True)
         _private(path, 0o700)
@@ -85,7 +108,7 @@ def write_private(path: Path, data: bytes) -> None:
 
 
 def legacy_voiceprint_store(root: Path) -> Path:
-    """0.14.0 までの置き場所（インストール先の中）。"""
+    """0.14.0 までの置き場所（実行フォルダの .cache の中）。"""
     return Path(root) / ".cache" / "bench" / VOICEPRINT_FILE
 
 

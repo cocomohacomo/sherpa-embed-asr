@@ -101,7 +101,7 @@ else:
 
 
 def _log_path() -> Path:
-    """In the user's folder with the settings (userdata.py); %LOCALAPPDATA% on Windows."""
+    """With the settings in <root>/userdata (userdata.py)."""
     try:
         from whisper_diarization_suite.benchmark.userdata import user_dir
 

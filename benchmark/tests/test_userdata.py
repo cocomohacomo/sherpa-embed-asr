@@ -35,6 +35,21 @@ def test_user_dir_is_private_and_settings_round_trip(udir: Path) -> None:
     assert not list(udir.glob("*.tmp"))
 
 
+def test_default_is_userdata_in_the_install_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "dist"
+    root.mkdir()
+    monkeypatch.delenv(userdata.ENV_USER_DIR, raising=False)
+    monkeypatch.setenv("SHERPA_EMBED_ASR_ROOT", str(root))
+    assert userdata.user_dir() == root.resolve() / "userdata"
+    s = UserSettings()
+    s.update(device="CPU")
+    assert (root / "userdata" / "settings.json").is_file()
+    # 実行フォルダに書けないときは OS のユーザーフォルダ
+    monkeypatch.setattr(userdata, "_writable_dir", lambda p: False)
+    monkeypatch.setattr(userdata, "_base_dir", lambda: tmp_path / "home")
+    assert userdata.user_dir() == tmp_path / "home" / "sherpa-embed-asr"
+
+
 def test_broken_settings_are_set_aside(udir: Path) -> None:
     udir.mkdir(parents=True)
     (udir / "settings.json").write_text("{broken", encoding="utf-8")
