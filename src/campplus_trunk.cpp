@@ -563,4 +563,47 @@ std::vector<std::vector<float>> CampplusTrunkEmbedder::EmbedWindows(
 #endif
 }
 
+bool OptimizeOnnxModel(const std::string& src, const std::string& dst, std::string* err) {
+#if SHERPA_EMBED_ASR_HAS_TRUNK
+  const OrtApi* api = OrtApiOrNull();
+  if (!api) {
+    if (err) *err = "onnxruntime not available";
+    return false;
+  }
+  OrtEnv* env = nullptr;
+  if (!OrtOk(api, api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "optimize", &env), err)) return false;
+  OrtSessionOptions* opts = nullptr;
+  bool ok = OrtOk(api, api->CreateSessionOptions(&opts), err);
+#ifdef _WIN32
+  auto wide = [](const std::string& u8) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, u8.c_str(), -1, nullptr, 0);
+    std::wstring w(n > 0 ? static_cast<size_t>(n) : 0, L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, u8.c_str(), -1, w.data(), n);
+    return w;
+  };
+  const std::wstring psrc = wide(src), pdst = wide(dst);
+#else
+  const std::string& psrc = src;
+  const std::string& pdst = dst;
+#endif
+  /* basic: constant folding and redundant-node removal with standard ONNX
+   * operators only, so the file runs on any execution provider and CPU
+   * (extended adds CPU-provider fused operators: start 0.80 s instead of
+   * 0.96 s here, but not portable to the opt-in OpenVINO provider) */
+  ok = ok && OrtOk(api, api->SetSessionGraphOptimizationLevel(opts, ORT_ENABLE_BASIC), err) &&
+       OrtOk(api, api->SetOptimizedModelFilePath(opts, pdst.c_str()), err);
+  OrtSession* sess = nullptr;
+  if (ok) ok = OrtOk(api, api->CreateSession(env, psrc.c_str(), opts, &sess), err);
+  if (sess) api->ReleaseSession(sess);
+  if (opts) api->ReleaseSessionOptions(opts);
+  api->ReleaseEnv(env);
+  return ok;
+#else
+  (void)src;
+  (void)dst;
+  if (err) *err = "built without onnxruntime access (SHERPA_EMBED_ASR_WITH_TRUNK)";
+  return false;
+#endif
+}
+
 }  // namespace sherpa_embed_asr

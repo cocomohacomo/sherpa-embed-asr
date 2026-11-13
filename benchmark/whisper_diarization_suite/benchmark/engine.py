@@ -1188,6 +1188,8 @@ class EngineHost:
                 journal_path=None if record_dir is None else record_dir / "mic.jsonl",
                 on_segment=lambda segment: self._live_segment(holder, segment),
                 on_capture_lost=lambda reason: self._event("capture_lost", reason, "capture"),
+                on_record_failed=lambda reason: self._event("record_failed", reason + "（文字起こしは続けます）", "benchmark"),
+                record_min_free_mb=500.0,
                 on_capture_restored=lambda name: self._event("capture_restored", name, "capture"),
                 on_capture_end=lambda: self._event(
                     "capture_end", "マイクが止まりました。停止して結果を確定してください。", "capture"

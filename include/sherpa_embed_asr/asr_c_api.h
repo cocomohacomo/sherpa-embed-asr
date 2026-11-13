@@ -246,6 +246,14 @@ ASR_API int asr_options_dump(const AsrConfig* config, const char* options,
  */
 ASR_API int asr_bundle_check(const char* root, char* missing, int32_t missing_len);
 /**
+ * Packaging: write the ONNX model src optimized by the onnxruntime this
+ * library runs on to dst (constant folding and fusions done once instead of
+ * at every engine start; outputs unchanged). The file is tied to that
+ * onnxruntime version: make it with the library you ship. 0, or -1 with the
+ * reason in err.
+ */
+ASR_API int asr_optimize_model(const char* src, const char* dst, char* err, int32_t err_len);
+/**
  * Apply a suite-format term dictionary (aliases + katakana fuzzy match) to
  * UTF-8 text, as finals do with option "dictionary=". Returns the result
  * length in bytes, or -1 (error message written to `out`).

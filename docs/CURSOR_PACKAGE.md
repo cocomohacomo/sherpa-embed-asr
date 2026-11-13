@@ -71,6 +71,7 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 
 成功の条件（ログの最後）:
 
+- `optimized: ...encoder-epoch-99-avg-1.int8.onnx.opt`（エンコーダの事前最適化。`warning: encoder not optimized` が出たら報告に書く。パッケージは元のモデルで作られる）
 - `engine smoke: {... "ok": true ... "seibunka": true ...}`
 - `bundle: OK`
 - `dist\sherpa-embed-asr-0.14.0-windows-x64.zip` と `.sha256` ができる

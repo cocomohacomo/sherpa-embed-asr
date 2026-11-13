@@ -116,6 +116,17 @@ def voiceprint_available() -> dict[str, Any]:
     return {"ok": True, "reason": None, "backend": "oed"}
 
 
+def voiceprint_store_for(root: Path) -> Path:
+    """The store the running engine uses. The C++ engine keeps it encrypted
+    (docs/VOICEPRINT_ENCRYPTION.md); the Python reference engine (only without
+    the C++ library) cannot read that format and writes plain OEDSTOR2, so it
+    gets a file of its own and never touches the encrypted one."""
+    store = default_voiceprint_store(root)
+    if engine_kind(root) == "native":
+        return store
+    return store.with_name("voiceprints-python-plain.oed")
+
+
 def _owner_only(path: Any) -> None:
     """The voiceprint store holds biometric data: readable by its owner only (POSIX)."""
     if os.name == "nt" or not path:
@@ -530,7 +541,7 @@ class ZipformerRealtimePipeline:
                 if self.enable_voiceprint:
                     cfg.enable_diarization = True
                     self._prepare_voiceprint_env()
-                    store = default_voiceprint_store(self._root)
+                    store = voiceprint_store_for(self._root)
                     cfg.voiceprint_store = str(store)
                     cfg.voiceprint_create_store = True
                     cfg.diarization_backend = (
@@ -1167,7 +1178,7 @@ class ZipformerRealtimePipeline:
 
     def _prepare_voiceprint_env(self) -> None:
         """Point oed at the bench store + product Vox calibration."""
-        store = default_voiceprint_store(self._root)
+        store = voiceprint_store_for(self._root)
         store.parent.mkdir(parents=True, exist_ok=True)
         os.environ.setdefault("OED_PROFILES", str(store))
         os.environ.setdefault("OED_CREATE_STORE", "1")
@@ -1195,7 +1206,7 @@ class ZipformerRealtimePipeline:
         profiles: list[dict[str, Any]] = []
         suggestions: list[dict[str, Any]] = []
         store_path = os.environ.get("OED_PROFILES") or str(
-            default_voiceprint_store(self._root)
+            voiceprint_store_for(self._root)
         )
         warning = None if avail["ok"] else avail["reason"]
         if identifying:

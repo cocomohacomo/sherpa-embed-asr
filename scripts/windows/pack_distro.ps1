@@ -158,6 +158,20 @@ if (-not $NoModels) {
 & "$PSScriptRoot\pack_bench_runtime.ps1" -Out $Out
 if ($LASTEXITCODE -ne 0) { throw "pack_bench_runtime failed (exit $LASTEXITCODE)" }
 
+# Encoder optimized once by the shipped onnxruntime (same outputs, engine start
+# about 30 % shorter: docs/DOWNSIZING.md section 5). Replaces the original; on any
+# failure the original stays. The smoke below loads what is shipped.
+$enc = "$Out\models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01\encoder-epoch-99-avg-1.int8.onnx"
+if (-not $NoModels -and (Test-Path "$Out\bin\asr_optimize_model.exe") -and (Test-Path $enc)) {
+    & "$Out\bin\asr_optimize_model.exe" $enc "$enc.opt"
+    if ($LASTEXITCODE -eq 0 -and (Test-Path "$enc.opt") -and ((Get-Item "$enc.opt").Length -gt 0)) {
+        Move-Item -Force "$enc.opt" $enc
+    } else {
+        Remove-Item -Force "$enc.opt" -ErrorAction SilentlyContinue
+        Write-Warning "encoder not optimized (kept as it is)"
+    }
+}
+
 # The packed bench must run the C++ engine from bin\ with the embedded Python
 # (no repo, no PATH, no copied DLLs). -B: no __pycache__ in the package.
 $smokeArgs = @("-B", "$Out\benchmark\smoke_engine.py", "--root", $Out, "--engine", "native")

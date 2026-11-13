@@ -183,6 +183,19 @@ if [[ "$WITH_RUNTIME" == 1 ]]; then
 fi
 
 # Smoke: the packed folder transcribes with the C++ engine (and 正文化 when bundled).
+# Encoder optimized once by the shipped onnxruntime (same outputs, engine start
+# about 30 % shorter: docs/DOWNSIZING.md §5). The file replaces the original;
+# on any failure the original stays. The smoke below loads what is shipped.
+ENC="$OUT/models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/encoder-epoch-99-avg-1.int8.onnx"
+if [[ "$WITH_MODELS" == 1 && -x "$OUT/bin/asr_optimize_model" && -f "$ENC" ]]; then
+  if "$OUT/bin/asr_optimize_model" "$ENC" "$ENC.opt" && [[ -s "$ENC.opt" ]]; then
+    mv "$ENC.opt" "$ENC"
+  else
+    rm -f "$ENC.opt"
+    echo "warning: encoder not optimized (kept as it is)" >&2
+  fi
+fi
+
 SMOKE_PY="python3"
 [[ -x "$OUT/runtime/python/bin/python3" ]] && SMOKE_PY="$OUT/runtime/python/bin/python3"
 if [[ "$WITH_MODELS" == 1 ]]; then
