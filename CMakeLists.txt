@@ -265,6 +265,10 @@ elseif(WIN32)
 endif()
 enable_testing()
 add_test(NAME unit_tests COMMAND sherpa_embed_asr_unit_tests)
+# The engine loads the full and the pruned kana-kanji table identically (pack_distro, docs/DOWNSIZING.md §6).
+add_executable(kana_kanji_check apps/kana_kanji_check.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp
+  src/seibunka_ranker.cpp src/lfm_scorer.cpp src/textpost.cpp src/punct_loglinear.cpp)
+target_include_directories(kana_kanji_check PRIVATE src include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 if(SHERPA_EMBED_ASR_BUILD_APPS)
   add_executable(asr_demo_file apps/asr_demo_file.cpp)

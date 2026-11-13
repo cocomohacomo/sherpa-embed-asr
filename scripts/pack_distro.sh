@@ -139,7 +139,10 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   # 正文化 (default on): Mozc-derived kana-kanji table (the n-gram is in configs/).
   if [[ -f "$M/seibunka/kana_kanji.tsv" ]]; then
     mkdir -p "$OUT/models/seibunka"
-    cp "$M/seibunka/kana_kanji.tsv" "$M/seibunka/NOTICE" "$OUT/models/seibunka/"
+    # only what the engine reads (10.5 → 7.1 MB), verified to load identically (docs/DOWNSIZING.md §6)
+    python3 "$ROOT/scripts/prune_kana_kanji.py" "$M/seibunka/kana_kanji.tsv" "$OUT/models/seibunka/kana_kanji.tsv"
+    "$BUILD/kana_kanji_check" "$M/seibunka/kana_kanji.tsv" "$OUT/models/seibunka/kana_kanji.tsv" "$ROOT/configs/seibunka_keep.tsv"
+    cp "$M/seibunka/NOTICE" "$OUT/models/seibunka/"
     cp "$M/seibunka/NOTICE" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt"
   else
     echo "warning: kana-kanji table missing (python3 scripts/fetch_text_assets.py --only seibunka) — 正文化 off in the package" >&2

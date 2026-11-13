@@ -62,6 +62,33 @@ def _load_24bit_48k(path: Path) -> np.ndarray:
     return np.convolve(x, h, "same")[::3].astype(np.float32)
 
 
+def _rows_from_server() -> list[dict]:
+    rows = []
+    for off in range(0, 1615, 100):
+        d = json.loads(_get(f"{ROWS}?{urllib.parse.urlencode({**MIRROR, 'offset': off, 'length': 100})}", tries=2))
+        for r in d["rows"]:
+            v = r["row"]
+            rows.append(dict(idx=r["row_idx"], spk=v["speaker_id"], style=v["style"], sess=v["session"], src=v["audio"][0]["src"]))
+    return rows
+
+
+def _rows_from_parquet(cache: Path) -> list[dict]:
+    """Same rows (same order → same row_idx) from the mirror's parquet shards on huggingface.co."""
+    import pyarrow.parquet as pq
+
+    cache.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for i in range(5):
+        f = cache / f"{i}.parquet"
+        if not f.exists():
+            f.write_bytes(_get(f"https://huggingface.co/datasets/{MIRROR['dataset']}/resolve/main/data/test-{i:05d}-of-00005.parquet"))
+        t = pq.read_table(f, columns=["speaker_id", "style", "session"]).to_pylist()
+        for j, v in enumerate(t):
+            rows.append(dict(idx=len(rows), spk=v["speaker_id"], style=v["style"], sess=v["session"],
+                             src=(lambda f=f, j=j: pq.read_table(f, columns=["audio"]).slice(j, 1).to_pylist()[0]["audio"]["bytes"])))
+    return rows
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(REPO / ".cache" / "eval" / "jvnv"))
@@ -76,12 +103,10 @@ def main() -> int:
     for line in _get(TRANSCRIPT).decode("utf-8").splitlines():
         k, _, t = line.partition("|")
         tx[k] = t
-    rows = []
-    for off in range(0, 1615, 100):
-        d = json.loads(_get(f"{ROWS}?{urllib.parse.urlencode({**MIRROR, 'offset': off, 'length': 100})}"))
-        for r in d["rows"]:
-            v = r["row"]
-            rows.append(dict(idx=r["row_idx"], spk=v["speaker_id"], style=v["style"], sess=v["session"], src=v["audio"][0]["src"]))
+    try:
+        rows = _rows_from_server()
+    except RuntimeError:
+        rows = _rows_from_parquet(out / "parquet")  # datasets-server unreachable (proxy)
     rng = random.Random(args.seed)
     sel = []
     for spk in ("F1", "F2", "M1", "M2"):
@@ -91,7 +116,7 @@ def main() -> int:
     def fetch(r: dict) -> Path:
         p = out / "raw" / f"{r['idx']:04d}_{r['spk']}_{r['style']}.wav"
         if not p.exists():
-            p.write_bytes(_get(r["src"]))
+            p.write_bytes(r["src"]() if callable(r["src"]) else _get(r["src"]))
         return p
 
     with cf.ThreadPoolExecutor(8) as ex:

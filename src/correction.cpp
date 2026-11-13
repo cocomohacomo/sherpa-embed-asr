@@ -80,6 +80,13 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
       p_.seibunka = false;
     }
   }
+  /* light correction without 正文化: the table still gives the session terms'
+   * readings. Without it the term filter below cannot tell and every final
+   * with a session term is heard again (~4x the correction's CPU, e2e RTF
+   * 0.034 -> 0.062 on the JVNV meetings; docs/LIGHT_CORRECTION.md §3) */
+  if (p_.correction && p_.light && !p_.seibunka && !dict_.Loaded() && !p_.seibunka_dict.empty() &&
+      dict_.Load(p_.seibunka_dict) && !p_.seibunka_keep.empty())
+    dict_.LoadKeep(p_.seibunka_keep); /* the same table as with 正文化 (n-gram) on */
   /* light correction: the character n-gram, no LFM (docs/LIGHT_CORRECTION.md) */
   if (p_.correction && p_.light && !ngram_.Loaded()) {
     std::string nerr;
