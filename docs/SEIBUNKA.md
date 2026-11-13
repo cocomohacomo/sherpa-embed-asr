@@ -242,8 +242,7 @@ python scripts/fetch_text_assets.py   # Mozc 辞書から表を作る + LFM2.5-2
 - `models/seibunka/kana_kanji.tsv`（10.5 MB）と `NOTICE`。
 - どちらも手元で作ったものとバイト単位で一致した（再現可能）。
 
-`scripts/pack_distro.sh` / `scripts/windows/pack_distro.ps1` は、かな漢字表を常に、LFM は llama.cpp を指定したときだけ集めて同梱する。
-- ライセンス文は `licenses/LFM_Open_License_v1.0.txt` と `licenses/mozc_dictionary_oss.NOTICE.txt` に入る。
-- LFM Open License には商用利用の条件（売上規模など）がある。配布前に本文を確認すること。
+`scripts/pack_distro.sh` / `scripts/windows/pack_distro.ps1` はかな漢字表だけを同梱する（ライセンス文は `licenses/mozc_dictionary_oss.NOTICE.txt`）。
+- LFM2.5 と llama.cpp / ggml は配布物に入れない（LFM Open License v1.0 は商用利用に条件があるため）。LFM 版の文脈補正は開発用で、使うホストは自分で取得して `models/lfm/` に置き、llama.cpp 付きでビルドする。
 
 ベンチマークアプリでは「環境」タブの「テキスト処理」で各機能を切り替えられる（[benchmark/README.md](../benchmark/README.md)）。

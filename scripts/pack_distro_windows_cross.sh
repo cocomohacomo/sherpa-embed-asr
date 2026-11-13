@@ -59,7 +59,9 @@ export SHERPA_ONNX_ROOT="$SROOT"
 BUILD="$ROOT/build-dist-windows"
 # Include SHERPA_ONNX_ROOT in the MinGW find root so find_library(NO_DEFAULT_PATH)
 # can resolve libsherpa-onnx-c-api.dll.a under third_party/.
-cmake -S "$ROOT" -B "$BUILD" \
+# No llama.cpp / ggml in the package (env -u: CMakeLists.txt falls back to $LLAMA_CPP_ROOT).
+env -u LLAMA_CPP_ROOT cmake -S "$ROOT" -B "$BUILD" \
+  -DLLAMA_CPP_ROOT= \
   -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/mingw-w64-x86_64.cmake" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_FIND_ROOT_PATH="$SROOT;/usr/x86_64-w64-mingw32" \

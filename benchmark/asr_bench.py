@@ -189,7 +189,7 @@ def main(argv: list[str] | None = None) -> int:
         help="辞書の用語をデコーダで優先する強さ（既定 4。用語の長さで自動調整、0 = 置換のみ）",
     )
     parser.add_argument("--no-seibunka", action="store_true",
-                        help="正文化 OFF（既定 ON。C++ エンジン・llama.cpp・models/lfm・models/seibunka が必要）")
+                        help="正文化 OFF（既定 ON。C++ エンジンと models/seibunka が必要）")
     parser.add_argument("--correction", action="store_true", help="文脈補正 ON（LFM2.5 で聞き直して選ぶ）")
     parser.add_argument("--session-terms", action="store_true", help="会議の語の再投入 ON（文脈補正を含む）")
     parser.add_argument("--deletion-guard", action="store_true", help="欠落ガード ON（句が消えた確定をデコードし直す）")

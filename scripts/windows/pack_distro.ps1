@@ -1,14 +1,11 @@
 ﻿# Build a self-contained, offline Windows distribution of the C ABI library.
 #
-#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-WithLfm [-LlamaCppRoot C:\llama.cpp]] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
-# -WithLfm: also llama.cpp and LFM2.5-230M-ja (+190 MB) for the opt-in LFM scorer; without it (default)
-# neither is packed (正文化 and the light correction use the n-gram / ranker in configs\).
-#
-# -LlamaCppRoot: llama.cpp with include\llama.h + lib\llama.lib and bin\llama.dll / ggml*.dll
-# (default $env:LLAMA_CPP_ROOT): only the opt-in LFM correction needs it. 正文化 (default on)
-# scores with the character n-gram in configs\ and needs the Mozc-derived kana-kanji table;
-# scripts\fetch_text_assets.py collects it (and LFM2.5-230M-ja with llama.cpp) into models\
-# when missing (-NoFetch skips that).
+#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
+# The package never contains llama.cpp / ggml DLLs or an LFM model (LFM Open License): 正文化 and
+# the light correction use the n-gram / ranker in configs\ (docs\LIGHT_CORRECTION.md). Hosts that
+# want LLM correction bring their own model through the LLM interfaces (docs\LLM_INTERFACE.md).
+# 正文化 (default on) needs the Mozc-derived kana-kanji table; scripts\fetch_text_assets.py
+# collects it into models\ when missing (-NoFetch skips that).
 #
 # -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
 # + lib\ / bin\ *.dll). Default: $env:SHERPA_ONNX_ROOT, else the one the dev
@@ -26,8 +23,6 @@ param(
     [switch]$NoModels,
     [string]$Out = "",
     [string]$SherpaOnnxRoot = "",
-    [string]$LlamaCppRoot = "",
-    [switch]$WithLfm,
     [switch]$NoFetch
 )
 $ErrorActionPreference = "Stop"
@@ -57,11 +52,11 @@ if (Test-Path $cacheFile) {
     }
 }
 # VS multi-config: pass -A x64 so platform matches a prior cache (or wipe).
-if (-not $LlamaCppRoot) { $LlamaCppRoot = $env:LLAMA_CPP_ROOT }
-if (-not $WithLfm) { $LlamaCppRoot = "" }  # default: no llama.cpp / ggml DLLs, no LFM model
-$HasLlama = [bool]($LlamaCppRoot -and (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")))
-if ($WithLfm -and -not $HasLlama) { Write-Warning "-WithLfm but no llama.cpp (-LlamaCppRoot): the LFM scorer stays off"; $LlamaCppRoot = "" }
-cmake -S $Root -B $Build -A x64 "-DLLAMA_CPP_ROOT=$LlamaCppRoot"
+# No llama.cpp / ggml in the package: clear the env fallback CMakeLists.txt reads.
+$savedLlama = $env:LLAMA_CPP_ROOT
+$env:LLAMA_CPP_ROOT = $null
+cmake -S $Root -B $Build -A x64 "-DLLAMA_CPP_ROOT="
+$env:LLAMA_CPP_ROOT = $savedLlama
 if ($LASTEXITCODE -ne 0) { throw "cmake configure failed (exit $LASTEXITCODE)" }
 cmake --build $Build --config Release --parallel
 if ($LASTEXITCODE -ne 0) { throw "cmake --build failed (exit $LASTEXITCODE)" }
@@ -123,16 +118,11 @@ if (-not $NoModels) {
         $src = Join-Path $M "campplus_split\$f"
         if (Test-Path $src) { Copy-Item $src "$Out\models\campplus_split\" }
     }
-    # 正文化 (default on): Mozc-derived kana-kanji table; the opt-in correction: pruned LFM2.5-230M.
-    $gguf = Join-Path $M "lfm\LFM2.5-230M-ja-Q8_0.gguf"
+    # 正文化 (default on): Mozc-derived kana-kanji table.
     $tsv = Join-Path $M "seibunka\kana_kanji.tsv"
     $hostPy = if ($env:ASR_PYTHON) { $env:ASR_PYTHON } else { "python" }
     if (-not $NoFetch -and -not (Test-Path $tsv)) {
         & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only seibunka
-        if ($LASTEXITCODE -ne 0) { throw "fetch_text_assets.py failed (exit $LASTEXITCODE)" }
-    }
-    if ($HasLlama -and -not $NoFetch -and -not (Test-Path $gguf)) {
-        & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only lfm
         if ($LASTEXITCODE -ne 0) { throw "fetch_text_assets.py failed (exit $LASTEXITCODE)" }
     }
     if (Test-Path $tsv) {
@@ -141,15 +131,6 @@ if (-not $NoModels) {
         Copy-Item (Join-Path $M "seibunka\NOTICE") "$Out\licenses\mozc_dictionary_oss.NOTICE.txt"
     } else {
         Write-Warning "kana-kanji table missing: 正文化 off in the package"
-    }
-    if ($HasLlama -and (Test-Path $gguf)) {
-        New-Item -ItemType Directory -Force -Path "$Out\models\lfm" | Out-Null
-        Copy-Item $gguf "$Out\models\lfm\"
-        $lic = Join-Path $M "lfm\LICENSE"
-        if (Test-Path $lic) {
-            Copy-Item $lic "$Out\models\lfm\LICENSE"
-            Copy-Item $lic "$Out\licenses\LFM_Open_License_v1.0.txt"
-        }
     }
 }
 

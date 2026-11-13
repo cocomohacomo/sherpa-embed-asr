@@ -62,8 +62,6 @@ Copied into `<out>/licenses/` by `scripts/pack_distro.sh`, `scripts/pack_distro_
 | sherpa-onnx | `sherpa-onnx-c-api` .so/.dll | Apache-2.0 | `sherpa_onnx.LICENSE.txt` |
 | ONNX Runtime | `onnxruntime*` .so/.dll, `third_party/ort_c_api` headers | MIT (+ third-party notices) | `onnxruntime.LICENSE.txt`, `onnxruntime.ThirdPartyNotices.txt` |
 | kaldi-native-fbank v1.23.0 | statically linked (CAM++ trunk) | Apache-2.0 | `kaldi_native_fbank.LICENSE.txt` |
-| llama.cpp / ggml | `libllama`, `libggml*` (opt-in) | MIT | `llama_cpp_ggml.LICENSE.txt` |
-| libgomp | `lib/libgomp.so.1` (with ggml) | GPL-3.0 + GCC Runtime Library Exception 3.1 | `libgomp.NOTICE.txt`, `GPL-3.0.txt`, `GCC_RUNTIME_LIBRARY_EXCEPTION-3.1.txt` |
 | OpenVINO | OpenVINO-enabled sherpa / Python `openvino` (opt-in) | Apache-2.0 | `openvino.LICENSE.txt` |
 | mingw-w64 winpthreads | `bin/libwinpthread-1.dll` (cross build) | MIT-style | `libwinpthread.LICENSE.txt` |
 | NumPy (+ OpenBLAS) | `runtime/python` | BSD-3-Clause (+ bundled notices) | `numpy.LICENSE.txt` |
@@ -74,6 +72,8 @@ Copied into `<out>/licenses/` by `scripts/pack_distro.sh`, `scripts/pack_distro_
 | PyAV (`av`) | `runtime/python` | BSD-3-Clause | `pyav.LICENSE.txt` |
 | FFmpeg + codecs | `av.libs/` inside the PyAV wheel | LGPL-3.0+ (FFmpeg); **GPL-2.0+ (x264, x265)** | `ffmpeg.NOTICE.txt`, `LGPL-3.0.txt`, `GPL-2.0.txt`, `GPL-3.0.txt` |
 | CPython | `runtime/python` | PSF | `CPython_LICENSE.txt` (written by `pack_distro.sh`) |
+
+Not shipped: LFM2.5 models (LFM Open License v1.0, commercial-use conditions) and llama.cpp / ggml / libgomp. The pack scripts build without llama.cpp and never copy `models/lfm/`.
 
 ### Open items
 

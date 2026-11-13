@@ -96,7 +96,7 @@ C:\py311\python.exe -m pip install sounddevice
 - Silero VAD: **MIT**
 - 3D-Speaker embedding（任意・opt-in）: `licenses/3dspeaker.NOTICE.txt`（Apache-2.0 系）
 - suite pyannote 系 ONNX は本製品に不要（使う場合のみ CC BY 4.0）
-- LFM2.5-230M: **LFM Open License v1.0**（`licenses/LFM_Open_License_v1.0.txt`。商用利用に条件あり）
+- LFM2.5（`correction_lm=lfm` の文脈補正）: **同梱しない**（LFM Open License v1.0 は商用利用に条件あり）。使う場合はホストが自分で取得して `models/lfm/` に置く
 - かな漢字表: Mozc OSS 辞書由来（`licenses/mozc_dictionary_oss.NOTICE.txt`）
 - **CC BY-NC の samples/ は同梱しない**
 
