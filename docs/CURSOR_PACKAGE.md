@@ -156,6 +156,8 @@ cd $P
 6. `testdata\fixtures\mic_clip_5s.wav`（1 チャンネル）は従来どおり（spk_0 など、「移す」「まとめる」が出る）
 
 7. 起動時にコンソール（黒い画面）が出ない。ブラウザのタブを ✗ で閉じると、数秒（約 6 秒）でアプリが終わる（タスクマネージャーで pythonw.exe が消える）。再読み込み（F5）では終わらない
+8. 設定タブでテキスト処理（例: 正文化 OFF）と会議中の用語を変えて終了し、もう一度起動すると同じ設定で始まる。
+   `%LOCALAPPDATA%\sherpa-embed-asr\` に `settings.json`（声紋を保存したら `voiceprints.oed`）があり、配布フォルダの `.cache\bench` には何も書かれない
 
 終わったら（7 で閉じていなければ）画面の「終了」で閉じる。
 
@@ -175,7 +177,7 @@ cd $P
 | 2 作成 | | zip の大きさ・sha256、展開前の大きさ、engine smoke、bundle check |
 | 3 中身 | | llama.dll / lfm / 分割前 CAM++ / fp32 デコーダが無いこと、docs と scripts、sherpa_onnx が import できないこと |
 | 4 展開後の動作 | | bundle check、final、llm-context/2 のフィールド、複数チャンネル（ch_0 / ch_1） |
-| 5 ベンチ | | 1〜7 の確認結果 |
+| 5 ベンチ | | 1〜8 の確認結果 |
 
 気づいたこと:
 ```

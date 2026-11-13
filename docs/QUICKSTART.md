@@ -37,6 +37,31 @@ bin/asr_bundle_check          # "bundle: OK" なら同梱物はそろってい�
 | `asr-bench-console.cmd` | コンソール版 |
 | `asr-bench.cmd` | ウィンドウ版（wx が無ければコンソール） |
 
+### 利用者のデータ（ユーザーフォルダ）
+
+画面で変えた設定・声紋・用語は、配布フォルダではなく**ユーザーフォルダ**に保存し、次の起動で戻します
+（配布フォルダは読み取り専用や共有のことがあるため）。
+
+| 場所 | |
+|---|---|
+| Windows | `%LOCALAPPDATA%\sherpa-embed-asr\` |
+| Linux | `~/.local/share/sherpa-embed-asr/`（`$XDG_DATA_HOME`） |
+| macOS | `~/Library/Application Support/sherpa-embed-asr/` |
+| 変える | 環境変数 `SHERPA_EMBED_ASR_USER_DIR` |
+
+| ファイル | 中身 |
+|---|---|
+| `settings.json` | デバイス、話者分離・声紋・会議向け閾値、テキスト処理（正文化など・複数チャンネル）、発話のまとめ方、会議中の用語（手で入れた語・訂正から学んだ語）、用語辞書の場所と強さ |
+| `voiceprints.oed` | 声紋 DB（登録した話者の特徴量と名前）。以前の `<配布フォルダ>\.cache\bench\voiceprints.oed` は初回に移す |
+| `terms.json` など | 画面で読み込んだ用語辞書 |
+| `bench-web.log` | コンソール無しで起動したときの出力 |
+
+- コマンドライン・環境変数で指定した項目はそちらが優先（保存した値は使わない）。`--no-user-settings` で設定を読まず保存もしない。
+- 声紋 DB は生体情報。フォルダは本人だけが開ける場所（Windows の `%LOCALAPPDATA%`、Linux / macOS は 0700・ファイル 0600）。
+  **ファイル自体は暗号化していない**（Windows のユーザーアカウントで守られる）。
+- 消す: アプリを終了してからフォルダごと削除（設定は既定に、声紋は未登録に戻る）。
+- リアルタイムの録音（「録音する」）は、これまでどおり一時フォルダに置き、終了時に消す（必要なものは画面から保存）。
+
 話者分離を試す: `set ASR_ENABLE_DIARIZATION=1` のうえ起動、または `python benchmark\asr_bench.py --web --diarization`。
 OpenVINO EP は default-on しません（`SHERPA_ONNX_OPENVINO=1` の opt-in）。
 

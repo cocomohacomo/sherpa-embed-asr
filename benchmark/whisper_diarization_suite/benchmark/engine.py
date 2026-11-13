@@ -196,7 +196,11 @@ class EngineHost:
         diarization: bool | None = None,
         voiceprint: bool | None = None,
         der_profile: bool | None = None,
+        text_options: Mapping[str, Any] | None = None,
+        settings: Any = None,
     ) -> None:
+        """``settings``: userdata.UserSettings — the screen's choices are saved
+        there and the turn options / live hotwords come back from it."""
         if system_info is None:
             from whisper_diarization_suite.benchmark.sysinfo import collect_system_info
 
@@ -208,7 +212,8 @@ class EngineHost:
         self._der_profile = der_profile
         # 正文化 / 文脈補正 / 語の再投入 / 欠落ガード (C++ engine's text worker);
         # None = the pipeline's defaults (正文化 on, the rest off)
-        self._text_options: dict | None = None
+        self._text_options: dict | None = dict(text_options) if text_options else None
+        self._settings = settings
         if self._voiceprint:
             self._diarization = True
         self._stream_factory = stream_factory
@@ -235,6 +240,13 @@ class EngineHost:
         self._runs: list[dict[str, Any]] = []
         # 発話のまとめ方。変えると、記録済みの結果の発話も区間から作り直す。
         self._turn_options = TurnOptions()
+        saved_turns = settings.get("turn_options") if settings is not None else None
+        if isinstance(saved_turns, dict):
+            try:
+                known = {k: v for k, v in saved_turns.items() if k in _TURN_NUMBERS or k in _TURN_FLAGS}
+                self._turn_options = _turn_options(self._turn_options, known)
+            except (TypeError, ValueError):
+                pass  # 古い・壊れた値は既定に戻す
         self._events: list[dict[str, Any]] = []
         self._event_serial = 0
         self._system: dict[str, Any] | None = None
@@ -247,6 +259,40 @@ class EngineHost:
         self._temp = Path(tempfile.mkdtemp(prefix="wds-benchmark-"))
         self._watchdog = threading.Thread(target=self._watch, name="wds-bench-watchdog", daemon=True)
         self._watchdog.start()
+
+    # --- 利用者の設定（userdata.py） ------------------------------------------------
+
+    def _save_settings(self, **values: Any) -> None:
+        if self._settings is not None:
+            self._settings.update(**values)
+
+    def _save_engine_switches(self) -> None:
+        self._save_settings(diarization=self._diarization, voiceprint=self._voiceprint,
+                            der_profile=self._der_profile)
+
+    def _save_hotwords(self, pipeline: Any) -> None:
+        """会議中の用語（手で入れた語＋訂正から学んだ語）を保存する。"""
+        if self._settings is None:
+            return
+        fn = getattr(pipeline, "hotwords", None)
+        try:
+            state = fn() if callable(fn) else {}
+        except Exception:  # noqa: BLE001 - 保存できなくても操作は成功
+            return
+        if not isinstance(state, dict) or "terms" not in state:
+            return
+        terms = [str(t) for t in list(state.get("terms") or []) + list(state.get("rejected") or [])]
+        self._save_settings(hotwords=list(dict.fromkeys(terms)))
+
+    def _restore_hotwords(self, pipeline: Any) -> None:
+        terms = self._settings.get("hotwords") if self._settings is not None else None
+        fn = getattr(pipeline, "set_hotwords", None)
+        if not terms or not isinstance(terms, list) or not callable(fn):
+            return
+        try:
+            fn([str(t)[:64] for t in terms[:500]])
+        except Exception as exc:  # noqa: BLE001 - 用語が戻らなくても文字起こしはできる
+            self._event("hotwords", f"保存していた会議中の用語を戻せませんでした: {exc}", "benchmark")
 
     # --- 環境 ------------------------------------------------------------------
 
@@ -320,13 +366,20 @@ class EngineHost:
             if not parsed:
                 raise ValueError("辞書に用語がありません（1 行に 1 語、または JSON / CSV で指定してください）。")
             entries = len(parsed)
-            for old in self._temp.glob("terms.*"):
-                old.unlink(missing_ok=True)
-            path = self._temp / f"terms.{fmt}"
-            path.write_text(content, encoding="utf-8")
+            if self._settings is not None:
+                path = self._settings.save_dictionary(content, fmt)
+            else:
+                for old in self._temp.glob("terms.*"):
+                    old.unlink(missing_ok=True)
+                path = self._temp / f"terms.{fmt}"
+                path.write_text(content, encoding="utf-8")
+        elif self._settings is not None:
+            self._settings.remove_dictionary_files()
         if hotwords_score is not None and not (0.0 <= float(hotwords_score) <= 10.0):
             raise ValueError("ホットワードの強さは 0〜10 です。")
         set_dictionary(path, hotwords_score)
+        self._save_settings(dictionary={"path": str(path) if path else None, "cleared": path is None,
+                                        "hotwords_score": hotwords_score})
         self.load(self._device)
         return {"ok": True, "path": str(path) if path else None, "entries": entries}
 
@@ -350,6 +403,7 @@ class EngineHost:
             self._load_seconds = None
             self._warmup_breakdown = {}
             self._load_started = time.monotonic()
+        self._save_settings(device=device)
         try:
             self._switch(old, device)
         finally:
@@ -372,6 +426,7 @@ class EngineHost:
             if not on:
                 self._voiceprint = False
             device = self._device
+        self._save_engine_switches()
         self._event("diarization", "話者分離 " + ("ON" if on else "OFF") + " で読み直します。", "benchmark")
         self.load(device)
         return {"ok": True, "diarization": bool(on)}
@@ -424,6 +479,7 @@ class EngineHost:
             if on:
                 self._diarization = True
             device = self._device
+        self._save_engine_switches()
         message = (
             "声紋識別を " + ("ON" if on else "OFF") + " にして読み直します。"
         )
@@ -454,6 +510,7 @@ class EngineHost:
                     current[key] = str(options[key]) if key == "input_mode" else bool(options[key])
             self._text_options = current
             device = self._device
+        self._save_settings(text_options=current)
         labels = {"seibunka": "正文化", "correction": "文脈補正", "session_terms": "語の再投入",
                   "deletion_guard": "欠落ガード", "input_mode": "複数チャンネル"}
         modes = {"auto": "自動", "mix": "混合", "separate": "話者ごとのマイク"}
@@ -479,6 +536,7 @@ class EngineHost:
             if on:
                 self._diarization = True
             device = self._device
+        self._save_engine_switches()
         self._event(
             "der_profile",
             "会議向け閾値を " + ("ON" if on else "OFF") + " にして読み直します。",
@@ -552,6 +610,8 @@ class EngineHost:
                 self._load_seconds = time.monotonic() - self._load_started
                 self._warmup_breakdown = dict(getattr(pipeline, "warmup_breakdown", {}))
             self._record_load(self._device, pipeline, self._load_started)
+        if error is None:
+            self._restore_hotwords(pipeline)
 
     def _record_load(self, device: str, pipeline: RealtimePipeline | None, started: float) -> None:
         self._loads.append(
@@ -880,7 +940,10 @@ class EngineHost:
             raise ValueError("空の文にはできません。")
         if len(text) > 2000:
             raise ValueError("文が長すぎます。")
-        return self._feedback("edit_final", t0, t1, text, learn)
+        result = self._feedback("edit_final", t0, t1, text, learn)
+        if learn:
+            self._save_hotwords(self._pipeline)
+        return result
 
     def hotwords(self) -> dict[str, Any]:
         pipeline = self._pipeline
@@ -890,7 +953,9 @@ class EngineHost:
     def set_hotwords(self, terms: list[str]) -> dict[str, Any]:
         if len(terms) > 500:
             raise ValueError("用語は 500 個までにしてください。")
-        return self._feedback("set_hotwords", [str(t)[:64] for t in terms])
+        result = self._feedback("set_hotwords", [str(t)[:64] for t in terms])
+        self._save_hotwords(self._pipeline)
+        return result
 
     def reject_speaker(
         self, t0: float, t1: float, speaker_id: str
@@ -1359,6 +1424,8 @@ class EngineHost:
         with self._lock:
             options = _turn_options(self._turn_options, values)
             self._turn_options = options
+            self._save_settings(turn_options={k: v for k, v in asdict(options).items()
+                                              if k in _TURN_NUMBERS or k in _TURN_FLAGS})
             for run in self._runs:
                 if "segments" in run:
                     segments = [TranscriptSegment.from_dict(item) for item in run["segments"]]

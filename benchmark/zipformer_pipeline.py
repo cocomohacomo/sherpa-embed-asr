@@ -116,9 +116,23 @@ def voiceprint_available() -> dict[str, Any]:
     return {"ok": True, "reason": None, "backend": "oed"}
 
 
+def _owner_only(path: Any) -> None:
+    """The voiceprint store holds biometric data: readable by its owner only (POSIX)."""
+    if os.name == "nt" or not path:
+        return
+    try:
+        os.chmod(str(path), 0o600)
+    except OSError:
+        pass
+
+
 def default_voiceprint_store(root: Path) -> Path:
-    """Persistent bench profile store (survives meetings and restarts)."""
-    return root / ".cache" / "bench" / "voiceprints.oed"
+    """Persistent bench profile store (survives meetings and restarts): in the
+    user's folder (userdata.py); an older store under ``<root>/.cache/bench``
+    is moved there once."""
+    from whisper_diarization_suite.benchmark.userdata import voiceprint_store
+
+    return voiceprint_store(root)
 
 
 # ---------------------------------------------------------------------------
@@ -1520,6 +1534,7 @@ class ZipformerRealtimePipeline:
         if dia is None or not hasattr(dia, "save_store"):
             raise RuntimeError("声紋識別が有効ではありません。")
         path = dia.save_store()
+        _owner_only(path)
         state = self.voiceprint_state()
         state.update(ok=True, saved=str(path))
         return state
@@ -1530,9 +1545,11 @@ class ZipformerRealtimePipeline:
         if not callable(save):
             return None
         try:
-            return str(save())
+            path = save()
         except Exception:  # noqa: BLE001 — labeling still applied
             return None
+        _owner_only(path)
+        return str(path)
 
     def close(self, timeout: float = 30.0) -> None:
         """Release the engine (parallel finalizer threads, LLM worker)."""

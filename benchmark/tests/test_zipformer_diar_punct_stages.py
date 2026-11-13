@@ -103,6 +103,7 @@ def test_asr_bench_defaults_diarization_off(monkeypatch: pytest.MonkeyPatch) -> 
             diarization=None,
             voiceprint=None,
             der_profile=None,
+            **_kw,
         ):
             seen["factory"] = pipeline_factory
             seen["idle"] = idle_stop_seconds
@@ -172,6 +173,7 @@ def test_asr_bench_web_defaults_diarization_on(
             diarization=None,
             voiceprint=None,
             der_profile=None,
+            **_kw,
         ):
             seen["factory"] = pipeline_factory
             seen["idle"] = idle_stop_seconds

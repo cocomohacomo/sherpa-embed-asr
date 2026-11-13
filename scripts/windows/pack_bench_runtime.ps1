@@ -69,7 +69,7 @@ foreach ($wav in @("sample_16k.wav", "mic_clip_5s.wav")) {
     "",
     "| ファイル | 内容 |",
     "|----------|------|",
-    "| ``ベンチマーク起動.cmd`` | ブラウザ版（推奨）。コンソールなしで起動、画面の「終了」でアプリごと終了。ログ: ``%LOCALAPPDATA%\sherpa-embed-asr\bench-web.log`` |",
+    "| ``ベンチマーク起動.cmd`` | ブラウザ版（推奨）。コンソールなしで起動、画面の「終了」でアプリごと終了。設定・声紋 DB・用語・ログは ``%LOCALAPPDATA%\sherpa-embed-asr\`` に保存 |",
     "| ``asr-bench-web.cmd`` | ブラウザ版（コンソールつき） |",
     "| ``asr-bench-console.cmd`` | コンソール版 |",
     "| ``asr-bench.cmd`` | ウィンドウ版（wx 無ければコンソール） |",
