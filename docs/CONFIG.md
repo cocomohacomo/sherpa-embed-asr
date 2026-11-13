@@ -234,6 +234,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `input.channel_min_share` | — | channel_min_share | `0.2` |
 | `input.channel_xtc` | — | channel_xtc | `true` |
 | `input.channel_diarization` | — | channel_diarization | `false` |
+| `input.auto_array` | — | input_auto_array | `true` |
 | `input.channel_speakers` | — | channel_speakers | `""` |
 | `audio.notch` | — | audio_notch | `false` |
 | `correction.lm` | — | correction_lm | `ngram` |

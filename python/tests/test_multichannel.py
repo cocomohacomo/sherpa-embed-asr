@@ -141,6 +141,63 @@ class MultichannelTests(unittest.TestCase):
         self.assertLess(character_error_ops(_plain(ref_a), _plain(by.get("ch_0", ""))).cer, 0.3, by)
         self.assertLess(character_error_ops(_plain(ref_b), _plain(by.get("ch_1", ""))).cer, 0.4, by)
 
+    def _close_pair(self) -> np.ndarray:
+        """Two microphones 10 cm apart on one device: A from the left, B from
+        the right (arrival 4 / -3 samples apart), a short room tail, B
+        overlapping the middle of A."""
+        n = self.ch0.size
+        sr = 16000
+        sa = np.zeros(n, np.float32)
+        sb = np.zeros(n, np.float32)
+        b0 = sr + len(self.a) // 3
+        sa[sr: sr + len(self.a)] = self.a
+        sb[b0: b0 + len(self.b)] = self.b
+        rng = np.random.default_rng(0)
+        tail = rng.standard_normal(2400) * np.exp(-np.arange(2400) / 700) * 0.05
+
+        def at(x: np.ndarray, d: float) -> np.ndarray:
+            X = np.fft.rfft(x)
+            y = np.fft.irfft(X * np.exp(-2j * np.pi * np.fft.rfftfreq(n) * d), n)
+            return np.convolve(y, tail, "full")[:n] * 0.3 + y
+
+        ch0 = at(sa, 0) + at(sb, 0) + rng.standard_normal(n) * 3e-4
+        ch1 = at(sa, 4.0) * 0.95 + at(sb, -3.0) * 1.05 + rng.standard_normal(n) * 3e-4
+        return np.stack([ch0, ch1], axis=1).astype(np.float32)
+
+    def _run_cfg(self, x: np.ndarray, options: str, config: str) -> tuple[dict, list[dict]]:
+        events: list = []
+        eng = _engine(events, options, config)
+        try:
+            for i in range(0, x.shape[0], 1600):
+                eng.push_pcm_channels(x[i: i + 1600])
+            eng.flush()
+            st = eng.input_status()
+        finally:
+            eng.close()
+        return st, _finals(events)
+
+    def test_array_separates_a_close_pair(self) -> None:
+        """input_mode=array (docs/MULTICHANNEL_PLAN.md §1e): AuxIVA writes the
+        overlapped words the mean of the two microphones loses."""
+        x = self._close_pair()
+        st, finals = self._run_cfg(x, "input_mode=array", "configs/asr_diarization.json")
+        self.assertEqual(st["mode"], "array")
+        text = _plain("".join(e["text"] for e in finals))
+        for w in ("気象庁", "傘", "看板", "落雪"):
+            self.assertIn(w, text, text)
+        self.assertTrue(all(e.get("spk_id") for e in finals))  # speakers by voice, not ch_0 / ch_1
+        _, mixed = self._run_cfg(x, "input_mode=mix", "configs/asr_diarization.json")
+        self.assertNotIn("傘", _plain("".join(e["text"] for e in mixed)))  # today's mean loses it
+        # without diarization (speakers cannot be told by voice): the mean, as before
+        st, _ = self._run_cfg(x, "input_mode=array", "configs/asr_default.json")
+        self.assertEqual(st["mode"], "mix")
+
+    def test_auto_keeps_a_copied_channel_mixed_with_diarization(self) -> None:
+        """One microphone on both channels (most "stereo" files): never array."""
+        x = np.stack([self.ch0, self.ch0], axis=1)
+        st, _ = self._run_cfg(x, "input_mode=auto", "configs/asr_diarization.json")
+        self.assertEqual(st["mode"], "mix")
+
     def _auto(self, x: np.ndarray) -> tuple[dict, list[dict]]:
         events: list = []
         eng = _engine(events, "input_mode=auto")

@@ -19,6 +19,7 @@
 
 #include "finalize_split.hpp"
 #include "crosstalk.hpp"
+#include "aux_iva.hpp"
 #include "secure_store.hpp"
 #include "oed/store.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
@@ -494,7 +495,66 @@ static void TestSecureStore() {
   fs::remove_all(dir);
 }
 
+static void TestAuxIva() {
+  /* two sources, two microphones: s1 arrives 2 samples later at mic 2, s2 2
+   * samples earlier (about 4 cm). After adaptation each output carries one
+   * source well above the other; silence stays finite; output length = input. */
+  using sherpa_embed_asr::OnlineAuxIva;
+  const int n = 16000 * 30;
+  std::vector<float> s1(n), s2(n), m0(n), m1(n);
+  uint32_t r = 7;
+  auto noise = [&r]() { r = r * 1664525u + 1013904223u; return static_cast<float>(r >> 8) / 16777216.f - 0.5f; };
+  /* speech-like: noise with a slow on/off envelope, the two not in step */
+  for (int i = 0; i < n; ++i) {
+    const float e1 = std::sin(i * 3.1416f / 8000.f) > -0.2f ? 1.f : 0.05f;
+    const float e2 = std::sin(i * 3.1416f / 11000.f + 1.f) > -0.2f ? 1.f : 0.05f;
+    s1[i] = noise() * 0.1f * e1;
+    s2[i] = noise() * 0.1f * e2;
+  }
+  for (int i = 0; i < n; ++i) {
+    m0[i] = s1[i] + s2[i];
+    m1[i] = (i >= 2 ? s1[i - 2] : 0.f) * 0.9f + (i + 2 < n ? s2[i + 2] : 0.f) * 1.1f;
+  }
+  OnlineAuxIva iva;
+  iva.Init();
+  std::vector<std::vector<float>> out(2);
+  for (int i = 0; i < n; i += 1000) {
+    const float* p[2] = {m0.data() + i, m1.data() + i};
+    iva.Push(p, std::min(1000, n - i), &out);
+  }
+  iva.Flush(&out);
+  CHECK(static_cast<int>(out[0].size()) == n && static_cast<int>(out[1].size()) == n);
+  /* the last 10 s: the share of each source in each output (least squares on s1, s2) */
+  double best = -1e9;
+  for (int k = 0; k < 2; ++k) {
+    double a11 = 0, a12 = 0, a22 = 0, b1 = 0, b2 = 0;
+    for (int i = n - 160000; i < n; ++i) {
+      a11 += double(s1[i]) * s1[i]; a12 += double(s1[i]) * s2[i]; a22 += double(s2[i]) * s2[i];
+      b1 += double(s1[i]) * out[k][i]; b2 += double(s2[i]) * out[k][i];
+    }
+    const double det = a11 * a22 - a12 * a12;
+    const double g1 = (b1 * a22 - b2 * a12) / det, g2 = (b2 * a11 - b1 * a12) / det;
+    best = std::max(best, 20.0 * std::log10(std::fabs(g1) / (std::fabs(g2) + 1e-12)));
+    best = std::max(best, 20.0 * std::log10(std::fabs(g2) / (std::fabs(g1) + 1e-12)));
+  }
+  CHECK(best > 10.0); /* the mixture itself: 0 dB */
+  for (const auto& o : out)
+    for (float v : o) CHECK(std::isfinite(v));
+  /* silence then signal: still finite */
+  OnlineAuxIva q;
+  q.Init();
+  std::vector<float> z(16000 * 5, 0.f);
+  std::vector<std::vector<float>> o2(2);
+  const float* pz[2] = {z.data(), z.data()};
+  q.Push(pz, static_cast<int>(z.size()), &o2);
+  const float* pm[2] = {m0.data(), m1.data()};
+  q.Push(pm, 16000, &o2);
+  for (const auto& o : o2)
+    for (float v : o) CHECK(std::isfinite(v));
+}
+
 int main() {
+  TestAuxIva();
   TestSecureStore();
   TestConditioningSplit();
   TestTermsFromEdit();

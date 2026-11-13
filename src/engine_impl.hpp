@@ -15,6 +15,7 @@
 #include "engine_options.hpp"
 #include "finalize_split.hpp"
 #include "stream_cuts.hpp"
+#include "aux_iva.hpp"
 #include "crosstalk.hpp"
 #include "channel_speakers.hpp"
 #include "llm_context.hpp"
@@ -250,6 +251,11 @@ struct Engine::Impl {
   double input_level_diff_db = 0.0, input_coherence = 0.0, input_lag_ms = 0.0;
   ChannelSpeakerBook channel_speakers; /* input_mode=separate speakers (WorkLock) */
   CrosstalkCanceller xtc;           /* separate + channel_xtc */
+  /* input_mode=array: two microphones a few cm apart -> online AuxIVA ->
+   * two outputs on the separate path (no xtc), speakers by voice */
+  OnlineAuxIva iva;
+  bool by_voice = false;            /* the channel streams' speakers come from diarization */
+  std::vector<std::vector<float>> iva_out;
   OwnVoiceDetector gate_det;        /* the gate's own-voice decisions (after xtc) */
   std::vector<std::vector<float>> xtc_out;
 #if SHERPA_EMBED_ASR_HAS_SHERPA

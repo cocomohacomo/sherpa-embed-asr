@@ -115,7 +115,7 @@ int64_t Engine::TakePreroll(ChannelState& ch, int64_t start) {
 
 void Engine::MaybeTurnCommit(ChannelState& ch, int64_t end) {
   if (!impl_->opt.turn_commit || !diarizer_ || !diarizer_->EmbeddingLoaded() ||
-      (ch.index >= 0 && !impl_->opt.channel_diarization)) return;
+      (ch.index >= 0 && !(impl_->opt.channel_diarization || impl_->by_voice))) return;
   const double sr = kSampleRate;
   const int64_t start = std::max(ch.buffer_start, ch.committed);
   const int64_t win = static_cast<int64_t>(impl_->opt.turn_commit_window_sec * sr);
@@ -443,6 +443,8 @@ bool Engine::Reset() {
   impl_->Ch(0).speaker.clear();
   impl_->Ch(0).gate.Clear();
   impl_->separate = false;
+  impl_->by_voice = false;
+  impl_->iva = OnlineAuxIva{};
   impl_->gated.clear();
   impl_->auto_mode.clear(); /* the next stream may come from other microphones */
   impl_->auto_buf.clear();
