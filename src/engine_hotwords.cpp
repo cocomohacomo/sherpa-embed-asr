@@ -5,6 +5,7 @@
  */
 #include "engine_impl.hpp"
 #include "llm_context.hpp"
+#include "sherpa_embed_asr/term_learner.hpp"
 
 namespace sherpa_embed_asr {
 
@@ -102,7 +103,20 @@ int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn, st
     for (int64_t id : LlmIdsIn(ToSession(t0), ToSession(t1)))
       EmitLlmUpdate(LlmUpdateJson(id, "user_edit", ",\"text\":" + LlmJsonStr(after) + ",\"before\":" + LlmJsonStr(before)));
   if (!learn) return 0;
-  std::vector<std::string> terms = TermsFromEdit(before, after);
+  std::vector<std::string> terms;
+  std::map<std::string, double> scores;
+  if (impl_->opt.learned_hotwords == "fixed") {
+    terms = TermsFromEdit(before, after);
+  } else {
+    TermLearnerParams tp;
+    tp.score_min = impl_->opt.learned_hotword_min;
+    tp.score_max = std::max(impl_->opt.learned_hotword_min, impl_->opt.learned_hotword_max);
+    for (const LearnedTerm& t : LearnTermsFromEdit(before, after, correction_ ? correction_->Dict() : nullptr,
+                                                   correction_ ? correction_->Ngram() : nullptr, tp)) {
+      terms.push_back(t.term);
+      scores[t.term] = t.score;
+    }
+  }
   if (terms.empty()) return 0;
   std::vector<std::string> all;
   {
@@ -119,7 +133,18 @@ int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn, st
     }
   if (fresh.empty()) return 0;
   std::string joined;
-  for (const auto& t : all) joined += (joined.empty() ? "" : "\n") + t;
+  {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    for (const auto& kv : scores) impl_->learned_scores[kv.first] = kv.second;
+    for (const auto& t : all) {
+      const auto it = impl_->learned_scores.find(t);
+      char sc[32] = "";
+      if (it != impl_->learned_scores.end() && it->second > 0.0) std::snprintf(sc, sizeof(sc), ":%.3g", it->second);
+      joined += (joined.empty() ? "" : "\n") + t + sc;
+    }
+#endif
+  }
   if (SetHotwords(joined.c_str()) < 0) return -1;
   int32_t n = 0;
   {

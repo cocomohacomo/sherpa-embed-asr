@@ -283,6 +283,7 @@ struct Engine::Impl {
   /* hotwords: dictionary (Init) + live terms (asr_engine_set_hotwords) */
   std::string dict_hotwords;
   std::vector<std::string> live_terms, live_rejected;
+  std::map<std::string, double> learned_scores; /* strength of terms learned from edits */
   std::string live_hotwords, live_hotwords_corr; /* sherpa lines (finals / correction re-decode) */
   std::shared_ptr<const SherpaOnnxOfflineRecognizer> Asr(std::string* hotwords) {
     std::lock_guard<std::mutex> lock(asr_mu);

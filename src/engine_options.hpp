@@ -159,6 +159,13 @@ struct EngineOptionsNative {
   bool numerals_digits{}; /* numerals=digits|kanji (python convert_numerals) */
   double punct_cut_end_threshold{};
   bool relabel_on_flush{};
+  /* words learned from the user's edits (docs/SPEAKER_HOTWORD_PLAN.md §5):
+   * adaptive = dictionary completion + masked n-gram estimate, strength in
+   * [learned_hotword_min, learned_hotword_max]; fixed = the run of new
+   * characters at hotwords_score (before 2026-11-13) */
+  std::string learned_hotwords;
+  float learned_hotword_min{};
+  float learned_hotword_max{};
   /* REFACTOR B13: event and API times on the session axis — they go on
    * across reset / flush and restart at 0 only for the stream after
    * reset_diarization (a new meeting). false: every stream from 0 (the

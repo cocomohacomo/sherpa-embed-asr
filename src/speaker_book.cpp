@@ -1,6 +1,6 @@
 /**
  * @file speaker_book.cpp
- * @brief SpeakerBook: merged ids, names and pinned pieces (docs/SPEAKER_HOTWORD_PLAN.md §4 S1).
+ * @brief SpeakerBook: merged ids, names and pinned pieces (docs/SPEAKER_HOTWORD_PLAN.md §4).
  */
 #include "sherpa_embed_asr/speaker_book.hpp"
 

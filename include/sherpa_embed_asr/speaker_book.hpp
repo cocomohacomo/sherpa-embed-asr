@@ -2,7 +2,7 @@
  * @file speaker_book.hpp
  * @brief What is known about the speakers beyond the voice clusters: merged
  *        ids, display names and pinned pieces, with where each pin came from
- *        (docs/SPEAKER_HOTWORD_PLAN.md §4 S1).
+ *        (docs/SPEAKER_HOTWORD_PLAN.md §4).
  *
  * The clusterer (voice clusters, relabels) and the voiceprint layer
  * (identification) both read and write it, so one decision order holds

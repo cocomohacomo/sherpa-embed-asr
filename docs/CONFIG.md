@@ -195,6 +195,9 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `punct_nn_model_path` | punct_nn_model_path | punct_nn_model | `configs/punct_ja_gru.bin` |
 | `dictionary_path` | dictionary_path | dictionary | `""` |
 | `hotwords_score` | hotwords_score | hotwords_score | `4.0` |
+| `hotwords.learned` | — | learned_hotwords | `adaptive` |
+| `hotwords.learned_min` | — | learned_hotword_min | `1.0` |
+| `hotwords.learned_max` | — | learned_hotword_max | `2.5` |
 | `max_active_paths` | max_active_paths | max_active_paths | `8` |
 | `debug` | debug | AsrConfig.debug | `false` |
 | `llm.context` | llm_context | llm_context | `false` |

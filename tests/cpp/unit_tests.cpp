@@ -24,6 +24,7 @@
 #include "secure_store.hpp"
 #include "oed/store.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
+#include "sherpa_embed_asr/term_learner.hpp"
 #include "stream_cuts.hpp"
 #include "sherpa_embed_asr/audio_conditioning.hpp"
 #include "sherpa_embed_asr/correction.hpp"
@@ -393,6 +394,29 @@ static void TestTermsFromEdit() {
   CHECK(TermsFromEdit("あ", "字") == V{});                               /* one character: no term */
 }
 
+/* Learned hotwords (docs/SPEAKER_HOTWORD_PLAN.md §5): the word the edit
+ * introduced, grown to the dictionary word, with what the recognizer wrote. */
+static void TestLearnTerms() {
+  using namespace sherpa_embed_asr;
+  const std::string path = (std::filesystem::temp_directory_path() / "sea_kk_test.tsv").string();
+  {
+    std::ofstream f(path);
+    f << "すばらしい\t素晴らしい:3000\n" << "らくせき\t落石:5000\n";
+  }
+  KanaKanjiDict dict;
+  CHECK(dict.Load(path));
+  TermLearnerParams tp;
+  auto t = LearnTermsFromEdit("すばらしい作品だ", "素晴らしい作品だ", &dict, nullptr, tp);
+  CHECK(t.size() == 1 && t[0].term == "素晴らしい" && t[0].completed && t[0].heard == "すばらしい");
+  CHECK(t[0].score == tp.score_max); /* no n-gram: the cap */
+  t = LearnTermsFromEdit("屋根からの落雪に注意", "屋根からの落石に注意", &dict, nullptr, tp);
+  CHECK(t.size() == 1 && t[0].term == "落石" && !t[0].completed && t[0].heard == "落雪");
+  t = LearnTermsFromEdit("すばらしい作品だ", "素晴らしい作品だ", nullptr, nullptr, tp); /* no table: the run */
+  CHECK(t.size() == 1 && t[0].term == "素晴");
+  CHECK(LearnTermsFromEdit("そうですね。", "そうですよね、", &dict, nullptr, tp).empty());
+  std::filesystem::remove(path);
+}
+
 /* The canceller keeps the time axis: with nothing to learn (no channel ever
  * carries a speaker above its floor) the output is the input, sample for
  * sample, also across odd push sizes and the flush. */
@@ -584,6 +608,7 @@ int main() {
   TestSecureStore();
   TestConditioningSplit();
   TestTermsFromEdit();
+  TestLearnTerms();
   TestCrosstalkAlignment();
   TestTermGraph();
   TestSeibunkaRules();

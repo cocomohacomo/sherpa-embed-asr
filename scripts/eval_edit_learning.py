@@ -38,6 +38,7 @@ def wrong_spans(ref: str, hyp: str) -> list[tuple[str, str]]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--manifest", type=Path, default=REPO / ".cache/eval/jvnv/manifest.json")
+    ap.add_argument("--options", default="", help="native options (k=v;...), e.g. learned_hotwords=fixed")
     ap.add_argument("--out", type=Path)
     a = ap.parse_args()
     import numpy as np
@@ -60,7 +61,7 @@ def main() -> int:
     def session():
         finals: list[dict] = []
         eng = NativeStreamingAsr(cfg, on_event=lambda e: finals.append(e) if e.get("type") == "final" else None,
-                                 seibunka=False, correction=False)
+                                 seibunka=True, correction=False, native_options=a.options)
         eng.init()
         return eng, finals
 
@@ -72,7 +73,8 @@ def main() -> int:
         new = finals[n0:]
         return "".join(f.get("text") or "" for f in new), new
 
-    plain_cache: dict[str, str] = {}
+    plain_cache: dict = {}
+    edit_ms: list[float] = []
     out = []
     t_start = time.time()
     for ra, rb in pairs:
@@ -92,11 +94,26 @@ def main() -> int:
         ha = normalize_for_cer(ha_text)
         learned: list[str] = []
         if ha != ref and a_finals:
-            f0, f1 = a_finals[0], a_finals[-1]
-            # one edit over A's finals: the first final takes the reference, the others are cleared
-            learned = eng.edit_final(f0["speech_t0"], f0["speech_t1"], ra["text"], True) or []
-            for f in a_finals[1:]:
-                eng.edit_final(f["speech_t0"], f["speech_t1"], "　", False)
+            # the user fixes each final: the reference cut where A's finals meet
+            # (character alignment of A's text with the reference)
+            parts = [normalize_for_cer(f.get("text") or "") for f in a_finals]
+            cuts, pos = [], 0
+            for p in parts[:-1]:
+                pos += len(p)
+                cuts.append(pos)
+            sm = difflib.SequenceMatcher(None, "".join(parts), ref, autojunk=False)
+            def to_ref(i: int) -> int:
+                for tag, i1, i2, j1, j2 in sm.get_opcodes():
+                    if i1 <= i <= i2:
+                        return j1 + min(i - i1, j2 - j1) if tag == "equal" else (j1 if i == i1 else j2)
+                return len(ref)
+            bounds = [0] + [to_ref(c) for c in cuts] + [len(ref)]
+            for k, f in enumerate(a_finals):
+                piece = ref[bounds[k]: bounds[k + 1]] or "　"
+                if piece != parts[k]:
+                    t_e = time.perf_counter()
+                    learned += eng.edit_final(f["speech_t0"], f["speech_t1"], piece, True) or []
+                    edit_ms.append(1000 * (time.perf_counter() - t_e))
             deadline = time.time() + 30
             while learned and not eng.hotwords().get("active") and time.time() < deadline:
                 time.sleep(0.2)  # the beam-search recognizer is made in the background
@@ -125,6 +142,8 @@ def main() -> int:
         "fixed_pairs": sum(1 for r in out if r["err_b_after_edit"] < r["err_b_plain"]),
         "broken_pairs": sum(1 for r in out if r["err_b_after_edit"] > r["err_b_plain"]),
         "minutes": round((time.time() - t_start) / 60, 1),
+        "edit_ms_median": sorted(edit_ms)[len(edit_ms) // 2] if edit_ms else None,
+        "edit_ms_max": max(edit_ms) if edit_ms else None,
     }
     print(json.dumps(summ, ensure_ascii=False))
     if a.out:

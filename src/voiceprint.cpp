@@ -504,6 +504,7 @@ std::vector<RelabelSegment> IdentifyingClusterer::Promote(double t_now) {
     if (const oed::Profile* pr = impl_->store.Find(target)) info.name = pr->name;
     for (auto& h : history_) {
       if (h.current != from_id && h.spk != from_id) continue;
+      if (book_.Pinned(Key(h.t0, h.t1), SpeakerBook::Source::kUser)) continue; /* the user's call stands */
       const std::string emitted = h.spk;
       h.current = target;
       book_.Pin(Key(h.t0, h.t1), target, SpeakerBook::Source::kVoiceprint);
@@ -605,6 +606,8 @@ std::vector<RelabelSegment> IdentifyingClusterer::ToRows() {
     } else {
       neu = cur;
     }
+    /* the user's correction wins over a voiceprint re-decision (SpeakerBook order) */
+    if (const std::string* u = book_.Pinned(Key(seg.t0, seg.t1), SpeakerBook::Source::kUser)) neu = Resolve(*u);
     if (hist) hist->current = neu;
     SpeakerIdentity info;
     info.status = seg.decision.status;

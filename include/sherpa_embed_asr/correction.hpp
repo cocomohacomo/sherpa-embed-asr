@@ -202,6 +202,10 @@ class CorrectionRuntime {
     return !p_.seibunka ? "" : sb_scorer_ != &ngram_ ? "lfm" : ranker_.Loaded() ? "ngram+ranker" : "ngram";
   }
   int64_t Suggested() const { return suggested_; }
+  /* the kana-kanji table / character n-gram once loaded (const lookups:
+   * any thread; learned hotwords, docs/SPEAKER_HOTWORD_PLAN.md §5) */
+  const KanaKanjiDict* Dict() const { return dict_.Loaded() ? &dict_ : nullptr; }
+  const NgramScorer* Ngram() const { return ngram_.Loaded() ? &ngram_ : nullptr; }
   double WallSec() const { return wall_us_ / 1e6; }
   double CpuSec() const { return cpu_us_ / 1e6; }
   /** The decision for one final (worker thread; synchronous for tests):
