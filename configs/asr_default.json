@@ -1,6 +1,5 @@
 {
   "_note": "Only overrides: every other setting is the product default in python/sherpa_embed_asr/config_schema.json (table: docs/CONFIG.md).",
-  "language": "ja",
   "provider_fallback": "cpu",
   "polish": {
     "family": "llm",
