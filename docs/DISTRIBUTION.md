@@ -1,5 +1,32 @@
 # 配布セット（Distribution package）
 
+## 0.15.0 の変更（0.14.0 から）
+
+**ホストが気を付ける変更（ABI の意味）**
+
+- イベントの時刻（`t0_sec` など）は、`flush` / `reset` をまたいで**続く**ようになった（`continuous_time`、既定 ON）。
+  `asr_engine_reset_diarization`（新しい会議）の後の最初のストリームだけが 0 から始まる。ファイルごとに 0 から始まる前提の
+  ホストは、ファイルの合間に `reset_diarization` を呼ぶか `continuous_time=0` にする。`label_speaker` / `edit_final` などに渡す時刻も
+  同じ軸になった。詳細は [ENGINE.md](ENGINE.md)「時刻の軸」。Python の `NativeStreamingAsr` は従来どおり（既定で OFF）。
+- `punct_tidy`（既定 ON）: 句読点の前後の処理で、確定文の字が変わることがある（「、⁉」→「？」、語の途中の読点の除去、
+  小数点の保持）。従来の出力が要るときは `punct_tidy=0`（[POSTPROCESS.md](POSTPROCESS.md)）。
+- `ASR_EVENT_NORMALIZED` の `correction_options` に `"choices"`（同音異義の選択肢）が付く。読まないホストへの影響は無い。
+
+**新機能**
+
+- 同音異義語の選択と動的マスク推定（`asr_engine_homophones_json` / `asr_engine_choose_homophone`）、認識器なしで使える
+  テキストコア（`asr_text_*`、Python `textcore.TextCore`、C# `AsrTextCore`）— [HOMOPHONE.md](HOMOPHONE.md)。
+- 直した語を学ぶホットワードを、辞書での補完とマスク推定で選別・強さを決める方式に（`hotwords.learned`）— [SPEAKER_HOTWORD_PLAN.md](SPEAKER_HOTWORD_PLAN.md)。
+- 話者台帳（`SpeakerBook`）: 利用者の訂正が声紋の再判定で打ち消されなくなった。
+- 句読点・数字・正文化の後処理の見直し（小数点が 15 になる誤り、「三十分」、「夫婦原価」など）。
+- ベンチアプリ: 選択肢の表示、スクロール位置の保持、1 画面のレイアウト（右ペインのタブ）。
+
+**速さ・サイズ**
+
+- 正文化を切った構成で文脈補正が全確定を聞き直していた問題を修正（会議の e2e RTF 0.062 → 0.035）。
+- 配布物のかな漢字表をエンジンが読む部分だけに（10.5 → 7.1 MB、読み込み結果は一致を配布時に検査）。
+- 配布時の検査に、テキストコア（複合語の確定・同音異義の選択）を追加。
+
 ## What ships
 
 `scripts/pack_distro.sh` / `scripts/windows/pack_distro.ps1` /
