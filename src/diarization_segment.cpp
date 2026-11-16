@@ -331,6 +331,7 @@ std::vector<SpeakerPiece> OnlineSpeakerClusterer::LabelSegment(const float* audi
     if (deferred_ && history_.size() > before) {
       /* shown from the user's answers only: a person or "?" (S2) */
       HistoryItem& h = history_.back();
+      h.cluster = h.spk;
       h.spk = h.current = DeferredDecide(BuildDeferred(), h);
       p.speaker = h.spk;
     }
