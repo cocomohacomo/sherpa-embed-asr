@@ -2,8 +2,9 @@
 
 Two recordings through one engine with a flush between them (speakers kept):
 event t0_unix / t1_unix never go back or overlap, the transcript continues on
-the session axis instead of restarting at 0, and label_speaker on the second
-recording does not touch pieces of the first.
+the session axis instead of restarting at 0 (so do the event times, the
+library default continuous_time=1, test_continuous_time.py), and label_speaker
+on the second recording does not touch pieces of the first.
 """
 
 from __future__ import annotations
@@ -62,9 +63,14 @@ class UniqueTimeTests(unittest.TestCase):
             fa = [f for f in finals if f[0] == 0]
             fb = [f for f in finals if f[0] == 1]
             self.assertTrue(fa and fb, "no finals")
-            # stream time restarts (within recording B), unique time does not:
+            # event times go on across the flush (continuous_time, B13): B on
+            # the session axis right after A (streaming a file runs ahead of
+            # the wall clock, so A's end decides); unique time does not go back:
             # B starts at least A's length after A's first sample
-            self.assertLessEqual(fb[-1][2], b.size / 16000 + 1.0)
+            self.assertGreaterEqual(fb[0][1], a.size / 16000 - 1e-3)
+            self.assertLessEqual(fb[-1][2], (a.size + b.size) / 16000 + 1.0)
+            for f in finals:  # t0_unix = epoch + event time, one epoch for both
+                self.assertAlmostEqual(f[3] - f[1], fa[0][3] - fa[0][1], places=3)
             self.assertGreaterEqual(fb[0][3] - (fa[0][3] - fa[0][1]), a.size / 16000 - 1e-3)
             self.assertGreater(fa[0][3], before - 60)  # anchored to the system clock
             for prev, cur in zip(finals, finals[1:]):
@@ -77,7 +83,7 @@ class UniqueTimeTests(unittest.TestCase):
             starts = [s["start"] for s in segs]
             self.assertEqual(starts, sorted(starts))
             self.assertGreaterEqual(segs[len(fa)]["start"], segs[len(fa) - 1]["end"] - 1.0)
-            # label the first final of the second recording (its own stream times)
+            # label the first final of the second recording (its event times)
             relabels.clear()
             n = lib.asr_engine_label_speaker(h, fb[0][1], fb[0][2], b"spk_9", None)
             if n > 0:

@@ -17,6 +17,16 @@ bool Engine::ResetDiarization() {
   if (diarizer_) diarizer_->Reset();
   impl_->channel_speakers.Clear();
   impl_->merger.Clear();
+  /* continuous_time (B13): a new meeting, called between streams as
+   * documented — the next stream starts the session axis at 0 again. Mid
+   * stream the times go on (the rest of this stream must not collide with
+   * the next one in the transcript). The finals' ids for user edits go with
+   * the transcript. */
+  if (impl_->opt.continuous_time && !stream_open_) {
+    restart_axis_ = true;
+    std::lock_guard<std::mutex> lk(llm_mu_);
+    llm_refs_.clear();
+  }
   PublishStats();
   return ok;
 }
@@ -49,9 +59,9 @@ int32_t Engine::LabelSpeaker(double t0, double t1, const char* speaker_id,
   Drain();
   auto lock = WorkLock();
   std::string err;
-  const double off = time_offset_; /* host times are of the current stream */
+  /* host times: the session axis (continuous_time) or the current stream */
   const auto segs = diarizer_->LabelSpeaker(
-      t0 + off, t1 + off, speaker_id ? speaker_id : "",
+      ToSession(t0), ToSession(t1), speaker_id ? speaker_id : "",
       display_name ? display_name : "", &err);
   if (!err.empty() && segs.empty()) {
     SetLastError(err);
@@ -70,7 +80,7 @@ int32_t Engine::RejectSpeaker(double t0, double t1, const char* speaker_id) {
   auto lock = WorkLock();
   std::string err;
   const auto segs =
-      diarizer_->RejectSpeaker(t0 + time_offset_, t1 + time_offset_, speaker_id ? speaker_id : "", &err);
+      diarizer_->RejectSpeaker(ToSession(t0), ToSession(t1), speaker_id ? speaker_id : "", &err);
   if (!err.empty() && segs.empty()) {
     SetLastError(err);
     return -1;
@@ -87,7 +97,7 @@ int32_t Engine::UnlabelSpeaker(double t0, double t1) {
   Drain();
   auto lock = WorkLock();
   std::string err;
-  const auto segs = diarizer_->UnlabelSpeaker(t0 + time_offset_, t1 + time_offset_, &err);
+  const auto segs = diarizer_->UnlabelSpeaker(ToSession(t0), ToSession(t1), &err);
   if (!err.empty() && segs.empty()) {
     SetLastError(err);
     return -1;
@@ -130,7 +140,7 @@ int32_t Engine::MoveSegment(double t0, double t1, const char* speaker_id, std::s
   auto lock = WorkLock();
   std::string err;
   const auto segs =
-      diarizer_->MoveSegment(t0 + time_offset_, t1 + time_offset_, speaker_id ? speaker_id : "", &err, new_id);
+      diarizer_->MoveSegment(ToSession(t0), ToSession(t1), speaker_id ? speaker_id : "", &err, new_id);
   if (segs.empty()) {
     SetLastError(err.empty() ? "no piece at that time" : err);
     return -1;

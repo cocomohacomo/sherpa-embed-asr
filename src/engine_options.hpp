@@ -158,7 +158,30 @@ struct EngineOptionsNative {
   bool diar_asr_parallel{};
   bool numerals_digits{}; /* numerals=digits|kanji (python convert_numerals) */
   double punct_cut_end_threshold{};
+  /* TidyMarks: a comma goes when the character n-gram finds the sentence
+   * this much less likely with it (masked estimate); >= 0: n-gram check off */
+  double punct_tidy_threshold{};
+  /* symbols kept around the model + TidyMarks (docs/POSTPROCESS.md); off = the model's text as is */
+  bool punct_tidy{};
   bool relabel_on_flush{};
+  /* same-reading spellings the 正文化 stage is not sure of: pending choices
+   * for the user, re-estimated after every pick (docs/HOMOPHONE.md) */
+  bool homophone_choices{};
+  double homophone_confirm_prob{};
+  double homophone_auto_prob{};
+  double homophone_user_bonus{};
+  /* words learned from the user's edits (docs/SPEAKER_HOTWORD_PLAN.md §5):
+   * adaptive = dictionary completion + masked n-gram estimate, strength in
+   * [learned_hotword_min, learned_hotword_max]; fixed = the run of new
+   * characters at hotwords_score (before 2026-11-13) */
+  std::string learned_hotwords;
+  float learned_hotword_min{};
+  float learned_hotword_max{};
+  /* REFACTOR B13: event and API times on the session axis — they go on
+   * across reset / flush and restart at 0 only for the stream after
+   * reset_diarization (a new meeting). false: every stream from 0 (the
+   * Python reference; NativeStreamingAsr passes it). */
+  bool continuous_time{};
   double asr_split_shift_sec{};
   double turn_commit_window_sec{};
   float turn_commit_threshold{};

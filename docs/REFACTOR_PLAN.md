@@ -55,7 +55,7 @@ R0 と R1 を実施した。R2 以降（`Engine` の分割など）は挙動不�
 | ENGINE.md | C# に `SetOptions` / `StatsJson` |
 | テスト | `python/tests/test_refactor_r1.py`、`benchmark/tests/conftest.py`（環境変数の復元） |
 
-未着手: B13（Reset 後のタイムライン仕様）と B14（trunk のスレッド安全性。TSan では問題なし）は仕様判断として残す。
+B13（Reset 後のタイムライン仕様）と B14（trunk のスレッド安全性）は 2026-11-13 に推奨方式で実施した: B13 は Reset で時刻を続け、新しい会議は `reset_diarization` だけが始める（`continuous_time`、[ENGINE.md](ENGINE.md)「時刻の軸」）。B14 は共有トランクを 4 スレッドから同時に呼ぶストレスを TSan で確認し nightly に追加（[REFACTOR_REPORT.md](REFACTOR_REPORT.md) 5 巡目）。
 
 ---
 
@@ -204,6 +204,7 @@ Engine (façade: ABI 状態, last_error, callback 登録)
 ## 5. 次のリファクタ候補（Cursor 執筆の Phase ドキュメントの残課題を統合）
 
 > 1〜3・5 と R2〜R5 は実施済み。改善・悪化の判定は [REFACTOR_REPORT.md](REFACTOR_REPORT.md)。
+> 4 は 2026-11-13 に再測定した: meet00 の差は再現するが、会議全体ではトランクと単体 CAM++ のどちらも一貫して良くはならず RTF も同じなので既定は変えない。6 は未着手（同性話者の統合、meet02 の DER 0.29 の原因。REFACTOR_REPORT 4 巡目）。
 
 R0 / R1 の後、残りを次の順で進める。Phase 21〜25 の「残課題」「次段」と `ENGINE.md` の「未対応」を出典として併記する。
 

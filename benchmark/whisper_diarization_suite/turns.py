@@ -62,6 +62,7 @@ class SpeakerTurnMerger:
             "speech_t1": segment.speech_t1,
             "raw_text": segment.raw_text if segment.raw_text is not None else segment.text,
             "suggestions": list(segment.suggestions),
+            "choices": list(getattr(segment, "choices", None) or []),
             "corrected": bool(segment.corrected),
             "engine_speaker": segment.engine_speaker,
             "edited": bool(getattr(segment, "edited", False)),

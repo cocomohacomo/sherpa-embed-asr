@@ -200,7 +200,6 @@ IdentifyingClusterer::~IdentifyingClusterer() = default;
 
 void IdentifyingClusterer::Reset() {
   OnlineSpeakerClusterer::Reset();
-  pinned_.clear();
   enrolled_uses_.clear();
   infos_.clear();
   last_promote_ = -1e9;
@@ -312,7 +311,7 @@ std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
       last_end_ = t1;
       ++touch_;
     }
-    pinned_[Key(t0, t1)] = d.speaker;
+    book_.Pin(Key(t0, t1), d.speaker, SpeakerBook::Source::kVoiceprint);
     SpeakerIdentity info;
     info.status = d.status;
     info.assignment = assignment.empty() ? "voiceprint" : assignment;
@@ -383,7 +382,7 @@ std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
       const std::string id = prototypes_[best].spk_id;
       enrolled_uses_[id] += 1;
       UpdateProto(best, emb, t1, std::max(0.0, t1 - t0));
-      if (vp_.pin_identified) pinned_[Key(t0, t1)] = id;
+      if (vp_.pin_identified) book_.Pin(Key(t0, t1), id, SpeakerBook::Source::kVoiceprint);
       SpeakerIdentity info;
       info.status = "closed_set";
       info.assignment = "voiceprint";
@@ -467,11 +466,7 @@ void IdentifyingClusterer::EnforceSoftCap() {
 
 std::vector<RelabelSegment> IdentifyingClusterer::Pin(
     std::vector<RelabelSegment> segs) const {
-  if (!vp_.pin_identified || pinned_.empty()) return segs;
-  for (auto& s : segs) {
-    const auto it = pinned_.find(Key(s.t0, s.t1));
-    if (it != pinned_.end()) s.to = it->second;
-  }
+  if (vp_.pin_identified) book_.ApplyVoiceprint(&segs);
   return segs;
 }
 
@@ -509,9 +504,10 @@ std::vector<RelabelSegment> IdentifyingClusterer::Promote(double t_now) {
     if (const oed::Profile* pr = impl_->store.Find(target)) info.name = pr->name;
     for (auto& h : history_) {
       if (h.current != from_id && h.spk != from_id) continue;
+      if (book_.Pinned(Key(h.t0, h.t1), SpeakerBook::Source::kUser)) continue; /* the user's call stands */
       const std::string emitted = h.spk;
       h.current = target;
-      pinned_[Key(h.t0, h.t1)] = target;
+      book_.Pin(Key(h.t0, h.t1), target, SpeakerBook::Source::kVoiceprint);
       Remember(h.t0, h.t1, target, info);
       out.push_back({h.t0, h.t1, emitted, target});
     }
@@ -602,14 +598,16 @@ std::vector<RelabelSegment> IdentifyingClusterer::ToRows() {
     std::string neu;
     if (seg.decision.status == "identified") {
       neu = seg.decision.speaker;
-      pinned_[Key(seg.t0, seg.t1)] = neu;
+      book_.Pin(Key(seg.t0, seg.t1), neu, SpeakerBook::Source::kVoiceprint);
       enrolled_uses_[neu] += 1;
     } else if (enrolled.count(cur)) {
-      pinned_.erase(Key(seg.t0, seg.t1));
+      book_.Unpin(Key(seg.t0, seg.t1), SpeakerBook::Source::kVoiceprint);
       neu = NewSpeaker(ToFloat(seg.emb), seg.t1, seg.Dur());
     } else {
       neu = cur;
     }
+    /* the user's correction wins over a voiceprint re-decision (SpeakerBook order) */
+    if (const std::string* u = book_.Pinned(Key(seg.t0, seg.t1), SpeakerBook::Source::kUser)) neu = Resolve(*u);
     if (hist) hist->current = neu;
     SpeakerIdentity info;
     info.status = seg.decision.status;

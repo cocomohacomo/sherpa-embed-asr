@@ -37,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--wav", default="testdata/fixtures/mic_clip_5s.wav")
     ap.add_argument("--expect-seibunka", action="store_true",
                     help="fail unless the 正文化 stage is active and normalizes every final (native engine)")
+    ap.add_argument("--expect-textcore", action="store_true",
+                    help="fail unless the text core (正文化 + homophone choices, no recognizer) works on this tree")
     ap.add_argument("--load-only", action="store_true", help="only find / load the C++ library (no models)")
     args = ap.parse_args(argv)
     root = args.root.resolve()
@@ -54,6 +56,26 @@ def main(argv: list[str] | None = None) -> int:
         version = load_library(lib).asr_version().decode("utf-8")
         print(json.dumps({**out, "ok": True, "library": str(lib), "version": version}, ensure_ascii=False))
         return 0
+
+    if args.expect_textcore:
+        # the text core of the package (docs/HOMOPHONE.md): the compound is decided, a homophone is
+        # asked ([内輪/うちわ/団扇/other]), a pick changes the final
+        from sherpa_embed_asr.textcore import TextCore
+
+        try:
+            with TextCore(root) as core:
+                a = core.normalize("もう何度も夫婦げんかして、どうするんだ。")
+                b = core.normalize("あおぐね、うちわで。")
+                ups = core.choose(b["choices"][0]["id"], "団扇") if b["choices"] else []
+            core_ok = "夫婦喧嘩" in a["text"] and len(b["choices"]) == 1 and bool(ups) and "団扇" in ups[0]["text"]
+            out["textcore"] = {"ok": core_ok, "text": a["text"], "marked": b["marked"]}
+        except Exception as exc:  # noqa: BLE001 — reported, not raised
+            core_ok = False
+            out["textcore"] = {"ok": False, "error": str(exc)}
+        if not core_ok:
+            out["ok"] = False
+            print(json.dumps(out, ensure_ascii=False))
+            return 1
 
     if kind == "python":
         from sherpa_embed_asr.dll_guard import ensure_native_isolation

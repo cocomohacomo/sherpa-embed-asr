@@ -126,6 +126,10 @@ CER は句読点を除いた値。CPU は補正スレッドと聞き直しのス
   - 作成直後の RSS は +298 MB。最初の怪しい確定のあと +544 MB になる。
 メモリが厳しい機械では `correction_suggest=0` で補正を切る（正文化は動く）。
 
+正文化を切っても（`seibunka=0`）、補正はかな漢字表（約 20 MB、正文化 ON と同じ表）を読み込む。会議の語の読みで聞き直しを絞るのに要る。
+2026-11-13 までは読み込まず、会議の語がある確定をすべて聞き直していた（補正の CPU RTF: JVNV 0.046 → 0.004、ReazonSpeech 0.021 → 0.007、
+会議の e2e RTF 0.062 → 0.035。CER は正文化 ON の既定と同じ。[REFACTOR_REPORT.md](REFACTOR_REPORT.md) 4 巡目）。
+
 ## 5. 互換性
 
 - `correction_suggest=1` だけを指定していた既存の設定は、LFM ではなく軽量版で動く。従来どおり LFM を使うには `correction_lm=lfm`。

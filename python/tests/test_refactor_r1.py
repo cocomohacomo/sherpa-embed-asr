@@ -67,7 +67,7 @@ def _push(lib, h, pcm: np.ndarray) -> None:
 
 
 def _hits(lib, h) -> int:
-    buf = ctypes.create_string_buffer(1024)
+    buf = ctypes.create_string_buffer(8192)
     lib.asr_engine_stats_json(h, buf, len(buf))
     return int(json.loads(buf.value)["embed_cache_hits"])
 

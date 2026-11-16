@@ -46,6 +46,8 @@ class KanaKanjiDict {
   /** Spellings of a reading, commonest first (filtered: kanji + matching
    *  okurigana, within 2500 of the best cost); empty when none. */
   std::vector<Entry> Find(const std::u32string& reading) const;
+  /** As Find, with the spellings LoadKeep dropped (homophone choices). */
+  std::vector<Entry> FindAll(const std::u32string& reading) const;
   /** Drop (reading, spelling) pairs customarily written in kana
    *  (``reading \t spelling`` lines, configs/seibunka_keep.tsv); readings
    *  left without a spelling are removed. Returns the pairs dropped. */
@@ -110,10 +112,21 @@ struct SeibunkaEdit {
   double gain = 0.0;
 };
 
+/** A decision point with same-reading spellings (docs/HOMOPHONE.md): a span
+ *  of the normalized text the stage converted, or left in kana because no
+ *  spelling won clearly. */
+struct SeibunkaChoice {
+  size_t at = 0, len = 0;            /* code points in SeibunkaOutput::text */
+  std::string reading;               /* kana */
+  std::string current;               /* what the text has there now */
+  std::vector<std::string> options;  /* the spellings tried (the reading itself is always an option) */
+};
+
 struct SeibunkaOutput {
   std::string text;                       /* normalized */
   std::vector<SeibunkaEdit> applied;
   std::vector<SeibunkaEdit> suggestions;  /* a rarer spelling the scorer preferred */
+  std::vector<SeibunkaChoice> choices;    /* homophone decision points */
 };
 
 /** {"applied":[{"from":..,"to":..,"gain":..}],"suggestions":[...]} */

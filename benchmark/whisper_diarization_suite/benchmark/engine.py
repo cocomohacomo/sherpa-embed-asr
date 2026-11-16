@@ -980,6 +980,13 @@ class EngineHost:
             self._save_hotwords(self._pipeline)
         return result
 
+    def choose_homophone(self, choice_id: int, text: str) -> dict[str, Any]:
+        if not str(text or "").strip():
+            raise ValueError("空の表記は選べません。")
+        if len(str(text)) > 64:
+            raise ValueError("表記が長すぎます。")
+        return self._feedback("choose_homophone", int(choice_id), str(text))
+
     def hotwords(self) -> dict[str, Any]:
         pipeline = self._pipeline
         fn = getattr(pipeline, "hotwords", None) if pipeline is not None and pipeline.ready else None

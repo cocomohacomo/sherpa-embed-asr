@@ -32,6 +32,7 @@
 
 #include "sherpa_embed_asr/config.hpp"
 #include "sherpa_embed_asr/segmentation.hpp"
+#include "sherpa_embed_asr/speaker_book.hpp"
 
 namespace sherpa_embed_asr {
 
@@ -395,11 +396,9 @@ class OnlineSpeakerClusterer {
     bool retractable = true;  /* false once merged / rebuilt */
   };
   std::vector<std::string> created_; /* speakers the last LabelSegment created */
-  /* user feedback: merged-away id -> target, display names, pinned pieces */
-  std::map<std::string, std::string> merged_;
-  std::map<std::string, std::string> names_;
-  std::map<std::pair<int64_t, int64_t>, std::string> user_pins_;
-  static std::pair<int64_t, int64_t> PieceKey(double t0, double t1);
+  /* merged ids, display names, the user's and the voiceprints' pinned pieces */
+  SpeakerBook book_;
+  static std::pair<int64_t, int64_t> PieceKey(double t0, double t1) { return SpeakerBook::PieceKey(t0, t1); }
   std::vector<RelabelSegment> RelabelAuto(int32_t num_speakers, bool live);
   /** Rows of the history as it stands (emitted id -> current id). */
   std::vector<RelabelSegment> CurrentRows() const;

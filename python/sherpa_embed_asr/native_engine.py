@@ -292,6 +292,8 @@ def load_library(path: Path) -> ctypes.CDLL:
             ("asr_engine_hotwords_json", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
             ("asr_engine_edit_final", [ctypes.c_void_p, ctypes.c_double, ctypes.c_double, ctypes.c_char_p,
                                        ctypes.c_int32, ctypes.c_char_p, ctypes.c_int32]),
+            ("asr_engine_homophones_json", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
+            ("asr_engine_choose_homophone", [ctypes.c_void_p, ctypes.c_int64, ctypes.c_char_p]),
         ):
             fn = getattr(lib, fname, None)
             if fn is not None:
@@ -431,17 +433,25 @@ class NativeStreamingAsr:
         native_options: str = "",
         correction: bool = True,
         conditioning: bool = True,
+        continuous_time: bool = False,
+        punct_tidy: bool = True,
     ) -> None:
         """seibunka: the C++ 正文化 stage ("normalized" events after each final,
         docs/SEIBUNKA.md); correction: the context correction ("correction"
         events, docs/LIGHT_CORRECTION.md); conditioning: the input conditioning
         (docs/AUDIO_CONDITIONING.md). All on by default like the library, off to
-        mirror the Python engine exactly (it has none of them)."""
+        mirror the Python engine exactly (it has none of them).
+        continuous_time: event times on the library's session axis (they go on
+        across flush / reset, docs/ENGINE.md). Off by default here: like the
+        Python engine, every stream starts at 0 — the evaluation tools and the
+        benchmark app (per-run recordings) count on it."""
         from .pipeline import AsrHarnessConfig
 
         self._seibunka = seibunka
         self._correction = correction
         self._conditioning = conditioning
+        self._continuous_time = continuous_time
+        self._punct_tidy = punct_tidy
         # C++-only options (k=v;...): correction_suggest, seibunka_window,
         # asr_redecode_gap_sec, ... (docs/CONFIG.md) appended after the config's
         self._native_options = native_options.strip("; ")
@@ -525,6 +535,9 @@ class NativeStreamingAsr:
             opts.append("correction_suggest=0")
         if not getattr(self, "_conditioning", True):
             opts.append("audio_conditioning=0")
+        opts.append(f"continuous_time={int(bool(getattr(self, '_continuous_time', False)))}")
+        if not getattr(self, "_punct_tidy", True):
+            opts.append("punct_tidy=0")  # the model's punctuation as the Python engine writes it
         extra = getattr(self, "_native_options", "")
         if extra:
             opts.append(extra)
@@ -907,6 +920,30 @@ class NativeStreamingAsr:
         except json.JSONDecodeError:
             return []
 
+    def homophones(self) -> list[dict[str, Any]]:
+        """Pending same-reading choices: [{id, final, at, len, reading, current,
+        options: [{text, p}]}] — ``final`` is the ``id`` of the "normalized" event."""
+        if self._handle is None or getattr(self._lib, "asr_engine_homophones_json", None) is None:
+            return []
+        text = self._read_text(self._lib.asr_engine_homophones_json)
+        try:
+            return list(json.loads(text)) if text else []
+        except json.JSONDecodeError:
+            return []
+
+    def choose_homophone(self, choice_id: int, text: str) -> int:
+        """The user's pick for a pending choice (an option's text or any other
+        text). The finals that change — the picked one and the ones the
+        re-estimate decides — arrive as "normalized" events. Returns their number."""
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        if getattr(self._lib, "asr_engine_choose_homophone", None) is None:
+            raise RuntimeError("asr_engine_choose_homophone: the native library is too old")
+        with self._lock:
+            n = self._lib.asr_engine_choose_homophone(self._handle, int(choice_id), str(text).encode("utf-8"))
+            self._check(-1 if n < 0 else 0, "choose_homophone")
+        return int(n)
+
     def hotwords(self) -> dict[str, Any]:
         """{terms, rejected, active, pending, dictionary}."""
         if self._handle is None or getattr(self._lib, "asr_engine_hotwords_json", None) is None:
@@ -1111,6 +1148,8 @@ class NativeStreamingAsr:
             edits = _s(e.correction_options)
             self._emit({"type": "normalized", "id": int(e.turn_index), "text": _s(e.text),
                         "original": _s(e.raw_text), "edits": json.loads(edits) if edits else {},
+                        # homophone choices of this final: [原価/喧嘩/other] (docs/HOMOPHONE.md)
+                        "choices": (json.loads(edits) if edits else {}).get("choices", []),
                         "t0_unix": e.t0_unix, "t1_unix": e.t1_unix})
         elif kind == "llm_context":
             rec = json.loads(_s(e.text))

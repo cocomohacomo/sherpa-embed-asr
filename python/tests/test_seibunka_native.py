@@ -81,7 +81,7 @@ class SeibunkaNativeTests(unittest.TestCase):
         self.assertEqual({n["raw"] for n in normalized}, {f[0] for f in finals})
         for n in normalized:
             edits = json.loads(n["edits"])
-            self.assertEqual(set(edits), {"applied", "suggestions"})
+            self.assertEqual(set(edits), {"applied", "suggestions", "choices"})  # choices: docs/HOMOPHONE.md
             for ed in edits["applied"]:                          # every applied edit is in the text
                 self.assertIn(ed["to"], n["text"])
                 self.assertIn(ed["from"], n["raw"])

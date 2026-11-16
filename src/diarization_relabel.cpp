@@ -424,19 +424,7 @@ void OnlineSpeakerClusterer::ApplyRelabel(const std::vector<RelabelSegment>& seg
 
 /* ---- user feedback (docs/REALTIME_FEEDBACK.md) ---------------------------- */
 
-std::pair<int64_t, int64_t> OnlineSpeakerClusterer::PieceKey(double t0, double t1) {
-  return {std::llround(t0 * 1000.0), std::llround(t1 * 1000.0)};
-}
-
-std::string OnlineSpeakerClusterer::Resolve(const std::string& id) const {
-  std::string cur = id;
-  for (int guard = 0; guard < 64; ++guard) {
-    const auto it = merged_.find(cur);
-    if (it == merged_.end()) break;
-    cur = it->second;
-  }
-  return cur;
-}
+std::string OnlineSpeakerClusterer::Resolve(const std::string& id) const { return book_.Resolve(id); }
 
 std::vector<RelabelSegment> OnlineSpeakerClusterer::CurrentRows() const {
   std::vector<RelabelSegment> rows;
@@ -445,13 +433,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::CurrentRows() const {
   return rows;
 }
 
-void OnlineSpeakerClusterer::ApplyUserEdits(std::vector<RelabelSegment>* rows) const {
-  if (!rows || (merged_.empty() && user_pins_.empty())) return;
-  for (auto& r : *rows) {
-    const auto it = user_pins_.find(PieceKey(r.t0, r.t1));
-    r.to = Resolve(it != user_pins_.end() ? it->second : r.to);
-  }
-}
+void OnlineSpeakerClusterer::ApplyUserEdits(std::vector<RelabelSegment>* rows) const { book_.ApplyUser(rows); }
 
 std::vector<RelabelSegment> OnlineSpeakerClusterer::MergeSpeakers(const std::string& from, const std::string& into,
                                                                   std::string* err) {
@@ -466,19 +448,15 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::MergeSpeakers(const std::str
     if (err) *err = "unknown speaker: " + from;
     return {};
   }
-  merged_[a] = b;
+  book_.Merge(a, b); /* the user's pins and the name follow */
   /* the user said these are one person: keep every piece of both together
    * through later relabels (new pieces stay automatic) */
   for (auto& h : history_) {
     if (Resolve(h.current) == b) {
       h.current = b;
-      user_pins_[PieceKey(h.t0, h.t1)] = b;
+      book_.Pin(PieceKey(h.t0, h.t1), b, SpeakerBook::Source::kUser);
     }
   }
-  for (auto& p : user_pins_)
-    if (p.second == a) p.second = b;
-  if (!names_.count(b) && names_.count(a)) names_[b] = names_[a];
-  names_.erase(a);
   if (last_spk_ == a) last_spk_ = b;
   const std::vector<RelabelSegment> rows = CurrentRows();
   ApplyRelabel(rows); /* centroids from the pieces as they now stand */
@@ -507,22 +485,18 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::MoveSegment(double t0, doubl
   if (new_id) *new_id = target;
   HistoryItem& h = history_[static_cast<size_t>(best)];
   h.current = target;
-  user_pins_[PieceKey(h.t0, h.t1)] = target;
+  book_.Pin(PieceKey(h.t0, h.t1), target, SpeakerBook::Source::kUser);
   const std::vector<RelabelSegment> rows = CurrentRows();
   ApplyRelabel(rows);
   return rows;
 }
 
 void OnlineSpeakerClusterer::RenameSpeaker(const std::string& id, const std::string& name) {
-  const std::string r = Resolve(id);
-  if (r.empty()) return;
-  if (name.empty()) names_.erase(r);
-  else names_[r] = name;
+  book_.SetName(id, name);
 }
 
 std::string OnlineSpeakerClusterer::DisplayName(const std::string& id) const {
-  const auto it = names_.find(Resolve(id));
-  return it == names_.end() ? std::string() : it->second;
+  return book_.Name(id);
 }
 
 std::string OnlineSpeakerClusterer::SpeakersJson() const {

@@ -141,8 +141,16 @@ def _fetch_rows(
 ) -> list[dict[str, Any]]:
     manifest = cache / "manifest.jsonl"
     q = urllib.parse.urlencode({"dataset": dataset, "config": config, "split": split, "offset": 0, "length": 1})
+    parquet: Optional[_ParquetRows] = None
+    try:
+        first = json.loads(_get(f"{ROWS_API}?{q}", tries=2))
+    except (urllib.error.URLError, TimeoutError, OSError):
+        # datasets-server unreachable (e.g. a proxy that only allows huggingface.co):
+        # the same rows, in the same order, from the dataset's parquet shards
+        parquet = _ParquetRows(cache.parent / (cache.name + "_parquet"), dataset, split)
+        first = {"num_rows_total": parquet.total}
     if total is None:
-        total = int(json.loads(_get(f"{ROWS_API}?{q}")).get("num_rows_total") or 0)
+        total = int(first.get("num_rows_total") or 0)
     if total <= 0:
         raise RuntimeError(f"{dataset}: empty split {split!r}")
     n_blocks = max(1, -(-count // block))
@@ -153,26 +161,74 @@ def _fetch_rows(
         length = min(block, count - b * block)
         if length <= 0:
             break
-        q = urllib.parse.urlencode(
-            {"dataset": dataset, "config": config, "split": split, "offset": offset, "length": length}
-        )
-        for item in json.loads(_get(f"{ROWS_API}?{q}"))["rows"]:
+        if parquet is not None:
+            items = parquet.rows(offset, length)
+        else:
+            q = urllib.parse.urlencode(
+                {"dataset": dataset, "config": config, "split": split, "offset": offset, "length": length}
+            )
+            items = json.loads(_get(f"{ROWS_API}?{q}"))["rows"]
+        for item in items:
             idx = int(item["row_idx"])
             uid = f"{idx:06d}"
             if uid in have:
                 rows.append(have[uid])
                 continue
             r = item["row"]
-            audio = r["audio"][0]["src"] if isinstance(r["audio"], list) else r["audio"]["src"]
             import soundfile as sf
 
-            pcm = _to_16k_mono(_get(audio))
+            if "bytes" in r:
+                pcm = _to_16k_mono(r["bytes"])
+            else:
+                audio = r["audio"][0]["src"] if isinstance(r["audio"], list) else r["audio"]["src"]
+                pcm = _to_16k_mono(_get(audio))
             path = cache / f"{uid}.wav"
             sf.write(str(path), pcm, SR, subtype="PCM_16")
             rows.append({"id": uid, "path": path.name, "text": r["transcription"], "sec": round(pcm.size / SR, 3)})
             have[uid] = rows[-1]
         _write_manifest(manifest, rows)  # keep progress across failures
     return rows
+
+
+class _ParquetRows:
+    """Rows of a Hub dataset split read from its parquet shards on huggingface.co
+    (row_idx = position in the shards concatenated in name order, as datasets-server)."""
+
+    def __init__(self, cache: Path, dataset: str, split: str) -> None:
+        import pyarrow.parquet as pq
+
+        self._pq = pq
+        cache.mkdir(parents=True, exist_ok=True)
+        info = json.loads(_get(f"https://huggingface.co/api/datasets/{dataset}"))
+        names = sorted(
+            s["rfilename"] for s in info.get("siblings", [])
+            if s["rfilename"].endswith(".parquet") and Path(s["rfilename"]).name.startswith(split + "-")
+        )
+        if not names:
+            raise RuntimeError(f"{dataset}: no parquet shards for split {split!r}")
+        self.files: list[tuple[Path, int, int]] = []  # (path, first row, rows)
+        start = 0
+        for name in names:
+            path = cache / Path(name).name
+            if not path.is_file():
+                tmp = path.with_suffix(".part")
+                tmp.write_bytes(_get(f"https://huggingface.co/datasets/{dataset}/resolve/main/{name}"))
+                tmp.replace(path)
+            n = pq.ParquetFile(path).metadata.num_rows
+            self.files.append((path, start, n))
+            start += n
+        self.total = start
+
+    def rows(self, offset: int, length: int) -> list[dict[str, Any]]:
+        out = []
+        for path, first, n in self.files:
+            lo, hi = max(offset, first), min(offset + length, first + n)
+            if lo >= hi:
+                continue
+            table = self._pq.read_table(path).slice(lo - first, hi - lo).to_pylist()
+            for k, r in enumerate(table):
+                out.append({"row_idx": lo + k, "row": {"bytes": r["audio"]["bytes"], "transcription": r["transcription"]}})
+        return out
 
 
 def _write_manifest(manifest: Path, rows: list[dict[str, Any]]) -> None:

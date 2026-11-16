@@ -129,9 +129,7 @@ void OnlineSpeakerClusterer::Reset() {
   dim_ = 0;
   history_.clear();
   micro_.clear();
-  merged_.clear();
-  names_.clear();
-  user_pins_.clear();
+  book_.Clear();
   created_.clear();
   last_live_relabel_ = 0.0;
   mu_sum_.clear();

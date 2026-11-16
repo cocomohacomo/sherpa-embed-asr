@@ -420,7 +420,8 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 "\"audio_conditioning\":%d,\"audio_gain_db\":%.3g,\"audio_speech_dbfs\":%.4g,"
                 "\"audio_noise_dbfs\":%.4g,\"audio_hum_hz\":%.3g,\"audio_clipped\":%lld,"
                 "\"input_channels\":%d,\"input_mode_used\":\"%s\",\"input_level_diff_db\":%.3g,\"input_coherence\":%.3g,\"input_lag_ms\":%.3g,"
-                "\"init_total_sec\":%.4g,\"init_asr_sec\":%.4g,\"init_diarization_sec\":%.4g,\"init_text_sec\":%.4g}",
+                "\"init_total_sec\":%.4g,\"init_asr_sec\":%.4g,\"init_diarization_sec\":%.4g,\"init_text_sec\":%.4g,"
+                "\"continuous_time\":%d,\"stream_offset_sec\":%.6f}",
                 s.audio_sec_total, s.wall_sec_total, s.diarization_wall_sec, s.punctuation_wall_sec,
                 static_cast<long long>(s.segment_count),
                 static_cast<long long>(s.embed_calls),
@@ -437,7 +438,8 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 static_cast<int>(s.diarization_active), s.punct_model ? s.punct_model : "",
                 static_cast<int>(s.audio_conditioning), s.audio_gain_db, s.audio_speech_dbfs, s.audio_noise_dbfs,
                 s.audio_hum_hz, static_cast<long long>(s.audio_clipped), static_cast<int>(s.input_channels),
-                s.input_mode_used ? s.input_mode_used : "", s.input_level_diff_db, s.input_coherence, s.input_lag_ms, s.init_total_sec, s.init_asr_sec, s.init_diarization_sec, s.init_text_sec);
+                s.input_mode_used ? s.input_mode_used : "", s.input_level_diff_db, s.input_coherence, s.input_lag_ms, s.init_total_sec, s.init_asr_sec, s.init_diarization_sec, s.init_text_sec,
+                static_cast<int>(s.continuous_time), s.stream_offset_sec);
   return CopyOut(buf, out, out_len);
   });
 }
@@ -579,6 +581,17 @@ ASR_API int asr_engine_set_hotwords(AsrEngine* engine, const char* terms) {
   if (!engine) return -1;
   if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&]() -> int { return engine->core.SetHotwords(terms); });
+}
+
+ASR_API int asr_engine_homophones_json(AsrEngine* engine, char* out, int32_t out_len) {
+  if (!engine) return -1;
+  return Guarded(engine, -1, [&]() -> int { return CopyOut(engine->core.HomophonesJson(), out, out_len); });
+}
+
+ASR_API int asr_engine_choose_homophone(AsrEngine* engine, int64_t choice_id, const char* text) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int { return engine->core.ChooseHomophone(choice_id, text); });
 }
 
 ASR_API int asr_engine_edit_final(AsrEngine* engine, double t0, double t1, const char* text,

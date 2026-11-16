@@ -20,6 +20,7 @@
 同梱フィクスチャは間が長く、この経路を通らない。`WARNING: ThreadSanitizer: data race` が 1 件でも出たら失敗。
 onnxruntime / sherpa-onnx は計装されていないので、その内部は `.github/tsan.supp` で除外している。
 REFACTOR_PLAN の B1（埋め込みキャッシュの競合）は、この入力の 6 回繰り返し版でリファクタ前のビルドが 70 件検出し、修正後は 0 件。
+続けて `campplus_trunk_smoke --threads 4` で、共有トランクの埋め込み器を 4 スレッドから同時に呼ぶ（B14。結果が 1 スレッドと同一で、競合 0 件が条件）。
 
 ## asan（`nightly.yml` の 3 つ目のジョブ）
 `-fsanitize=address,undefined` で C++ 単体テストと、話者分離・途中経過・llm_context をすべて有効にした

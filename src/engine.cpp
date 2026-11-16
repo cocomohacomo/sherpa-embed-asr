@@ -112,6 +112,10 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.seibunka_ranker = impl_->opt.seibunka_ranker.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_ranker);
   p.seibunka_ranker_weight = impl_->opt.seibunka_ranker_weight;
   p.seibunka_single_margin = impl_->opt.seibunka_single_margin;
+  p.homophone = impl_->opt.homophone_choices;
+  p.homophone_params.confirm_prob = impl_->opt.homophone_confirm_prob;
+  p.homophone_params.auto_prob = impl_->opt.homophone_auto_prob;
+  p.homophone_params.user_bonus = impl_->opt.homophone_user_bonus;
   p.seibunka_keep = impl_->opt.seibunka_keep.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_keep);
   CorrectionHooks h;
   if (correction) h.redecode = [this](const std::vector<float>& a, const std::string& hw) { return Redecode(a, hw); };
@@ -199,6 +203,13 @@ void Engine::OpenStream(int32_t first_samples) {
   if (session_epoch_unix_ <= 0.0) {
     session_epoch_unix_ = now;
     time_offset_ = 0.0;
+  } else if (restart_axis_) {
+    /* a new meeting (continuous_time): its axis from 0, its t0_unix never
+     * before the last meeting's (a file runs ahead of the wall clock) */
+    session_epoch_unix_ = std::max(now, session_epoch_unix_ + session_end_);
+    time_offset_ = 0.0;
+    session_end_ = 0.0;
+    restart_axis_ = false;
   } else {
     time_offset_ = std::max(now - session_epoch_unix_, session_end_);
   }
@@ -209,6 +220,19 @@ void Engine::StampUnix(AsrEvent* ev, double offset) const {
   if (session_epoch_unix_ <= 0.0) return;
   ev->t0_unix = session_epoch_unix_ + offset + ev->t0_sec;
   ev->t1_unix = session_epoch_unix_ + offset + ev->t1_sec;
+  const double shift = HostShift(offset);
+  ev->t0_sec += shift;
+  ev->t1_sec += shift;
+  ev->speech_t0_sec += shift;
+  ev->speech_t1_sec += shift;
+}
+
+double Engine::HostShift(double stream_offset) const {
+  return impl_ && impl_->opt.continuous_time ? stream_offset : 0.0;
+}
+
+double Engine::ToSession(double host_t) const {
+  return impl_ && impl_->opt.continuous_time ? host_t : host_t + time_offset_;
 }
 
 void Engine::SetLastError(std::string message) {
@@ -683,6 +707,8 @@ EngineStats Engine::StatsSnapshot() const {
   out.init_asr_sec = init_asr_sec_;
   out.init_diarization_sec = init_dia_sec_;
   out.init_text_sec = init_text_sec_;
+  out.continuous_time = impl_ && impl_->opt.continuous_time ? 1 : 0;
+  out.stream_offset_sec = time_offset_;
   out.punct_model = impl_->opt.punctuation == 2 ? (impl_->punct.Loaded() ? impl_->punct.Kind() : "rule")
                     : impl_->opt.punctuation == 1 ? "rule" : "off";
   return out;
