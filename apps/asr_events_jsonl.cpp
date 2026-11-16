@@ -120,13 +120,17 @@ const char* TypeName(AsrEventType t) {
 
 void OnEvent(const AsrEvent* e, void*) {
   if (e->type == ASR_EVENT_METRICS || e->type == ASR_EVENT_PARTIAL) return;
+  /* another language's final (docs/MULTILINGUAL.md); Japanese lines unchanged */
+  std::string lang;
+  if (e->type == ASR_EVENT_FINAL && e->language && std::string(e->language) != "ja")
+    lang = std::string(",\"language\":") + Esc(e->language);
   std::printf("{\"type\":\"%s\",\"t0\":%.4f,\"t1\":%.4f,\"speech_t0\":%.4f,\"speech_t1\":%.4f,"
               "\"text\":%s,\"raw_text\":%s,\"spk_id\":%s,\"other_spk_id\":%s,\"turn_index\":%d,"
-              "\"overlapped\":%d,\"backchannel\":%d,\"speaker_count\":%d}\n",
+              "\"overlapped\":%d,\"backchannel\":%d,\"speaker_count\":%d%s}\n",
               TypeName(e->type), e->t0_sec, e->t1_sec, e->speech_t0_sec, e->speech_t1_sec,
               Esc(e->text).c_str(), Esc(e->raw_text).c_str(), Esc(e->spk_id).c_str(),
               Esc(e->other_spk_id).c_str(), e->turn_index, e->overlapped, e->backchannel,
-              e->speaker_count);
+              e->speaker_count, lang.c_str());
 }
 
 }  // namespace
