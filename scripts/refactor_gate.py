@@ -77,9 +77,13 @@ def _engine(col: _Collector, nspk: int, overrides: dict):
     cfg.emit_partials = False
     cfg.provider = "cpu"
     cfg.diarization_expected_speakers = nspk
+    native = []  # C++-only options (not config fields): the engine's option string
     for k, v in overrides.items():
-        setattr(cfg, k, v)
-    eng = NativeStreamingAsr(cfg.resolve(REPO), on_event=col, root=REPO)
+        if hasattr(cfg, k):
+            setattr(cfg, k, v)
+        else:
+            native.append(f"{k}={str(v).lower() if isinstance(v, bool) else v}")
+    eng = NativeStreamingAsr(cfg.resolve(REPO), on_event=col, root=REPO, native_options=";".join(native))
     eng.init()
     return eng
 
