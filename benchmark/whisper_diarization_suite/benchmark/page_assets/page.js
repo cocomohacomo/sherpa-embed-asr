@@ -645,7 +645,14 @@ function clearPending(t0, t1) {
   const key = spanKey(t0, t1);
   pendingSegs = pendingSegs.filter((p) => spanKey(p.t0, p.t1) !== key);
 }
+// Another language's model wrote the line (docs/MULTILINGUAL.md): its code, small.
+function langBadge(s) {
+  const lang = s.language || "";
+  return lang ? el("span", {class: "lang", title: `${lang} のモデルで書き起こしました`}, lang.toUpperCase()) : null;
+}
 function speakerBadge(s) {
+  if (s.speaker === "?" && !s.speaker_name) // 話者を聞いて決める: not decided yet
+    return el("span", {class: "spk pending", title: "まだ誰か決まっていません（「この声は誰？」に答えると決まります）"}, "？");
   const [t0, t1] = speechSpan(s);
   const held = isPending(t0, t1);
   const status = held ? "pending" : (s.speaker_status || (s.speaker_enrolled ? "identified" : ""));
@@ -869,7 +876,7 @@ function segmentLine(s, textMode, boxId) {
     "data-parts": JSON.stringify([{t0, t1, text: shownText(s, textMode) || ""}])},
     playButton(s.start, s.end, s.speaker),
     el("span", {class: "time"}, `${clock(s.start)} – ${clock(s.end)}`),
-    speakerBadge(s),
+    speakerBadge(s), langBadge(s),
     ...textParts(s, textMode, [s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null], spanKey(t0, t1)));
 }
 function turnLine(t, open, textMode, boxId) {
@@ -885,7 +892,7 @@ function turnLine(t, open, textMode, boxId) {
     }))},
     playButton(t.start, t.end, t.speaker),
     el("span", {class: "time"}, `${clock(t.start)} – ${clock(t.end)}`),
-    speakerBadge(t),
+    speakerBadge(t), langBadge(t),
     ...textParts(t, textMode, [t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
       parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null], spanKey(t0, t1)));
 }
@@ -1555,7 +1562,8 @@ patchFeedback();
 setInterval(() => { if (liveSnap && liveSnap.state === "running") refreshSpeakers(); }, 5000);
 
 // ---- テキスト処理（正文化 / 文脈補正 / 語の再投入 / 欠落ガード） ----
-const TP_IDS = {seibunka: "tp-seibunka", correction: "tp-correction", session_terms: "tp-session", deletion_guard: "tp-guard"};
+const TP_IDS = {seibunka: "tp-seibunka", correction: "tp-correction", session_terms: "tp-session", deletion_guard: "tp-guard",
+  other_languages: "tp-langs", speaker_ask: "tp-ask"};
 function patchTextproc(eng, busy) {
   const opts = eng.text_options || {};
   const tp = eng.textproc || {};
@@ -1579,6 +1587,9 @@ function patchTextproc(eng, busy) {
   const running = [["seibunka", scorer ? `正文化（${scorer}）` : "正文化"], ["correction", "文脈補正"]]
     .filter(([k]) => tp[k]).map(([, n]) => n);
   if (tp.deletion_guard) running.push("欠落ガード");
+  if ((tp.languages || []).length) running.push("他の言語（" + tp.languages.join("・") + "）");
+  if (opts.other_languages && !(tp.languages || []).length) running.push("他の言語のモデルが models/ にありません");
+  if (tp.speaker_ask) running.push("話者の問い合わせ");
   const wanted = [["seibunka", "正文化"], ["correction", "文脈補正"]].filter(([k]) => opts[k] && !tp[k]).map(([, n]) => n);
   let text = running.length ? "動作中: " + running.join("・") : "テキスト処理は動いていません。";
   if (wanted.length) {
@@ -2072,6 +2083,77 @@ function renderLive(live) {
 $("report-text").addEventListener("change", (e) => { $("report-link").href = "/api/report" + (e.target.checked ? "?text=1" : ""); });
 
 loadSystem(false);
+// ---- 「この声は誰？」（話者を聞いて決める、diarization_deferred） ----
+// The engine shows a person only from the user's answers (and voiceprints);
+// it asks about a new voice or the least sure "?" piece. One question at a
+// time, under the transcript's heading; "あとで" skips that piece here.
+const askSkip = new Set();
+let askShown = "", askTimer = 0;
+function askTarget() {
+  const s = state || {};
+  if (s.file && s.file.state === "running") return "file";
+  if (liveSnap && liveSnap.state === "running") return "live";
+  return (document.querySelector("section.tab.active") || {}).id === "tab-live" ? "live" : "file";
+}
+async function pollAsk() {
+  clearTimeout(askTimer);
+  if (closed) return;
+  let res = null;
+  try { res = await api("/api/speaker/requests"); } catch (e) { /* engine busy: next time */ }
+  const target = askTarget();
+  const reqs = ((res && res.requests) || []).filter((r) => !askSkip.has(spanKey(r.t0, r.t1)));
+  for (const t of ["file", "live"]) {
+    const card = $(t + "-ask");
+    if (card && (t !== target || !reqs.length)) { card.classList.add("hidden"); if (t === target) askShown = ""; }
+  }
+  if (reqs.length) showAsk(target, reqs[0]);
+  askTimer = setTimeout(pollAsk, res && res.on ? 3000 : 10000);
+}
+function showAsk(target, r) {
+  const card = $(target + "-ask");
+  if (!card) return;
+  const key = spanKey(r.t0, r.t1);
+  if (askShown === key && !card.classList.contains("hidden")) return; // keep the name being typed
+  askShown = key;
+  const why = r.why === "new_voice" ? "新しい声です。" : "誰の声か迷っています。";
+  const name = el("input", {class: "ask-name", placeholder: "新しい人の名前", autocomplete: "off", "aria-label": "新しい人の名前"});
+  const answer = async (into, nm) => {
+    card.querySelectorAll("button, input").forEach((b) => { b.disabled = true; });
+    try {
+      const res = await post("/api/speaker/answer", {t0: r.t0, t1: r.t1, into: into || "", name: nm || ""});
+      askSkip.add(key);
+      card.classList.add("hidden");
+      askShown = "";
+      // the same path as 話者を直す: the file result and the live lines take the new speakers
+      afterFeedback(res, nm ? `「${nm}」の声として覚えました。` : "答えた人の声として覚えました。");
+    } catch (error) { showError(error); card.querySelectorAll("button, input").forEach((b) => { b.disabled = false; }); }
+    pollAsk();
+  };
+  const button = (cls, text, title, fn) => {
+    const b = el("button", {type: "button", class: cls, title}, text);
+    b.addEventListener("click", fn);
+    return b;
+  };
+  const people = (r.candidates || []).map((c) =>
+    button("ask-person", c.label || c.id, `この人です（近さ ${Number(c.score).toFixed(2)}）`, () => answer(c.id, "")));
+  const add = button("primary", "この名前で", "新しい人として名前を付けます", () => {
+    if (!name.value.trim()) { name.focus(); return; }
+    answer("", name.value.trim());
+  });
+  name.addEventListener("keydown", (e) => { if (e.key === "Enter") add.click(); });
+  const later = button("ask-later", "あとで", "この区間は今は答えません", () => {
+    askSkip.add(key); card.classList.add("hidden"); askShown = ""; pollAsk();
+  });
+  const play = playButton(r.t0, r.t1, "");
+  play.addEventListener("click", (e) => { e.stopPropagation(); playClip({id: target + "-transcript"}, play); });
+  card.replaceChildren(
+    el("span", {class: "ask-q"}, "この声は誰？"), play,
+    el("span", {class: "muted ask-why"}, `${clock(r.t0)} – ${clock(r.t1)}　${why}`),
+    ...people, name, add, later);
+  card.classList.remove("hidden");
+}
+pollAsk();
+
 /* A file runs ~10x faster than real time: polled once a second, its finals
  * arrived on screen ten seconds of audio at a time. While it runs, poll 4x a
  * second (the state of a local app; the payload is the transcript so far). */

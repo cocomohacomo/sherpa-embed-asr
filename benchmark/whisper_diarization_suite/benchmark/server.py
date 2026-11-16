@@ -114,6 +114,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(host.dictionary_state())
             elif url.path == "/api/speakers":
                 self._json(host.speakers())
+            elif url.path == "/api/speaker/requests":
+                self._json(host.speaker_requests())
             elif url.path == "/api/hotwords":
                 self._json(host.hotwords())
             elif url.path == "/api/live":
@@ -241,6 +243,10 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             elif path == "/api/speaker/merge":
                 self._json(host.merge_speakers(str(body.get("from") or ""), str(body.get("into") or "")))
+                return
+            elif path == "/api/speaker/answer":
+                self._json(host.answer_speaker(float(body.get("t0") or 0), float(body.get("t1") or 0),
+                                               str(body.get("into") or "") or None, str(body.get("name") or "")))
                 return
             elif path == "/api/speaker/move":
                 self._json(host.move_segment(float(body.get("t0") or 0), float(body.get("t1") or 0),

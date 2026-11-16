@@ -385,8 +385,9 @@ class OnlineSpeakerClusterer {
    * move_segment / answer): a piece goes to the answered person whose
    * centroid (session mean removed) is nearest when it is at least `far`
    * near and `margin` ahead of the next one; else "?" until more answers. */
-  void SetDeferred(bool on, double margin, double far) {
+  void SetDeferred(bool on, double margin, double far, bool cluster = true) {
     deferred_ = on;
+    deferred_cluster_ = cluster;
     deferred_margin_ = margin;
     deferred_far_ = far;
   }
@@ -428,20 +429,24 @@ class OnlineSpeakerClusterer {
     std::string spk;     /* emitted (live) id */
     int32_t micro;
     std::string current; /* corrected id after the last live relabel */
+    std::string cluster; /* the clustering's id (deferred mode shows another) */
   };
   double last_live_relabel_ = 0.0;
   void ApplyRelabel(const std::vector<RelabelSegment>& segs);
   std::vector<HistoryItem> history_;
   bool deferred_ = false;
+  bool deferred_cluster_ = true; /* undecided pieces take their cluster's person */
   double deferred_margin_ = 0.05, deferred_far_ = 0.15;
   struct DeferredModel {
     std::vector<double> mu;
     std::vector<std::pair<std::string, std::vector<double>>> people; /* answered person -> centroid */
+    std::map<std::string, std::string> cluster_person; /* cluster id -> the person most of its answered time is */
   };
   DeferredModel BuildDeferred() const;
+  const std::string* DeferredLabel(const HistoryItem& h) const;
   /* sims to the answered people, best first */
   std::vector<std::pair<double, std::string>> DeferredSims(const DeferredModel& m, const HistoryItem& h) const;
-  std::string DeferredDecide(const DeferredModel& m, const HistoryItem& h) const;
+  std::string DeferredDecide(const DeferredModel& m, const HistoryItem& h, const std::string* cluster = nullptr) const;
   void ApplyDeferred(std::vector<RelabelSegment>* rows) const;
   std::vector<std::vector<double>> micro_;
   void Record(const std::vector<float>& emb, double t0, double t1, const std::string& spk);

@@ -277,6 +277,7 @@ class Engine {
   std::string last_polish_error_;
   std::unique_ptr<CorrectionRuntime> correction_;
   int64_t correction_id_ = 0;
+  std::atomic<int> last_lang_idx_{-1}; /* the language of the last routed final (-1 = main): partials follow it */
   std::atomic<int64_t> stats_language_decodes_{0}; /* finals decoded by another language too */
   std::atomic<int64_t> stats_head_restores_{0}; /* dropped heads decoded alone */
   std::atomic<int64_t> stats_redecodes_{0}; /* low-density finals decoded again */

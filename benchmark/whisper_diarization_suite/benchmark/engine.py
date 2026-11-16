@@ -501,7 +501,8 @@ class EngineHost:
         """正文化などテキスト処理の ON / OFF を変えてエンジンを読み直す。"""
         if not self.text_options_switchable:
             raise BusyError("このエンジンはテキスト処理の切り替えに対応していません。")
-        keys = ("seibunka", "correction", "session_terms", "deletion_guard", "input_mode")
+        keys = ("seibunka", "correction", "session_terms", "deletion_guard", "other_languages", "speaker_ask",
+                "input_mode")
         with self._lock:
             self._refuse_if_transcribing()
             if self._switching or (self._loading is not None and not self._loading.done()):
@@ -514,7 +515,8 @@ class EngineHost:
             device = self._device
         self._save_settings(text_options=current)
         labels = {"seibunka": "正文化", "correction": "文脈補正", "session_terms": "語の再投入",
-                  "deletion_guard": "欠落ガード", "input_mode": "複数チャンネル"}
+                  "deletion_guard": "欠落ガード", "other_languages": "他の言語", "speaker_ask": "話者の問い合わせ",
+                  "input_mode": "複数チャンネル"}
         modes = {"auto": "自動", "mix": "混合", "separate": "話者ごとのマイク", "array": "近いマイクの音源分離"}
         summary = "・".join(f"{labels[k]} {modes.get(str(v), v) if k == 'input_mode' else ('ON' if v else 'OFF')}"
                            for k, v in current.items() if k in labels)
@@ -969,6 +971,18 @@ class EngineHost:
 
     def move_segment(self, t0: float, t1: float, into_id: str | None) -> dict[str, Any]:
         return self._feedback("move_segment", t0, t1, into_id or None)
+
+    def speaker_requests(self) -> dict[str, Any]:
+        """「話者を聞いて決める」: the engine's next question (none when off)."""
+        pipeline = self._pipeline
+        fn = getattr(pipeline, "label_requests", None) if pipeline is not None and pipeline.ready else None
+        on = bool((getattr(pipeline, "text_options", None) or self._text_options or {}).get("speaker_ask"))
+        return {"on": on, "requests": fn(1) if callable(fn) and on else []}
+
+    def answer_speaker(self, t0: float, t1: float, into_id: str | None, name: str = "") -> dict[str, Any]:
+        if not into_id and not name.strip():
+            raise ValueError("新しい人の名前を入れてください。")
+        return self._feedback("answer_speaker", t0, t1, into_id or None, name)
 
     def edit_final(self, t0: float, t1: float, text: str, learn: bool = True) -> dict[str, Any]:
         if not str(text or "").strip():

@@ -54,7 +54,7 @@ void OnlineSpeakerClusterer::Record(const std::vector<float>& emb, double t0, do
     mu_w_ += w;
     ++mu_n_;
   }
-  history_.push_back({t0, t1, std::move(e), spk, micro, spk});
+  history_.push_back({t0, t1, std::move(e), spk, micro, spk, spk});
 }
 
 namespace {
@@ -431,7 +431,8 @@ std::string OnlineSpeakerClusterer::Resolve(const std::string& id) const { retur
 std::vector<RelabelSegment> OnlineSpeakerClusterer::CurrentRows() const {
   std::vector<RelabelSegment> rows;
   rows.reserve(history_.size());
-  for (const auto& h : history_) rows.push_back({h.t0, h.t1, h.spk, h.current});
+  /* deferred: `to` starts as the clustering's id, ApplyDeferred decides */
+  for (const auto& h : history_) rows.push_back({h.t0, h.t1, h.spk, deferred_ ? h.cluster : h.current});
   ApplyDeferred(&rows);
   return rows;
 }
@@ -442,6 +443,14 @@ void OnlineSpeakerClusterer::ApplyUserEdits(std::vector<RelabelSegment>* rows) c
 }
 
 /* ---- deferred speakers ------------------------------------------------------ */
+
+/* a piece's answer: the user's, else an identified voiceprint (enrolled
+ * people are known from the first minute; the user still wins) */
+const std::string* OnlineSpeakerClusterer::DeferredLabel(const HistoryItem& h) const {
+  const auto k = PieceKey(h.t0, h.t1);
+  if (const std::string* p = book_.Pinned(k, SpeakerBook::Source::kUser)) return p;
+  return book_.Pinned(k, SpeakerBook::Source::kVoiceprint);
+}
 
 OnlineSpeakerClusterer::DeferredModel OnlineSpeakerClusterer::BuildDeferred() const {
   DeferredModel m;
@@ -456,7 +465,7 @@ OnlineSpeakerClusterer::DeferredModel OnlineSpeakerClusterer::BuildDeferred() co
   if (wsum <= 0.0) return m;
   for (double& x : m.mu) x /= wsum;
   for (const auto& h : history_) {
-    const std::string* p = book_.Pinned(PieceKey(h.t0, h.t1), SpeakerBook::Source::kUser);
+    const std::string* p = DeferredLabel(h);
     if (!p || h.emb.size() != m.mu.size()) continue;
     const std::string who = Resolve(*p);
     auto it = std::find_if(m.people.begin(), m.people.end(), [&](const auto& x) { return x.first == who; });
@@ -468,6 +477,15 @@ OnlineSpeakerClusterer::DeferredModel OnlineSpeakerClusterer::BuildDeferred() co
     for (size_t i = 0; i < h.emb.size(); ++i) nn += (h.emb[i] - m.mu[i]) * (h.emb[i] - m.mu[i]);
     const double w = (h.t1 - h.t0) / (std::sqrt(nn) + 1e-12);
     for (size_t i = 0; i < h.emb.size(); ++i) it->second[i] += w * (h.emb[i] - m.mu[i]);
+  }
+  /* clusters -> people: the answered time of each cluster, by person */
+  std::map<std::string, std::map<std::string, double>> votes;
+  for (const auto& h : history_)
+    if (const std::string* p = DeferredLabel(h)) votes[Resolve(h.cluster)][Resolve(*p)] += h.t1 - h.t0;
+  for (const auto& v : votes) {
+    const auto best = std::max_element(v.second.begin(), v.second.end(),
+                                       [](const auto& a, const auto& b) { return a.second < b.second; });
+    m.cluster_person[v.first] = best->first;
   }
   for (auto& p : m.people) {
     double nn = 0.0;
@@ -494,12 +512,25 @@ std::vector<std::pair<double, std::string>> OnlineSpeakerClusterer::DeferredSims
   return sims;
 }
 
-std::string OnlineSpeakerClusterer::DeferredDecide(const DeferredModel& m, const HistoryItem& h) const {
-  if (const std::string* p = book_.Pinned(PieceKey(h.t0, h.t1), SpeakerBook::Source::kUser)) return Resolve(*p);
+std::string OnlineSpeakerClusterer::DeferredDecide(const DeferredModel& m, const HistoryItem& h,
+                                                  const std::string* cluster) const {
+  if (const std::string* p = DeferredLabel(h)) return Resolve(*p);
   const auto sims = DeferredSims(m, h);
-  if (sims.empty()) return "?";
-  if (sims.size() == 1) return sims[0].first >= deferred_far_ + deferred_margin_ ? sims[0].second : "?";
-  return sims[0].first - sims[1].first >= deferred_margin_ && sims[0].first >= deferred_far_ ? sims[0].second : "?";
+  if (!sims.empty()) {
+    if (sims.size() == 1 ? sims[0].first >= deferred_far_ + deferred_margin_
+                         : sims[0].first - sims[1].first >= deferred_margin_ && sims[0].first >= deferred_far_)
+      return sims[0].second;
+  }
+  /* the voice cluster already stands for an answered person (its id is
+   * theirs: an enrolled voiceprint, or the id the user's answer made) */
+  if (deferred_cluster_) {
+    const std::string c = Resolve(cluster ? *cluster : h.cluster);
+    const auto it = m.cluster_person.find(c);
+    if (it != m.cluster_person.end()) return it->second;
+    for (const auto& p : m.people)
+      if (p.first == c) return c;
+  }
+  return "?";
 }
 
 void OnlineSpeakerClusterer::ApplyDeferred(std::vector<RelabelSegment>* rows) const {
@@ -509,7 +540,10 @@ void OnlineSpeakerClusterer::ApplyDeferred(std::vector<RelabelSegment>* rows) co
   for (const auto& h : history_) by_key[PieceKey(h.t0, h.t1)] = &h;
   for (auto& r : *rows) {
     const auto it = by_key.find(PieceKey(r.t0, r.t1));
-    if (it != by_key.end()) r.to = DeferredDecide(m, *it->second);
+    if (it != by_key.end()) {
+      const std::string cl = r.to; /* the clustering's id after this relabel */
+      r.to = DeferredDecide(m, *it->second, &cl);
+    }
   }
 }
 
@@ -523,7 +557,7 @@ std::string OnlineSpeakerClusterer::LabelRequestsJson(int32_t k, double min_sec)
   };
   std::vector<Cand> cands;
   for (const auto& h : history_) {
-    if (h.t1 - h.t0 < min_sec || book_.Pinned(PieceKey(h.t0, h.t1), SpeakerBook::Source::kUser)) continue;
+    if (h.t1 - h.t0 < min_sec || DeferredLabel(h)) continue;
     Cand c{&h, false, -9.0, -9.0, DeferredSims(m, h)};
     if (!c.sims.empty()) {
       c.top = c.sims[0].first;

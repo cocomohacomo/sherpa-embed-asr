@@ -70,6 +70,10 @@
         <span><b>文脈補正</b>（既定 ON）— 怪しい確定をビームサーチで聞き直し、文字 n-gram と ASR の確信度で選びます（LFM 不要）。決めきれないものは提案として表示します。</span></label>
       <label class="row tp-row"><input id="tp-session" type="checkbox">
         <span><b>会議の語を再投入</b>（既定 ON）— 会議中に繰り返し出た中心的な語（語の共起グラフ）をホットワードにして聞き直します（文脈補正を含みます）。</span></label>
+      <label class="row tp-row"><input id="tp-langs" type="checkbox">
+        <span><b>他の言語</b>（既定 OFF）— 日本語モデルが自信の無い 2 秒以上の発話を、<code>models/</code> に置いた他の言語の Zipformer（例: <code>sherpa-onnx-zipformer-en-2023-06-26</code>）でも聞き、より確かな言語で書き起こします。行に言語（EN など）が付きます。モデルは同梱していません。</span></label>
+      <label class="row tp-row"><input id="tp-ask" type="checkbox">
+        <span><b>話者を聞いて決める</b>（既定 OFF）— 話者を自動で推測して出すのをやめ、確かになるまで「?」にします。新しい声や迷う区間を「この声は誰？」と尋ね、答えた人の声から決めます。声紋を登録した人は最初から名前が出ます。長い会議向け。</span></label>
       <label class="row tp-row"><input id="tp-guard" type="checkbox">
         <span><b>欠落ガード</b> — 句が丸ごと消えた確定をデコードし直します（ASR の負荷が少し増えます）。</span></label>
       <label class="row tp-row" title="docs/MULTICHANNEL_PLAN.md">
@@ -119,6 +123,7 @@
         <div class="panel transcript-panel">
           <div class="row"><h2 style="margin:0">文字起こし</h2><span class="spacer"></span>
             <span class="order" data-target="file" title="並び順"><button data-order="newest" class="on">新しい順</button><button data-order="oldest">古い順</button></span></div>
+          <div id="file-ask" class="ask-card hidden" role="region" aria-label="話者の問い合わせ" aria-live="polite"></div>
           <div id="file-transcript" class="transcript" style="margin-top:8px"><span class="muted">右の「設定」でファイルを選んで「文字起こし」すると、ここに出ます。行をクリックすると右で話者を直せます。</span></div>
         </div>
       </div>
@@ -223,6 +228,7 @@
         <div class="panel transcript-panel">
           <div class="row"><h2 style="margin:0">文字起こし</h2><span class="spacer"></span>
             <span class="order" data-target="live" title="並び順"><button data-order="newest" class="on">新しい順</button><button data-order="oldest">古い順</button></span></div>
+          <div id="live-ask" class="ask-card hidden" role="region" aria-label="話者の問い合わせ" aria-live="polite"></div>
           <div id="live-transcript" class="transcript" style="margin-top:8px"><span class="muted">右の「設定」で開始すると、確定した文がここに出ます。行をクリックすると右で話者を直せます。</span></div>
         </div>
       </div>
