@@ -149,6 +149,84 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
 #endif
 }
 
+namespace {
+/* Latin / Cyrillic script languages: sentence case and a closing period */
+bool CasedLanguage(const std::string& l) {
+  static const char* kCased[] = {"en", "de", "fr", "es", "it", "pt", "nl", "sv", "da", "no", "pl", "cs", "ru", "uk"};
+  for (const char* c : kCased)
+    if (l == c) return true;
+  return false;
+}
+}  // namespace
+
+bool Engine::LoadLanguages(std::string* warn) {
+  impl_->langs.clear();
+  impl_->main_lang = Impl::LangModel{};
+  impl_->main_lang.lang = impl_->opt.language;
+  impl_->main_lang.sentence_case = impl_->main_lang.period = CasedLanguage(impl_->opt.language);
+  const std::string spec = impl_->opt.asr_languages;
+  size_t p = 0;
+  while (p < spec.size()) {
+    size_t e = spec.find(',', p);
+    if (e == std::string::npos) e = spec.size();
+    const std::string item = TrimAscii(spec.substr(p, e - p));
+    p = e + 1;
+    const size_t colon = item.find(':');
+    if (item.empty() || colon == std::string::npos) continue;
+    Impl::LangModel L;
+    L.lang = TrimAscii(item.substr(0, colon));
+    L.dir = ResolveUnder(impl_->root, TrimAscii(item.substr(colon + 1)));
+    if (L.lang.empty() || L.lang == impl_->opt.language) continue;
+    /* the files of a sherpa-onnx Zipformer folder, int8 first */
+    auto pick = [&](const std::string& part) {
+      std::string best;
+      std::error_code ec;
+      for (const auto& f : std::filesystem::directory_iterator(FsPath(L.dir), ec)) {
+        const std::string name = f.path().filename().u8string();
+        if (name.rfind(part, 0) != 0 || f.path().extension() != ".onnx") continue;
+        const bool int8 = name.find(".int8.") != std::string::npos;
+        if (best.empty() || (int8 && best.find(".int8.") == std::string::npos)) best = name;
+      }
+      return best.empty() ? std::string() : JoinPath(L.dir, best);
+    };
+    L.encoder = pick("encoder");
+    L.decoder = pick("decoder");
+    L.joiner = pick("joiner");
+    L.tokens = JoinPath(L.dir, "tokens.txt");
+    if (L.encoder.empty() || L.decoder.empty() || L.joiner.empty() || !std::filesystem::exists(FsPath(L.tokens))) {
+      SetLastError("asr_languages: no Zipformer model in " + L.dir + " (" + L.lang + ")");
+      return false;
+    }
+    /* the post-processing set: Latin-script languages get sentence case and
+     * a period; others (zh, ko, ...) only the spaces tidied */
+    L.sentence_case = L.period = CasedLanguage(L.lang);
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    SherpaOnnxOfflineRecognizerConfig c;
+    memset(&c, 0, sizeof(c));
+    c.model_config.transducer.encoder = L.encoder.c_str();
+    c.model_config.transducer.decoder = L.decoder.c_str();
+    c.model_config.transducer.joiner = L.joiner.c_str();
+    c.model_config.tokens = L.tokens.c_str();
+    c.model_config.model_type = "transducer";
+    c.model_config.num_threads = impl_->asr_threads;
+    c.model_config.provider = "cpu";
+    c.decoding_method = "greedy_search";
+    c.feat_config.sample_rate = kSampleRate;
+    c.feat_config.feature_dim = 80;
+    const SherpaOnnxOfflineRecognizer* r = SherpaOnnxCreateOfflineRecognizer(&c);
+    if (!r) {
+      SetLastError("asr_languages: cannot load the " + L.lang + " model in " + L.dir);
+      return false;
+    }
+    L.rec = std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
+        r, [](const SherpaOnnxOfflineRecognizer* x) { SherpaOnnxDestroyOfflineRecognizer(x); });
+#endif
+    impl_->langs.push_back(std::move(L));
+  }
+  (void)warn;
+  return true;
+}
+
 bool Engine::WantTokens() const { return impl_->opt.llm_context || impl_->opt.correction_suggest; }
 
 void Engine::EmitCorrection(const CorrectionResult& r) {
@@ -308,7 +386,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       async_ ? pool_size_ : 0, 32,
       [this](PreDecode& p) {
         p.whole.text = RunAsr(p.audio->data(), static_cast<int32_t>(p.audio->size()), &p.whole.wall, &p.whole.times,
-                              WantTokens() ? &p.whole.tokens : nullptr);
+                              WantTokens() ? &p.whole.tokens : nullptr, false, &p.whole.lang);
       },
       [this](FinalJob& job) {
         auto lock = WorkLock();
@@ -410,6 +488,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
     }
     diarizer_->SetDeferSoftCap(true); /* merge after retraction (FinalizeAudio) */
+    diarizer_->SetDeferred(impl_->opt.diarization_deferred, impl_->opt.diarization_deferred_margin,
+                           impl_->opt.diarization_deferred_far);
     /* loaded below, in parallel with the recognizer */
   } else {
     diarizer_.reset();
@@ -517,6 +597,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
         impl_->recognizer, [](const SherpaOnnxOfflineRecognizer* r) { SherpaOnnxDestroyOfflineRecognizer(r); });
     impl_->recognizer = nullptr;
   }
+  if (!LoadLanguages(&warn)) return false;
   init_asr_sec_ = since(asr_t0);
   if (dia_thread.joinable()) dia_thread.join();
   if (text_thread.joinable()) text_thread.join();
@@ -667,6 +748,8 @@ EngineStats Engine::StatsSnapshot() const {
     out.seg_calls = diarizer_->SegCalls();
     out.seg_skips = diarizer_->SegSkips();
   }
+  out.language_decodes = stats_language_decodes_;
+  out.head_restores = stats_head_restores_;
   if (correction_) {
     out.correction_pending = correction_->Pending();
     out.correction_applied = correction_->Applied();

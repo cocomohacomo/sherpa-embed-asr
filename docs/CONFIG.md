@@ -89,6 +89,9 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `rtf_warn_threshold` | rtf_warn_threshold | AsrConfig.rtf_warn_threshold | `1.2` |
 | `enable_diarization` / `diarization.enabled` | enable_diarization | AsrConfig.enable_diarization | `false` |
 | `max_speakers` / `diarization.max_speakers` | max_speakers | AsrConfig.max_speakers | `0` |
+| `diarization.deferred` | — | diarization_deferred | `false` |
+| `diarization.deferred_margin` | — | diarization_deferred_margin | `0.05` |
+| `diarization.deferred_far` | — | diarization_deferred_far | `0.15` |
 | `diarization.soft_cap` | diarization_soft_cap | soft_cap | `32` |
 | `diarization.similarity_threshold` | diarization_similarity | similarity_threshold | `0.45` |
 | `diarization.sticky_similarity` | diarization_sticky_similarity | sticky_similarity | `0.3` |
@@ -173,6 +176,10 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `asr_lead_pad_sec` | asr_lead_pad_sec | asr_lead_pad_sec | `0.3` |
 | `asr_redecode_min_cps` | — | asr_redecode_min_cps | `0.0` |
 | `asr_redecode_gap_sec` | — | asr_redecode_gap_sec | `0.0` |
+| `language` | — | language | `ja` |
+| `asr_languages` | — | asr_languages | `""` |
+| `language_route_logprob` | — | language_route_logprob | `-0.3` |
+| `language_route_margin` | — | language_route_margin | `0.1` |
 | `asr_head_gap_sec` | — | asr_head_gap_sec | `1.2` |
 | `asr_tail_pad_sec` | asr_tail_pad_sec | asr_tail_pad_sec | `0.0` |
 | `turn_commit` | turn_commit | turn_commit | `true` |

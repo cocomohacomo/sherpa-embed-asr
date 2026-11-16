@@ -27,6 +27,7 @@ struct DecodedUtterance {
   std::vector<float> times;
   double wall = 0.0;
   std::vector<AsrToken> tokens; /* llm_context only (start on this audio's clock) */
+  std::string lang;             /* the language that decoded it ("" = the main model's) */
 };
 
 }  // namespace sherpa_embed_asr

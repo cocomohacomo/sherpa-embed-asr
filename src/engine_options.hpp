@@ -53,6 +53,14 @@ struct EngineOptionsNative {
   /* A final whose first token comes this many seconds after its start, with
    * sound before it, is a dropped head: that part is decoded alone and put in
    * front (the decoder drops the first phrase of long segments). 0 = off. */
+  /* language profiles (docs/MULTILINGUAL.md): the main model's language;
+   * other languages as "en:models/dir,ko:models/dir" (a Zipformer each);
+   * a final whose mean token log-prob is below language_route_logprob is
+   * decoded by them too, the surest (by language_route_margin) wins */
+  std::string language{"ja"};
+  std::string asr_languages{};
+  double language_route_logprob{-0.3};
+  double language_route_margin{0.1};
   double asr_head_gap_sec{1.2};
   int punctuation{}; /* 0 off, 1 rule, 2 model (falls back to rule) */
   std::string punct_model{}; /* Phase 18 (CC0 alt: punct_ja_cv.tsv) */
@@ -177,6 +185,11 @@ struct EngineOptionsNative {
   bool homophone_choices{};
   double homophone_confirm_prob{};
   double homophone_auto_prob{};
+  /* S2/S3 (docs/SPEAKER_HOTWORD_PLAN.md): shown speakers from the user's
+   * answers only ("?" until sure); label_requests picks what to ask */
+  bool diarization_deferred{false};
+  double diarization_deferred_margin{0.05};
+  double diarization_deferred_far{0.15};
   bool homophone_keep_evidence{true}; /* the user's picks outlive reset_diarization (a new meeting) */
   double homophone_user_bonus{};
   /* words learned from the user's edits (docs/SPEAKER_HOTWORD_PLAN.md §5):

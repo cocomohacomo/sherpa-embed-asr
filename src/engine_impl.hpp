@@ -307,6 +307,22 @@ struct Engine::Impl {
   AsrConfig config{};
   EngineOptionsNative opt;
   std::string root, model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
+  /* language profiles (docs/MULTILINGUAL.md): another Zipformer and the
+   * post-processing set of its language; the main model is `language` */
+  struct LangModel {
+    std::string lang, dir, encoder, decoder, joiner, tokens;
+    bool sentence_case = false, period = false; /* the post-processing set */
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    std::shared_ptr<const SherpaOnnxOfflineRecognizer> rec;
+#endif
+  };
+  std::vector<LangModel> langs;
+  LangModel main_lang;
+  const LangModel& LangOf(const std::string& l) const {
+    for (const auto& x : langs)
+      if (x.lang == l) return x;
+    return main_lang;
+  }
   mutable std::mutex audio_stats_mu; /* channels' conditioner stats, for StatsSnapshot */
   float rtf_warn = 1.2f;
   SpeakerTurnMergerNative merger;

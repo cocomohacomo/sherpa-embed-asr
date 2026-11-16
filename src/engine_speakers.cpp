@@ -149,6 +149,13 @@ int32_t Engine::MoveSegment(double t0, double t1, const char* speaker_id, std::s
   return static_cast<int32_t>(segs.size());
 }
 
+std::string Engine::LabelRequestsJson(int32_t k, double min_sec) {
+  if (!diarizer_) return "[]";
+  Drain();
+  auto lock = WorkLock();
+  return diarizer_->LabelRequestsJson(k, min_sec);
+}
+
 int32_t Engine::RenameSpeaker(const char* speaker_id, const char* display_name) {
   if (speaker_id && *speaker_id) {
     Drain();

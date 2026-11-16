@@ -3,7 +3,9 @@
  * @brief Session relabeling: history, offline re-clustering, live relabel.
  *        (split from diarization.cpp; python/sherpa_embed_asr/diarization/).
  */
+#include <algorithm>
 #include <cmath>
+#include <map>
 #include <cstdio>
 #include "diarization_internal.hpp"
 
@@ -430,10 +432,130 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::CurrentRows() const {
   std::vector<RelabelSegment> rows;
   rows.reserve(history_.size());
   for (const auto& h : history_) rows.push_back({h.t0, h.t1, h.spk, h.current});
+  ApplyDeferred(&rows);
   return rows;
 }
 
-void OnlineSpeakerClusterer::ApplyUserEdits(std::vector<RelabelSegment>* rows) const { book_.ApplyUser(rows); }
+void OnlineSpeakerClusterer::ApplyUserEdits(std::vector<RelabelSegment>* rows) const {
+  book_.ApplyUser(rows);
+  ApplyDeferred(rows);
+}
+
+/* ---- deferred speakers ------------------------------------------------------ */
+
+OnlineSpeakerClusterer::DeferredModel OnlineSpeakerClusterer::BuildDeferred() const {
+  DeferredModel m;
+  double wsum = 0.0;
+  for (const auto& h : history_) {
+    const double w = h.t1 - h.t0;
+    if (m.mu.empty()) m.mu.assign(h.emb.size(), 0.0);
+    if (h.emb.size() != m.mu.size()) continue;
+    for (size_t i = 0; i < h.emb.size(); ++i) m.mu[i] += w * h.emb[i];
+    wsum += w;
+  }
+  if (wsum <= 0.0) return m;
+  for (double& x : m.mu) x /= wsum;
+  for (const auto& h : history_) {
+    const std::string* p = book_.Pinned(PieceKey(h.t0, h.t1), SpeakerBook::Source::kUser);
+    if (!p || h.emb.size() != m.mu.size()) continue;
+    const std::string who = Resolve(*p);
+    auto it = std::find_if(m.people.begin(), m.people.end(), [&](const auto& x) { return x.first == who; });
+    if (it == m.people.end()) {
+      m.people.emplace_back(who, std::vector<double>(m.mu.size(), 0.0));
+      it = m.people.end() - 1;
+    }
+    double nn = 0.0;
+    for (size_t i = 0; i < h.emb.size(); ++i) nn += (h.emb[i] - m.mu[i]) * (h.emb[i] - m.mu[i]);
+    const double w = (h.t1 - h.t0) / (std::sqrt(nn) + 1e-12);
+    for (size_t i = 0; i < h.emb.size(); ++i) it->second[i] += w * (h.emb[i] - m.mu[i]);
+  }
+  for (auto& p : m.people) {
+    double nn = 0.0;
+    for (double x : p.second) nn += x * x;
+    nn = std::sqrt(nn) + 1e-12;
+    for (double& x : p.second) x /= nn;
+  }
+  return m;
+}
+
+std::vector<std::pair<double, std::string>> OnlineSpeakerClusterer::DeferredSims(const DeferredModel& m,
+                                                                                 const HistoryItem& h) const {
+  std::vector<std::pair<double, std::string>> sims;
+  if (h.emb.size() != m.mu.size()) return sims;
+  double nn = 0.0;
+  for (size_t i = 0; i < h.emb.size(); ++i) nn += (h.emb[i] - m.mu[i]) * (h.emb[i] - m.mu[i]);
+  nn = std::sqrt(nn) + 1e-12;
+  for (const auto& p : m.people) {
+    double d = 0.0;
+    for (size_t i = 0; i < h.emb.size(); ++i) d += (h.emb[i] - m.mu[i]) / nn * p.second[i];
+    sims.emplace_back(d, p.first);
+  }
+  std::sort(sims.begin(), sims.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  return sims;
+}
+
+std::string OnlineSpeakerClusterer::DeferredDecide(const DeferredModel& m, const HistoryItem& h) const {
+  if (const std::string* p = book_.Pinned(PieceKey(h.t0, h.t1), SpeakerBook::Source::kUser)) return Resolve(*p);
+  const auto sims = DeferredSims(m, h);
+  if (sims.empty()) return "?";
+  if (sims.size() == 1) return sims[0].first >= deferred_far_ + deferred_margin_ ? sims[0].second : "?";
+  return sims[0].first - sims[1].first >= deferred_margin_ && sims[0].first >= deferred_far_ ? sims[0].second : "?";
+}
+
+void OnlineSpeakerClusterer::ApplyDeferred(std::vector<RelabelSegment>* rows) const {
+  if (!deferred_ || !rows || rows->empty()) return;
+  const DeferredModel m = BuildDeferred();
+  std::map<std::pair<int64_t, int64_t>, const HistoryItem*> by_key;
+  for (const auto& h : history_) by_key[PieceKey(h.t0, h.t1)] = &h;
+  for (auto& r : *rows) {
+    const auto it = by_key.find(PieceKey(r.t0, r.t1));
+    if (it != by_key.end()) r.to = DeferredDecide(m, *it->second);
+  }
+}
+
+std::string OnlineSpeakerClusterer::LabelRequestsJson(int32_t k, double min_sec) const {
+  const DeferredModel m = BuildDeferred();
+  struct Cand {
+    const HistoryItem* h;
+    bool fresh;
+    double top, gap;
+    std::vector<std::pair<double, std::string>> sims;
+  };
+  std::vector<Cand> cands;
+  for (const auto& h : history_) {
+    if (h.t1 - h.t0 < min_sec || book_.Pinned(PieceKey(h.t0, h.t1), SpeakerBook::Source::kUser)) continue;
+    Cand c{&h, false, -9.0, -9.0, DeferredSims(m, h)};
+    if (!c.sims.empty()) {
+      c.top = c.sims[0].first;
+      c.gap = c.sims.size() > 1 ? c.sims[0].first - c.sims[1].first : c.sims[0].first;
+    }
+    c.fresh = c.top < deferred_far_;
+    if (c.fresh || DeferredDecide(m, h) == "?") cands.push_back(std::move(c));
+  }
+  /* hybrid: new voices first (oldest first), then the least sure */
+  std::stable_sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
+    if (a.fresh != b.fresh) return a.fresh;
+    if (a.fresh) return a.h->t0 < b.h->t0;
+    return a.gap < b.gap;
+  });
+  if (k >= 0 && static_cast<int32_t>(cands.size()) > k) cands.resize(static_cast<size_t>(k));
+  std::string o = "[";
+  char buf[96];
+  for (size_t i = 0; i < cands.size(); ++i) {
+    const Cand& c = cands[i];
+    std::snprintf(buf, sizeof(buf), "{\"t0\":%.3f,\"t1\":%.3f,\"why\":\"%s\",\"candidates\":[", c.h->t0, c.h->t1,
+                  c.fresh ? "new_voice" : "uncertain");
+    o += (i ? "," : "") + std::string(buf);
+    for (size_t j = 0; j < c.sims.size() && j < 3; ++j) {
+      std::snprintf(buf, sizeof(buf), "%s{\"speaker\":\"", j ? "," : "");
+      o += buf + c.sims[j].second;
+      std::snprintf(buf, sizeof(buf), "\",\"score\":%.3f}", c.sims[j].first);
+      o += buf;
+    }
+    o += "]}";
+  }
+  return o + "]";
+}
 
 std::vector<RelabelSegment> OnlineSpeakerClusterer::MergeSpeakers(const std::string& from, const std::string& into,
                                                                   std::string* err) {

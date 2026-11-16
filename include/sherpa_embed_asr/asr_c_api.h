@@ -183,6 +183,10 @@ typedef struct AsrEvent {
    *  FINAL / SPEAKER / PARTIAL: the input channel (0 for single-channel
    *  input and input_mode=mix). */
   int32_t channel;
+  /* ---- Language profiles (appended; docs/MULTILINGUAL.md) -------------
+   *  FINAL: the language whose model decoded it (option `language` for the
+   *  main model, else a language of asr_languages). */
+  const char* language;
 } AsrEvent;
 
 /* Event callback. It runs on the thread that made the event (push_pcm's
@@ -436,6 +440,14 @@ ASR_API int asr_engine_merge_speakers(AsrEngine* engine, const char* from_id, co
  *  up to new_id_len - 1 bytes). */
 ASR_API int asr_engine_move_segment(AsrEngine* engine, double t0, double t1, const char* speaker_id,
                                     char* new_id, int32_t new_id_len);
+/** diarization_deferred=1 (docs/SPEAKER_HOTWORD_PLAN.md S2/S3): finals and
+ *  relabel rows show a person only from the user's answers, else "?".
+ *  The pieces worth asking about, at most k (-1 = all), each >= min_sec:
+ *  [{"t0","t1","why":"new_voice"|"uncertain","candidates":[{"speaker","score"}]}]
+ *  (new voices first, oldest first; then the least sure). The answer is
+ *  asr_engine_move_segment(t0, t1, person or NULL = a new person) and,
+ *  for a new person, asr_engine_rename_speaker. */
+ASR_API int asr_engine_label_requests_json(AsrEngine* engine, int32_t k, double min_sec, char* out, int32_t out_len);
 /** Display name of a speaker ("" clears). Finals, speaker and relabel events
  *  carry it in speaker_name from now on; it follows merges and relabels. */
 ASR_API int asr_engine_rename_speaker(AsrEngine* engine, const char* speaker_id, const char* display_name);

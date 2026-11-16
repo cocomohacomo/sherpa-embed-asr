@@ -421,7 +421,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 "\"audio_noise_dbfs\":%.4g,\"audio_hum_hz\":%.3g,\"audio_clipped\":%lld,"
                 "\"input_channels\":%d,\"input_mode_used\":\"%s\",\"input_level_diff_db\":%.3g,\"input_coherence\":%.3g,\"input_lag_ms\":%.3g,"
                 "\"init_total_sec\":%.4g,\"init_asr_sec\":%.4g,\"init_diarization_sec\":%.4g,\"init_text_sec\":%.4g,"
-                "\"continuous_time\":%d,\"stream_offset_sec\":%.6f}",
+                "\"continuous_time\":%d,\"stream_offset_sec\":%.6f,\"language_decodes\":%lld,\"head_restores\":%lld}",
                 s.audio_sec_total, s.wall_sec_total, s.diarization_wall_sec, s.punctuation_wall_sec,
                 static_cast<long long>(s.segment_count),
                 static_cast<long long>(s.embed_calls),
@@ -439,7 +439,8 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 static_cast<int>(s.audio_conditioning), s.audio_gain_db, s.audio_speech_dbfs, s.audio_noise_dbfs,
                 s.audio_hum_hz, static_cast<long long>(s.audio_clipped), static_cast<int>(s.input_channels),
                 s.input_mode_used ? s.input_mode_used : "", s.input_level_diff_db, s.input_coherence, s.input_lag_ms, s.init_total_sec, s.init_asr_sec, s.init_diarization_sec, s.init_text_sec,
-                static_cast<int>(s.continuous_time), s.stream_offset_sec);
+                static_cast<int>(s.continuous_time), s.stream_offset_sec, static_cast<long long>(s.language_decodes),
+                static_cast<long long>(s.head_restores));
   return CopyOut(buf, out, out_len);
   });
 }
@@ -551,6 +552,12 @@ ASR_API int asr_engine_merge_speakers(AsrEngine* engine, const char* from_id, co
   if (!engine) return -1;
   if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&]() -> int { return engine->core.MergeSpeakers(from_id, into_id); });
+}
+
+ASR_API int asr_engine_label_requests_json(AsrEngine* engine, int32_t k, double min_sec, char* out, int32_t out_len) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int { return CopyOut(engine->core.LabelRequestsJson(k, min_sec), out, out_len); });
 }
 
 ASR_API int asr_engine_move_segment(AsrEngine* engine, double t0, double t1, const char* speaker_id,

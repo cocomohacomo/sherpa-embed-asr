@@ -66,7 +66,7 @@ def run_one(args) -> dict:
     first: list[str] = []  # the id each line was emitted with
     flipped: list[bool] = []  # an automatic relabel changed the line
     move_log: list[dict] = []
-    actions = {"rename": 0, "merge": 0, "move": 0, "move_last_third": 0, "failed": 0}
+    actions = {"rename": 0, "merge": 0, "move": 0, "move_last_third": 0, "failed": 0, "ask": 0}
     state = {"t": 0.0}
 
     def snap() -> None:
@@ -107,7 +107,26 @@ def run_one(args) -> dict:
         for sp in sorted({t["spk"] for t in json.loads(wav.with_suffix(".json").read_text(encoding="utf-8"))}):
             eng.enroll_speaker(enroll_audio(wav, sp, enroll_sec, REPO / ".cache/eval/jvnv/manifest.json"), sp, sp)
 
+    def ask() -> None:
+        # S3: the engine asks "who is this?" about up to `budget` pieces; the user answers
+        for r in eng.label_requests(budget, 2.0):
+            person = ref_of(r["t0"], r["t1"])
+            target = next((k for k, v in names.items() if v == person), None)
+            try:
+                new_id = eng.move_segment(r["t0"], r["t1"], target)
+            except RuntimeError:
+                actions["failed"] += 1
+                continue
+            if target is None and new_id:
+                names[new_id] = person
+                eng.rename_speaker(new_id, person)
+            actions["ask"] += 1
+        snap()
+
     def look() -> None:
+        if user == "ask":
+            ask()
+            return
         done = 0
         # 1) ids seen for the first time: name them or merge into the person's id
         by_id: dict[str, dict[str, float]] = {}
@@ -208,7 +227,7 @@ def main() -> int:
     ap.add_argument("--dir", action="append", type=Path, required=True)
     ap.add_argument("--variants", default="default=", help="name=k=v,k=v;name2=...")
     ap.add_argument("--config", default="configs/asr_diarization.json")
-    ap.add_argument("--user", default="all", help="none | all | both")
+    ap.add_argument("--user", default="all", help="none | all | both | ask (diarization_deferred: answer the engine's questions)")
     ap.add_argument("--react", type=float, default=10.0, help="seconds of audio between two looks")
     ap.add_argument("--budget", type=int, default=1, help="actions per look")
     ap.add_argument("--jobs", type=int, default=3)
@@ -233,7 +252,8 @@ def main() -> int:
             "seen_acc": sum(r["ok"] for r in rs) / sum(r["tot"] for r in rs),
             "seen_acc_last_third": sum(r["ok3"] for r in rs) / max(1e-9, sum(r["tot3"] for r in rs)),
             "final_acc": sum(r["fin_ok"] for r in rs) / sum(r["fin_tot"] for r in rs),
-            "actions_per_min": sum(r["rename"] + r["merge"] + r["move"] for r in rs) / mins,
+            "actions_per_min": sum(r["rename"] + r["merge"] + r["move"] + r["ask"] for r in rs) / mins,
+            "asks_per_min": sum(r["ask"] for r in rs) / mins,
             "moves_per_min": sum(r["move"] for r in rs) / mins,
             "renames": sum(r["rename"] for r in rs), "merges": sum(r["merge"] for r in rs),
             "moves": sum(r["move"] for r in rs), "failed": sum(r["failed"] for r in rs),

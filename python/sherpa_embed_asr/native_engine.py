@@ -86,6 +86,7 @@ class _AsrEvent(ctypes.Structure):
         ("correction_applied", ctypes.c_int32), ("correction_prob", ctypes.c_double),
         ("correction_options", ctypes.c_char_p),
         ("channel", ctypes.c_int32),
+        ("language", ctypes.c_char_p),
     ]
 
 
@@ -866,6 +867,20 @@ class NativeStreamingAsr:
         return self._user_edit("asr_engine_merge_speakers", lambda: self._lib.asr_engine_merge_speakers(
             self._handle, str(from_id).encode("utf-8"), str(into_id).encode("utf-8")))
 
+    def label_requests(self, k: int = 1, min_sec: float = 2.0) -> list[dict[str, Any]]:
+        """diarization_deferred: the pieces worth asking "who is this?" about,
+        [{t0, t1, why, candidates: [{speaker, score}]}]. Answer with
+        ``move_segment(t0, t1, person or None)``."""
+        fn = getattr(self._lib, "asr_engine_label_requests_json", None)
+        if self._handle is None or fn is None:
+            return []
+        fn.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_double, ctypes.c_char_p, ctypes.c_int32]
+        text = self._read_text(fn, int(k), float(min_sec))
+        try:
+            return list(json.loads(text)) if text else []
+        except json.JSONDecodeError:
+            return []
+
     def move_segment(self, t0: float, t1: float, speaker_id: Optional[str] = None) -> str:
         """The piece overlapping ``[t0, t1]`` is ``speaker_id``'s (None = a new speaker).
         Returns the id it now has."""
@@ -1127,6 +1142,8 @@ class NativeStreamingAsr:
                 "audio_sec": e.audio_sec, "wall_sec": e.wall_sec, "provider_used": self.provider_used,
                 "chars": self._chars(raw, e),
             }
+            if e.language and _s(e.language) != "ja":  # another language's model decoded it (docs/MULTILINGUAL.md)
+                ev["language"] = _s(e.language)
             if getattr(self, "_multi", False):
                 ev["channel"] = int(e.channel)
                 if not dia and _s(e.spk_id):  # input_mode=separate: the speaker is the channel
