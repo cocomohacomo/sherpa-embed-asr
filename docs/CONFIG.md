@@ -178,8 +178,10 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `asr_redecode_gap_sec` | — | asr_redecode_gap_sec | `0.0` |
 | `language` | — | language | `ja` |
 | `asr_languages` | — | asr_languages | `""` |
-| `language_route_logprob` | — | language_route_logprob | `-0.3` |
-| `language_route_margin` | — | language_route_margin | `0.1` |
+| `language_route_logprob` | — | language_route_logprob | `-0.2` |
+| `language_route_margin` | — | language_route_margin | `0.08` |
+| `language_route_min_logprob` | — | language_route_min_logprob | `-0.2` |
+| `language_route_min_sec` | — | language_route_min_sec | `2.0` |
 | `asr_head_gap_sec` | — | asr_head_gap_sec | `1.2` |
 | `asr_tail_pad_sec` | asr_tail_pad_sec | asr_tail_pad_sec | `0.0` |
 | `turn_commit` | turn_commit | turn_commit | `true` |

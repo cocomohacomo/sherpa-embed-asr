@@ -59,8 +59,10 @@ struct EngineOptionsNative {
    * decoded by them too, the surest (by language_route_margin) wins */
   std::string language{"ja"};
   std::string asr_languages{};
-  double language_route_logprob{-0.3};
-  double language_route_margin{0.1};
+  double language_route_logprob{-0.2};
+  double language_route_margin{0.08};
+  double language_route_min_logprob{-0.2}; /* the other language must be this sure itself */
+  double language_route_min_sec{2.0};       /* shorter finals stay with the main model */
   double asr_head_gap_sec{1.2};
   int punctuation{}; /* 0 off, 1 rule, 2 model (falls back to rule) */
   std::string punct_model{}; /* Phase 18 (CC0 alt: punct_ja_cv.tsv) */

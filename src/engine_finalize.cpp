@@ -51,7 +51,10 @@ void Engine::RouteLanguage(const float* audio, int32_t n, double main_lp, std::s
                            std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* wall_sec,
                            std::string* lang) {
   /* the main model sure of itself (mean token log-prob): no other decode */
-  if (main_lp >= impl_->opt.language_route_logprob || n < static_cast<int32_t>(0.8 * kSampleRate)) return;
+  /* short finals are mostly interjections the main model doubts (うわ -> WELL) */
+  if (main_lp >= impl_->opt.language_route_logprob ||
+      n < static_cast<int32_t>(impl_->opt.language_route_min_sec * kSampleRate))
+    return;
   const double lead = std::max(0.0, impl_->opt.asr_lead_pad_sec);
   double best = main_lp + impl_->opt.language_route_margin;
   for (const auto& L : impl_->langs) {
@@ -63,7 +66,7 @@ void Engine::RouteLanguage(const float* audio, int32_t n, double main_lp, std::s
                                &first, &lp, L.rec.get());
     *wall_sec += w;
     ++stats_language_decodes_;
-    if (lp > best && !TrimAscii(t).empty()) {
+    if (lp > best && lp >= impl_->opt.language_route_min_logprob && !TrimAscii(t).empty()) {
       best = lp;
       *text = std::move(t);
       if (char_times) char_times->swap(times);
