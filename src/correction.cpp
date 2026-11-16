@@ -713,9 +713,8 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
     if (!low.empty()) {
       CorrectionResult r;
       r.text = MarkSpans(plain, low);
-      /* no alternative: only where the ASR doubted itself (hosts can tell it
-       * from a suggestion: nothing to pick) */
-      r.options_json = "{\"kind\":\"doubt\"}";
+      /* no alternative: only where the ASR doubted itself. No options: a
+       * host tells it from a suggestion (which always has them) */
       out.push_back(base(std::move(r)));
     }
   }

@@ -173,12 +173,12 @@ typedef struct AsrEvent {
    *  correction_applied = 1: decided by the library (the audio was decoded
    *  again and LFM chose it with P >= correction_auto_prob, or only commas
    *  were dropped) — replace the final; transcript exports already have it.
-   *  0: a suggestion for the user to confirm; correction_options
-   *     {"kind":"doubt"} = no alternative, only 【】 around
+   *  0: a suggestion for the user to confirm; correction_options NULL =
+   *     no alternative (nothing to pick), only 【】 around
    *  doubtful spans when no alternative was heard). */
   int32_t correction_applied;
   double correction_prob;
-  const char* correction_options; /* JSON [{"text":..,"prob":..}], {"kind":"doubt"} or NULL */
+  const char* correction_options; /* JSON [{"text":..,"prob":..}] or NULL */
   /* ---- Multichannel input (appended; docs/MULTICHANNEL_PLAN.md) -------
    *  FINAL / SPEAKER / PARTIAL: the input channel (0 for single-channel
    *  input and input_mode=mix). */
