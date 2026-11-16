@@ -359,8 +359,10 @@ install(EXPORT sherpa_embed_asrTargets NAMESPACE sherpa_embed_asr::
 configure_package_config_file(cmake/sherpa_embed_asrConfig.cmake.in
   "${CMAKE_CURRENT_BINARY_DIR}/sherpa_embed_asrConfig.cmake"
   INSTALL_DESTINATION lib/cmake/sherpa_embed_asr)
+# The C ABI only grows (functions added, AsrEvent fields appended): a host
+# built for 0.14 runs on 0.16, so any newer version satisfies the request.
 write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/sherpa_embed_asrConfigVersion.cmake"
-  VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+  VERSION ${PROJECT_VERSION} COMPATIBILITY AnyNewerVersion)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sherpa_embed_asrConfig.cmake"
               "${CMAKE_CURRENT_BINARY_DIR}/sherpa_embed_asrConfigVersion.cmake"
         DESTINATION lib/cmake/sherpa_embed_asr)
