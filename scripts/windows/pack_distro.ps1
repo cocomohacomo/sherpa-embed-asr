@@ -181,7 +181,7 @@ if (-not $NoModels -and (Test-Path "$Out\bin\asr_optimize_model.exe") -and (Test
 # The packed bench must run the C++ engine from bin\ with the embedded Python
 # (no repo, no PATH, no copied DLLs). -B: no __pycache__ in the package.
 $smokeArgs = @("-B", "$Out\benchmark\smoke_engine.py", "--root", $Out, "--engine", "native")
-if (Test-Path "$Out\models\seibunka\kana_kanji.tsv") { $smokeArgs += "--expect-seibunka" }
+if (Test-Path "$Out\models\seibunka\kana_kanji.tsv") { $smokeArgs += "--expect-seibunka"; $smokeArgs += "--expect-textcore" }
 if ($NoModels) { $smokeArgs += "--load-only" }
 $env:SHERPA_EMBED_ASR_LIB = ""
 $prevEnc = [Console]::OutputEncoding

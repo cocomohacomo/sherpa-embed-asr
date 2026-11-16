@@ -203,7 +203,7 @@ SMOKE_PY="python3"
 [[ -x "$OUT/runtime/python/bin/python3" ]] && SMOKE_PY="$OUT/runtime/python/bin/python3"
 if [[ "$WITH_MODELS" == 1 ]]; then
   EXPECT=()
-  [[ -f "$OUT/models/seibunka/kana_kanji.tsv" ]] && EXPECT=(--expect-seibunka)
+  [[ -f "$OUT/models/seibunka/kana_kanji.tsv" ]] && EXPECT=(--expect-seibunka --expect-textcore)
   PYTHONDONTWRITEBYTECODE=1 SHERPA_EMBED_ASR_LIB= "$SMOKE_PY" -I -B "$OUT/benchmark/smoke_engine.py" \
     --root "$OUT" --engine native "${EXPECT[@]}" || { echo "smoke_engine failed on $OUT" >&2; exit 1; }
 fi

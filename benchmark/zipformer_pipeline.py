@@ -340,6 +340,9 @@ def apply_text_event(ev: dict, by_unix: dict) -> bool:
             seg.raw_text = seg.text
         seg.text = str(ev.get("text") or "")
         edits = ev.get("edits") or {}
+        # homophone choices still pending in this final (docs/HOMOPHONE.md); a
+        # later event for the same final (the user's pick, the re-estimate) replaces them
+        seg.choices = list(ev.get("choices") or edits.get("choices") or [])
         for e in edits.get("suggestions", []) or []:
             seg.suggestions.append({"kind": "seibunka", "from": e.get("from"), "to": e.get("to")})
         return True
@@ -1463,10 +1466,61 @@ class ZipformerRealtimePipeline:
                     seg.text = text
                     seg.edited = True
                     seg.suggestions = []  # the user decided
+                    seg.choices = []      # their places no longer match the text
             self.relabel_rev += 1  # the live screen fetches the transcript again
         state = self.hotwords()
         state["added"] = added
         return state
+
+    def choose_homophone(self, choice_id: int, text: str) -> dict[str, Any]:
+        """The user's pick for a pending same-reading choice (docs/HOMOPHONE.md).
+        The engine changes that final and decides what the pick now settles
+        elsewhere; every changed final comes back as a "normalized" event and
+        is applied to the shown segments (live, running file, finished file)."""
+        engine = self._feedback_engine("choose_homophone")
+        text = str(text or "").strip()
+        if not text:
+            raise RuntimeError("空の表記は選べません。")
+        seen: list[dict] = []
+        prev = engine.on_event
+
+        def tap(ev: dict) -> None:  # finals of a running session keep flowing to their handler
+            if ev.get("type") == "normalized":
+                seen.append(ev)
+            if prev is not None:
+                prev(ev)
+
+        engine.on_event = tap
+        try:
+            changed = int(engine.choose_homophone(int(choice_id), text))
+        finally:
+            engine.on_event = prev
+        auto = 0
+        with self._live_lock:
+            pools = [[x[0] for x in self._live_track], [x[0] for x in self._file_track or []]]
+            if self._last_file is not None:
+                pools.append(list(self._last_file["raw"]))
+            for ev in seen:
+                key = ev.get("t0_unix")
+                if key is None:
+                    continue
+                key = round(float(key), 3)
+                auto += 1 if (ev.get("edits") or {}).get("by") == "auto" else 0
+                for pool in pools:
+                    for seg in pool:
+                        if seg.unix_t0 is not None and round(seg.unix_t0, 3) == key:
+                            if seg.raw_text is None:
+                                seg.raw_text = seg.text
+                            seg.text = str(ev.get("text") or "")
+                            seg.choices = list(ev.get("choices") or [])
+            # the pick itself may leave the text as it was (the current spelling chosen):
+            # no event then, but the choice is settled — drop it from the shown segments
+            for pool in pools:
+                for seg in pool:
+                    if seg.choices:
+                        seg.choices = [c for c in seg.choices if int(c.get("id", -1)) != int(choice_id)]
+            self.relabel_rev += 1
+        return {"ok": True, "changed": changed, "auto": auto}
 
     def set_hotwords(self, terms: list[str]) -> dict[str, Any]:
         engine = self._feedback_engine("set_hotwords")

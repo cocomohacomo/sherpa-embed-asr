@@ -689,6 +689,52 @@ function suggestedTerm(x, raw) {
   const mid = to.slice(i, to.length - j).replace(/^[、。？！\s]+|[、。？！\s]+$/g, "");
   return mid.length >= 2 && mid.length <= 12 ? mid : "";
 }
+// Same-reading spellings the engine is not sure of (docs/HOMOPHONE.md): the
+// text with [原価/喧嘩/other] where a choice is pending. One click picks; the
+// engine then decides what that pick settles in the rest of the transcript.
+function choiceNode(c) {
+  const box = el("span", {class: "homo", title: `読み「${c.reading}」の表記を選べます（選ぶと、同じ読みのほかの箇所も推定し直します）`});
+  box.append("[");
+  (c.options || []).forEach((o, i) => {
+    if (i) box.append("/");
+    box.append(el("button", {type: "button", class: "homo-opt" + (o.text === c.current ? " current" : ""),
+      "data-homo": String(c.id), "data-text": o.text,
+      title: `${Math.round((o.p || 0) * 100)}%` + (o.text === c.current ? "（いまの表記）" : "")}, o.text));
+  });
+  box.append("/");
+  box.append(el("button", {type: "button", class: "homo-opt other", "data-homo": String(c.id), "data-other": "1",
+    title: "候補に無い表記を入力します"}, "other"));
+  box.append("]");
+  return box;
+}
+// [text nodes and choice widgets] for one final's text; null when the places do not fit the text.
+function textWithChoices(text, choices) {
+  const list = (choices || []).slice().sort((a, b) => a.at - b.at);
+  const out = [];
+  let pos = 0;
+  for (const c of list) {
+    if (c.at < pos || text.substr(c.at, c.len) !== c.current) return null;
+    if (c.at > pos) out.push(text.slice(pos, c.at));
+    out.push(choiceNode(c));
+    pos = c.at + c.len;
+  }
+  if (pos < text.length) out.push(text.slice(pos));
+  return out;
+}
+// The row's text as nodes: plain, or by finals with their pending choices (正文 only).
+function textNodes(s, textMode, text) {
+  if (textMode === "raw") return [text];
+  const finals = s.parts && s.parts.length ? s.parts : [s];
+  if (!finals.some((p) => (p.choices || []).length)) return [text];
+  const out = [];
+  for (const p of finals) {
+    const t = shownText(p, textMode) || "";
+    const nodes = textWithChoices(t, p.choices);
+    if (nodes === null) return [text]; // stale places: the plain text
+    out.push(...nodes);
+  }
+  return out;
+}
 // Suggestion lists the user opened, by line (kept across redraws).
 const openSuggestions = new Set();
 // The line's text, then its marks in one piece that never wraps on its own
@@ -704,7 +750,7 @@ function textParts(s, textMode, extras = [], key = "") {
   } else {
     const edited = s.edited || (s.parts || []).some((p) => p.edited);
     const tip = [textMode !== "raw" && raw !== text ? "原文: " + raw : "", "ダブルクリックで直せます（直した語は用語に追加）"].filter(Boolean).join("\n");
-    out.push(el("span", {class: "txt" + (edited ? " edited" : ""), title: tip}, text));
+    out.push(el("span", {class: "txt" + (edited ? " edited" : ""), title: tip}, ...textNodes(s, textMode, text)));
   }
   const tail = el("span", {class: "seg-tail"},
     el("button", {type: "button", class: "edit-btn", title: "この文を直す（直した語は用語に追加）", "aria-label": "この文を直す"}, "✎"));
@@ -825,21 +871,48 @@ function turnLine(t, open, textMode, boxId) {
     ...textParts(t, textMode, [t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
       parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null], spanKey(t0, t1)));
 }
-function fillTranscript(box, segments, turns, mode, openFrom) {
+// partial: the text still being heard (file preview) — one more line at the
+// newest end, inside the same redraw so the scroll position is kept.
+function fillTranscript(box, segments, turns, mode, openFrom, partial) {
   if (box.dataset.editing === "1") {
-    box._pending = [segments, turns, mode, openFrom]; // shown after the edit
+    box._pending = [segments, turns, mode, openFrom, partial]; // shown after the edit
     return;
   }
   const target = box.id === "live-transcript" ? "live" : "file";
   const newest = orders[target] === "newest";
   const atEdge = newest ? box.scrollTop < 40 : box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  // Away from the edge the reader is reading: keep the line at the top of the
+  // view where it is (new lines above it must not push it down, a line whose
+  // text grew must not shift the ones below).
+  let anchor = null;
+  if (!atEdge) {
+    const top = box.getBoundingClientRect().top;
+    for (const row of box.querySelectorAll(".seg[data-t0]")) {
+      const r = row.getBoundingClientRect();
+      if (r.bottom > top + 1) { anchor = {t0: row.dataset.t0, offset: r.top - top}; break; }
+    }
+  }
   const textMode = textModes[target];
   const lines = mode === "turns"
     ? turns.map((t, i) => turnLine(t, openFrom !== null && i >= openFrom, textMode, box.id + ":turns"))
     : segments.map((s) => segmentLine(s, textMode, box.id + ":segs"));
+  if (partial) {
+    lines.push(el("div", {class: "seg open partial"},
+      el("span", {class: "time"}, "…"), el("span", {class: "spk"}, "途中"), partial));
+  }
   if (newest) lines.reverse(); // the latest line on top: no scrolling to follow a meeting
   box.replaceChildren(...(lines.length ? lines : [el("span", {class: "muted"}, "文字は出ませんでした。")]));
-  if (atEdge) box.scrollTop = newest ? 0 : box.scrollHeight;
+  if (atEdge) { box.scrollTop = newest ? 0 : box.scrollHeight; return; }
+  if (!anchor) return;
+  // the same line (a turn that grew keeps its start), else the nearest earlier one
+  let row = null;
+  const want = Number(anchor.t0);
+  for (const r of box.querySelectorAll(".seg[data-t0]")) {
+    const t = Number(r.dataset.t0);
+    if (Math.abs(t - want) < 0.005) { row = r; break; }
+    if (t <= want && (!row || t > Number(row.dataset.t0))) row = r;
+  }
+  if (row) box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - anchor.offset;
 }
 // Transcript order per tab (newest first by default; remembered in this browser).
 const orders = {file: "newest", live: "newest"};
@@ -866,6 +939,27 @@ document.querySelectorAll(".order").forEach((group) => {
     box.scrollTop = orders[target] === "newest" ? 0 : box.scrollHeight;
   });
 });
+// Right pane: status on top, then one of 設定 / 表示 / 話者 at a time, so the
+// pane fits the window and only the transcript scrolls.
+const sideTabs = {file: "settings", live: "settings"};
+function showSide(target, name) {
+  sideTabs[target] = name;
+  const tab = $("tab-" + target);
+  tab.querySelectorAll(".side-tabs button").forEach((b) => {
+    const on = b.dataset.side === name;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  // its own class: "hidden" on these panels belongs to other rules (speaker tools off without diarization)
+  tab.querySelectorAll("[data-side-panel]").forEach((p) => p.classList.toggle("side-off", p.dataset.sidePanel !== name));
+}
+document.querySelectorAll(".side-tabs").forEach((group) => {
+  group.addEventListener("click", (event) => {
+    const b = event.target.closest("button");
+    if (b) showSide(group.dataset.target, b.dataset.side);
+  });
+  showSide(group.dataset.target, sideTabs[group.dataset.target]);
+});
 function bindTranscriptClicks(id) {
   const box = $(id);
   if (!box || box.dataset.vpBound) return;
@@ -880,11 +974,14 @@ function bindTranscriptClicks(id) {
     patchPickBars();
     patchVoiceprint();
     refreshSpeakers();
+    showSide(id === "live-transcript" ? "live" : "file", "speaker"); // the line was clicked to fix its speaker
   };
   box.addEventListener("click", (event) => {
     if (event.target.closest(".editor")) return;
     const take = event.target.closest("[data-hw]");
     if (take) { event.stopPropagation(); hotwordAdd([take.dataset.hw]); return; }
+    const homo = event.target.closest("[data-homo]");
+    if (homo) { event.stopPropagation(); chooseHomophone(homo); return; }
     const toggle = event.target.closest(".sugg-toggle");
     if (toggle) {
       event.stopPropagation();
@@ -907,6 +1004,7 @@ function bindTranscriptClicks(id) {
   });
   box.addEventListener("dblclick", (event) => {
     if (event.target.closest(".editor")) return;
+    if (event.target.closest(".homo")) return; // a pick, not an edit
     const txt = event.target.closest(".txt");
     if (txt) { event.preventDefault(); startEdit(box, txt.closest(".seg")); }
   });
@@ -1326,6 +1424,18 @@ async function refreshSpeakers() {
   } catch (e) { fbSpeakers = []; }
   patchFeedback();
 }
+async function chooseHomophone(button) {
+  let text = button.dataset.text || "";
+  if (button.dataset.other) {
+    text = (window.prompt("表記を入力してください（候補に無い表記）", "") || "").trim();
+    if (!text) return;
+  }
+  try {
+    const r = await post("/api/homophone/choose", {id: Number(button.dataset.homo), text});
+    afterFeedback(r, r.auto ? `「${text}」にしました。同じ読みの ${r.auto} か所も自動で確定しました。` : `「${text}」にしました。`);
+    if (r.auto) showNotice(`「${text}」を選んだ結果、ほか ${r.auto} か所も確定しました。`);
+  } catch (error) { showError(error); }
+}
 function afterFeedback(r, message) {
   if (r && r.speakers) fbSpeakers = r.speakers;
   if (r && r.file) applyVoiceprintFile(r);
@@ -1653,16 +1763,9 @@ function renderFilePreview(job) {
   const partial = job.partial_text || "";
   const box = $("file-transcript");
   if (views.file === "turns") {
-    fillTranscript(box, segs, turns, "turns", turns.length ? turns.length - 1 : null);
+    fillTranscript(box, segs, turns, "turns", turns.length ? turns.length - 1 : null, partial);
   } else {
-    fillTranscript(box, segs, turns, "segments", null);
-  }
-  if (partial) {
-    box.appendChild(el("div", {class: "seg open"},
-      el("span", {class: "time"}, "…"),
-      el("span", {class: "spk"}, "途中"),
-      partial));
-    box.scrollTop = box.scrollHeight;
+    fillTranscript(box, segs, turns, "segments", null, partial);
   }
   const n = segs.length;
   const pos = job.duration_seconds

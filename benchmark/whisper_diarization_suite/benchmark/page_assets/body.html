@@ -65,7 +65,7 @@
       <h2>テキスト処理（プロセス内）</h2>
       <p class="muted">確定した文のあとに、裏のスレッド（最低優先度）で動きます。認識の速さは変わりません。切り替えるとモデルを読み直します。</p>
       <label class="row tp-row"><input id="tp-seibunka" type="checkbox">
-        <span><b>正文化</b>（既定 ON）— 意味のないフィラーを除き、読みが同じで一般的な漢字表記にそろえます。言い換え・語の追加・削除はしません。文字 n-gram（3.6 MB）で判定し、LFM は不要です。</span></label>
+        <span><b>正文化</b>（既定 ON）— 意味のないフィラーを除き、読みが同じで一般的な漢字表記にそろえます。同音異義語で迷う箇所は、文字起こしに <code>[内輪/団扇/other]</code> と出るので、クリックで選べます（選ぶと、同じ読みのほかの箇所も推定し直して確定します）。言い換え・語の追加・削除はしません。文字 n-gram（3.6 MB）で判定し、LFM は不要です。</span></label>
       <label class="row tp-row"><input id="tp-correction" type="checkbox">
         <span><b>文脈補正</b>（既定 ON）— 怪しい確定をビームサーチで聞き直し、文字 n-gram と ASR の確信度で選びます（LFM 不要）。決めきれないものは提案として表示します。</span></label>
       <label class="row tp-row"><input id="tp-session" type="checkbox">
@@ -113,7 +113,7 @@
     </div>
   </section>
 
-  <section id="tab-file" class="tab">
+  <section id="tab-file" class="tab fit">
     <div class="columns">
       <div class="pane-left">
         <div class="panel transcript-panel">
@@ -134,7 +134,13 @@
             </details>
           </div>
         </div>
-        <div class="panel">
+        <div class="side-tabs" data-target="file" role="tablist" aria-label="右の操作">
+          <button type="button" data-side="settings" role="tab">設定</button>
+          <button type="button" data-side="terms" role="tab">用語</button>
+          <button type="button" data-side="view" role="tab">表示と保存</button>
+          <button type="button" data-side="speaker" role="tab">話者</button>
+        </div>
+        <div class="panel" data-side-panel="settings">
           <h2>設定</h2>
           <div id="drop" class="drop">ここに音声ファイル（WAV / FLAC / OGG / MP3 / AIFF など・任意サンプリングレート）をドロップ、または
             <input id="file-input" type="file" accept=".wav,.flac,.ogg,.oga,.opus,.mp3,.m4a,.mp4,.aac,.aiff,.aif,.caf,.w64,audio/*"></div>
@@ -143,15 +149,6 @@
             <button id="file-pause" disabled title="続きは「再開」で">一時停止</button>
             <button id="file-stop" disabled title="ここまでの結果を残して終える">停止</button>
             <button id="file-cancel" disabled title="結果を残さずに取り消す">キャンセル</button>
-          </div>
-          <div class="hw-panel" style="margin-top:10px">
-            <h3 style="margin:0 0 6px">用語（その場で追加）</h3>
-            <div class="row">
-              <input class="hw-input" placeholder="例: 落石、ヤンバルクイナ" autocomplete="off" aria-label="追加する用語">
-              <button type="button" class="hw-add">追加</button>
-            </div>
-            <div class="hw-list chips" style="margin-top:6px"></div>
-            <p class="hw-status muted" style="margin:6px 0 0" aria-live="polite">足した語は、処理中なら次の確定から効きます（リアルタイムと共通）。</p>
           </div>
           <details id="file-relabel-box" style="margin-top:10px">
             <summary class="muted">話者数の振り直し（クラスタ。声紋の名前付けとは別）</summary>
@@ -167,7 +164,16 @@
             <button id="file-clear" type="button">文字起こし結果を削除</button>
           </div>
         </div>
-        <div class="panel">
+        <div class="panel hw-panel" data-side-panel="terms">
+          <h2>用語（その場で追加）</h2>
+          <div class="row">
+            <input class="hw-input" placeholder="例: 落石、ヤンバルクイナ" autocomplete="off" aria-label="追加する用語">
+            <button type="button" class="hw-add">追加</button>
+          </div>
+          <div class="hw-list chips" style="margin-top:6px"></div>
+          <p class="hw-status muted" style="margin:6px 0 0" aria-live="polite">足した語は、処理中なら次の確定から効きます（リアルタイムと共通）。</p>
+        </div>
+        <div class="panel" data-side-panel="view">
           <h2>表示と保存</h2>
           <div class="row"><span class="view" data-target="file"><button data-mode="turns" class="on">発話（話者ごと）</button><button data-mode="segments">区間</button></span>
             <span class="textmode" data-target="file" title="正文 = 正文化・補正のあと / 原文 = 認識したまま"><button data-mode="normalized" class="on">正文</button><button data-mode="raw">原文</button></span></div>
@@ -178,7 +184,7 @@
             <button id="file-dl-srt" type="button">SRT 保存</button></div>
           <div class="turn-settings-slot"></div>
         </div>
-        <div id="file-vp-slot" class="panel pick-bar">
+        <div id="file-vp-slot" class="panel pick-bar" data-side-panel="speaker">
           <h2>話者を直す</h2>
           <p class="pick-status muted">文字起こしの行をクリックすると、その行の話者を直せます。直した結果は、その後の自動の振り直しでも保たれます。</p>
           <div class="fb-actions">
@@ -209,7 +215,7 @@
     </div>
   </section>
 
-  <section id="tab-live" class="tab">
+  <section id="tab-live" class="tab fit">
     <div class="columns">
       <div class="pane-left">
         <div class="panel transcript-panel">
@@ -232,7 +238,13 @@
           <div id="live-verdict"></div>
           <div id="live-recording" class="row"></div>
         </div>
-        <div class="panel">
+        <div class="side-tabs" data-target="live" role="tablist" aria-label="右の操作">
+          <button type="button" data-side="settings" role="tab">設定</button>
+          <button type="button" data-side="terms" role="tab">用語</button>
+          <button type="button" data-side="view" role="tab">表示</button>
+          <button type="button" data-side="speaker" role="tab">話者</button>
+        </div>
+        <div class="panel" data-side-panel="settings">
           <h2>設定</h2>
           <div class="row">
             <select id="mic-device"><option value="">既定のマイク</option></select>
@@ -245,27 +257,27 @@
             <button id="live-pause" disabled>一時停止</button>
             <button id="live-stop" disabled>停止</button>
           </div>
-          <div class="hw-panel" style="margin-top:10px">
-            <h3 style="margin:0 0 6px">用語（その場で追加）</h3>
-            <div class="row">
-              <input class="hw-input" placeholder="例: 落石、ヤンバルクイナ" autocomplete="off" aria-label="追加する用語">
-              <button type="button" class="hw-add">追加</button>
-            </div>
-            <div class="hw-list chips" style="margin-top:6px"></div>
-            <p class="hw-status muted" style="margin:6px 0 0" aria-live="polite">誤認識された語を足すと、次の確定から効きます。「環境」タブの辞書も引き続き効きます。</p>
-          </div>
           <div class="row" style="margin-top:10px">
             <button id="live-clear" type="button">文字起こし結果を削除</button>
           </div>
         </div>
-        <div class="panel">
+        <div class="panel hw-panel" data-side-panel="terms">
+          <h2>用語（その場で追加）</h2>
+          <div class="row">
+            <input class="hw-input" placeholder="例: 落石、ヤンバルクイナ" autocomplete="off" aria-label="追加する用語">
+            <button type="button" class="hw-add">追加</button>
+          </div>
+          <div class="hw-list chips" style="margin-top:6px"></div>
+          <p class="hw-status muted" style="margin:6px 0 0" aria-live="polite">誤認識された語を足すと、次の確定から効きます。「環境」タブの辞書も引き続き効きます。</p>
+        </div>
+        <div class="panel" data-side-panel="view">
           <h2>表示</h2>
           <div class="row"><span class="view" data-target="live"><button data-mode="turns" class="on">発話（話者ごと）</button><button data-mode="segments">区間</button></span>
             <span class="textmode" data-target="live" title="正文 = 正文化・補正のあと / 原文 = 認識したまま"><button data-mode="normalized" class="on">正文</button><button data-mode="raw">原文</button></span></div>
           <div class="muted" style="margin-top:6px"><span class="turn-summary"></span>枠線付きはまだ伸びる発話。</div>
           <div class="turn-settings-slot"></div>
         </div>
-        <div id="live-vp-slot" class="panel pick-bar">
+        <div id="live-vp-slot" class="panel pick-bar" data-side-panel="speaker">
           <h2>話者を直す</h2>
           <p class="pick-status muted">文字起こしの行をクリックすると、その行の話者を直せます。直した結果は、その後の自動の振り直しでも保たれます。</p>
           <div class="fb-actions">
