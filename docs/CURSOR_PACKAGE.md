@@ -1,14 +1,21 @@
 # 配布パッケージ作成の指示（Cursor エージェント用、Windows 実機）
 
-この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は main の 0.14.0
-（複数チャンネル入力、LLM インターフェース /2、ダウンサイジング。[DOWNSIZING.md](DOWNSIZING.md)）。
+この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は main の **0.15.0**。
+
+0.14.0 からの変更（詳細は [DISTRIBUTION.md](DISTRIBUTION.md)「0.15.0 の変更」）:
+
+- 配布物のかな漢字表をエンジンが読む部分だけに刈り込み（10.5 → 7.1 MB。ビルド中に元の表と照合する。[DOWNSIZING.md](DOWNSIZING.md) §6）
+- イベントの時刻が `flush` / `reset` をまたいで続く（`continuous_time`）。新しい会議は `reset_diarization` から 0
+- 同音異義語の選択肢 `[内輪/うちわ/団扇/other]`（[HOMOPHONE.md](HOMOPHONE.md)）、認識器なしで使えるテキストコア（`asr_text_*`）
+- 句読点の前後の処理（`punct_tidy`、[POSTPROCESS.md](POSTPROCESS.md)）、学ぶ用語の補完と強さ
+- ベンチアプリ: 選択肢の表示、スクロール位置の保持、1 画面のレイアウト（右ペインのタブ）
 
 ---
 
 ## Cursor に貼るプロンプト
 
 ```text
-あなたは Windows 実機（D:\DX\sherpa-embed-asr）で sherpa-embed-asr 0.14.0 の配布パッケージを作り、検証して報告するエージェントです。
+あなたは Windows 実機（D:\DX\sherpa-embed-asr）で sherpa-embed-asr 0.15.0 の配布パッケージを作り、検証して報告するエージェントです。
 docs\CURSOR_PACKAGE.md の「手順」を上から順に実行してください。
 
 約束事:
@@ -18,7 +25,7 @@ docs\CURSOR_PACKAGE.md の「手順」を上から順に実行してください
 - シェルは PowerShell。長い処理は完了まで待ち、手順を並行させない。
 - 足りないツールは勝手にインストールしない（報告に書く）。LFM（-WithLfm）は使わない。
 - 最後に docs\real_machine\PACKAGE_<yyyymmdd>_<PC名>.md を報告テンプレートどおりに作り、
-  ブランチ claude/modest-hypatia-939e4o にコミットして push する。main へのマージはしない。
+  新しいブランチ package-report-<yyyymmdd>-<PC名> にコミットして push する。main へのマージはしない（ユーザーの指示があるときだけ）。
 - zip 本体はコミットしない（大きい）。パスと大きさと sha256 だけ報告に書く。
 ```
 
@@ -31,12 +38,15 @@ docs\CURSOR_PACKAGE.md の「手順」を上から順に実行してください
 ```powershell
 cd D:\DX\sherpa-embed-asr
 git fetch origin
-git checkout claude/modest-hypatia-939e4o
-git pull origin claude/modest-hypatia-939e4o
-git log --oneline -3          # main と同じ内容（0.14.0）であること
+git checkout main
+git pull --ff-only origin main
+git log --oneline -3                                   # 先頭が "Merge release/0.15.0 ..." であること
+Select-String -Path CMakeLists.txt -Pattern "project\(sherpa_embed_asr VERSION"   # 0.15.0
 New-Item -ItemType Directory -Force benchmark_out\package\logs | Out-Null
 $PY = "C:\py311\python.exe"   # 無ければ python
 ```
+
+作業ツリーに変更があるとき（`git status --short`）は、報告に書き、`git stash` はせずそのまま続ける（パッケージは作業ツリーから作られる）。
 
 前提の確認（足りなければ報告に書く）:
 
@@ -57,11 +67,12 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 
 確認: 次のファイルがある。
 
-- `models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01\decoder-epoch-99-avg-1.int8.onnx`（0.14.0 から既定。約 3 MB）
+- `models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01\decoder-epoch-99-avg-1.int8.onnx`（約 3 MB）
 - `models\campplus_split\campplus_trunk.onnx` と `campplus_head.onnx`
-- `models\seibunka\kana_kanji.tsv`
+- `models\seibunka\kana_kanji.tsv`（約 10.5 MB。元の表。パッケージにはビルド中に刈り込んだ版が入る）
 
 `campplus_split` が無いときは報告に書く（パッケージには分割前の CAM++ が代わりに入る）。
+`kana_kanji.tsv` が無いと、パッケージは正文化・同音異義の選択肢が動かない（警告 `kana-kanji table missing`）ので、必ず取得する。
 
 ### 2. パッケージ作成（LFM なし、既定）
 
@@ -69,29 +80,34 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 .\scripts\windows\pack_distro.ps1 -NoFetch 2>&1 | Tee-Object benchmark_out\package\logs\2.log
 ```
 
-成功の条件（ログの最後）:
+成功の条件（ログの途中と最後）:
 
-- `optimized: ...encoder-epoch-99-avg-1.int8.onnx.opt`（エンコーダの事前最適化。`warning: encoder not optimized` が出たら報告に書く。パッケージは元のモデルで作られる）
-- `engine smoke: {... "ok": true ... "seibunka": true ...}`
-- `bundle: OK`
-- `dist\sherpa-embed-asr-0.14.0-windows-x64.zip` と `.sha256` ができる
+- `kana_kanji_check: ... 0 differ ... identical`（刈り込んだ表がエンジンで元の表と同じに読める。`prune_kana_kanji.py` の「247646 → 186905 readings, 10.5 → 7.1 MB」も出る）
+- `optimized: ...encoder-epoch-99-avg-1.int8.onnx.opt`（`warning: encoder not optimized` が出たら報告に書く。パッケージは元のモデルで作られる）
+- `engine smoke: {... "textcore": {"ok": true, ...} ... "seibunka": true ... "ok": true}`
+  （`textcore.text` が「もう何度も夫婦喧嘩して、どうするんだ。」、`textcore.marked` が「あおぐね、[内輪/うちわ/団扇/other]で。」）
+- `bundle: OK`、版が `0.15.0`
+- `dist\sherpa-embed-asr-0.15.0-windows-x64.zip` と `.sha256` ができる
 
 報告に書くこと:
 
-- zip の大きさ（`(Get-Item dist\sherpa-embed-asr-0.14.0-windows-x64.zip).Length`）と sha256
+- zip の大きさ（`(Get-Item dist\sherpa-embed-asr-0.15.0-windows-x64.zip).Length`）と sha256
 - 展開前フォルダ `dist\sherpa-embed-asr` の大きさ
-- 前回（r3、0.13.0-phase19）は 288,628,685 bytes。LFM なし・int8 デコーダ・CAM++ 1 つ・sherpa-onnx wheel なしで小さくなる見込み
+- 前回（0.14.0）の値と比べる。かな漢字表が約 3.4 MB 小さい（zip で約 1 MB）。Linux 版（参考）: 展開後 254 MB、tar.gz 173 MB
 
 ### 3. 中身の確認
 
 ```powershell
 $D = "dist\sherpa-embed-asr"
-Get-ChildItem $D\bin -Name                 # sherpa_embed_asr.dll, sherpa-onnx-c-api.dll, onnxruntime.dll, VC++ ランタイム, exe 3 つ
+Get-ChildItem $D\bin -Name                 # sherpa_embed_asr.dll, sherpa-onnx-c-api.dll, onnxruntime.dll, VC++ ランタイム, exe（asr_demo_file など）
 Test-Path $D\bin\llama.dll                 # False（LFM なし）
 Test-Path $D\models\lfm                    # False
+(Get-Item $D\models\seibunka\kana_kanji.tsv).Length    # 約 7.1 MB（7,118,126 bytes 前後）。10 MB を超えたら刈り込みが効いていない
 Get-ChildItem $D\models -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
-Get-ChildItem $D\docs -Name                # CONFIG.md, MULTICHANNEL_PLAN.md, USER_EVAL.md, LLM_INTERFACE.md, DOWNSIZING.md など
+Get-ChildItem $D\docs -Name                # HOMOPHONE.md, POSTPROCESS.md, CONFIG.md, ENGINE.md, DISTRIBUTION.md, MULTICHANNEL_PLAN.md, USER_EVAL.md など
 Test-Path $D\scripts\eval_user_recordings.py
+Test-Path $D\python\Lib\site-packages\sherpa_embed_asr\textcore.py   # 埋め込み Python のある場所に応じて探す（無ければ $D\python\ の下を検索）
+Test-Path $D\csharp\SherpaEmbedAsr\AsrTextCore.cs
 & $D\python\python.exe -c "import sherpa_onnx" 2>&1   # ModuleNotFoundError になること（wheel を同梱しない）
 ```
 
@@ -99,15 +115,16 @@ Test-Path $D\scripts\eval_user_recordings.py
 
 - `models\` に分割前の `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` が無く、`campplus_split\` がある
 - ASR のデコーダは `decoder-epoch-99-avg-1.int8.onnx`（fp32 の `decoder-epoch-99-avg-1.onnx` は無い）
+- `HOMOPHONE.md` と `POSTPROCESS.md` が `docs\` にある
 
 ### 4. 別フォルダに展開して動作確認
 
 リポジトリと無関係の場所で、PATH や環境変数なしに動くことを確かめる。
 
 ```powershell
-$X = "C:\tmp\sea_pkg_014"
+$X = "C:\tmp\sea_pkg_015"
 if (Test-Path $X) { Remove-Item -Recurse -Force $X }
-Expand-Archive dist\sherpa-embed-asr-0.14.0-windows-x64.zip -DestinationPath $X
+Expand-Archive dist\sherpa-embed-asr-0.15.0-windows-x64.zip -DestinationPath $X
 $P = Join-Path $X "sherpa-embed-asr"
 & $P\bin\asr_bundle_check.exe 2>&1 | Tee-Object benchmark_out\package\logs\4.log
 & $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0" 2>&1 |
@@ -120,6 +137,56 @@ LLM インターフェース /2 の確認（`llm_context` に `t0_unix`・`chann
 & $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0;llm_context=1" 2>&1 |
     Select-String "llm-context/2" | Select-Object -First 1 | Tee-Object -Append benchmark_out\package\logs\4.log
 ```
+
+テキストコア（認識器なし）と同音異義の選択（埋め込み Python から）:
+
+```powershell
+$env:SHERPA_EMBED_ASR_ROOT = $P
+& $P\python\python.exe -c @"
+import sys; sys.path.insert(0, r'$P\python')
+from sherpa_embed_asr.textcore import TextCore
+with TextCore(r'$P') as c:
+    a = c.normalize('もう何度も夫婦げんかして、どうするんだ。')
+    print(a['text'])                                   # 夫婦喧嘩（複合語で決まる。質問は出ない）
+    b = c.normalize('あおぐね、うちわで。')
+    print(b['marked'])                                 # あおぐね、[内輪/うちわ/団扇/other]で。
+    for u in c.choose(b['choices'][0]['id'], '団扇'): print(u['by'], u['text'])   # user あおぐね、団扇で。
+    print(c.mask_probs('夫婦', ['原価','喧嘩'], 'して'))   # 喧嘩が 0.99 以上
+"@ 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
+```
+
+句読点の前後の処理と数字（`punct_tidy`）の確認 — 小数点が 15 にならないこと:
+
+```powershell
+& $P\python\python.exe -c @"
+import sys; sys.path.insert(0, r'$P\python')
+from sherpa_embed_asr.textpost import convert_numerals as n
+print(n('厚さ一．五cm'), n('三十分後に十分注意'), n('二日酔いの第一四半期'))   # 厚さ1.5cm 30分後に十分注意 二日酔いの第一四半期
+"@ 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
+```
+
+イベント時刻の軸（`continuous_time`）の確認 — 同じ音声を 2 回続けて流すと、2 本目の時刻が 1 本目の長さだけ後ろになる。
+パッケージ内の WAV（`mic_clip_5s.wav` は無音に近く final が出ない）ではなく、リポジトリの会議用フィクスチャの先頭 20 秒を使う:
+
+```powershell
+& $P\python\python.exe -c @"
+import sys; sys.path.insert(0, r'$P\python')
+from sherpa_embed_asr.native_engine import NativeStreamingAsr
+from sherpa_embed_asr.pipeline import AsrHarnessConfig
+from sherpa_embed_asr.audio_io import read_wav_mono
+from pathlib import Path
+R = Path(r'D:\DX\sherpa-embed-asr')
+cfg = AsrHarnessConfig.from_json(Path(r'$P') / 'configs/asr_default.json').resolve(Path(r'$P')); cfg.emit_partials = False
+ev = []
+e = NativeStreamingAsr(cfg, on_event=ev.append, root=Path(r'$P'), continuous_time=True); e.init()
+pcm = read_wav_mono(R / 'testdata/fixtures/ja_meeting_synth_16k.wav', 16000)[:16000 * 20]
+for _ in range(2): e.push_pcm(pcm); e.flush()
+e.close()
+print([round(x['t0'], 2) for x in ev if x['type'] == 'final'])
+"@ 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
+```
+
+期待: `[0.0, 20.0]`（2 つ目の final の `t0` が 1 本目の長さ 20 秒だけ後ろ。`continuous_time=False` なら両方 0.0 になる）。
 
 複数チャンネル入力の確認（2 チャンネルの WAV を作り、話者がマイクごとに分かれること）:
 
@@ -148,31 +215,51 @@ cd $P
 
 ブラウザで次を確認し、結果を報告に書く（スクリーンショットは不要。言葉で）。
 
-1. 環境タブの「動作条件」に失敗（赤）が無い。sherpa-onnx が「なし」でも失敗にならないこと
-2. テキスト処理の欄に「複数チャンネルの入力」（自動 / 話者ごとのマイク / 混合）がある
-3. ファイルタブで `C:\tmp\mc_test.wav` を文字起こし → 話者が「マイク 1」「マイク 2」、
-   注意書きに「2 チャンネルを話者ごとのマイクとして文字起こししました」（自動判定が mix を選んだ場合は「混合しました」でもよい。どちらだったか書く）
-4. 「話者を直す」で名前を付けると表示が変わる。「移す」「まとめる」が出ない
-5. 確定文の末尾の印（✎、提案 N、（重なり））が、文の最後の行で改行されずに並ぶ
-6. `testdata\fixtures\mic_clip_5s.wav`（1 チャンネル）は従来どおり（spk_0 など、「移す」「まとめる」が出る）
+**画面のレイアウト（0.15.0 の新規）**
 
-7. 起動時にコンソール（黒い画面）が出ない。ブラウザのタブを ✗ で閉じると、数秒（約 6 秒）でアプリが終わる（タスクマネージャーで pythonw.exe が消える）。再読み込み（F5）では終わらない
-8. 設定タブでテキスト処理（例: 正文化 OFF）と会議中の用語を変えて終了し、もう一度起動すると同じ設定で始まる。
-   `%LOCALAPPDATA%\sherpa-embed-asr\` に `settings.json` がある
-9. ファイルタブで文字起こしした行の **▶** で、その区間の音声が流れる（■ で止まる）。リアルタイムでも確定した行の ▶ で流れる
-10. 声紋タブで「ファイルから事前登録」→「声紋を保存」。`%LOCALAPPDATA%\sherpa-embed-asr\voiceprints.oed` の先頭 8 バイトが `SEAVPE01` で、
+1. ファイルタブとリアルタイムタブで、**ページ全体が縦にスクロールしない**。左の文字起こしの箱だけがスクロールする。
+   右ペインは上に「処理状況」、その下に **設定 / 用語 / 表示（と保存） / 話者** のタブがあり、タブを切り替えても右ペインがはみ出さない。
+   ウィンドウの高さを 600 px 程度まで縮めても右ペインが収まる（収まらないときはその旨を書く）
+2. 文字起こしの行をクリックすると、右ペインが自動で「話者」タブになる
+3. 幅を 900 px 以下に縮めると 1 カラムになり、ページ全体がスクロールする
+4. **スクロール位置**: 長めのファイル（`testdata\fixtures` の長い WAV。無ければ `ja_meeting_synth_16k.wav`）を処理しながら、文字起こしの箱を
+   途中までスクロールして止める。新しい行が増えても、読んでいる行が動かない（新しい順・古い順のどちらでも）。
+   端（新しい順なら一番上、古い順なら一番下）にいるときだけ追従する
+
+**同音異義の選択肢（0.15.0 の新規）**
+
+5. 環境タブの「正文化」の説明に `[内輪/団扇/other]` の記述がある
+6. 日本語の音声（`models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01\test_wavs` の WAV か自分の録音）で、文字起こしに
+   `[幼児/楊枝/用事/ようじ/other]` のような**選択肢**が出るものがあれば、1 つをクリックして選ぶ。その行の表記が変わる。
+   other を押すと入力欄が出て、入力した表記になる。出なかったときは「出なかった」と書く（音声によっては出ない）
+7. 同じ読みの箇所が複数あるとき、1 つ選ぶと残りが自動で確定する、または「ほか N か所も確定しました」の表示が出る（出なくてもよい。どうだったか書く）
+
+**従来の項目（0.14.0 と同じ）**
+
+8. 環境タブの「動作条件」に失敗（赤）が無い。sherpa-onnx が「なし」でも失敗にならないこと
+9. テキスト処理の欄に「複数チャンネルの入力」（自動 / 話者ごとのマイク / 混合）がある
+10. ファイルタブで `C:\tmp\mc_test.wav` を文字起こし → 話者が「マイク 1」「マイク 2」、
+    注意書きに「2 チャンネルを話者ごとのマイクとして文字起こししました」（自動判定が mix を選んだ場合は「混合しました」でもよい。どちらだったか書く）
+11. 「話者を直す」で名前を付けると表示が変わる。「移す」「まとめる」が出ない（この 2 チャンネルの場合）
+12. 確定文の末尾の印（✎、提案 N、（重なり））が、文の最後の行で改行されずに並ぶ
+13. `testdata\fixtures\mic_clip_5s.wav`（1 チャンネル）は従来どおり（spk_0 など、「移す」「まとめる」が出る）
+14. 起動時にコンソール（黒い画面）が出ない。ブラウザのタブを ✗ で閉じると、数秒（約 6 秒）でアプリが終わる（タスクマネージャーで pythonw.exe が消える）。再読み込み（F5）では終わらない
+15. 設定タブでテキスト処理（例: 正文化 OFF）と会議中の用語を変えて終了し、もう一度起動すると同じ設定で始まる。
+    `%LOCALAPPDATA%\sherpa-embed-asr\` に `settings.json` がある
+16. ファイルタブで文字起こしした行の **▶** で、その区間の音声が流れる（■ で止まる）。リアルタイムでも確定した行の ▶ で流れる
+17. 声紋タブで「ファイルから事前登録」→「声紋を保存」。`%LOCALAPPDATA%\sherpa-embed-asr\voiceprints.oed` の先頭 8 バイトが `SEAVPE01` で、
     登録名が中に読めないこと（`Select-String -Path ... -Pattern <登録名> -Encoding UTF8` が何も返さない）。アプリを再起動して登録が残っている。
     一覧の「抹消」で消え、再起動しても戻らない
-11. （できれば）別の Windows ユーザーで同じ `voiceprints.oed` を `SHERPA_EMBED_ASR_USER_DIR` で指して起動すると、声紋が読めず（警告）、ファイルが上書きされない
+18. （できれば）別の Windows ユーザーで同じ `voiceprints.oed` を `SHERPA_EMBED_ASR_USER_DIR` で指して起動すると、声紋が読めず（警告）、ファイルが上書きされない
 
-終わったら（7 で閉じていなければ）画面の「終了」で閉じる。
+終わったら（14 で閉じていなければ）画面の「終了」で閉じる。
 
 ### 6. 報告テンプレート
 
 `docs\real_machine\PACKAGE_<yyyymmdd>_<PC名>.md`:
 
 ```markdown
-# 配布パッケージ作成 <yyyy-mm-dd> <PC名>
+# 配布パッケージ作成 <yyyy-mm-dd> <PC名>（0.15.0）
 - CPU / RAM / OS:
 - コミット: （git log --oneline -1）
 - sherpa-onnx: （SHERPA_ONNX_ROOT）
@@ -180,10 +267,10 @@ cd $P
 | 手順 | 結果 | 備考（失敗時はエラーの要点とログのパス） |
 |---|---|---|
 | 1 モデル | | int8 デコーダ / campplus_split / kana_kanji の有無 |
-| 2 作成 | | zip の大きさ・sha256、展開前の大きさ、engine smoke、bundle check |
-| 3 中身 | | llama.dll / lfm / 分割前 CAM++ / fp32 デコーダが無いこと、docs と scripts、sherpa_onnx が import できないこと |
-| 4 展開後の動作 | | bundle check、final、llm-context/2 のフィールド、複数チャンネル（ch_0 / ch_1） |
-| 5 ベンチ | | 1〜11 の確認結果 |
+| 2 作成 | | zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、engine smoke の textcore、bundle check（0.15.0） |
+| 3 中身 | | llama.dll / lfm / 分割前 CAM++ / fp32 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、HOMOPHONE.md と POSTPROCESS.md と AsrTextCore.cs、sherpa_onnx が import できないこと |
+| 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択）、数字（1.5cm・30分）、時刻軸（`[0.0, 20.0]`）、複数チャンネル（ch_0 / ch_1） |
+| 5 ベンチ | | 1〜18 の確認結果（1〜7 が 0.15.0 の新規。選択肢が出たか・出なかったかも書く） |
 
 気づいたこと:
 ```
