@@ -383,40 +383,70 @@ std::u32string CorrectionRuntime::RedecodeWindows(const CorrectionJob& job, cons
   if (want.empty()) return TokenChars(RedecodeOffThread(job.audio, hot), heard_lp);
   const std::vector<size_t> cuts = WordCuts(plain);
   const int ctx = std::max<int32_t>(0, p_.span_context);
-  std::vector<CharSpan> win;
+  /* a window: [ctx_a, core_a) context, [core_a, core_b) the words to hear, [core_b, ctx_b) context */
+  struct Win { size_t ctx_a, core_a, core_b, ctx_b; };
+  std::vector<Win> win;
   for (const CharSpan& s : want) {
-    size_t a = 0, b = cuts.size() - 1; /* word indices: cuts[a] <= s.first, cuts[b] >= s.second */
+    size_t a = 0;
     while (a + 1 < cuts.size() && cuts[a + 1] <= s.first) ++a;
-    b = a;
+    size_t b = a;
     while (b + 1 < cuts.size() && cuts[b] < s.second) ++b;
-    a = a >= static_cast<size_t>(ctx) ? a - ctx : 0;
-    b = std::min(cuts.size() - 1, b + ctx);
-    win.emplace_back(cuts[a], cuts[b]);
+    const size_t ca = a >= static_cast<size_t>(ctx) ? a - ctx : 0, cb = std::min(cuts.size() - 1, b + ctx);
+    win.push_back({cuts[ca], cuts[a], cuts[b], cuts[cb]});
   }
-  std::sort(win.begin(), win.end());
-  std::vector<CharSpan> merged;
-  for (const CharSpan& w : win) {
-    if (!merged.empty() && w.first <= merged.back().second) merged.back().second = std::max(merged.back().second, w.second);
-    else merged.push_back(w);
+  std::sort(win.begin(), win.end(), [](const Win& x, const Win& y) { return x.core_a < y.core_a; });
+  std::vector<Win> merged;
+  for (const Win& w : win) {
+    if (!merged.empty() && w.ctx_a < merged.back().ctx_b) {
+      Win& m = merged.back();
+      m.core_b = std::max(m.core_b, w.core_b);
+      m.ctx_b = std::max(m.ctx_b, w.ctx_b);
+    } else {
+      merged.push_back(w);
+    }
   }
   const double sr = 16000.0, dur = static_cast<double>(job.audio.size()) / sr;
-  const double pad_a = 0.25, pad_b = 0.15;
+  const double pad = 0.3;
   std::u32string out;
   size_t at = 0;
-  for (const CharSpan& w : merged) {
-    out += plain.substr(at, w.first - at);
-    heard_lp->insert(heard_lp->end(), lps.begin() + static_cast<std::ptrdiff_t>(at),
-                     lps.begin() + static_cast<std::ptrdiff_t>(w.first));
-    const double t0 = w.first == 0 ? 0.0 : std::max(0.0, ct[w.first] - pad_a);
-    const double t1 = w.second >= n ? dur : std::min(dur, ct[w.second] + pad_b);
-    const size_t i0 = static_cast<size_t>(t0 * sr), i1 = std::max(i0, static_cast<size_t>(t1 * sr));
+  auto keep = [&](size_t a, size_t b) {
+    out += plain.substr(a, b - a);
+    heard_lp->insert(heard_lp->end(), lps.begin() + static_cast<std::ptrdiff_t>(a), lps.begin() + static_cast<std::ptrdiff_t>(b));
+  };
+  for (const Win& w : merged) {
+    keep(at, w.core_a);
+    at = w.core_a;
+    const double t0 = w.ctx_a == 0 ? 0.0 : std::max(0.0, ct[w.ctx_a] - pad);
+    const double t1 = w.ctx_b >= n ? dur : std::min(dur, ct[w.ctx_b] + pad);
+    const size_t i0 = static_cast<size_t>(t0 * sr), i1 = std::min(job.audio.size(), static_cast<size_t>(t1 * sr));
+    if (i1 <= i0) continue;
     const std::vector<float> clip(job.audio.begin() + static_cast<std::ptrdiff_t>(i0),
-                                  job.audio.begin() + static_cast<std::ptrdiff_t>(std::min(i1, job.audio.size())));
+                                  job.audio.begin() + static_cast<std::ptrdiff_t>(i1));
     std::vector<double> lp;
-    const std::u32string h = clip.empty() ? std::u32string() : TokenChars(RedecodeOffThread(clip, hot), &lp);
-    out += h;
-    heard_lp->insert(heard_lp->end(), lp.begin(), lp.end());
-    at = w.second;
+    const std::u32string h = TokenChars(RedecodeOffThread(clip, hot), &lp);
+    /* the clip's edges are cut mid-sound: take only what lies between the
+     * context words as heard again (each found within 2 chars of its end),
+     * else keep the window as it was */
+    const std::u32string lc = plain.substr(w.ctx_a, w.core_a - w.ctx_a);
+    const std::u32string rc = plain.substr(w.core_b, w.ctx_b - w.core_b);
+    size_t h0 = 0, h1 = h.size();
+    if (!lc.empty()) {
+      const size_t p = h.find(lc);
+      if (p == std::u32string::npos || p > 2) continue;
+      h0 = p + lc.size();
+    } else if (w.ctx_a > 0) {
+      continue;
+    }
+    if (!rc.empty()) {
+      const size_t p = h.rfind(rc);
+      if (p == std::u32string::npos || p < h0 || p + rc.size() + 2 < h.size()) continue;
+      h1 = p;
+    } else if (w.ctx_b < n) {
+      continue;
+    }
+    out += h.substr(h0, h1 - h0);
+    heard_lp->insert(heard_lp->end(), lp.begin() + static_cast<std::ptrdiff_t>(h0), lp.begin() + static_cast<std::ptrdiff_t>(h1));
+    at = w.core_b;
   }
   out += plain.substr(at);
   heard_lp->insert(heard_lp->end(), lps.begin() + static_cast<std::ptrdiff_t>(at), lps.end());
