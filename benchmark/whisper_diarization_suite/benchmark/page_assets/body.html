@@ -177,6 +177,8 @@
           <h2>表示と保存</h2>
           <div class="row"><span class="view" data-target="file"><button data-mode="turns" class="on">発話（話者ごと）</button><button data-mode="segments">区間</button></span>
             <span class="textmode" data-target="file" title="正文 = 正文化・補正のあと / 原文 = 認識したまま"><button data-mode="normalized" class="on">正文</button><button data-mode="raw">原文</button></span></div>
+          <label class="row muted" style="margin-top:6px" title="文脈補正が決めきれなかった候補です。多くは認識が迷った箇所の推測で、直す操作には使えないため既定では隠します。">
+            <input type="checkbox" class="opt-sugg"> 補正の提案（「提案 N」）を表示する</label>
           <div class="muted turn-summary" style="margin-top:6px"></div>
           <div class="row" style="margin-top:8px">
             <button id="file-copy" type="button" title="表示中の文をクリップボードへ">コピー</button>
@@ -274,6 +276,8 @@
           <h2>表示</h2>
           <div class="row"><span class="view" data-target="live"><button data-mode="turns" class="on">発話（話者ごと）</button><button data-mode="segments">区間</button></span>
             <span class="textmode" data-target="live" title="正文 = 正文化・補正のあと / 原文 = 認識したまま"><button data-mode="normalized" class="on">正文</button><button data-mode="raw">原文</button></span></div>
+          <label class="row muted" style="margin-top:6px" title="文脈補正が決めきれなかった候補です。多くは認識が迷った箇所の推測で、直す操作には使えないため既定では隠します。">
+            <input type="checkbox" class="opt-sugg"> 補正の提案（「提案 N」）を表示する</label>
           <div class="muted" style="margin-top:6px"><span class="turn-summary"></span>枠線付きはまだ伸びる発話。</div>
           <div class="turn-settings-slot"></div>
         </div>

@@ -173,6 +173,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `asr_lead_pad_sec` | asr_lead_pad_sec | asr_lead_pad_sec | `0.3` |
 | `asr_redecode_min_cps` | — | asr_redecode_min_cps | `0.0` |
 | `asr_redecode_gap_sec` | — | asr_redecode_gap_sec | `0.0` |
+| `asr_head_gap_sec` | — | asr_head_gap_sec | `1.2` |
 | `asr_tail_pad_sec` | asr_tail_pad_sec | asr_tail_pad_sec | `0.0` |
 | `turn_commit` | turn_commit | turn_commit | `true` |
 | `turn_commit_window_sec` | turn_commit_window_sec | turn_commit_window_sec | `1.5` |

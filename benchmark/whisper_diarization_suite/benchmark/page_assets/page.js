@@ -737,6 +737,24 @@ function textNodes(s, textMode, text) {
 }
 // Suggestion lists the user opened, by line (kept across redraws).
 const openSuggestions = new Set();
+// Suggestions of the 文脈補正 (「提案 N」) are hidden unless asked for: most are
+// 【】-marked guesses nobody can act on. The flag is per browser.
+let showSuggestions = false;
+try { showSuggestions = localStorage.getItem("show-suggestions") === "1"; } catch (e) { /* storage blocked: off */ }
+// 【迷った箇所】 of a suggestion as a highlighted span (the brackets mean nothing to a reader).
+function doubtNodes(text) {
+  const out = [];
+  let rest = String(text || "");
+  for (;;) {
+    const a = rest.indexOf("【"), b = a < 0 ? -1 : rest.indexOf("】", a);
+    if (a < 0 || b < 0) break;
+    if (a) out.push(rest.slice(0, a));
+    out.push(el("mark", {class: "doubt", title: "認識が迷った箇所"}, rest.slice(a + 1, b)));
+    rest = rest.slice(b + 1);
+  }
+  if (rest) out.push(rest);
+  return out;
+}
 // The line's text, then its marks in one piece that never wraps on its own
 // (edit, 補正, 提案 N, extras such as （重なり） / N 区間), then — when opened —
 // the suggestions as a block under the line. A <details> here broke the line
@@ -755,7 +773,7 @@ function textParts(s, textMode, extras = [], key = "") {
   const tail = el("span", {class: "seg-tail"},
     el("button", {type: "button", class: "edit-btn", title: "この文を直す（直した語は用語に追加）", "aria-label": "この文を直す"}, "✎"));
   if (s.corrected) tail.append(el("span", {class: "tag", title: "文脈補正で直しました"}, "補正"));
-  const items = s.suggestions || [];
+  const items = showSuggestions ? (s.suggestions || []) : [];
   let list = null;
   if (items.length) {
     const open = openSuggestions.has(key);
@@ -764,9 +782,9 @@ function textParts(s, textMode, extras = [], key = "") {
     list = el("div", {class: "sugg-list" + (open ? " open" : "")});
     const offered = new Set();
     for (const x of items) {
-      const line = el("span", {class: "sugg-item"}, x.kind === "correction"
-        ? `補正案「${x.to}」${x.prob ? "（" + Math.round(x.prob * 100) + "%）" : ""}`
-        : `表記「${x.from}→${x.to}」`);
+      const line = el("span", {class: "sugg-item"}, ...(x.kind === "correction"
+        ? ["聞き直した候補「", ...doubtNodes(x.to), "」", x.prob ? `（${Math.round(x.prob * 100)}%）` : ""]
+        : [`表記「${x.from}→${x.to}」`]));
       const term = suggestedTerm(x, raw);
       if (term && !offered.has(term)) {
         offered.add(term);
@@ -880,6 +898,15 @@ function fillTranscript(box, segments, turns, mode, openFrom, partial) {
   }
   const target = box.id === "live-transcript" ? "live" : "file";
   const newest = orders[target] === "newest";
+  // Only the open "途中" line changed (the reveal ticks 20x a second): its
+  // text is replaced in place, nothing else is rebuilt.
+  const sig = JSON.stringify([mode, openFrom, textModes[target], orders[target], showSuggestions, mode === "turns" ? turns : segments]);
+  if (partial && box._sig === sig && box._partialEl && box._partialEl.isConnected) {
+    box._partialEl.lastChild.textContent = partial;
+    return;
+  }
+  box._sig = sig;
+  box._partialEl = null;
   const atEdge = newest ? box.scrollTop < 40 : box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   // Away from the edge the reader is reading: keep the line at the top of the
   // view where it is (new lines above it must not push it down, a line whose
@@ -897,8 +924,9 @@ function fillTranscript(box, segments, turns, mode, openFrom, partial) {
     ? turns.map((t, i) => turnLine(t, openFrom !== null && i >= openFrom, textMode, box.id + ":turns"))
     : segments.map((s) => segmentLine(s, textMode, box.id + ":segs"));
   if (partial) {
-    lines.push(el("div", {class: "seg open partial"},
-      el("span", {class: "time"}, "…"), el("span", {class: "spk"}, "途中"), partial));
+    box._partialEl = el("div", {class: "seg open partial"},
+      el("span", {class: "time"}, "…"), el("span", {class: "spk"}, "途中"), partial);
+    lines.push(box._partialEl);
   }
   if (newest) lines.reverse(); // the latest line on top: no scrolling to follow a meeting
   box.replaceChildren(...(lines.length ? lines : [el("span", {class: "muted"}, "文字は出ませんでした。")]));
@@ -1604,6 +1632,17 @@ function renderChannelLevels(levels, input) {
   else mode.textContent = `${levels.length} チャンネル: ${INPUT_MODE_LABEL[input.mode] || input.mode}`
     + (input.level_diff_db ? `（音量差 ${input.level_diff_db.toFixed(1)} dB・到着の差 ${(input.lag_ms || 0).toFixed(1)} ms）` : "");
 }
+document.querySelectorAll(".opt-sugg").forEach((box) => {
+  box.checked = showSuggestions;
+  box.addEventListener("change", () => {
+    showSuggestions = box.checked;
+    try { localStorage.setItem("show-suggestions", showSuggestions ? "1" : "0"); } catch (e) { /* ignore */ }
+    document.querySelectorAll(".opt-sugg").forEach((o) => { o.checked = showSuggestions; });
+    if (fileResult) fillTranscript($("file-transcript"), fileResult.segments, fileResult.turns || [], views.file, null);
+    else if (pace.job) paceDraw(pace.job);
+    if (liveSegs.length || liveTurns.length) renderLiveTranscript(null);
+  });
+});
 document.querySelectorAll(".textmode").forEach((group) => {
   group.addEventListener("click", (event) => {
     const button = event.target.closest("button");
@@ -1757,16 +1796,65 @@ function stagesTable(table, stages) {
 function warningsBox(box, warnings) {
   box.replaceChildren(...(warnings || []).map((w) => el("div", {class: "notice warn"}, w)));
 }
-function renderFilePreview(job) {
-  const segs = job.segments || [];
-  const turns = job.turns || [];
-  const partial = job.partial_text || "";
+// A file runs 10-30x faster than its audio, so the engine's text arrives in
+// big pieces (a final is up to ~10 s of speech). The page shows it at reading
+// speed instead: a character counter chases the text that has arrived —
+// at least PACE_MIN_CPS characters a second, faster when behind, so the
+// backlog is gone in about PACE_CATCHUP_SEC. Only the display is paced.
+const PACE_MIN_CPS = 40, PACE_CATCHUP_SEC = 1.2;
+const pace = {key: "", revealed: 0, at: 0, job: null, timer: 0};
+function paceLine(s) { return String(shownText(s, textModes.file) || ""); }
+function paceTotal(job) {
+  let n = 0;
+  for (const s of job.segments || []) n += paceLine(s).length;
+  return n + (job.partial_text || "").length;
+}
+function paceDraw(job) {
+  const segs = job.segments || [], turns = job.turns || [];
+  const total = paceTotal(job);
+  let acc = 0, k = 0, cut = "";
+  if (pace.revealed >= total) {
+    k = segs.length;
+    cut = job.partial_text || "";
+  } else {
+    for (; k < segs.length; k++) {
+      const len = paceLine(segs[k]).length;
+      if (acc + len > pace.revealed) break;
+      acc += len;
+    }
+    const room = Math.floor(pace.revealed - acc);
+    cut = (k < segs.length ? paceLine(segs[k]) : (job.partial_text || "")).slice(0, Math.max(0, room));
+  }
+  const vis = segs.slice(0, k);
   const box = $("file-transcript");
   if (views.file === "turns") {
-    fillTranscript(box, segs, turns, "turns", turns.length ? turns.length - 1 : null, partial);
+    const edge = k ? vis[k - 1].end : -1;
+    const shown = k === segs.length ? turns : turns.filter((t) => t.end <= edge + 0.01);
+    fillTranscript(box, vis, shown, "turns", shown.length ? shown.length - 1 : null, cut);
   } else {
-    fillTranscript(box, segs, turns, "segments", null, partial);
+    fillTranscript(box, vis, turns, "segments", null, cut);
   }
+}
+function paceTick() {
+  pace.timer = 0;
+  const job = pace.job;
+  if (!job || !state || !state.file || state.file.state !== "running") return;
+  const now = performance.now();
+  const dt = Math.min(0.25, (now - pace.at) / 1000);
+  pace.at = now;
+  const total = paceTotal(job);
+  const behind = total - pace.revealed;
+  if (behind > 0) pace.revealed = Math.min(total, pace.revealed + Math.max(PACE_MIN_CPS, behind / PACE_CATCHUP_SEC) * dt);
+  paceDraw(job);
+  pace.timer = setTimeout(paceTick, 50);
+}
+function renderFilePreview(job) {
+  const segs = job.segments || [];
+  const partial = job.partial_text || "";
+  const key = job.name + ":" + (job.started_at || "");
+  if (pace.key !== key) { pace.key = key; pace.revealed = 0; pace.at = performance.now(); }
+  pace.job = job;
+  if (!pace.timer) pace.timer = setTimeout(paceTick, 0);
   const n = segs.length;
   const pos = job.duration_seconds
     ? `・${fmtSec(job.position_seconds)} / ${fmtSec(job.duration_seconds)}（${Math.floor(100 * job.position_seconds / job.duration_seconds)}%）`

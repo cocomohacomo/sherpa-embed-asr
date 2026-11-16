@@ -1672,7 +1672,7 @@ class ZipformerRealtimePipeline:
 # open utterance after almost every chunk: O(length^2) work that dominated
 # file RTF on slow CPUs (measured 7x the final decode). Use the audio clock
 # with geometric growth instead: partial work stays <= ~1x the final decode.
-_FILE_PARTIAL_INTERVAL_SEC = 3.0
+_FILE_PARTIAL_INTERVAL_SEC = 1.5
 _FILE_PARTIAL_GROWTH = 1.0
 
 

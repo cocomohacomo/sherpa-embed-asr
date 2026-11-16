@@ -271,6 +271,7 @@ class Engine {
   std::string last_polish_error_;
   std::unique_ptr<CorrectionRuntime> correction_;
   int64_t correction_id_ = 0;
+  std::atomic<int64_t> stats_head_restores_{0}; /* dropped heads decoded alone */
   std::atomic<int64_t> stats_redecodes_{0}; /* low-density finals decoded again */
   bool WantTokens() const;
   bool InitCorrection(const std::string& model, std::string* why);
@@ -325,9 +326,15 @@ class Engine {
                      std::vector<float>* char_times = nullptr,
                      std::vector<AsrToken>* tokens = nullptr, bool partial = false);
   /* One decode with lead_sec / tail_sec of zeros around the audio;
-   * *max_gap = longest stretch without a token (s, from the audio start). */
+   * *max_gap = longest stretch without a token (s, from the audio start);
+   * *first_token = time of the first token in the audio (s). */
   std::string RunAsrOnce(const float* audio, int32_t n, double lead_sec, double tail_sec, double* wall_sec,
-                         std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* max_gap);
+                         std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* max_gap,
+                         double* first_token = nullptr);
+  /* A head that the decoder dropped (no token for seconds at the start of a
+   * segment with speech there): decoded on its own and put in front. */
+  void RestoreDroppedHead(const float* audio, int32_t n, double first_token, int depth, std::string* text,
+                          std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* wall_sec);
   void MaybeEarlyCommit(ChannelState& ch, int64_t end);
   /* Forced VAD cut at max_speech_sec (python _limit_vad_segment). */
   void LimitVadSegment(ChannelState& ch, bool detected);

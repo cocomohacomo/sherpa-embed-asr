@@ -83,3 +83,9 @@ Operators can also run `fetch_models` on a target PC when rebuilding.
 Do **not** vendor suite `samples/` (CC BY-NC).
 Phase 7: [PHASE7_DIARIZATION.md](PHASE7_DIARIZATION.md).
 Phase 8 DER: [PHASE8_DER_QUALITY.md](PHASE8_DER_QUALITY.md).
+
+## 0.15.1 の変更（実機の確認を受けて）
+
+- 先頭の欠落を直した: 長い確定の先頭の句をデコーダが落とす場合、その区間だけ別にデコードして戻す（`asr_head_gap_sec`、既定 1.2 秒。docs/CER_TARGET.md）。
+- ベンチのファイル処理: 文字を読む速さで伸ばして表示する（処理は従来どおり速い）。最初の途中表示は 1.5 秒分の音声から。変わった行だけを書き換える。
+- ベンチ: 文脈補正の「提案 N」は既定で隠す（表示と保存の「補正の提案を表示する」で出る）。出すときも、迷った箇所は【】ではなく色で示す。

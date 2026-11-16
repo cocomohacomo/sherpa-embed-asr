@@ -103,6 +103,7 @@
     {"key": "asr_lead_pad_sec", "json": ["asr_lead_pad_sec"], "native": "asr_lead_pad_sec", "default": 0.3},
     {"key": "asr_redecode_min_cps", "json": ["asr_redecode_min_cps"], "native": "asr_redecode_min_cps", "default": 0.0, "python": false, "cxx": "asr_redecode_min_cps", "cxx_type": "double"},
     {"key": "asr_redecode_gap_sec", "json": ["asr_redecode_gap_sec"], "native": "asr_redecode_gap_sec", "default": 0.0, "python": false, "cxx": "asr_redecode_gap_sec", "cxx_type": "double"},
+    {"key": "asr_head_gap_sec", "json": ["asr_head_gap_sec"], "native": "asr_head_gap_sec", "default": 1.2, "python": false, "cxx": "asr_head_gap_sec", "cxx_type": "double"},
     {"key": "asr_tail_pad_sec", "json": ["asr_tail_pad_sec"], "native": "asr_tail_pad_sec", "default": 0.0, "cxx": "asr_tail_pad_sec", "cxx_type": "double"},
     {"key": "turn_commit", "json": ["turn_commit"], "native": "turn_commit", "default": true, "cxx": "turn_commit", "cxx_type": "bool"},
     {"key": "turn_commit_window_sec", "json": ["turn_commit_window_sec"], "native": "turn_commit_window_sec", "default": 1.5, "cxx": "turn_commit_window_sec", "cxx_type": "double"},

@@ -11,8 +11,9 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
                            std::vector<float>* char_times, std::vector<AsrToken>* tokens, bool partial) {
   const double lead = std::max(0.0, impl_->opt.asr_lead_pad_sec);
   const double tail = std::max(0.0, impl_->opt.asr_tail_pad_sec);
-  double gap = 0.0;
-  std::string text = RunAsrOnce(audio, n, lead, tail, wall_sec, char_times, tokens, &gap);
+  double gap = 0.0, first = 0.0;
+  std::string text = RunAsrOnce(audio, n, lead, tail, wall_sec, char_times, tokens, &gap, &first);
+  if (!partial) RestoreDroppedHead(audio, n, first, 0, &text, char_times, tokens, wall_sec);
   /* Deletion guard (docs/CER_TARGET.md): the decoder can drop a whole
    * phrase of a final — at its start when the cut lands in speech (no token
    * for seconds) or all of it when the cut ends right after speech (far
@@ -40,11 +41,56 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
   return text;
 }
 
+void Engine::RestoreDroppedHead(const float* audio, int32_t n, double first_token, int depth, std::string* text,
+                                std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* wall_sec) {
+  /* The decoder drops the first phrase of a long segment (no token for
+   * seconds, then the text starts mid-segment). A segment begins at speech
+   * (VAD onset + pad), so a late first token with sound before it is a hole,
+   * not silence: the head is decoded alone, where it is short and reliable. */
+  const double max_head = impl_->opt.asr_head_gap_sec;
+  if (max_head <= 0.0 || depth >= 3 || text->empty() || first_token < max_head) return;
+  const double sr = kSampleRate;
+  const int32_t cut = std::min<int32_t>(n, static_cast<int32_t>((first_token - 0.05) * sr));
+  if (cut < static_cast<int32_t>(0.4 * sr)) return;
+  /* sound in the head? loudest 20 ms frame there against the segment's */
+  const int32_t fr = static_cast<int32_t>(0.02 * sr);
+  auto peak = [&](int32_t a, int32_t b) {
+    double best = 0.0;
+    for (int32_t i = a; i + fr <= b; i += fr) {
+      double e = 0.0;
+      for (int32_t k = 0; k < fr; ++k) e += static_cast<double>(audio[i + k]) * audio[i + k];
+      best = std::max(best, std::sqrt(e / fr));
+    }
+    return best;
+  };
+  const double head_peak = peak(0, cut), all_peak = peak(0, n);
+  if (head_peak < 0.004 || head_peak < 0.1 * all_peak) return;
+  double w = 0.0, gap = 0.0, first = 0.0;
+  std::vector<float> times;
+  std::vector<AsrToken> toks;
+  std::string head = RunAsrOnce(audio, cut, std::max(0.0, impl_->opt.asr_lead_pad_sec), 0.3, &w, char_times ? &times : nullptr,
+                                tokens ? &toks : nullptr, &gap, &first);
+  *wall_sec += w;
+  RestoreDroppedHead(audio, cut, first, depth + 1, &head, char_times ? &times : nullptr, tokens ? &toks : nullptr, wall_sec);
+  if (ShortTextLength(head) < 2) return;
+  ++stats_head_restores_;
+  /* the cut can land inside the next word: drop what both ends repeat */
+  const std::u32string h = Utf8ToU32(head), m = Utf8ToU32(*text);
+  size_t ov = 0;
+  for (size_t k = std::min<size_t>({3, h.size(), m.size()}); k >= 1 && !ov; --k)
+    if (h.compare(h.size() - k, k, m, 0, k) == 0) ov = k;
+  if (ov) head = U32ToUtf8(h.substr(0, h.size() - ov));
+  *text = head + *text;
+  if (char_times) char_times->insert(char_times->begin(), times.begin(), times.end());
+  if (tokens) tokens->insert(tokens->begin(), toks.begin(), toks.end());
+}
+
 std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_opt, double tail_sec,
                                double* wall_sec, std::vector<float>* char_times, std::vector<AsrToken>* tokens,
-                               double* max_gap) {
+                               double* max_gap, double* first_token) {
   if (tokens) tokens->clear();
   if (max_gap) *max_gap = 0.0;
+  if (first_token) *first_token = 0.0;
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   (void)audio;
   (void)n;
@@ -94,6 +140,13 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
       prev = t;
     }
     *max_gap = std::max(*max_gap, audio_end - prev - 0.5); /* the last token's own length */
+  }
+  if (first_token && r && r->timestamps && r->count > 0) {
+    /* the first token is often stamped 0 whatever it is: when the second one
+     * comes far later, the speech starts there */
+    const double t0 = static_cast<double>(r->timestamps[0]);
+    const double t1 = r->count > 1 ? static_cast<double>(r->timestamps[1]) : t0;
+    *first_token = std::max(0.0, (t1 - t0 >= 1.0 ? t1 : t0) - lead_sec);
   }
   bool dropped = false;
 #if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)

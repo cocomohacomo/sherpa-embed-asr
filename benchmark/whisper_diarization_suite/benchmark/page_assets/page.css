@@ -236,3 +236,5 @@ section.tab.fit.active { display: flex; flex-direction: column; flex: 1 1 auto; 
 .homo-opt.current { color: var(--text); font-weight: 600; text-decoration: none; }
 .homo-opt.other { color: var(--muted); font-size: 12px; }
 .homo-opt:hover, .homo-opt:focus-visible { background: var(--warn-bg); outline: none; }
+
+.seg .sugg-list mark.doubt { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }

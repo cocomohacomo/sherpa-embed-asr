@@ -50,6 +50,10 @@ struct EngineOptionsNative {
   /* ... or with a stretch of at least this many seconds without a token
    * (a dropped phrase); 0 = off. */
   double asr_redecode_gap_sec{};
+  /* A final whose first token comes this many seconds after its start, with
+   * sound before it, is a dropped head: that part is decoded alone and put in
+   * front (the decoder drops the first phrase of long segments). 0 = off. */
+  double asr_head_gap_sec{1.2};
   int punctuation{}; /* 0 off, 1 rule, 2 model (falls back to rule) */
   std::string punct_model{}; /* Phase 18 (CC0 alt: punct_ja_cv.tsv) */
   std::string punct_nn_model{};   /* BiGRU of the punctuation ensemble ("" = off) */
