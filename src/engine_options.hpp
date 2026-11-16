@@ -122,6 +122,10 @@ struct EngineOptionsNative {
   std::string correction_lm{};
   double correction_ngram_surprisal{}; /* light: flag on n-gram surprisal (nats per char) */
   int32_t correction_term_min_count{};  /* light: a session term recurred this often */
+  /* light: hear only the doubted spans again, cut at word boundaries with
+   * correction_span_context words of context each side (0 = the whole final) */
+  bool correction_redecode_span{};
+  int32_t correction_span_context{};
   double correction_redecode_logprob{}; /* light: re-decode when the ASR doubted a char this much */
   /* 正文化 (docs/SEIBUNKA.md): default on when model + table + llama.cpp exist */
   bool seibunka{};

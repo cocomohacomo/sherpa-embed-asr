@@ -329,6 +329,100 @@ std::vector<AsrToken> CorrectionRuntime::RedecodeOffThread(const std::vector<flo
   return out;
 }
 
+std::vector<size_t> CorrectionRuntime::WordCuts(const std::u32string& plain) const {
+  auto script = [](char32_t c) {
+    if ((c >= 0x4E00 && c <= 0x9FFF) || c == 0x3005) return 1;
+    if ((c >= 0x30A1 && c <= 0x30FA) || c == 0x30FC) return 2;
+    if (c >= 0x3041 && c <= 0x3096) return 3;
+    return 4;
+  };
+  std::vector<size_t> cuts;
+  const size_t n = plain.size();
+  for (size_t i = 0; i < n;) {
+    cuts.push_back(i);
+    size_t len = 0;
+    if (dict_.Loaded())
+      for (size_t l = std::min<size_t>(6, n - i); l >= 2 && !len; --l) {
+        const std::u32string w = plain.substr(i, l);
+        if (dict_.ReadingOf(w, nullptr) || dict_.IsWord(w)) len = l;
+      }
+    if (!len) {
+      /* one script run; kana runs at most 3 characters (particles, endings) */
+      const int s = script(plain[i]);
+      len = 1;
+      while (i + len < n && script(plain[i + len]) == s && (s != 3 || len < 3)) ++len;
+    }
+    i += len;
+  }
+  cuts.push_back(n);
+  return cuts;
+}
+
+std::u32string CorrectionRuntime::RedecodeWindows(const CorrectionJob& job, const std::u32string& plain,
+                                                  const std::vector<double>& lps, const std::vector<CharSpan>& spans,
+                                                  const std::vector<std::string>& pool, const std::string& hot,
+                                                  std::vector<double>* heard_lp) {
+  heard_lp->clear();
+  const size_t n = plain.size();
+  /* char start times (s from the final's audio start), as TokenChars counts chars */
+  std::vector<double> ct;
+  for (const AsrToken& t : job.tokens)
+    for (char32_t c : Utf8ToU32(t.text))
+      if (!(c == U' ' || c == U'\t' || c == U'\n' || c == U'\r' || c == 0x3000)) ct.push_back(t.t);
+  if (ct.size() != n || n == 0) return TokenChars(RedecodeOffThread(job.audio, hot), heard_lp);
+  /* what to hear: the spans and the places the session terms' readings occur */
+  std::vector<CharSpan> want = spans;
+  for (const std::string& t : pool) {
+    std::vector<std::u32string> readings;
+    TermReadings(Utf8ToU32(t), &readings);
+    for (const std::u32string& r : readings)
+      for (size_t p = r.size() >= 2 ? plain.find(r) : std::u32string::npos; p != std::u32string::npos;
+           p = plain.find(r, p + 1))
+        want.emplace_back(p, p + r.size());
+  }
+  if (want.empty()) return TokenChars(RedecodeOffThread(job.audio, hot), heard_lp);
+  const std::vector<size_t> cuts = WordCuts(plain);
+  const int ctx = std::max<int32_t>(0, p_.span_context);
+  std::vector<CharSpan> win;
+  for (const CharSpan& s : want) {
+    size_t a = 0, b = cuts.size() - 1; /* word indices: cuts[a] <= s.first, cuts[b] >= s.second */
+    while (a + 1 < cuts.size() && cuts[a + 1] <= s.first) ++a;
+    b = a;
+    while (b + 1 < cuts.size() && cuts[b] < s.second) ++b;
+    a = a >= static_cast<size_t>(ctx) ? a - ctx : 0;
+    b = std::min(cuts.size() - 1, b + ctx);
+    win.emplace_back(cuts[a], cuts[b]);
+  }
+  std::sort(win.begin(), win.end());
+  std::vector<CharSpan> merged;
+  for (const CharSpan& w : win) {
+    if (!merged.empty() && w.first <= merged.back().second) merged.back().second = std::max(merged.back().second, w.second);
+    else merged.push_back(w);
+  }
+  const double sr = 16000.0, dur = static_cast<double>(job.audio.size()) / sr;
+  const double pad_a = 0.25, pad_b = 0.15;
+  std::u32string out;
+  size_t at = 0;
+  for (const CharSpan& w : merged) {
+    out += plain.substr(at, w.first - at);
+    heard_lp->insert(heard_lp->end(), lps.begin() + static_cast<std::ptrdiff_t>(at),
+                     lps.begin() + static_cast<std::ptrdiff_t>(w.first));
+    const double t0 = w.first == 0 ? 0.0 : std::max(0.0, ct[w.first] - pad_a);
+    const double t1 = w.second >= n ? dur : std::min(dur, ct[w.second] + pad_b);
+    const size_t i0 = static_cast<size_t>(t0 * sr), i1 = std::max(i0, static_cast<size_t>(t1 * sr));
+    const std::vector<float> clip(job.audio.begin() + static_cast<std::ptrdiff_t>(i0),
+                                  job.audio.begin() + static_cast<std::ptrdiff_t>(std::min(i1, job.audio.size())));
+    std::vector<double> lp;
+    const std::u32string h = clip.empty() ? std::u32string() : TokenChars(RedecodeOffThread(clip, hot), &lp);
+    out += h;
+    heard_lp->insert(heard_lp->end(), lp.begin(), lp.end());
+    at = w.second;
+  }
+  out += plain.substr(at);
+  heard_lp->insert(heard_lp->end(), lps.begin() + static_cast<std::ptrdiff_t>(at), lps.end());
+  return out;
+}
+
 std::string CorrectionRuntime::DropCommas(const std::string& text) {
   /* LFM only: the n-gram's choice did not help the comma F1 or the CER
    * (docs/LIGHT_CORRECTION.md §3) */
@@ -514,7 +608,9 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
         if (!live.empty()) hot += (hot.empty() ? "" : "\n") + live;
       }
       std::vector<double> heard_lp;
-      const std::u32string heard = TokenChars(RedecodeOffThread(job.audio, hot), &heard_lp);
+      std::u32string heard;
+      if (p_.light && p_.redecode_span) heard = RedecodeWindows(job, plain, lps, pick, pool, hot, &heard_lp);
+      else heard = TokenChars(RedecodeOffThread(job.audio, hot), &heard_lp);
       std::vector<std::u32string> pool32;
       for (const std::string& t : pool) pool32.push_back(Utf8ToU32(t));
       if (!heard.empty() && heard != plain && ChangesAllowed(plain, heard, spans, pool32, 1, &term_swap)) {

@@ -181,6 +181,8 @@
     {"key": "audio_notch", "json": ["audio.notch"], "native": "audio_notch", "default": false, "python": false, "cxx": "audio_notch", "cxx_type": "bool"},
     {"key": "correction_lm", "json": ["correction.lm"], "native": "correction_lm", "default": "ngram", "python": false, "cxx": "correction_lm", "cxx_type": "string"},
     {"key": "correction_ngram_surprisal", "json": ["correction.ngram_surprisal"], "native": "correction_ngram_surprisal", "default": 11.0, "python": false, "cxx": "correction_ngram_surprisal", "cxx_type": "double"},
+    {"key": "correction_redecode_span", "json": ["correction.redecode_span"], "native": "correction_redecode_span", "default": false, "python": false, "cxx": "correction_redecode_span", "cxx_type": "bool"},
+    {"key": "correction_span_context", "json": ["correction.span_context"], "native": "correction_span_context", "default": 1, "python": false, "cxx": "correction_span_context", "cxx_type": "int32"},
     {"key": "correction_redecode_logprob", "json": ["correction.redecode_logprob"], "native": "correction_redecode_logprob", "default": -1.0, "python": false, "cxx": "correction_redecode_logprob", "cxx_type": "double"},
     {"key": "correction_term_min_count", "json": ["correction.term_min_count"], "native": "correction_term_min_count", "default": 2, "python": false, "cxx": "correction_term_min_count", "cxx_type": "int32"},
     {"key": "llm_context_reading", "json": ["llm.reading"], "default": "auto"},
