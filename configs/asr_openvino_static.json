@@ -1,5 +1,4 @@
 {
-  "language": "ja",
   "provider": "openvino:configs/openvino-cpu.config",
   "provider_fallback": "cpu",
   "max_speech_sec": 30,

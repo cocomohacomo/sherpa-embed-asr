@@ -68,6 +68,12 @@ class HomophoneSession {
     p_ = p;
   }
   void Clear();
+  /* a new meeting: the finals go, the user's picks (evidence) stay */
+  void ClearKeepEvidence() { texts_.clear(); items_.clear(); }
+  /* the evidence as "reading\tspelling\tnats" lines (to keep across runs) */
+  std::string Evidence() const;
+  /* adds lines of Evidence() (bonus capped as a pick's); returns how many */
+  int32_t AddEvidence(const std::string& lines);
   /** A final after 正文化. Returns its text — changed where the session's
    *  evidence already decides a point — and leaves the unsure points pending. */
   std::string AddFinal(int64_t final_id, const SeibunkaOutput& normalized);

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 
 #include "sherpa_embed_asr/ngram_scorer.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
@@ -30,6 +31,36 @@ void HomophoneSession::Clear() {
   texts_.clear();
   items_.clear();
   bonus_.clear();
+}
+
+std::string HomophoneSession::Evidence() const {
+  std::string out;
+  char buf[32];
+  for (const auto& r : bonus_)
+    for (const auto& s : r.second) {
+      std::snprintf(buf, sizeof(buf), "%.3f", s.second);
+      out += U32ToUtf8(r.first) + "\t" + U32ToUtf8(s.first) + "\t" + buf + "\n";
+    }
+  return out;
+}
+
+int32_t HomophoneSession::AddEvidence(const std::string& lines) {
+  int32_t n = 0;
+  size_t p = 0;
+  while (p < lines.size()) {
+    size_t e = lines.find('\n', p);
+    if (e == std::string::npos) e = lines.size();
+    const std::string line = lines.substr(p, e - p);
+    p = e + 1;
+    const size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
+    if (b == std::string::npos) continue;
+    const double v = std::atof(line.c_str() + b + 1);
+    if (!(v > 0.0)) continue;
+    double& x = bonus_[Utf8ToU32(line.substr(0, a))][Utf8ToU32(line.substr(a + 1, b - a - 1))];
+    x = std::min(p_.max_bonus, std::max(x, v));
+    ++n;
+  }
+  return n;
 }
 
 std::vector<double> HomophoneSession::MaskProbs(const std::u32string& left, const std::vector<std::u32string>& options,

@@ -50,6 +50,20 @@ struct EngineOptionsNative {
   /* ... or with a stretch of at least this many seconds without a token
    * (a dropped phrase); 0 = off. */
   double asr_redecode_gap_sec{};
+  /* A final whose first token comes this many seconds after its start, with
+   * sound before it, is a dropped head: that part is decoded alone and put in
+   * front (the decoder drops the first phrase of long segments). 0 = off. */
+  /* language profiles (docs/MULTILINGUAL.md): the main model's language;
+   * other languages as "en:models/dir,ko:models/dir" (a Zipformer each);
+   * a final whose mean token log-prob is below language_route_logprob is
+   * decoded by them too, the surest (by language_route_margin) wins */
+  std::string language{"ja"};
+  std::string asr_languages{};
+  double language_route_logprob{-0.2};
+  double language_route_margin{0.08};
+  double language_route_min_logprob{-0.2}; /* the other language must be this sure itself */
+  double language_route_min_sec{2.0};       /* shorter finals stay with the main model */
+  double asr_head_gap_sec{1.2};
   int punctuation{}; /* 0 off, 1 rule, 2 model (falls back to rule) */
   std::string punct_model{}; /* Phase 18 (CC0 alt: punct_ja_cv.tsv) */
   std::string punct_nn_model{};   /* BiGRU of the punctuation ensemble ("" = off) */
@@ -118,6 +132,10 @@ struct EngineOptionsNative {
   std::string correction_lm{};
   double correction_ngram_surprisal{}; /* light: flag on n-gram surprisal (nats per char) */
   int32_t correction_term_min_count{};  /* light: a session term recurred this often */
+  /* light: hear only the doubted spans again, cut at word boundaries with
+   * correction_span_context words of context each side (0 = the whole final) */
+  bool correction_redecode_span{};
+  int32_t correction_span_context{};
   double correction_redecode_logprob{}; /* light: re-decode when the ASR doubted a char this much */
   /* 正文化 (docs/SEIBUNKA.md): default on when model + table + llama.cpp exist */
   bool seibunka{};
@@ -169,6 +187,12 @@ struct EngineOptionsNative {
   bool homophone_choices{};
   double homophone_confirm_prob{};
   double homophone_auto_prob{};
+  /* S2/S3 (docs/SPEAKER_HOTWORD_PLAN.md): shown speakers from the user's
+   * answers only ("?" until sure); label_requests picks what to ask */
+  bool diarization_deferred{false};
+  double diarization_deferred_margin{0.05};
+  double diarization_deferred_far{0.15};
+  bool homophone_keep_evidence{true}; /* the user's picks outlive reset_diarization (a new meeting) */
   double homophone_user_bonus{};
   /* words learned from the user's edits (docs/SPEAKER_HOTWORD_PLAN.md §5):
    * adaptive = dictionary completion + masked n-gram estimate, strength in

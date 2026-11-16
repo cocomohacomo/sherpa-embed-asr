@@ -203,3 +203,26 @@ python scripts/eval_edit_learning.py [--options learned_hotwords=fixed]
 SHERPA_EMBED_ASR_LIB=<lib> python scripts/eval_user_labeling.py --dir ... --user all --enroll 20 --variants "enroll=;closed=voiceprint_closed_set=1"
 ```
 35.6 分の会議は 16 本をつないだもの（`.cache/eval/ja_long`、作り方は `study_active_labeling.py --concat` と同じ並び）。
+
+### S2/S3 の実装と測定（2026-11-16）
+
+- `diarization_deferred=1`: 表示する話者は利用者の回答（`move_segment` で固定した区間）だけから決める。回答のある人の重心（会議全体の平均を引いた cos）で、
+  1 位が `diarization_deferred_far` 以上・2 位との差が `diarization_deferred_margin` 以上なら人、それ以外は「?」。確定イベントの `spk_id` と振り直しの行の `to` に出る。
+- `asr_engine_label_requests_json(engine, k, min_sec, …)`（Python `label_requests`）: 尋ねる区間（新しい声を古い順、次に差の小さい「?」）。回答は `move_segment(t0, t1, 人 or NULL)`。
+- 既定は OFF（ゴールデン一致）。
+
+`eval_user_labeling.py --user ask`（10 秒ごとに 1 問、16 会議・各 2〜3.5 分、JVNV 合成）:
+
+| 方式 | 画面の正答率 | 会議後 | 操作・問い合わせ／分 |
+|---|---|---|---|
+| **今の方式＋利用者の訂正（既定）** | **95.3%** | **98.0%** | 3.65 |
+| 保留（margin 0.05 / far 0.15） | 89.7% | 95.1% | 3.40 |
+| 保留（0.02 / 0.05） | 91.1% | 94.0% | 2.81 |
+| 保留（0 / −1、常に最寄り） | 29.8% | 29.3% | 0.45 |
+
+短い会議では、最初の回答が付くまで全行が「?」で、画面の正答率が下がる（§3 の模擬でも短い会議は 88〜91%）。既定にはしない。
+長い会議（§3 の 35 分では 97.8%）向けのオプションとして残す。会議の初めの「?」を減らすには、前の会議の声紋（登録）と組み合わせるのが次の手。
+
+### 残り（未着手のまま）
+- 共有トランクの meet00 DER（REFACTOR_PLAN #4）: 2026-11-13 の再測定で、会議全体ではトランクと単体 CAM++ のどちらも一貫して良くならなかった。追加の手は無し。
+- flush 時の ERes2NetV2（#6）: 履歴に音声が無く、会議後に区間の音声を持ち直す設計変更が要る。モデル（約 70 MB）も別に要る。今回は見送り。

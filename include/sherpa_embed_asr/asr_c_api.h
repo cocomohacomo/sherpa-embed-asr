@@ -173,7 +173,8 @@ typedef struct AsrEvent {
    *  correction_applied = 1: decided by the library (the audio was decoded
    *  again and LFM chose it with P >= correction_auto_prob, or only commas
    *  were dropped) — replace the final; transcript exports already have it.
-   *  0: a suggestion for the user to confirm (text may carry 【】 around
+   *  0: a suggestion for the user to confirm; correction_options NULL =
+   *     no alternative (nothing to pick), only 【】 around
    *  doubtful spans when no alternative was heard). */
   int32_t correction_applied;
   double correction_prob;
@@ -182,6 +183,10 @@ typedef struct AsrEvent {
    *  FINAL / SPEAKER / PARTIAL: the input channel (0 for single-channel
    *  input and input_mode=mix). */
   int32_t channel;
+  /* ---- Language profiles (appended; docs/MULTILINGUAL.md) -------------
+   *  FINAL: the language whose model decoded it (option `language` for the
+   *  main model, else a language of asr_languages). */
+  const char* language;
 } AsrEvent;
 
 /* Event callback. It runs on the thread that made the event (push_pcm's
@@ -435,6 +440,14 @@ ASR_API int asr_engine_merge_speakers(AsrEngine* engine, const char* from_id, co
  *  up to new_id_len - 1 bytes). */
 ASR_API int asr_engine_move_segment(AsrEngine* engine, double t0, double t1, const char* speaker_id,
                                     char* new_id, int32_t new_id_len);
+/** diarization_deferred=1 (docs/SPEAKER_HOTWORD_PLAN.md S2/S3): finals and
+ *  relabel rows show a person only from the user's answers, else "?".
+ *  The pieces worth asking about, at most k (-1 = all), each >= min_sec:
+ *  [{"t0","t1","why":"new_voice"|"uncertain","candidates":[{"speaker","score"}]}]
+ *  (new voices first, oldest first; then the least sure). The answer is
+ *  asr_engine_move_segment(t0, t1, person or NULL = a new person) and,
+ *  for a new person, asr_engine_rename_speaker. */
+ASR_API int asr_engine_label_requests_json(AsrEngine* engine, int32_t k, double min_sec, char* out, int32_t out_len);
 /** Display name of a speaker ("" clears). Finals, speaker and relabel events
  *  carry it in speaker_name from now on; it follows merges and relabels. */
 ASR_API int asr_engine_rename_speaker(AsrEngine* engine, const char* speaker_id, const char* display_name);
@@ -514,6 +527,12 @@ ASR_API int asr_engine_enroll_speaker(AsrEngine* engine, const float* samples,
  */
 ASR_API int asr_engine_homophones_json(AsrEngine* engine, char* out, int32_t out_len);
 ASR_API int asr_engine_choose_homophone(AsrEngine* engine, int64_t choice_id, const char* text);
+/** The user's picks so far ("reading\tspelling\tnats" lines; kept across
+ *  reset_diarization while homophone_keep_evidence=1) — a host saves them and
+ *  gives them back to a later engine with asr_engine_add_homophone_evidence
+ *  (returns the lines taken, -1 when the text stages are off). */
+ASR_API int asr_engine_homophone_evidence(AsrEngine* engine, char* out, int32_t out_len);
+ASR_API int asr_engine_add_homophone_evidence(AsrEngine* engine, const char* lines);
 
 /*
  * The text core alone, without a recognizer (docs/HOMOPHONE.md): 正文化, the

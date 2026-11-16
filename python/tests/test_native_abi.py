@@ -572,7 +572,7 @@ class ReleaseArchiveTests(unittest.TestCase):
             run = subprocess.run([f"{tmp}/b/transcribe", str(WAVS[1]), "srt"], cwd="/", env=env,
                                  capture_output=True, text=True, encoding="utf-8", check=True)
             self.assertIn("-->", run.stdout)
-            self.assertIn("0.15.0", run.stderr)
+            self.assertIn("0.16.0", run.stderr)
             js = subprocess.run([f"{tmp}/b/transcribe", str(WAVS[1]), "json"], cwd="/", env=env,
                                 capture_output=True, text=True, encoding="utf-8", check=True).stdout
             self.assertTrue(json.loads(js)["segments"][0]["chars"])

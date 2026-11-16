@@ -1,5 +1,4 @@
 {
-  "language": "ja",
   "provider_fallback": "cpu",
   "num_threads_asr": 1,
   "emit_partials": false,

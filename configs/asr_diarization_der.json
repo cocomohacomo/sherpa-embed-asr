@@ -1,6 +1,5 @@
 {
   "_note": "Phase24 RTF<0.2: only overrides; Phase 24 defaults (segment, pw=3, trunk share, interval 0.5) live in config_schema.json.",
-  "language": "ja",
   "provider_fallback": "cpu",
   "enable_diarization": true,
   "diarization": {

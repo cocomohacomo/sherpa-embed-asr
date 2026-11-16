@@ -109,6 +109,8 @@ struct CorrectionParams {
   std::string light_lm;              /* the n-gram (configs/seibunka_ngram.bin) */
   double light_surprisal = 11.0;     /* flag: n-gram surprisal (nats per char) ... */
   int32_t term_min_count = 2;        /* a pool term recurred at least this often */
+  bool redecode_span = false;        /* hear the word-bounded windows of the spans only (not the whole final) */
+  int32_t span_context = 1;          /* words of context each side of a window */
   double redecode_logprob = -1.0;    /* re-decode when a flagged char's ASR log-prob is at most this */
   /* queued finals with their correction stage; older ones beyond this keep only
    * 正文化 (a final is never dropped: docs/TEXT_WORKER.md) */
@@ -128,6 +130,7 @@ struct CorrectionParams {
   /* same-reading spellings: pending choices for the user (docs/HOMOPHONE.md) */
   bool homophone = true;
   HomophoneParams homophone_params;
+  bool homophone_keep_evidence = true; /* ClearSession keeps the user's picks */
 };
 
 struct CorrectionJob {
@@ -213,6 +216,9 @@ class CorrectionRuntime {
   const NgramScorer* Ngram() const { return ngram_.Loaded() ? &ngram_ : nullptr; }
   /** Pending homophone choices of the session (JSON array, docs/HOMOPHONE.md). */
   std::string HomophonesJson();
+  /** The user's picks as "reading\tspelling\tnats" lines / add such lines. */
+  std::string HomophoneEvidence();
+  int32_t AddHomophoneEvidence(const std::string& lines);
   /** The user's pick: one normalized result per final whose text changed
    *  (the caller emits them); empty + *err for an unknown id. */
   std::vector<CorrectionResult> ChooseHomophone(int64_t choice_id, const std::string& text, std::string* err);
@@ -227,6 +233,15 @@ class CorrectionRuntime {
   void Main();
   std::string DropCommas(const std::string& text);
   std::vector<AsrToken> RedecodeOffThread(const std::vector<float>& audio, const std::string& hot);
+  /* redecode_span: the spans (and the session terms' readings) widened to
+   * word boundaries + span_context words, each window's audio heard again
+   * alone; the final with the windows replaced ("" when nothing to hear). */
+  std::u32string RedecodeWindows(const CorrectionJob& job, const std::u32string& plain, const std::vector<double>& lps,
+                                 const std::vector<CharSpan>& spans, const std::vector<std::string>& pool,
+                                 const std::string& hot, std::vector<double>* heard_lp);
+  /* word starts of plain (+ plain.size()): longest spellings / readings of the
+   * kana-kanji table, else runs of one script */
+  std::vector<size_t> WordCuts(const std::u32string& plain) const;
 
   CorrectionParams p_;
   CorrectionHooks hooks_;

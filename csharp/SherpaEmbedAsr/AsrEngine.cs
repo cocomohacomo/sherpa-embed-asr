@@ -329,6 +329,21 @@ public sealed class AsrEngine : IDisposable
         return n;
     }
 
+    /// <summary>The user's homophone picks ("reading\tspelling\tnats" lines) to save for a later session.</summary>
+    public string HomophoneEvidence() => ReadJson(NativeMethods.asr_engine_homophone_evidence, "asr_engine_homophone_evidence");
+
+    /// <summary>Give back picks saved from an earlier session. Returns the lines taken.</summary>
+    public int AddHomophoneEvidence(string lines)
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_add_homophone_evidence(_handle, lines);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_add_homophone_evidence failed: {LastError}");
+        }
+        return n;
+    }
+
     private string ReadJson(Func<AsrEngineHandle, byte[]?, int, int> read, string name)
     {
         ThrowIfDisposed();

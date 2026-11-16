@@ -251,6 +251,17 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.LPUTF8Str)] string text);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_homophone_evidence(
+        AsrEngineHandle engine,
+        byte[]? output,
+        int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_add_homophone_evidence(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string lines);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_hotwords_json(
         AsrEngineHandle engine,
         byte[]? output,

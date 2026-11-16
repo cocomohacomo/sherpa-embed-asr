@@ -326,7 +326,14 @@ std::vector<SpeakerPiece> OnlineSpeakerClusterer::LabelSegment(const float* audi
     p.end = b;
     p.speaker = AssignEmbedding(emb, t0 + static_cast<double>(a) / sr,
                                 t0 + static_cast<double>(b) / sr, k == 0);
+    const size_t before = history_.size();
     Record(emb, t0 + static_cast<double>(a) / sr, t0 + static_cast<double>(b) / sr, p.speaker);
+    if (deferred_ && history_.size() > before) {
+      /* shown from the user's answers only: a person or "?" (S2) */
+      HistoryItem& h = history_.back();
+      h.spk = h.current = DeferredDecide(BuildDeferred(), h);
+      p.speaker = h.spk;
+    }
     out.push_back(p);
   }
   /* merge adjacent same-speaker pieces */

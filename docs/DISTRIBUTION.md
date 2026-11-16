@@ -1,5 +1,33 @@
 # 配布セット（Distribution package）
 
+## 0.16.0 の変更（0.15.0 から）
+
+**ホストが気を付ける変更（ABI）**
+
+- `AsrEvent` の末尾に `language`（`const char*`）が加わった（末尾への追加。古いホストはそのまま動く）。FINAL では、その確定を書き起こしたモデルの言語（既定 `ja`）。
+- 文脈補正の「【】だけの結果」（代わりの候補なし）は、従来どおり `correction_options` が NULL。本当の提案は必ず選択肢の配列を持つので、NULL で見分けられる。
+- 新しい会議（`reset_diarization`）でも、同音異義の利用者の選択は残る（`homophone_keep_evidence`、既定 ON）。従来どおり消すには `homophone_keep_evidence=0`。
+- 構成ファイル（`configs/*.json`）から、読まれていなかった `"language": "ja"` を外した（`language` はエンジンのオプションになった）。
+
+**直したこと**
+
+- 先頭の欠落: 長い確定の先頭の句をデコーダが落とす場合（実機の会議で「研修のため不在です。」が消えた）、その区間だけ別にデコードして戻す（`asr_head_gap_sec`、既定 1.2 秒、[CER_TARGET.md](CER_TARGET.md) §3）。
+
+**新機能**
+
+- 多言語の経路（[MULTILINGUAL.md](MULTILINGUAL.md)）: `asr_languages=en:<Zipformer のフォルダ>,…` で言語プロファイル（Zipformer＋その言語の後処理）を足し、
+  日本語モデルが自信の無い 2 秒以上の確定だけ他の言語でもデコードして振り分ける。`language=<code>` で主モデルを日本語以外にすると日本語専用の段を使わない。
+  他の言語のモデルは配布物に入れない（利用者が置く）。指定しなければ動作も速さも従来どおり。
+- 同音異義の選択を会議・アプリの再起動をまたいで持ち越す: `asr_engine_homophone_evidence` / `asr_engine_add_homophone_evidence`（Python・C# も）。
+- 話者の保留＋問い合わせ（`diarization_deferred=1`、既定 OFF）: 表示する話者を利用者の回答だけから決め、決まらない区間は「?」。尋ねる区間は
+  `asr_engine_label_requests_json`、回答は `move_segment`（[SPEAKER_HOTWORD_PLAN.md](SPEAKER_HOTWORD_PLAN.md)。短い会議では既定の方式のほうが正答率が高い）。
+- 統計 `language_decodes`・`head_restores`。
+
+**ベンチアプリ**
+
+- ファイル処理の文字を読む速さで伸ばして表示する（処理の速さは同じ）。最初の途中表示は 1.5 秒分の音声から。変わった行だけを書き換える。
+- 文脈補正の「提案 N」は既定で隠す（「表示と保存」の「補正の提案を表示する」で出る）。出すときも、迷った箇所は【】ではなく色で示す。【】だけの結果は提案に入れない。
+
 ## 0.15.0 の変更（0.14.0 から）
 
 **ホストが気を付ける変更（ABI の意味）**

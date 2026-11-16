@@ -331,6 +331,9 @@ def apply_text_event(ev: dict, by_unix: dict) -> bool:
                 seg.raw_text = seg.text
             seg.text = str(ev.get("text") or seg.text)
             seg.corrected = True
+        elif not ev.get("options"):
+            # only the ASR's own doubt, no alternative: nothing for the user to pick
+            seg.doubt = str(ev.get("text") or "")
         else:
             seg.suggestions.append({"kind": "correction", "to": str(ev.get("text") or ""),
                                     "prob": float(ev.get("prob") or 0.0)})
@@ -1672,7 +1675,7 @@ class ZipformerRealtimePipeline:
 # open utterance after almost every chunk: O(length^2) work that dominated
 # file RTF on slow CPUs (measured 7x the final decode). Use the audio clock
 # with geometric growth instead: partial work stays <= ~1x the final decode.
-_FILE_PARTIAL_INTERVAL_SEC = 3.0
+_FILE_PARTIAL_INTERVAL_SEC = 1.5
 _FILE_PARTIAL_GROWTH = 1.0
 
 

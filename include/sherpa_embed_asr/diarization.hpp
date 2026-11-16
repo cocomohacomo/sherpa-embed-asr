@@ -380,6 +380,22 @@ class OnlineSpeakerClusterer {
   /** Current id of a (possibly merged-away) speaker. */
   std::string Resolve(const std::string& id) const;
 
+  /* ---- deferred speakers (docs/SPEAKER_HOTWORD_PLAN.md S2/S3) ----------
+   * The shown speaker comes from the user's answers only (pinned pieces:
+   * move_segment / answer): a piece goes to the answered person whose
+   * centroid (session mean removed) is nearest when it is at least `far`
+   * near and `margin` ahead of the next one; else "?" until more answers. */
+  void SetDeferred(bool on, double margin, double far) {
+    deferred_ = on;
+    deferred_margin_ = margin;
+    deferred_far_ = far;
+  }
+  bool Deferred() const { return deferred_; }
+  /** Pieces worth asking about (>= min_sec, unanswered): a voice no answered
+   *  person explains first, else the least sure "?" piece. JSON
+   *  [{"t0","t1","why":"new_voice"|"uncertain","candidates":[{"speaker","score"}]}]. */
+  std::string LabelRequestsJson(int32_t k, double min_sec) const;
+
   /** Merge down to the soft cap now (after deferred creations). */
   void EnforceSoftCapNow() { EnforceSoftCap(); }
   /** Engine flow: merge for the soft cap only after retraction. */
@@ -416,6 +432,17 @@ class OnlineSpeakerClusterer {
   double last_live_relabel_ = 0.0;
   void ApplyRelabel(const std::vector<RelabelSegment>& segs);
   std::vector<HistoryItem> history_;
+  bool deferred_ = false;
+  double deferred_margin_ = 0.05, deferred_far_ = 0.15;
+  struct DeferredModel {
+    std::vector<double> mu;
+    std::vector<std::pair<std::string, std::vector<double>>> people; /* answered person -> centroid */
+  };
+  DeferredModel BuildDeferred() const;
+  /* sims to the answered people, best first */
+  std::vector<std::pair<double, std::string>> DeferredSims(const DeferredModel& m, const HistoryItem& h) const;
+  std::string DeferredDecide(const DeferredModel& m, const HistoryItem& h) const;
+  void ApplyDeferred(std::vector<RelabelSegment>* rows) const;
   std::vector<std::vector<double>> micro_;
   void Record(const std::vector<float>& emb, double t0, double t1, const std::string& spk);
 
