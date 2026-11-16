@@ -14,10 +14,23 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
   const double lead = std::max(0.0, impl_->opt.asr_lead_pad_sec);
   const double tail = std::max(0.0, impl_->opt.asr_tail_pad_sec);
   double gap = 0.0, first = 0.0, mean_lp = 0.0;
+  /* partials follow the language of the last final: an English speaker's
+   * partials are not shown as garbled Japanese while they talk */
+  const int sticky = partial ? last_lang_idx_.load() : -1;
+  if (sticky >= 0 && sticky < static_cast<int>(impl_->langs.size()) && impl_->langs[static_cast<size_t>(sticky)].rec) {
+    const auto& L = impl_->langs[static_cast<size_t>(sticky)];
+    if (lang) *lang = L.lang;
+    return RunAsrOnce(audio, n, lead, 0.0, wall_sec, char_times, tokens, &gap, &first, &mean_lp, L.rec.get());
+  }
   std::string text = RunAsrOnce(audio, n, lead, tail, wall_sec, char_times, tokens, &gap, &first, &mean_lp);
   if (!partial && !impl_->langs.empty()) {
-    RouteLanguage(audio, n, mean_lp, &text, char_times, tokens, wall_sec, lang);
-    if (lang && !lang->empty()) return text; /* another language: its own text, no Japanese guards */
+    std::string chosen;
+    RouteLanguage(audio, n, mean_lp, &text, char_times, tokens, wall_sec, &chosen);
+    last_lang_idx_ = -1;
+    for (size_t i = 0; i < impl_->langs.size(); ++i)
+      if (impl_->langs[i].lang == chosen) last_lang_idx_ = static_cast<int>(i);
+    if (lang) *lang = chosen;
+    if (!chosen.empty()) return text; /* another language: its own text, no Japanese guards */
   }
   if (!partial) RestoreDroppedHead(audio, n, first, 0, &text, char_times, tokens, wall_sec);
   /* Deletion guard (docs/CER_TARGET.md): the decoder can drop a whole

@@ -106,6 +106,7 @@ def run_one(args) -> dict:
 
         for sp in sorted({t["spk"] for t in json.loads(wav.with_suffix(".json").read_text(encoding="utf-8"))}):
             eng.enroll_speaker(enroll_audio(wav, sp, enroll_sec, REPO / ".cache/eval/jvnv/manifest.json"), sp, sp)
+            names[sp] = sp  # the user knows whom they enrolled: that id is that person
 
     def ask() -> None:
         # S3: the engine asks "who is this?" about up to `budget` pieces; the user answers

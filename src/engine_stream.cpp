@@ -10,10 +10,11 @@ void Engine::DecodePartial(ChannelState& ch, const std::vector<float>& pcm, doub
   if (pcm.empty()) return;
   double wall = 0.0;
   std::vector<float> times;
-  const std::string text = RunAsr(pcm.data(), static_cast<int32_t>(pcm.size()), &wall, &times, nullptr, true);
+  std::string lang;
+  const std::string text = RunAsr(pcm.data(), static_cast<int32_t>(pcm.size()), &wall, &times, nullptr, true, &lang);
   /* tokens for sentence commit (python _run_asr_tokens / _set_partial_tokens) */
   std::u32string chars = PlainChars(text);
-  if (!times.empty() && chars.size() == times.size()) {
+  if (lang.empty() && !times.empty() && chars.size() == times.size()) {
     ch.partial_origin = origin;
     ch.partial_chars = std::move(chars);
     ch.partial_times = std::move(times);
@@ -22,7 +23,10 @@ void Engine::DecodePartial(ChannelState& ch, const std::vector<float>& pcm, doub
   }
   ch.partial_cost = wall;
   const double audio_sec = static_cast<double>(pcm.size()) / kSampleRate;
-  const std::string shown = impl_->opt.numerals_digits ? ConvertNumerals(text) : text;
+  /* another language's partial: its post-processing set (docs/MULTILINGUAL.md) */
+  const std::string eff_lang = lang.empty() ? impl_->opt.language : lang;
+  const std::string shown = eff_lang != "ja" ? PostprocessLang(text, eff_lang)
+                            : impl_->opt.numerals_digits ? ConvertNumerals(text) : text;
   AsrEvent ev{};
   ev.type = ASR_EVENT_PARTIAL;
   ev.text = shown.c_str();
@@ -34,6 +38,7 @@ void Engine::DecodePartial(ChannelState& ch, const std::vector<float>& pcm, doub
   ev.provider_used = impl_->provider_used.c_str();
   ev.turn_index = -1;
   ev.channel = ch.index < 0 ? 0 : ch.index;
+  ev.language = eff_lang.c_str();
   if (ch.index >= 0) ev.spk_id = ch.speaker.c_str();
   StampUnix(&ev, time_offset_);
   Emit(ev);

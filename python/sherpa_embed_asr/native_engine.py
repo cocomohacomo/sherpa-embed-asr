@@ -1210,6 +1210,8 @@ class NativeStreamingAsr:
             pe = {"type": "partial", "text": _s(e.text), "t0": e.t0_sec, "t1": e.t1_sec,
                   "t0_unix": e.t0_unix, "t1_unix": e.t1_unix, "rtf": sample.rtf,
                   "audio_sec": e.audio_sec, "wall_sec": e.wall_sec, "provider_used": self.provider_used}
+            if e.language and _s(e.language) != "ja":  # following the last final's language
+                pe["language"] = _s(e.language)
             if getattr(self, "_multi", False):
                 pe["channel"] = int(e.channel)
                 if _s(e.spk_id):

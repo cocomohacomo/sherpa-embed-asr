@@ -439,6 +439,7 @@ class OnlineSpeakerClusterer {
     std::vector<std::pair<std::string, std::vector<double>>> people; /* answered person -> centroid */
   };
   DeferredModel BuildDeferred() const;
+  const std::string* DeferredLabel(const HistoryItem& h) const;
   /* sims to the answered people, best first */
   std::vector<std::pair<double, std::string>> DeferredSims(const DeferredModel& m, const HistoryItem& h) const;
   std::string DeferredDecide(const DeferredModel& m, const HistoryItem& h) const;

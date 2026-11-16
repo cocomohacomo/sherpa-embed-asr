@@ -443,6 +443,14 @@ void OnlineSpeakerClusterer::ApplyUserEdits(std::vector<RelabelSegment>* rows) c
 
 /* ---- deferred speakers ------------------------------------------------------ */
 
+/* a piece's answer: the user's, else an identified voiceprint (enrolled
+ * people are known from the first minute; the user still wins) */
+const std::string* OnlineSpeakerClusterer::DeferredLabel(const HistoryItem& h) const {
+  const auto k = PieceKey(h.t0, h.t1);
+  if (const std::string* p = book_.Pinned(k, SpeakerBook::Source::kUser)) return p;
+  return book_.Pinned(k, SpeakerBook::Source::kVoiceprint);
+}
+
 OnlineSpeakerClusterer::DeferredModel OnlineSpeakerClusterer::BuildDeferred() const {
   DeferredModel m;
   double wsum = 0.0;
@@ -456,7 +464,7 @@ OnlineSpeakerClusterer::DeferredModel OnlineSpeakerClusterer::BuildDeferred() co
   if (wsum <= 0.0) return m;
   for (double& x : m.mu) x /= wsum;
   for (const auto& h : history_) {
-    const std::string* p = book_.Pinned(PieceKey(h.t0, h.t1), SpeakerBook::Source::kUser);
+    const std::string* p = DeferredLabel(h);
     if (!p || h.emb.size() != m.mu.size()) continue;
     const std::string who = Resolve(*p);
     auto it = std::find_if(m.people.begin(), m.people.end(), [&](const auto& x) { return x.first == who; });
@@ -495,7 +503,7 @@ std::vector<std::pair<double, std::string>> OnlineSpeakerClusterer::DeferredSims
 }
 
 std::string OnlineSpeakerClusterer::DeferredDecide(const DeferredModel& m, const HistoryItem& h) const {
-  if (const std::string* p = book_.Pinned(PieceKey(h.t0, h.t1), SpeakerBook::Source::kUser)) return Resolve(*p);
+  if (const std::string* p = DeferredLabel(h)) return Resolve(*p);
   const auto sims = DeferredSims(m, h);
   if (sims.empty()) return "?";
   if (sims.size() == 1) return sims[0].first >= deferred_far_ + deferred_margin_ ? sims[0].second : "?";
@@ -523,7 +531,7 @@ std::string OnlineSpeakerClusterer::LabelRequestsJson(int32_t k, double min_sec)
   };
   std::vector<Cand> cands;
   for (const auto& h : history_) {
-    if (h.t1 - h.t0 < min_sec || book_.Pinned(PieceKey(h.t0, h.t1), SpeakerBook::Source::kUser)) continue;
+    if (h.t1 - h.t0 < min_sec || DeferredLabel(h)) continue;
     Cand c{&h, false, -9.0, -9.0, DeferredSims(m, h)};
     if (!c.sims.empty()) {
       c.top = c.sims[0].first;

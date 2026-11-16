@@ -238,3 +238,13 @@ section.tab.fit.active { display: flex; flex-direction: column; flex: 1 1 auto; 
 .homo-opt:hover, .homo-opt:focus-visible { background: var(--warn-bg); outline: none; }
 
 .seg .sugg-list mark.doubt { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
+
+/* 「この声は誰？」(話者を聞いて決める) and the language of a line */
+.ask-card { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding: 6px 10px;
+  border: 1px solid var(--warn); border-radius: 6px; background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.ask-card.hidden { display: none; }
+.ask-card .ask-q { font-weight: 600; }
+.ask-card .ask-why { font-size: 12px; margin-right: 4px; }
+.ask-card .ask-name { width: 9em; }
+.ask-card .ask-later { margin-left: auto; }
+.seg .lang { font-size: 11px; border: 1px solid var(--muted); color: var(--muted); border-radius: 3px; padding: 0 3px; margin-right: 6px; }
