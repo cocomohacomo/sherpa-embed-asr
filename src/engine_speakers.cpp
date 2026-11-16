@@ -22,6 +22,11 @@ bool Engine::ResetDiarization() {
    * stream the times go on (the rest of this stream must not collide with
    * the next one in the transcript). The finals' ids for user edits go with
    * the transcript. */
+  /* a new meeting may be another room or microphone: the conditioner's
+   * levels start again too (between streams only), so the same file gives
+   * the same transcript whatever ran before it */
+  if (!stream_open_)
+    for (auto& c : impl_->channels) c->conditioner.Reset();
   if (impl_->opt.continuous_time && !stream_open_) {
     restart_axis_ = true;
     std::lock_guard<std::mutex> lk(llm_mu_);

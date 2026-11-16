@@ -793,7 +793,12 @@ class NativeStreamingAsr:
         with self._lock:
             self._flush_pending()
             self._apply_runtime_options()
-            self._check(self._lib.asr_engine_reset(self._handle), "reset")
+            rc = self._lib.asr_engine_reset(self._handle)
+            # the native reset drains the queued finals: the last of them is
+            # held here (overlap events may follow) and must go out now, to the
+            # handler of this stream, not with the next stream's first event
+            self._flush_pending()
+            self._check(rc, "reset")
 
     def reset_diarization(self) -> None:
         """New meeting: speakers restart at spk_0, transcript / turns cleared."""
