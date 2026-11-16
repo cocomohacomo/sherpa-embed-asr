@@ -228,6 +228,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `homophone.choices` | — | homophone_choices | `true` |
 | `homophone.confirm_prob` | — | homophone_confirm_prob | `0.99` |
 | `homophone.auto_prob` | — | homophone_auto_prob | `0.9` |
+| `homophone.keep_evidence` | — | homophone_keep_evidence | `true` |
 | `homophone.user_bonus` | — | homophone_user_bonus | `3.0` |
 | `text.queue_max` | — | text_queue_max | `64` |
 | `text.flush_timeout_sec` | — | flush_text_timeout_sec | `30.0` |
@@ -251,6 +252,8 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `audio.notch` | — | audio_notch | `false` |
 | `correction.lm` | — | correction_lm | `ngram` |
 | `correction.ngram_surprisal` | — | correction_ngram_surprisal | `11.0` |
+| `correction.redecode_span` | — | correction_redecode_span | `false` |
+| `correction.span_context` | — | correction_span_context | `1` |
 | `correction.redecode_logprob` | — | correction_redecode_logprob | `-1.0` |
 | `correction.term_min_count` | — | correction_term_min_count | `2` |
 | `llm.reading` | llm_context_reading | — | `auto` |

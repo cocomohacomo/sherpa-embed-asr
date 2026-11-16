@@ -169,8 +169,19 @@ void CorrectionRuntime::ClearSession() {
   graph_.Clear();
   clear_window_ = true; /* the worker drops the 正文化 window before its next final */
   std::lock_guard<std::mutex> hl(homo_mu_);
-  homo_.Clear();
+  if (p_.homophone_keep_evidence) homo_.ClearKeepEvidence();
+  else homo_.Clear();
   homo_meta_.clear();
+}
+
+std::string CorrectionRuntime::HomophoneEvidence() {
+  std::lock_guard<std::mutex> lock(homo_mu_);
+  return homo_.Evidence();
+}
+
+int32_t CorrectionRuntime::AddHomophoneEvidence(const std::string& lines) {
+  std::lock_guard<std::mutex> lock(homo_mu_);
+  return homo_.AddEvidence(lines);
 }
 
 std::string CorrectionRuntime::HomophonesJson() {
@@ -702,6 +713,9 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
     if (!low.empty()) {
       CorrectionResult r;
       r.text = MarkSpans(plain, low);
+      /* no alternative: only where the ASR doubted itself (hosts can tell it
+       * from a suggestion: nothing to pick) */
+      r.options_json = "{\"kind\":\"doubt\"}";
       out.push_back(base(std::move(r)));
     }
   }

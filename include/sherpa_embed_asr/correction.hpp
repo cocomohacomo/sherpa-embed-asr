@@ -130,6 +130,7 @@ struct CorrectionParams {
   /* same-reading spellings: pending choices for the user (docs/HOMOPHONE.md) */
   bool homophone = true;
   HomophoneParams homophone_params;
+  bool homophone_keep_evidence = true; /* ClearSession keeps the user's picks */
 };
 
 struct CorrectionJob {
@@ -215,6 +216,9 @@ class CorrectionRuntime {
   const NgramScorer* Ngram() const { return ngram_.Loaded() ? &ngram_ : nullptr; }
   /** Pending homophone choices of the session (JSON array, docs/HOMOPHONE.md). */
   std::string HomophonesJson();
+  /** The user's picks as "reading\tspelling\tnats" lines / add such lines. */
+  std::string HomophoneEvidence();
+  int32_t AddHomophoneEvidence(const std::string& lines);
   /** The user's pick: one normalized result per final whose text changed
    *  (the caller emits them); empty + *err for an unknown id. */
   std::vector<CorrectionResult> ChooseHomophone(int64_t choice_id, const std::string& text, std::string* err);

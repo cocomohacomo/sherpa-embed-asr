@@ -103,3 +103,9 @@ python scripts/eval_homophone_choices.py --rows .cache/eval_gate/sb_new_jvnv.jso
 python scripts/eval_punct_replay.py collect
 python scripts/eval_homophone_choices.py --sessions .cache/eval_gate/punct_rows/jvnv.json --show 10
 ```
+
+## 会議をまたぐ選択（`homophone_keep_evidence`、既定 ON）
+
+利用者の選択（証拠）は、新しい会議（`reset_diarization`）でも残る。保留中の箇所と確定文は消える。
+アプリを閉じても残すには、ホストが `asr_engine_homophone_evidence`（「読み\t表記\tnats」の行）を保存し、次のエンジンに `asr_engine_add_homophone_evidence` で渡す（Python: `homophone_evidence()` / `add_homophone_evidence()`、C#: `HomophoneEvidence()` / `AddHomophoneEvidence()`）。
+読み込んだ証拠も 1 表記あたり `max_bonus`（9 nats）が上限。選択が無ければ動作は変わらない（ゲートの数値は同じ）。

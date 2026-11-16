@@ -162,6 +162,16 @@ int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn, st
 
 std::string Engine::HomophonesJson() { return correction_ ? correction_->HomophonesJson() : "[]"; }
 
+std::string Engine::HomophoneEvidence() { return correction_ ? correction_->HomophoneEvidence() : ""; }
+
+int32_t Engine::AddHomophoneEvidence(const char* lines) {
+  if (!correction_) {
+    SetLastError("the text stages are off");
+    return -1;
+  }
+  return correction_->AddHomophoneEvidence(lines ? lines : "");
+}
+
 int32_t Engine::ChooseHomophone(int64_t choice_id, const char* text) {
   if (!correction_) {
     SetLastError("the text stages are off");

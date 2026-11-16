@@ -41,6 +41,7 @@ class TranscriptSegment:
     raw_text: str | None = None
     corrected: bool = False
     suggestions: list = field(default_factory=list)
+    doubt: str = ""  # the text with 【】 around what the ASR doubted (no alternative)
     # same-reading spellings the engine is not sure of (docs/HOMOPHONE.md):
     # [{"id", "at", "len", "reading", "current", "options": [{"text", "p"}]}],
     # at / len in characters of text; the screen shows [a/b/other] there

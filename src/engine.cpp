@@ -118,6 +118,7 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.homophone_params.confirm_prob = impl_->opt.homophone_confirm_prob;
   p.homophone_params.auto_prob = impl_->opt.homophone_auto_prob;
   p.homophone_params.user_bonus = impl_->opt.homophone_user_bonus;
+  p.homophone_keep_evidence = impl_->opt.homophone_keep_evidence;
   p.seibunka_keep = impl_->opt.seibunka_keep.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_keep);
   CorrectionHooks h;
   if (correction) h.redecode = [this](const std::vector<float>& a, const std::string& hw) { return Redecode(a, hw); };

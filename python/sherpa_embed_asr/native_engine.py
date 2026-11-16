@@ -931,6 +931,26 @@ class NativeStreamingAsr:
         except json.JSONDecodeError:
             return []
 
+    def homophone_evidence(self) -> str:
+        """The user's homophone picks ("reading\\tspelling\\tnats" lines) to keep
+        for a later session (``add_homophone_evidence``)."""
+        if self._handle is None or getattr(self._lib, "asr_engine_homophone_evidence", None) is None:
+            return ""
+        return self._read_text(self._lib.asr_engine_homophone_evidence) or ""
+
+    def add_homophone_evidence(self, lines: str) -> int:
+        """Give back picks saved from an earlier session. Returns the lines taken."""
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        fn = getattr(self._lib, "asr_engine_add_homophone_evidence", None)
+        if fn is None:
+            raise RuntimeError("asr_engine_add_homophone_evidence: the native library is too old")
+        fn.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        with self._lock:
+            n = fn(self._handle, str(lines).encode("utf-8"))
+        self._check(-1 if n < 0 else 0, "add_homophone_evidence")
+        return int(n)
+
     def choose_homophone(self, choice_id: int, text: str) -> int:
         """The user's pick for a pending choice (an option's text or any other
         text). The finals that change — the picked one and the ones the

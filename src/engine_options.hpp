@@ -177,6 +177,7 @@ struct EngineOptionsNative {
   bool homophone_choices{};
   double homophone_confirm_prob{};
   double homophone_auto_prob{};
+  bool homophone_keep_evidence{true}; /* the user's picks outlive reset_diarization (a new meeting) */
   double homophone_user_bonus{};
   /* words learned from the user's edits (docs/SPEAKER_HOTWORD_PLAN.md §5):
    * adaptive = dictionary completion + masked n-gram estimate, strength in

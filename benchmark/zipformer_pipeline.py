@@ -331,6 +331,9 @@ def apply_text_event(ev: dict, by_unix: dict) -> bool:
                 seg.raw_text = seg.text
             seg.text = str(ev.get("text") or seg.text)
             seg.corrected = True
+        elif isinstance(ev.get("options"), dict) and ev["options"].get("kind") == "doubt":
+            # only the ASR's own doubt, no alternative: nothing for the user to pick
+            seg.doubt = str(ev.get("text") or "")
         else:
             seg.suggestions.append({"kind": "correction", "to": str(ev.get("text") or ""),
                                     "prob": float(ev.get("prob") or 0.0)})

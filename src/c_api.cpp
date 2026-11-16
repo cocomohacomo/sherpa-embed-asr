@@ -594,6 +594,17 @@ ASR_API int asr_engine_choose_homophone(AsrEngine* engine, int64_t choice_id, co
   return Guarded(engine, -1, [&]() -> int { return engine->core.ChooseHomophone(choice_id, text); });
 }
 
+ASR_API int asr_engine_homophone_evidence(AsrEngine* engine, char* out, int32_t out_len) {
+  if (!engine) return -1;
+  return Guarded(engine, -1, [&]() -> int { return CopyOut(engine->core.HomophoneEvidence(), out, out_len); });
+}
+
+ASR_API int asr_engine_add_homophone_evidence(AsrEngine* engine, const char* lines) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&]() -> int { return engine->core.AddHomophoneEvidence(lines); });
+}
+
 ASR_API int asr_engine_edit_final(AsrEngine* engine, double t0, double t1, const char* text,
                                   int32_t learn_hotwords, char* added_json, int32_t added_len) {
   if (!engine) return -1;

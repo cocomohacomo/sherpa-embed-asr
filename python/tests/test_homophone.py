@@ -123,8 +123,23 @@ class EngineHomophoneTests(unittest.TestCase):
             self.assertNotIn(c["id"], [p["id"] for p in eng.homophones()])
             with self.assertRaises(RuntimeError):
                 eng.choose_homophone(c["id"], other)
+            # the pick is evidence; a new meeting keeps it (homophone_keep_evidence)
+            ev = eng.homophone_evidence()
+            self.assertIn("\t" + other + "\t", ev)
+            eng.reset_diarization()
+            self.assertEqual(eng.homophone_evidence(), ev)
+            self.assertEqual(eng.homophones(), [])
         finally:
             eng.close()
+        # a later engine takes the saved picks back
+        eng2 = NativeStreamingAsr(cfg, on_event=lambda e: None, correction=False)
+        eng2.init()
+        try:
+            self.assertEqual(eng2.homophone_evidence(), "")
+            self.assertEqual(eng2.add_homophone_evidence(ev + "bad line\n"), ev.count("\n"))
+            self.assertEqual(eng2.homophone_evidence(), ev)
+        finally:
+            eng2.close()
 
 
 if __name__ == "__main__":

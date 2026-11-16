@@ -163,6 +163,8 @@ class Engine {
   std::string SpeakersJson() const;
   /* homophone choices (docs/HOMOPHONE.md) */
   std::string HomophonesJson();
+  std::string HomophoneEvidence();
+  int32_t AddHomophoneEvidence(const char* lines);
   int32_t ChooseHomophone(int64_t choice_id, const char* text);
   /* live hotwords (docs/REALTIME_FEEDBACK.md): replace the session's list;
    * the number of terms the recognizer can spell, -1 + last error */
