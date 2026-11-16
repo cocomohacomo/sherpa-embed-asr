@@ -2035,9 +2035,47 @@ async function pollLive() {
   const active = live.state === "running" || live.state === "stopping" || live.mictest;
   liveTimer = setTimeout(pollLive, active ? 200 : 1000);
 }
+// The live partial at a steady pace: the engine's partials come every
+// 0.2-2 s (their decode cost grows with the utterance), so the text would
+// jump. What is shown keeps the part the new partial still agrees with and
+// types the rest at >= LIVE_MIN_CPS characters a second, faster when behind
+// (about LIVE_CATCHUP_SEC). A final replaces the line at once.
+const LIVE_MIN_CPS = 12, LIVE_CATCHUP_SEC = 0.6;
+const livePace = {shown: "", target: "", lang: "", at: 0, timer: 0, stable: null};
+function livePartialText() {
+  if (!livePace.shown) return "";
+  return (livePace.lang ? `[${livePace.lang.toUpperCase()}] ` : "") + livePace.shown + (livePace.shown.length < livePace.target.length ? "…" : "");
+}
+function setLivePartial(p) {
+  const target = (p && p.text) || "";
+  livePace.lang = (p && p.language) || "";
+  let k = 0; // what was typed and still holds
+  while (k < livePace.shown.length && k < target.length && livePace.shown[k] === target[k]) k++;
+  livePace.shown = livePace.shown.slice(0, k);
+  livePace.target = target;
+  if (!target) { livePace.shown = ""; return; }
+  if (!livePace.timer) { livePace.at = performance.now(); livePace.timer = setTimeout(liveTick, 0); }
+}
+function liveTick() {
+  livePace.timer = 0;
+  const behind = livePace.target.length - livePace.shown.length;
+  if (behind <= 0 || closed) return;
+  const now = performance.now();
+  const dt = Math.min(0.25, (now - livePace.at) / 1000);
+  livePace.at = now;
+  livePace.carry = (livePace.carry || 0) + Math.max(LIVE_MIN_CPS, behind / LIVE_CATCHUP_SEC) * dt;
+  const n = Math.floor(livePace.carry);
+  if (n > 0) {
+    livePace.carry -= n;
+    livePace.shown = livePace.target.slice(0, livePace.shown.length + n);
+    renderLiveTranscript(livePace.stable);
+  }
+  livePace.timer = setTimeout(liveTick, 40);
+}
 function renderLiveTranscript(stable) {
   const open = stable === null ? (liveFinal ? null : liveTurnStable) : stable;
-  fillTranscript($("live-transcript"), liveSegs, liveTurns, views.live, open !== null && open < liveTurns.length ? open : null);
+  fillTranscript($("live-transcript"), liveSegs, liveTurns, views.live, open !== null && open < liveTurns.length ? open : null,
+    liveFinal ? "" : livePartialText());
 }
 function renderLive(live) {
   const activeLive = live.state === "running" || live.state === "stopping";
@@ -2047,7 +2085,10 @@ function renderLive(live) {
   liveSegs.push(...live.segments);
   if (live.turns) liveTurns.splice(sentFrom, liveTurns.length - sentFrom, ...live.turns);
   liveTurnStable = live.turns_stable ?? liveTurns.length;
-  if (changed) renderLiveTranscript(live.state === "running" || live.state === "stopping" ? liveTurnStable : null);
+  const before = livePartialText();
+  setLivePartial(live.state === "running" ? live.partial : null);
+  livePace.stable = live.state === "running" || live.state === "stopping" ? liveTurnStable : null;
+  if (changed || livePartialText() !== before) renderLiveTranscript(livePace.stable);
   liveNext = live.next;
   const st = live.status || {};
   const labels = {running: live.paused ? "一時停止中" : "文字起こし中", stopping: "停止中（残りを処理しています）…", done: "停止しました", failed: "失敗: " + (live.error || "")};
