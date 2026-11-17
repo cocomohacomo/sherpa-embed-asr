@@ -16,6 +16,12 @@ Cases (``--cases``, comma list):
 * ``lfm``      — 正文化 scored by LFM2.5 (needs llama.cpp + models/lfm; skipped otherwise)
 * ``diar``     — defaults + speaker diarization (configs/asr_diarization.json)
 * ``nocorr``   — defaults without the context-correction re-decode (what it costs)
+* ``diar_noshare`` — ``diar`` without the shared CAM++ trunk (embed_trunk_share=0):
+  its RTF on the target machine decides the default (docs/REFACTOR_REPORT.md)
+
+With a WAV that has its reference turns beside it (``<name>.rttm``, e.g.
+testdata/fixtures/ja_meeting_synth_16k.wav), the diarization cases also report
+the DER (speech-trimmed reference, 0.25 s collar, after the meeting relabel).
 
 Audio: ``--wav``, else the model's test_wavs (5 JVNV-free ReazonSpeech clips, 50 s)
 joined with 0.8 s pauses and repeated ``--repeat`` times (one session), else
@@ -49,7 +55,35 @@ CASES = {
     "lfm": ("configs/asr_default.json", "seibunka_lm=;correction_lm=lfm"),
     "diar": ("configs/asr_diarization.json", ""),
     "nocorr": ("configs/asr_default.json", "correction_suggest=0"),  # default without the correction re-decode (its cost)
+    "diar_noshare": ("configs/asr_diarization.json", "embed_trunk_share=0"),  # diar without the shared trunk
 }
+
+
+def meeting_der(events: list[dict], wav: Path | None, pcm) -> float | None:  # noqa: ANN001
+    """DER of the diarization against ``<wav>.rttm`` (None without one)."""
+    if wav is None or not wav.with_suffix(".rttm").is_file():
+        return None
+    from sherpa_embed_asr.der import parse_rttm
+    from sherpa_embed_asr.der_fair import score_fair
+    from sherpa_embed_asr.meeting_eval import apply_relabel
+
+    turns, finals, relabel = [], [], []
+    for ev in events:
+        et = ev.get("type")
+        if et == "speaker_relabel" and ev.get("final"):
+            relabel = list(ev.get("segments") or [])
+            continue
+        t0, t1 = float(ev.get("t0") or 0.0), float(ev.get("t1") or 0.0)
+        if et == "speaker" or (et == "overlap" and ev.get("spk_id")):
+            turns.append((t0, t1, str(ev.get("spk_id") or "spk_0")))
+        elif et == "final":
+            finals.append((t0, t1, str(ev.get("spk_id") or ev.get("speaker") or "spk_0")))
+    hyp = turns or finals
+    if not hyp:
+        return None
+    if relabel:
+        hyp = [(a, b, apply_relabel(a, b, s, relabel)) for a, b, s in hyp]
+    return round(float(score_fair(parse_rttm(wav.with_suffix(".rttm")), hyp, pcm, sr=16000).der), 4)
 
 
 def peak_rss_mb() -> float:
@@ -165,6 +199,7 @@ def run_case(name: str, root: Path, wav: Path | None, repeat: int) -> dict:
     except Exception:  # noqa: BLE001
         pass
     eng.close()
+    der = meeting_der(events, wav, pcm) if cfg_path.endswith("diarization.json") else None
     finals = [e["text"] for e in events if e["type"] == "final"]
     norms = [e["text"] for e in events if e["type"] == "normalized"]
     warnings = sorted({f'{e.get("text")}: {e.get("warning")}' for e in events
@@ -186,7 +221,7 @@ def run_case(name: str, root: Path, wav: Path | None, repeat: int) -> dict:
         "text_latency_max_sec": stats.get("text_latency_max_sec"), "text_degraded": stats.get("text_degraded"),
         "init_sec": {k: stats.get(f"init_{k}_sec") for k in ("total", "asr", "diarization", "text")},
         "audio": {k: stats.get(f"audio_{k}") for k in ("conditioning", "speech_dbfs", "gain_db", "hum_hz", "clipped")},
-        "finals": len(finals),
+        "finals": len(finals), "der": der,
         "first_finals": finals[:6], "first_normalized": norms[:6], "warnings": warnings,
     }
 
@@ -225,8 +260,8 @@ def main(argv: list[str] | None = None) -> int:
     m = report["machine"]
     lines = [f"# 実機チェック: {m.get('cpu')}（{m.get('cores')} スレッド、RAM {m.get('ram_gb')} GB）", "",
              f"- OS: {m.get('os')}／Python {m.get('python')}", f"- 音声: {report['wav']}", "",
-             "| ケース | 結果 | 読み込み 秒 | ASR RTF | 最大メモリ MB | 正文化 | 文脈補正 | テキスト CPU RTF | 確定数 | 警告 |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
+             "| ケース | 結果 | 読み込み 秒 | ASR RTF | 最大メモリ MB | 正文化 | 文脈補正 | テキスト CPU RTF | 確定数 | DER | 警告 |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in report["cases"]:
         ok = "スキップ" if r.get("ok") is None else ("OK" if r.get("ok") else "NG")
         sb = f"{r.get('seibunka_scorer') or 'off'}（{r.get('normalized', 0)} 件）" if "seibunka" in r else "—"
@@ -234,6 +269,7 @@ def main(argv: list[str] | None = None) -> int:
               if "correction" in r else "—")
         lines.append(f"| {r['case']} | {ok} | {r.get('load_sec', '—')} | {r.get('asr_rtf', '—')} | "
                      f"{r.get('peak_rss_mb', '—')} | {sb} | {co} | {r.get('text_cpu_rtf', '—')} | {r.get('finals', '—')} | "
+                     f"{r.get('der') if r.get('der') is not None else '—'} | "
                      f"{'; '.join(r.get('warnings', [])) or r.get('skipped', '') or r.get('error', '')[:200]} |")
     for r in report["cases"]:
         if r.get("first_finals"):
