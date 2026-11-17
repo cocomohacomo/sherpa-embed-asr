@@ -208,6 +208,7 @@ struct ChannelState : StreamState {
   PcmRingNative ring;
   AudioConditioner conditioner;     /* before the ring (VAD, ASR, diarization) */
   std::vector<float> conditioned;   /* push buffer, reused */
+  std::vector<float> sanitized;     /* a pushed chunk with NaN / Inf / out-of-range samples, repaired */
   /* split mode: the VAD hears its own feed (gain, extra high-pass); samples
    * from vad_fed on, not yet given to the VAD */
   bool vad_split = false;

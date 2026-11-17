@@ -7,6 +7,7 @@
  * same audio.
  */
 #include "diarization_internal.hpp"
+#include "path_util.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -88,7 +89,8 @@ bool OnlineSpeakerClusterer::LoadModels(std::string* warning) {
   if (!want_trunk || !UseTrunk()) {
     if (!opt_.embedding_model.empty()) {
       SherpaOnnxSpeakerEmbeddingExtractorConfig c{};
-      c.model = opt_.embedding_model.c_str();
+      const std::string emb_path = NativeModelPath(opt_.embedding_model);
+      c.model = emb_path.c_str();
       c.num_threads = opt_.num_threads > 0 ? opt_.num_threads : 1;
       c.provider = "cpu";
       extractor_ = std::make_unique<Extractor>();

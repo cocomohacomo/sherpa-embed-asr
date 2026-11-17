@@ -203,10 +203,12 @@ bool Engine::LoadLanguages(std::string* warn) {
 #if SHERPA_EMBED_ASR_HAS_SHERPA
     SherpaOnnxOfflineRecognizerConfig c;
     memset(&c, 0, sizeof(c));
-    c.model_config.transducer.encoder = L.encoder.c_str();
-    c.model_config.transducer.decoder = L.decoder.c_str();
-    c.model_config.transducer.joiner = L.joiner.c_str();
-    c.model_config.tokens = L.tokens.c_str();
+    const std::string enc = NativeModelPath(L.encoder), dec = NativeModelPath(L.decoder),
+                      joi = NativeModelPath(L.joiner), tok = NativeModelPath(L.tokens);
+    c.model_config.transducer.encoder = enc.c_str();
+    c.model_config.transducer.decoder = dec.c_str();
+    c.model_config.transducer.joiner = joi.c_str();
+    c.model_config.tokens = tok.c_str();
     c.model_config.model_type = "transducer";
     c.model_config.num_threads = impl_->asr_threads;
     c.model_config.provider = "cpu";
@@ -542,7 +544,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   auto try_create = [&](const std::string& provider) -> bool {
     SherpaOnnxVadModelConfig vad_config;
     memset(&vad_config, 0, sizeof(vad_config));
-    vad_config.silero_vad.model = impl_->vad_path.c_str();
+    const std::string vad_model = NativeModelPath(impl_->vad_path);
+    vad_config.silero_vad.model = vad_model.c_str();
     vad_config.silero_vad.threshold =
         (config.enable_diarization && impl_->opt.vad_threshold_diarization > 0.0f) ? impl_->opt.vad_threshold_diarization
                                                                                   : impl_->opt.vad_threshold;
@@ -750,6 +753,7 @@ EngineStats Engine::StatsSnapshot() const {
   }
   out.language_decodes = stats_language_decodes_;
   out.head_restores = stats_head_restores_;
+  out.input_repaired = stats_input_repaired_;
   if (correction_) {
     out.correction_pending = correction_->Pending();
     out.correction_applied = correction_->Applied();

@@ -1,0 +1,528 @@
+"""Simple Python API: speech → text (and speakers) in a few lines.
+
+    from sherpa_embed_asr import Transcriber
+
+    with Transcriber(diarization=True) as asr:
+        result = asr.transcribe("meeting.wav")
+    for seg in result.segments:
+        print(seg.start, seg.speaker, seg.text)
+
+Streaming (a microphone, a network stream …)::
+
+    with Transcriber(on_event=print) as asr:   # or poll the events
+        for chunk in chunks:                    # any size, int16 or float
+            for ev in asr.feed(chunk, sample_rate=48000):
+                if ev.kind == "final":
+                    print(ev.speaker, ev.text)
+        result = asr.finish()                   # the whole transcript
+
+What this layer does for you (the lower-level :class:`NativeStreamingAsr`
+stays available as :attr:`Transcriber.engine`):
+
+* finds the library, the models and the default configuration (install
+  root: ``$SHERPA_EMBED_ASR_ROOT`` or the package's bundle, docs/PYTHON_API.md);
+* takes int16 / int32 / float arrays, raw int16 ``bytes``, several channels
+  (averaged) and any sample rate (resampled to 16 kHz, also chunk by chunk);
+* numbers the finals of a stream (``segment``) and turns the later
+  正文化 / correction of a final into an ``update`` event for that number;
+* returns a :class:`Transcript` with times from the start of the stream,
+  the speakers after the end-of-stream re-clustering, and SRT / VTT / text.
+
+Thread safety: one ``Transcriber`` is driven from one thread at a time.
+``on_event`` may be called on the engine's worker thread (the default
+``parallel_workers`` decodes off the caller's thread); :meth:`Transcriber.poll`
+and the lists returned by :meth:`Transcriber.feed` are safe to read anywhere.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections import deque
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable, Iterator, Optional, Union
+
+import numpy as np
+
+SAMPLE_RATE = 16000
+
+AudioLike = Union[np.ndarray, bytes, bytearray, memoryview, "list[float]"]
+Source = Union[str, Path, np.ndarray, bytes, bytearray, memoryview]
+
+
+# ----------------------------------------------------------------------
+# results
+@dataclass(frozen=True)
+class Segment:
+    """One final (utterance) of a transcript; times in seconds from the start."""
+
+    start: float
+    end: float
+    text: str
+    speaker: Optional[str] = None
+    speaker_name: Optional[str] = None  # a voiceprint name or one given with rename_speaker
+    asr_text: str = ""  # before 正文化 (the decoder's text with punctuation)
+    overlapped: bool = False
+    backchannel: bool = False  # あいづち (diarization)
+    language: Optional[str] = None  # set when another language's model decoded it
+
+    @property
+    def label(self) -> str:
+        """The name to show: the speaker's name, else its id ("" without speakers)."""
+        return self.speaker_name or self.speaker or ""
+
+
+@dataclass
+class Transcript:
+    segments: list[Segment] = field(default_factory=list)
+    speakers: list[str] = field(default_factory=list)
+    duration: float = 0.0  # seconds of audio in the stream
+
+    @property
+    def text(self) -> str:
+        return "\n".join(s.text for s in self.segments if s.text)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"duration": self.duration, "speakers": list(self.speakers),
+                "segments": [asdict(s) for s in self.segments]}
+
+    def to_json(self, **kw: Any) -> str:
+        kw.setdefault("ensure_ascii", False)
+        return json.dumps(self.to_dict(), **kw)
+
+    def to_text(self, speakers: bool = True) -> str:
+        lines = []
+        for s in self.segments:
+            if not s.text:
+                continue
+            lines.append(f"{s.label}: {s.text}" if speakers and s.label else s.text)
+        return "\n".join(lines) + ("\n" if lines else "")
+
+    def to_srt(self) -> str:
+        return self._cues(lambda t: _clock(t, ","), header="", numbered=True)
+
+    def to_vtt(self) -> str:
+        return self._cues(lambda t: _clock(t, "."), header="WEBVTT\n\n", numbered=False)
+
+    def _cues(self, fmt: Callable[[float], str], header: str, numbered: bool) -> str:
+        out = [header]
+        n = 0
+        for s in self.segments:
+            if not s.text:
+                continue
+            n += 1
+            if numbered:
+                out.append(f"{n}\n")
+            text = f"{s.label}: {s.text}" if s.label else s.text
+            out.append(f"{fmt(s.start)} --> {fmt(max(s.end, s.start))}\n{text}\n\n")
+        return "".join(out)
+
+
+def _clock(t: float, sep: str) -> str:
+    ms = int(round(max(0.0, t) * 1000.0))
+    h, ms = divmod(ms, 3_600_000)
+    m, ms = divmod(ms, 60_000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d}{sep}{ms:03d}"
+
+
+@dataclass(frozen=True)
+class Event:
+    """What the engine reports while audio streams in.
+
+    kind:
+      ``partial``    interim text of the utterance being spoken (replaced by the next)
+      ``final``      a finished utterance; ``segment`` numbers it from 0 per stream
+      ``update``     a later, better text for final ``segment`` (正文化 / correction)
+      ``suggestion`` a possible correction of final ``segment`` the engine did not
+                     apply (【】 marks the uncertain part); ``raw["options"]`` lists them
+      ``speakers``   speakers were re-assigned (``raw["segments"]``); the
+                     transcript from :meth:`Transcriber.finish` has the result
+      ``warning``    something the host should know (``text`` = code, ``raw["warning"]``)
+      ``end``        the stream ended (:meth:`Transcriber.stream` only; ``transcript`` set)
+      anything else  the engine's own event type (``raw_events=True``)
+    """
+
+    kind: str
+    text: str = ""
+    start: float = 0.0
+    end: float = 0.0
+    speaker: Optional[str] = None
+    segment: Optional[int] = None
+    language: Optional[str] = None
+    raw: dict = field(default_factory=dict, compare=False, repr=False)
+    transcript: Optional[Transcript] = field(default=None, compare=False, repr=False)
+
+
+# ----------------------------------------------------------------------
+# audio
+def to_float32(samples: AudioLike) -> np.ndarray:
+    """Audio → float32 in [-1, 1]: int16 / int32 / uint8 / float arrays, raw
+    little-endian int16 ``bytes``; 2-D (frames, channels) is averaged."""
+    if isinstance(samples, (bytes, bytearray, memoryview)):
+        raw = bytes(samples)
+        x = np.frombuffer(raw[: len(raw) - len(raw) % 2], dtype="<i2")
+    else:
+        x = np.asarray(samples)
+    if x.ndim == 2:
+        if x.shape[0] < x.shape[1] and x.shape[0] <= 8:  # (channels, frames)
+            x = x.T
+        scaled = to_float32(x.reshape(-1)).reshape(x.shape)
+        return np.ascontiguousarray(scaled.mean(axis=1), dtype=np.float32)
+    if x.ndim != 1:
+        x = x.reshape(-1)
+    if np.issubdtype(x.dtype, np.integer):
+        return _scale_int(x, x.dtype)
+    return np.ascontiguousarray(x, dtype=np.float32)
+
+
+def _scale_int(x: np.ndarray, dtype: np.dtype) -> np.ndarray:
+    dt = np.dtype(dtype)
+    if dt == np.uint8:
+        return ((np.asarray(x, dtype=np.float32) - 128.0) / 128.0).astype(np.float32)
+    if not np.issubdtype(dt, np.integer):
+        return np.asarray(x, dtype=np.float32)
+    full = float(1 << (8 * dt.itemsize - 1))
+    return (np.asarray(x, dtype=np.float64) / full).astype(np.float32)
+
+
+class Resampler:
+    """Streaming resampler to 16 kHz: anti-alias low-pass (windowed sinc) and
+    linear interpolation, with state carried between chunks so a stream cut
+    into any chunk sizes gives the same samples (no clicks at chunk joins)."""
+
+    def __init__(self, src_rate: int, dst_rate: int = SAMPLE_RATE) -> None:
+        if src_rate <= 0 or dst_rate <= 0:
+            raise ValueError(f"invalid sample rates {src_rate} -> {dst_rate}")
+        self.src_rate, self.dst_rate = int(src_rate), int(dst_rate)
+        self._step = self.src_rate / self.dst_rate
+        self._pos = 0.0
+        self._last = np.zeros(0, dtype=np.float32)
+        self._h: Optional[np.ndarray] = None
+        if self.src_rate > self.dst_rate:
+            fc = 0.45 * self.dst_rate / self.src_rate  # cycles per input sample
+            n = 2 * int(np.ceil(4.0 / fc)) + 1
+            k = np.arange(n) - (n - 1) / 2.0
+            h = 2.0 * fc * np.sinc(2.0 * fc * k) * np.hamming(n)
+            self._h = (h / h.sum()).astype(np.float32)
+            self._hist = np.zeros(n - 1, dtype=np.float32)
+
+    def __call__(self, x: np.ndarray) -> np.ndarray:
+        x = np.asarray(x, dtype=np.float32).reshape(-1)
+        if self.src_rate == self.dst_rate:
+            return x
+        if self._h is not None:
+            buf = np.concatenate([self._hist, x])
+            self._hist = buf[len(buf) - (len(self._h) - 1):]
+            x = np.convolve(buf, self._h, mode="valid").astype(np.float32)
+        data = np.concatenate([self._last, x])
+        if data.size == 0:
+            return data
+        last = data.size - 1
+        ts = np.arange(self._pos, last + 1e-9, self._step) if self._pos <= last else np.zeros(0)
+        out = np.interp(ts, np.arange(data.size), data).astype(np.float32)
+        self._pos = self._pos + len(ts) * self._step - last
+        self._last = data[-1:]
+        return out
+
+
+def load_audio(source: Source, sample_rate: Optional[int] = None) -> np.ndarray:
+    """A file path (WAV; FLAC / OGG … with ``soundfile``) or samples → mono
+    float32 at 16 kHz. ``sample_rate`` is the rate of samples given directly
+    (16 kHz when omitted)."""
+    if isinstance(source, (str, Path)):
+        from .audio_io import read_audio
+
+        pcm, sr = read_audio(source)
+    else:
+        pcm, sr = to_float32(source), int(sample_rate or SAMPLE_RATE)
+    return Resampler(sr)(pcm) if sr != SAMPLE_RATE else pcm
+
+
+# ----------------------------------------------------------------------
+class Transcriber:
+    """Speech recognition (+ optional speaker diarization) for files and streams.
+
+    Parameters (all optional):
+      diarization  who spoke when (speaker ids spk_0, spk_1 …). Default off.
+      num_speakers expected number of speakers when known (0 = find out).
+      language     "ja" (default) or a configured language profile (docs/MULTILINGUAL.md).
+      hotwords     terms to favour (names, jargon); see :meth:`set_hotwords`.
+      partials     interim ``partial`` events while streaming (files never decode them).
+      on_event     callable(Event) for every event (may run on a worker thread).
+      config       a configs/*.json path or dict to start from instead of the default.
+      options      more settings: config keys (docs/CONFIG.md) or engine options,
+                   e.g. ``{"parallel_workers": 1, "seibunka": False}``.
+      root         install root (models, configs); found automatically otherwise.
+      library      path of the native library; found automatically otherwise.
+      raw_events   also deliver the engine's other events (turn, overlap, metrics …).
+    """
+
+    def __init__(
+        self,
+        *,
+        diarization: bool = False,
+        num_speakers: int = 0,
+        language: Optional[str] = None,
+        hotwords: Optional[Iterable[str]] = None,
+        partials: bool = True,
+        on_event: Optional[Callable[[Event], None]] = None,
+        config: Optional[Union[str, Path, dict]] = None,
+        options: Optional[dict[str, Any]] = None,
+        root: Optional[Union[str, Path]] = None,
+        library: Optional[Union[str, Path]] = None,
+        raw_events: bool = False,
+    ) -> None:
+        from .install_root import discover_install_root
+        from .native_engine import NativeStreamingAsr
+
+        self.root = discover_install_root(root)
+        cfg, native = self._build_config(config, diarization, num_speakers, language, partials, options or {})
+        self.on_event = on_event
+        self.raw_events = bool(raw_events)
+        self._lock = threading.RLock()  # stream state (the engine may call back on its worker)
+        self._queue: deque[Event] = deque()
+        self._finals: dict[tuple[float, float], int] = {}  # (t0_unix, t1_unix) → segment
+        self._final_text: list[str] = []
+        self._resampler: Optional[Resampler] = None
+        self._active = False
+        self._queueing = True  # off inside transcribe(): its events go to on_event only
+        self._base = 0.0  # session time of this stream's start
+        self._samples = 0  # 16 kHz samples in this stream
+        self.engine = NativeStreamingAsr(cfg, on_event=self._on_raw, root=self.root, library=library,
+                                         native_options=native)
+        self.engine.init()
+        if hotwords:
+            self.set_hotwords(list(hotwords))
+
+    def _build_config(self, config, diarization, num_speakers, language, partials, options):  # noqa: ANN001, ANN202
+        from .pipeline import AsrHarnessConfig
+
+        if isinstance(config, dict):
+            data = dict(config)
+        elif config is not None:
+            data = json.loads(Path(config).read_text(encoding="utf-8"))
+        else:
+            name = "asr_diarization.json" if diarization else "asr_default.json"
+            path = self.root / "configs" / name
+            data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        if diarization or config is None:
+            data["enable_diarization"] = bool(diarization)
+        cfg = AsrHarnessConfig.from_dict(data)
+        cfg.emit_partials = bool(partials)
+        if num_speakers:
+            cfg.diarization_expected_speakers = int(num_speakers)
+        native: list[str] = []
+        if language:
+            native.append(f"language={language}")
+        import dataclasses
+        import typing
+
+        from .eval_common import parse_value
+        from .pipeline import _coerce
+
+        fields = {f.name for f in dataclasses.fields(cfg) if f.init} - {"polish"}
+        hints = typing.get_type_hints(type(cfg))
+        for key, value in options.items():
+            if key in fields:  # a config field: typed ("0" -> False, "2" -> 2.0)
+                hint = hints[key]
+                if isinstance(value, str) and hint is not str:
+                    value = parse_value(value)
+                setattr(cfg, key, value if hint is str else _coerce(value, hint, key))
+            else:  # an engine option (docs/CONFIG.md: C++ only)
+                v = ("1" if value else "0") if isinstance(value, bool) else str(value)
+                native.append(f"{key}={v}")
+        return cfg.resolve(self.root), ";".join(native)
+
+    # -- lifecycle -------------------------------------------------------
+    def __enter__(self) -> "Transcriber":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Release the engine (models). Safe to call twice."""
+        self.engine.close()
+
+    @property
+    def closed(self) -> bool:
+        return self.engine._handle is None  # noqa: SLF001
+
+    @property
+    def diarization(self) -> bool:
+        return self.engine.diarizer is not None
+
+    # -- one call --------------------------------------------------------
+    def transcribe(self, source: Source, sample_rate: Optional[int] = None) -> Transcript:
+        """A whole file or array → :class:`Transcript`. Events still go to
+        ``on_event`` (not to :meth:`poll`; no partials). Each call is a new stream:
+        times start at 0 and speakers are found afresh."""
+        if self._active:
+            raise RuntimeError("a stream is in progress: call finish() first")
+        pcm = load_audio(source, sample_rate)
+        cfg = self.engine.config
+        keep = cfg.emit_partials
+        cfg.emit_partials = False  # nobody watches interim text of a file
+        self._queueing = False
+        try:
+            self._begin()
+            for i in range(0, pcm.size, 10 * SAMPLE_RATE):
+                self._push(pcm[i: i + 10 * SAMPLE_RATE])
+            return self.finish()
+        finally:
+            cfg.emit_partials = keep
+            self._queueing = True
+
+    # -- streaming -------------------------------------------------------
+    def feed(self, samples: AudioLike, sample_rate: Optional[int] = None) -> list[Event]:
+        """Push audio (any chunk size); returns the events produced so far
+        (the same events also go to ``on_event``). The rate may not change
+        within a stream."""
+        rate = int(sample_rate or SAMPLE_RATE)
+        if not self._active:
+            self._begin()
+        if self._resampler is None or self._resampler.src_rate != rate:
+            if self._resampler is not None and self._samples:
+                raise ValueError(f"sample_rate changed within a stream ({self._resampler.src_rate} -> {rate})")
+            self._resampler = Resampler(rate)
+        pcm = to_float32(samples)
+        if pcm.size:
+            self._push(self._resampler(pcm))
+        return self.poll()
+
+    def poll(self) -> list[Event]:
+        """Events produced since the last poll / feed (oldest first)."""
+        out: list[Event] = []
+        with self._lock:
+            while self._queue:
+                out.append(self._queue.popleft())
+        return out
+
+    def finish(self, timeout: float = 60.0) -> Transcript:
+        """End the stream: decode what is left, wait for the text stage
+        (up to ``timeout`` s) and return the stream's transcript. The next
+        :meth:`feed` starts a new stream (times from 0, new speakers)."""
+        if not self._active:
+            self._begin()
+        eng = self.engine
+        eng.flush()
+        eng.wait_text(timeout)
+        eng.drain()
+        doc = json.loads(eng.export("json"))
+        transcript = self._transcript(doc)
+        eng.reset()
+        if self.diarization:
+            eng.reset_diarization()
+        else:
+            eng.clear_transcript()
+        self._active = False
+        return transcript
+
+    def stream(self, chunks: Iterable[AudioLike], sample_rate: Optional[int] = None) -> Iterator[Event]:
+        """Iterate over the events of a stream of chunks; the last event is
+        ``end`` with the :class:`Transcript`."""
+        for chunk in chunks:
+            yield from self.feed(chunk, sample_rate)
+        transcript = self.finish()
+        yield from self.poll()
+        yield Event("end", text=transcript.text, end=transcript.duration, transcript=transcript)
+
+    # -- session settings --------------------------------------------------
+    def set_hotwords(self, terms: Union[Iterable[str], str]) -> int:
+        """Terms to favour from now on (replaces the list); returns how many the model can spell."""
+        return self.engine.set_hotwords(terms if isinstance(terms, str) else list(terms))
+
+    def rename_speaker(self, speaker: str, name: str) -> None:
+        self.engine.rename_speaker(speaker, name)
+
+    def stats(self) -> dict[str, Any]:
+        """The engine's counters (docs/ENGINE.md): RTF, queue, input_repaired …"""
+        text = self.engine._read_text(self.engine._lib.asr_engine_stats_json)  # noqa: SLF001
+        return json.loads(text) if text else {}
+
+    # -- internals --------------------------------------------------------
+    def _begin(self) -> None:
+        with self._lock:
+            self._finals.clear()
+            self._final_text.clear()
+        self._samples = 0
+        self._resampler = None
+        self._base = 0.0
+        self._active = True
+
+    def _push(self, pcm: np.ndarray) -> None:
+        if not pcm.size:
+            return
+        first = self._samples == 0
+        self._samples += int(pcm.size)
+        self.engine.push_pcm(pcm)
+        if first:  # the engine opens the stream's time axis on its first audio
+            self._base = float(self.stats().get("stream_offset_sec", 0.0))
+
+    def _transcript(self, doc: dict) -> Transcript:
+        segs = []
+        for s in doc.get("segments", []):
+            text = s.get("normalized") or s.get("text", "")
+            segs.append(Segment(
+                start=round(float(s.get("start", 0.0)) - self._base, 3),
+                end=round(float(s.get("end", 0.0)) - self._base, 3),
+                text=text,
+                speaker=s.get("speaker") or None,
+                speaker_name=s.get("speaker_name") or None,
+                asr_text=s.get("text", ""),
+                overlapped=bool(s.get("overlapped", False)),
+                backchannel=bool(s.get("backchannel", False)),
+                language=s.get("language") or None,
+            ))
+        speakers = [x for x in doc.get("speakers", []) if x]
+        return Transcript(segs, speakers, round(self._samples / SAMPLE_RATE, 3))
+
+    def _deliver(self, ev: Event) -> None:
+        if self._queueing:
+            with self._lock:
+                self._queue.append(ev)
+        if self.on_event is not None:
+            self.on_event(ev)
+
+    def _segment_of(self, raw: dict) -> Optional[int]:
+        return self._finals.get((round(float(raw.get("t0_unix", 0.0)), 3), round(float(raw.get("t1_unix", 0.0)), 3)))
+
+    def _on_raw(self, raw: dict) -> None:
+        kind = raw.get("type")
+        ev: Optional[Event] = None
+        if kind == "partial":
+            ev = Event("partial", raw.get("text", ""), raw.get("t0", 0.0), raw.get("t1", 0.0),
+                       raw.get("speaker"), language=raw.get("language"), raw=raw)
+        elif kind == "final":
+            with self._lock:
+                seg = len(self._final_text)
+                self._final_text.append(raw.get("text", ""))
+                self._finals[(round(float(raw.get("t0_unix", 0.0)), 3), round(float(raw.get("t1_unix", 0.0)), 3))] = seg
+            ev = Event("final", raw.get("text", ""), raw.get("speech_t0", raw.get("t0", 0.0)),
+                       raw.get("speech_t1", raw.get("t1", 0.0)), raw.get("speaker"), seg,
+                       raw.get("language"), raw=raw)
+        elif kind in ("normalized", "correction"):
+            with self._lock:
+                seg = self._segment_of(raw)
+            if kind == "normalized" or raw.get("applied"):
+                ev = Event("update", raw.get("text", ""), segment=seg, raw=raw)
+            else:
+                ev = Event("suggestion", raw.get("text", ""), segment=seg, raw=raw)
+        elif kind == "speaker_relabel":
+            ev = Event("speakers", raw=raw)
+        elif kind == "metrics" and raw.get("warning"):
+            ev = Event("warning", raw.get("text", ""), raw=raw)
+        elif self.raw_events:
+            ev = Event(str(kind), str(raw.get("text", "")), float(raw.get("t0", 0.0) or 0.0),
+                       float(raw.get("t1", 0.0) or 0.0), raw.get("speaker"), raw=raw)
+        if ev is not None:
+            self._deliver(ev)
+
+
+def transcribe(source: Source, *, sample_rate: Optional[int] = None, **kwargs: Any) -> Transcript:
+    """One call: ``transcribe("a.wav", diarization=True)``. Loads the models
+    each time; keep a :class:`Transcriber` for several files."""
+    with Transcriber(partials=False, **kwargs) as asr:
+        return asr.transcribe(source, sample_rate)

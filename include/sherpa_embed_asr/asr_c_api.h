@@ -192,8 +192,9 @@ typedef struct AsrEvent {
 /* Event callback. It runs on the thread that made the event (push_pcm's
  * caller, the finalization worker, or the polish worker). Inside it, only
  * read-only calls are allowed: push_pcm, flush, relabel*, drain, reset*,
- * set_options, set_callback, the voiceprint edits and destroy return -1 (or
- * do nothing) with last_error "not allowed from inside the event callback". */
+ * set_options, set_callback, transcript_clear, diarization_set_soft_cap, the
+ * voiceprint edits and destroy return -1 (or do nothing) with last_error
+ * "not allowed from inside the event callback". */
 typedef void (*AsrEventCallback)(const AsrEvent* event, void* user_data);
 
 typedef struct AsrEngine AsrEngine;
@@ -293,6 +294,10 @@ ASR_API void asr_engine_set_callback(AsrEngine* engine,
 /**
  * Push mono PCM float samples in [-1, 1]. sample_rate must match config
  * (16 kHz) or be resampled by the caller. Returns 0 on success.
+ * Broken input does not fail the stream: NaN / Inf samples become 0 and
+ * samples outside [-1, 1] are clipped (stats_json "input_repaired" counts
+ * the chunks that needed it; a wrong scale such as int16 values as float
+ * shows there).
  *
  * Option parallel_workers (default 1): 1 = finals are made inside this call
  * (events on the caller's thread). Any other value = one worker thread
