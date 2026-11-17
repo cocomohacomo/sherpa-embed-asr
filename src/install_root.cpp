@@ -129,4 +129,27 @@ const std::vector<std::string>& BundleRequiredFiles() {
   return k;
 }
 
+std::string NativeModelPath(const std::string& utf8) {
+#if defined(_WIN32)
+  bool ascii = true;
+  for (unsigned char c : utf8) ascii = ascii && c < 0x80;
+  if (ascii) return utf8;
+  const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+  if (n <= 0) return utf8;
+  std::wstring w(static_cast<size_t>(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, &w[0], n);
+  const DWORD m = GetShortPathNameW(w.c_str(), nullptr, 0);
+  if (m == 0) return utf8; /* missing file: keep it so the error names it */
+  std::wstring s(m, L'\0');
+  const DWORD got = GetShortPathNameW(w.c_str(), &s[0], m);
+  if (got == 0 || got >= m) return utf8;
+  s.resize(got);
+  for (wchar_t c : s)
+    if (c >= 0x80) return utf8; /* no 8.3 names on this volume */
+  return Utf8FromWide(s.c_str(), static_cast<int>(s.size()));
+#else
+  return utf8;
+#endif
+}
+
 }  // namespace sherpa_embed_asr

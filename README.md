@@ -43,8 +43,10 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 # Models (not in git)
 ./scripts/fetch_models.sh
 
-# Python measurement
+# Python (docs/PYTHON_API.md): from sherpa_embed_asr import Transcriber
 python -m pip install -e ./python
+python -m sherpa_embed_asr testdata/fixtures/sample_16k.wav --diarization --format srt
+# Python measurement
 python -m pip install -e "./python[cer]"
 python -m sherpa_embed_asr.eval rtf testdata/fixtures/sample_16k.wav --root . --provider cpu
 # All evaluations: python -m sherpa_embed_asr.eval {rtf,cer,der,corpus,meeting,compare-suite} (docs/EVAL.md)

@@ -24,6 +24,16 @@ inline std::filesystem::path FsPath(const std::string& utf8) {
   }
 }
 
+/**
+ * A model path for sherpa-onnx's C API, which opens files with narrow
+ * (ANSI code page) paths on Windows: a UTF-8 path with non-ASCII
+ * characters (a Japanese user name, "C:/モデル/...") would not open there.
+ * On Windows such a path is returned as its 8.3 short form (ASCII) when the
+ * volume has short names; otherwise, and on every other platform, the path
+ * is returned unchanged. Defined in install_root.cpp.
+ */
+std::string NativeModelPath(const std::string& utf8);
+
 }  // namespace sherpa_embed_asr
 
 #endif  /* SHERPA_EMBED_ASR_PATH_UTIL_HPP_ */

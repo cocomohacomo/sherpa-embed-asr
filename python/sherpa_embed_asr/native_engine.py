@@ -243,6 +243,8 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_engine_relabel_speakers.restype = ctypes.c_int
         lib.asr_engine_reset_diarization.argtypes = [ctypes.c_void_p]
         lib.asr_engine_reset_diarization.restype = ctypes.c_int
+        lib.asr_engine_transcript_clear.argtypes = [ctypes.c_void_p]
+        lib.asr_engine_transcript_clear.restype = None
         lib.asr_engine_drain.argtypes = [ctypes.c_void_p]
         lib.asr_engine_drain.restype = ctypes.c_int
         lib.asr_engine_pending_sec.argtypes = [ctypes.c_void_p]
@@ -812,6 +814,15 @@ class NativeStreamingAsr:
             # handler of this stream, not with the next stream's first event
             self._flush_pending()
             self._check(rc, "reset")
+
+    def clear_transcript(self) -> None:
+        """Forget the session transcript (export) without touching the speakers."""
+        if self._handle is None:
+            return
+        with self._lock:
+            self._flush_pending()
+            self._lib.asr_engine_transcript_clear(self._handle)
+            self._check(0, "clear_transcript", sync=False)
 
     def reset_diarization(self) -> None:
         """New meeting: speakers restart at spk_0, transcript / turns cleared."""

@@ -214,6 +214,26 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
   return false;
 #else
   const double sr = kSampleRate;
+  /* The host's samples are float [-1, 1]. A NaN / Inf (a glitching driver,
+   * an uninitialised buffer) reached the fbank and failed the final ("mel
+   * energy is nan"), and the session with it; far out-of-range values made
+   * the VAD hear nothing. Scan; only a bad chunk is copied and repaired:
+   * non-finite -> 0, beyond +-1 -> +-1. */
+  {
+    bool bad = false;
+    for (int32_t i = 0; i < num_samples && !bad; ++i)
+      bad = !(samples[i] >= -1.0f && samples[i] <= 1.0f); /* also true for NaN */
+    if (bad) {
+      ch.sanitized.assign(samples, samples + num_samples);
+      for (float& v : ch.sanitized) {
+        if (!std::isfinite(v)) v = 0.0f;
+        else if (v > 1.0f) v = 1.0f;
+        else if (v < -1.0f) v = -1.0f;
+      }
+      samples = ch.sanitized.data();
+      ++stats_input_repaired_;
+    }
+  }
   if (ch.conditioner.Enabled() && ch.vad_split) {
     /* ASR and diarization: high-pass only; the VAD: + gain (+ its high-pass) */
     ch.conditioned.resize(static_cast<size_t>(num_samples));

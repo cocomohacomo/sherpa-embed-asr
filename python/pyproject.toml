@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sherpa-embed-asr-harness"
 version = "0.16.0"
-description = "RTF/CER/suite comparison harness for sherpa-embed-asr (not the product API)"
+description = "sherpa-embed-asr for Python: Transcriber (files and streams, speakers) + the evaluation harness"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -14,6 +14,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+audio = [
+  # Optional: FLAC / OGG / float WAV in Transcriber.transcribe (WAV PCM needs nothing).
+  "soundfile>=0.12",
+]
 cer = [
   "datasets>=2.14",
   "soundfile>=0.12",
@@ -34,6 +38,8 @@ polish = [
 ]
 
 [project.scripts]
+# Transcribe files: sherpa-embed-asr meeting.wav --diarization --format srt
+sherpa-embed-asr = "sherpa_embed_asr.__main__:main"
 # One entry for every evaluation (rtf / cer / der / corpus / meeting / compare-suite).
 sherpa-embed-asr-eval = "sherpa_embed_asr.eval:main"
 sherpa-embed-asr-harness = "sherpa_embed_asr.harness:main"

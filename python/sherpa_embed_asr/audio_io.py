@@ -16,21 +16,56 @@ SAMPLE_RATE = 16000
 
 
 def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
-    """16-bit PCM WAV → (mono float32 in [-1, 1), sample rate)."""
+    """PCM WAV (8/16/24/32-bit integer) → (mono float32 in [-1, 1), sample rate).
+
+    Several channels are averaged. Float WAV and other formats are not read
+    here (the ``wave`` module cannot); :func:`read_audio` reads them through
+    ``soundfile`` when that package is installed."""
     path = Path(path)
     with wave.open(str(path), "rb") as wf:
         sr = wf.getframerate()
         ch = max(1, wf.getnchannels())
         sw = wf.getsampwidth()
         raw = wf.readframes(wf.getnframes())
-    if sw != 2:
-        raise ValueError(f"{path}: expected 16-bit PCM, got {sw * 8}-bit")
+    if sw not in (1, 2, 3, 4):
+        raise ValueError(f"{path}: unsupported {sw * 8}-bit PCM")
     # A truncated last frame would make frombuffer / reshape fail.
-    usable = len(raw) - len(raw) % (2 * ch)
-    pcm = np.frombuffer(raw[:usable], dtype="<i2").astype(np.float32) / 32768.0
+    usable = len(raw) - len(raw) % (sw * ch)
+    raw = raw[:usable]
+    if sw == 1:  # unsigned 8-bit
+        pcm = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+    elif sw == 2:
+        pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    elif sw == 3:  # little-endian 24-bit: sign-extend into int32
+        b = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
+        v = b[:, 0] | (b[:, 1] << 8) | (b[:, 2] << 16)
+        v = np.where(v >= 1 << 23, v - (1 << 24), v)
+        pcm = v.astype(np.float32) / float(1 << 23)
+    else:
+        pcm = (np.frombuffer(raw, dtype="<i4").astype(np.float64) / float(1 << 31)).astype(np.float32)
     if ch > 1:
         pcm = pcm.reshape(-1, ch).mean(axis=1)
     return pcm, int(sr)
+
+
+def read_audio(path: str | Path) -> tuple[np.ndarray, int]:
+    """Any audio file → (mono float32, sample rate): ``soundfile`` (FLAC, OGG,
+    float WAV, …) when installed, else :func:`read_wav` (integer PCM WAV)."""
+    try:
+        import soundfile  # type: ignore
+    except ImportError:
+        soundfile = None
+    if soundfile is not None:
+        try:
+            data, sr = soundfile.read(str(path), dtype="float32", always_2d=True)
+            return np.ascontiguousarray(data.mean(axis=1), dtype=np.float32), int(sr)
+        except Exception:  # noqa: BLE001 — fall back to the wave module
+            pass
+    try:
+        return read_wav(path)
+    except (wave.Error, EOFError) as exc:
+        hint = "" if soundfile is not None else " (pip install soundfile to read other formats)"
+        raise ValueError(f"{path}: cannot read audio: {exc}{hint}") from exc
 
 
 def resample(pcm: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:

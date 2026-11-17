@@ -3,6 +3,7 @@
  * @brief Engine: utterance decode, speaker labeling and split, final / speaker / turn / relabel events, the finalization queue hooks.
  */
 #include "engine_impl.hpp"
+#include "path_util.hpp"
 #include "sherpa_embed_asr/punct_tidy.hpp"
 
 namespace sherpa_embed_asr {
@@ -330,10 +331,12 @@ std::string Engine::PostprocessText(const std::string& raw, const std::vector<fl
 const SherpaOnnxOfflineRecognizer* Engine::Impl::CreateAsr(const std::string& provider_name, bool beam) const {
   SherpaOnnxOfflineRecognizerConfig c;
   memset(&c, 0, sizeof(c));
-  c.model_config.transducer.encoder = encoder.c_str();
-  c.model_config.transducer.decoder = decoder.c_str();
-  c.model_config.transducer.joiner = joiner.c_str();
-  c.model_config.tokens = tokens.c_str();
+  const std::string enc = NativeModelPath(encoder), dec = NativeModelPath(decoder),
+                    joi = NativeModelPath(joiner), tok = NativeModelPath(tokens);
+  c.model_config.transducer.encoder = enc.c_str();
+  c.model_config.transducer.decoder = dec.c_str();
+  c.model_config.transducer.joiner = joi.c_str();
+  c.model_config.tokens = tok.c_str();
   /* Given, sherpa-onnx does not open the 155 MB encoder an extra time to read
    * the model type from its metadata: recognizer creation 2.3-3.0 s -> 1.1 s. */
   c.model_config.model_type = "transducer";
@@ -361,10 +364,12 @@ const SherpaOnnxOfflineRecognizer* Engine::Impl::VerifyRecognizer() {
      * lowest-priority thread), so the engine is ready without waiting for it. */
     SherpaOnnxOfflineRecognizerConfig c;
     memset(&c, 0, sizeof(c));
-    c.model_config.transducer.encoder = encoder.c_str();
-    c.model_config.transducer.decoder = decoder.c_str();
-    c.model_config.transducer.joiner = joiner.c_str();
-    c.model_config.tokens = tokens.c_str();
+    const std::string enc = NativeModelPath(encoder), dec = NativeModelPath(decoder),
+                      joi = NativeModelPath(joiner), tok = NativeModelPath(tokens);
+    c.model_config.transducer.encoder = enc.c_str();
+    c.model_config.transducer.decoder = dec.c_str();
+    c.model_config.transducer.joiner = joi.c_str();
+    c.model_config.tokens = tok.c_str();
     c.model_config.model_type = "transducer"; /* no extra encoder load to detect the type */
     c.model_config.num_threads = 1;
     c.model_config.provider = "cpu";
