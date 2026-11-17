@@ -297,7 +297,7 @@ ASR_API void asr_engine_set_callback(AsrEngine* engine,
  * Broken input does not fail the stream: NaN / Inf samples become 0 and
  * samples outside [-1, 1] are clipped (stats_json "input_repaired" counts
  * the chunks that needed it; a wrong scale such as int16 values as float
- * shows there).
+ * shows there: it no longer fails, but the clipped audio rarely gives text).
  *
  * Option parallel_workers (default 1): 1 = finals are made inside this call
  * (events on the caller's thread). Any other value = one worker thread

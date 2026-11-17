@@ -1,16 +1,19 @@
-# 実機検証の指示（Cursor エージェント用、Windows 実機）— 0.16.0 以降
+# 実機検証の指示（Cursor エージェント用、Windows 実機）— 2026-11-18 版
 
-この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は main の最新（0.16.0 と、その後の改善）。
-目的は、開発環境（Linux・4 コア）でしか確かめていないことを、目標機（i5-10310U 相当）で確かめ、**数字で決めること**。
+この文書を Cursor のエージェントに渡し、上から順に実行させる。
+対象は main の最新で、`Merge claude/eloquent-cerf-jy68w7: library review fixes, simple Python API (Transcriber)`（2cabed5）以降。
+前回の検証（[real_machine/VERIFY_20261117_PC21T0075.md](real_machine/VERIFY_20261117_PC21T0075.md)）の後に入った変更を、目標機（i5-10310U 相当）で確かめる。
+前回に済んだ項目（C# のビルド、英語モデルなど）は繰り返さない。
 
-| 確かめること | 決めること |
-|---|---|
-| 0.16.0 のパッケージ（[CURSOR_PACKAGE.md](CURSOR_PACKAGE.md) 手順 0〜4） | 配布できるか |
-| 共有トランクを外したときの RTF と DER（`embed_trunk_share=0`） | 既定を変えるか（[REFACTOR_REPORT.md](REFACTOR_REPORT.md)「共有トランクの再検討」） |
-| リアルタイムの画面の更新間隔と確定の遅れ | 途中表示の既定（[REALTIME_FEEDBACK.md](REALTIME_FEEDBACK.md) §6）が目標機でも効くか |
-| 同性話者の改善（`relabel_micro_threshold` 0.75）の DER | 目標機でも同じ結果か（[DIAR_SAME_GENDER.md](DIAR_SAME_GENDER.md) §6） |
-| C# バインディングのビルド | 追加 API（`Language`、`HomophoneEvidence`、`AddHomophoneEvidence`）がコンパイルできるか |
-| ベンチの体感（前回の指摘 A〜E と、新しい設定） | 次の改修の要否 |
+| 確かめること | 前回からの変更 | 決めること |
+|---|---|---|
+| V0 パッケージ | 前回 NG だった Python の `homophone_evidence()`（ctypes の型）を修正 | 配布できるか |
+| V1 Python の簡単な API（`Transcriber`） | 新規（[PYTHON_API.md](PYTHON_API.md)） | Windows でそのまま使えるか |
+| V2 日本語を含むフォルダから動くか | モデルのパスを 8.3 の短い名前に変えて sherpa-onnx に渡す（[LIBRARY_REVIEW.md](LIBRARY_REVIEW.md) R3） | 日本語のユーザー名・フォルダで配布できるか |
+| V3 壊れた入力 | NaN / Inf / 範囲外の音声を直して続ける（R1） | ドライバの異常で止まらないか |
+| V4 表示の待ち | ベンチの表示を差分送信にし、ポーリングを短くし、途中表示の打ち出しを適応的にした（[REALTIME_FEEDBACK.md](REALTIME_FEEDBACK.md) §7） | 目標機で待ちが減ったか（前回の V3 と比べる） |
+| V5 共有トランク | なし（前回は 3 会議で結論が出なかった） | 10 会議の平均で既定を変えるか |
+| V6 ベンチの目視 | ファイルはエンジンの速さで表示する。リアルタイムの途中表示は届く間隔に合わせる | 体感。前回に未実施だった B・D・H・I・J も確かめる |
 
 ---
 
@@ -21,10 +24,12 @@
 docs\CURSOR_VERIFY.md の「手順」を上から順に実行し、報告を作ってください。
 
 約束事:
+- まず git fetch して main の最新に切り替える（git checkout main; git pull）。先頭のコミットが 2cabed5 かそれ以降であること。
 - コードやスクリプトは直さない。失敗したら、エラー全文・実行したコマンド・環境を報告に書き、続けられる手順は続ける。
-- 各手順の出力は benchmark_out\verify\logs\<手順番号>.log に保存する（2>&1 | Tee-Object）。
-- シェルは PowerShell。計測（手順 V2・V3）の間は、ほかの重いアプリ（ブラウザの動画、ビルド、ウイルススキャン）を止めてもらうようユーザーに一言頼む。手順を並行させない。
-- 足りないツールは勝手にインストールしない（報告に書く）。ただし手順に書いたデータの取得（JVNV、英語モデル）は行ってよい。
+- 各手順の出力は benchmark_out\verify2\logs\<手順番号>.log に保存する（2>&1 | Tee-Object）。
+- シェルは PowerShell。空の引数 "" は PowerShell で消えるので使わない（この文書では "base" と書いてある）。
+- 計測（V4・V5）の間は、ほかの重いアプリを止めてもらうようユーザーに一言頼む。手順を並行させない。
+- 足りないツールは勝手にインストールしない（報告に書く）。
 - 会議の録音などユーザーの音声を外部に送らない（この検証はすべてローカルで完結する）。
 - 最後に docs\real_machine\VERIFY_<yyyymmdd>_<PC名>.md を報告テンプレートどおりに作り、
   新しいブランチ verify-<yyyymmdd>-<PC名> にコミットして push する。main へのマージはしない。zip はコミットしない。
@@ -37,126 +42,199 @@ docs\CURSOR_VERIFY.md の「手順」を上から順に実行し、報告を作�
 ### V0. パッケージの作成と基本確認
 
 [CURSOR_PACKAGE.md](CURSOR_PACKAGE.md) の **手順 0〜4** をそのまま実行する（ログは `benchmark_out\package\logs\`）。
-手順 0 の `git log` の期待値は読み替える: 先頭のコミットが `Merge claude/eloquent-cerf-jy68w7: same-gender DER, …` かそれ以降で、
-`docs\CURSOR_VERIFY.md` があること。手順 5（ベンチ）は、この文書の V5 で行う。
+手順 0 の `git log` の期待値は読み替える: 先頭が 2cabed5 かそれ以降。手順 5（ベンチ）は、この文書の V6 で行う。
+
+特に見ること:
+
+- 手順 4 の `homophone_evidence()` が OverflowError にならず、文字列を返すこと（前回の NG）。
+- `docs\PYTHON_API.md` と `python\sherpa_embed_asr\api.py` がパッケージに入っていること。
 
 ```powershell
-New-Item -ItemType Directory -Force benchmark_out\verify\logs | Out-Null
-$PY = "C:\py311\python.exe"   # 無ければ python
+New-Item -ItemType Directory -Force benchmark_out\verify2\logs | Out-Null
 $P  = "C:\tmp\sea_pkg_016\sherpa-embed-asr"   # CURSOR_PACKAGE 手順 4 で展開したフォルダ
+$PP = "$P\python\python.exe"                    # 同梱の Python（システムの Python は使わない）
+Test-Path $P\docs\PYTHON_API.md, $P\python\sherpa_embed_asr\api.py 2>&1 | Tee-Object benchmark_out\verify2\logs\V0.log
 ```
 
-### V1. 評価用の会議データ（JVNV）を作る
+### V1. Python の簡単な API（展開したパッケージから）
 
-話者分離の DER は、正解の話者ファイル（`.rttm`）がある会議で測る。JVNV の音声から会議を合成する（ネットワーク、数分）。
+同梱の Python で、環境変数を設定せずに動くことを確かめる。
 
 ```powershell
-& $PY -m pip install pyarrow soundfile 2>&1 | Tee-Object benchmark_out\verify\logs\V1.log   # 入っていれば何もしない。入れられなければ報告して V2 は fixtures だけで行う
-& $PY scripts\fetch_jvnv_manifest.py --per-speaker 40 2>&1 | Tee-Object -Append benchmark_out\verify\logs\V1.log
-& $PY scripts\make_ja_meeting_jvnv.py --files 10 2>&1 | Tee-Object -Append benchmark_out\verify\logs\V1.log
-Get-ChildItem .cache\eval\ja_meet\meet*.wav | Select-Object Name, Length
+$env:PYTHONPATH = "$P\python"
+& $PP -m sherpa_embed_asr $P\python\tests\data\head_drop_12s.wav --diarization --format srt 2>&1 |
+    Tee-Object benchmark_out\verify2\logs\V1.log
+& $PP -c @"
+import time, numpy as np
+from sherpa_embed_asr import Transcriber
+from sherpa_embed_asr.api import Resampler
+from sherpa_embed_asr.audio_io import read_wav
+W = r'$P\python\tests\data\head_drop_12s.wav'
+t = time.perf_counter()
+with Transcriber(diarization=True) as asr:
+    print('load_sec', round(time.perf_counter() - t, 2))
+    t = time.perf_counter(); r = asr.transcribe(W)
+    print('file_sec', round(time.perf_counter() - t, 2), r.speakers, [(s.start, s.end) for s in r.segments])
+    print(r.to_text())
+    r2 = asr.transcribe(W)
+    print('same_times', [(s.start, s.end) for s in r.segments] == [(s.start, s.end) for s in r2.segments])
+    pcm, _ = read_wav(W)
+    raw = (np.clip(Resampler(16000, 48000)(pcm), -1, 1) * 32767).astype('<i2').tobytes()
+    kinds = {}
+    for i in range(0, len(raw), 9600):
+        for ev in asr.feed(raw[i:i + 9600], sample_rate=48000):
+            kinds[ev.kind] = kinds.get(ev.kind, 0) + 1
+    tr = asr.finish()
+    for ev in asr.poll():
+        kinds[ev.kind] = kinds.get(ev.kind, 0) + 1
+    print('stream_events', kinds)
+    print('stream_text', tr.text.replace(chr(10), ' / '))
+"@ 2>&1 | Tee-Object -Append benchmark_out\verify2\logs\V1.log
+Remove-Item Env:PYTHONPATH
 ```
 
-期待: `.cache\eval\ja_meet\meet00.wav`〜`meet09.wav` と、それぞれの `.rttm`・`.json`。
-取得できなかったら（ネットワーク・pyarrow）報告に書き、V2 は DER なし（RTF だけ）で続ける。
+期待:
 
-### V2. 共有トランクの RTF と DER（既定を決める計測）
+- SRT に 2 行が出る。1 行目が `00:00:00,230 --> …` 付近で「研修のため」を含む。
+- `load_sec`（数秒）と `file_sec` を報告する。
+- `same_times True`。
+- `stream_events` に `final` と `update` がある。
+- `stream_text` に「研修のため」がある。
 
-同じ会議を、共有トランクあり（既定、`diar`）と、なし（`diar_noshare`）で流す。各ケースは別プロセスで、音声は受け付けられる最速で流す。
+### V2. 日本語を含むフォルダから動くか
+
+まず、C: ドライブで 8.3 形式の短い名前が作られる設定かを確かめる。そのうえで、パッケージを日本語のフォルダにコピーして動かす。
 
 ```powershell
-foreach ($m in "meet00","meet03","meet07") {
-  & $PY benchmark\real_machine_check.py --wav .cache\eval\ja_meet\$m.wav --cases diar,diar_noshare `
-      --out benchmark_out\verify\trunk_$m 2>&1 | Tee-Object -Append benchmark_out\verify\logs\V2.log
+fsutil 8dot3name query C: 2>&1 | Tee-Object benchmark_out\verify2\logs\V2.log   # 管理者でなければ失敗してよい（報告に書く）
+$J = "C:\tmp\会議テスト"
+if (Test-Path $J) { Remove-Item -Recurse -Force $J }
+New-Item -ItemType Directory -Force $J | Out-Null
+Copy-Item -Recurse $P "$J\sherpa-embed-asr"
+cmd /c "dir /x C:\tmp" 2>&1 | Select-String "会議" | Tee-Object -Append benchmark_out\verify2\logs\V2.log   # 短い名前（例 0B1C~1）が出るか
+$env:PYTHONPATH = "$J\sherpa-embed-asr\python"
+& "$J\sherpa-embed-asr\python\python.exe" -c @"
+from sherpa_embed_asr import Transcriber
+R = r'$J\sherpa-embed-asr'
+with Transcriber(diarization=True, root=R) as asr:
+    print('root', R)
+    print(asr.transcribe(R + r'\python\tests\data\head_drop_12s.wav').to_text())
+"@ 2>&1 | Tee-Object -Append benchmark_out\verify2\logs\V2.log
+Remove-Item Env:PYTHONPATH
+```
+
+期待: 文字起こしに「研修のため」が出る。
+
+- 失敗したら、エラー全文と、`dir /x` に短い名前が出たかを報告に書く。
+- 8.3 が無効なドライブでは失敗するのが既知の制約。そのときは `fsutil` の結果を添える。
+- 終わったら `Remove-Item -Recurse -Force C:\tmp\会議テスト` で消す。
+
+### V3. 壊れた入力で止まらないか
+
+```powershell
+$env:PYTHONPATH = "$P\python"
+& $PP -c @"
+import numpy as np
+from sherpa_embed_asr import Transcriber
+from sherpa_embed_asr.audio_io import read_wav
+pcm, _ = read_wav(r'$P\python\tests\data\head_drop_12s.wav')
+bad = pcm.copy(); bad[16000:16100] = np.nan; bad[32000:32010] = np.inf; bad[48000:48010] = -40.0
+with Transcriber() as asr:
+    print('nan_inf', asr.transcribe(bad).text.replace(chr(10), ' / '))
+    print('x32768', len(asr.transcribe(pcm * 32768).segments), 'segments (no exception = OK)')
+    print('input_repaired', asr.stats().get('input_repaired'))
+"@ 2>&1 | Tee-Object benchmark_out\verify2\logs\V3.log
+Remove-Item Env:PYTHONPATH
+```
+
+期待:
+
+- `nan_inf` の行に「研修のため」がある。
+- `x32768` の行が例外なく出る（int16 の値を float で渡す誤り。切り詰めで音がひどく歪むので、文字は出なくてよい）。
+- `input_repaired` が 1 以上。
+
+例外が出たら全文を報告に書く。
+
+### V4. 表示の待ち（前回の V3 と比べる）
+
+リポジトリ（`D:\DX\sherpa-embed-asr`）で、配布 DLL を使って測る（前回と同じ。`SHERPA_EMBED_ASR_ROOT` で DLL を選ぶ）。
+JVNV の会議（`.cache\eval\ja_meet\meet00.wav` など）が無ければ、前回の V1 と同じく次で作る:
+`scripts\fetch_jvnv_manifest.py --per-speaker 40` → `scripts\make_ja_meeting_jvnv.py --files 10`。
+
+```powershell
+$PY = "C:\py311\python.exe"   # 無ければ python
+$env:SHERPA_EMBED_ASR_ROOT = $P
+$W = ".cache\eval\ja_meet\meet00.wav"
+& $PY scripts\eval_display_gaps.py $W --speed 1 --options base --options "embed_trunk_share=0" 2>&1 |
+    Tee-Object benchmark_out\verify2\logs\V4.log
+& $PY scripts\eval_display_gaps.py $W --speed 1 --no-partials 2>&1 | Tee-Object -Append benchmark_out\verify2\logs\V4.log
+Remove-Item Env:SHERPA_EMBED_ASR_ROOT
+```
+
+各行は 1 つの JSON。報告に書くこと:
+
+- `gap_median` / `gap_p95` / `gap_max`（画面の更新の間隔）
+- `final_latency_median` / `final_latency_p95`（話し終わりから確定まで）
+- **`first_text_median` / `first_text_p95`**（新しい指標。話し始めて 0.5 秒の音声が、最初に画面に出るまで）
+
+前回の目標機の値（途中表示あり・共有あり）: 間隔の中央値 0.763 秒、p95 1.843 秒、最大 2.214 秒。確定の遅れ 1.146 / 3.557 秒。
+
+### V5. 共有トランク（10 会議）
+
+前回は 3 会議で、DER が会議によって逆に動いた（meet03 は大幅に改善、meet07 は悪化）。今回は 10 会議の平均で決める。各ケースは別プロセスで、音声は受け付けられる最速で流す（1 会議あたり数分）。
+
+```powershell
+foreach ($i in 0..9) {
+  $m = "meet0$i"
+  & $PY benchmark\real_machine_check.py --root $P --wav .cache\eval\ja_meet\$m.wav --cases diar,diar_noshare `
+      --out benchmark_out\verify2\trunk_$m 2>&1 | Tee-Object -Append benchmark_out\verify2\logs\V5.log
 }
 ```
 
-V1 が失敗したときだけ、代わりに `--wav testdata\fixtures\ja_meeting_synth_16k.wav --repeat 1` で RTF だけ測る（この合成音声の DER は意味が無いので報告に書かない）。
+報告に書くこと: 会議ごとの `diar` / `diar_noshare` の ASR RTF と DER、10 会議の平均、DER が下がった会議の数。
 
-報告に書くこと（会議ごとと平均）: `diar` と `diar_noshare` の **ASR RTF**、**DER**、読み込み秒、最大メモリ。
-判断の目安: `diar_noshare` の RTF が `diar` の 1.1 倍以内で DER が下がるなら、共有を外す候補。1.1 倍を超えるなら既定のまま。
+判断の目安: `diar_noshare` の平均 RTF が 1.1 倍以内で、平均 DER が下がり、かつ下がった会議が 6 以上なら、共有を外す候補とする。
 
-### V3. リアルタイムの画面の更新と確定の遅れ
-
-音声を実時間で流し、画面に出る更新（途中表示・確定）の間隔と、確定までの遅れを測る（1 回あたり音声の長さ分かかる）。
-
-```powershell
-$W = ".cache\eval\ja_meet\meet00.wav"    # V1 が無ければ testdata\fixtures\ja_meeting_synth_16k.wav
-& $PY scripts\eval_display_gaps.py $W --speed 1 --options "" --options "embed_trunk_share=0" 2>&1 |
-    Tee-Object benchmark_out\verify\logs\V3.log
-& $PY scripts\eval_display_gaps.py $W --speed 1 --no-partials 2>&1 | Tee-Object -Append benchmark_out\verify\logs\V3.log
-```
-
-各行は 1 つの JSON。報告に書くこと: `gap_median` / `gap_p95` / `gap_max`（画面の更新の間隔、秒）と
-`final_latency_median` / `final_latency_p95`（話し終わりから確定まで、秒）を、途中表示あり・なし、共有トランクあり・なしで。
-開発環境（2 コアに制限）の値: 途中表示ありで間隔の中央値 0.31 秒・最大 1.9 秒、確定の遅れ 0.64 / 2.5 秒。途中表示なしで間隔の最大 6.4 秒。
-
-### V4. C# バインディングのビルド
-
-```powershell
-dotnet --version 2>&1 | Tee-Object benchmark_out\verify\logs\V4.log
-dotnet build csharp\SherpaEmbedAsr.sln -c Release 2>&1 | Tee-Object -Append benchmark_out\verify\logs\V4.log
-```
-
-dotnet が無ければ「未実施（dotnet なし）」と書く（インストールしない）。ビルドできたら、警告とエラーの数を書く。
-エラーがあれば全文を報告に貼る（直さない）。特に `NativeTypes.cs` の `Language`、`AsrEngine.cs` の `HomophoneEvidence` / `AddHomophoneEvidence`。
-
-### V5. ベンチアプリ（展開したパッケージから）
-
-#### V5-1. ファイルタブ（前回の指摘 A〜E の再確認）
+### V6. ベンチアプリ（展開したパッケージから、目視）
 
 ```powershell
 cd $P
 .\ベンチマーク起動.cmd
 ```
 
-前回（ブランチ package-report-20261116-PC21T0075）の指摘を、前回と同じ録音（冒頭が欠落した会議。手元に無ければ `.cache\eval\ja_meet\meet00.wav`）で確かめる。
+#### V6-1. ファイルタブ
 
-- A. 冒頭（最初の 10 秒）に抜けが無い。前回抜けた「研修のため不在です」が出るか
-- B. 「文字起こし」を押してから最初の文字が出るまでの秒数（ストップウォッチで概算）
-- C. 文字が数十秒分ずつではなく、読む速さで少しずつ伸びるか
-- D. 処理中にスクロール・タブ切り替えが引っかからないか
-- E. 「提案 N」が既定で出ない。「表示と保存」の「補正の提案（「提案 N」）を表示する」で出て、迷った箇所が色で示される
+`$P\python\tests\data\head_drop_12s.wav` と `D:\DX\sherpa-embed-asr\.cache\eval\ja_meet\meet00.wav` を文字起こしする。
 
-#### V5-2. リアルタイムタブ（マイクの代わりに WAV を流す）
+- A. 冒頭の「研修のため、不在です。」が出る。
+- B. 「文字起こし」を押してから最初の文字が出るまでの秒数を、ストップウォッチで 3 回測る（前回は未実施）。
+  - 設定を変えた直後の 1 回目はモデルの読み直しを含むので、別に書く。
+- C. 処理中、確定した行がエンジンの速さで増え、終わったときに全部消えて書き直されない。
+- D. 処理中にスクロールやタブ切り替えが引っかからない（前回は未実施）。
+- E. 「提案 N」が既定で出ない。
 
-いったん画面の「終了」で閉じてから、WAV をマイク代わりにして起動する。
+#### V6-2. リアルタイムタブ（WAV をマイク代わりに、その後に実マイク）
 
 ```powershell
-$env:ASR_BENCH_LIVE_WAV = (Resolve-Path D:\DX\sherpa-embed-asr\.cache\eval\ja_meet\meet00.wav).Path   # 16 kHz WAV
+$env:ASR_BENCH_LIVE_WAV = (Resolve-Path D:\DX\sherpa-embed-asr\.cache\eval\ja_meet\meet00.wav).Path
 .\ベンチマーク起動.cmd
 ```
 
-リアルタイムタブで「開始」し、1〜2 分見て確かめる:
+- F. 話している間、いちばん新しい行に「途中」が出て、文字が詰まらずに伸びる。数秒止まってからまとめて出ない。
+- G. 確定が来ると「途中」の行が確定の行に置き換わる。処理状況の「遅れ」が増え続けない。
+- H. いったん閉じ、`Remove-Item Env:ASR_BENCH_LIVE_WAV` のあとで起動し、実際にマイクで 1 分話す（前回は未実施）。
+  - 話し始めてから文字が出るまでの体感（すぐ・1 秒くらい・待たされる）を書く。
+  - F・G が同じかを書く。
 
-- F. 話している間、いちばん新しい行に「途中」が出て、文字が一定の速さで伸びる（数秒止まってからまとめて出ない）
-- G. 確定が来ると「途中」の行が確定の行に置き換わる。処理状況の「遅れ」が 1 秒前後で増え続けない
-- H. マイクのある PC なら、`$env:ASR_BENCH_LIVE_WAV` を消して（`Remove-Item Env:ASR_BENCH_LIVE_WAV`）実際に話し、F・G が同じか
+#### V6-3. 「話者を聞いて決める」（前回はクリック操作が未実施）
 
-#### V5-3. 「話者を聞いて決める」（オプション）
+環境タブのテキスト処理で「話者を聞いて決める」に印を付け、ファイルタブで meet00 を文字起こしする。
 
-環境タブのテキスト処理で「話者を聞いて決める」に印を付ける（読み直しが走る）。ファイルタブで会議の WAV を文字起こしする。
+- I. 「この声は誰？」が出る。▶ で区間が流れる。名前を入れて「この名前で」を押すと、その行と同じ声の行に名前が付く。
+- J. 決まっていない行は「？」になる。「あとで」で次の問いに移る。
+- 終わったら印を外す。
 
-- I. 文字起こしの上に「この声は誰？」が出る。▶ で区間が流れる。名前を入れて「この名前で」を押すと、その行と同じ声の行に名前が付く
-- J. 決まっていない行は「？」になる。「あとで」で次の問いに移る
-- 終わったら印を外す（既定に戻す）
-
-#### V5-4. 他の言語（できれば）
-
-英語の Zipformer（約 300 MB の tar.bz2、展開後に使うのは約 70 MB）を `models\` に置く。取得できなければ「未実施」と書く。
-
-```powershell
-curl.exe -L -o C:\tmp\en.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-en-2023-06-26.tar.bz2
-tar -xjf C:\tmp\en.tar.bz2 -C $P\models
-```
-
-環境タブで「他の言語」に印を付け、英語の WAV（`$P\models\sherpa-onnx-zipformer-en-2023-06-26\test_wavs\0.wav`）を文字起こしする。
-
-- K. 行に「EN」が付き、「After early nightfall the yellow lamps …」のように文頭だけ大文字・句点付きで出る
-- L. 日本語の WAV は従来どおり（EN が付かない）
-- 終わったら印を外す
-
-終わったら画面の「終了」で閉じ、`Remove-Item Env:ASR_BENCH_LIVE_WAV` で環境変数を消す。
+最後に画面の「終了」で閉じる。
 
 ---
 
@@ -165,47 +243,60 @@ tar -xjf C:\tmp\en.tar.bz2 -C $P\models
 `docs\real_machine\VERIFY_<yyyymmdd>_<PC名>.md`:
 
 ```markdown
-# 実機検証 <yyyy-mm-dd> <PC名>（0.16.0 以降）
+# 実機検証 <yyyy-mm-dd> <PC名>（2026-11-18 版）
 - CPU / RAM / OS:
 - コミット: （git log --oneline -1）
 - sherpa-onnx: （SHERPA_ONNX_ROOT）
 
 ## V0 パッケージ
-（CURSOR_PACKAGE.md の報告テンプレートの手順 1〜4 の表をここに）
+（CURSOR_PACKAGE.md の報告テンプレートの手順 1〜4 の表）
+- homophone_evidence(): （OK / NG と出力）
+- PYTHON_API.md・api.py 同梱:
 
-## V2 共有トランク
-| 会議 | diar RTF | diar_noshare RTF | diar DER | diar_noshare DER | 読み込み 秒 | 最大メモリ MB |
-|---|---|---|---|---|---|---|
-| meet00 | | | | | | |
-| meet03 | | | | | | |
-| meet07 | | | | | | |
-| 平均 | | | | | | |
+## V1 Python API
+| 項目 | 結果 |
+|---|---|
+| CLI の SRT | |
+| load_sec / file_sec | |
+| same_times | |
+| stream_events | |
+| stream_text に「研修のため」 | |
 
-## V3 画面の更新と確定の遅れ（秒）
-| 条件 | 間隔 中央値 | p95 | 最大 | 確定の遅れ 中央値 | p95 |
-|---|---|---|---|---|---|
-| 途中表示あり・共有あり | | | | | |
-| 途中表示あり・共有なし | | | | | |
-| 途中表示なし | | | | | |
+## V2 日本語フォルダ
+- fsutil 8dot3name: / dir /x の短い名前:
+- 結果: （「研修のため」が出たか、エラー全文）
 
-## V4 C#
-- dotnet: / 結果: / 警告・エラー:
+## V3 壊れた入力
+- nan_inf: / x32768: / input_repaired:
 
-## V5 ベンチ
+## V4 表示の待ち（秒、meet00、等速）
+| 条件 | 間隔 中央値 | p95 | 最大 | 確定 中央値 | p95 | 最初の文字 中央値 | p95 |
+|---|---|---|---|---|---|---|---|
+| 途中表示あり・共有あり | | | | | | | |
+| 途中表示あり・共有なし | | | | | | | |
+| 途中表示なし | | | | | | | |
+| （前回）途中表示あり・共有あり | 0.763 | 1.843 | 2.214 | 1.146 | 3.557 | – | – |
+
+## V5 共有トランク（10 会議）
+| 会議 | diar RTF | noshare RTF | diar DER | noshare DER |
+|---|---|---|---|---|
+| meet00 … meet09 | | | | |
+| 平均 | | | | |
+DER が下がった会議の数: / 判断:
+
+## V6 ベンチ
 | 項目 | 結果 | 備考 |
 |---|---|---|
-| A 冒頭の欠落 | | |
-| B 最初の文字まで（秒） | | |
-| C 伸び方 | | |
+| A 冒頭 | | |
+| B 最初の文字まで（秒、3 回） | | 読み直しを含む 1 回目: |
+| C 増え方・終了時 | | |
 | D 引っかかり | | |
-| E 提案の表示 | | |
-| F 途中表示が一定の速さ | | |
-| G 確定への置き換え・遅れ | | |
-| H 実マイク | | |
+| E 提案 | | |
+| F 途中表示 | | |
+| G 置き換え・遅れ | | |
+| H 実マイク | | 体感: |
 | I 「この声は誰？」 | | |
 | J 「？」と「あとで」 | | |
-| K 英語（EN） | | |
-| L 日本語はそのまま | | |
 
 気づいたこと:
 ```
