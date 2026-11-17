@@ -260,6 +260,7 @@ struct Engine::Impl {
   OwnVoiceDetector gate_det;        /* the gate's own-voice decisions (after xtc) */
   std::vector<std::vector<float>> xtc_out;
 #if SHERPA_EMBED_ASR_HAS_SHERPA
+  std::string vad_model_native; /* NativeModelPath(vad_path): vad_config points into it */
   SherpaOnnxVadModelConfig vad_config{};
   float vad_buffer_sec = 30.f;
 #endif

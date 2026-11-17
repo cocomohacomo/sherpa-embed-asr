@@ -544,8 +544,9 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   auto try_create = [&](const std::string& provider) -> bool {
     SherpaOnnxVadModelConfig vad_config;
     memset(&vad_config, 0, sizeof(vad_config));
-    const std::string vad_model = NativeModelPath(impl_->vad_path);
-    vad_config.silero_vad.model = vad_model.c_str();
+    /* kept in impl_: vad_config is stored there for the later channels */
+    impl_->vad_model_native = NativeModelPath(impl_->vad_path);
+    vad_config.silero_vad.model = impl_->vad_model_native.c_str();
     vad_config.silero_vad.threshold =
         (config.enable_diarization && impl_->opt.vad_threshold_diarization > 0.0f) ? impl_->opt.vad_threshold_diarization
                                                                                   : impl_->opt.vad_threshold;
