@@ -1839,17 +1839,21 @@ function warningsBox(box, warnings) {
   box.replaceChildren(...(warnings || []).map((w) => el("div", {class: "notice warn"}, w)));
 }
 // A file runs 10-30x faster than its audio, so the engine's text arrives in
-// big pieces (a final is up to ~10 s of speech). The page shows it at reading
-// speed instead: a character counter chases the text that has arrived —
-// at least PACE_MIN_CPS characters a second, faster when behind, so the
-// backlog is gone in about PACE_CATCHUP_SEC. Only the display is paced.
-const PACE_MIN_CPS = 40, PACE_CATCHUP_SEC = 1.2;
-const pace = {key: "", revealed: 0, at: 0, job: null, timer: 0};
+// big pieces. The page shows it at reading speed: a character counter chases
+// what has arrived. Rate is at least PACE_MIN_CPS, rises toward the backlog
+// over PACE_CATCHUP_SEC, but never exceeds PACE_MAX_CPS — otherwise ~60 s of
+// speech dumps in one blink when the engine is far ahead. After the job ends,
+// the same pace finishes the backlog (no instant full redraw).
+const PACE_MIN_CPS = 18, PACE_MAX_CPS = 48, PACE_CATCHUP_SEC = 10;
+const pace = {key: "", revealed: 0, at: 0, job: null, timer: 0, finishing: false};
 function paceLine(s) { return String(shownText(s, textModes.file) || ""); }
 function paceTotal(job) {
   let n = 0;
   for (const s of job.segments || []) n += paceLine(s).length;
   return n + (job.partial_text || "").length;
+}
+function paceRate(behind) {
+  return Math.min(PACE_MAX_CPS, Math.max(PACE_MIN_CPS, behind / PACE_CATCHUP_SEC));
 }
 function paceDraw(job) {
   const segs = job.segments || [], turns = job.turns || [];
@@ -1877,24 +1881,42 @@ function paceDraw(job) {
     fillTranscript(box, vis, turns, "segments", null, cut);
   }
 }
+function paceFinishNow(job) {
+  pace.finishing = false;
+  pace.job = null;
+  if (pace.timer) { clearTimeout(pace.timer); pace.timer = 0; }
+  if (fileResult) {
+    fillTranscript($("file-transcript"), fileResult.segments, fileResult.turns || [], views.file, null);
+  } else if (job) {
+    fillTranscript($("file-transcript"), job.segments || [], job.turns || [], views.file, null);
+  }
+}
 function paceTick() {
   pace.timer = 0;
   const job = pace.job;
-  if (!job || !state || !state.file || state.file.state !== "running") return;
+  if (!job) return;
+  const running = state && state.file && state.file.state === "running";
+  if (!running && !pace.finishing) return;
   const now = performance.now();
   const dt = Math.min(0.25, (now - pace.at) / 1000);
   pace.at = now;
   const total = paceTotal(job);
   const behind = total - pace.revealed;
-  if (behind > 0) pace.revealed = Math.min(total, pace.revealed + Math.max(PACE_MIN_CPS, behind / PACE_CATCHUP_SEC) * dt);
+  if (behind > 0) pace.revealed = Math.min(total, pace.revealed + paceRate(behind) * dt);
   paceDraw(job);
+  if (pace.revealed >= total) {
+    if (pace.finishing) { paceFinishNow(job); return; }
+    // Caught up while still running: keep the timer for the next burst.
+  }
   pace.timer = setTimeout(paceTick, 50);
 }
 function renderFilePreview(job) {
   const segs = job.segments || [];
   const partial = job.partial_text || "";
   const key = job.name + ":" + (job.started_at || "");
-  if (pace.key !== key) { pace.key = key; pace.revealed = 0; pace.at = performance.now(); }
+  if (pace.key !== key) {
+    pace.key = key; pace.revealed = 0; pace.at = performance.now(); pace.finishing = false;
+  }
   pace.job = job;
   if (!pace.timer) pace.timer = setTimeout(paceTick, 0);
   const n = segs.length;
@@ -1927,6 +1949,8 @@ function renderFile(st) {
       $("file-result").dataset.shown = "cancelled:" + job.name + job.error;
       $("file-status").textContent = job.error || `${job.name} を取り消しました。`;
       fileResult = null;
+      pace.finishing = false; pace.job = null;
+      if (pace.timer) { clearTimeout(pace.timer); pace.timer = 0; }
       $("file-transcript").replaceChildren(el("span", {class: "muted"}, "取り消しました。"));
       $("file-cards").replaceChildren();
     }
@@ -1934,11 +1958,9 @@ function renderFile(st) {
   }
   if (fileCleared) return;
   const r = job.result;
-  if (!r || $("file-result").dataset.shown === r.started_at + r.name) return;
+  if (!r) return;
+  if ($("file-result").dataset.shown === r.started_at + r.name) return;
   $("file-result").dataset.shown = r.started_at + r.name;
-  $("file-status").textContent = r.stopped
-    ? `${job.name} を途中で停止しました（${fmtSec(r.audio_seconds)} / ${fmtSec(r.total_audio_seconds)} を処理）。`
-    : `${job.name} の処理が終わりました。`;
   const fileCards = [
     card("音声の長さ", fmtSec(r.audio_seconds)),
     card("RTF", r.rtf.toFixed(2), r.rtf <= 1 ? "" : "warn"),
@@ -1950,7 +1972,28 @@ function renderFile(st) {
   fileResult = r;
   showSpeakers(r);
   $("file-relabel-status").textContent = "";
-  fillTranscript($("file-transcript"), r.segments, r.turns || [], views.file, null);
+  const finishJob = {
+    name: r.name, started_at: r.started_at, segments: r.segments || [],
+    turns: r.turns || [], partial_text: "",
+  };
+  const key = r.name + ":" + (r.started_at || "");
+  if (pace.key !== key) {
+    pace.key = key; pace.revealed = 0; pace.at = performance.now();
+  }
+  pace.job = finishJob;
+  const total = paceTotal(finishJob);
+  if (pace.revealed >= total) {
+    $("file-status").textContent = r.stopped
+      ? `${job.name} を途中で停止しました（${fmtSec(r.audio_seconds)} / ${fmtSec(r.total_audio_seconds)} を処理）。`
+      : `${job.name} の処理が終わりました。`;
+    paceFinishNow(finishJob);
+    return;
+  }
+  pace.finishing = true;
+  $("file-status").textContent = r.stopped
+    ? `${job.name} を途中で停止しました。表示を追いつかせています…`
+    : `${job.name} の処理が終わりました。表示を追いつかせています…`;
+  if (!pace.timer) { pace.at = performance.now(); pace.timer = setTimeout(paceTick, 0); }
 }
 
 function micDevice() { const v = $("mic-device").value; return v === "" ? null : Number(v); }
@@ -2069,13 +2112,17 @@ async function pollLive() {
 // The live partial at a steady pace: the engine's partials come every
 // 0.2-2 s (their decode cost grows with the utterance), so the text would
 // jump. What is shown keeps the part the new partial still agrees with and
-// types the rest at >= LIVE_MIN_CPS characters a second, faster when behind
-// (about LIVE_CATCHUP_SEC). A final replaces the line at once.
-const LIVE_MIN_CPS = 12, LIVE_CATCHUP_SEC = 0.6;
+// types the rest at reading speed (LIVE_MIN_CPS..LIVE_MAX_CPS). Catch-up is
+// gentler than before so a long partial does not dump in one blink.
+// A final replaces the line at once.
+const LIVE_MIN_CPS = 12, LIVE_MAX_CPS = 28, LIVE_CATCHUP_SEC = 1.5;
 const livePace = {shown: "", target: "", lang: "", at: 0, timer: 0, stable: null};
 function livePartialText() {
   if (!livePace.shown) return "";
   return (livePace.lang ? `[${livePace.lang.toUpperCase()}] ` : "") + livePace.shown + (livePace.shown.length < livePace.target.length ? "…" : "");
+}
+function livePaceRate(behind) {
+  return Math.min(LIVE_MAX_CPS, Math.max(LIVE_MIN_CPS, behind / LIVE_CATCHUP_SEC));
 }
 function setLivePartial(p) {
   const target = (p && p.text) || "";
@@ -2094,7 +2141,7 @@ function liveTick() {
   const now = performance.now();
   const dt = Math.min(0.25, (now - livePace.at) / 1000);
   livePace.at = now;
-  livePace.carry = (livePace.carry || 0) + Math.max(LIVE_MIN_CPS, behind / LIVE_CATCHUP_SEC) * dt;
+  livePace.carry = (livePace.carry || 0) + livePaceRate(behind) * dt;
   const n = Math.floor(livePace.carry);
   if (n > 0) {
     livePace.carry -= n;
