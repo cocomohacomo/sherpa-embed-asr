@@ -295,6 +295,12 @@ def load_library(path: Path) -> ctypes.CDLL:
                                        ctypes.c_int32, ctypes.c_char_p, ctypes.c_int32]),
             ("asr_engine_homophones_json", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
             ("asr_engine_choose_homophone", [ctypes.c_void_p, ctypes.c_int64, ctypes.c_char_p]),
+            # without these the 64-bit handle went through as a C int: OverflowError on
+            # Windows (real-machine report 2026-11-17)
+            ("asr_engine_homophone_evidence", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
+            ("asr_engine_add_homophone_evidence", [ctypes.c_void_p, ctypes.c_char_p]),
+            ("asr_engine_label_requests_json", [ctypes.c_void_p, ctypes.c_int32, ctypes.c_double, ctypes.c_char_p,
+                                                ctypes.c_int32]),
         ):
             fn = getattr(lib, fname, None)
             if fn is not None:
@@ -886,7 +892,6 @@ class NativeStreamingAsr:
         fn = getattr(self._lib, "asr_engine_label_requests_json", None)
         if self._handle is None or fn is None:
             return []
-        fn.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_double, ctypes.c_char_p, ctypes.c_int32]
         text = self._read_text(fn, int(k), float(min_sec))
         try:
             return list(json.loads(text)) if text else []
@@ -972,7 +977,6 @@ class NativeStreamingAsr:
         fn = getattr(self._lib, "asr_engine_add_homophone_evidence", None)
         if fn is None:
             raise RuntimeError("asr_engine_add_homophone_evidence: the native library is too old")
-        fn.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
         with self._lock:
             n = fn(self._handle, str(lines).encode("utf-8"))
         self._check(-1 if n < 0 else 0, "add_homophone_evidence")
