@@ -46,3 +46,38 @@ def test_segment_language_from_event() -> None:
     seg = zp.segment_from_final_event({"type": "final", "text": "Hello.", "t0": 0, "t1": 1, "language": "en"})
     assert seg.language == "en"
     assert zp.segment_from_final_event({"type": "final", "text": "はい", "t0": 0, "t1": 1}).language == ""
+
+
+def test_live_partial_is_kept_until_its_final() -> None:
+    import zipformer_pipeline as zp
+
+    pipe = zp.ZipformerRealtimePipeline.__new__(zp.ZipformerRealtimePipeline)
+    import threading
+
+    pipe._live_lock = threading.Lock()
+    pipe._live_partial = None
+    pipe._live_finals = []
+    pipe._live_by_unix = {}
+    pipe._live_track = []
+    pipe._live_names = zp._SpeakerNames()
+    pipe._on_live_event({"type": "partial", "text": "Good mor", "t0": 1.0, "t1": 2.0, "language": "en"})
+    assert pipe.live_partial() == {"text": "Good mor", "t0": 1.0, "t1": 2.0, "language": "en"}
+    pipe._on_live_event({"type": "final", "text": "Good morning.", "t0": 1.0, "t1": 2.5, "language": "en"})
+    assert pipe.live_partial() is None
+    assert [s.text for s in pipe.drain_live_finals()] == ["Good morning."]
+
+
+def test_wav_file_stream_plays_the_file(tmp_path) -> None:
+    import wave
+
+    import numpy as np
+    from whisper_diarization_suite.audio.capture import WavFileStream
+
+    p = tmp_path / "a.wav"
+    with wave.open(str(p), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes((np.ones(4000) * 1000).astype(np.int16).tobytes())
+    frames = list(WavFileStream(str(p), speed=50).frames(None))
+    assert sum(f.size for f in frames) == 4000

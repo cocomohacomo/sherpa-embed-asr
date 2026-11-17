@@ -22,6 +22,11 @@ bool Engine::ResetDiarization() {
    * stream the times go on (the rest of this stream must not collide with
    * the next one in the transcript). The finals' ids for user edits go with
    * the transcript. */
+  /* a new meeting may be another room or microphone: the conditioner's
+   * levels start again too (between streams only), so the same file gives
+   * the same transcript whatever ran before it */
+  if (!stream_open_)
+    for (auto& c : impl_->channels) c->conditioner.Reset();
   if (impl_->opt.continuous_time && !stream_open_) {
     restart_axis_ = true;
     std::lock_guard<std::mutex> lk(llm_mu_);
@@ -151,7 +156,7 @@ int32_t Engine::MoveSegment(double t0, double t1, const char* speaker_id, std::s
 
 std::string Engine::LabelRequestsJson(int32_t k, double min_sec) {
   if (!diarizer_) return "[]";
-  Drain();
+  /* the pieces labeled so far: no Drain (a poll must not wait for the queue) */
   auto lock = WorkLock();
   return diarizer_->LabelRequestsJson(k, min_sec);
 }

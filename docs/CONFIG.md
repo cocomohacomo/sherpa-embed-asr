@@ -105,7 +105,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `diarization.live_center_sticky` | diarization_live_center_sticky | live_center_sticky | `0.1` |
 | `diarization.live_center_min_pieces` | diarization_live_center_min_pieces | live_center_min_pieces | `6` |
 | `diarization.relabel_threshold` | diarization_relabel_threshold | relabel_threshold | `0.55` |
-| `diarization.relabel_micro_threshold` | diarization_relabel_micro_threshold | relabel_micro_threshold | `0.7` |
+| `diarization.relabel_micro_threshold` | diarization_relabel_micro_threshold | relabel_micro_threshold | `0.75` |
 | `diarization.live_relabel_sec` | diarization_live_relabel_sec | live_relabel_sec | `30.0` |
 | `diarization.min_new_speaker_sec` | diarization_min_new_speaker_sec | min_new_speaker_sec | `2.0` |
 | `diarization.expected_speakers` | diarization_expected_speakers | expected_speakers | `0` |

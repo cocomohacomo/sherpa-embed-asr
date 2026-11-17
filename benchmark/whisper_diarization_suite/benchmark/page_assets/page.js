@@ -867,6 +867,14 @@ async function playClip(box, btn) {
     showError(error);
   }
 }
+// Everything a row's element depends on: its data and the screen state
+// around it (selection, held speaker, open suggestions, playing).
+function rowKey(item, open, textMode) {
+  const [t0, t1] = speechSpan(item);
+  const playing = player && player.t0 === item.start && player.t1 === item.end;
+  return [JSON.stringify(item), textMode, open ? 1 : 0, isPicked(t0, t1) ? 1 : 0, isPending(t0, t1) ? 1 : 0,
+    openSuggestions.has(spanKey(t0, t1)) ? 1 : 0, playing ? 1 : 0, showSuggestions ? 1 : 0].join("\u0001");
+}
 function segmentLine(s, textMode, boxId) {
   const [t0, t1] = speechSpan(s);
   const changed = speakerMark(boxId || "", t0, t1, s);
@@ -905,14 +913,20 @@ function fillTranscript(box, segments, turns, mode, openFrom, partial) {
   }
   const target = box.id === "live-transcript" ? "live" : "file";
   const newest = orders[target] === "newest";
-  // Only the open "途中" line changed (the reveal ticks 20x a second): its
-  // text is replaced in place, nothing else is rebuilt.
-  const sig = JSON.stringify([mode, openFrom, textModes[target], orders[target], showSuggestions, mode === "turns" ? turns : segments]);
-  if (partial && box._sig === sig && box._partialEl && box._partialEl.isConnected) {
+  // Only the open "途中" line changed (the reveal ticks 20-25x a second): its
+  // text is replaced in place, nothing else is rebuilt. The lines are the
+  // same objects between two polls (a poll brings new ones), so comparing
+  // their identity is enough — no serializing of the whole transcript per tick.
+  const list = mode === "turns" ? turns : segments;
+  const sig = [mode, openFrom, textModes[target], orders[target], showSuggestions, list.length].join("|");
+  const same = box._sig === sig && box._first === list[0] && box._last === list[list.length - 1];
+  if (partial && same && box._partialEl && box._partialEl.isConnected) {
     box._partialEl.lastChild.textContent = partial;
     return;
   }
   box._sig = sig;
+  box._first = list[0];
+  box._last = list[list.length - 1];
   box._partialEl = null;
   const atEdge = newest ? box.scrollTop < 40 : box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   // Away from the edge the reader is reading: keep the line at the top of the
@@ -927,9 +941,25 @@ function fillTranscript(box, segments, turns, mode, openFrom, partial) {
     }
   }
   const textMode = textModes[target];
-  const lines = mode === "turns"
-    ? turns.map((t, i) => turnLine(t, openFrom !== null && i >= openFrom, textMode, box.id + ":turns"))
-    : segments.map((s) => segmentLine(s, textMode, box.id + ":segs"));
+  // Rows whose content and state did not change keep their element: a poll
+  // rebuilt every line (20 ms for 1,000 lines here, several times that on a
+  // slow PC, four times a second while a file runs).
+  const prevRows = box._rowCache || new Map();
+  const nextRows = new Map();
+  const lines = list.map((item, i) => {
+    const open = mode === "turns" && openFrom !== null && i >= openFrom;
+    const key = rowKey(item, open, textMode) + "\u0002" + mode;
+    let node = prevRows.get(key);
+    if (node) {
+      prevRows.delete(key);
+      if (node.classList.contains("spk-changed")) { node.classList.remove("spk-changed"); node.removeAttribute("title"); }
+    } else {
+      node = mode === "turns" ? turnLine(item, open, textMode, box.id + ":turns") : segmentLine(item, textMode, box.id + ":segs");
+    }
+    nextRows.set(key, node);
+    return node;
+  });
+  box._rowCache = nextRows;
   if (partial) {
     box._partialEl = el("div", {class: "seg open partial"},
       el("span", {class: "time"}, "…"), el("span", {class: "spk"}, "途中"), partial);
@@ -1328,6 +1358,7 @@ function showNotice(text, actionLabel, action) {
 }
 function endEdit(box) {
   delete box.dataset.editing;
+  box._rowCache = null; // the editor changed the row's element: build it again
   const pending = box._pending;
   box._pending = null;
   // redraw from the current state (renders deferred while editing are stale
@@ -2035,9 +2066,47 @@ async function pollLive() {
   const active = live.state === "running" || live.state === "stopping" || live.mictest;
   liveTimer = setTimeout(pollLive, active ? 200 : 1000);
 }
+// The live partial at a steady pace: the engine's partials come every
+// 0.2-2 s (their decode cost grows with the utterance), so the text would
+// jump. What is shown keeps the part the new partial still agrees with and
+// types the rest at >= LIVE_MIN_CPS characters a second, faster when behind
+// (about LIVE_CATCHUP_SEC). A final replaces the line at once.
+const LIVE_MIN_CPS = 12, LIVE_CATCHUP_SEC = 0.6;
+const livePace = {shown: "", target: "", lang: "", at: 0, timer: 0, stable: null};
+function livePartialText() {
+  if (!livePace.shown) return "";
+  return (livePace.lang ? `[${livePace.lang.toUpperCase()}] ` : "") + livePace.shown + (livePace.shown.length < livePace.target.length ? "…" : "");
+}
+function setLivePartial(p) {
+  const target = (p && p.text) || "";
+  livePace.lang = (p && p.language) || "";
+  let k = 0; // what was typed and still holds
+  while (k < livePace.shown.length && k < target.length && livePace.shown[k] === target[k]) k++;
+  livePace.shown = livePace.shown.slice(0, k);
+  livePace.target = target;
+  if (!target) { livePace.shown = ""; return; }
+  if (!livePace.timer) { livePace.at = performance.now(); livePace.timer = setTimeout(liveTick, 0); }
+}
+function liveTick() {
+  livePace.timer = 0;
+  const behind = livePace.target.length - livePace.shown.length;
+  if (behind <= 0 || closed) return;
+  const now = performance.now();
+  const dt = Math.min(0.25, (now - livePace.at) / 1000);
+  livePace.at = now;
+  livePace.carry = (livePace.carry || 0) + Math.max(LIVE_MIN_CPS, behind / LIVE_CATCHUP_SEC) * dt;
+  const n = Math.floor(livePace.carry);
+  if (n > 0) {
+    livePace.carry -= n;
+    livePace.shown = livePace.target.slice(0, livePace.shown.length + n);
+    renderLiveTranscript(livePace.stable);
+  }
+  livePace.timer = setTimeout(liveTick, 40);
+}
 function renderLiveTranscript(stable) {
   const open = stable === null ? (liveFinal ? null : liveTurnStable) : stable;
-  fillTranscript($("live-transcript"), liveSegs, liveTurns, views.live, open !== null && open < liveTurns.length ? open : null);
+  fillTranscript($("live-transcript"), liveSegs, liveTurns, views.live, open !== null && open < liveTurns.length ? open : null,
+    liveFinal ? "" : livePartialText());
 }
 function renderLive(live) {
   const activeLive = live.state === "running" || live.state === "stopping";
@@ -2047,7 +2116,10 @@ function renderLive(live) {
   liveSegs.push(...live.segments);
   if (live.turns) liveTurns.splice(sentFrom, liveTurns.length - sentFrom, ...live.turns);
   liveTurnStable = live.turns_stable ?? liveTurns.length;
-  if (changed) renderLiveTranscript(live.state === "running" || live.state === "stopping" ? liveTurnStable : null);
+  const before = livePartialText();
+  setLivePartial(live.state === "running" ? live.partial : null);
+  livePace.stable = live.state === "running" || live.state === "stopping" ? liveTurnStable : null;
+  if (changed || livePartialText() !== before) renderLiveTranscript(livePace.stable);
   liveNext = live.next;
   const st = live.status || {};
   const labels = {running: live.paused ? "一時停止中" : "文字起こし中", stopping: "停止中（残りを処理しています）…", done: "停止しました", failed: "失敗: " + (live.error || "")};

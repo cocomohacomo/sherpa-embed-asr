@@ -75,30 +75,42 @@ class _Engine:
         self.flush_calls += 1
 
 
-def test_prepare_live_rebinds_on_event_and_restores_partials() -> None:
+def test_prepare_live_rebinds_on_event_and_restores_partials(monkeypatch: pytest.MonkeyPatch) -> None:
     pipe = ZipformerRealtimePipeline(device="CPU", root=_ROOT)
     pipe.ready = True
     eng = _Engine(on_event=None)
     pipe.streaming_engine = eng
+    # a file run left its partial schedule behind (stream clock, sparse)
+    eng.config.partial_clock, eng.config.partial_interval_sec, eng.config.partial_growth = "stream", 1.5, 1.0
 
     # Simulate leftover file-job callback.
     def _file_cb(ev: dict) -> None:
         del ev
 
     eng.on_event = _file_cb
+    monkeypatch.delenv("ASR_LIVE_PARTIALS", raising=False)
     pipe.prepare_live()
     assert eng.on_event == pipe._on_live_event
-    assert eng.config.emit_partials is False
+    # live partials on, on the wall clock (docs/REALTIME_FEEDBACK.md §6)
+    assert eng.config.emit_partials is True
+    assert (eng.config.partial_clock, eng.config.partial_interval_sec, eng.config.partial_growth) == ("wall", 0.2, 0.0)
     assert eng.reset_calls == 1
 
-    # Second prepare (EngineHost + LiveTranscriber) stays armed / off.
+    # Second prepare (EngineHost + LiveTranscriber) stays armed.
     pipe.prepare_live()
-    assert eng.config.emit_partials is False
+    assert eng.config.emit_partials is True
     assert eng.reset_calls == 2
 
     pipe.finalize_live_stats()
-    assert eng.config.emit_partials is True
+    assert (eng.config.partial_clock, eng.config.partial_interval_sec, eng.config.partial_growth) == ("stream", 1.5, 1.0)
     # Idempotent finalize.
+    pipe.finalize_live_stats()
+    assert eng.config.emit_partials is True
+
+    # ASR_LIVE_PARTIALS=0: finals only, as before; the setting comes back after
+    monkeypatch.setenv("ASR_LIVE_PARTIALS", "0")
+    pipe.prepare_live()
+    assert eng.config.emit_partials is False
     pipe.finalize_live_stats()
     assert eng.config.emit_partials is True
 

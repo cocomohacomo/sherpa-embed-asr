@@ -527,6 +527,7 @@ class ZipformerRealtimePipeline:
         self.streaming_engine = None
         self._live_finals: list[TranscriptSegment] = []
         self._live_lock = threading.Lock()
+        self._live_partial: dict | None = None  # the open utterance (live tab)
         self._live_names = _SpeakerNames()
         # Shown segments with their engine ids / speech spans: the periodic
         # re-labeling rewrites their labels; relabel_rev counts rewrites so a
@@ -781,10 +782,18 @@ class ZipformerRealtimePipeline:
                 if apply_text_event(ev, self._live_by_unix):
                     self.relabel_rev += 1  # the screen fetches the transcript again
             return
+        if kind == "partial":
+            # the text still being heard (docs/REALTIME_FEEDBACK.md): shown
+            # under the finals, paced on the page
+            with self._live_lock:
+                self._live_partial = {"text": str(ev.get("text") or ""), "t0": ev.get("t0"), "t1": ev.get("t1"),
+                                      "language": str(ev.get("language") or "")}
+            return
         if kind != "final":
             return
         seg = segment_from_final_event(ev)
         with self._live_lock:
+            self._live_partial = None
             if seg.unix_t0 is not None:
                 self._live_by_unix[round(seg.unix_t0, 3)] = seg
             raw = seg.engine_speaker or seg.speaker
@@ -799,6 +808,11 @@ class ZipformerRealtimePipeline:
                 )
             )
             self._live_finals.append(seg)
+
+    def live_partial(self) -> dict | None:
+        """The partial of the open utterance (None between utterances)."""
+        with self._live_lock:
+            return dict(self._live_partial) if getattr(self, "_live_partial", None) else None
 
     def drain_live_finals(self) -> list[TranscriptSegment]:
         with self._live_lock:
@@ -819,17 +833,25 @@ class ZipformerRealtimePipeline:
             raise RuntimeError("エンジンが準備できていません。")
         engine = self.streaming_engine
         engine.on_event = self._on_live_event
-        # Partials re-decode the growing buffer every ~200 ms on the capture
-        # thread; after a file job that work can push live RTF well above 1
-        # even when final-only decode is fine. File path keeps partials.
+        # Partials while someone talks (docs/REALTIME_FEEDBACK.md): wall clock,
+        # capped by partial_max_duty, and skipped while finals wait — measured
+        # on 2 cores in real time: the screen's longest still stretch 6.4 ->
+        # 1.9 s, final latency unchanged (scripts/eval_display_gaps.py).
+        # ASR_LIVE_PARTIALS=0 turns them off (finals only, as before).
         # Idempotent: EngineHost + LiveTranscriber may both call prepare_live.
-        # Always force emit_partials off while armed; only snapshot once.
+        live_partials = os.environ.get("ASR_LIVE_PARTIALS", "").strip().lower() not in ("0", "false", "no", "off")
         cfg = getattr(engine, "config", None)
         if cfg is not None and hasattr(cfg, "emit_partials"):
             if not getattr(self, "_live_partials_armed", False):
                 self._live_saved_emit_partials = bool(cfg.emit_partials)
+                self._live_saved_partial_cfg = {k: getattr(cfg, k) for k in ("partial_clock", "partial_growth",
+                                                                             "partial_interval_sec") if hasattr(cfg, k)}
                 self._live_partials_armed = True
-            cfg.emit_partials = False
+            cfg.emit_partials = live_partials
+            if live_partials:  # a file run leaves the stream clock and its interval behind
+                for k, v in (("partial_clock", "wall"), ("partial_growth", 0.0), ("partial_interval_sec", 0.2)):
+                    if hasattr(cfg, k):
+                        setattr(cfg, k, v)
         elif not getattr(self, "_live_partials_armed", False):
             self._live_saved_emit_partials = None
             self._live_partials_armed = True
@@ -888,7 +910,11 @@ class ZipformerRealtimePipeline:
             and hasattr(cfg, "emit_partials")
         ):
             cfg.emit_partials = saved
+            for k, v in (getattr(self, "_live_saved_partial_cfg", None) or {}).items():
+                setattr(cfg, k, v)
         self._live_partials_armed = False
+        with self._live_lock:
+            self._live_partial = None
 
     def _publish_live_stats(self, heard: float) -> None:
         """Publish StageTimes for EngineHost live verdict.

@@ -219,6 +219,13 @@ class EngineHost:
         self._stream_factory = stream_factory
         # None ならマイク（LiveTranscriber が開く）。テストでは偽の音源を渡す。
         self._live_stream_factory = live_stream_factory
+        if live_stream_factory is None and os.environ.get("ASR_BENCH_LIVE_WAV"):
+            # checks without a microphone: the live tab plays this WAV in real time
+            from whisper_diarization_suite.audio.capture import WavFileStream
+
+            wav = os.environ["ASR_BENCH_LIVE_WAV"]
+            speed = float(os.environ.get("ASR_BENCH_LIVE_SPEED", "1") or 1)
+            self._live_stream_factory = lambda device: WavFileStream(wav, speed)
         self._system_info = system_info
         self._idle_stop_seconds = idle_stop_seconds
         self._sample_rate = sample_rate
@@ -304,6 +311,10 @@ class EngineHost:
         if cached is not None and not refresh:
             return cached
         info = dict(self._system_info())
+        if os.environ.get("ASR_BENCH_LIVE_WAV"):  # the WAV plays as the microphone (checks)
+            wav = os.path.basename(os.environ["ASR_BENCH_LIVE_WAV"])
+            info["audio"] = {"available": True, "devices": [{"index": 0, "name": f"WAV: {wav}", "channels": 1,
+                                                            "is_default": True}]}
         info["requirements"] = evaluate_requirements(info)
         with self._lock:
             self._system = info
@@ -1419,6 +1430,9 @@ class EngineHost:
             # screen then fetches the transcript again from the start.
             "relabel_rev": 0 if pipeline is None else int(getattr(pipeline, "relabel_rev", 0) or 0),
             "lag_seconds": None if pipeline is None else round(pipeline.realtime_lag_seconds, 1),
+            # the text still being heard (paced on the page)
+            "partial": (pipeline.live_partial() if pipeline is not None and live.state == "running"
+                        and callable(getattr(pipeline, "live_partial", None)) else None),
             "shedding_level": None if pipeline is None else pipeline.shedding_level,
             "max_lag_seconds": round(live.max_lag, 1),
             "level": level,

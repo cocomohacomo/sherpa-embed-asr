@@ -77,18 +77,30 @@ class ShortTextFilterTests(unittest.TestCase):
 
 class PartialDutyTests(unittest.TestCase):
     def _partials(self, duty: float, cost: float) -> int:
+        """Partials in one second of a fake wall clock: the decode costs `cost`
+        seconds and pushes come every 10 ms (no real time: a busy machine
+        cannot change the count)."""
+        from unittest import mock
+
+        clock = {"t": 1000.0}
         eng, _, rec = _engine("あいう", [-0.1] * 3, emit_partials=True, partial_clock="wall",
                               partial_interval_sec=0.05, partial_max_duty=duty,
                               early_commit_sec=0.0, turn_commit=False)
-        rec.cost = cost
+        rec.cost = 0.0
         eng._vad = _AlwaysSpeechVad()
-        import time
+        decode = rec.decode_stream
 
-        t_end = time.perf_counter() + 1.0
+        def costly(s):  # noqa: ANN001, ANN202
+            decode(s)
+            clock["t"] += cost
+
+        rec.decode_stream = costly
         chunk = np.full(1600, 0.1, dtype=np.float32)
-        while time.perf_counter() < t_end:
-            eng.push_pcm(chunk)
-            time.sleep(0.01)
+        with mock.patch("time.perf_counter", lambda: clock["t"]):
+            t_end = clock["t"] + 1.0
+            while clock["t"] < t_end:
+                eng.push_pcm(chunk)
+                clock["t"] += 0.01
         return rec.calls
 
     def test_slow_partials_are_spaced_out(self) -> None:
