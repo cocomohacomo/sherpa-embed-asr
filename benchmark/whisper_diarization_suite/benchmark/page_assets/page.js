@@ -1681,7 +1681,7 @@ document.querySelectorAll(".opt-sugg").forEach((box) => {
     try { localStorage.setItem("show-suggestions", showSuggestions ? "1" : "0"); } catch (e) { /* ignore */ }
     document.querySelectorAll(".opt-sugg").forEach((o) => { o.checked = showSuggestions; });
     if (fileResult) fillTranscript($("file-transcript"), fileResult.segments, fileResult.turns || [], views.file, null);
-    else if (pace.job) paceDraw(pace.job, pace.head);
+    else if (pace.job) paceDraw(pace.job);
     if (liveSegs.length || liveTurns.length) renderLiveTranscript(null);
   });
 });
@@ -1838,110 +1838,28 @@ function stagesTable(table, stages) {
 function warningsBox(box, warnings) {
   box.replaceChildren(...(warnings || []).map((w) => el("div", {class: "notice warn"}, w)));
 }
-// A file runs much faster than its audio. Showing every arrived character at
-// once (or catching up in a few seconds) feels like a dump. Instead the page
-// advances a virtual playhead along the *audio timeline* at a modest multiple
-// of realtime, and only reveals transcript up to that playhead. When the job
-// ends, the same playhead keeps moving (a bit faster) until the end — never
-// wipe and retype from character zero.
-const PACE_AUDIO_RATE = 1.35;   // while running: show ≤ 1.35× realtime of audio
-const PACE_FINISH_RATE = 2.2;   // after done: finish the remaining audio timeline
-const pace = {key: "", head: 0, t0: 0, at: 0, job: null, timer: 0, finishing: false};
-function paceLine(s) { return String(shownText(s, textModes.file) || ""); }
-function paceSegStart(s) { return Number(s.start) || 0; }
-function paceSegEnd(s) { return Number(s.end) || 0; }
-function paceMaxEnd(job) {
-  let m = 0;
-  for (const s of job.segments || []) m = Math.max(m, paceSegEnd(s));
-  const p = job.partial;
-  if (p && p.t1 != null) m = Math.max(m, Number(p.t1) || 0);
-  return m;
-}
-function paceAvailable(job) {
-  if (pace.finishing) {
-    return Math.max(Number(job.duration_seconds) || 0, Number(job.audio_seconds) || 0, paceMaxEnd(job));
-  }
-  return Math.max(Number(job.position_seconds) || 0, paceMaxEnd(job));
-}
-function paceStop() {
-  pace.job = null;
-  pace.finishing = false;
-  if (pace.timer) { clearTimeout(pace.timer); pace.timer = 0; }
-}
-function paceDraw(job, head) {
-  const segs = job.segments || [], turns = job.turns || [];
-  const vis = [];
-  let cut = "";
-  for (let i = 0; i < segs.length; i++) {
-    const s = segs[i], a = paceSegStart(s), b = paceSegEnd(s);
-    if (b <= head + 0.02) { vis.push(s); continue; }
-    if (a < head && b > a) {
-      const line = paceLine(s);
-      const n = Math.max(0, Math.floor(line.length * ((head - a) / (b - a))));
-      cut = line.slice(0, n);
-    }
-    break;
-  }
-  if (!cut) {
-    const pt = job.partial_text || (job.partial && job.partial.text) || "";
-    const p0 = job.partial && job.partial.t0 != null ? Number(job.partial.t0) : null;
-    const p1 = job.partial && job.partial.t1 != null ? Number(job.partial.t1) : null;
-    if (pt && (p1 == null || p0 == null || (p0 < head && head <= p1 + 0.5))) {
-      if (p0 != null && p1 != null && p1 > p0) {
-        cut = pt.slice(0, Math.max(0, Math.floor(pt.length * Math.min(1, (head - p0) / (p1 - p0)))));
-      } else if (head + 0.05 >= paceMaxEnd(job)) {
-        cut = pt;
-      }
-    }
-  }
+// File preview follows the engine: show committed segments and the current
+// partial as soon as /api/state carries them (poll ~4 Hz while running). No
+// artificial audio-timeline delay and no character catch-up dump.
+const pace = {job: null}; // kept so view toggles can redraw the live preview
+function paceStop() { pace.job = null; }
+function paceDraw(job) {
+  if (!job) return;
+  const segs = job.segments || [];
+  const turns = job.turns || [];
+  const partial = job.partial_text || (job.partial && job.partial.text) || "";
   const box = $("file-transcript");
   if (views.file === "turns") {
-    const shown = turns.filter((t) => (Number(t.end) || 0) <= head + 0.02);
-    fillTranscript(box, vis, shown, "turns", shown.length ? shown.length - 1 : null, cut);
+    fillTranscript(box, segs, turns, "turns", turns.length ? turns.length - 1 : null, partial);
   } else {
-    fillTranscript(box, vis, turns, "segments", null, cut);
+    fillTranscript(box, segs, turns, "segments", null, partial);
   }
-}
-function paceTick() {
-  pace.timer = 0;
-  const job = pace.job;
-  if (!job) return;
-  const running = state && state.file && state.file.state === "running";
-  if (!running && !pace.finishing) return;
-  const now = performance.now();
-  const dt = Math.min(0.25, (now - pace.at) / 1000);
-  pace.at = now;
-  const rate = pace.finishing ? PACE_FINISH_RATE : PACE_AUDIO_RATE;
-  const available = paceAvailable(job);
-  // Advance the playhead smoothly; never jump to the engine's far-ahead position.
-  pace.head = Math.min(available, pace.head + rate * dt);
-  paceDraw(job, pace.head);
-  if (pace.finishing && pace.head >= available - 0.05) {
-    const r = fileResult;
-    paceStop();
-    if (r) {
-      $("file-status").textContent = r.stopped
-        ? `${r.name} を途中で停止しました（${fmtSec(r.audio_seconds)} / ${fmtSec(r.total_audio_seconds)} を処理）。`
-        : `${r.name} の処理が終わりました。`;
-      fillTranscript($("file-transcript"), r.segments, r.turns || [], views.file, null);
-    }
-    return;
-  }
-  pace.timer = setTimeout(paceTick, 50);
 }
 function renderFilePreview(job) {
+  pace.job = job;
+  paceDraw(job);
   const segs = job.segments || [];
   const partial = job.partial_text || "";
-  const key = job.name + ":" + (job.started_at || "");
-  if (pace.key !== key) {
-    pace.key = key;
-    pace.head = 0;
-    pace.t0 = performance.now();
-    pace.at = pace.t0;
-    pace.finishing = false;
-  }
-  pace.job = job;
-  if (!pace.timer) pace.timer = setTimeout(paceTick, 0);
   const n = segs.length;
   const pos = job.duration_seconds
     ? `・${fmtSec(job.position_seconds)} / ${fmtSec(job.duration_seconds)}（${Math.floor(100 * job.position_seconds / job.duration_seconds)}%）`
@@ -1950,8 +1868,7 @@ function renderFilePreview(job) {
   $("file-status").textContent =
     `${job.name} ${what}… ${fmtSec(job.elapsed_seconds)}` + pos +
     (n ? `（確定 ${n} 区間）` : "") +
-    (partial ? "・途中テキストあり" : "") +
-    `・表示 ${fmtSec(pace.head)}`;
+    (partial ? "・途中テキストあり" : "");
   const ids = identificationCounts(segs);
   $("file-cards").replaceChildren(
     card("経過", fmtSec(job.elapsed_seconds)),
@@ -1981,47 +1898,24 @@ function renderFile(st) {
   }
   if (fileCleared) return;
   const r = job.result;
-  if (!r) return;
-  // First time we see the finished result: keep the audio playhead going
-  // instead of dumping the whole transcript at once.
-  if ($("file-result").dataset.shown !== r.started_at + r.name) {
-    $("file-result").dataset.shown = r.started_at + r.name;
-    const fileCards = [
-      card("音声の長さ", fmtSec(r.audio_seconds)),
-      card("RTF", r.rtf.toFixed(2), r.rtf <= 1 ? "" : "warn"),
-      card("話者", (r.speakers != null ? r.speakers : 0) + " 人"),
-      card("声紋で確定", (r.identified_segments || 0) + " 区間")];
-    $("file-cards").replaceChildren(...fileCards);
-    warningsBox($("file-warnings"), r.warnings);
-    stagesTable($("file-stages"), Object.assign({processing: r.processing_seconds, device: r.asr_device}, r.stages || {}));
-    fileResult = r;
-    showSpeakers(r);
-    $("file-relabel-status").textContent = "";
-    const finishJob = {
-      name: r.name, started_at: r.started_at, segments: r.segments || [],
-      turns: r.turns || [], partial_text: "", partial: null,
-      duration_seconds: r.audio_seconds, audio_seconds: r.audio_seconds,
-      position_seconds: r.audio_seconds,
-    };
-    const key = r.name + ":" + (r.started_at || "");
-    if (pace.key !== key) {
-      pace.key = key; pace.head = 0; pace.t0 = performance.now(); pace.at = pace.t0;
-    }
-    pace.job = finishJob;
-    pace.finishing = true;
-    $("file-status").textContent = r.stopped
-      ? `${job.name} を途中で停止しました。表示 ${fmtSec(pace.head)} / ${fmtSec(r.audio_seconds)}…`
-      : `${job.name} の処理が終わりました。表示を音声の速さで追いつかせています（${fmtSec(pace.head)} / ${fmtSec(r.audio_seconds)}）…`;
-    if (!pace.timer) { pace.at = performance.now(); pace.timer = setTimeout(paceTick, 0); }
-    return;
-  }
-  if (pace.finishing && pace.job) {
-    pace.job.segments = r.segments || pace.job.segments;
-    pace.job.turns = r.turns || pace.job.turns;
-    $("file-status").textContent = r.stopped
-      ? `${job.name} を途中で停止しました。表示 ${fmtSec(pace.head)} / ${fmtSec(r.audio_seconds)}…`
-      : `${job.name} の処理が終わりました。表示を音声の速さで追いつかせています（${fmtSec(pace.head)} / ${fmtSec(r.audio_seconds)}）…`;
-  }
+  if (!r || $("file-result").dataset.shown === r.started_at + r.name) return;
+  $("file-result").dataset.shown = r.started_at + r.name;
+  $("file-status").textContent = r.stopped
+    ? `${job.name} を途中で停止しました（${fmtSec(r.audio_seconds)} / ${fmtSec(r.total_audio_seconds)} を処理）。`
+    : `${job.name} の処理が終わりました。`;
+  const fileCards = [
+    card("音声の長さ", fmtSec(r.audio_seconds)),
+    card("RTF", r.rtf.toFixed(2), r.rtf <= 1 ? "" : "warn"),
+    card("話者", (r.speakers != null ? r.speakers : 0) + " 人"),
+    card("声紋で確定", (r.identified_segments || 0) + " 区間")];
+  $("file-cards").replaceChildren(...fileCards);
+  warningsBox($("file-warnings"), r.warnings);
+  stagesTable($("file-stages"), Object.assign({processing: r.processing_seconds, device: r.asr_device}, r.stages || {}));
+  fileResult = r;
+  showSpeakers(r);
+  $("file-relabel-status").textContent = "";
+  paceStop();
+  fillTranscript($("file-transcript"), r.segments, r.turns || [], views.file, null);
 }
 
 function micDevice() { const v = $("mic-device").value; return v === "" ? null : Number(v); }
