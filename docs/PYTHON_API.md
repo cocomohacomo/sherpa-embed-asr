@@ -17,7 +17,7 @@ python -m pip install -e "./python[audio]"   # optional: FLAC / OGG / float WAV
 3. The nearest parent folder of the package that contains `models/`.
 4. The current folder.
 
-For the library: `library=` → `$SHERPA_EMBED_ASR_LIB` → the root's `build/` or `lib/`.
+For the library: `library=` → `$SHERPA_EMBED_ASR_LIB` → the root's `bin/` (package), `lib/` or `build/`.
 
 ## Files
 
@@ -123,7 +123,7 @@ Other methods:
 
 - If the models or the library are missing, `ModelNotReadyError` is raised with the cause.
 - An exception raised by `on_event` does not unwind into C++. It is raised from the next `feed()` / `finish()` call, and the engine stays usable afterwards.
-- NaN / Inf / samples outside ±1 (for example int16 values passed as float) are repaired in the engine: NaN/Inf become 0 and other values are clipped. Before this fix, a single NaN made the whole stream fail with "mel energy is nan". The count shows in `stats()["input_repaired"]`.
+- NaN / Inf / samples outside ±1 are repaired in the engine: NaN/Inf become 0 and other values are clipped. Before this fix, a single NaN made the whole stream fail with "mel energy is nan". The count shows in `stats()["input_repaired"]`. A float array that holds int16 values (a wrong scale) no longer fails, but it is clipped so hard that it usually gives no text; `input_repaired` growing all the time shows this. Pass integer arrays as their integer dtype and they are scaled correctly.
 - One `Transcriber` should be driven by one thread at a time. To run streams in parallel, create one `Transcriber` per stream. The models are not shared between them, so memory grows accordingly.
 
 Tests: `python/tests/test_python_api.py`.
