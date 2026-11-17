@@ -51,6 +51,9 @@ struct DiarizationOptions {
   float sticky_max_sec = SchemaFloat("sticky_max_sec");
   /* Phase 17 session re-labeling (python relabel_*). */
   float relabel_micro_threshold = SchemaFloat("relabel_micro_threshold");
+  /* relabel by consensus of 9 runs (micro and merge thresholds +-0.05;
+   * docs/DIAR_SAME_GENDER.md §7) */
+  bool relabel_consensus = SchemaBool("relabel_consensus");
   float relabel_threshold = SchemaFloat("relabel_threshold");
   /* python relabel_center: subtract the session mean (long pieces,
    * duration-weighted) before re-clustering; own merge threshold. */
