@@ -1681,7 +1681,7 @@ document.querySelectorAll(".opt-sugg").forEach((box) => {
     try { localStorage.setItem("show-suggestions", showSuggestions ? "1" : "0"); } catch (e) { /* ignore */ }
     document.querySelectorAll(".opt-sugg").forEach((o) => { o.checked = showSuggestions; });
     if (fileResult) fillTranscript($("file-transcript"), fileResult.segments, fileResult.turns || [], views.file, null);
-    else if (pace.job) paceDraw(pace.job);
+    else if (filePreview.job) drawFilePreview(filePreview.job);
     if (liveSegs.length || liveTurns.length) renderLiveTranscript(null);
   });
 });
@@ -1838,12 +1838,15 @@ function stagesTable(table, stages) {
 function warningsBox(box, warnings) {
   box.replaceChildren(...(warnings || []).map((w) => el("div", {class: "notice warn"}, w)));
 }
-// File preview follows the engine: show committed segments and the current
-// partial as soon as /api/state carries them (poll ~4 Hz while running). No
-// artificial audio-timeline delay and no character catch-up dump.
-const pace = {job: null}; // kept so view toggles can redraw the live preview
-function paceStop() { pace.job = null; }
-function paceDraw(job) {
+// A running file is shown as the engine gives it: the finals so far and the
+// open partial, at every poll (~4 Hz). Typing it out at a reading pace was
+// tried and dropped on the target PC (docs/real_machine/VERIFY_20261117_*.md):
+// there the engine runs ~5x real time, so a paced view either fell behind
+// and dumped a minute of text at once, or rewrote the transcript when the
+// job ended. filePreview keeps the last job so a view switch can redraw it.
+const filePreview = {job: null};
+function clearFilePreview() { filePreview.job = null; }
+function drawFilePreview(job) {
   if (!job) return;
   const segs = job.segments || [];
   const turns = job.turns || [];
@@ -1856,8 +1859,8 @@ function paceDraw(job) {
   }
 }
 function renderFilePreview(job) {
-  pace.job = job;
-  paceDraw(job);
+  filePreview.job = job;
+  drawFilePreview(job);
   const segs = job.segments || [];
   const partial = job.partial_text || "";
   const n = segs.length;
@@ -1890,7 +1893,7 @@ function renderFile(st) {
       $("file-result").dataset.shown = "cancelled:" + job.name + job.error;
       $("file-status").textContent = job.error || `${job.name} を取り消しました。`;
       fileResult = null;
-      paceStop();
+      clearFilePreview();
       $("file-transcript").replaceChildren(el("span", {class: "muted"}, "取り消しました。"));
       $("file-cards").replaceChildren();
     }
@@ -1914,7 +1917,7 @@ function renderFile(st) {
   fileResult = r;
   showSpeakers(r);
   $("file-relabel-status").textContent = "";
-  paceStop();
+  clearFilePreview();
   fillTranscript($("file-transcript"), r.segments, r.turns || [], views.file, null);
 }
 
@@ -2032,11 +2035,14 @@ async function pollLive() {
   liveTimer = setTimeout(pollLive, active ? 200 : 1000);
 }
 // The live partial at a steady pace: the engine's partials come every
-// 0.2-2 s (their decode cost grows with the utterance), so the text would
-// jump. What is shown keeps the part the new partial still agrees with and
-// types the rest at reading speed (LIVE_MIN_CPS..LIVE_MAX_CPS). Catch-up is
-// gentler than before so a long partial does not dump in one blink.
-// A final replaces the line at once.
+// 0.2-2 s (0.8 s median on the target PC; their decode cost grows with the
+// utterance), so the text would jump. What is shown keeps the part the new
+// partial still agrees with and types the rest at reading speed, between
+// LIVE_MIN_CPS and LIVE_MAX_CPS characters a second (catching up in about
+// LIVE_CATCHUP_SEC): the cap keeps a long partial from appearing in one
+// blink (target-PC feedback). A final replaces the line at once. Live is
+// the only paced view: speech arrives at speaking speed there, so the pace
+// never falls far behind (a file does — see filePreview).
 const LIVE_MIN_CPS = 12, LIVE_MAX_CPS = 28, LIVE_CATCHUP_SEC = 1.5;
 const livePace = {shown: "", target: "", lang: "", at: 0, timer: 0, stable: null};
 function livePartialText() {
