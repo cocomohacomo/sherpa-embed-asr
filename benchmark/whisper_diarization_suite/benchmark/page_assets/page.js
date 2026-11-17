@@ -522,11 +522,42 @@ function renderRuns(runs) {
     el("td", {}, verdictBadge(r), r.error ? " " + r.error : "")));
   $("runs-table").replaceChildren(head, ...(body.length ? body : [el("tr", {}, el("td", {class: "muted", colspan: "6"}, "まだありません。"))]));
 }
+// The file transcript as the server sent it: rows kept here, the server sends
+// only the rows changed since our versions (a long meeting was re-sent in
+// full four times a second). applyTranscript rebuilds state.file's lists.
+const fileRows = {job: "", segments: {ver: 0, rows: []}, turns: {ver: 0, rows: []}};
+function applyRows(mine, patch) {
+  if (!patch) return;
+  mine.rows.length = patch.len;
+  for (const [i, row] of patch.rows) mine.rows[i] = row;
+  mine.ver = patch.ver;
+}
+function applyTranscript(file) {
+  const t = file && file.transcript;
+  if (!t) return;
+  if (t.job !== fileRows.job) {
+    fileRows.job = t.job;
+    fileRows.segments = {ver: 0, rows: []};
+    fileRows.turns = {ver: 0, rows: []};
+  }
+  applyRows(fileRows.segments, t.segments);
+  applyRows(fileRows.turns, t.turns);
+  // the lists the rest of the page reads (same objects while unchanged: rows are reused)
+  file.segments = fileRows.segments.rows.slice();
+  file.turns = fileRows.turns.rows.slice();
+  if (file.result) {
+    file.result.segments = file.segments;
+    file.result.turns = file.turns;
+    file.result.text = file.segments.map((s) => s.text || "").join("");
+  }
+}
 async function refresh() {
   if (closed) return;
   refreshAbort = new AbortController();
   try {
-    state = await api("/api/state", {signal: refreshAbort.signal});
+    const q = new URLSearchParams({fjob: fileRows.job, fseg: String(fileRows.segments.ver), fturn: String(fileRows.turns.ver)});
+    state = await api("/api/state?" + q.toString(), {signal: refreshAbort.signal});
+    applyTranscript(state.file);
     if (closed) return;
     $("fatal").classList.add("hidden");
   } catch (error) {
@@ -2032,25 +2063,29 @@ async function pollLive() {
   if (live.state !== "idle") renderLive(live);
   applyControls();
   const active = live.state === "running" || live.state === "stopping" || live.mictest;
-  liveTimer = setTimeout(pollLive, active ? 200 : 1000);
+  liveTimer = setTimeout(pollLive, active ? 100 : 1000); // incremental: cheap to ask often
 }
 // The live partial at a steady pace: the engine's partials come every
 // 0.2-2 s (0.8 s median on the target PC; their decode cost grows with the
 // utterance), so the text would jump. What is shown keeps the part the new
 // partial still agrees with and types the rest at reading speed, between
 // LIVE_MIN_CPS and LIVE_MAX_CPS characters a second (catching up in about
-// LIVE_CATCHUP_SEC): the cap keeps a long partial from appearing in one
+// gapEma, below): the cap keeps a long partial from appearing in one
 // blink (target-PC feedback). A final replaces the line at once. Live is
 // the only paced view: speech arrives at speaking speed there, so the pace
 // never falls far behind (a file does — see filePreview).
-const LIVE_MIN_CPS = 12, LIVE_MAX_CPS = 28, LIVE_CATCHUP_SEC = 1.5;
-const livePace = {shown: "", target: "", lang: "", at: 0, timer: 0, stable: null};
+// The catch-up time follows how often partials come (gapEma): the text
+// typed since the last partial is done by about when the next one arrives,
+// so no lag piles up — never faster than LIVE_MAX_CPS (no blink dumps).
+const LIVE_MIN_CPS = 12, LIVE_MAX_CPS = 40;
+const livePace = {shown: "", target: "", lang: "", at: 0, timer: 0, stable: null, lastPartial: 0, gapEma: 0.8};
 function livePartialText() {
   if (!livePace.shown) return "";
   return (livePace.lang ? `[${livePace.lang.toUpperCase()}] ` : "") + livePace.shown + (livePace.shown.length < livePace.target.length ? "…" : "");
 }
 function livePaceRate(behind) {
-  return Math.min(LIVE_MAX_CPS, Math.max(LIVE_MIN_CPS, behind / LIVE_CATCHUP_SEC));
+  const catchup = Math.max(0.25, 0.8 * livePace.gapEma); // finish a little before the next partial
+  return Math.min(LIVE_MAX_CPS, Math.max(LIVE_MIN_CPS, behind / catchup));
 }
 function setLivePartial(p) {
   const target = (p && p.text) || "";
@@ -2058,6 +2093,14 @@ function setLivePartial(p) {
   let k = 0; // what was typed and still holds
   while (k < livePace.shown.length && k < target.length && livePace.shown[k] === target[k]) k++;
   livePace.shown = livePace.shown.slice(0, k);
+  if (target && target !== livePace.target) { // a new partial: how long since the last one
+    const now = performance.now();
+    if (livePace.lastPartial) {
+      const gap = Math.min(3, (now - livePace.lastPartial) / 1000);
+      livePace.gapEma = 0.7 * livePace.gapEma + 0.3 * gap;
+    }
+    livePace.lastPartial = now;
+  }
   livePace.target = target;
   if (!target) { livePace.shown = ""; return; }
   if (!livePace.timer) { livePace.at = performance.now(); livePace.timer = setTimeout(liveTick, 0); }
@@ -2201,13 +2244,13 @@ function showAsk(target, r) {
 }
 pollAsk();
 
-/* A file runs ~10x faster than real time: polled once a second, its finals
- * arrived on screen ten seconds of audio at a time. While it runs, poll 4x a
- * second (the state of a local app; the payload is the transcript so far). */
+/* While a file runs, ask ~7x a second: the state of a local app, and the
+ * transcript comes as changes only (fileRows), so a long meeting costs no
+ * more per poll than a short one. Idle: once a second. */
 function refreshLoop() {
   if (closed) return;
   const running = state && state.file && state.file.state === "running";
-  refresh().finally(() => { if (!closed) refreshTimer = setTimeout(refreshLoop, running ? 250 : 1000); });
+  refresh().finally(() => { if (!closed) refreshTimer = setTimeout(refreshLoop, running ? 150 : 1000); /* the transcript comes as changes (fileRows) */ });
 }
 refreshLoop();
 pollLive();

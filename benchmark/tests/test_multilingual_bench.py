@@ -81,3 +81,41 @@ def test_wav_file_stream_plays_the_file(tmp_path) -> None:
         w.writeframes((np.ones(4000) * 1000).astype(np.int16).tobytes())
     frames = list(WavFileStream(str(p), speed=50).frames(None))
     assert sum(f.size for f in frames) == 4000
+
+
+def test_versioned_rows_send_changes_only() -> None:
+    from whisper_diarization_suite.benchmark.engine import _VersionedRows
+
+    v = _VersionedRows()
+    v.update([{"t": "a"}, {"t": "b"}])
+    full = v.patch(0)
+    assert full["len"] == 2 and [i for i, _ in full["rows"]] == [0, 1]
+    ver = full["ver"]
+    assert v.patch(ver)["rows"] == []  # nothing new
+    v.update([{"t": "a"}, {"t": "B"}, {"t": "c"}])  # an edit and a new row
+    p = v.patch(ver)
+    assert [(i, r["t"]) for i, r in p["rows"]] == [(1, "B"), (2, "c")] and p["len"] == 3
+    v.update([{"t": "a"}])  # rows gone (e.g. a relabel merged them)
+    p2 = v.patch(p["ver"])
+    assert p2["len"] == 1 and p2["rows"] == []
+    assert len(v.patch(10**9)["rows"]) == 1  # a version from elsewhere: everything again
+
+
+def test_state_with_have_sends_the_transcript_as_changes() -> None:
+    from whisper_diarization_suite.benchmark.engine import EngineHost, _FileJob
+    from whisper_diarization_suite.types import TranscriptSegment
+
+    host = EngineHost.__new__(EngineHost)
+    from whisper_diarization_suite.turns import TurnOptions
+
+    host._turn_options = TurnOptions()
+    job = _FileJob(name="a.wav")
+    job.segments = [TranscriptSegment(0, 1, "こんにちは。", "spk_0"), TranscriptSegment(1.2, 2, "どうも。", "spk_1")]
+    first = host._file_state(job, {"job": "", "segments": 0, "turns": 0})
+    assert "segments" not in first and first["transcript"]["job"] == job.uid
+    t = first["transcript"]
+    assert t["segments"]["len"] == 2 and len(t["segments"]["rows"]) == 2
+    again = host._file_state(job, {"job": job.uid, "segments": t["segments"]["ver"], "turns": t["turns"]["ver"]})
+    assert again["transcript"]["segments"]["rows"] == [] and again["transcript"]["turns"]["rows"] == []
+    full = host._file_state(job)  # no have: the whole transcript, as before
+    assert len(full["segments"]) == 2 and "transcript" not in full

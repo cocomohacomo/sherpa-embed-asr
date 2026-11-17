@@ -109,7 +109,13 @@ class _Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/system":
                 self._json(host.system(refresh=query.get("refresh") == ["1"]))
             elif url.path == "/api/state":
-                self._json(host.state())
+                # fjob / fseg / fturn: the page's copy of the file transcript —
+                # the transcript then comes as changes (engine._VersionedRows)
+                have = None
+                if "fseg" in query:  # fjob is empty before the first job (parse_qs drops it)
+                    have = {"job": query.get("fjob", [""])[0], "segments": query.get("fseg", ["0"])[0],
+                            "turns": query.get("fturn", ["0"])[0]}
+                self._json(host.state(have) if have is not None else host.state())
             elif url.path == "/api/dictionary":
                 self._json(host.dictionary_state())
             elif url.path == "/api/speakers":
