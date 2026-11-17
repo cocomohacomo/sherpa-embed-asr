@@ -33,10 +33,10 @@ from __future__ import annotations
 
 import ctypes
 import json
-import time
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -665,6 +665,12 @@ class NativeStreamingAsr:
                 return buf.raw[:n].decode("utf-8")
             size = n + 64
 
+    def _stats_due(self) -> bool:
+        """Stage times from the engine at most every 0.5 s while audio is pushed:
+        the stats JSON is built and parsed per call (4.5 % of the push thread
+        when it ran on every 100 ms chunk). flush / drain / reset / close sync."""
+        return time.perf_counter() - getattr(self, "_stats_at", 0.0) >= 0.5
+
     def _sync_stats(self) -> None:
         """Stage wall times since the last call → metrics (clear_run safe)."""
         text = self._read_text(self._lib.asr_engine_stats_json)
@@ -678,9 +684,10 @@ class NativeStreamingAsr:
                 add(delta)
             self._stats[key] = float(now.get(key, 0.0))
 
-    def _check(self, rc: int, what: str) -> None:
-        if self._handle is not None:
+    def _check(self, rc: int, what: str, sync: bool = True) -> None:
+        if self._handle is not None and sync:
             self._sync_stats()
+            self._stats_at = time.perf_counter()
         err, self._error = self._error, None
         if err is not None:
             raise err
@@ -708,7 +715,7 @@ class NativeStreamingAsr:
             )
             if not self._async:  # async: the worker may be inside a final's events
                 self._flush_pending()
-            self._check(rc, "push_pcm")
+            self._check(rc, "push_pcm", sync=self._stats_due())
 
     def push_pcm_channels(self, samples) -> None:  # noqa: ANN001
         """Several time-aligned channels: array (frames, channels) as from a WAV
@@ -732,7 +739,7 @@ class NativeStreamingAsr:
             )
             if not self._async:
                 self._flush_pending()
-            self._check(rc, "push_pcm_channels")
+            self._check(rc, "push_pcm_channels", sync=self._stats_due())
         return None
 
     def input_status(self) -> dict:

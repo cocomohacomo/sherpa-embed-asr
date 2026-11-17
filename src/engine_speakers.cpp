@@ -156,7 +156,7 @@ int32_t Engine::MoveSegment(double t0, double t1, const char* speaker_id, std::s
 
 std::string Engine::LabelRequestsJson(int32_t k, double min_sec) {
   if (!diarizer_) return "[]";
-  Drain();
+  /* the pieces labeled so far: no Drain (a poll must not wait for the queue) */
   auto lock = WorkLock();
   return diarizer_->LabelRequestsJson(k, min_sec);
 }

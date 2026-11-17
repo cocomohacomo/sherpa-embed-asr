@@ -867,6 +867,14 @@ async function playClip(box, btn) {
     showError(error);
   }
 }
+// Everything a row's element depends on: its data and the screen state
+// around it (selection, held speaker, open suggestions, playing).
+function rowKey(item, open, textMode) {
+  const [t0, t1] = speechSpan(item);
+  const playing = player && player.t0 === item.start && player.t1 === item.end;
+  return [JSON.stringify(item), textMode, open ? 1 : 0, isPicked(t0, t1) ? 1 : 0, isPending(t0, t1) ? 1 : 0,
+    openSuggestions.has(spanKey(t0, t1)) ? 1 : 0, playing ? 1 : 0, showSuggestions ? 1 : 0].join("\u0001");
+}
 function segmentLine(s, textMode, boxId) {
   const [t0, t1] = speechSpan(s);
   const changed = speakerMark(boxId || "", t0, t1, s);
@@ -905,14 +913,20 @@ function fillTranscript(box, segments, turns, mode, openFrom, partial) {
   }
   const target = box.id === "live-transcript" ? "live" : "file";
   const newest = orders[target] === "newest";
-  // Only the open "途中" line changed (the reveal ticks 20x a second): its
-  // text is replaced in place, nothing else is rebuilt.
-  const sig = JSON.stringify([mode, openFrom, textModes[target], orders[target], showSuggestions, mode === "turns" ? turns : segments]);
-  if (partial && box._sig === sig && box._partialEl && box._partialEl.isConnected) {
+  // Only the open "途中" line changed (the reveal ticks 20-25x a second): its
+  // text is replaced in place, nothing else is rebuilt. The lines are the
+  // same objects between two polls (a poll brings new ones), so comparing
+  // their identity is enough — no serializing of the whole transcript per tick.
+  const list = mode === "turns" ? turns : segments;
+  const sig = [mode, openFrom, textModes[target], orders[target], showSuggestions, list.length].join("|");
+  const same = box._sig === sig && box._first === list[0] && box._last === list[list.length - 1];
+  if (partial && same && box._partialEl && box._partialEl.isConnected) {
     box._partialEl.lastChild.textContent = partial;
     return;
   }
   box._sig = sig;
+  box._first = list[0];
+  box._last = list[list.length - 1];
   box._partialEl = null;
   const atEdge = newest ? box.scrollTop < 40 : box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   // Away from the edge the reader is reading: keep the line at the top of the
@@ -927,9 +941,25 @@ function fillTranscript(box, segments, turns, mode, openFrom, partial) {
     }
   }
   const textMode = textModes[target];
-  const lines = mode === "turns"
-    ? turns.map((t, i) => turnLine(t, openFrom !== null && i >= openFrom, textMode, box.id + ":turns"))
-    : segments.map((s) => segmentLine(s, textMode, box.id + ":segs"));
+  // Rows whose content and state did not change keep their element: a poll
+  // rebuilt every line (20 ms for 1,000 lines here, several times that on a
+  // slow PC, four times a second while a file runs).
+  const prevRows = box._rowCache || new Map();
+  const nextRows = new Map();
+  const lines = list.map((item, i) => {
+    const open = mode === "turns" && openFrom !== null && i >= openFrom;
+    const key = rowKey(item, open, textMode) + "\u0002" + mode;
+    let node = prevRows.get(key);
+    if (node) {
+      prevRows.delete(key);
+      if (node.classList.contains("spk-changed")) { node.classList.remove("spk-changed"); node.removeAttribute("title"); }
+    } else {
+      node = mode === "turns" ? turnLine(item, open, textMode, box.id + ":turns") : segmentLine(item, textMode, box.id + ":segs");
+    }
+    nextRows.set(key, node);
+    return node;
+  });
+  box._rowCache = nextRows;
   if (partial) {
     box._partialEl = el("div", {class: "seg open partial"},
       el("span", {class: "time"}, "…"), el("span", {class: "spk"}, "途中"), partial);
@@ -1328,6 +1358,7 @@ function showNotice(text, actionLabel, action) {
 }
 function endEdit(box) {
   delete box.dataset.editing;
+  box._rowCache = null; // the editor changed the row's element: build it again
   const pending = box._pending;
   box._pending = null;
   // redraw from the current state (renders deferred while editing are stale
