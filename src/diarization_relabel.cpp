@@ -119,19 +119,70 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
   } else {
     for (const auto& h : history_) vec.push_back(h.emb);
   }
-  /* average linkage from micro-cluster sums (python: M @ M.T) */
-  std::vector<std::vector<double>> sums;
-  if (center) {
-    sums.assign(m, std::vector<double>(dim0, 0.0));
-    for (size_t g = 0; g < m; ++g)
-      for (size_t i : groups[g])
-        for (size_t d = 0; d < dim0; ++d) sums[g][d] += vec[i][d];
-  }
-  const std::vector<std::vector<double>>& M = center ? sums : micro_;
-  /* python _relabel_assign: cluster per history item, automatic (k = 0) or
-   * k speakers → n_cl */
-  auto cluster = [&](const size_t k, std::vector<int32_t>* assign_out) -> size_t {
-    const double merge_thr = center ? opt_.relabel_center_threshold : opt_.relabel_threshold;
+  /* a micro-cluster set: each long piece's micro cluster, the members, and
+   * the sums the average linkage works on (python: M @ M.T) — centred
+   * vectors when centring, else the raw (unit) embeddings */
+  struct MicroSet {
+    std::vector<int32_t> of;
+    size_t m = 0;
+    std::vector<std::vector<size_t>> groups;
+    std::vector<std::vector<double>> M;
+  };
+  auto make_set = [&](std::vector<int32_t> of, size_t mm) {
+    MicroSet ms;
+    ms.of = std::move(of);
+    ms.m = mm;
+    ms.groups.assign(mm, {});
+    for (size_t i = 0; i < history_.size(); ++i)
+      if (ms.of[i] >= 0) ms.groups[static_cast<size_t>(ms.of[i])].push_back(i);
+    ms.M.assign(mm, std::vector<double>(dim0, 0.0));
+    for (size_t g = 0; g < mm; ++g)
+      for (size_t i : ms.groups[g])
+        for (size_t d = 0; d < dim0; ++d) ms.M[g][d] += center ? vec[i][d] : history_[i].emb[d];
+    return ms;
+  };
+  /* the micro clusters as Record makes them, at another threshold (same
+   * pieces, same order, raw cosine to the running sums) */
+  auto micro_at = [&](double thr, size_t* mm) {
+    std::vector<int32_t> of(history_.size(), -1);
+    std::vector<std::vector<double>> sums;
+    for (size_t i = 0; i < history_.size(); ++i) {
+      const auto& h = history_[i];
+      if (h.micro < 0) continue; /* short (or not recorded as long): not a micro member */
+      double best = -2.0;
+      int32_t bk = -1;
+      for (size_t q = 0; q < sums.size(); ++q) {
+        double nn = 0.0, d = 0.0;
+        for (size_t x = 0; x < h.emb.size(); ++x) {
+          nn += sums[q][x] * sums[q][x];
+          d += h.emb[x] * sums[q][x];
+        }
+        const double v = d / std::sqrt(nn);
+        if (v > best) {
+          best = v;
+          bk = static_cast<int32_t>(q);
+        }
+      }
+      if (bk >= 0 && best >= thr) {
+        for (size_t x = 0; x < h.emb.size(); ++x) sums[static_cast<size_t>(bk)][x] += h.emb[x];
+        of[i] = bk;
+      } else {
+        sums.push_back(h.emb);
+        of[i] = static_cast<int32_t>(sums.size()) - 1;
+      }
+    }
+    *mm = sums.size();
+    return of;
+  };
+  std::vector<int32_t> base_of(history_.size());
+  for (size_t i = 0; i < history_.size(); ++i) base_of[i] = history_[i].micro;
+  const MicroSet base = make_set(base_of, m);
+  const double base_thr = center ? opt_.relabel_center_threshold : opt_.relabel_threshold;
+  auto cluster = [&](const MicroSet& ms, const double merge_thr, const size_t k,
+                     std::vector<int32_t>* assign_out) -> size_t {
+    const size_t m = ms.m;
+    const auto& groups = ms.groups;
+    const auto& M = ms.M;
     std::vector<std::vector<double>> B(m, std::vector<double>(m, 0.0));
     for (size_t a = 0; a < m; ++a)
       for (size_t b = 0; b < m; ++b) B[a][b] = dot(M[a], M[b]);
@@ -225,8 +276,9 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
     /* short pieces follow where their live id went (by long-piece speech) */
     std::vector<std::pair<std::string, std::vector<double>>> follow;
     for (const auto& h : history_) {
-      if (h.micro < 0) continue;
-      const int32_t c = cluster_of[static_cast<size_t>(h.micro)];
+      const int32_t hm = ms.of[static_cast<size_t>(&h - history_.data())];
+      if (hm < 0) continue;
+      const int32_t c = cluster_of[static_cast<size_t>(hm)];
       auto it = std::find_if(follow.begin(), follow.end(), [&](const auto& f) { return f.first == h.current; });
       if (it == follow.end()) {
         follow.push_back({h.current, std::vector<double>(n_cl, 0.0)});
@@ -251,9 +303,10 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
     std::vector<int32_t> assign(history_.size());
     for (size_t i = 0; i < history_.size(); ++i) {
       const auto& h = history_[i];
-      const int32_t tgt = (h.micro < 0 && opt_.relabel_short_follow) ? target_of(h.current) : -1;
-      if (h.micro >= 0) {
-        assign[i] = cluster_of[static_cast<size_t>(h.micro)];
+      const int32_t hm = ms.of[i];
+      const int32_t tgt = (hm < 0 && opt_.relabel_short_follow) ? target_of(h.current) : -1;
+      if (hm >= 0) {
+        assign[i] = cluster_of[static_cast<size_t>(hm)];
       } else if (tgt >= 0) {
         assign[i] = tgt;
       } else {
@@ -342,14 +395,137 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
     }
     return labels;
   };
+  /* one clustering: automatic, or k speakers when the automatic result
+   * does not already have k (returns the k it used: 0 = automatic) */
+  auto one = [&](const MicroSet& ms, double thr, std::vector<int32_t>* assign, size_t* n_out) -> size_t {
+    size_t kk = k;
+    size_t n = cluster(ms, thr, 0, assign);
+    if (kk > 0) {
+      std::vector<std::string> labels = label_all(*assign, n, 0, false);
+      std::sort(labels.begin(), labels.end());
+      labels.erase(std::unique(labels.begin(), labels.end()), labels.end());
+      if (labels.size() == kk) kk = 0; /* the automatic result already has k speakers: keep it */
+      else n = cluster(ms, thr, kk, assign);
+    }
+    *n_out = n;
+    return kk;
+  };
   std::vector<int32_t> assign;
-  size_t n_cl = cluster(0, &assign);
-  if (k > 0) {
-    std::vector<std::string> labels = label_all(assign, n_cl, 0, false);
-    std::sort(labels.begin(), labels.end());
-    labels.erase(std::unique(labels.begin(), labels.end()), labels.end());
-    if (labels.size() == k) k = 0; /* the automatic result already has k speakers: keep it */
-    else n_cl = cluster(k, &assign);
+  size_t n_cl = 0;
+  if (opt_.relabel_consensus && m > 1) {
+    /* Consensus (docs/DIAR_SAME_GENDER.md §7): the clustering again with the
+     * micro threshold and the merge threshold each a step down / up (9
+     * runs). A single run flips whole speakers on one borderline merge; the
+     * pieces the runs keep together stay together. Atoms = pieces with the
+     * same label in every run; atoms are merged by average linkage on the
+     * share of runs that put them together (>= 1/2), or down to k. */
+    const double steps[3] = {-0.05, 0.0, 0.05};
+    std::vector<std::vector<int32_t>> runs;
+    size_t k_used = k;
+    for (double dm : steps) {
+      MicroSet set;
+      if (dm == 0.0) {
+        set = base;
+      } else {
+        size_t mm = 0; /* set by micro_at before make_set reads it (no argument-order trap) */
+        std::vector<int32_t> of = micro_at(opt_.relabel_micro_threshold + dm, &mm);
+        set = make_set(std::move(of), mm);
+      }
+      for (double dt : steps) {
+        std::vector<int32_t> a;
+        size_t n = 0;
+        const size_t kk = one(set, base_thr + dt, &a, &n);
+        if (dm == 0.0 && dt == 0.0) k_used = kk;
+        runs.push_back(std::move(a));
+      }
+    }
+    const size_t R = runs.size();
+    std::map<std::vector<int32_t>, size_t> atom_of;
+    std::vector<size_t> atom(history_.size());
+    std::vector<std::vector<int32_t>> atom_lab;
+    std::vector<double> atom_w;
+    for (size_t i = 0; i < history_.size(); ++i) {
+      std::vector<int32_t> key(R);
+      for (size_t r = 0; r < R; ++r) key[r] = runs[r][i];
+      auto it = atom_of.find(key);
+      if (it == atom_of.end()) {
+        it = atom_of.emplace(key, atom_lab.size()).first;
+        atom_lab.push_back(key);
+        atom_w.push_back(0.0);
+      }
+      atom[i] = it->second;
+      atom_w[it->second] += std::max(1e-3, history_[i].t1 - history_[i].t0);
+    }
+    const size_t A = atom_lab.size();
+    /* S[a][b] = sum of w_a w_b C(a, b) over the members (average linkage numerators) */
+    std::vector<std::vector<double>> S(A, std::vector<double>(A, 0.0));
+    for (size_t a = 0; a < A; ++a)
+      for (size_t b = 0; b < A; ++b) {
+        size_t same = 0;
+        for (size_t r = 0; r < R; ++r) same += atom_lab[a][r] == atom_lab[b][r] ? 1 : 0;
+        S[a][b] = atom_w[a] * atom_w[b] * static_cast<double>(same) / static_cast<double>(R);
+      }
+    std::vector<double> W = atom_w;
+    std::vector<size_t> alive(A);
+    for (size_t a = 0; a < A; ++a) alive[a] = a;
+    std::vector<size_t> top(A);
+    for (size_t a = 0; a < A; ++a) top[a] = a;
+    for (;;) {
+      if (alive.size() <= 1 || (k_used > 0 && alive.size() <= k_used)) break;
+      double best = -1.0;
+      size_t ba = 0, bb = 0;
+      for (size_t x = 0; x < alive.size(); ++x)
+        for (size_t y = x + 1; y < alive.size(); ++y) {
+          const size_t a = alive[x], b = alive[y];
+          const double v = S[a][b] / (W[a] * W[b]);
+          if (v > best) {
+            best = v;
+            ba = a;
+            bb = b;
+          }
+        }
+      if (k_used == 0 && best < 0.5) break;
+      for (size_t q = 0; q < A; ++q) S[ba][q] += S[bb][q];
+      for (size_t q = 0; q < A; ++q) S[q][ba] += S[q][bb];
+      W[ba] += W[bb];
+      for (size_t& t : top)
+        if (t == bb) t = ba;
+      alive.erase(std::find(alive.begin(), alive.end(), bb));
+    }
+    /* small leftovers (rare label combinations) join the closest large one */
+    if (k_used == 0 && !live && opt_.relabel_absorb_share > 0) {
+      double all = 0.0;
+      for (size_t a : alive) all += W[a];
+      std::vector<size_t> major;
+      for (size_t a : alive)
+        if (W[a] >= opt_.relabel_absorb_share * all) major.push_back(a);
+      if (!major.empty())
+        for (size_t a : alive) {
+          if (std::find(major.begin(), major.end(), a) != major.end()) continue;
+          size_t bj = major[0];
+          double bv = -1.0;
+          for (size_t mj : major) {
+            const double v = S[a][mj] / (W[a] * W[mj]);
+            if (v > bv) {
+              bv = v;
+              bj = mj;
+            }
+          }
+          for (size_t& t : top)
+            if (t == a) t = bj;
+        }
+    }
+    std::vector<size_t> ids;
+    for (size_t a = 0; a < A; ++a)
+      if (std::find(ids.begin(), ids.end(), top[a]) == ids.end()) ids.push_back(top[a]);
+    std::sort(ids.begin(), ids.end());
+    assign.assign(history_.size(), 0);
+    for (size_t i = 0; i < history_.size(); ++i)
+      assign[i] = static_cast<int32_t>(std::find(ids.begin(), ids.end(), top[atom[i]]) - ids.begin());
+    n_cl = ids.size();
+    k = k_used;
+  } else {
+    k = one(base, base_thr, &assign, &n_cl);
   }
   const std::vector<std::string> labels = label_all(assign, n_cl, k, true);
   for (size_t i = 0; i < history_.size(); ++i)

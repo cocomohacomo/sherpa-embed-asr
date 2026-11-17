@@ -1681,7 +1681,7 @@ document.querySelectorAll(".opt-sugg").forEach((box) => {
     try { localStorage.setItem("show-suggestions", showSuggestions ? "1" : "0"); } catch (e) { /* ignore */ }
     document.querySelectorAll(".opt-sugg").forEach((o) => { o.checked = showSuggestions; });
     if (fileResult) fillTranscript($("file-transcript"), fileResult.segments, fileResult.turns || [], views.file, null);
-    else if (pace.job) paceDraw(pace.job);
+    else if (filePreview.job) drawFilePreview(filePreview.job);
     if (liveSegs.length || liveTurns.length) renderLiveTranscript(null);
   });
 });
@@ -1838,65 +1838,31 @@ function stagesTable(table, stages) {
 function warningsBox(box, warnings) {
   box.replaceChildren(...(warnings || []).map((w) => el("div", {class: "notice warn"}, w)));
 }
-// A file runs 10-30x faster than its audio, so the engine's text arrives in
-// big pieces (a final is up to ~10 s of speech). The page shows it at reading
-// speed instead: a character counter chases the text that has arrived —
-// at least PACE_MIN_CPS characters a second, faster when behind, so the
-// backlog is gone in about PACE_CATCHUP_SEC. Only the display is paced.
-const PACE_MIN_CPS = 40, PACE_CATCHUP_SEC = 1.2;
-const pace = {key: "", revealed: 0, at: 0, job: null, timer: 0};
-function paceLine(s) { return String(shownText(s, textModes.file) || ""); }
-function paceTotal(job) {
-  let n = 0;
-  for (const s of job.segments || []) n += paceLine(s).length;
-  return n + (job.partial_text || "").length;
-}
-function paceDraw(job) {
-  const segs = job.segments || [], turns = job.turns || [];
-  const total = paceTotal(job);
-  let acc = 0, k = 0, cut = "";
-  if (pace.revealed >= total) {
-    k = segs.length;
-    cut = job.partial_text || "";
-  } else {
-    for (; k < segs.length; k++) {
-      const len = paceLine(segs[k]).length;
-      if (acc + len > pace.revealed) break;
-      acc += len;
-    }
-    const room = Math.floor(pace.revealed - acc);
-    cut = (k < segs.length ? paceLine(segs[k]) : (job.partial_text || "")).slice(0, Math.max(0, room));
-  }
-  const vis = segs.slice(0, k);
+// A running file is shown as the engine gives it: the finals so far and the
+// open partial, at every poll (~4 Hz). Typing it out at a reading pace was
+// tried and dropped on the target PC (docs/real_machine/VERIFY_20261117_*.md):
+// there the engine runs ~5x real time, so a paced view either fell behind
+// and dumped a minute of text at once, or rewrote the transcript when the
+// job ended. filePreview keeps the last job so a view switch can redraw it.
+const filePreview = {job: null};
+function clearFilePreview() { filePreview.job = null; }
+function drawFilePreview(job) {
+  if (!job) return;
+  const segs = job.segments || [];
+  const turns = job.turns || [];
+  const partial = job.partial_text || (job.partial && job.partial.text) || "";
   const box = $("file-transcript");
   if (views.file === "turns") {
-    const edge = k ? vis[k - 1].end : -1;
-    const shown = k === segs.length ? turns : turns.filter((t) => t.end <= edge + 0.01);
-    fillTranscript(box, vis, shown, "turns", shown.length ? shown.length - 1 : null, cut);
+    fillTranscript(box, segs, turns, "turns", turns.length ? turns.length - 1 : null, partial);
   } else {
-    fillTranscript(box, vis, turns, "segments", null, cut);
+    fillTranscript(box, segs, turns, "segments", null, partial);
   }
 }
-function paceTick() {
-  pace.timer = 0;
-  const job = pace.job;
-  if (!job || !state || !state.file || state.file.state !== "running") return;
-  const now = performance.now();
-  const dt = Math.min(0.25, (now - pace.at) / 1000);
-  pace.at = now;
-  const total = paceTotal(job);
-  const behind = total - pace.revealed;
-  if (behind > 0) pace.revealed = Math.min(total, pace.revealed + Math.max(PACE_MIN_CPS, behind / PACE_CATCHUP_SEC) * dt);
-  paceDraw(job);
-  pace.timer = setTimeout(paceTick, 50);
-}
 function renderFilePreview(job) {
+  filePreview.job = job;
+  drawFilePreview(job);
   const segs = job.segments || [];
   const partial = job.partial_text || "";
-  const key = job.name + ":" + (job.started_at || "");
-  if (pace.key !== key) { pace.key = key; pace.revealed = 0; pace.at = performance.now(); }
-  pace.job = job;
-  if (!pace.timer) pace.timer = setTimeout(paceTick, 0);
   const n = segs.length;
   const pos = job.duration_seconds
     ? `・${fmtSec(job.position_seconds)} / ${fmtSec(job.duration_seconds)}（${Math.floor(100 * job.position_seconds / job.duration_seconds)}%）`
@@ -1927,6 +1893,7 @@ function renderFile(st) {
       $("file-result").dataset.shown = "cancelled:" + job.name + job.error;
       $("file-status").textContent = job.error || `${job.name} を取り消しました。`;
       fileResult = null;
+      clearFilePreview();
       $("file-transcript").replaceChildren(el("span", {class: "muted"}, "取り消しました。"));
       $("file-cards").replaceChildren();
     }
@@ -1950,6 +1917,7 @@ function renderFile(st) {
   fileResult = r;
   showSpeakers(r);
   $("file-relabel-status").textContent = "";
+  clearFilePreview();
   fillTranscript($("file-transcript"), r.segments, r.turns || [], views.file, null);
 }
 
@@ -2067,15 +2035,22 @@ async function pollLive() {
   liveTimer = setTimeout(pollLive, active ? 200 : 1000);
 }
 // The live partial at a steady pace: the engine's partials come every
-// 0.2-2 s (their decode cost grows with the utterance), so the text would
-// jump. What is shown keeps the part the new partial still agrees with and
-// types the rest at >= LIVE_MIN_CPS characters a second, faster when behind
-// (about LIVE_CATCHUP_SEC). A final replaces the line at once.
-const LIVE_MIN_CPS = 12, LIVE_CATCHUP_SEC = 0.6;
+// 0.2-2 s (0.8 s median on the target PC; their decode cost grows with the
+// utterance), so the text would jump. What is shown keeps the part the new
+// partial still agrees with and types the rest at reading speed, between
+// LIVE_MIN_CPS and LIVE_MAX_CPS characters a second (catching up in about
+// LIVE_CATCHUP_SEC): the cap keeps a long partial from appearing in one
+// blink (target-PC feedback). A final replaces the line at once. Live is
+// the only paced view: speech arrives at speaking speed there, so the pace
+// never falls far behind (a file does — see filePreview).
+const LIVE_MIN_CPS = 12, LIVE_MAX_CPS = 28, LIVE_CATCHUP_SEC = 1.5;
 const livePace = {shown: "", target: "", lang: "", at: 0, timer: 0, stable: null};
 function livePartialText() {
   if (!livePace.shown) return "";
   return (livePace.lang ? `[${livePace.lang.toUpperCase()}] ` : "") + livePace.shown + (livePace.shown.length < livePace.target.length ? "…" : "");
+}
+function livePaceRate(behind) {
+  return Math.min(LIVE_MAX_CPS, Math.max(LIVE_MIN_CPS, behind / LIVE_CATCHUP_SEC));
 }
 function setLivePartial(p) {
   const target = (p && p.text) || "";
@@ -2094,7 +2069,7 @@ function liveTick() {
   const now = performance.now();
   const dt = Math.min(0.25, (now - livePace.at) / 1000);
   livePace.at = now;
-  livePace.carry = (livePace.carry || 0) + Math.max(LIVE_MIN_CPS, behind / LIVE_CATCHUP_SEC) * dt;
+  livePace.carry = (livePace.carry || 0) + livePaceRate(behind) * dt;
   const n = Math.floor(livePace.carry);
   if (n > 0) {
     livePace.carry -= n;
