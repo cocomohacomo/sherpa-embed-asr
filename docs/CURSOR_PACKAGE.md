@@ -40,7 +40,8 @@ cd D:\DX\sherpa-embed-asr
 git fetch origin
 git checkout main
 git pull --ff-only origin main
-git log --oneline -3                                   # 先頭が "Merge ... 0.16.0 ..." であること
+git log --oneline -3                                   # 記録用（報告に先頭の行を書く）
+git status -sb | Select-Object -First 1                 # "## main...origin/main"（遅れ・進みが無い）
 Select-String -Path CMakeLists.txt -Pattern "project\(sherpa_embed_asr VERSION"   # 0.16.0
 New-Item -ItemType Directory -Force benchmark_out\package\logs | Out-Null
 $PY = "C:\py311\python.exe"   # 無ければ python
