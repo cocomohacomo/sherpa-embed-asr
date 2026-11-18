@@ -226,6 +226,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `correction.share_asr` | — | correction_share_asr | `true` |
 | `correction.session_terms` | — | correction_session_terms | `50` |
 | `seibunka.enabled` | — | seibunka | `true` |
+| `postprocess.on_final` | — | final_postprocess | `true` |
 | `seibunka.window` | — | seibunka_window | `3` |
 | `seibunka.margin` | — | seibunka_margin | `1.0` |
 | `seibunka.fillers` | — | seibunka_fillers | `true` |

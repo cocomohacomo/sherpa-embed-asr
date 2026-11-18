@@ -282,6 +282,9 @@ class Engine {
   std::atomic<int> last_lang_idx_{-1}; /* the language of the last routed final (-1 = main): partials follow it */
   std::atomic<int64_t> stats_language_decodes_{0}; /* finals decoded by another language too */
   std::atomic<int64_t> stats_head_restores_{0}; /* dropped heads decoded alone */
+  /* punctuation / dictionary / numerals run on the text worker
+   * (final_postprocess=false): their wall time, in punctuation_wall_sec */
+  std::atomic<int64_t> stats_text_post_us_{0};
   std::atomic<int64_t> stats_redecodes_{0}; /* low-density finals decoded again */
   bool WantTokens() const;
   bool InitCorrection(const std::string& model, std::string* why);

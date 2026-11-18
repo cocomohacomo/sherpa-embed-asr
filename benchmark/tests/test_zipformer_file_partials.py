@@ -61,8 +61,10 @@ def test_transcribe_file_emits_partial_and_final_progress() -> None:
     assert "final" in kinds, f"expected final progress, got {kinds}"
     # Partials are best-effort (VAD / cadence); finals alone still stream UI.
     assert any(e.get("committed_text") for e in events if e.get("type") == "final")
-    finals = [e for e in events if e.get("type") == "final"]
-    assert finals[-1]["committed_text"] == result.text
+    # the stream ends with the result: the last final, or the 正文 that
+    # replaced it ("text" events, final_postprocess=0: docs/POSTPROCESS.md §7)
+    last = [e for e in events if e.get("type") in ("final", "text")][-1]
+    assert last["committed_text"] == result.text
     # Partials (when present) must not wipe committed finals.
     for ev in events:
         if ev.get("type") == "partial":

@@ -70,6 +70,9 @@ class SpeakerTurnMerger:
             "engine_speaker": segment.engine_speaker,
             "edited": bool(getattr(segment, "edited", False)),
             "language": str(getattr(segment, "language", "") or ""),
+            "stage": str(getattr(segment, "stage", "") or ""),
+            "asr_lag": getattr(segment, "asr_lag", None),
+            "text_lag": getattr(segment, "text_lag", None),
         }
         same_speaker = bool(self.turns) and self.turns[-1].speaker == spk
         if spk is None and not self.options.merge_unknown:

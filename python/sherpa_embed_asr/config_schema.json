@@ -156,6 +156,7 @@
     {"key": "correction_share_asr", "json": ["correction.share_asr"], "native": "correction_share_asr", "default": true, "python": false, "cxx": "correction_share_asr", "cxx_type": "bool"},
     {"key": "correction_session_terms", "json": ["correction.session_terms"], "native": "correction_session_terms", "default": 50, "python": false, "cxx": "correction_session_terms", "cxx_type": "int32"},
     {"key": "seibunka", "json": ["seibunka.enabled"], "native": "seibunka", "default": true, "python": false, "cxx": "seibunka", "cxx_type": "bool"},
+    {"key": "final_postprocess", "json": ["postprocess.on_final"], "native": "final_postprocess", "default": true, "python": false, "cxx": "final_postprocess", "cxx_type": "bool"},
     {"key": "seibunka_window", "json": ["seibunka.window"], "native": "seibunka_window", "default": 3, "python": false, "cxx": "seibunka_window", "cxx_type": "int32"},
     {"key": "seibunka_margin", "json": ["seibunka.margin"], "native": "seibunka_margin", "default": 1.0, "python": false, "cxx": "seibunka_margin", "cxx_type": "double"},
     {"key": "seibunka_fillers", "json": ["seibunka.fillers"], "native": "seibunka_fillers", "default": true, "python": false, "cxx": "seibunka_fillers", "cxx_type": "bool"},

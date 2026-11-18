@@ -48,6 +48,14 @@ class TranscriptSegment:
     # at / len in characters of text; the screen shows [a/b/other] there
     choices: list = field(default_factory=list)
     unix_t0: float | None = None
+    # what the library's speed looks like on screen (docs/POSTPROCESS.md §7):
+    # stage "asr" = the text as the ASR decoded it, "text" = after the text
+    # post-processing (正文化) replaced it, "" = one step (no text worker);
+    # asr_lag = seconds from the end of the speech (the audio fed) to the text
+    # shown, text_lag = seconds from that to its 正文
+    stage: str = ""
+    asr_lag: float | None = None
+    text_lag: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)

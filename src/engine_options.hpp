@@ -106,6 +106,12 @@ struct EngineOptionsNative {
   int32_t correction_candidates{};    /* LFM candidates per flagged span */
   float correction_hotword_score{};   /* boost of the candidates in the re-decode */
   bool correction_share_asr{true};     /* re-decode on the engine's recognizer when it is beam search already */
+  /* true: a FINAL's text is post-processed (punctuation, dictionary, numerals)
+   * before it is emitted. false: the FINAL carries the text as the ASR decoded
+   * it, at once, and all text post-processing (with 正文化) arrives in its
+   * NORMALIZED event — the screen follows the ASR's own speed (docs/POSTPROCESS.md §7).
+   * Needs the text worker (seibunka or correction on); else as true. */
+  bool final_postprocess{true};
   double correction_comma_delta{};    /* drop 、 when LL(with) - LL(without) <= this; 0 = off */
   bool correction_repack{};
   int32_t correction_session_terms{}; /* session term pool fed back as hotwords; 0 = off */

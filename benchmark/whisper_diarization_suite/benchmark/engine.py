@@ -831,6 +831,7 @@ class EngineHost:
                 "text": result.text,
             }
             _attach_identification(job.run, result.segments)
+            job.run["latency"] = latency_summary(result.segments)
             self._runs.append(job.run)
             audio = self._playback.get("file")
         self._session_new("file", job.name, job, audio)
@@ -1740,6 +1741,7 @@ class EngineHost:
             "device": transcriber.describe(),
             "segments": segments,
             "next": total,
+            "latency": latency_summary(confirmed),
             "turns": _turn_dicts(turns[max(0, turn_since):]),
             "turns_total": len(turns),
             "turns_stable": stable,
@@ -1946,6 +1948,8 @@ class EngineHost:
         data["partial"] = ({"text": job.partial_text, "t0": job.partial_t0, "t1": job.partial_t1}
                            if job.partial_text else None)
         data["partials"] = [dict(x) for x in job.partials] if job.state == "running" else []
+        if job.state == "running":
+            data["latency"] = latency_summary(segs)
         if have is not None:
             # the changes since the page's copy (the page rebuilds the lists)
             mine = str(have.get("job") or "") == job.uid
@@ -2298,3 +2302,20 @@ def _saved_label(data: Mapping[str, Any]) -> str:
     kind = "リアルタイム" if data.get("kind") == "live" else "ファイル"
     when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(data.get("created") or 0)))
     return f"{kind}・{when}" + ("・編集あり" if data.get("edited") else "")
+
+
+def latency_summary(segments: Sequence[TranscriptSegment]) -> dict[str, Any]:
+    """The library's speed as the screen got it: seconds from the end of the
+    speech (its audio fed) to the ASR text, and from that to its 正文
+    (median / p90), and the lines still waiting for their 正文."""
+    def q(values: list[float]) -> dict[str, float] | None:
+        if not values:
+            return None
+        v = sorted(values)
+        return {"median": round(v[len(v) // 2], 2), "p90": round(v[min(len(v) - 1, int(0.9 * len(v)))], 2),
+                "n": len(v)}
+
+    asr = [float(s.asr_lag) for s in segments if getattr(s, "asr_lag", None) is not None]
+    text = [float(s.text_lag) for s in segments if getattr(s, "text_lag", None) is not None]
+    return {"asr": q(asr), "text": q(text),
+            "waiting": sum(1 for s in segments if getattr(s, "stage", "") == "asr")}

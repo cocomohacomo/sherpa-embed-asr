@@ -256,3 +256,7 @@ section.tab.fit.active { display: flex; flex-direction: column; flex: 1 1 auto; 
 .session-row:first-child { border-top: 0; }
 .session-row .row { margin-top: 4px; }
 .session-preview { font-size: 12px; margin-top: 2px; }
+
+/* the ASR's text before its 正文 (docs/POSTPROCESS.md §7) */
+.stage-tag { font-size: 10px; border: 1px solid var(--line); color: var(--muted); border-radius: 4px; padding: 0 4px; margin-right: 6px; vertical-align: 1px; }
+.seg.stage-asr .txt { color: var(--muted); }

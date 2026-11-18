@@ -480,9 +480,15 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   const bool other_lang = eff_lang != "ja"; /* the text stages below are Japanese */
   std::vector<DictEdit> edits;
   std::vector<DictEdit>* ed = llm && !other_lang ? &edits : nullptr;
+  /* final_postprocess=false: the ASR's text at once, the text pipeline on the
+   * text worker (its NORMALIZED event brings the result) */
+  const bool async_post = !impl_->opt.final_postprocess && !other_lang && correction_ &&
+                          (correction_->SeibunkaOn() || correction_->CorrectionOn());
   const auto punct_t0 = std::chrono::steady_clock::now();
-  const std::string text = other_lang ? PostprocessLang(raw, eff_lang) : PostprocessText(raw, times, cut_end, ed);
-  if (impl_->opt.punctuation >= 1)
+  const std::string text = other_lang   ? PostprocessLang(raw, eff_lang)
+                           : async_post ? TrimAscii(raw)
+                                        : PostprocessText(raw, times, cut_end, ed);
+  if (impl_->opt.punctuation >= 1 && !async_post)
     stats_.punctuation_wall_sec +=
         std::chrono::duration<double>(std::chrono::steady_clock::now() - punct_t0).count();
   const double audio_sec = static_cast<double>(n) / kSampleRate;
@@ -569,7 +575,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   if (ChannelSpeakerJob() && !spk.empty())
     impl_->channel_speakers.AddFinal(spk, job_.offset + speech_t0, job_.offset + speech_t1);
   Emit(ev);
-  if (correction_ && !other_lang && (correction_->SeibunkaOn() || !tokens->empty())) {
+  if (correction_ && !other_lang && (async_post || correction_->SeibunkaOn() || !tokens->empty())) {
     /* off the ASR path: LFM and the re-decode run on the correction worker */
     CorrectionJob job;
     job.id = ++correction_id_;
@@ -580,6 +586,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     }
     job.times = times;
     job.cut_end = cut_end;
+    job.postprocess = async_post;
     job.overlapped = !ov_t.empty();
     job.t0_unix = ev.t0_unix;
     job.t1_unix = ev.t1_unix;

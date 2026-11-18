@@ -500,13 +500,33 @@ std::string CorrectionRuntime::DropCommas(const std::string& text) {
   return U32ToUtf8(out);
 }
 
-std::vector<CorrectionResult> CorrectionRuntime::Process(const CorrectionJob& job) {
+std::vector<CorrectionResult> CorrectionRuntime::Process(CorrectionJob& job) {
   std::vector<CorrectionResult> out;
+  /* final_postprocess=false: the final went out as the ASR decoded it; its
+   * text pipeline (punctuation, dictionary, numerals) runs here, then the
+   * correction and 正文化 as for any final. The NORMALIZED event shows the
+   * whole change against the ASR text. */
+  const std::string asr_text = job.text;
+  if (job.postprocess && hooks_.postprocess) job.text = hooks_.postprocess(job.text, job.times, job.cut_end);
   std::string text = job.text;
   if (p_.correction && !job.degraded) {
     out = ProcessCorrection(job);
     for (const CorrectionResult& r : out)
       if (r.applied) text = r.text; /* 正文化 starts from the decided text */
+  }
+  if (!p_.seibunka && job.postprocess) {
+    /* no 正文化: the post-processed text itself is the update */
+    CorrectionResult r;
+    r.normalized = true;
+    r.id = job.id;
+    r.original = asr_text;
+    r.text = text;
+    r.t0_unix = job.t0_unix;
+    r.t1_unix = job.t1_unix;
+    r.session_t0 = job.session_t0;
+    r.session_t1 = job.session_t1;
+    r.options_json = "{}";
+    out.push_back(std::move(r));
   }
   if (p_.seibunka) {
     if (clear_window_.exchange(false)) seibunka_.ClearSession();
@@ -514,7 +534,7 @@ std::vector<CorrectionResult> CorrectionRuntime::Process(const CorrectionJob& jo
     CorrectionResult r;
     r.normalized = true;
     r.id = job.id;
-    r.original = text;
+    r.original = job.postprocess ? asr_text : text;
     r.text = s.text;
     r.t0_unix = job.t0_unix;
     r.t1_unix = job.t1_unix;

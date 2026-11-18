@@ -906,23 +906,48 @@ function rowKey(item, open, textMode) {
   return [JSON.stringify(item), textMode, open ? 1 : 0, isPicked(t0, t1) ? 1 : 0, isPending(t0, t1) ? 1 : 0,
     openSuggestions.has(spanKey(t0, t1)) ? 1 : 0, playing ? 1 : 0, showSuggestions ? 1 : 0].join("\u0001");
 }
+// The library's two steps on each line (docs/POSTPROCESS.md §7): the ASR's
+// text is shown as soon as it comes (stage "asr", tagged ASR), then the text
+// post-processing (正文化) replaces it. The tooltip gives how long each took.
+function stageOf(x) {
+  if (x.stage === "asr") return "asr";
+  return (x.parts || []).some((p) => p.stage === "asr") ? "asr" : "";
+}
+function lagTitle(x) {
+  const parts = (x.parts && x.parts.length ? x.parts : [x]);
+  const last = parts[parts.length - 1] || {};
+  const bits = [];
+  if (last.asr_lag != null) bits.push(`話し終わりから文字まで ${Number(last.asr_lag).toFixed(2)} 秒`);
+  if (last.text_lag != null) bits.push(`正文化 +${Number(last.text_lag).toFixed(2)} 秒`);
+  else if (stageOf(x) === "asr") bits.push("正文化を待っています");
+  return bits.join("・");
+}
+function stageTag(x) {
+  return stageOf(x) === "asr" ? el("span", {class: "stage-tag", title: "ASR の文字（正文化の前）"}, "ASR") : null;
+}
+function latencyCards(lat) {
+  if (!lat || !lat.asr) return [];
+  const out = [card("文字まで（話し終わりから）", `${fmtSec(lat.asr.median)}（p90 ${fmtSec(lat.asr.p90)}）`)];
+  if (lat.text) out.push(card("正文化まで（文字から）", `+${fmtSec(lat.text.median)}（p90 +${fmtSec(lat.text.p90)}）`));
+  return out;
+}
 function segmentLine(s, textMode, boxId) {
   const [t0, t1] = speechSpan(s);
   const changed = speakerMark(boxId || "", t0, t1, s);
-  return el("div", {class: "seg" + (isPicked(t0, t1) ? " picked" : "") + (changed ? " spk-changed" : ""), tabindex: "0", role: "button",
+  return el("div", {class: "seg" + (isPicked(t0, t1) ? " picked" : "") + (changed ? " spk-changed" : "") + (stageOf(s) ? " stage-asr" : ""), tabindex: "0", role: "button",
     title: changed === "auto" ? "話者を自動で直しました（会議中の振り直し）" : (changed === "user" ? "話者を直しました" : ""),
     "data-t0": String(t0), "data-t1": String(t1), "data-speaker": s.speaker || "", "data-eid": s.engine_speaker || "",
     "data-parts": JSON.stringify([{t0, t1, text: shownText(s, textMode) || ""}])},
     playButton(s.start, s.end, s.speaker),
-    el("span", {class: "time"}, `${clock(s.start)} – ${clock(s.end)}`),
-    speakerBadge(s), langBadge(s),
+    el("span", {class: "time", title: lagTitle(s)}, `${clock(s.start)} – ${clock(s.end)}`),
+    speakerBadge(s), langBadge(s), stageTag(s),
     ...textParts(s, textMode, [s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null], spanKey(t0, t1)));
 }
 function turnLine(t, open, textMode, boxId) {
   const parts = (t.parts || []).length;
   const [t0, t1] = speechSpan(t);
   const changed = speakerMark(boxId || "", t0, t1, t);
-  return el("div", {class: "seg" + (open ? " open" : "") + (isPicked(t0, t1) ? " picked" : "") + (changed ? " spk-changed" : ""), tabindex: "0", role: "button",
+  return el("div", {class: "seg" + (open ? " open" : "") + (isPicked(t0, t1) ? " picked" : "") + (changed ? " spk-changed" : "") + (stageOf(t) ? " stage-asr" : ""), tabindex: "0", role: "button",
     title: changed === "auto" ? "話者を自動で直しました（会議中の振り直し）" : (changed === "user" ? "話者を直しました" : ""),
     "data-t0": String(t0), "data-t1": String(t1), "data-speaker": t.speaker || "", "data-eid": t.engine_speaker || "",
     "data-parts": JSON.stringify((t.parts && t.parts.length ? t.parts : [t]).map((p) => {
@@ -930,8 +955,8 @@ function turnLine(t, open, textMode, boxId) {
       return {t0: a, t1: b, text: shownText(p, textMode) || ""};
     }))},
     playButton(t.start, t.end, t.speaker),
-    el("span", {class: "time"}, `${clock(t.start)} – ${clock(t.end)}`),
-    speakerBadge(t), langBadge(t),
+    el("span", {class: "time", title: lagTitle(t)}, `${clock(t.start)} – ${clock(t.end)}`),
+    speakerBadge(t), langBadge(t), stageTag(t),
     ...textParts(t, textMode, [t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
       parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null], spanKey(t0, t1)));
 }
@@ -1967,7 +1992,8 @@ function renderFilePreview(job) {
     card("経過", fmtSec(job.elapsed_seconds)),
     card("位置", job.duration_seconds ? `${fmtSec(job.position_seconds)} / ${fmtSec(job.duration_seconds)}` : "–"),
     card("話者", (ids.speakers || 0) + " 人"),
-    card("声紋で確定", (ids.identified_segments || 0) + " 区間"));
+    card("声紋で確定", (ids.identified_segments || 0) + " 区間"),
+    ...latencyCards(job.latency));
 }
 function renderFile(st) {
   const job = st.file;
@@ -2004,7 +2030,8 @@ function renderFile(st) {
     card("音声の長さ", fmtSec(r.audio_seconds)),
     card("RTF", r.rtf.toFixed(2), r.rtf <= 1 ? "" : "warn"),
     card("話者", (r.speakers != null ? r.speakers : 0) + " 人"),
-    card("声紋で確定", (r.identified_segments || 0) + " 区間")];
+    card("声紋で確定", (r.identified_segments || 0) + " 区間"),
+    ...latencyCards(r.latency)];
   loadSessions();
   $("file-cards").replaceChildren(...fileCards);
   warningsBox($("file-warnings"), r.warnings);
@@ -2164,7 +2191,8 @@ function renderLive(live) {
     card("経過", clock(live.elapsed_seconds)),
     card("遅れ（最大）", `${fmtSec(lag)}（${fmtSec(live.max_lag_seconds)}）`, lag > 30 ? "warn" : ""),
     card("話者", (speakers || 0) + " 人"),
-    card("声紋で確定", (identified || 0) + " 区間"));
+    card("声紋で確定", (identified || 0) + " 区間"),
+    ...latencyCards(live.latency));
   if ((live.state === "done" || live.state === "failed") && !liveFinal) {
     liveFinal = true;
     setTimeout(loadSessions, 500); // the run was saved (履歴)
