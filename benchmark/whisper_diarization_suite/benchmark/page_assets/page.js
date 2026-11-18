@@ -938,10 +938,10 @@ function segmentLine(s, textMode, boxId) {
     title: changed === "auto" ? "話者を自動で直しました（会議中の振り直し）" : (changed === "user" ? "話者を直しました" : ""),
     "data-t0": String(t0), "data-t1": String(t1), "data-speaker": s.speaker || "", "data-eid": s.engine_speaker || "",
     "data-parts": JSON.stringify([{t0, t1, text: shownText(s, textMode) || ""}])},
-    playButton(s.start, s.end, s.speaker),
-    el("span", {class: "time", title: lagTitle(s)}, `${clock(s.start)} – ${clock(s.end)}`),
-    speakerBadge(s), langBadge(s), stageTag(s),
-    ...textParts(s, textMode, [s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null], spanKey(t0, t1)));
+    segMeta(playButton(s.start, s.end, s.speaker),
+      el("span", {class: "time", title: lagTitle(s)}, `${clock(s.start)} – ${clock(s.end)}`),
+      speakerBadge(s), langBadge(s), stageTag(s)),
+    segBody(...textParts(s, textMode, [s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null], spanKey(t0, t1))));
 }
 function turnLine(t, open, textMode, boxId) {
   const parts = (t.parts || []).length;
@@ -954,17 +954,21 @@ function turnLine(t, open, textMode, boxId) {
       const [a, b] = speechSpan(p);
       return {t0: a, t1: b, text: shownText(p, textMode) || ""};
     }))},
-    playButton(t.start, t.end, t.speaker),
-    el("span", {class: "time", title: lagTitle(t)}, `${clock(t.start)} – ${clock(t.end)}`),
-    speakerBadge(t), langBadge(t), stageTag(t),
-    ...textParts(t, textMode, [t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
-      parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null], spanKey(t0, t1)));
+    segMeta(playButton(t.start, t.end, t.speaker),
+      el("span", {class: "time", title: lagTitle(t)}, `${clock(t.start)} – ${clock(t.end)}`),
+      speakerBadge(t), langBadge(t), stageTag(t)),
+    segBody(...textParts(t, textMode, [t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
+      parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null], spanKey(t0, t1))));
 }
 // partials: the text still being heard — one provisional line per utterance
 // (the server's board: [{text, t0, t1, channel, speaker, language}], or a
 // plain string), at the newest end, inside the same redraw so the scroll
 // position is kept. Each is shown as soon as it comes and its final takes
 // its place (the final lands where the line was: the lines are in time order).
+// Two columns per line: | ▶ time speaker name | text |. The text wraps in its
+// own column and never runs under the left one.
+function segMeta(...children) { return el("div", {class: "seg-meta"}, ...children); }
+function segBody(...children) { return el("div", {class: "seg-body"}, ...children); }
 function partialLines(partials) {
   if (!partials) return [];
   if (typeof partials === "string") return partials ? [{text: partials}] : [];
@@ -973,9 +977,9 @@ function partialLines(partials) {
 function partialRow(p) {
   const who = p.speaker ? (p.speaker_name || p.speaker) : "";
   return el("div", {class: "seg open partial", "aria-live": "off"},
-    el("span", {class: "time"}, p.t0 != null ? clock(p.t0) + " –" : "…"),
-    el("span", {class: "spk"}, who ? who + "・途中" : "途中"),
-    el("span", {class: "ptext"}, (p.language ? `[${String(p.language).toUpperCase()}] ` : "") + p.text));
+    segMeta(el("span", {class: "time"}, p.t0 != null ? clock(p.t0) + " –" : "…"),
+      el("span", {class: "spk"}, who ? who + "・途中" : "途中")),
+    segBody(el("span", {class: "ptext"}, (p.language ? `[${String(p.language).toUpperCase()}] ` : "") + p.text)));
 }
 function fillTranscript(box, segments, turns, mode, openFrom, partial) {
   if (box.dataset.editing === "1") {
@@ -1461,7 +1465,7 @@ function startEdit(box, row) {
       el("label", {class: "muted", title: "漢字・カタカナ・英数字の語で、直した部分を含むものを用語に追加します"}, learn, " 直した語を用語に追加"),
       el("span", {class: "muted"}, "Enter で保存・Esc で取り消し（改行は Shift+Enter）")));
   row.querySelectorAll(".txt, .seg-tail, .sugg-list, .dropped").forEach((n) => n.remove());
-  row.append(editor);
+  (row.querySelector(".seg-body") || row).append(editor);
   areas[0].focus();
   const done = () => endEdit(box);
   cancel.addEventListener("click", done);
@@ -1865,16 +1869,18 @@ document.querySelectorAll(".view").forEach((group) => {
   });
 });
 const TURN_FIELDS = [
-  ["max_gap_seconds", "number", "同じ話者でも、この無音（秒）をはさんだら分ける", "0.5"],
+  ["max_gap_seconds", "number", "同じ話者でも、この無音（秒）をはさんだら分ける（0 で分けない）", "0.5"],
   ["max_turn_seconds", "number", "発話の最大の長さ（秒、0 で区切らない）", "5"],
   ["merge_unknown", "flag", "話者なしの区間もまとめる"],
   ["absorb_backchannel", "flag", "他の話者の短い相槌をまたいで続ける"],
   ["backchannel_seconds", "number", "相槌とみなす長さ（秒）", "0.1"],
 ];
 function turnSummary(o) {
-  const rules = [`無音 ${o.max_gap_seconds} 秒`];
+  const rules = [];
+  if (o.max_gap_seconds > 0) rules.push(`無音 ${o.max_gap_seconds} 秒`);
   if (o.max_turn_seconds > 0) rules.push(`長さ ${o.max_turn_seconds} 秒`);
-  let text = `発話は、同じ話者が続く区間を 1 つにまとめたもの（${rules.join("・")}で区切る`;
+  let text = rules.length ? `発話は、同じ話者が続く区間を 1 つにまとめたもの（${rules.join("・")}で区切る`
+    : "発話は、同じ話者が続く区間をすべて 1 つにまとめたもの（";
   if (o.merge_unknown) text += "。話者なしもまとめる";
   if (o.absorb_backchannel) text += `。${o.backchannel_seconds} 秒以下の相槌はまたぐ`;
   return text + "）。";

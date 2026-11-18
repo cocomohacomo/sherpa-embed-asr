@@ -66,6 +66,8 @@ LAG_LIMIT_SECONDS = 30.0
 ENROLL_SECONDS = 20.0
 # 画面から変えられる発話のまとめ方（TurnOptions の項目）と、秒の上限。
 _TURN_NUMBERS = ("max_gap_seconds", "max_turn_seconds", "backchannel_seconds")
+# saved turn options of an older default (gap 3 s / turn 60 s) are not taken
+TURN_OPTIONS_REV = 2
 _TURN_FLAGS = ("merge_unknown", "absorb_backchannel")
 _TURN_MAX_SECONDS = 3600.0
 
@@ -299,6 +301,10 @@ class EngineHost:
         # 発話のまとめ方。変えると、記録済みの結果の発話も区間から作り直す。
         self._turn_options = TurnOptions()
         saved_turns = settings.get("turn_options") if settings is not None else None
+        if isinstance(saved_turns, dict) and settings.get("turn_options_rev") != TURN_OPTIONS_REV:
+            # saved when 3 s / 60 s split the same speaker's lines by default:
+            # the new default (no limit) wins over those two
+            saved_turns = {k: v for k, v in saved_turns.items() if k not in ("max_gap_seconds", "max_turn_seconds")}
         if isinstance(saved_turns, dict):
             try:
                 known = {k: v for k, v in saved_turns.items() if k in _TURN_NUMBERS or k in _TURN_FLAGS}
@@ -1834,7 +1840,8 @@ class EngineHost:
             options = _turn_options(self._turn_options, values)
             self._turn_options = options
             self._save_settings(turn_options={k: v for k, v in asdict(options).items()
-                                              if k in _TURN_NUMBERS or k in _TURN_FLAGS})
+                                              if k in _TURN_NUMBERS or k in _TURN_FLAGS},
+                                turn_options_rev=TURN_OPTIONS_REV)
             for run in self._runs:
                 if "segments" in run:
                     segments = [TranscriptSegment.from_dict(item) for item in run["segments"]]
