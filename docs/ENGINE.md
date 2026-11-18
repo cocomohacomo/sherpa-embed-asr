@@ -52,6 +52,21 @@
 
 削除したもの（Python だけにあり、製品で使わない）: 埋め込みの混ざりによる重なり検出、community-1 バックエンド。
 
+## 時刻の軸（REFACTOR B13、2026-11-13）
+
+| 操作 | イベントの時刻（`t0_sec` など） | 話者・書き出し |
+|---|---|---|
+| `flush` / `reset` | **続く**（次のストリームは前のストリームの終わり、または経過した実時間の遅い方から） | 話者・書き出しは残る（同じ会議） |
+| `reset_diarization`（ストリームの合間に呼ぶ） | 次のストリームが **0 から**（新しい会議） | 話者・書き出しを消す |
+
+- イベントの時刻・文字ごとの時刻・`llm_context` の時刻・書き出し（`asr_engine_export`）は 1 本の軸に乗る。ホストが渡す時刻
+  （`label_speaker`・`reject_speaker`・`unlabel_speaker`・`move_segment`・`edit_final`）も同じ軸なので、前のストリームの確定も指定できる。
+- `t0_unix` は従来どおり実時刻で、新しい会議でも戻らない。`stats_json` の `stream_offset_sec` は今のストリームの始まり
+  （ストリームごとの録音の位置に直すときに引く）。
+- `continuous_time=0` で従来の動作（ストリームごとに 0 から）。Python の `NativeStreamingAsr` は Python 参照実装と同じこちらが既定
+  （評価ツールとベンチの再生がストリームごとの時刻を前提にしている。`continuous_time=True` で切り替え）。
+- `reset_diarization` をストリームの途中で呼んだときは、そのストリームの残りと重ならないよう時刻は続ける。
+
 ## 未対応（段階 2 以降）
 
 ## Python 参照実装の位置づけ（REFACTOR E1、2026-11-09）

@@ -49,6 +49,9 @@ struct EngineStats {
   int64_t correction_pending = 0;   /* finals queued or in work */
   int64_t correction_applied = 0;
   int64_t correction_suggested = 0;
+  int64_t language_decodes = 0;    /* finals decoded by another language's model too */
+  int64_t head_restores = 0;
+  int64_t input_repaired = 0;      /* pushed chunks with NaN / Inf / samples beyond +-1, repaired */       /* dropped heads decoded alone (asr_head_gap_sec) */
   double correction_wall_sec = 0.0; /* worker wall, off the ASR path */
   int64_t seibunka_normalized = 0;  /* finals given their 正文 */
   double correction_cpu_sec = 0.0;  /* worker CPU (its wall includes waiting at idle priority) */
@@ -77,6 +80,9 @@ struct EngineStats {
   double init_asr_sec = 0.0;        /* ... the recognizer + VAD */
   double init_diarization_sec = 0.0; /* ... diarization models (parallel) */
   double init_text_sec = 0.0;       /* ... text worker: 正文化 table, n-gram, ranker (parallel) */
+  /* B13: event times on the session axis; where the current stream starts on it */
+  int32_t continuous_time = 0;
+  double stream_offset_sec = 0.0;
   int64_t text_degraded = 0;        /* finals whose correction was skipped under backlog (正文化 kept) */
   double text_latency_max_sec = 0.0;  /* Final -> NORMALIZED / CORRECTION (text worker) */
   double text_latency_mean_sec = 0.0;
@@ -156,8 +162,15 @@ class Engine {
   /* user feedback on speakers (docs/REALTIME_FEEDBACK.md); -1 + last error */
   int32_t MergeSpeakers(const char* from, const char* into);
   int32_t MoveSegment(double t0, double t1, const char* speaker_id, std::string* new_id);
+  /** diarization_deferred: pieces worth asking about (JSON, see the C API). */
+  std::string LabelRequestsJson(int32_t k, double min_sec);
   int32_t RenameSpeaker(const char* speaker_id, const char* display_name);
   std::string SpeakersJson() const;
+  /* homophone choices (docs/HOMOPHONE.md) */
+  std::string HomophonesJson();
+  std::string HomophoneEvidence();
+  int32_t AddHomophoneEvidence(const char* lines);
+  int32_t ChooseHomophone(int64_t choice_id, const char* text);
   /* live hotwords (docs/REALTIME_FEEDBACK.md): replace the session's list;
    * the number of terms the recognizer can spell, -1 + last error */
   int32_t SetHotwords(const char* terms);
@@ -228,6 +241,9 @@ class Engine {
   std::atomic<double> time_offset_{0.0}; /* session time of this stream's sample 0 */
   double session_end_ = 0.0;            /* session time where the last stream ended */
   bool stream_open_ = false;
+  /* continuous_time: reset_diarization starts a new meeting, whose session
+   * axis starts at 0 with the next stream */
+  bool restart_axis_ = false;
   /* The utterance the finalization step works on (set under WorkLock by
    * the worker, or by the push thread in sync mode). */
   struct JobContext {
@@ -238,7 +254,13 @@ class Engine {
   /* the job's speaker is its channel (separate mode without channel_diarization) */
   bool ChannelSpeakerJob() const;
   void OpenStream(int32_t first_samples);
+  /* t0_unix / t1_unix from the event's stream times, then the event's
+   * times onto the host axis (continuous_time: + the stream's offset). */
   void StampUnix(AsrEvent* ev, double offset) const;
+  /* B13: what to add to stream times for the host (0 = every stream from 0) */
+  double HostShift(double stream_offset) const;
+  /* a time the host gave (asr_engine_label_speaker …) → session time */
+  double ToSession(double host_t) const;
   /* ASR pool + ordered worker (FinalizeQueue); pool_size_ decode threads */
   int32_t pool_size_ = 0;
   int32_t PoolAsrThreads(int32_t asr_threads) const;
@@ -256,6 +278,10 @@ class Engine {
   std::string last_polish_error_;
   std::unique_ptr<CorrectionRuntime> correction_;
   int64_t correction_id_ = 0;
+  std::atomic<int64_t> stats_input_repaired_{0}; /* pushed chunks with NaN / Inf / beyond +-1 */
+  std::atomic<int> last_lang_idx_{-1}; /* the language of the last routed final (-1 = main): partials follow it */
+  std::atomic<int64_t> stats_language_decodes_{0}; /* finals decoded by another language too */
+  std::atomic<int64_t> stats_head_restores_{0}; /* dropped heads decoded alone */
   std::atomic<int64_t> stats_redecodes_{0}; /* low-density finals decoded again */
   bool WantTokens() const;
   bool InitCorrection(const std::string& model, std::string* why);
@@ -308,11 +334,25 @@ class Engine {
    * dropped or the model gives no timestamps). */
   std::string RunAsr(const float* audio, int32_t n, double* wall_sec,
                      std::vector<float>* char_times = nullptr,
-                     std::vector<AsrToken>* tokens = nullptr, bool partial = false);
+                     std::vector<AsrToken>* tokens = nullptr, bool partial = false, std::string* lang = nullptr);
   /* One decode with lead_sec / tail_sec of zeros around the audio;
-   * *max_gap = longest stretch without a token (s, from the audio start). */
+   * *max_gap = longest stretch without a token (s, from the audio start);
+   * *first_token = time of the first token in the audio (s). */
   std::string RunAsrOnce(const float* audio, int32_t n, double lead_sec, double tail_sec, double* wall_sec,
-                         std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* max_gap);
+                         std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* max_gap,
+                         double* first_token = nullptr, double* mean_logprob = nullptr,
+                         const void* recognizer = nullptr /* a language's (SherpaOnnxOfflineRecognizer); null = the main */);
+  /* Language routing (docs/MULTILINGUAL.md): a final the main model is unsure
+   * of is decoded by the other languages' models too; the surest wins. */
+  bool LoadLanguages(std::string* warn);
+  void RouteLanguage(const float* audio, int32_t n, double main_lp, std::string* text, std::vector<float>* char_times,
+                     std::vector<AsrToken>* tokens, double* wall_sec, std::string* lang);
+  /* the final's text after the post-processing set of its language */
+  std::string PostprocessLang(const std::string& raw, const std::string& lang) const;
+  /* A head that the decoder dropped (no token for seconds at the start of a
+   * segment with speech there): decoded on its own and put in front. */
+  void RestoreDroppedHead(const float* audio, int32_t n, double first_token, int depth, std::string* text,
+                          std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* wall_sec);
   void MaybeEarlyCommit(ChannelState& ch, int64_t end);
   /* Forced VAD cut at max_speech_sec (python _limit_vad_segment). */
   void LimitVadSegment(ChannelState& ch, bool detected);

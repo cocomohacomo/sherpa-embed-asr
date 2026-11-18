@@ -3,15 +3,37 @@
  * @brief Engine: utterance decode, speaker labeling and split, final / speaker / turn / relabel events, the finalization queue hooks.
  */
 #include "engine_impl.hpp"
+#include "path_util.hpp"
+#include "sherpa_embed_asr/punct_tidy.hpp"
 
 namespace sherpa_embed_asr {
 
 std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
-                           std::vector<float>* char_times, std::vector<AsrToken>* tokens, bool partial) {
+                           std::vector<float>* char_times, std::vector<AsrToken>* tokens, bool partial,
+                           std::string* lang) {
+  if (lang) lang->clear();
   const double lead = std::max(0.0, impl_->opt.asr_lead_pad_sec);
   const double tail = std::max(0.0, impl_->opt.asr_tail_pad_sec);
-  double gap = 0.0;
-  std::string text = RunAsrOnce(audio, n, lead, tail, wall_sec, char_times, tokens, &gap);
+  double gap = 0.0, first = 0.0, mean_lp = 0.0;
+  /* partials follow the language of the last final: an English speaker's
+   * partials are not shown as garbled Japanese while they talk */
+  const int sticky = partial ? last_lang_idx_.load() : -1;
+  if (sticky >= 0 && sticky < static_cast<int>(impl_->langs.size()) && impl_->langs[static_cast<size_t>(sticky)].rec) {
+    const auto& L = impl_->langs[static_cast<size_t>(sticky)];
+    if (lang) *lang = L.lang;
+    return RunAsrOnce(audio, n, lead, 0.0, wall_sec, char_times, tokens, &gap, &first, &mean_lp, L.rec.get());
+  }
+  std::string text = RunAsrOnce(audio, n, lead, tail, wall_sec, char_times, tokens, &gap, &first, &mean_lp);
+  if (!partial && !impl_->langs.empty()) {
+    std::string chosen;
+    RouteLanguage(audio, n, mean_lp, &text, char_times, tokens, wall_sec, &chosen);
+    last_lang_idx_ = -1;
+    for (size_t i = 0; i < impl_->langs.size(); ++i)
+      if (impl_->langs[i].lang == chosen) last_lang_idx_ = static_cast<int>(i);
+    if (lang) *lang = chosen;
+    if (!chosen.empty()) return text; /* another language: its own text, no Japanese guards */
+  }
+  if (!partial) RestoreDroppedHead(audio, n, first, 0, &text, char_times, tokens, wall_sec);
   /* Deletion guard (docs/CER_TARGET.md): the decoder can drop a whole
    * phrase of a final — at its start when the cut lands in speech (no token
    * for seconds) or all of it when the cut ends right after speech (far
@@ -39,11 +61,119 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
   return text;
 }
 
+void Engine::RouteLanguage(const float* audio, int32_t n, double main_lp, std::string* text,
+                           std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* wall_sec,
+                           std::string* lang) {
+  /* the main model sure of itself (mean token log-prob): no other decode */
+  /* short finals are mostly interjections the main model doubts (うわ -> WELL) */
+  if (main_lp >= impl_->opt.language_route_logprob ||
+      n < static_cast<int32_t>(impl_->opt.language_route_min_sec * kSampleRate))
+    return;
+  const double lead = std::max(0.0, impl_->opt.asr_lead_pad_sec);
+  double best = main_lp + impl_->opt.language_route_margin;
+  for (const auto& L : impl_->langs) {
+    if (!L.rec) continue;
+    double w = 0.0, gap = 0.0, first = 0.0, lp = 0.0;
+    std::vector<float> times;
+    std::vector<AsrToken> toks;
+    std::string t = RunAsrOnce(audio, n, lead, 0.0, &w, char_times ? &times : nullptr, tokens ? &toks : nullptr, &gap,
+                               &first, &lp, L.rec.get());
+    *wall_sec += w;
+    ++stats_language_decodes_;
+    if (lp > best && lp >= impl_->opt.language_route_min_logprob && !TrimAscii(t).empty()) {
+      best = lp;
+      *text = std::move(t);
+      if (char_times) char_times->swap(times);
+      if (tokens) tokens->swap(toks);
+      if (lang) *lang = L.lang;
+    }
+  }
+}
+
+std::string Engine::PostprocessLang(const std::string& raw, const std::string& lang) const {
+  /* the post-processing set of a language without the Japanese stages:
+   * spaces tidied, sentence case and a closing period for scripts with case
+   * (the Zipformer English models write upper case without punctuation) */
+  std::string t;
+  bool space = false;
+  for (char c : TrimAscii(raw)) {
+    if (c == ' ') {
+      space = !t.empty();
+      continue;
+    }
+    if (space) t += ' ';
+    space = false;
+    t += c;
+  }
+  if (t.empty()) return t;
+  const auto& L = impl_->LangOf(lang);
+  if (L.sentence_case) {
+    bool start = true;
+    for (char& c : t) {
+      const unsigned char u = static_cast<unsigned char>(c);
+      if (u >= 'A' && u <= 'Z') c = static_cast<char>(start ? u : u + 32);
+      if (u != ' ' && u != '\'') start = false;
+    }
+    /* I and I'm stay upper case */
+    for (size_t i = 0; i < t.size(); ++i)
+      if (t[i] == 'i' && (i == 0 || t[i - 1] == ' ') && (i + 1 == t.size() || t[i + 1] == ' ' || t[i + 1] == '\''))
+        t[i] = 'I';
+  }
+  if (L.period && t.back() != '.' && t.back() != '?' && t.back() != '!') t += '.';
+  return t;
+}
+
+void Engine::RestoreDroppedHead(const float* audio, int32_t n, double first_token, int depth, std::string* text,
+                                std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* wall_sec) {
+  /* The decoder drops the first phrase of a long segment (no token for
+   * seconds, then the text starts mid-segment). A segment begins at speech
+   * (VAD onset + pad), so a late first token with sound before it is a hole,
+   * not silence: the head is decoded alone, where it is short and reliable. */
+  const double max_head = impl_->opt.asr_head_gap_sec;
+  if (max_head <= 0.0 || depth >= 3 || text->empty() || first_token < max_head) return;
+  const double sr = kSampleRate;
+  const int32_t cut = std::min<int32_t>(n, static_cast<int32_t>((first_token - 0.05) * sr));
+  if (cut < static_cast<int32_t>(0.4 * sr)) return;
+  /* sound in the head? loudest 20 ms frame there against the segment's */
+  const int32_t fr = static_cast<int32_t>(0.02 * sr);
+  auto peak = [&](int32_t a, int32_t b) {
+    double best = 0.0;
+    for (int32_t i = a; i + fr <= b; i += fr) {
+      double e = 0.0;
+      for (int32_t k = 0; k < fr; ++k) e += static_cast<double>(audio[i + k]) * audio[i + k];
+      best = std::max(best, std::sqrt(e / fr));
+    }
+    return best;
+  };
+  const double head_peak = peak(0, cut), all_peak = peak(0, n);
+  if (head_peak < 0.004 || head_peak < 0.1 * all_peak) return;
+  double w = 0.0, gap = 0.0, first = 0.0;
+  std::vector<float> times;
+  std::vector<AsrToken> toks;
+  std::string head = RunAsrOnce(audio, cut, std::max(0.0, impl_->opt.asr_lead_pad_sec), 0.3, &w, char_times ? &times : nullptr,
+                                tokens ? &toks : nullptr, &gap, &first);
+  *wall_sec += w;
+  RestoreDroppedHead(audio, cut, first, depth + 1, &head, char_times ? &times : nullptr, tokens ? &toks : nullptr, wall_sec);
+  if (ShortTextLength(head) < 2) return;
+  ++stats_head_restores_;
+  /* the cut can land inside the next word: drop what both ends repeat */
+  const std::u32string h = Utf8ToU32(head), m = Utf8ToU32(*text);
+  size_t ov = 0;
+  for (size_t k = std::min<size_t>({3, h.size(), m.size()}); k >= 1 && !ov; --k)
+    if (h.compare(h.size() - k, k, m, 0, k) == 0) ov = k;
+  if (ov) head = U32ToUtf8(h.substr(0, h.size() - ov));
+  *text = head + *text;
+  if (char_times) char_times->insert(char_times->begin(), times.begin(), times.end());
+  if (tokens) tokens->insert(tokens->begin(), toks.begin(), toks.end());
+}
+
 std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_opt, double tail_sec,
                                double* wall_sec, std::vector<float>* char_times, std::vector<AsrToken>* tokens,
-                               double* max_gap) {
+                               double* max_gap, double* first_token, double* mean_logprob, const void* recognizer) {
+  if (mean_logprob) *mean_logprob = 0.0;
   if (tokens) tokens->clear();
   if (max_gap) *max_gap = 0.0;
+  if (first_token) *first_token = 0.0;
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   (void)audio;
   (void)n;
@@ -73,13 +203,18 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
   }
   const auto w0 = std::chrono::steady_clock::now();
   std::string hot;
-  const auto rec = impl_->Asr(&hot); /* held for the decode: a swap cannot free it */
+  std::shared_ptr<const SherpaOnnxOfflineRecognizer> main_rec;
+  const SherpaOnnxOfflineRecognizer* rec = static_cast<const SherpaOnnxOfflineRecognizer*>(recognizer);
+  if (!rec) {
+    main_rec = impl_->Asr(&hot); /* held for the decode: a swap cannot free it */
+    rec = main_rec.get();
+  }
   if (!rec) throw std::runtime_error("sherpa-onnx: no recognizer");
-  const SherpaOnnxOfflineStream* stream = hot.empty() ? SherpaOnnxCreateOfflineStream(rec.get())
-                                                      : SherpaOnnxCreateOfflineStreamWithHotwords(rec.get(), hot.c_str());
+  const SherpaOnnxOfflineStream* stream = hot.empty() ? SherpaOnnxCreateOfflineStream(rec)
+                                                      : SherpaOnnxCreateOfflineStreamWithHotwords(rec, hot.c_str());
   if (!stream) throw std::runtime_error("sherpa-onnx: cannot create an offline stream");
   SherpaOnnxAcceptWaveformOffline(stream, kSampleRate, audio, n);
-  SherpaOnnxDecodeOfflineStream(rec.get(), stream);
+  SherpaOnnxDecodeOfflineStream(rec, stream);
   const SherpaOnnxOfflineRecognizerResult* r = SherpaOnnxGetOfflineStreamResult(stream);
   std::string text = (r && r->text) ? r->text : "";
   if (max_gap && r && r->timestamps && r->count > 0) {
@@ -94,6 +229,22 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
     }
     *max_gap = std::max(*max_gap, audio_end - prev - 0.5); /* the last token's own length */
   }
+  if (first_token && r && r->timestamps && r->count > 0) {
+    /* the first token is often stamped 0 whatever it is: when the second one
+     * comes far later, the speech starts there */
+    const double t0 = static_cast<double>(r->timestamps[0]);
+    const double t1 = r->count > 1 ? static_cast<double>(r->timestamps[1]) : t0;
+    *first_token = std::max(0.0, (t1 - t0 >= 1.0 ? t1 : t0) - lead_sec);
+  }
+#if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
+  if (mean_logprob && r && r->ys_log_probs && r->count > 0) {
+    double sum = 0.0;
+    for (int32_t i = 0; i < r->count; ++i) sum += r->ys_log_probs[i];
+    *mean_logprob = sum / r->count;
+  } else if (mean_logprob) {
+    *mean_logprob = -99.0; /* nothing heard */
+  }
+#endif
   bool dropped = false;
 #if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
   if (r && r->ys_log_probs && r->count > 0 && impl_->opt.short_text_min_logprob < 0.0 &&
@@ -161,7 +312,15 @@ std::string Engine::PostprocessText(const std::string& raw, const std::vector<fl
   /* Same order as python _postprocess_text. */
   const TermDictionaryNative& dict = impl_->dictionary;
   std::string text;
-  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end), ed);
+  if (impl_->opt.punctuation == 2 && impl_->punct.Loaded() && !impl_->opt.punct_tidy) {
+    text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end), ed);
+  } else if (impl_->opt.punctuation == 2 && impl_->punct.Loaded()) {
+    /* symbols kept around the model, wrong commas out (docs/POSTPROCESS.md) */
+    const PunctInput in = PreparePunctInput(raw, times);
+    std::string p = RestoreKeptMarks(impl_->punct.Punctuate(in.text, in.times, cut_end), in.kept);
+    p = TidyMarks(p, correction_ ? correction_->Ngram() : nullptr, impl_->opt.punct_tidy_threshold);
+    text = dict.Apply(p, ed);
+  }
   else if (impl_->opt.punctuation >= 1 && !cut_end) text = PunctuateRule(dict.Apply(raw, ed));
   else text = dict.Apply(TrimAscii(raw), ed);
   if (impl_->opt.numerals_digits) text = ConvertNumerals(text);
@@ -172,10 +331,12 @@ std::string Engine::PostprocessText(const std::string& raw, const std::vector<fl
 const SherpaOnnxOfflineRecognizer* Engine::Impl::CreateAsr(const std::string& provider_name, bool beam) const {
   SherpaOnnxOfflineRecognizerConfig c;
   memset(&c, 0, sizeof(c));
-  c.model_config.transducer.encoder = encoder.c_str();
-  c.model_config.transducer.decoder = decoder.c_str();
-  c.model_config.transducer.joiner = joiner.c_str();
-  c.model_config.tokens = tokens.c_str();
+  const std::string enc = NativeModelPath(encoder), dec = NativeModelPath(decoder),
+                    joi = NativeModelPath(joiner), tok = NativeModelPath(tokens);
+  c.model_config.transducer.encoder = enc.c_str();
+  c.model_config.transducer.decoder = dec.c_str();
+  c.model_config.transducer.joiner = joi.c_str();
+  c.model_config.tokens = tok.c_str();
   /* Given, sherpa-onnx does not open the 155 MB encoder an extra time to read
    * the model type from its metadata: recognizer creation 2.3-3.0 s -> 1.1 s. */
   c.model_config.model_type = "transducer";
@@ -203,10 +364,12 @@ const SherpaOnnxOfflineRecognizer* Engine::Impl::VerifyRecognizer() {
      * lowest-priority thread), so the engine is ready without waiting for it. */
     SherpaOnnxOfflineRecognizerConfig c;
     memset(&c, 0, sizeof(c));
-    c.model_config.transducer.encoder = encoder.c_str();
-    c.model_config.transducer.decoder = decoder.c_str();
-    c.model_config.transducer.joiner = joiner.c_str();
-    c.model_config.tokens = tokens.c_str();
+    const std::string enc = NativeModelPath(encoder), dec = NativeModelPath(decoder),
+                      joi = NativeModelPath(joiner), tok = NativeModelPath(tokens);
+    c.model_config.transducer.encoder = enc.c_str();
+    c.model_config.transducer.decoder = dec.c_str();
+    c.model_config.transducer.joiner = joi.c_str();
+    c.model_config.tokens = tok.c_str();
     c.model_config.model_type = "transducer"; /* no extra encoder load to detect the type */
     c.model_config.num_threads = 1;
     c.model_config.provider = "cpu";
@@ -301,18 +464,24 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   const bool llm = impl_->opt.llm_context;
   std::vector<AsrToken> own_tokens;
   const std::vector<AsrToken>* tokens = &own_tokens;
+  std::string lang;
   if (pre) {
     raw = pre->text;
     times = pre->times;
     wall = pre->wall;
     tokens = &pre->tokens;
+    lang = pre->lang;
   } else {
-    raw = RunAsr(audio, n, &wall, &times, WantTokens() ? &own_tokens : nullptr);
+    raw = RunAsr(audio, n, &wall, &times, WantTokens() ? &own_tokens : nullptr, false, &lang);
   }
+  /* another language's final: its own post-processing set, none of the
+   * Japanese text stages (docs/MULTILINGUAL.md) */
+  const std::string eff_lang = lang.empty() ? impl_->opt.language : lang;
+  const bool other_lang = eff_lang != "ja"; /* the text stages below are Japanese */
   std::vector<DictEdit> edits;
-  std::vector<DictEdit>* ed = llm ? &edits : nullptr;
+  std::vector<DictEdit>* ed = llm && !other_lang ? &edits : nullptr;
   const auto punct_t0 = std::chrono::steady_clock::now();
-  const std::string text = PostprocessText(raw, times, cut_end, ed);
+  const std::string text = other_lang ? PostprocessLang(raw, eff_lang) : PostprocessText(raw, times, cut_end, ed);
   if (impl_->opt.punctuation >= 1)
     stats_.punctuation_wall_sec +=
         std::chrono::duration<double>(std::chrono::steady_clock::now() - punct_t0).count();
@@ -356,6 +525,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   ev.speech_t1_sec = speech_t1;
   ev.rtf = stats_.last_rtf;
   ev.audio_sec = audio_sec;
+  ev.language = eff_lang.c_str();
   ev.wall_sec = wall;
   ev.provider_used = impl_->provider_used.c_str();
   ev.fell_back_to_cpu = stats_.fell_back_to_cpu ? 1 : 0;
@@ -380,6 +550,15 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   ev.char_count = static_cast<int32_t>(abs_times.size());
   FillIdentity(&ev, job_.offset + speech_t0, job_.offset + speech_t1, spk);
   StampUnix(&ev, job_.offset);
+  /* host axis (continuous_time, B13): the char times too, and below the
+   * llm_context times and the polish request */
+  const double hs = HostShift(job_.offset);
+  std::vector<double> host_times;
+  if (hs != 0.0 && !abs_times.empty()) {
+    host_times = abs_times;
+    for (double& x : host_times) x += hs;
+    ev.char_times = host_times.data();
+  }
   tseg.start = job_.offset + speech_t0; /* session time: no overlap after a reset */
   tseg.end = job_.offset + speech_t1;
   tseg.text = text;
@@ -390,7 +569,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   if (ChannelSpeakerJob() && !spk.empty())
     impl_->channel_speakers.AddFinal(spk, job_.offset + speech_t0, job_.offset + speech_t1);
   Emit(ev);
-  if (correction_ && (correction_->SeibunkaOn() || !tokens->empty())) {
+  if (correction_ && !other_lang && (correction_->SeibunkaOn() || !tokens->empty())) {
     /* off the ASR path: LFM and the re-decode run on the correction worker */
     CorrectionJob job;
     job.id = ++correction_id_;
@@ -412,10 +591,10 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     /* python _emit_llm_context: right after its final (same id) */
     LlmFinal f;
     f.id = ++llm_final_id_;
-    f.t0 = t0;
-    f.t1 = t1;
-    f.speech_t0 = speech_t0;
-    f.speech_t1 = speech_t1;
+    f.t0 = t0 + hs;
+    f.t1 = t1 + hs;
+    f.speech_t0 = speech_t0 + hs;
+    f.speech_t1 = speech_t1 + hs;
     f.speaker = spk_on ? &spk : nullptr;
     f.overlapped = !ov_t.empty();
     f.backchannel = bc;
@@ -423,7 +602,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     f.text = text;
     f.raw_text = raw;
     f.tokens = tokens;
-    f.token_t0 = t0;
+    f.token_t0 = t0 + hs;
     f.low_logprob = impl_->opt.llm_low_logprob;
     f.edits = std::move(edits);
     f.punctuation = impl_->opt.punctuation == 2 ? "model" : (impl_->opt.punctuation == 1 ? "rule" : "off");
@@ -441,8 +620,8 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
       if (ev.speaker_candidates) f.speaker_candidates_json = ev.speaker_candidates;
       f.speaker_confidence = ev.speaker_confidence;
     }
-    for (size_t i = 0; i < ov_t.size(); ++i) f.overlaps.push_back({ov_p[i]->speaker, ov_t[i].first, ov_t[i].second});
-    f.char_times = &abs_times;
+    for (size_t i = 0; i < ov_t.size(); ++i) f.overlaps.push_back({ov_p[i]->speaker, ov_t[i].first + hs, ov_t[i].second + hs});
+    f.char_times = host_times.empty() ? &abs_times : &host_times;
     if (audio && n > 0) {
       /* the final's own audio: speech level (RMS of 20 ms frames within
        * 40 dB of the loudest), peak, clipped samples — how reliable the
@@ -497,8 +676,8 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   if (spk_on) {
     AsrEvent se = ev;
     se.type = ASR_EVENT_SPEAKER;
-    se.t0_sec = speech_t0;
-    se.t1_sec = speech_t1;
+    se.t0_sec = se.speech_t0_sec = speech_t0; /* stream times: StampUnix moves them */
+    se.t1_sec = se.speech_t1_sec = speech_t1;
     se.raw_text = nullptr;
     StampUnix(&se, job_.offset);
     Emit(se);
@@ -519,7 +698,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     EmitTurns(impl_->merger.Add(seg)); /* channel speakers: turns across the channels, in finalize order */
   }
   if (impl_->config.polish_level != ASR_POLISH_OFF && !raw.empty())
-    RequestPolish(impl_->config.polish_level, text.c_str(), t0, t1);
+    RequestPolish(impl_->config.polish_level, text.c_str(), t0 + hs, t1 + hs);
 
   AsrEvent m{};
   m.type = ASR_EVENT_METRICS;
@@ -570,7 +749,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
     asr_thread = std::thread([this, &audio, n, &whole, &asr_err] {
       try {
         whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
-                            WantTokens() ? &whole.tokens : nullptr);
+                            WantTokens() ? &whole.tokens : nullptr, false, &whole.lang);
       } catch (...) {
         asr_err = std::current_exception();
       }
@@ -627,7 +806,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   if (use_whole) {
     if (!have_whole) {
       whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
-                          WantTokens() ? &whole.tokens : nullptr);
+                          WantTokens() ? &whole.tokens : nullptr, false, &whole.lang);
     }
     if (pieces.size() == 1) {
       /* python: segment_future covers the one piece that spans the job. */
@@ -636,6 +815,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
       std::vector<std::pair<int32_t, int32_t>> bounds;
       for (const auto& p : pieces) bounds.emplace_back(p.lo, p.hi);
       split = SplitByPieces(whole, bounds, sr, impl_->opt.asr_split_shift_sec);
+      for (auto& d : split) d.lang = whole.lang;
     }
   }
   /* python _retract_textless_speakers: a speaker this job created whose
@@ -646,7 +826,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
       split.resize(pieces.size());
       for (size_t i = 0; i < pieces.size(); ++i)
         split[i].text = RunAsr(audio.data() + pieces[i].lo, pieces[i].hi - pieces[i].lo, &split[i].wall,
-                               &split[i].times, WantTokens() ? &split[i].tokens : nullptr);
+                               &split[i].times, WantTokens() ? &split[i].tokens : nullptr, false, &split[i].lang);
     }
     int32_t retracted = 0;
     std::vector<std::pair<std::string, int32_t>> movable = created;
@@ -767,9 +947,9 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, const char* ki
   for (size_t i = 0; i < segs.size(); ++i) {
     AsrEvent ev{};
     ev.type = ASR_EVENT_RELABEL;
-    /* pieces are in session time; report them on the current stream's
-     * clock like every other event (pieces of earlier streams come out
-     * negative instead of colliding with this stream); t0_unix is absolute */
+    /* pieces are in session time: StampUnix puts them back on the session
+     * axis (continuous_time), else on the current stream's clock like every
+     * other event (pieces of earlier streams negative); t0_unix is absolute */
     const double off = time_offset_;
     ev.t0_sec = ev.speech_t0_sec = segs[i].t0 - off;
     ev.t1_sec = ev.speech_t1_sec = segs[i].t1 - off;

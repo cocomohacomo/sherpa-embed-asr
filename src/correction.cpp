@@ -80,6 +80,13 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
       p_.seibunka = false;
     }
   }
+  /* light correction without 正文化: the table still gives the session terms'
+   * readings. Without it the term filter below cannot tell and every final
+   * with a session term is heard again (~4x the correction's CPU, e2e RTF
+   * 0.034 -> 0.062 on the JVNV meetings; docs/LIGHT_CORRECTION.md §3) */
+  if (p_.correction && p_.light && !p_.seibunka && !dict_.Loaded() && !p_.seibunka_dict.empty() &&
+      dict_.Load(p_.seibunka_dict) && !p_.seibunka_keep.empty())
+    dict_.LoadKeep(p_.seibunka_keep); /* the same table as with 正文化 (n-gram) on */
   /* light correction: the character n-gram, no LFM (docs/LIGHT_CORRECTION.md) */
   if (p_.correction && p_.light && !ngram_.Loaded()) {
     std::string nerr;
@@ -101,6 +108,9 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
     }
   }
   sb_scorer_ = ngram ? static_cast<TextScorer*>(&ngram_) : &scorer_;
+  /* homophone choices need the n-gram's masked estimate */
+  homo_on_ = p_.homophone && p_.seibunka && ngram;
+  if (homo_on_) homo_.Init(&ngram_, p_.homophone_params);
   if (!p_.correction && !p_.seibunka) {
     if (err) *err = !correction_warning_.empty() ? correction_warning_ : seibunka_warning_;
     return false;
@@ -158,6 +168,53 @@ void CorrectionRuntime::ClearSession() {
   terms_.clear();
   graph_.Clear();
   clear_window_ = true; /* the worker drops the 正文化 window before its next final */
+  std::lock_guard<std::mutex> hl(homo_mu_);
+  if (p_.homophone_keep_evidence) homo_.ClearKeepEvidence();
+  else homo_.Clear();
+  homo_meta_.clear();
+}
+
+std::string CorrectionRuntime::HomophoneEvidence() {
+  std::lock_guard<std::mutex> lock(homo_mu_);
+  return homo_.Evidence();
+}
+
+int32_t CorrectionRuntime::AddHomophoneEvidence(const std::string& lines) {
+  std::lock_guard<std::mutex> lock(homo_mu_);
+  return homo_.AddEvidence(lines);
+}
+
+std::string CorrectionRuntime::HomophonesJson() {
+  std::lock_guard<std::mutex> lock(homo_mu_);
+  return HomophoneSession::Json(homo_.Pending());
+}
+
+std::vector<CorrectionResult> CorrectionRuntime::ChooseHomophone(int64_t choice_id, const std::string& text,
+                                                                 std::string* err) {
+  std::vector<CorrectionResult> out;
+  std::lock_guard<std::mutex> lock(homo_mu_);
+  if (!homo_on_) {
+    if (err) *err = "homophone choices are off (seibunka with the n-gram scorer required)";
+    return out;
+  }
+  for (const HomophoneUpdate& u : homo_.Choose(choice_id, text, err)) {
+    if (u.text == u.before) continue; /* the pick was the current text */
+    const auto m = homo_meta_.find(u.final_id);
+    if (m == homo_meta_.end()) continue;
+    CorrectionResult r;
+    r.normalized = true;
+    r.id = u.final_id;
+    r.original = u.before;
+    r.text = u.text;
+    r.t0_unix = m->second.t0_unix;
+    r.t1_unix = m->second.t1_unix;
+    r.session_t0 = m->second.session_t0;
+    r.session_t1 = m->second.session_t1;
+    r.options_json = std::string("{\"applied\":[],\"suggestions\":[],\"by\":\"") + (u.by_user ? "user" : "auto") +
+                     "\",\"choices\":" + HomophoneSession::Json(homo_.PendingOf(u.final_id)) + "}";
+    out.push_back(std::move(r));
+  }
+  return out;
 }
 
 std::vector<std::string> CorrectionRuntime::SessionTerms() {
@@ -283,6 +340,130 @@ std::vector<AsrToken> CorrectionRuntime::RedecodeOffThread(const std::vector<flo
   return out;
 }
 
+std::vector<size_t> CorrectionRuntime::WordCuts(const std::u32string& plain) const {
+  auto script = [](char32_t c) {
+    if ((c >= 0x4E00 && c <= 0x9FFF) || c == 0x3005) return 1;
+    if ((c >= 0x30A1 && c <= 0x30FA) || c == 0x30FC) return 2;
+    if (c >= 0x3041 && c <= 0x3096) return 3;
+    return 4;
+  };
+  std::vector<size_t> cuts;
+  const size_t n = plain.size();
+  for (size_t i = 0; i < n;) {
+    cuts.push_back(i);
+    size_t len = 0;
+    if (dict_.Loaded())
+      for (size_t l = std::min<size_t>(6, n - i); l >= 2 && !len; --l) {
+        const std::u32string w = plain.substr(i, l);
+        if (dict_.ReadingOf(w, nullptr) || dict_.IsWord(w)) len = l;
+      }
+    if (!len) {
+      /* one script run; kana runs at most 3 characters (particles, endings) */
+      const int s = script(plain[i]);
+      len = 1;
+      while (i + len < n && script(plain[i + len]) == s && (s != 3 || len < 3)) ++len;
+    }
+    i += len;
+  }
+  cuts.push_back(n);
+  return cuts;
+}
+
+std::u32string CorrectionRuntime::RedecodeWindows(const CorrectionJob& job, const std::u32string& plain,
+                                                  const std::vector<double>& lps, const std::vector<CharSpan>& spans,
+                                                  const std::vector<std::string>& pool, const std::string& hot,
+                                                  std::vector<double>* heard_lp) {
+  heard_lp->clear();
+  const size_t n = plain.size();
+  /* char start times (s from the final's audio start), as TokenChars counts chars */
+  std::vector<double> ct;
+  for (const AsrToken& t : job.tokens)
+    for (char32_t c : Utf8ToU32(t.text))
+      if (!(c == U' ' || c == U'\t' || c == U'\n' || c == U'\r' || c == 0x3000)) ct.push_back(t.t);
+  if (ct.size() != n || n == 0) return TokenChars(RedecodeOffThread(job.audio, hot), heard_lp);
+  /* what to hear: the spans and the places the session terms' readings occur */
+  std::vector<CharSpan> want = spans;
+  for (const std::string& t : pool) {
+    std::vector<std::u32string> readings;
+    TermReadings(Utf8ToU32(t), &readings);
+    for (const std::u32string& r : readings)
+      for (size_t p = r.size() >= 2 ? plain.find(r) : std::u32string::npos; p != std::u32string::npos;
+           p = plain.find(r, p + 1))
+        want.emplace_back(p, p + r.size());
+  }
+  if (want.empty()) return TokenChars(RedecodeOffThread(job.audio, hot), heard_lp);
+  const std::vector<size_t> cuts = WordCuts(plain);
+  const int ctx = std::max<int32_t>(0, p_.span_context);
+  /* a window: [ctx_a, core_a) context, [core_a, core_b) the words to hear, [core_b, ctx_b) context */
+  struct Win { size_t ctx_a, core_a, core_b, ctx_b; };
+  std::vector<Win> win;
+  for (const CharSpan& s : want) {
+    size_t a = 0;
+    while (a + 1 < cuts.size() && cuts[a + 1] <= s.first) ++a;
+    size_t b = a;
+    while (b + 1 < cuts.size() && cuts[b] < s.second) ++b;
+    const size_t ca = a >= static_cast<size_t>(ctx) ? a - ctx : 0, cb = std::min(cuts.size() - 1, b + ctx);
+    win.push_back({cuts[ca], cuts[a], cuts[b], cuts[cb]});
+  }
+  std::sort(win.begin(), win.end(), [](const Win& x, const Win& y) { return x.core_a < y.core_a; });
+  std::vector<Win> merged;
+  for (const Win& w : win) {
+    if (!merged.empty() && w.ctx_a < merged.back().ctx_b) {
+      Win& m = merged.back();
+      m.core_b = std::max(m.core_b, w.core_b);
+      m.ctx_b = std::max(m.ctx_b, w.ctx_b);
+    } else {
+      merged.push_back(w);
+    }
+  }
+  const double sr = 16000.0, dur = static_cast<double>(job.audio.size()) / sr;
+  const double pad = 0.3;
+  std::u32string out;
+  size_t at = 0;
+  auto keep = [&](size_t a, size_t b) {
+    out += plain.substr(a, b - a);
+    heard_lp->insert(heard_lp->end(), lps.begin() + static_cast<std::ptrdiff_t>(a), lps.begin() + static_cast<std::ptrdiff_t>(b));
+  };
+  for (const Win& w : merged) {
+    keep(at, w.core_a);
+    at = w.core_a;
+    const double t0 = w.ctx_a == 0 ? 0.0 : std::max(0.0, ct[w.ctx_a] - pad);
+    const double t1 = w.ctx_b >= n ? dur : std::min(dur, ct[w.ctx_b] + pad);
+    const size_t i0 = static_cast<size_t>(t0 * sr), i1 = std::min(job.audio.size(), static_cast<size_t>(t1 * sr));
+    if (i1 <= i0) continue;
+    const std::vector<float> clip(job.audio.begin() + static_cast<std::ptrdiff_t>(i0),
+                                  job.audio.begin() + static_cast<std::ptrdiff_t>(i1));
+    std::vector<double> lp;
+    const std::u32string h = TokenChars(RedecodeOffThread(clip, hot), &lp);
+    /* the clip's edges are cut mid-sound: take only what lies between the
+     * context words as heard again (each found within 2 chars of its end),
+     * else keep the window as it was */
+    const std::u32string lc = plain.substr(w.ctx_a, w.core_a - w.ctx_a);
+    const std::u32string rc = plain.substr(w.core_b, w.ctx_b - w.core_b);
+    size_t h0 = 0, h1 = h.size();
+    if (!lc.empty()) {
+      const size_t p = h.find(lc);
+      if (p == std::u32string::npos || p > 2) continue;
+      h0 = p + lc.size();
+    } else if (w.ctx_a > 0) {
+      continue;
+    }
+    if (!rc.empty()) {
+      const size_t p = h.rfind(rc);
+      if (p == std::u32string::npos || p < h0 || p + rc.size() + 2 < h.size()) continue;
+      h1 = p;
+    } else if (w.ctx_b < n) {
+      continue;
+    }
+    out += h.substr(h0, h1 - h0);
+    heard_lp->insert(heard_lp->end(), lp.begin() + static_cast<std::ptrdiff_t>(h0), lp.begin() + static_cast<std::ptrdiff_t>(h1));
+    at = w.core_b;
+  }
+  out += plain.substr(at);
+  heard_lp->insert(heard_lp->end(), lps.begin() + static_cast<std::ptrdiff_t>(at), lps.end());
+  return out;
+}
+
 std::string CorrectionRuntime::DropCommas(const std::string& text) {
   /* LFM only: the n-gram's choice did not help the comma F1 or the CER
    * (docs/LIGHT_CORRECTION.md §3) */
@@ -340,6 +521,16 @@ std::vector<CorrectionResult> CorrectionRuntime::Process(const CorrectionJob& jo
     r.session_t0 = job.session_t0;
     r.session_t1 = job.session_t1;
     r.options_json = SeibunkaEditsJson(s);
+    if (homo_on_) {
+      /* the session's evidence decides what it can; the rest is pending
+       * ("choices": [原価/喧嘩/other] for the host) */
+      std::lock_guard<std::mutex> hl(homo_mu_);
+      r.text = homo_.AddFinal(job.id, s);
+      homo_meta_[job.id] = FinalMeta{job.t0_unix, job.t1_unix, job.session_t0, job.session_t1};
+      if (homo_meta_.size() > 4096) homo_meta_.erase(homo_meta_.begin());
+      r.options_json.pop_back();
+      r.options_json += ",\"choices\":" + HomophoneSession::Json(homo_.PendingOf(job.id)) + "}";
+    }
     out.push_back(std::move(r));
   }
   return out;
@@ -458,7 +649,9 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
         if (!live.empty()) hot += (hot.empty() ? "" : "\n") + live;
       }
       std::vector<double> heard_lp;
-      const std::u32string heard = TokenChars(RedecodeOffThread(job.audio, hot), &heard_lp);
+      std::u32string heard;
+      if (p_.light && p_.redecode_span) heard = RedecodeWindows(job, plain, lps, pick, pool, hot, &heard_lp);
+      else heard = TokenChars(RedecodeOffThread(job.audio, hot), &heard_lp);
       std::vector<std::u32string> pool32;
       for (const std::string& t : pool) pool32.push_back(Utf8ToU32(t));
       if (!heard.empty() && heard != plain && ChangesAllowed(plain, heard, spans, pool32, 1, &term_swap)) {
@@ -520,6 +713,8 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
     if (!low.empty()) {
       CorrectionResult r;
       r.text = MarkSpans(plain, low);
+      /* no alternative: only where the ASR doubted itself. No options: a
+       * host tells it from a suggestion (which always has them) */
       out.push_back(base(std::move(r)));
     }
   }

@@ -137,7 +137,13 @@ if (-not $NoModels) {
     }
     if (Test-Path $tsv) {
         New-Item -ItemType Directory -Force -Path "$Out\models\seibunka" | Out-Null
-        Copy-Item $tsv, (Join-Path $M "seibunka\NOTICE") "$Out\models\seibunka\"
+        # only what the engine reads (10.5 -> 7.1 MB), verified to load identically (docs/DOWNSIZING.md §6)
+        $pruned = "$Out\models\seibunka\kana_kanji.tsv"
+        & $hostPy (Join-Path $Root "scripts\prune_kana_kanji.py") $tsv $pruned
+        if ($LASTEXITCODE -ne 0) { throw "prune_kana_kanji.py failed (exit $LASTEXITCODE)" }
+        & (Join-Path $Build "Release\kana_kanji_check.exe") $tsv $pruned "$Root\configs\seibunka_keep.tsv"
+        if ($LASTEXITCODE -ne 0) { throw "kana_kanji_check: the pruned table loads differently (exit $LASTEXITCODE)" }
+        Copy-Item (Join-Path $M "seibunka\NOTICE") "$Out\models\seibunka\"
         Copy-Item (Join-Path $M "seibunka\NOTICE") "$Out\licenses\mozc_dictionary_oss.NOTICE.txt"
     } else {
         Write-Warning "kana-kanji table missing: 正文化 off in the package"
@@ -175,7 +181,7 @@ if (-not $NoModels -and (Test-Path "$Out\bin\asr_optimize_model.exe") -and (Test
 # The packed bench must run the C++ engine from bin\ with the embedded Python
 # (no repo, no PATH, no copied DLLs). -B: no __pycache__ in the package.
 $smokeArgs = @("-B", "$Out\benchmark\smoke_engine.py", "--root", $Out, "--engine", "native")
-if (Test-Path "$Out\models\seibunka\kana_kanji.tsv") { $smokeArgs += "--expect-seibunka" }
+if (Test-Path "$Out\models\seibunka\kana_kanji.tsv") { $smokeArgs += "--expect-seibunka"; $smokeArgs += "--expect-textcore" }
 if ($NoModels) { $smokeArgs += "--load-only" }
 $env:SHERPA_EMBED_ASR_LIB = ""
 $prevEnc = [Console]::OutputEncoding

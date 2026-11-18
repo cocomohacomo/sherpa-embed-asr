@@ -106,6 +106,8 @@ public struct AsrEventNative
     public IntPtr CorrectionOptions;
     // ---- Multichannel input (appended) ----
     public int Channel;
+    // ---- Language profiles (appended) ----
+    public IntPtr Language;
 }
 
 /// <summary>Managed mirror of a native ASR event.</summary>
@@ -154,6 +156,9 @@ public sealed class AsrEventArgs : EventArgs
     public string CorrectionOptions { get; init; } = "";
     /// <summary>Final / speaker / partial: the input channel (0 for single-channel input).</summary>
     public int Channel { get; init; }
+
+    /// <summary>The language whose model decoded a final (option language, or one of asr_languages).</summary>
+    public string Language { get; init; } = "";
     public DateTimeOffset? Start => T0Unix > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)(T0Unix * 1000)) : null;
 
     internal static AsrEventArgs FromNative(ref AsrEventNative ev)
@@ -191,6 +196,7 @@ public sealed class AsrEventArgs : EventArgs
             CorrectionProb = ev.CorrectionProb,
             CorrectionOptions = NativeMethods.PtrToUtf8(ev.CorrectionOptions),
             Channel = ev.Channel,
+            Language = NativeMethods.PtrToUtf8(ev.Language),
         };
     }
 

@@ -18,9 +18,19 @@ class VersionTests(unittest.TestCase):
         cs = re.search(r"<Version>([0-9.]+)</Version>",
                        (REPO / "csharp/SherpaEmbedAsr/SherpaEmbedAsr.csproj").read_text()).group(1)
         self.assertEqual({cmake, py, init, cs}, {cmake}, (cmake, py, init, cs))
-        # the package config is SameMinorVersion: the example must ask for this major.minor
+        # the C example asks for a minimum; the package must satisfy it under the
+        # package config's compatibility rule
+        root = (REPO / "CMakeLists.txt").read_text()
+        rule = re.search(r"COMPATIBILITY (\w+)", root).group(1)
         want = re.search(r"find_package\(sherpa_embed_asr ([0-9.]+)", (REPO / "examples/c/CMakeLists.txt").read_text()).group(1)
-        self.assertEqual(want, ".".join(cmake.split(".")[:2]))
+        have = tuple(int(x) for x in cmake.split("."))
+        need = tuple(int(x) for x in want.split("."))
+        if rule == "AnyNewerVersion":
+            self.assertLessEqual(need, have[: len(need)])
+        else:  # SameMajorVersion / SameMinorVersion: the same major (and minor)
+            n = 1 if rule == "SameMajorVersion" else 2
+            self.assertEqual(need[:n], have[:n])
+            self.assertLessEqual(need, have[: len(need)])
 
 
 if __name__ == "__main__":

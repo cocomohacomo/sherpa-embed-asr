@@ -41,6 +41,12 @@ class TranscriptSegment:
     raw_text: str | None = None
     corrected: bool = False
     suggestions: list = field(default_factory=list)
+    doubt: str = ""  # the text with 【】 around what the ASR doubted (no alternative)
+    language: str = ""  # another language's model wrote it ("" = the main, Japanese)
+    # same-reading spellings the engine is not sure of (docs/HOMOPHONE.md):
+    # [{"id", "at", "len", "reading", "current", "options": [{"text", "p"}]}],
+    # at / len in characters of text; the screen shows [a/b/other] there
+    choices: list = field(default_factory=list)
     unix_t0: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -71,6 +77,8 @@ class TranscriptSegment:
             raw_text=data.get("raw_text"),
             corrected=bool(data.get("corrected", False)),
             suggestions=list(data.get("suggestions") or []),
+            choices=list(data.get("choices") or []),
+            language=str(data.get("language") or ""),
             unix_t0=data.get("unix_t0"),
             speech_t0=(
                 None

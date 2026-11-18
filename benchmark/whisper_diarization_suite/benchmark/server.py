@@ -109,11 +109,19 @@ class _Handler(BaseHTTPRequestHandler):
             elif url.path == "/api/system":
                 self._json(host.system(refresh=query.get("refresh") == ["1"]))
             elif url.path == "/api/state":
-                self._json(host.state())
+                # fjob / fseg / fturn: the page's copy of the file transcript —
+                # the transcript then comes as changes (engine._VersionedRows)
+                have = None
+                if "fseg" in query:  # fjob is empty before the first job (parse_qs drops it)
+                    have = {"job": query.get("fjob", [""])[0], "segments": query.get("fseg", ["0"])[0],
+                            "turns": query.get("fturn", ["0"])[0]}
+                self._json(host.state(have) if have is not None else host.state())
             elif url.path == "/api/dictionary":
                 self._json(host.dictionary_state())
             elif url.path == "/api/speakers":
                 self._json(host.speakers())
+            elif url.path == "/api/speaker/requests":
+                self._json(host.speaker_requests())
             elif url.path == "/api/hotwords":
                 self._json(host.hotwords())
             elif url.path == "/api/live":
@@ -242,6 +250,10 @@ class _Handler(BaseHTTPRequestHandler):
             elif path == "/api/speaker/merge":
                 self._json(host.merge_speakers(str(body.get("from") or ""), str(body.get("into") or "")))
                 return
+            elif path == "/api/speaker/answer":
+                self._json(host.answer_speaker(float(body.get("t0") or 0), float(body.get("t1") or 0),
+                                               str(body.get("into") or "") or None, str(body.get("name") or "")))
+                return
             elif path == "/api/speaker/move":
                 self._json(host.move_segment(float(body.get("t0") or 0), float(body.get("t1") or 0),
                                              str(body.get("into") or "") or None))
@@ -249,6 +261,9 @@ class _Handler(BaseHTTPRequestHandler):
             elif path == "/api/segment/edit":
                 self._json(host.edit_final(float(body.get("t0") or 0), float(body.get("t1") or 0),
                                            str(body.get("text") or ""), bool(body.get("learn", True))))
+                return
+            elif path == "/api/homophone/choose":
+                self._json(host.choose_homophone(int(body.get("id") or 0), str(body.get("text") or "")))
                 return
             elif path == "/api/hotwords":
                 terms = body.get("terms")

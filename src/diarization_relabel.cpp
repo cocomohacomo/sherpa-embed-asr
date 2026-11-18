@@ -3,7 +3,9 @@
  * @brief Session relabeling: history, offline re-clustering, live relabel.
  *        (split from diarization.cpp; python/sherpa_embed_asr/diarization/).
  */
+#include <algorithm>
 #include <cmath>
+#include <map>
 #include <cstdio>
 #include "diarization_internal.hpp"
 
@@ -52,7 +54,7 @@ void OnlineSpeakerClusterer::Record(const std::vector<float>& emb, double t0, do
     mu_w_ += w;
     ++mu_n_;
   }
-  history_.push_back({t0, t1, std::move(e), spk, micro, spk});
+  history_.push_back({t0, t1, std::move(e), spk, micro, spk, spk});
 }
 
 namespace {
@@ -117,19 +119,70 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
   } else {
     for (const auto& h : history_) vec.push_back(h.emb);
   }
-  /* average linkage from micro-cluster sums (python: M @ M.T) */
-  std::vector<std::vector<double>> sums;
-  if (center) {
-    sums.assign(m, std::vector<double>(dim0, 0.0));
-    for (size_t g = 0; g < m; ++g)
-      for (size_t i : groups[g])
-        for (size_t d = 0; d < dim0; ++d) sums[g][d] += vec[i][d];
-  }
-  const std::vector<std::vector<double>>& M = center ? sums : micro_;
-  /* python _relabel_assign: cluster per history item, automatic (k = 0) or
-   * k speakers → n_cl */
-  auto cluster = [&](const size_t k, std::vector<int32_t>* assign_out) -> size_t {
-    const double merge_thr = center ? opt_.relabel_center_threshold : opt_.relabel_threshold;
+  /* a micro-cluster set: each long piece's micro cluster, the members, and
+   * the sums the average linkage works on (python: M @ M.T) — centred
+   * vectors when centring, else the raw (unit) embeddings */
+  struct MicroSet {
+    std::vector<int32_t> of;
+    size_t m = 0;
+    std::vector<std::vector<size_t>> groups;
+    std::vector<std::vector<double>> M;
+  };
+  auto make_set = [&](std::vector<int32_t> of, size_t mm) {
+    MicroSet ms;
+    ms.of = std::move(of);
+    ms.m = mm;
+    ms.groups.assign(mm, {});
+    for (size_t i = 0; i < history_.size(); ++i)
+      if (ms.of[i] >= 0) ms.groups[static_cast<size_t>(ms.of[i])].push_back(i);
+    ms.M.assign(mm, std::vector<double>(dim0, 0.0));
+    for (size_t g = 0; g < mm; ++g)
+      for (size_t i : ms.groups[g])
+        for (size_t d = 0; d < dim0; ++d) ms.M[g][d] += center ? vec[i][d] : history_[i].emb[d];
+    return ms;
+  };
+  /* the micro clusters as Record makes them, at another threshold (same
+   * pieces, same order, raw cosine to the running sums) */
+  auto micro_at = [&](double thr, size_t* mm) {
+    std::vector<int32_t> of(history_.size(), -1);
+    std::vector<std::vector<double>> sums;
+    for (size_t i = 0; i < history_.size(); ++i) {
+      const auto& h = history_[i];
+      if (h.micro < 0) continue; /* short (or not recorded as long): not a micro member */
+      double best = -2.0;
+      int32_t bk = -1;
+      for (size_t q = 0; q < sums.size(); ++q) {
+        double nn = 0.0, d = 0.0;
+        for (size_t x = 0; x < h.emb.size(); ++x) {
+          nn += sums[q][x] * sums[q][x];
+          d += h.emb[x] * sums[q][x];
+        }
+        const double v = d / std::sqrt(nn);
+        if (v > best) {
+          best = v;
+          bk = static_cast<int32_t>(q);
+        }
+      }
+      if (bk >= 0 && best >= thr) {
+        for (size_t x = 0; x < h.emb.size(); ++x) sums[static_cast<size_t>(bk)][x] += h.emb[x];
+        of[i] = bk;
+      } else {
+        sums.push_back(h.emb);
+        of[i] = static_cast<int32_t>(sums.size()) - 1;
+      }
+    }
+    *mm = sums.size();
+    return of;
+  };
+  std::vector<int32_t> base_of(history_.size());
+  for (size_t i = 0; i < history_.size(); ++i) base_of[i] = history_[i].micro;
+  const MicroSet base = make_set(base_of, m);
+  const double base_thr = center ? opt_.relabel_center_threshold : opt_.relabel_threshold;
+  auto cluster = [&](const MicroSet& ms, const double merge_thr, const size_t k,
+                     std::vector<int32_t>* assign_out) -> size_t {
+    const size_t m = ms.m;
+    const auto& groups = ms.groups;
+    const auto& M = ms.M;
     std::vector<std::vector<double>> B(m, std::vector<double>(m, 0.0));
     for (size_t a = 0; a < m; ++a)
       for (size_t b = 0; b < m; ++b) B[a][b] = dot(M[a], M[b]);
@@ -223,8 +276,9 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
     /* short pieces follow where their live id went (by long-piece speech) */
     std::vector<std::pair<std::string, std::vector<double>>> follow;
     for (const auto& h : history_) {
-      if (h.micro < 0) continue;
-      const int32_t c = cluster_of[static_cast<size_t>(h.micro)];
+      const int32_t hm = ms.of[static_cast<size_t>(&h - history_.data())];
+      if (hm < 0) continue;
+      const int32_t c = cluster_of[static_cast<size_t>(hm)];
       auto it = std::find_if(follow.begin(), follow.end(), [&](const auto& f) { return f.first == h.current; });
       if (it == follow.end()) {
         follow.push_back({h.current, std::vector<double>(n_cl, 0.0)});
@@ -249,9 +303,10 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
     std::vector<int32_t> assign(history_.size());
     for (size_t i = 0; i < history_.size(); ++i) {
       const auto& h = history_[i];
-      const int32_t tgt = (h.micro < 0 && opt_.relabel_short_follow) ? target_of(h.current) : -1;
-      if (h.micro >= 0) {
-        assign[i] = cluster_of[static_cast<size_t>(h.micro)];
+      const int32_t hm = ms.of[i];
+      const int32_t tgt = (hm < 0 && opt_.relabel_short_follow) ? target_of(h.current) : -1;
+      if (hm >= 0) {
+        assign[i] = cluster_of[static_cast<size_t>(hm)];
       } else if (tgt >= 0) {
         assign[i] = tgt;
       } else {
@@ -340,14 +395,137 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
     }
     return labels;
   };
+  /* one clustering: automatic, or k speakers when the automatic result
+   * does not already have k (returns the k it used: 0 = automatic) */
+  auto one = [&](const MicroSet& ms, double thr, std::vector<int32_t>* assign, size_t* n_out) -> size_t {
+    size_t kk = k;
+    size_t n = cluster(ms, thr, 0, assign);
+    if (kk > 0) {
+      std::vector<std::string> labels = label_all(*assign, n, 0, false);
+      std::sort(labels.begin(), labels.end());
+      labels.erase(std::unique(labels.begin(), labels.end()), labels.end());
+      if (labels.size() == kk) kk = 0; /* the automatic result already has k speakers: keep it */
+      else n = cluster(ms, thr, kk, assign);
+    }
+    *n_out = n;
+    return kk;
+  };
   std::vector<int32_t> assign;
-  size_t n_cl = cluster(0, &assign);
-  if (k > 0) {
-    std::vector<std::string> labels = label_all(assign, n_cl, 0, false);
-    std::sort(labels.begin(), labels.end());
-    labels.erase(std::unique(labels.begin(), labels.end()), labels.end());
-    if (labels.size() == k) k = 0; /* the automatic result already has k speakers: keep it */
-    else n_cl = cluster(k, &assign);
+  size_t n_cl = 0;
+  if (opt_.relabel_consensus && m > 1) {
+    /* Consensus (docs/DIAR_SAME_GENDER.md §7): the clustering again with the
+     * micro threshold and the merge threshold each a step down / up (9
+     * runs). A single run flips whole speakers on one borderline merge; the
+     * pieces the runs keep together stay together. Atoms = pieces with the
+     * same label in every run; atoms are merged by average linkage on the
+     * share of runs that put them together (>= 1/2), or down to k. */
+    const double steps[3] = {-0.05, 0.0, 0.05};
+    std::vector<std::vector<int32_t>> runs;
+    size_t k_used = k;
+    for (double dm : steps) {
+      MicroSet set;
+      if (dm == 0.0) {
+        set = base;
+      } else {
+        size_t mm = 0; /* set by micro_at before make_set reads it (no argument-order trap) */
+        std::vector<int32_t> of = micro_at(opt_.relabel_micro_threshold + dm, &mm);
+        set = make_set(std::move(of), mm);
+      }
+      for (double dt : steps) {
+        std::vector<int32_t> a;
+        size_t n = 0;
+        const size_t kk = one(set, base_thr + dt, &a, &n);
+        if (dm == 0.0 && dt == 0.0) k_used = kk;
+        runs.push_back(std::move(a));
+      }
+    }
+    const size_t R = runs.size();
+    std::map<std::vector<int32_t>, size_t> atom_of;
+    std::vector<size_t> atom(history_.size());
+    std::vector<std::vector<int32_t>> atom_lab;
+    std::vector<double> atom_w;
+    for (size_t i = 0; i < history_.size(); ++i) {
+      std::vector<int32_t> key(R);
+      for (size_t r = 0; r < R; ++r) key[r] = runs[r][i];
+      auto it = atom_of.find(key);
+      if (it == atom_of.end()) {
+        it = atom_of.emplace(key, atom_lab.size()).first;
+        atom_lab.push_back(key);
+        atom_w.push_back(0.0);
+      }
+      atom[i] = it->second;
+      atom_w[it->second] += std::max(1e-3, history_[i].t1 - history_[i].t0);
+    }
+    const size_t A = atom_lab.size();
+    /* S[a][b] = sum of w_a w_b C(a, b) over the members (average linkage numerators) */
+    std::vector<std::vector<double>> S(A, std::vector<double>(A, 0.0));
+    for (size_t a = 0; a < A; ++a)
+      for (size_t b = 0; b < A; ++b) {
+        size_t same = 0;
+        for (size_t r = 0; r < R; ++r) same += atom_lab[a][r] == atom_lab[b][r] ? 1 : 0;
+        S[a][b] = atom_w[a] * atom_w[b] * static_cast<double>(same) / static_cast<double>(R);
+      }
+    std::vector<double> W = atom_w;
+    std::vector<size_t> alive(A);
+    for (size_t a = 0; a < A; ++a) alive[a] = a;
+    std::vector<size_t> top(A);
+    for (size_t a = 0; a < A; ++a) top[a] = a;
+    for (;;) {
+      if (alive.size() <= 1 || (k_used > 0 && alive.size() <= k_used)) break;
+      double best = -1.0;
+      size_t ba = 0, bb = 0;
+      for (size_t x = 0; x < alive.size(); ++x)
+        for (size_t y = x + 1; y < alive.size(); ++y) {
+          const size_t a = alive[x], b = alive[y];
+          const double v = S[a][b] / (W[a] * W[b]);
+          if (v > best) {
+            best = v;
+            ba = a;
+            bb = b;
+          }
+        }
+      if (k_used == 0 && best < 0.5) break;
+      for (size_t q = 0; q < A; ++q) S[ba][q] += S[bb][q];
+      for (size_t q = 0; q < A; ++q) S[q][ba] += S[q][bb];
+      W[ba] += W[bb];
+      for (size_t& t : top)
+        if (t == bb) t = ba;
+      alive.erase(std::find(alive.begin(), alive.end(), bb));
+    }
+    /* small leftovers (rare label combinations) join the closest large one */
+    if (k_used == 0 && !live && opt_.relabel_absorb_share > 0) {
+      double all = 0.0;
+      for (size_t a : alive) all += W[a];
+      std::vector<size_t> major;
+      for (size_t a : alive)
+        if (W[a] >= opt_.relabel_absorb_share * all) major.push_back(a);
+      if (!major.empty())
+        for (size_t a : alive) {
+          if (std::find(major.begin(), major.end(), a) != major.end()) continue;
+          size_t bj = major[0];
+          double bv = -1.0;
+          for (size_t mj : major) {
+            const double v = S[a][mj] / (W[a] * W[mj]);
+            if (v > bv) {
+              bv = v;
+              bj = mj;
+            }
+          }
+          for (size_t& t : top)
+            if (t == a) t = bj;
+        }
+    }
+    std::vector<size_t> ids;
+    for (size_t a = 0; a < A; ++a)
+      if (std::find(ids.begin(), ids.end(), top[a]) == ids.end()) ids.push_back(top[a]);
+    std::sort(ids.begin(), ids.end());
+    assign.assign(history_.size(), 0);
+    for (size_t i = 0; i < history_.size(); ++i)
+      assign[i] = static_cast<int32_t>(std::find(ids.begin(), ids.end(), top[atom[i]]) - ids.begin());
+    n_cl = ids.size();
+    k = k_used;
+  } else {
+    k = one(base, base_thr, &assign, &n_cl);
   }
   const std::vector<std::string> labels = label_all(assign, n_cl, k, true);
   for (size_t i = 0; i < history_.size(); ++i)
@@ -424,33 +602,169 @@ void OnlineSpeakerClusterer::ApplyRelabel(const std::vector<RelabelSegment>& seg
 
 /* ---- user feedback (docs/REALTIME_FEEDBACK.md) ---------------------------- */
 
-std::pair<int64_t, int64_t> OnlineSpeakerClusterer::PieceKey(double t0, double t1) {
-  return {std::llround(t0 * 1000.0), std::llround(t1 * 1000.0)};
-}
-
-std::string OnlineSpeakerClusterer::Resolve(const std::string& id) const {
-  std::string cur = id;
-  for (int guard = 0; guard < 64; ++guard) {
-    const auto it = merged_.find(cur);
-    if (it == merged_.end()) break;
-    cur = it->second;
-  }
-  return cur;
-}
+std::string OnlineSpeakerClusterer::Resolve(const std::string& id) const { return book_.Resolve(id); }
 
 std::vector<RelabelSegment> OnlineSpeakerClusterer::CurrentRows() const {
   std::vector<RelabelSegment> rows;
   rows.reserve(history_.size());
-  for (const auto& h : history_) rows.push_back({h.t0, h.t1, h.spk, h.current});
+  /* deferred: `to` starts as the clustering's id, ApplyDeferred decides */
+  for (const auto& h : history_) rows.push_back({h.t0, h.t1, h.spk, deferred_ ? h.cluster : h.current});
+  ApplyDeferred(&rows);
   return rows;
 }
 
 void OnlineSpeakerClusterer::ApplyUserEdits(std::vector<RelabelSegment>* rows) const {
-  if (!rows || (merged_.empty() && user_pins_.empty())) return;
-  for (auto& r : *rows) {
-    const auto it = user_pins_.find(PieceKey(r.t0, r.t1));
-    r.to = Resolve(it != user_pins_.end() ? it->second : r.to);
+  book_.ApplyUser(rows);
+  ApplyDeferred(rows);
+}
+
+/* ---- deferred speakers ------------------------------------------------------ */
+
+/* a piece's answer: the user's, else an identified voiceprint (enrolled
+ * people are known from the first minute; the user still wins) */
+const std::string* OnlineSpeakerClusterer::DeferredLabel(const HistoryItem& h) const {
+  const auto k = PieceKey(h.t0, h.t1);
+  if (const std::string* p = book_.Pinned(k, SpeakerBook::Source::kUser)) return p;
+  return book_.Pinned(k, SpeakerBook::Source::kVoiceprint);
+}
+
+OnlineSpeakerClusterer::DeferredModel OnlineSpeakerClusterer::BuildDeferred() const {
+  DeferredModel m;
+  double wsum = 0.0;
+  for (const auto& h : history_) {
+    const double w = h.t1 - h.t0;
+    if (m.mu.empty()) m.mu.assign(h.emb.size(), 0.0);
+    if (h.emb.size() != m.mu.size()) continue;
+    for (size_t i = 0; i < h.emb.size(); ++i) m.mu[i] += w * h.emb[i];
+    wsum += w;
   }
+  if (wsum <= 0.0) return m;
+  for (double& x : m.mu) x /= wsum;
+  for (const auto& h : history_) {
+    const std::string* p = DeferredLabel(h);
+    if (!p || h.emb.size() != m.mu.size()) continue;
+    const std::string who = Resolve(*p);
+    auto it = std::find_if(m.people.begin(), m.people.end(), [&](const auto& x) { return x.first == who; });
+    if (it == m.people.end()) {
+      m.people.emplace_back(who, std::vector<double>(m.mu.size(), 0.0));
+      it = m.people.end() - 1;
+    }
+    double nn = 0.0;
+    for (size_t i = 0; i < h.emb.size(); ++i) nn += (h.emb[i] - m.mu[i]) * (h.emb[i] - m.mu[i]);
+    const double w = (h.t1 - h.t0) / (std::sqrt(nn) + 1e-12);
+    for (size_t i = 0; i < h.emb.size(); ++i) it->second[i] += w * (h.emb[i] - m.mu[i]);
+  }
+  /* clusters -> people: the answered time of each cluster, by person */
+  std::map<std::string, std::map<std::string, double>> votes;
+  for (const auto& h : history_)
+    if (const std::string* p = DeferredLabel(h)) votes[Resolve(h.cluster)][Resolve(*p)] += h.t1 - h.t0;
+  for (const auto& v : votes) {
+    const auto best = std::max_element(v.second.begin(), v.second.end(),
+                                       [](const auto& a, const auto& b) { return a.second < b.second; });
+    m.cluster_person[v.first] = best->first;
+  }
+  for (auto& p : m.people) {
+    double nn = 0.0;
+    for (double x : p.second) nn += x * x;
+    nn = std::sqrt(nn) + 1e-12;
+    for (double& x : p.second) x /= nn;
+  }
+  return m;
+}
+
+std::vector<std::pair<double, std::string>> OnlineSpeakerClusterer::DeferredSims(const DeferredModel& m,
+                                                                                 const HistoryItem& h) const {
+  std::vector<std::pair<double, std::string>> sims;
+  if (h.emb.size() != m.mu.size()) return sims;
+  double nn = 0.0;
+  for (size_t i = 0; i < h.emb.size(); ++i) nn += (h.emb[i] - m.mu[i]) * (h.emb[i] - m.mu[i]);
+  nn = std::sqrt(nn) + 1e-12;
+  for (const auto& p : m.people) {
+    double d = 0.0;
+    for (size_t i = 0; i < h.emb.size(); ++i) d += (h.emb[i] - m.mu[i]) / nn * p.second[i];
+    sims.emplace_back(d, p.first);
+  }
+  std::sort(sims.begin(), sims.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+  return sims;
+}
+
+std::string OnlineSpeakerClusterer::DeferredDecide(const DeferredModel& m, const HistoryItem& h,
+                                                  const std::string* cluster) const {
+  if (const std::string* p = DeferredLabel(h)) return Resolve(*p);
+  const auto sims = DeferredSims(m, h);
+  if (!sims.empty()) {
+    if (sims.size() == 1 ? sims[0].first >= deferred_far_ + deferred_margin_
+                         : sims[0].first - sims[1].first >= deferred_margin_ && sims[0].first >= deferred_far_)
+      return sims[0].second;
+  }
+  /* the voice cluster already stands for an answered person (its id is
+   * theirs: an enrolled voiceprint, or the id the user's answer made) */
+  if (deferred_cluster_) {
+    const std::string c = Resolve(cluster ? *cluster : h.cluster);
+    const auto it = m.cluster_person.find(c);
+    if (it != m.cluster_person.end()) return it->second;
+    for (const auto& p : m.people)
+      if (p.first == c) return c;
+  }
+  return "?";
+}
+
+void OnlineSpeakerClusterer::ApplyDeferred(std::vector<RelabelSegment>* rows) const {
+  if (!deferred_ || !rows || rows->empty()) return;
+  const DeferredModel m = BuildDeferred();
+  std::map<std::pair<int64_t, int64_t>, const HistoryItem*> by_key;
+  for (const auto& h : history_) by_key[PieceKey(h.t0, h.t1)] = &h;
+  for (auto& r : *rows) {
+    const auto it = by_key.find(PieceKey(r.t0, r.t1));
+    if (it != by_key.end()) {
+      const std::string cl = r.to; /* the clustering's id after this relabel */
+      r.to = DeferredDecide(m, *it->second, &cl);
+    }
+  }
+}
+
+std::string OnlineSpeakerClusterer::LabelRequestsJson(int32_t k, double min_sec) const {
+  const DeferredModel m = BuildDeferred();
+  struct Cand {
+    const HistoryItem* h;
+    bool fresh;
+    double top, gap;
+    std::vector<std::pair<double, std::string>> sims;
+  };
+  std::vector<Cand> cands;
+  for (const auto& h : history_) {
+    if (h.t1 - h.t0 < min_sec || DeferredLabel(h)) continue;
+    Cand c{&h, false, -9.0, -9.0, DeferredSims(m, h)};
+    if (!c.sims.empty()) {
+      c.top = c.sims[0].first;
+      c.gap = c.sims.size() > 1 ? c.sims[0].first - c.sims[1].first : c.sims[0].first;
+    }
+    c.fresh = c.top < deferred_far_;
+    if (c.fresh || DeferredDecide(m, h) == "?") cands.push_back(std::move(c));
+  }
+  /* hybrid: new voices first (oldest first), then the least sure */
+  std::stable_sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) {
+    if (a.fresh != b.fresh) return a.fresh;
+    if (a.fresh) return a.h->t0 < b.h->t0;
+    return a.gap < b.gap;
+  });
+  if (k >= 0 && static_cast<int32_t>(cands.size()) > k) cands.resize(static_cast<size_t>(k));
+  std::string o = "[";
+  char buf[96];
+  for (size_t i = 0; i < cands.size(); ++i) {
+    const Cand& c = cands[i];
+    std::snprintf(buf, sizeof(buf), "{\"t0\":%.3f,\"t1\":%.3f,\"why\":\"%s\",\"candidates\":[", c.h->t0, c.h->t1,
+                  c.fresh ? "new_voice" : "uncertain");
+    o += (i ? "," : "") + std::string(buf);
+    for (size_t j = 0; j < c.sims.size() && j < 3; ++j) {
+      std::snprintf(buf, sizeof(buf), "%s{\"speaker\":\"", j ? "," : "");
+      o += buf + c.sims[j].second;
+      std::snprintf(buf, sizeof(buf), "\",\"score\":%.3f}", c.sims[j].first);
+      o += buf;
+    }
+    o += "]}";
+  }
+  return o + "]";
 }
 
 std::vector<RelabelSegment> OnlineSpeakerClusterer::MergeSpeakers(const std::string& from, const std::string& into,
@@ -466,19 +780,15 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::MergeSpeakers(const std::str
     if (err) *err = "unknown speaker: " + from;
     return {};
   }
-  merged_[a] = b;
+  book_.Merge(a, b); /* the user's pins and the name follow */
   /* the user said these are one person: keep every piece of both together
    * through later relabels (new pieces stay automatic) */
   for (auto& h : history_) {
     if (Resolve(h.current) == b) {
       h.current = b;
-      user_pins_[PieceKey(h.t0, h.t1)] = b;
+      book_.Pin(PieceKey(h.t0, h.t1), b, SpeakerBook::Source::kUser);
     }
   }
-  for (auto& p : user_pins_)
-    if (p.second == a) p.second = b;
-  if (!names_.count(b) && names_.count(a)) names_[b] = names_[a];
-  names_.erase(a);
   if (last_spk_ == a) last_spk_ = b;
   const std::vector<RelabelSegment> rows = CurrentRows();
   ApplyRelabel(rows); /* centroids from the pieces as they now stand */
@@ -507,22 +817,18 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::MoveSegment(double t0, doubl
   if (new_id) *new_id = target;
   HistoryItem& h = history_[static_cast<size_t>(best)];
   h.current = target;
-  user_pins_[PieceKey(h.t0, h.t1)] = target;
+  book_.Pin(PieceKey(h.t0, h.t1), target, SpeakerBook::Source::kUser);
   const std::vector<RelabelSegment> rows = CurrentRows();
   ApplyRelabel(rows);
   return rows;
 }
 
 void OnlineSpeakerClusterer::RenameSpeaker(const std::string& id, const std::string& name) {
-  const std::string r = Resolve(id);
-  if (r.empty()) return;
-  if (name.empty()) names_.erase(r);
-  else names_[r] = name;
+  book_.SetName(id, name);
 }
 
 std::string OnlineSpeakerClusterer::DisplayName(const std::string& id) const {
-  const auto it = names_.find(Resolve(id));
-  return it == names_.end() ? std::string() : it->second;
+  return book_.Name(id);
 }
 
 std::string OnlineSpeakerClusterer::SpeakersJson() const {

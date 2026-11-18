@@ -38,6 +38,10 @@ python -m sherpa_embed_asr.eval der --help   # 1 コマンドのオプション
 | 実音声会議（中国語・英語） | `git clone --depth 1 https://github.com/csukuangfj/sr-data .cache/eval/sr-data` → `scripts/make_real_voice_meeting.py` | `.cache/eval/sr-data`、`benchmark_out/real_voice` |
 | 句読点の学習コーパス | `python scripts/build_punct_corpus.py` | `.cache/eval/punct_data`（作業用 `.cache/eval/punct_work`） |
 
+`datasets-server.huggingface.co` に届かない環境（プロキシ）では、ReazonSpeech（`corpus fetch`）と JVNV（`fetch_jvnv_manifest.py`）は
+huggingface.co にあるデータセットの parquet から同じ行順で読む（`pip install pyarrow`。parquet は `<cache>_parquet/`、
+`.cache/eval/jvnv/parquet/` に保存）。
+
 ## 共通オプション（エンジンを動かすコマンド）
 
 | オプション | 意味 |

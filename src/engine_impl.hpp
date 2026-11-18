@@ -208,6 +208,7 @@ struct ChannelState : StreamState {
   PcmRingNative ring;
   AudioConditioner conditioner;     /* before the ring (VAD, ASR, diarization) */
   std::vector<float> conditioned;   /* push buffer, reused */
+  std::vector<float> sanitized;     /* a pushed chunk with NaN / Inf / out-of-range samples, repaired */
   /* split mode: the VAD hears its own feed (gain, extra high-pass); samples
    * from vad_fed on, not yet given to the VAD */
   bool vad_split = false;
@@ -259,6 +260,7 @@ struct Engine::Impl {
   OwnVoiceDetector gate_det;        /* the gate's own-voice decisions (after xtc) */
   std::vector<std::vector<float>> xtc_out;
 #if SHERPA_EMBED_ASR_HAS_SHERPA
+  std::string vad_model_native; /* NativeModelPath(vad_path): vad_config points into it */
   SherpaOnnxVadModelConfig vad_config{};
   float vad_buffer_sec = 30.f;
 #endif
@@ -283,6 +285,7 @@ struct Engine::Impl {
   /* hotwords: dictionary (Init) + live terms (asr_engine_set_hotwords) */
   std::string dict_hotwords;
   std::vector<std::string> live_terms, live_rejected;
+  std::map<std::string, double> learned_scores; /* strength of terms learned from edits */
   std::string live_hotwords, live_hotwords_corr; /* sherpa lines (finals / correction re-decode) */
   std::shared_ptr<const SherpaOnnxOfflineRecognizer> Asr(std::string* hotwords) {
     std::lock_guard<std::mutex> lock(asr_mu);
@@ -306,6 +309,22 @@ struct Engine::Impl {
   AsrConfig config{};
   EngineOptionsNative opt;
   std::string root, model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
+  /* language profiles (docs/MULTILINGUAL.md): another Zipformer and the
+   * post-processing set of its language; the main model is `language` */
+  struct LangModel {
+    std::string lang, dir, encoder, decoder, joiner, tokens;
+    bool sentence_case = false, period = false; /* the post-processing set */
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    std::shared_ptr<const SherpaOnnxOfflineRecognizer> rec;
+#endif
+  };
+  std::vector<LangModel> langs;
+  LangModel main_lang;
+  const LangModel& LangOf(const std::string& l) const {
+    for (const auto& x : langs)
+      if (x.lang == l) return x;
+    return main_lang;
+  }
   mutable std::mutex audio_stats_mu; /* channels' conditioner stats, for StatsSnapshot */
   float rtf_warn = 1.2f;
   SpeakerTurnMergerNative merger;

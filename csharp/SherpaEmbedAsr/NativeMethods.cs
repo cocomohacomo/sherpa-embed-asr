@@ -202,6 +202,65 @@ internal static class NativeMethods
         byte[]? addedJson,
         int addedLen);
 
+    // text core alone (docs/HOMOPHONE.md): 正文化, masked estimate, homophone choices
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr asr_text_create([MarshalAs(UnmanagedType.LPUTF8Str)] string options);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void asr_text_destroy(IntPtr text);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr asr_text_last_error(IntPtr text);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_text_normalize(
+        IntPtr text, [MarshalAs(UnmanagedType.LPUTF8Str)] string finalText, byte[]? output, int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_text_choose(
+        IntPtr text, long choiceId, [MarshalAs(UnmanagedType.LPUTF8Str)] string choice, byte[]? output, int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_text_pending(IntPtr text, byte[]? output, int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_text_final(IntPtr text, long finalId, int marked, byte[]? output, int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_text_mask_probs(
+        IntPtr text,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string left,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string options,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string right,
+        byte[]? output,
+        int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void asr_text_reset(IntPtr text);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_homophones_json(
+        AsrEngineHandle engine,
+        byte[]? output,
+        int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_choose_homophone(
+        AsrEngineHandle engine,
+        long choiceId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string text);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_homophone_evidence(
+        AsrEngineHandle engine,
+        byte[]? output,
+        int outputLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_add_homophone_evidence(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string lines);
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_hotwords_json(
         AsrEngineHandle engine,

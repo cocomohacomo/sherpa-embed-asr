@@ -101,6 +101,8 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.light_surprisal = impl_->opt.correction_ngram_surprisal;
   p.term_min_count = std::max<int32_t>(1, impl_->opt.correction_term_min_count);
   p.redecode_logprob = impl_->opt.correction_redecode_logprob;
+  p.redecode_span = impl_->opt.correction_redecode_span;
+  p.span_context = impl_->opt.correction_span_context;
   p.correction = correction;
   p.seibunka = impl_->opt.seibunka;
   p.sb.window = std::max<int32_t>(0, impl_->opt.seibunka_window);
@@ -112,6 +114,11 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.seibunka_ranker = impl_->opt.seibunka_ranker.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_ranker);
   p.seibunka_ranker_weight = impl_->opt.seibunka_ranker_weight;
   p.seibunka_single_margin = impl_->opt.seibunka_single_margin;
+  p.homophone = impl_->opt.homophone_choices;
+  p.homophone_params.confirm_prob = impl_->opt.homophone_confirm_prob;
+  p.homophone_params.auto_prob = impl_->opt.homophone_auto_prob;
+  p.homophone_params.user_bonus = impl_->opt.homophone_user_bonus;
+  p.homophone_keep_evidence = impl_->opt.homophone_keep_evidence;
   p.seibunka_keep = impl_->opt.seibunka_keep.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_keep);
   CorrectionHooks h;
   if (correction) h.redecode = [this](const std::vector<float>& a, const std::string& hw) { return Redecode(a, hw); };
@@ -140,6 +147,86 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   }
   return true;
 #endif
+}
+
+namespace {
+/* Latin / Cyrillic script languages: sentence case and a closing period */
+bool CasedLanguage(const std::string& l) {
+  static const char* kCased[] = {"en", "de", "fr", "es", "it", "pt", "nl", "sv", "da", "no", "pl", "cs", "ru", "uk"};
+  for (const char* c : kCased)
+    if (l == c) return true;
+  return false;
+}
+}  // namespace
+
+bool Engine::LoadLanguages(std::string* warn) {
+  impl_->langs.clear();
+  impl_->main_lang = Impl::LangModel{};
+  impl_->main_lang.lang = impl_->opt.language;
+  impl_->main_lang.sentence_case = impl_->main_lang.period = CasedLanguage(impl_->opt.language);
+  const std::string spec = impl_->opt.asr_languages;
+  size_t p = 0;
+  while (p < spec.size()) {
+    size_t e = spec.find(',', p);
+    if (e == std::string::npos) e = spec.size();
+    const std::string item = TrimAscii(spec.substr(p, e - p));
+    p = e + 1;
+    const size_t colon = item.find(':');
+    if (item.empty() || colon == std::string::npos) continue;
+    Impl::LangModel L;
+    L.lang = TrimAscii(item.substr(0, colon));
+    L.dir = ResolveUnder(impl_->root, TrimAscii(item.substr(colon + 1)));
+    if (L.lang.empty() || L.lang == impl_->opt.language) continue;
+    /* the files of a sherpa-onnx Zipformer folder, int8 first */
+    auto pick = [&](const std::string& part) {
+      std::string best;
+      std::error_code ec;
+      for (const auto& f : std::filesystem::directory_iterator(FsPath(L.dir), ec)) {
+        const std::string name = f.path().filename().u8string();
+        if (name.rfind(part, 0) != 0 || f.path().extension() != ".onnx") continue;
+        const bool int8 = name.find(".int8.") != std::string::npos;
+        if (best.empty() || (int8 && best.find(".int8.") == std::string::npos)) best = name;
+      }
+      return best.empty() ? std::string() : JoinPath(L.dir, best);
+    };
+    L.encoder = pick("encoder");
+    L.decoder = pick("decoder");
+    L.joiner = pick("joiner");
+    L.tokens = JoinPath(L.dir, "tokens.txt");
+    if (L.encoder.empty() || L.decoder.empty() || L.joiner.empty() || !std::filesystem::exists(FsPath(L.tokens))) {
+      SetLastError("asr_languages: no Zipformer model in " + L.dir + " (" + L.lang + ")");
+      return false;
+    }
+    /* the post-processing set: Latin-script languages get sentence case and
+     * a period; others (zh, ko, ...) only the spaces tidied */
+    L.sentence_case = L.period = CasedLanguage(L.lang);
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    SherpaOnnxOfflineRecognizerConfig c;
+    memset(&c, 0, sizeof(c));
+    const std::string enc = NativeModelPath(L.encoder), dec = NativeModelPath(L.decoder),
+                      joi = NativeModelPath(L.joiner), tok = NativeModelPath(L.tokens);
+    c.model_config.transducer.encoder = enc.c_str();
+    c.model_config.transducer.decoder = dec.c_str();
+    c.model_config.transducer.joiner = joi.c_str();
+    c.model_config.tokens = tok.c_str();
+    c.model_config.model_type = "transducer";
+    c.model_config.num_threads = impl_->asr_threads;
+    c.model_config.provider = "cpu";
+    c.decoding_method = "greedy_search";
+    c.feat_config.sample_rate = kSampleRate;
+    c.feat_config.feature_dim = 80;
+    const SherpaOnnxOfflineRecognizer* r = SherpaOnnxCreateOfflineRecognizer(&c);
+    if (!r) {
+      SetLastError("asr_languages: cannot load the " + L.lang + " model in " + L.dir);
+      return false;
+    }
+    L.rec = std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
+        r, [](const SherpaOnnxOfflineRecognizer* x) { SherpaOnnxDestroyOfflineRecognizer(x); });
+#endif
+    impl_->langs.push_back(std::move(L));
+  }
+  (void)warn;
+  return true;
 }
 
 bool Engine::WantTokens() const { return impl_->opt.llm_context || impl_->opt.correction_suggest; }
@@ -199,6 +286,13 @@ void Engine::OpenStream(int32_t first_samples) {
   if (session_epoch_unix_ <= 0.0) {
     session_epoch_unix_ = now;
     time_offset_ = 0.0;
+  } else if (restart_axis_) {
+    /* a new meeting (continuous_time): its axis from 0, its t0_unix never
+     * before the last meeting's (a file runs ahead of the wall clock) */
+    session_epoch_unix_ = std::max(now, session_epoch_unix_ + session_end_);
+    time_offset_ = 0.0;
+    session_end_ = 0.0;
+    restart_axis_ = false;
   } else {
     time_offset_ = std::max(now - session_epoch_unix_, session_end_);
   }
@@ -209,6 +303,19 @@ void Engine::StampUnix(AsrEvent* ev, double offset) const {
   if (session_epoch_unix_ <= 0.0) return;
   ev->t0_unix = session_epoch_unix_ + offset + ev->t0_sec;
   ev->t1_unix = session_epoch_unix_ + offset + ev->t1_sec;
+  const double shift = HostShift(offset);
+  ev->t0_sec += shift;
+  ev->t1_sec += shift;
+  ev->speech_t0_sec += shift;
+  ev->speech_t1_sec += shift;
+}
+
+double Engine::HostShift(double stream_offset) const {
+  return impl_ && impl_->opt.continuous_time ? stream_offset : 0.0;
+}
+
+double Engine::ToSession(double host_t) const {
+  return impl_ && impl_->opt.continuous_time ? host_t : host_t + time_offset_;
 }
 
 void Engine::SetLastError(std::string message) {
@@ -281,7 +388,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       async_ ? pool_size_ : 0, 32,
       [this](PreDecode& p) {
         p.whole.text = RunAsr(p.audio->data(), static_cast<int32_t>(p.audio->size()), &p.whole.wall, &p.whole.times,
-                              WantTokens() ? &p.whole.tokens : nullptr);
+                              WantTokens() ? &p.whole.tokens : nullptr, false, &p.whole.lang);
       },
       [this](FinalJob& job) {
         auto lock = WorkLock();
@@ -383,6 +490,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
     }
     diarizer_->SetDeferSoftCap(true); /* merge after retraction (FinalizeAudio) */
+    diarizer_->SetDeferred(impl_->opt.diarization_deferred, impl_->opt.diarization_deferred_margin,
+                           impl_->opt.diarization_deferred_far);
     /* loaded below, in parallel with the recognizer */
   } else {
     diarizer_.reset();
@@ -435,7 +544,9 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   auto try_create = [&](const std::string& provider) -> bool {
     SherpaOnnxVadModelConfig vad_config;
     memset(&vad_config, 0, sizeof(vad_config));
-    vad_config.silero_vad.model = impl_->vad_path.c_str();
+    /* kept in impl_: vad_config is stored there for the later channels */
+    impl_->vad_model_native = NativeModelPath(impl_->vad_path);
+    vad_config.silero_vad.model = impl_->vad_model_native.c_str();
     vad_config.silero_vad.threshold =
         (config.enable_diarization && impl_->opt.vad_threshold_diarization > 0.0f) ? impl_->opt.vad_threshold_diarization
                                                                                   : impl_->opt.vad_threshold;
@@ -490,6 +601,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
         impl_->recognizer, [](const SherpaOnnxOfflineRecognizer* r) { SherpaOnnxDestroyOfflineRecognizer(r); });
     impl_->recognizer = nullptr;
   }
+  if (!LoadLanguages(&warn)) return false;
   init_asr_sec_ = since(asr_t0);
   if (dia_thread.joinable()) dia_thread.join();
   if (text_thread.joinable()) text_thread.join();
@@ -640,6 +752,9 @@ EngineStats Engine::StatsSnapshot() const {
     out.seg_calls = diarizer_->SegCalls();
     out.seg_skips = diarizer_->SegSkips();
   }
+  out.language_decodes = stats_language_decodes_;
+  out.head_restores = stats_head_restores_;
+  out.input_repaired = stats_input_repaired_;
   if (correction_) {
     out.correction_pending = correction_->Pending();
     out.correction_applied = correction_->Applied();
@@ -683,6 +798,8 @@ EngineStats Engine::StatsSnapshot() const {
   out.init_asr_sec = init_asr_sec_;
   out.init_diarization_sec = init_dia_sec_;
   out.init_text_sec = init_text_sec_;
+  out.continuous_time = impl_ && impl_->opt.continuous_time ? 1 : 0;
+  out.stream_offset_sec = time_offset_;
   out.punct_model = impl_->opt.punctuation == 2 ? (impl_->punct.Loaded() ? impl_->punct.Kind() : "rule")
                     : impl_->opt.punctuation == 1 ? "rule" : "off";
   return out;

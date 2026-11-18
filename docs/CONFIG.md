@@ -89,6 +89,9 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `rtf_warn_threshold` | rtf_warn_threshold | AsrConfig.rtf_warn_threshold | `1.2` |
 | `enable_diarization` / `diarization.enabled` | enable_diarization | AsrConfig.enable_diarization | `false` |
 | `max_speakers` / `diarization.max_speakers` | max_speakers | AsrConfig.max_speakers | `0` |
+| `diarization.deferred` | — | diarization_deferred | `false` |
+| `diarization.deferred_margin` | — | diarization_deferred_margin | `0.05` |
+| `diarization.deferred_far` | — | diarization_deferred_far | `0.15` |
 | `diarization.soft_cap` | diarization_soft_cap | soft_cap | `32` |
 | `diarization.similarity_threshold` | diarization_similarity | similarity_threshold | `0.45` |
 | `diarization.sticky_similarity` | diarization_sticky_similarity | sticky_similarity | `0.3` |
@@ -102,7 +105,8 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `diarization.live_center_sticky` | diarization_live_center_sticky | live_center_sticky | `0.1` |
 | `diarization.live_center_min_pieces` | diarization_live_center_min_pieces | live_center_min_pieces | `6` |
 | `diarization.relabel_threshold` | diarization_relabel_threshold | relabel_threshold | `0.55` |
-| `diarization.relabel_micro_threshold` | diarization_relabel_micro_threshold | relabel_micro_threshold | `0.7` |
+| `diarization.relabel_consensus` | — | relabel_consensus | `false` |
+| `diarization.relabel_micro_threshold` | diarization_relabel_micro_threshold | relabel_micro_threshold | `0.75` |
 | `diarization.live_relabel_sec` | diarization_live_relabel_sec | live_relabel_sec | `30.0` |
 | `diarization.min_new_speaker_sec` | diarization_min_new_speaker_sec | min_new_speaker_sec | `2.0` |
 | `diarization.expected_speakers` | diarization_expected_speakers | expected_speakers | `0` |
@@ -161,6 +165,8 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `early_commit_quiet_rel` | early_commit_quiet_rel | early_commit_quiet_rel | `0.5` |
 | `numerals` | numerals | numerals | `digits` |
 | `punct_cut_end_threshold` | punct_cut_end_threshold | punct_cut_end_threshold | `-4.0` |
+| `punct_tidy` | — | punct_tidy | `true` |
+| `punct_tidy_threshold` | — | punct_tidy_threshold | `-6.0` |
 | `early_commit_force_factor` | early_commit_force_factor | early_commit_force_factor | `1.5` |
 | `partial_interval_sec` | partial_interval_sec | partial_interval_sec | `0.2` |
 | `partial_clock` | partial_clock | partial_clock | `wall` |
@@ -171,6 +177,13 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `asr_lead_pad_sec` | asr_lead_pad_sec | asr_lead_pad_sec | `0.3` |
 | `asr_redecode_min_cps` | — | asr_redecode_min_cps | `0.0` |
 | `asr_redecode_gap_sec` | — | asr_redecode_gap_sec | `0.0` |
+| `language` | — | language | `ja` |
+| `asr_languages` | — | asr_languages | `""` |
+| `language_route_logprob` | — | language_route_logprob | `-0.2` |
+| `language_route_margin` | — | language_route_margin | `0.08` |
+| `language_route_min_logprob` | — | language_route_min_logprob | `-0.2` |
+| `language_route_min_sec` | — | language_route_min_sec | `2.0` |
+| `asr_head_gap_sec` | — | asr_head_gap_sec | `1.2` |
 | `asr_tail_pad_sec` | asr_tail_pad_sec | asr_tail_pad_sec | `0.0` |
 | `turn_commit` | turn_commit | turn_commit | `true` |
 | `turn_commit_window_sec` | turn_commit_window_sec | turn_commit_window_sec | `1.5` |
@@ -180,6 +193,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `turn_commit_interval_sec` | turn_commit_interval_sec | turn_commit_interval_sec | `0.5` |
 | `asr_unit` | asr_unit | asr_unit | `segment` |
 | `relabel_on_flush` | relabel_on_flush | relabel_on_flush | `true` |
+| `continuous_time` | — | continuous_time | `true` |
 | `asr_split_shift_sec` | asr_split_shift_sec | asr_split_shift_sec | `0.0` |
 | `sentence_commit` | sentence_commit | sentence_commit | `false` |
 | `sentence_commit_min_sec` | sentence_commit_min_sec | sentence_commit_min_sec | `2.0` |
@@ -194,6 +208,9 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `punct_nn_model_path` | punct_nn_model_path | punct_nn_model | `configs/punct_ja_gru.bin` |
 | `dictionary_path` | dictionary_path | dictionary | `""` |
 | `hotwords_score` | hotwords_score | hotwords_score | `4.0` |
+| `hotwords.learned` | — | learned_hotwords | `adaptive` |
+| `hotwords.learned_min` | — | learned_hotword_min | `1.0` |
+| `hotwords.learned_max` | — | learned_hotword_max | `2.5` |
 | `max_active_paths` | max_active_paths | max_active_paths | `8` |
 | `debug` | debug | AsrConfig.debug | `false` |
 | `llm.context` | llm_context | llm_context | `false` |
@@ -218,6 +235,11 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `seibunka.ranker` | — | seibunka_ranker | `configs/seibunka_ranker.bin` |
 | `seibunka.ranker_weight` | — | seibunka_ranker_weight | `0.7` |
 | `seibunka.single_margin` | — | seibunka_single_margin | `5.0` |
+| `homophone.choices` | — | homophone_choices | `true` |
+| `homophone.confirm_prob` | — | homophone_confirm_prob | `0.99` |
+| `homophone.auto_prob` | — | homophone_auto_prob | `0.9` |
+| `homophone.keep_evidence` | — | homophone_keep_evidence | `true` |
+| `homophone.user_bonus` | — | homophone_user_bonus | `3.0` |
 | `text.queue_max` | — | text_queue_max | `64` |
 | `text.flush_timeout_sec` | — | flush_text_timeout_sec | `30.0` |
 | `correction.repack` | — | correction_repack | `true` |
@@ -240,6 +262,8 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `audio.notch` | — | audio_notch | `false` |
 | `correction.lm` | — | correction_lm | `ngram` |
 | `correction.ngram_surprisal` | — | correction_ngram_surprisal | `11.0` |
+| `correction.redecode_span` | — | correction_redecode_span | `false` |
+| `correction.span_context` | — | correction_span_context | `1` |
 | `correction.redecode_logprob` | — | correction_redecode_logprob | `-1.0` |
 | `correction.term_min_count` | — | correction_term_min_count | `2` |
 | `llm.reading` | llm_context_reading | — | `auto` |

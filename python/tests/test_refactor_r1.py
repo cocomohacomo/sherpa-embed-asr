@@ -44,6 +44,10 @@ def _lib() -> ctypes.CDLL:
     lib.asr_engine_push_pcm.restype = ctypes.c_int
     lib.asr_engine_push_pcm.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_float), ctypes.c_int32]
     lib.asr_engine_flush.argtypes = [ctypes.c_void_p]
+    lib.asr_engine_transcript_clear.argtypes = [ctypes.c_void_p]
+    lib.asr_engine_transcript_clear.restype = None
+    lib.asr_diarization_set_soft_cap.argtypes = [ctypes.c_void_p, ctypes.c_int32]
+    lib.asr_diarization_set_soft_cap.restype = None
     lib.asr_engine_stats_json.restype = ctypes.c_int
     lib.asr_engine_stats_json.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
     return lib
@@ -67,7 +71,7 @@ def _push(lib, h, pcm: np.ndarray) -> None:
 
 
 def _hits(lib, h) -> int:
-    buf = ctypes.create_string_buffer(1024)
+    buf = ctypes.create_string_buffer(8192)
     lib.asr_engine_stats_json(h, buf, len(buf))
     return int(json.loads(buf.value)["embed_cache_hits"])
 
@@ -116,6 +120,10 @@ class EngineTests(unittest.TestCase):
 
         def cb(_ev, _ud):
             if not seen:
+                # void calls first: their only answer is the last error
+                lib.asr_engine_transcript_clear(h)
+                seen.append(lib.asr_engine_last_error(h))
+                lib.asr_diarization_set_soft_cap(h, 3)
                 seen.append((lib.asr_engine_push_pcm(h, one, 1), lib.asr_engine_last_error(h)))
 
         keep = _CALLBACK(cb)
@@ -125,7 +133,8 @@ class EngineTests(unittest.TestCase):
             pcm, _sr = read_wav(REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs/1.wav")
             _push(lib, h, pcm)
             self.assertTrue(seen, "no event")
-            rc, err = seen[0]
+            self.assertIn(b"event callback", seen[0])  # transcript_clear rejected too
+            rc, err = seen[1]
             self.assertEqual(rc, -1)
             self.assertIn(b"event callback", err)
         finally:

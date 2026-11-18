@@ -36,6 +36,9 @@ class MergedTurn:
     # the engine's id of the speaker (what speaker corrections are sent with);
     # ``speaker`` is what the screen shows (compacted number or a name)
     engine_speaker: str | None = None
+    # another language's model wrote it ("" = the main, Japanese); a change
+    # of language starts a new turn (docs/MULTILINGUAL.md)
+    language: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -62,9 +65,11 @@ class SpeakerTurnMerger:
             "speech_t1": segment.speech_t1,
             "raw_text": segment.raw_text if segment.raw_text is not None else segment.text,
             "suggestions": list(segment.suggestions),
+            "choices": list(getattr(segment, "choices", None) or []),
             "corrected": bool(segment.corrected),
             "engine_speaker": segment.engine_speaker,
             "edited": bool(getattr(segment, "edited", False)),
+            "language": str(getattr(segment, "language", "") or ""),
         }
         same_speaker = bool(self.turns) and self.turns[-1].speaker == spk
         if spk is None and not self.options.merge_unknown:
@@ -76,11 +81,13 @@ class SpeakerTurnMerger:
         length_ok = bool(self.turns) and (
             limit <= 0 or (segment.end - self.turns[-1].start) <= limit
         )
-        if same_speaker and gap_ok and length_ok:
+        same_language = bool(self.turns) and self.turns[-1].language == part["language"]
+        if same_speaker and gap_ok and length_ok and same_language:
             last = self.turns[-1]
             last.end = segment.end
-            last.text = (last.text + segment.text).strip()
-            last.raw_text = (last.raw_text + part["raw_text"]).strip()
+            sep = " " if part["language"] else ""  # words of other languages are spaced
+            last.text = (last.text + sep + segment.text).strip()
+            last.raw_text = (last.raw_text + sep + part["raw_text"]).strip()
             last.suggestions.extend(part["suggestions"])
             last.corrected = last.corrected or part["corrected"]
             last.parts.append(part)
@@ -101,6 +108,7 @@ class SpeakerTurnMerger:
                 suggestions=list(part["suggestions"]),
                 corrected=part["corrected"],
                 engine_speaker=segment.engine_speaker,
+                language=part["language"],
             )
         )
         self.open_index = len(self.turns) - 1

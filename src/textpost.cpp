@@ -750,6 +750,10 @@ const char32_t* const kNumIdioms[] = {
     U"均一",
     U"単一",
     U"七夕",
+    U"二日酔い",
+    U"四半期",
+    U"四半世紀",
+    U"一点張り",
 };
 
 int NumDigit(char32_t c) {
@@ -852,8 +856,10 @@ std::string ConvertNumerals(const std::string& text) {
   if (s.empty()) return text;
   std::vector<std::pair<size_t, size_t>> prot;
   for (size_t i = 0; i < s.size(); ++i) {
+    /* 三十分: a number, not the idiom 十分 (an idiom that starts with a place value) */
+    const bool in_number = i > 0 && NumChar(s[i - 1]) && NumSmall(s[i]) > 0;
     for (const char32_t* w : kNumIdioms) {
-      if (StartsWith(s, i, w)) {
+      if (!in_number && StartsWith(s, i, w)) {
         prot.emplace_back(i, i + WLen(w));
         i += WLen(w) - 1;
         break;
@@ -882,7 +888,7 @@ std::string ConvertNumerals(const std::string& text) {
     size_t b = i;
     while (b < s.size() && NumChar(s[b])) ++b;
     size_t dot = std::u32string::npos;
-    if (b + 1 < s.size() && s[b] == U'点' && NumChar(s[b + 1])) {
+    if (b + 1 < s.size() && (s[b] == U'点' || s[b] == U'．' || s[b] == U'.') && NumChar(s[b + 1])) {
       dot = b;
       b += 1;
       while (b < s.size() && NumChar(s[b])) ++b;

@@ -24,6 +24,9 @@
 #include "secure_store.hpp"
 #include "oed/store.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
+#include "sherpa_embed_asr/term_learner.hpp"
+#include "sherpa_embed_asr/punct_tidy.hpp"
+#include "sherpa_embed_asr/homophone.hpp"
 #include "stream_cuts.hpp"
 #include "sherpa_embed_asr/audio_conditioning.hpp"
 #include "sherpa_embed_asr/correction.hpp"
@@ -393,6 +396,96 @@ static void TestTermsFromEdit() {
   CHECK(TermsFromEdit("あ", "字") == V{});                               /* one character: no term */
 }
 
+/* Homophone choices (docs/HOMOPHONE.md), without an n-gram: options are
+ * equally likely, so the mechanics show — pending points, the user's pick,
+ * positions after a replacement, evidence deciding the rest. */
+static void TestHomophoneSession() {
+  using namespace sherpa_embed_asr;
+  HomophoneSession h;
+  HomophoneParams hp;
+  h.Init(nullptr, hp);
+  auto final_of = [](const std::string& text, size_t at, size_t len, const std::string& cur) {
+    SeibunkaOutput s;
+    s.text = text;
+    s.choices.push_back({at, len, "げんか", cur, {"原価", "喧嘩"}});
+    return s;
+  };
+  SeibunkaOutput two = final_of("げんかとげんかの話", 0, 3, "げんか");
+  two.choices.push_back({4, 3, "げんか", "げんか", {"原価", "喧嘩"}});
+  CHECK(h.AddFinal(1, two) == "げんかとげんかの話");
+  CHECK(h.AddFinal(2, final_of("またげんかした", 2, 3, "げんか")) == "またげんかした");
+  CHECK(h.Pending().size() == 3);
+  CHECK(h.Marked(2) == "また[げんか/原価/喧嘩/other]した");
+  /* one kana-vs-one-spelling point is not a homophone: never pending */
+  SeibunkaOutput style;
+  style.text = "おいしくできた";
+  style.choices.push_back({0, 4, "おいしく", "おいしく", {"美味しく"}});
+  h.AddFinal(3, style);
+  CHECK(h.Pending().size() == 3);
+  std::string err;
+  /* the pick: its final changes, the later point of the same final moves with it */
+  auto ups = h.Choose(h.Pending()[0].id, "喧嘩", &err);
+  CHECK(!ups.empty() && ups[0].by_user && ups[0].final_id == 1);
+  /* without an n-gram one pick (3 nats: 20 : 1 : 1 → 0.91) already decides the rest */
+  CHECK(h.Text(1) == "喧嘩と喧嘩の話");
+  CHECK(h.Text(2) == "また喧嘩した");
+  CHECK(h.Pending().empty());
+  CHECK(ups.size() == 2 && !ups[1].by_user && ups[1].before == "またげんかした");
+  CHECK(h.Choose(999, "喧嘩", &err).empty() && !err.empty());
+  CHECK(h.AddFinal(4, final_of("げんかはやめよう", 0, 3, "げんか")) == "喧嘩はやめよう"); /* later finals start from the evidence */
+  h.Clear();
+  CHECK(h.AddFinal(5, final_of("げんかはやめよう", 0, 3, "げんか")) == "げんかはやめよう");
+}
+
+/* Symbols kept around the punctuation model; wrong commas out (docs/POSTPROCESS.md). */
+static void TestPunctTidy() {
+  using namespace sherpa_embed_asr;
+  /* caption brackets go with their times; ⁉ is kept as ？ */
+  PunctInput in = PreparePunctInput("［射抜け］", {0.f, 0.1f, 0.2f, 0.3f, 0.4f});
+  CHECK(in.text == "射抜け" && in.times.size() == 3 && in.times[0] == 0.1f);
+  in = PreparePunctInput("ですか⁉すごい", {0, 1, 2, 3, 4, 5, 6});
+  CHECK(in.text == "ですかすごい" && in.times.size() == 6 && in.kept.size() == 1);
+  CHECK(RestoreKeptMarks("ですか、すごい。", in.kept) == "ですか？すごい。");
+  /* a decimal point and a middle dot come back; the model's mark there gives way */
+  in = PreparePunctInput("一．五センチ", {});
+  CHECK(RestoreKeptMarks("一、五センチ", in.kept) == "一．五センチ");
+  in = PreparePunctInput("東京・府中市", {});
+  CHECK(RestoreKeptMarks("東京府中市。", in.kept) == "東京・府中市。");
+  CHECK(ConvertNumerals("厚さ一．五cm") == "厚さ1.5cm");
+  CHECK(ConvertNumerals("三十分後に十分注意") == "30分後に十分注意"); /* 十分 the idiom only on its own */
+  CHECK(ConvertNumerals("二日酔いの第一四半期") == "二日酔いの第一四半期");
+  /* rules without the n-gram */
+  CHECK(TidyMarks("合体が始まり、ます。", nullptr, -6) == "合体が始まります。");
+  CHECK(TidyMarks("似たような、訪問があった", nullptr, -6) == "似たような訪問があった");
+  CHECK(TidyMarks("瞬間、異臭がして", nullptr, -6) == "瞬間、異臭がして");
+  CHECK(TidyMarks("伝説は知っていましたが。", nullptr, -6) == "伝説は知っていましたが、");
+  CHECK(TidyMarks("本当に嫌だ。", nullptr, -6) == "本当に嫌だ。");
+  CHECK(TidyMarks("私たちは同僚、なんだろ", nullptr, -6) == "私たちは同僚なんだろ");
+}
+
+/* Learned hotwords (docs/SPEAKER_HOTWORD_PLAN.md §5): the word the edit
+ * introduced, grown to the dictionary word, with what the recognizer wrote. */
+static void TestLearnTerms() {
+  using namespace sherpa_embed_asr;
+  const std::string path = (std::filesystem::temp_directory_path() / "sea_kk_test.tsv").string();
+  {
+    std::ofstream f(path);
+    f << "すばらしい\t素晴らしい:3000\n" << "らくせき\t落石:5000\n";
+  }
+  KanaKanjiDict dict;
+  CHECK(dict.Load(path));
+  TermLearnerParams tp;
+  auto t = LearnTermsFromEdit("すばらしい作品だ", "素晴らしい作品だ", &dict, nullptr, tp);
+  CHECK(t.size() == 1 && t[0].term == "素晴らしい" && t[0].completed && t[0].heard == "すばらしい");
+  CHECK(t[0].score == tp.score_max); /* no n-gram: the cap */
+  t = LearnTermsFromEdit("屋根からの落雪に注意", "屋根からの落石に注意", &dict, nullptr, tp);
+  CHECK(t.size() == 1 && t[0].term == "落石" && !t[0].completed && t[0].heard == "落雪");
+  t = LearnTermsFromEdit("すばらしい作品だ", "素晴らしい作品だ", nullptr, nullptr, tp); /* no table: the run */
+  CHECK(t.size() == 1 && t[0].term == "素晴");
+  CHECK(LearnTermsFromEdit("そうですね。", "そうですよね、", &dict, nullptr, tp).empty());
+  std::filesystem::remove(path);
+}
+
 /* The canceller keeps the time axis: with nothing to learn (no channel ever
  * carries a speaker above its floor) the output is the input, sample for
  * sample, also across odd push sizes and the flush. */
@@ -584,6 +677,9 @@ int main() {
   TestSecureStore();
   TestConditioningSplit();
   TestTermsFromEdit();
+  TestLearnTerms();
+  TestPunctTidy();
+  TestHomophoneSession();
   TestCrosstalkAlignment();
   TestTermGraph();
   TestSeibunkaRules();

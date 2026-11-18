@@ -243,6 +243,17 @@ std::vector<KanaKanjiDict::Entry> KanaKanjiDict::Find(const std::u32string& read
   return out;
 }
 
+std::vector<KanaKanjiDict::Entry> KanaKanjiDict::FindAll(const std::u32string& reading) const {
+  std::vector<Entry> out;
+  const Reading* r = FindReading(U32ToUtf8(reading));
+  if (!r) return out;
+  for (uint32_t i = r->first; i < r->first + r->count; ++i) {
+    const Spelling& e = entries_[i];
+    out.push_back(Entry{Utf8ToU32(blob_.substr(e.text.off, e.text.len)), e.cost});
+  }
+  return out;
+}
+
 bool KanaKanjiDict::IsWord(const std::u32string& reading) const {
   const Reading* r = FindReading(U32ToUtf8(reading));
   return r && r->word;
@@ -368,12 +379,18 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm) {
           if (b - a >= 3 && dict_->IsWord(text.substr(a, b - a))) return true;
       return false;
     };
+    std::vector<std::pair<SeibunkaChoice, std::u32string>> choices32;
     size_t i = 0;
     while (i < text.size() && tried < p_.max_spans) {
       struct Best {
         double gain;
         std::u32string src, dst;
+        bool compound = false; /* the rest of a compound with the kanji before it */
+        std::vector<std::u32string> cands;
       };
+      /* a span whose winner was not clear (ambiguity): the user may choose */
+      std::u32string amb_src;
+      std::vector<std::u32string> amb_cands;
       bool found = false;
       bool known_longer = false; /* a longer word starts here: not a prefix of it (つき|あう) */
       Best best{0.0, {}, {}};
@@ -386,7 +403,26 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm) {
         if (p_.word_bounds && dict_->IsWord(src)) known_longer = true;
         if (KeepKana(src) || (p_.word_bounds && crosses(i, L))) continue;
         std::vector<std::u32string> cands;
-        {
+        /* morphology: kana right after kanji is often the rest of a compound
+         * (夫婦げんか: げんか is 喧嘩 only inside 夫婦喧嘩, alone it is 原価).
+         * The kanji's reading + the span looked up as one word gives the
+         * compound's own spelling; when one exists, only it is a candidate. */
+        std::vector<std::u32string> compound;
+        if (i > 0 && IsKanji(text[i - 1])) {
+          size_t k0 = i;
+          while (k0 > 0 && IsKanji(text[k0 - 1]) && i - k0 < 4) --k0;
+          for (size_t k = k0; k < i && compound.empty(); ++k) { /* longest kanji run first */
+            const std::u32string head = text.substr(k, i - k);
+            std::u32string head_reading;
+            if (!dict_->ReadingOf(head, &head_reading)) continue;
+            for (const auto& en : dict_->Find(head_reading + src))
+              if (en.surface.size() > head.size() && en.surface.compare(0, head.size(), head) == 0)
+                compound.push_back(en.surface.substr(head.size()));
+          }
+        }
+        if (!compound.empty()) {
+          cands = compound;
+        } else {
           /* common words only: a rare reading match is usually a piece of
            * another word or a grammatical sequence (cost: Mozc, lower = commoner) */
           const std::vector<KanaKanjiDict::Entry> e = dict_->Find(src);
@@ -427,33 +463,65 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm) {
           const bool single = kanji == 1 && dst.size() <= 2 && p_.single_margin >= 0.0;
           const double need = in_window ? 0.0 : single ? p_.single_margin : p_.margin;
           if (g >= need && (!found || g > best.gain)) {
-            best = Best{g, src, dst};
+            best = Best{g, src, dst, !compound.empty(), cands};
             found = true;
           }
         }
         if (found && gains.size() > 1 && !(sit != seen.end() && sit->second.count(best.dst))) {
           std::sort(gains.begin(), gains.end());
-          if (best.gain - gains[gains.size() - 2] < p_.ambiguity) found = false; /* no clear winner */
+          if (best.gain - gains[gains.size() - 2] < p_.ambiguity) {
+            found = false; /* no clear winner */
+            if (amb_src.empty()) {
+              amb_src = src;
+              amb_cands = cands;
+            }
+          }
         }
         if (found) break;
       }
+      auto choice = [&](size_t at, const std::u32string& reading, const std::u32string& current,
+                        const std::vector<std::u32string>& cands) {
+        SeibunkaChoice c;
+        c.at = at;
+        c.len = current.size();
+        c.reading = U32ToUtf8(reading);
+        c.current = U32ToUtf8(current);
+        for (const auto& w : cands) c.options.push_back(U32ToUtf8(w));
+        /* every spelling of the reading, also the ones the stage does not
+         * convert to (kept in kana by convention): the user may mean them */
+        for (const auto& en : dict_->FindAll(reading)) {
+          const std::string w = U32ToUtf8(en.surface);
+          if (std::find(c.options.begin(), c.options.end(), w) == c.options.end()) c.options.push_back(w);
+        }
+        choices32.push_back({std::move(c), current});
+      };
       if (!found) {
+        if (!amb_src.empty()) choice(i, amb_src, amb_src, amb_cands);
         ++i;
         continue;
       }
       const std::vector<KanaKanjiDict::Entry> e = dict_->Find(best.src);
-      const bool dominant = !e.empty() && e.front().surface == best.dst;
+      const bool dominant = best.compound || (!e.empty() && e.front().surface == best.dst);
       const auto sit = seen.find(best.src);
       const bool in_window = sit != seen.end() && sit->second.count(best.dst);
       if (!dominant && !in_window) {
         /* LFM prefers a rarer spelling (ひきょう -> 秘境): the user decides */
         out.suggestions.push_back({U32ToUtf8(best.src), U32ToUtf8(best.dst), best.gain});
+        choice(i, best.src, best.src, best.cands);
         i += best.src.size();
         continue;
       }
       out.applied.push_back({U32ToUtf8(best.src), U32ToUtf8(best.dst), best.gain});
       text = text.substr(0, i) + best.dst + text.substr(i + best.src.size());
+      choice(i, best.src, best.dst, best.cands);
       i += best.dst.size();
+    }
+    /* a later conversion may have overlapped a span left in kana: keep the valid ones */
+    size_t last_end = 0;
+    for (auto& c : choices32) {
+      if (c.first.at < last_end || text.compare(c.first.at, c.second.size(), c.second) != 0) continue;
+      last_end = c.first.at + c.second.size();
+      out.choices.push_back(std::move(c.first));
     }
     text8 = U32ToUtf8(text);
   }

@@ -55,7 +55,7 @@ R0 と R1 を実施した。R2 以降（`Engine` の分割など）は挙動不�
 | ENGINE.md | C# に `SetOptions` / `StatsJson` |
 | テスト | `python/tests/test_refactor_r1.py`、`benchmark/tests/conftest.py`（環境変数の復元） |
 
-未着手: B13（Reset 後のタイムライン仕様）と B14（trunk のスレッド安全性。TSan では問題なし）は仕様判断として残す。
+B13（Reset 後のタイムライン仕様）と B14（trunk のスレッド安全性）は 2026-11-13 に推奨方式で実施した: B13 は Reset で時刻を続け、新しい会議は `reset_diarization` だけが始める（`continuous_time`、[ENGINE.md](ENGINE.md)「時刻の軸」）。B14 は共有トランクを 4 スレッドから同時に呼ぶストレスを TSan で確認し nightly に追加（[REFACTOR_REPORT.md](REFACTOR_REPORT.md) 5 巡目）。
 
 ---
 
@@ -204,6 +204,7 @@ Engine (façade: ABI 状態, last_error, callback 登録)
 ## 5. 次のリファクタ候補（Cursor 執筆の Phase ドキュメントの残課題を統合）
 
 > 1〜3・5 と R2〜R5 は実施済み。改善・悪化の判定は [REFACTOR_REPORT.md](REFACTOR_REPORT.md)。
+> 4 は 2026-11-13 に再測定した: meet00 の差は再現するが、会議全体ではトランクと単体 CAM++ のどちらも一貫して良くはならず RTF も同じなので既定は変えない。6 は未着手（同性話者の統合、meet02 の DER 0.29 の原因。REFACTOR_REPORT 4 巡目）。
 
 R0 / R1 の後、残りを次の順で進める。Phase 21〜25 の「残課題」「次段」と `ENGINE.md` の「未対応」を出典として併記する。
 
@@ -211,6 +212,7 @@ R0 / R1 の後、残りを次の順で進める。Phase 21〜25 の「残課題�
 |---|---|---|---|---|
 | 1 | **R2: `EventSink` / `Finalizer` 分離** | 保守性 | 本書 R2、PHASE25 §5 | Phase 25α の `correction_suggest` は `EmitFinal` に段を足す。先に分けないと 1 関数がさらに肥大化する |
 | 2 | **C++ の確定プール（複数ワーカー）** | 速度 | PHASE24 残課題、ENGINE.md 未対応 | C++ の確定ワーカーは 1 本。Python の `parallel_workers` > 1 相当で e2e RTF をさらに下げられる。R3（話者分離器の所有スレッド明確化）が前提 |
+|  | → 2026-11-16 確認: 実装済み（`FinalizeQueue` の ASR プール `parallel_workers`、既定 3。話者付けと出力は発話順に 1 本）。ファイル処理で最初の途中表示は 0.11 秒・最初の確定は 0.24 秒（2 コアに制限して 0.45 / 0.71 秒、290 秒の会議・話者分離あり）。待ちはエンジンの外（送信・表示の間隔）にある | | | |
 | 3 | **R3: 話者分離器のスレッド所有** | 正しさ | 本書 R3 | 2 の前提。現在は `EmbedCache` のロックで安全だが、FindTurnCut を確定側へ移すと push スレッドがさらに軽くなる |
 | 4 | **trunk share の meet00 DER を host 並みに** | 精度 | PHASE24 残課題、PHASE21 次段 | 境界クロップ（cos≈0.97）の影響。trunk 既定化で時間加重 DER が +0.020 |
 | 5 | **R4: オプション表の単一ソース化** | 保守性 | 本書 R4 | 今回 `ParseNumber` で厳密化したが、分岐の連鎖は残っている |

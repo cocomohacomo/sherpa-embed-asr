@@ -111,7 +111,7 @@ jobs:
           cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" \
             -DCMAKE_CXX_FLAGS="-fsanitize=thread -g -O1" -DCMAKE_C_FLAGS="-fsanitize=thread" \
             -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread
-          cmake --build build-tsan --parallel --target asr_events_jsonl
+          cmake --build build-tsan --parallel --target asr_events_jsonl campplus_trunk_smoke
 
       - name: Back-to-back speech input (turn-cut search runs only on long VAD segments)
         run: |
@@ -141,6 +141,20 @@ jobs:
             grep -A30 "WARNING: ThreadSanitizer: data race" tsan.log | head -200
             exit 1
           fi
+
+      - name: Shared-trunk embedder called from 4 threads at once under TSan (B14)
+        run: |
+          export TSAN_OPTIONS="suppressions=$PWD/.github/tsan.supp report_signal_unsafe=0 halt_on_error=0"
+          set +e
+          ./build-tsan/campplus_trunk_smoke --threads 4 2> tsan-trunk.log
+          rc=$?
+          set -e
+          cat tsan-trunk.log >> tsan.log
+          if grep -q "WARNING: ThreadSanitizer" tsan-trunk.log; then
+            grep -A30 "WARNING: ThreadSanitizer" tsan-trunk.log | head -200
+            exit 1
+          fi
+          test $rc -eq 0
 
       - name: Upload TSan log
         if: always()

@@ -21,7 +21,7 @@ from concurrent.futures import Future
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from whisper_diarization_suite.audio.level import LevelMeter
 from whisper_diarization_suite.benchmark.requirements import evaluate_requirements
@@ -133,6 +133,43 @@ def _stages(times: StageTimes) -> dict[str, float]:
     return data
 
 
+class _VersionedRows:
+    """A list of row dicts sent as changes (the bench's transcript, poll by poll).
+
+    ``update`` compares the rows as they are now with the last ones; a row
+    that is new or different gets the next version. ``patch(since)`` gives
+    the rows changed after ``since`` with their index, and the length (rows
+    past it are gone). The page keeps its copy and applies the patch: a
+    poll of a long meeting carries the new and the edited lines only, not
+    the whole transcript (2.5 MB for an hour, four times a second)."""
+
+    def __init__(self) -> None:
+        self.rows: list[dict[str, Any]] = []
+        self.vers: list[int] = []
+        self.ver = 0
+
+    def update(self, rows: list[dict[str, Any]]) -> None:
+        for i, row in enumerate(rows):
+            if i < len(self.rows):
+                if self.rows[i] != row:
+                    self.ver += 1
+                    self.rows[i], self.vers[i] = row, self.ver
+            else:
+                self.ver += 1
+                self.rows.append(row)
+                self.vers.append(self.ver)
+        if len(rows) < len(self.rows):
+            self.ver += 1
+            del self.rows[len(rows):]
+            del self.vers[len(rows):]
+
+    def patch(self, since: int) -> dict[str, Any]:
+        if since > self.ver:
+            since = 0  # the page holds another job's rows
+        return {"ver": self.ver, "len": len(self.rows),
+                "rows": [[i, r] for i, (r, v) in enumerate(zip(self.rows, self.vers)) if v > since]}
+
+
 @dataclass
 class _FileJob:
     name: str
@@ -150,6 +187,10 @@ class _FileJob:
     controllable: bool = False
     position: float = 0.0
     duration: float = 0.0
+    # the transcript as changes for the page (``state(have=...)``)
+    uid: str = field(default_factory=lambda: os.urandom(6).hex())
+    seg_rows: _VersionedRows = field(default_factory=_VersionedRows)
+    turn_rows: _VersionedRows = field(default_factory=_VersionedRows)
 
 
 @dataclass
@@ -219,6 +260,13 @@ class EngineHost:
         self._stream_factory = stream_factory
         # None ならマイク（LiveTranscriber が開く）。テストでは偽の音源を渡す。
         self._live_stream_factory = live_stream_factory
+        if live_stream_factory is None and os.environ.get("ASR_BENCH_LIVE_WAV"):
+            # checks without a microphone: the live tab plays this WAV in real time
+            from whisper_diarization_suite.audio.capture import WavFileStream
+
+            wav = os.environ["ASR_BENCH_LIVE_WAV"]
+            speed = float(os.environ.get("ASR_BENCH_LIVE_SPEED", "1") or 1)
+            self._live_stream_factory = lambda device: WavFileStream(wav, speed)
         self._system_info = system_info
         self._idle_stop_seconds = idle_stop_seconds
         self._sample_rate = sample_rate
@@ -304,6 +352,10 @@ class EngineHost:
         if cached is not None and not refresh:
             return cached
         info = dict(self._system_info())
+        if os.environ.get("ASR_BENCH_LIVE_WAV"):  # the WAV plays as the microphone (checks)
+            wav = os.path.basename(os.environ["ASR_BENCH_LIVE_WAV"])
+            info["audio"] = {"available": True, "devices": [{"index": 0, "name": f"WAV: {wav}", "channels": 1,
+                                                            "is_default": True}]}
         info["requirements"] = evaluate_requirements(info)
         with self._lock:
             self._system = info
@@ -501,7 +553,8 @@ class EngineHost:
         """正文化などテキスト処理の ON / OFF を変えてエンジンを読み直す。"""
         if not self.text_options_switchable:
             raise BusyError("このエンジンはテキスト処理の切り替えに対応していません。")
-        keys = ("seibunka", "correction", "session_terms", "deletion_guard", "input_mode")
+        keys = ("seibunka", "correction", "session_terms", "deletion_guard", "other_languages", "speaker_ask",
+                "input_mode")
         with self._lock:
             self._refuse_if_transcribing()
             if self._switching or (self._loading is not None and not self._loading.done()):
@@ -514,7 +567,8 @@ class EngineHost:
             device = self._device
         self._save_settings(text_options=current)
         labels = {"seibunka": "正文化", "correction": "文脈補正", "session_terms": "語の再投入",
-                  "deletion_guard": "欠落ガード", "input_mode": "複数チャンネル"}
+                  "deletion_guard": "欠落ガード", "other_languages": "他の言語", "speaker_ask": "話者の問い合わせ",
+                  "input_mode": "複数チャンネル"}
         modes = {"auto": "自動", "mix": "混合", "separate": "話者ごとのマイク", "array": "近いマイクの音源分離"}
         summary = "・".join(f"{labels[k]} {modes.get(str(v), v) if k == 'input_mode' else ('ON' if v else 'OFF')}"
                            for k, v in current.items() if k in labels)
@@ -970,6 +1024,18 @@ class EngineHost:
     def move_segment(self, t0: float, t1: float, into_id: str | None) -> dict[str, Any]:
         return self._feedback("move_segment", t0, t1, into_id or None)
 
+    def speaker_requests(self) -> dict[str, Any]:
+        """「話者を聞いて決める」: the engine's next question (none when off)."""
+        pipeline = self._pipeline
+        fn = getattr(pipeline, "label_requests", None) if pipeline is not None and pipeline.ready else None
+        on = bool((getattr(pipeline, "text_options", None) or self._text_options or {}).get("speaker_ask"))
+        return {"on": on, "requests": fn(1) if callable(fn) and on else []}
+
+    def answer_speaker(self, t0: float, t1: float, into_id: str | None, name: str = "") -> dict[str, Any]:
+        if not into_id and not name.strip():
+            raise ValueError("新しい人の名前を入れてください。")
+        return self._feedback("answer_speaker", t0, t1, into_id or None, name)
+
     def edit_final(self, t0: float, t1: float, text: str, learn: bool = True) -> dict[str, Any]:
         if not str(text or "").strip():
             raise ValueError("空の文にはできません。")
@@ -979,6 +1045,13 @@ class EngineHost:
         if learn:
             self._save_hotwords(self._pipeline)
         return result
+
+    def choose_homophone(self, choice_id: int, text: str) -> dict[str, Any]:
+        if not str(text or "").strip():
+            raise ValueError("空の表記は選べません。")
+        if len(str(text)) > 64:
+            raise ValueError("表記が長すぎます。")
+        return self._feedback("choose_homophone", int(choice_id), str(text))
 
     def hotwords(self) -> dict[str, Any]:
         pipeline = self._pipeline
@@ -1398,6 +1471,9 @@ class EngineHost:
             # screen then fetches the transcript again from the start.
             "relabel_rev": 0 if pipeline is None else int(getattr(pipeline, "relabel_rev", 0) or 0),
             "lag_seconds": None if pipeline is None else round(pipeline.realtime_lag_seconds, 1),
+            # the text still being heard (paced on the page)
+            "partial": (pipeline.live_partial() if pipeline is not None and live.state == "running"
+                        and callable(getattr(pipeline, "live_partial", None)) else None),
             "shedding_level": None if pipeline is None else pipeline.shedding_level,
             "max_lag_seconds": round(live.max_lag, 1),
             "level": level,
@@ -1509,7 +1585,10 @@ class EngineHost:
         live_run = self._live is not None and self._live.state in ("running", "stopping")
         return file_run or live_run
 
-    def state(self) -> dict[str, Any]:
+    def state(self, have: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+        """``have`` = the page's copy of the file transcript ({"job", "segments",
+        "turns"} versions): the transcript then comes as changes since them
+        (``file.transcript``), not in full."""
         self.touch()
         with self._lock:
             pipeline = self._pipeline
@@ -1547,7 +1626,7 @@ class EngineHost:
                     else getattr(pipeline, "engine_kind", None),
                 },
                 "busy": busy,
-                "file": None if file_job is None else self._file_state(file_job),
+                "file": None if file_job is None else self._file_state(file_job, have),
                 "events": list(self._events[-50:]),
                 "loads": [dict(load) for load in self._loads],
                 "runs": [_run_summary(run) for run in self._runs],
@@ -1561,7 +1640,7 @@ class EngineHost:
         payload["engine"]["voiceprint_state"] = self._voiceprint_from_pipeline()
         return payload
 
-    def _file_state(self, job: _FileJob) -> dict[str, Any]:
+    def _file_state(self, job: _FileJob, have: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
         data: dict[str, Any] = {
             "name": job.name,
             "state": job.state,
@@ -1573,27 +1652,41 @@ class EngineHost:
             "position_seconds": round(job.position, 1),
             "duration_seconds": round(job.duration, 1),
         }
-        if job.run is not None:
-            data["result"] = job.run
         # Live preview of committed finals + current partial (also useful mid-run).
         segs = list(job.segments)
-        data["segments"] = [segment.to_dict() for segment in segs]
-        data["partial_text"] = job.partial_text
-        if job.partial_text:
-            data["partial"] = {
-                "text": job.partial_text,
-                "t0": job.partial_t0,
-                "t1": job.partial_t1,
-            }
+        run = job.run
+        if run is not None:
+            seg_rows, turn_rows = list(run.get("segments") or []), list(run.get("turns") or [])
         else:
-            data["partial"] = None
-        committed = "".join(s.text for s in segs)
-        data["text"] = committed + (job.partial_text or "")
-        if job.state == "running":
-            turns, _stable = _live_turns(segs, self._turn_options, running=True)
-            data["turns"] = _turn_dicts(turns)
-        elif job.run is None:
-            data["turns"] = _turn_dicts(merge_speaker_turns(segs, self._turn_options))
+            seg_rows = [segment.to_dict() for segment in segs]
+            if job.state == "running":
+                turns, _stable = _live_turns(segs, self._turn_options, running=True)
+                turn_rows = _turn_dicts(turns)
+            else:
+                turn_rows = _turn_dicts(merge_speaker_turns(segs, self._turn_options))
+        data["partial_text"] = job.partial_text
+        data["partial"] = ({"text": job.partial_text, "t0": job.partial_t0, "t1": job.partial_t1}
+                           if job.partial_text else None)
+        if have is not None:
+            # the changes since the page's copy (the page rebuilds the lists)
+            mine = str(have.get("job") or "") == job.uid
+            job.seg_rows.update(seg_rows)
+            job.turn_rows.update(turn_rows)
+            data["transcript"] = {
+                "job": job.uid,
+                "segments": job.seg_rows.patch(int(have.get("segments") or 0) if mine else 0),
+                "turns": job.turn_rows.patch(int(have.get("turns") or 0) if mine else 0),
+            }
+            if run is not None:
+                data["result"] = {k: v for k, v in run.items() if k not in ("segments", "turns", "text")}
+            return data
+        # the whole transcript (pages and tools that do not send ``have``)
+        if run is not None:
+            data["result"] = run
+        data["segments"] = [segment.to_dict() for segment in segs]
+        data["text"] = "".join(s.text for s in segs) + (job.partial_text or "")
+        if run is None:
+            data["turns"] = turn_rows
         return data
 
     def _diagnostic(self, item: Diagnostic) -> None:

@@ -23,6 +23,7 @@
 #ifndef SHERPA_EMBED_ASR_CORRECTION_HPP_
 #define SHERPA_EMBED_ASR_CORRECTION_HPP_
 
+#include <map>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -38,6 +39,7 @@
 #include "sherpa_embed_asr/decoded.hpp"
 #include "sherpa_embed_asr/lfm_scorer.hpp"
 #include "sherpa_embed_asr/ngram_scorer.hpp"
+#include "sherpa_embed_asr/homophone.hpp"
 #include "sherpa_embed_asr/seibunka.hpp"
 #include "sherpa_embed_asr/seibunka_ranker.hpp"
 #include "sherpa_embed_asr/term_graph.hpp"
@@ -107,6 +109,8 @@ struct CorrectionParams {
   std::string light_lm;              /* the n-gram (configs/seibunka_ngram.bin) */
   double light_surprisal = 11.0;     /* flag: n-gram surprisal (nats per char) ... */
   int32_t term_min_count = 2;        /* a pool term recurred at least this often */
+  bool redecode_span = false;        /* hear the word-bounded windows of the spans only (not the whole final) */
+  int32_t span_context = 1;          /* words of context each side of a window */
   double redecode_logprob = -1.0;    /* re-decode when a flagged char's ASR log-prob is at most this */
   /* queued finals with their correction stage; older ones beyond this keep only
    * 正文化 (a final is never dropped: docs/TEXT_WORKER.md) */
@@ -123,6 +127,10 @@ struct CorrectionParams {
   std::string seibunka_ranker;   /* BiGRU candidate ranker mixed into the n-gram ("" = off) */
   double seibunka_ranker_weight = 0.5;
   double seibunka_single_margin = 5.0;
+  /* same-reading spellings: pending choices for the user (docs/HOMOPHONE.md) */
+  bool homophone = true;
+  HomophoneParams homophone_params;
+  bool homophone_keep_evidence = true; /* ClearSession keeps the user's picks */
 };
 
 struct CorrectionJob {
@@ -202,6 +210,18 @@ class CorrectionRuntime {
     return !p_.seibunka ? "" : sb_scorer_ != &ngram_ ? "lfm" : ranker_.Loaded() ? "ngram+ranker" : "ngram";
   }
   int64_t Suggested() const { return suggested_; }
+  /* the kana-kanji table / character n-gram once loaded (const lookups:
+   * any thread; learned hotwords, docs/SPEAKER_HOTWORD_PLAN.md §5) */
+  const KanaKanjiDict* Dict() const { return dict_.Loaded() ? &dict_ : nullptr; }
+  const NgramScorer* Ngram() const { return ngram_.Loaded() ? &ngram_ : nullptr; }
+  /** Pending homophone choices of the session (JSON array, docs/HOMOPHONE.md). */
+  std::string HomophonesJson();
+  /** The user's picks as "reading\tspelling\tnats" lines / add such lines. */
+  std::string HomophoneEvidence();
+  int32_t AddHomophoneEvidence(const std::string& lines);
+  /** The user's pick: one normalized result per final whose text changed
+   *  (the caller emits them); empty + *err for an unknown id. */
+  std::vector<CorrectionResult> ChooseHomophone(int64_t choice_id, const std::string& text, std::string* err);
   double WallSec() const { return wall_us_ / 1e6; }
   double CpuSec() const { return cpu_us_ / 1e6; }
   /** The decision for one final (worker thread; synchronous for tests):
@@ -213,6 +233,15 @@ class CorrectionRuntime {
   void Main();
   std::string DropCommas(const std::string& text);
   std::vector<AsrToken> RedecodeOffThread(const std::vector<float>& audio, const std::string& hot);
+  /* redecode_span: the spans (and the session terms' readings) widened to
+   * word boundaries + span_context words, each window's audio heard again
+   * alone; the final with the windows replaced ("" when nothing to hear). */
+  std::u32string RedecodeWindows(const CorrectionJob& job, const std::u32string& plain, const std::vector<double>& lps,
+                                 const std::vector<CharSpan>& spans, const std::vector<std::string>& pool,
+                                 const std::string& hot, std::vector<double>* heard_lp);
+  /* word starts of plain (+ plain.size()): longest spellings / readings of the
+   * kana-kanji table, else runs of one script */
+  std::vector<size_t> WordCuts(const std::u32string& plain) const;
 
   CorrectionParams p_;
   CorrectionHooks hooks_;
@@ -230,6 +259,14 @@ class CorrectionRuntime {
   std::atomic<int64_t> degraded_{0}, lat_max_us_{0}, lat_sum_us_{0}, lat_n_{0};
   KanaKanjiDict dict_;
   Seibunka seibunka_;          /* worker thread only */
+  /* homophone choices: the worker adds finals, the host's thread picks */
+  std::mutex homo_mu_;
+  HomophoneSession homo_;
+  bool homo_on_ = false;
+  struct FinalMeta {
+    double t0_unix, t1_unix, session_t0, session_t1;
+  };
+  std::map<int64_t, FinalMeta> homo_meta_;
   std::atomic<bool> clear_window_{false};
   std::string seibunka_warning_;
   std::deque<std::string> terms_; /* most recent last; guarded by mu_ */

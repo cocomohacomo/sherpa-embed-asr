@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import os
 import sys
 import threading
@@ -269,6 +270,7 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
         engine_speaker=engine_spk,
         emitted_speaker=engine_spk,
         unix_t0=None if ev.get("t0_unix") is None else float(ev["t0_unix"]),
+        language=str(ev.get("language") or ""),
     )
 
 
@@ -277,9 +279,28 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
 # default (on); the others are opt-in. Env ASR_SEIBUNKA / ASR_CORRECTION /
 # ASR_SESSION_TERMS / ASR_DELETION_GUARD (1/0) override the defaults.
 # full spec by default, like the library (docs/LIGHT_CORRECTION.md)
-TEXT_OPTION_DEFAULTS = {"seibunka": True, "correction": True, "session_terms": True, "deletion_guard": False}
+TEXT_OPTION_DEFAULTS = {"seibunka": True, "correction": True, "session_terms": True, "deletion_guard": False,
+                        "other_languages": False, "speaker_ask": False}
 _TEXT_ENV = {"seibunka": "ASR_SEIBUNKA", "correction": "ASR_CORRECTION",
-             "session_terms": "ASR_SESSION_TERMS", "deletion_guard": "ASR_DELETION_GUARD"}
+             "session_terms": "ASR_SESSION_TERMS", "deletion_guard": "ASR_DELETION_GUARD",
+             "other_languages": "ASR_OTHER_LANGUAGES", "speaker_ask": "ASR_SPEAKER_ASK"}
+# Language profiles (docs/MULTILINGUAL.md): Zipformer folders of other
+# languages under models/ (sherpa-onnx-zipformer-<code>-...), not shipped.
+_LANG_DIR = re.compile(r"^sherpa-onnx-zipformer-([a-z]{2})-")
+
+
+def other_language_models(root: Path | None = None) -> list[tuple[str, str]]:
+    """[(code, "models/<folder>")] of the other languages' Zipformers found."""
+    models = (Path(root) if root else Path(__file__).resolve().parents[1]) / "models"
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for d in sorted(models.glob("sherpa-onnx-zipformer-*")) if models.is_dir() else []:
+        m = _LANG_DIR.match(d.name)
+        if not m or m.group(1) == "ja" or m.group(1) in seen or not (d / "tokens.txt").is_file():
+            continue
+        seen.add(m.group(1))
+        out.append((m.group(1), f"models/{d.name}"))
+    return out
 # Multichannel input (docs/MULTICHANNEL_PLAN.md): files with several channels
 # and multichannel microphones. auto = one microphone per speaker is detected
 # (else the channels are mixed, as before); env ASR_INPUT_MODE.
@@ -314,6 +335,12 @@ def native_text_options(opts: dict[str, Any]) -> str:
              f"input_mode={opts.get('input_mode', INPUT_MODE_DEFAULT)}"]
     if opts["deletion_guard"]:
         parts += ["asr_redecode_gap_sec=1.2", "asr_redecode_min_cps=3"]
+    if opts.get("other_languages"):
+        langs = other_language_models()
+        if langs:
+            parts.append("asr_languages=" + ",".join(f"{c}:{p}" for c, p in langs))
+    if opts.get("speaker_ask"):
+        parts.append("diarization_deferred=1")
     return ";".join(parts)
 
 
@@ -331,6 +358,9 @@ def apply_text_event(ev: dict, by_unix: dict) -> bool:
                 seg.raw_text = seg.text
             seg.text = str(ev.get("text") or seg.text)
             seg.corrected = True
+        elif not ev.get("options"):
+            # only the ASR's own doubt, no alternative: nothing for the user to pick
+            seg.doubt = str(ev.get("text") or "")
         else:
             seg.suggestions.append({"kind": "correction", "to": str(ev.get("text") or ""),
                                     "prob": float(ev.get("prob") or 0.0)})
@@ -340,6 +370,9 @@ def apply_text_event(ev: dict, by_unix: dict) -> bool:
             seg.raw_text = seg.text
         seg.text = str(ev.get("text") or "")
         edits = ev.get("edits") or {}
+        # homophone choices still pending in this final (docs/HOMOPHONE.md); a
+        # later event for the same final (the user's pick, the re-estimate) replaces them
+        seg.choices = list(ev.get("choices") or edits.get("choices") or [])
         for e in edits.get("suggestions", []) or []:
             seg.suggestions.append({"kind": "seibunka", "from": e.get("from"), "to": e.get("to")})
         return True
@@ -494,6 +527,7 @@ class ZipformerRealtimePipeline:
         self.streaming_engine = None
         self._live_finals: list[TranscriptSegment] = []
         self._live_lock = threading.Lock()
+        self._live_partial: dict | None = None  # the open utterance (live tab)
         self._live_names = _SpeakerNames()
         # Shown segments with their engine ids / speech spans: the periodic
         # re-labeling rewrites their labels; relabel_rev counts rewrites so a
@@ -614,7 +648,10 @@ class ZipformerRealtimePipeline:
                                       "seibunka_scorer": status.get("seibunka_scorer", ""),
                                       "correction": bool(status.get("correction")),
                                       "correction_scorer": status.get("correction_scorer", ""),
-                                      "deletion_guard": bool(self.text_options["deletion_guard"] and native)}
+                                      "deletion_guard": bool(self.text_options["deletion_guard"] and native),
+                                      "languages": [c for c, _ in other_language_models()]
+                                      if native and self.text_options.get("other_languages") else [],
+                                      "speaker_ask": bool(native and self.text_options.get("speaker_ask"))}
                 missing = [k for k in ("seibunka", "correction") if self.text_options[k] and not self.textproc_info[k]]
                 scorer = {"ngram": "文字 n-gram", "ngram+ranker": "文字 n-gram＋BiGRU",
                           "lfm": "LFM2.5-230M"}.get(self.textproc_info["seibunka_scorer"], "")
@@ -745,10 +782,18 @@ class ZipformerRealtimePipeline:
                 if apply_text_event(ev, self._live_by_unix):
                     self.relabel_rev += 1  # the screen fetches the transcript again
             return
+        if kind == "partial":
+            # the text still being heard (docs/REALTIME_FEEDBACK.md): shown
+            # under the finals, paced on the page
+            with self._live_lock:
+                self._live_partial = {"text": str(ev.get("text") or ""), "t0": ev.get("t0"), "t1": ev.get("t1"),
+                                      "language": str(ev.get("language") or "")}
+            return
         if kind != "final":
             return
         seg = segment_from_final_event(ev)
         with self._live_lock:
+            self._live_partial = None
             if seg.unix_t0 is not None:
                 self._live_by_unix[round(seg.unix_t0, 3)] = seg
             raw = seg.engine_speaker or seg.speaker
@@ -763,6 +808,11 @@ class ZipformerRealtimePipeline:
                 )
             )
             self._live_finals.append(seg)
+
+    def live_partial(self) -> dict | None:
+        """The partial of the open utterance (None between utterances)."""
+        with self._live_lock:
+            return dict(self._live_partial) if getattr(self, "_live_partial", None) else None
 
     def drain_live_finals(self) -> list[TranscriptSegment]:
         with self._live_lock:
@@ -783,17 +833,25 @@ class ZipformerRealtimePipeline:
             raise RuntimeError("エンジンが準備できていません。")
         engine = self.streaming_engine
         engine.on_event = self._on_live_event
-        # Partials re-decode the growing buffer every ~200 ms on the capture
-        # thread; after a file job that work can push live RTF well above 1
-        # even when final-only decode is fine. File path keeps partials.
+        # Partials while someone talks (docs/REALTIME_FEEDBACK.md): wall clock,
+        # capped by partial_max_duty, and skipped while finals wait — measured
+        # on 2 cores in real time: the screen's longest still stretch 6.4 ->
+        # 1.9 s, final latency unchanged (scripts/eval_display_gaps.py).
+        # ASR_LIVE_PARTIALS=0 turns them off (finals only, as before).
         # Idempotent: EngineHost + LiveTranscriber may both call prepare_live.
-        # Always force emit_partials off while armed; only snapshot once.
+        live_partials = os.environ.get("ASR_LIVE_PARTIALS", "").strip().lower() not in ("0", "false", "no", "off")
         cfg = getattr(engine, "config", None)
         if cfg is not None and hasattr(cfg, "emit_partials"):
             if not getattr(self, "_live_partials_armed", False):
                 self._live_saved_emit_partials = bool(cfg.emit_partials)
+                self._live_saved_partial_cfg = {k: getattr(cfg, k) for k in ("partial_clock", "partial_growth",
+                                                                             "partial_interval_sec") if hasattr(cfg, k)}
                 self._live_partials_armed = True
-            cfg.emit_partials = False
+            cfg.emit_partials = live_partials
+            if live_partials:  # a file run leaves the stream clock and its interval behind
+                for k, v in (("partial_clock", "wall"), ("partial_growth", 0.0), ("partial_interval_sec", 0.2)):
+                    if hasattr(cfg, k):
+                        setattr(cfg, k, v)
         elif not getattr(self, "_live_partials_armed", False):
             self._live_saved_emit_partials = None
             self._live_partials_armed = True
@@ -852,7 +910,11 @@ class ZipformerRealtimePipeline:
             and hasattr(cfg, "emit_partials")
         ):
             cfg.emit_partials = saved
+            for k, v in (getattr(self, "_live_saved_partial_cfg", None) or {}).items():
+                setattr(cfg, k, v)
         self._live_partials_armed = False
+        with self._live_lock:
+            self._live_partial = None
 
     def _publish_live_stats(self, heard: float) -> None:
         """Publish StageTimes for EngineHost live verdict.
@@ -1406,6 +1468,8 @@ class ZipformerRealtimePipeline:
             return []
         out = []
         for row in fn():
+            if row.get("id") == "?":  # speaker_ask: lines not decided yet are no speaker
+                continue
             label = row.get("name") or self._display_of(str(row.get("id")))
             out.append({"id": row.get("id"), "label": label, "name": row.get("name") or "",
                         "seconds": row.get("seconds", 0.0), "pieces": row.get("pieces", 0)})
@@ -1423,6 +1487,27 @@ class ZipformerRealtimePipeline:
         rows = engine.merge_speakers(from_id, into_id)
         self._apply_voiceprint_relabel(list(rows), by="user")
         return {"ok": True, "changed": sum(1 for r in rows if r["from"] != r["to"]), "speakers": self.speakers()}
+
+    def label_requests(self, k: int = 1) -> list[dict[str, Any]]:
+        """speaker_ask (diarization_deferred): the pieces the engine asks about,
+        candidates with what the screen calls them."""
+        engine = self.streaming_engine
+        fn = getattr(engine, "label_requests", None)
+        if not callable(fn):
+            return []
+        out = []
+        for r in fn(int(k), 2.0):
+            cands = [{"id": c.get("speaker"), "label": self._display_of(str(c.get("speaker"))),
+                      "score": round(float(c.get("score") or 0.0), 3)} for c in r.get("candidates") or []]
+            out.append({"t0": r["t0"], "t1": r["t1"], "why": r.get("why", ""), "candidates": cands})
+        return out
+
+    def answer_speaker(self, t0: float, t1: float, into_id: str | None, name: str = "") -> dict[str, Any]:
+        """The user's answer to "who is this?": that person (or a new one, named)."""
+        res = self.move_segment(t0, t1, into_id)
+        if not into_id and name.strip() and res.get("speaker"):
+            res = {**self.rename_speaker(str(res["speaker"]), name.strip()), "speaker": res["speaker"]}
+        return res
 
     def move_segment(self, t0: float, t1: float, into_id: str | None) -> dict[str, Any]:
         engine = self._feedback_engine("move_segment")
@@ -1463,10 +1548,61 @@ class ZipformerRealtimePipeline:
                     seg.text = text
                     seg.edited = True
                     seg.suggestions = []  # the user decided
+                    seg.choices = []      # their places no longer match the text
             self.relabel_rev += 1  # the live screen fetches the transcript again
         state = self.hotwords()
         state["added"] = added
         return state
+
+    def choose_homophone(self, choice_id: int, text: str) -> dict[str, Any]:
+        """The user's pick for a pending same-reading choice (docs/HOMOPHONE.md).
+        The engine changes that final and decides what the pick now settles
+        elsewhere; every changed final comes back as a "normalized" event and
+        is applied to the shown segments (live, running file, finished file)."""
+        engine = self._feedback_engine("choose_homophone")
+        text = str(text or "").strip()
+        if not text:
+            raise RuntimeError("空の表記は選べません。")
+        seen: list[dict] = []
+        prev = engine.on_event
+
+        def tap(ev: dict) -> None:  # finals of a running session keep flowing to their handler
+            if ev.get("type") == "normalized":
+                seen.append(ev)
+            if prev is not None:
+                prev(ev)
+
+        engine.on_event = tap
+        try:
+            changed = int(engine.choose_homophone(int(choice_id), text))
+        finally:
+            engine.on_event = prev
+        auto = 0
+        with self._live_lock:
+            pools = [[x[0] for x in self._live_track], [x[0] for x in self._file_track or []]]
+            if self._last_file is not None:
+                pools.append(list(self._last_file["raw"]))
+            for ev in seen:
+                key = ev.get("t0_unix")
+                if key is None:
+                    continue
+                key = round(float(key), 3)
+                auto += 1 if (ev.get("edits") or {}).get("by") == "auto" else 0
+                for pool in pools:
+                    for seg in pool:
+                        if seg.unix_t0 is not None and round(seg.unix_t0, 3) == key:
+                            if seg.raw_text is None:
+                                seg.raw_text = seg.text
+                            seg.text = str(ev.get("text") or "")
+                            seg.choices = list(ev.get("choices") or [])
+            # the pick itself may leave the text as it was (the current spelling chosen):
+            # no event then, but the choice is settled — drop it from the shown segments
+            for pool in pools:
+                for seg in pool:
+                    if seg.choices:
+                        seg.choices = [c for c in seg.choices if int(c.get("id", -1)) != int(choice_id)]
+            self.relabel_rev += 1
+        return {"ok": True, "changed": changed, "auto": auto}
 
     def set_hotwords(self, terms: list[str]) -> dict[str, Any]:
         engine = self._feedback_engine("set_hotwords")
@@ -1618,7 +1754,7 @@ class ZipformerRealtimePipeline:
 # open utterance after almost every chunk: O(length^2) work that dominated
 # file RTF on slow CPUs (measured 7x the final decode). Use the audio clock
 # with geometric growth instead: partial work stays <= ~1x the final decode.
-_FILE_PARTIAL_INTERVAL_SEC = 3.0
+_FILE_PARTIAL_INTERVAL_SEC = 1.5
 _FILE_PARTIAL_GROWTH = 1.0
 
 

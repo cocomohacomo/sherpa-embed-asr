@@ -312,6 +312,38 @@ public sealed class AsrEngine : IDisposable
     /// <summary>JSON {terms, rejected, active, pending, dictionary}.</summary>
     public string HotwordsJson() => ReadJson(NativeMethods.asr_engine_hotwords_json, "asr_engine_hotwords_json");
 
+    /// <summary>Pending same-reading choices, JSON [{id, final, at, len, reading, current, options:[{text,p}]}]
+    /// (docs/HOMOPHONE.md): show them as [原価/喧嘩/other].</summary>
+    public string HomophonesJson() => ReadJson(NativeMethods.asr_engine_homophones_json, "asr_engine_homophones_json");
+
+    /// <summary>The user's pick for a pending choice (an option's text or any other text). The finals that
+    /// change arrive as Normalized events. Returns their number.</summary>
+    public int ChooseHomophone(long choiceId, string text)
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_choose_homophone(_handle, choiceId, text);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_choose_homophone failed: {LastError}");
+        }
+        return n;
+    }
+
+    /// <summary>The user's homophone picks ("reading\tspelling\tnats" lines) to save for a later session.</summary>
+    public string HomophoneEvidence() => ReadJson(NativeMethods.asr_engine_homophone_evidence, "asr_engine_homophone_evidence");
+
+    /// <summary>Give back picks saved from an earlier session. Returns the lines taken.</summary>
+    public int AddHomophoneEvidence(string lines)
+    {
+        ThrowIfDisposed();
+        var n = NativeMethods.asr_engine_add_homophone_evidence(_handle, lines);
+        if (n < 0)
+        {
+            throw new InvalidOperationException($"asr_engine_add_homophone_evidence failed: {LastError}");
+        }
+        return n;
+    }
+
     private string ReadJson(Func<AsrEngineHandle, byte[]?, int, int> read, string name)
     {
         ThrowIfDisposed();

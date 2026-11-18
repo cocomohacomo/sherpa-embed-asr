@@ -193,3 +193,58 @@ select { max-width: 100%; }
 #channel-meters .ch-mode { font-size: 12px; }
 .seg .play-btn { padding: 0 6px; margin-right: 4px; font-size: 12px; line-height: 1.6; border-radius: 4px; color: var(--accent); background: transparent; vertical-align: baseline; }
 .seg .play-btn.playing { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
+
+/* one screen (2026-11-13): the window does not scroll on the file / live tabs.
+   The header stays, the transcript box is the only scroller of the left pane,
+   and the right pane shows the status plus one of 設定 / 表示 / 話者 at a time. */
+html, body { height: 100%; }
+body { display: flex; flex-direction: column; overflow: hidden; }
+header { position: static; flex: 0 0 auto; }
+main { flex: 1 1 auto; min-height: 0; width: 100%; overflow-y: auto; display: flex; flex-direction: column; padding: 12px 16px; }
+main > * { flex: 0 0 auto; }
+#toast, #notice-toast { top: 0; }
+section.tab.fit.active { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.tab.fit .columns { flex: 1 1 auto; min-height: 0; align-items: stretch; }
+.tab.fit .pane-left { display: flex; flex-direction: column; min-height: 0; }
+.tab.fit .pane-left .transcript-panel { position: static; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; margin-bottom: 0; }
+.tab.fit .pane-left .transcript { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overflow-anchor: none; }
+/* the right pane fits the height; if a very small window cannot hold it, it scrolls by itself */
+.tab.fit .pane-right { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.tab.fit .pane-right > .panel { flex: 0 0 auto; }
+.tab.fit .pane-right > .panel:last-child { margin-bottom: 0; }
+.side-tabs { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; margin-bottom: 8px; flex: 0 0 auto; }
+.side-tabs button { flex: 1 1 0; border: 0; border-radius: 0; padding: 4px 6px; font-size: 13px; color: var(--muted); }
+.side-tabs button + button { border-left: 1px solid var(--line); }
+.side-tabs button.on { background: var(--accent); color: var(--accent-text); }
+.side-off { display: none !important; }
+.status-panel details > summary { cursor: pointer; }
+@media (max-width: 900px) {
+  /* one column: the page scrolls as a document again */
+  html, body { height: auto; }
+  body { display: block; overflow: visible; }
+  header { position: sticky; }
+  main { display: block; overflow: visible; }
+  section.tab.fit.active { display: block; }
+  .tab.fit .pane-left .transcript { min-height: 40vh; max-height: 60vh; }
+  .tab.fit .pane-right { overflow: visible; display: block; }
+}
+
+/* homophone choices in the text (docs/HOMOPHONE.md) */
+.homo { white-space: nowrap; color: var(--warn); }
+.homo-opt { border: 0; background: none; padding: 0 2px; font: inherit; color: var(--accent); cursor: pointer;
+  text-decoration: underline dotted; border-radius: 3px; }
+.homo-opt.current { color: var(--text); font-weight: 600; text-decoration: none; }
+.homo-opt.other { color: var(--muted); font-size: 12px; }
+.homo-opt:hover, .homo-opt:focus-visible { background: var(--warn-bg); outline: none; }
+
+.seg .sugg-list mark.doubt { background: color-mix(in srgb, var(--warn) 25%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
+
+/* 「この声は誰？」(話者を聞いて決める) and the language of a line */
+.ask-card { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding: 6px 10px;
+  border: 1px solid var(--warn); border-radius: 6px; background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.ask-card.hidden { display: none; }
+.ask-card .ask-q { font-weight: 600; }
+.ask-card .ask-why { font-size: 12px; margin-right: 4px; }
+.ask-card .ask-name { width: 9em; }
+.ask-card .ask-later { margin-left: auto; }
+.seg .lang { font-size: 11px; border: 1px solid var(--muted); color: var(--muted); border-radius: 3px; padding: 0 3px; margin-right: 6px; }

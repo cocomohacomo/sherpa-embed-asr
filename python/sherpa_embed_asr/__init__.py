@@ -1,4 +1,15 @@
-"""Python measurement harness for sherpa-embed-asr (not the product API)."""
+"""sherpa-embed-asr for Python.
+
+Start here (docs/PYTHON_API.md)::
+
+    from sherpa_embed_asr import Transcriber
+    with Transcriber(diarization=True) as asr:
+        print(asr.transcribe("meeting.wav").to_text())
+
+:class:`Transcriber` / :func:`transcribe` are the simple API; the rest
+(``NativeStreamingAsr``, the evaluation harness …) is the lower level."""
+
+from .api import Event, Resampler, Segment, Transcriber, Transcript, load_audio, transcribe
 
 from .cer import EditOps, character_error_ops, character_error_rate, normalize_for_cer
 from .diarization import DiarizationConfig, OnlineSpeakerClusterer, SpeakerPiece
@@ -22,9 +33,16 @@ from .session import PushResult, SessionStatus, StreamingSession
 from .textpost import TermDictionary, punctuate_rule
 from .transcript import TranscriptStore
 
-__version__ = "0.15.0"
+__version__ = "0.16.0"  # = the library (CMakeLists.txt, pyproject.toml)
 
 __all__ = [
+    "Transcriber",
+    "Transcript",
+    "Segment",
+    "Event",
+    "Resampler",
+    "load_audio",
+    "transcribe",
     "SimulateStreamingAsr",
     "AsrHarnessConfig",
     "RtfAccumulator",

@@ -124,18 +124,30 @@ class AudioIoTests(unittest.TestCase):
             self.assertEqual(pcm.size, tone.size)
             self.assertLess(float(np.max(np.abs(pcm))), 1e-3)
 
-    def test_non_16bit_is_rejected(self) -> None:
+    def test_8_24_32_bit_pcm_are_read(self) -> None:
         import wave
 
+        want = np.array([0.0, 0.5, -0.5, -1.0], dtype=np.float32)
+        frames = {
+            1: (np.array([128, 192, 64, 0], np.uint8)).tobytes(),
+            3: b"".join(int(v * (1 << 23)).to_bytes(3, "little", signed=True) for v in want),
+            4: (want.astype(np.float64) * (1 << 31)).astype("<i4").tobytes(),
+        }
         with tempfile.TemporaryDirectory() as tmp:
-            p = Path(tmp, "u8.wav")
-            with wave.open(str(p), "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(1)
-                wf.setframerate(16000)
-                wf.writeframes(bytes(100))
+            for width, data in frames.items():
+                p = Path(tmp, f"w{width}.wav")
+                with wave.open(str(p), "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(width)
+                    wf.setframerate(16000)
+                    wf.writeframes(data)
+                pcm, sr = audio_io.read_wav(p)
+                self.assertEqual(sr, 16000)
+                np.testing.assert_allclose(pcm, want, atol=1e-6, err_msg=f"{width * 8}-bit")
+            bad = Path(tmp, "bad.wav")
+            bad.write_bytes(b"not a wav")
             with self.assertRaises(ValueError):
-                audio_io.read_wav(p)
+                audio_io.read_audio(bad)
 
 
 class MeetingEvalTests(unittest.TestCase):

@@ -522,11 +522,42 @@ function renderRuns(runs) {
     el("td", {}, verdictBadge(r), r.error ? " " + r.error : "")));
   $("runs-table").replaceChildren(head, ...(body.length ? body : [el("tr", {}, el("td", {class: "muted", colspan: "6"}, "まだありません。"))]));
 }
+// The file transcript as the server sent it: rows kept here, the server sends
+// only the rows changed since our versions (a long meeting was re-sent in
+// full four times a second). applyTranscript rebuilds state.file's lists.
+const fileRows = {job: "", segments: {ver: 0, rows: []}, turns: {ver: 0, rows: []}};
+function applyRows(mine, patch) {
+  if (!patch) return;
+  mine.rows.length = patch.len;
+  for (const [i, row] of patch.rows) mine.rows[i] = row;
+  mine.ver = patch.ver;
+}
+function applyTranscript(file) {
+  const t = file && file.transcript;
+  if (!t) return;
+  if (t.job !== fileRows.job) {
+    fileRows.job = t.job;
+    fileRows.segments = {ver: 0, rows: []};
+    fileRows.turns = {ver: 0, rows: []};
+  }
+  applyRows(fileRows.segments, t.segments);
+  applyRows(fileRows.turns, t.turns);
+  // the lists the rest of the page reads (same objects while unchanged: rows are reused)
+  file.segments = fileRows.segments.rows.slice();
+  file.turns = fileRows.turns.rows.slice();
+  if (file.result) {
+    file.result.segments = file.segments;
+    file.result.turns = file.turns;
+    file.result.text = file.segments.map((s) => s.text || "").join("");
+  }
+}
 async function refresh() {
   if (closed) return;
   refreshAbort = new AbortController();
   try {
-    state = await api("/api/state", {signal: refreshAbort.signal});
+    const q = new URLSearchParams({fjob: fileRows.job, fseg: String(fileRows.segments.ver), fturn: String(fileRows.turns.ver)});
+    state = await api("/api/state?" + q.toString(), {signal: refreshAbort.signal});
+    applyTranscript(state.file);
     if (closed) return;
     $("fatal").classList.add("hidden");
   } catch (error) {
@@ -645,7 +676,14 @@ function clearPending(t0, t1) {
   const key = spanKey(t0, t1);
   pendingSegs = pendingSegs.filter((p) => spanKey(p.t0, p.t1) !== key);
 }
+// Another language's model wrote the line (docs/MULTILINGUAL.md): its code, small.
+function langBadge(s) {
+  const lang = s.language || "";
+  return lang ? el("span", {class: "lang", title: `${lang} のモデルで書き起こしました`}, lang.toUpperCase()) : null;
+}
 function speakerBadge(s) {
+  if (s.speaker === "?" && !s.speaker_name) // 話者を聞いて決める: not decided yet
+    return el("span", {class: "spk pending", title: "まだ誰か決まっていません（「この声は誰？」に答えると決まります）"}, "？");
   const [t0, t1] = speechSpan(s);
   const held = isPending(t0, t1);
   const status = held ? "pending" : (s.speaker_status || (s.speaker_enrolled ? "identified" : ""));
@@ -689,8 +727,72 @@ function suggestedTerm(x, raw) {
   const mid = to.slice(i, to.length - j).replace(/^[、。？！\s]+|[、。？！\s]+$/g, "");
   return mid.length >= 2 && mid.length <= 12 ? mid : "";
 }
+// Same-reading spellings the engine is not sure of (docs/HOMOPHONE.md): the
+// text with [原価/喧嘩/other] where a choice is pending. One click picks; the
+// engine then decides what that pick settles in the rest of the transcript.
+function choiceNode(c) {
+  const box = el("span", {class: "homo", title: `読み「${c.reading}」の表記を選べます（選ぶと、同じ読みのほかの箇所も推定し直します）`});
+  box.append("[");
+  (c.options || []).forEach((o, i) => {
+    if (i) box.append("/");
+    box.append(el("button", {type: "button", class: "homo-opt" + (o.text === c.current ? " current" : ""),
+      "data-homo": String(c.id), "data-text": o.text,
+      title: `${Math.round((o.p || 0) * 100)}%` + (o.text === c.current ? "（いまの表記）" : "")}, o.text));
+  });
+  box.append("/");
+  box.append(el("button", {type: "button", class: "homo-opt other", "data-homo": String(c.id), "data-other": "1",
+    title: "候補に無い表記を入力します"}, "other"));
+  box.append("]");
+  return box;
+}
+// [text nodes and choice widgets] for one final's text; null when the places do not fit the text.
+function textWithChoices(text, choices) {
+  const list = (choices || []).slice().sort((a, b) => a.at - b.at);
+  const out = [];
+  let pos = 0;
+  for (const c of list) {
+    if (c.at < pos || text.substr(c.at, c.len) !== c.current) return null;
+    if (c.at > pos) out.push(text.slice(pos, c.at));
+    out.push(choiceNode(c));
+    pos = c.at + c.len;
+  }
+  if (pos < text.length) out.push(text.slice(pos));
+  return out;
+}
+// The row's text as nodes: plain, or by finals with their pending choices (正文 only).
+function textNodes(s, textMode, text) {
+  if (textMode === "raw") return [text];
+  const finals = s.parts && s.parts.length ? s.parts : [s];
+  if (!finals.some((p) => (p.choices || []).length)) return [text];
+  const out = [];
+  for (const p of finals) {
+    const t = shownText(p, textMode) || "";
+    const nodes = textWithChoices(t, p.choices);
+    if (nodes === null) return [text]; // stale places: the plain text
+    out.push(...nodes);
+  }
+  return out;
+}
 // Suggestion lists the user opened, by line (kept across redraws).
 const openSuggestions = new Set();
+// Suggestions of the 文脈補正 (「提案 N」) are hidden unless asked for: most are
+// 【】-marked guesses nobody can act on. The flag is per browser.
+let showSuggestions = false;
+try { showSuggestions = localStorage.getItem("show-suggestions") === "1"; } catch (e) { /* storage blocked: off */ }
+// 【迷った箇所】 of a suggestion as a highlighted span (the brackets mean nothing to a reader).
+function doubtNodes(text) {
+  const out = [];
+  let rest = String(text || "");
+  for (;;) {
+    const a = rest.indexOf("【"), b = a < 0 ? -1 : rest.indexOf("】", a);
+    if (a < 0 || b < 0) break;
+    if (a) out.push(rest.slice(0, a));
+    out.push(el("mark", {class: "doubt", title: "認識が迷った箇所"}, rest.slice(a + 1, b)));
+    rest = rest.slice(b + 1);
+  }
+  if (rest) out.push(rest);
+  return out;
+}
 // The line's text, then its marks in one piece that never wraps on its own
 // (edit, 補正, 提案 N, extras such as （重なり） / N 区間), then — when opened —
 // the suggestions as a block under the line. A <details> here broke the line
@@ -704,12 +806,12 @@ function textParts(s, textMode, extras = [], key = "") {
   } else {
     const edited = s.edited || (s.parts || []).some((p) => p.edited);
     const tip = [textMode !== "raw" && raw !== text ? "原文: " + raw : "", "ダブルクリックで直せます（直した語は用語に追加）"].filter(Boolean).join("\n");
-    out.push(el("span", {class: "txt" + (edited ? " edited" : ""), title: tip}, text));
+    out.push(el("span", {class: "txt" + (edited ? " edited" : ""), title: tip}, ...textNodes(s, textMode, text)));
   }
   const tail = el("span", {class: "seg-tail"},
     el("button", {type: "button", class: "edit-btn", title: "この文を直す（直した語は用語に追加）", "aria-label": "この文を直す"}, "✎"));
   if (s.corrected) tail.append(el("span", {class: "tag", title: "文脈補正で直しました"}, "補正"));
-  const items = s.suggestions || [];
+  const items = showSuggestions ? (s.suggestions || []) : [];
   let list = null;
   if (items.length) {
     const open = openSuggestions.has(key);
@@ -718,9 +820,9 @@ function textParts(s, textMode, extras = [], key = "") {
     list = el("div", {class: "sugg-list" + (open ? " open" : "")});
     const offered = new Set();
     for (const x of items) {
-      const line = el("span", {class: "sugg-item"}, x.kind === "correction"
-        ? `補正案「${x.to}」${x.prob ? "（" + Math.round(x.prob * 100) + "%）" : ""}`
-        : `表記「${x.from}→${x.to}」`);
+      const line = el("span", {class: "sugg-item"}, ...(x.kind === "correction"
+        ? ["聞き直した候補「", ...doubtNodes(x.to), "」", x.prob ? `（${Math.round(x.prob * 100)}%）` : ""]
+        : [`表記「${x.from}→${x.to}」`]));
       const term = suggestedTerm(x, raw);
       if (term && !offered.has(term)) {
         offered.add(term);
@@ -796,6 +898,14 @@ async function playClip(box, btn) {
     showError(error);
   }
 }
+// Everything a row's element depends on: its data and the screen state
+// around it (selection, held speaker, open suggestions, playing).
+function rowKey(item, open, textMode) {
+  const [t0, t1] = speechSpan(item);
+  const playing = player && player.t0 === item.start && player.t1 === item.end;
+  return [JSON.stringify(item), textMode, open ? 1 : 0, isPicked(t0, t1) ? 1 : 0, isPending(t0, t1) ? 1 : 0,
+    openSuggestions.has(spanKey(t0, t1)) ? 1 : 0, playing ? 1 : 0, showSuggestions ? 1 : 0].join("\u0001");
+}
 function segmentLine(s, textMode, boxId) {
   const [t0, t1] = speechSpan(s);
   const changed = speakerMark(boxId || "", t0, t1, s);
@@ -805,7 +915,7 @@ function segmentLine(s, textMode, boxId) {
     "data-parts": JSON.stringify([{t0, t1, text: shownText(s, textMode) || ""}])},
     playButton(s.start, s.end, s.speaker),
     el("span", {class: "time"}, `${clock(s.start)} – ${clock(s.end)}`),
-    speakerBadge(s),
+    speakerBadge(s), langBadge(s),
     ...textParts(s, textMode, [s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null], spanKey(t0, t1)));
 }
 function turnLine(t, open, textMode, boxId) {
@@ -821,25 +931,84 @@ function turnLine(t, open, textMode, boxId) {
     }))},
     playButton(t.start, t.end, t.speaker),
     el("span", {class: "time"}, `${clock(t.start)} – ${clock(t.end)}`),
-    speakerBadge(t),
+    speakerBadge(t), langBadge(t),
     ...textParts(t, textMode, [t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
       parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null], spanKey(t0, t1)));
 }
-function fillTranscript(box, segments, turns, mode, openFrom) {
+// partial: the text still being heard (file preview) — one more line at the
+// newest end, inside the same redraw so the scroll position is kept.
+function fillTranscript(box, segments, turns, mode, openFrom, partial) {
   if (box.dataset.editing === "1") {
-    box._pending = [segments, turns, mode, openFrom]; // shown after the edit
+    box._pending = [segments, turns, mode, openFrom, partial]; // shown after the edit
     return;
   }
   const target = box.id === "live-transcript" ? "live" : "file";
   const newest = orders[target] === "newest";
+  // Only the open "途中" line changed (the reveal ticks 20-25x a second): its
+  // text is replaced in place, nothing else is rebuilt. The lines are the
+  // same objects between two polls (a poll brings new ones), so comparing
+  // their identity is enough — no serializing of the whole transcript per tick.
+  const list = mode === "turns" ? turns : segments;
+  const sig = [mode, openFrom, textModes[target], orders[target], showSuggestions, list.length].join("|");
+  const same = box._sig === sig && box._first === list[0] && box._last === list[list.length - 1];
+  if (partial && same && box._partialEl && box._partialEl.isConnected) {
+    box._partialEl.lastChild.textContent = partial;
+    return;
+  }
+  box._sig = sig;
+  box._first = list[0];
+  box._last = list[list.length - 1];
+  box._partialEl = null;
   const atEdge = newest ? box.scrollTop < 40 : box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  // Away from the edge the reader is reading: keep the line at the top of the
+  // view where it is (new lines above it must not push it down, a line whose
+  // text grew must not shift the ones below).
+  let anchor = null;
+  if (!atEdge) {
+    const top = box.getBoundingClientRect().top;
+    for (const row of box.querySelectorAll(".seg[data-t0]")) {
+      const r = row.getBoundingClientRect();
+      if (r.bottom > top + 1) { anchor = {t0: row.dataset.t0, offset: r.top - top}; break; }
+    }
+  }
   const textMode = textModes[target];
-  const lines = mode === "turns"
-    ? turns.map((t, i) => turnLine(t, openFrom !== null && i >= openFrom, textMode, box.id + ":turns"))
-    : segments.map((s) => segmentLine(s, textMode, box.id + ":segs"));
+  // Rows whose content and state did not change keep their element: a poll
+  // rebuilt every line (20 ms for 1,000 lines here, several times that on a
+  // slow PC, four times a second while a file runs).
+  const prevRows = box._rowCache || new Map();
+  const nextRows = new Map();
+  const lines = list.map((item, i) => {
+    const open = mode === "turns" && openFrom !== null && i >= openFrom;
+    const key = rowKey(item, open, textMode) + "\u0002" + mode;
+    let node = prevRows.get(key);
+    if (node) {
+      prevRows.delete(key);
+      if (node.classList.contains("spk-changed")) { node.classList.remove("spk-changed"); node.removeAttribute("title"); }
+    } else {
+      node = mode === "turns" ? turnLine(item, open, textMode, box.id + ":turns") : segmentLine(item, textMode, box.id + ":segs");
+    }
+    nextRows.set(key, node);
+    return node;
+  });
+  box._rowCache = nextRows;
+  if (partial) {
+    box._partialEl = el("div", {class: "seg open partial"},
+      el("span", {class: "time"}, "…"), el("span", {class: "spk"}, "途中"), partial);
+    lines.push(box._partialEl);
+  }
   if (newest) lines.reverse(); // the latest line on top: no scrolling to follow a meeting
   box.replaceChildren(...(lines.length ? lines : [el("span", {class: "muted"}, "文字は出ませんでした。")]));
-  if (atEdge) box.scrollTop = newest ? 0 : box.scrollHeight;
+  if (atEdge) { box.scrollTop = newest ? 0 : box.scrollHeight; return; }
+  if (!anchor) return;
+  // the same line (a turn that grew keeps its start), else the nearest earlier one
+  let row = null;
+  const want = Number(anchor.t0);
+  for (const r of box.querySelectorAll(".seg[data-t0]")) {
+    const t = Number(r.dataset.t0);
+    if (Math.abs(t - want) < 0.005) { row = r; break; }
+    if (t <= want && (!row || t > Number(row.dataset.t0))) row = r;
+  }
+  if (row) box.scrollTop += row.getBoundingClientRect().top - box.getBoundingClientRect().top - anchor.offset;
 }
 // Transcript order per tab (newest first by default; remembered in this browser).
 const orders = {file: "newest", live: "newest"};
@@ -866,6 +1035,27 @@ document.querySelectorAll(".order").forEach((group) => {
     box.scrollTop = orders[target] === "newest" ? 0 : box.scrollHeight;
   });
 });
+// Right pane: status on top, then one of 設定 / 表示 / 話者 at a time, so the
+// pane fits the window and only the transcript scrolls.
+const sideTabs = {file: "settings", live: "settings"};
+function showSide(target, name) {
+  sideTabs[target] = name;
+  const tab = $("tab-" + target);
+  tab.querySelectorAll(".side-tabs button").forEach((b) => {
+    const on = b.dataset.side === name;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  // its own class: "hidden" on these panels belongs to other rules (speaker tools off without diarization)
+  tab.querySelectorAll("[data-side-panel]").forEach((p) => p.classList.toggle("side-off", p.dataset.sidePanel !== name));
+}
+document.querySelectorAll(".side-tabs").forEach((group) => {
+  group.addEventListener("click", (event) => {
+    const b = event.target.closest("button");
+    if (b) showSide(group.dataset.target, b.dataset.side);
+  });
+  showSide(group.dataset.target, sideTabs[group.dataset.target]);
+});
 function bindTranscriptClicks(id) {
   const box = $(id);
   if (!box || box.dataset.vpBound) return;
@@ -880,11 +1070,14 @@ function bindTranscriptClicks(id) {
     patchPickBars();
     patchVoiceprint();
     refreshSpeakers();
+    showSide(id === "live-transcript" ? "live" : "file", "speaker"); // the line was clicked to fix its speaker
   };
   box.addEventListener("click", (event) => {
     if (event.target.closest(".editor")) return;
     const take = event.target.closest("[data-hw]");
     if (take) { event.stopPropagation(); hotwordAdd([take.dataset.hw]); return; }
+    const homo = event.target.closest("[data-homo]");
+    if (homo) { event.stopPropagation(); chooseHomophone(homo); return; }
     const toggle = event.target.closest(".sugg-toggle");
     if (toggle) {
       event.stopPropagation();
@@ -907,6 +1100,7 @@ function bindTranscriptClicks(id) {
   });
   box.addEventListener("dblclick", (event) => {
     if (event.target.closest(".editor")) return;
+    if (event.target.closest(".homo")) return; // a pick, not an edit
     const txt = event.target.closest(".txt");
     if (txt) { event.preventDefault(); startEdit(box, txt.closest(".seg")); }
   });
@@ -1195,6 +1389,7 @@ function showNotice(text, actionLabel, action) {
 }
 function endEdit(box) {
   delete box.dataset.editing;
+  box._rowCache = null; // the editor changed the row's element: build it again
   const pending = box._pending;
   box._pending = null;
   // redraw from the current state (renders deferred while editing are stale
@@ -1326,6 +1521,18 @@ async function refreshSpeakers() {
   } catch (e) { fbSpeakers = []; }
   patchFeedback();
 }
+async function chooseHomophone(button) {
+  let text = button.dataset.text || "";
+  if (button.dataset.other) {
+    text = (window.prompt("表記を入力してください（候補に無い表記）", "") || "").trim();
+    if (!text) return;
+  }
+  try {
+    const r = await post("/api/homophone/choose", {id: Number(button.dataset.homo), text});
+    afterFeedback(r, r.auto ? `「${text}」にしました。同じ読みの ${r.auto} か所も自動で確定しました。` : `「${text}」にしました。`);
+    if (r.auto) showNotice(`「${text}」を選んだ結果、ほか ${r.auto} か所も確定しました。`);
+  } catch (error) { showError(error); }
+}
 function afterFeedback(r, message) {
   if (r && r.speakers) fbSpeakers = r.speakers;
   if (r && r.file) applyVoiceprintFile(r);
@@ -1417,7 +1624,8 @@ patchFeedback();
 setInterval(() => { if (liveSnap && liveSnap.state === "running") refreshSpeakers(); }, 5000);
 
 // ---- テキスト処理（正文化 / 文脈補正 / 語の再投入 / 欠落ガード） ----
-const TP_IDS = {seibunka: "tp-seibunka", correction: "tp-correction", session_terms: "tp-session", deletion_guard: "tp-guard"};
+const TP_IDS = {seibunka: "tp-seibunka", correction: "tp-correction", session_terms: "tp-session", deletion_guard: "tp-guard",
+  other_languages: "tp-langs", speaker_ask: "tp-ask"};
 function patchTextproc(eng, busy) {
   const opts = eng.text_options || {};
   const tp = eng.textproc || {};
@@ -1441,6 +1649,9 @@ function patchTextproc(eng, busy) {
   const running = [["seibunka", scorer ? `正文化（${scorer}）` : "正文化"], ["correction", "文脈補正"]]
     .filter(([k]) => tp[k]).map(([, n]) => n);
   if (tp.deletion_guard) running.push("欠落ガード");
+  if ((tp.languages || []).length) running.push("他の言語（" + tp.languages.join("・") + "）");
+  if (opts.other_languages && !(tp.languages || []).length) running.push("他の言語のモデルが models/ にありません");
+  if (tp.speaker_ask) running.push("話者の問い合わせ");
   const wanted = [["seibunka", "正文化"], ["correction", "文脈補正"]].filter(([k]) => opts[k] && !tp[k]).map(([, n]) => n);
   let text = running.length ? "動作中: " + running.join("・") : "テキスト処理は動いていません。";
   if (wanted.length) {
@@ -1494,6 +1705,17 @@ function renderChannelLevels(levels, input) {
   else mode.textContent = `${levels.length} チャンネル: ${INPUT_MODE_LABEL[input.mode] || input.mode}`
     + (input.level_diff_db ? `（音量差 ${input.level_diff_db.toFixed(1)} dB・到着の差 ${(input.lag_ms || 0).toFixed(1)} ms）` : "");
 }
+document.querySelectorAll(".opt-sugg").forEach((box) => {
+  box.checked = showSuggestions;
+  box.addEventListener("change", () => {
+    showSuggestions = box.checked;
+    try { localStorage.setItem("show-suggestions", showSuggestions ? "1" : "0"); } catch (e) { /* ignore */ }
+    document.querySelectorAll(".opt-sugg").forEach((o) => { o.checked = showSuggestions; });
+    if (fileResult) fillTranscript($("file-transcript"), fileResult.segments, fileResult.turns || [], views.file, null);
+    else if (filePreview.job) drawFilePreview(filePreview.job);
+    if (liveSegs.length || liveTurns.length) renderLiveTranscript(null);
+  });
+});
 document.querySelectorAll(".textmode").forEach((group) => {
   group.addEventListener("click", (event) => {
     const button = event.target.closest("button");
@@ -1647,23 +1869,31 @@ function stagesTable(table, stages) {
 function warningsBox(box, warnings) {
   box.replaceChildren(...(warnings || []).map((w) => el("div", {class: "notice warn"}, w)));
 }
-function renderFilePreview(job) {
+// A running file is shown as the engine gives it: the finals so far and the
+// open partial, at every poll (~4 Hz). Typing it out at a reading pace was
+// tried and dropped on the target PC (docs/real_machine/VERIFY_20261117_*.md):
+// there the engine runs ~5x real time, so a paced view either fell behind
+// and dumped a minute of text at once, or rewrote the transcript when the
+// job ended. filePreview keeps the last job so a view switch can redraw it.
+const filePreview = {job: null};
+function clearFilePreview() { filePreview.job = null; }
+function drawFilePreview(job) {
+  if (!job) return;
   const segs = job.segments || [];
   const turns = job.turns || [];
-  const partial = job.partial_text || "";
+  const partial = job.partial_text || (job.partial && job.partial.text) || "";
   const box = $("file-transcript");
   if (views.file === "turns") {
-    fillTranscript(box, segs, turns, "turns", turns.length ? turns.length - 1 : null);
+    fillTranscript(box, segs, turns, "turns", turns.length ? turns.length - 1 : null, partial);
   } else {
-    fillTranscript(box, segs, turns, "segments", null);
+    fillTranscript(box, segs, turns, "segments", null, partial);
   }
-  if (partial) {
-    box.appendChild(el("div", {class: "seg open"},
-      el("span", {class: "time"}, "…"),
-      el("span", {class: "spk"}, "途中"),
-      partial));
-    box.scrollTop = box.scrollHeight;
-  }
+}
+function renderFilePreview(job) {
+  filePreview.job = job;
+  drawFilePreview(job);
+  const segs = job.segments || [];
+  const partial = job.partial_text || "";
   const n = segs.length;
   const pos = job.duration_seconds
     ? `・${fmtSec(job.position_seconds)} / ${fmtSec(job.duration_seconds)}（${Math.floor(100 * job.position_seconds / job.duration_seconds)}%）`
@@ -1694,6 +1924,7 @@ function renderFile(st) {
       $("file-result").dataset.shown = "cancelled:" + job.name + job.error;
       $("file-status").textContent = job.error || `${job.name} を取り消しました。`;
       fileResult = null;
+      clearFilePreview();
       $("file-transcript").replaceChildren(el("span", {class: "muted"}, "取り消しました。"));
       $("file-cards").replaceChildren();
     }
@@ -1717,6 +1948,7 @@ function renderFile(st) {
   fileResult = r;
   showSpeakers(r);
   $("file-relabel-status").textContent = "";
+  clearFilePreview();
   fillTranscript($("file-transcript"), r.segments, r.turns || [], views.file, null);
 }
 
@@ -1831,11 +2063,68 @@ async function pollLive() {
   if (live.state !== "idle") renderLive(live);
   applyControls();
   const active = live.state === "running" || live.state === "stopping" || live.mictest;
-  liveTimer = setTimeout(pollLive, active ? 200 : 1000);
+  liveTimer = setTimeout(pollLive, active ? 100 : 1000); // incremental: cheap to ask often
+}
+// The live partial at a steady pace: the engine's partials come every
+// 0.2-2 s (0.8 s median on the target PC; their decode cost grows with the
+// utterance), so the text would jump. What is shown keeps the part the new
+// partial still agrees with and types the rest at reading speed, between
+// LIVE_MIN_CPS and LIVE_MAX_CPS characters a second (catching up in about
+// gapEma, below): the cap keeps a long partial from appearing in one
+// blink (target-PC feedback). A final replaces the line at once. Live is
+// the only paced view: speech arrives at speaking speed there, so the pace
+// never falls far behind (a file does — see filePreview).
+// The catch-up time follows how often partials come (gapEma): the text
+// typed since the last partial is done by about when the next one arrives,
+// so no lag piles up — never faster than LIVE_MAX_CPS (no blink dumps).
+const LIVE_MIN_CPS = 12, LIVE_MAX_CPS = 40;
+const livePace = {shown: "", target: "", lang: "", at: 0, timer: 0, stable: null, lastPartial: 0, gapEma: 0.8};
+function livePartialText() {
+  if (!livePace.shown) return "";
+  return (livePace.lang ? `[${livePace.lang.toUpperCase()}] ` : "") + livePace.shown + (livePace.shown.length < livePace.target.length ? "…" : "");
+}
+function livePaceRate(behind) {
+  const catchup = Math.max(0.25, 0.8 * livePace.gapEma); // finish a little before the next partial
+  return Math.min(LIVE_MAX_CPS, Math.max(LIVE_MIN_CPS, behind / catchup));
+}
+function setLivePartial(p) {
+  const target = (p && p.text) || "";
+  livePace.lang = (p && p.language) || "";
+  let k = 0; // what was typed and still holds
+  while (k < livePace.shown.length && k < target.length && livePace.shown[k] === target[k]) k++;
+  livePace.shown = livePace.shown.slice(0, k);
+  if (target && target !== livePace.target) { // a new partial: how long since the last one
+    const now = performance.now();
+    if (livePace.lastPartial) {
+      const gap = Math.min(3, (now - livePace.lastPartial) / 1000);
+      livePace.gapEma = 0.7 * livePace.gapEma + 0.3 * gap;
+    }
+    livePace.lastPartial = now;
+  }
+  livePace.target = target;
+  if (!target) { livePace.shown = ""; return; }
+  if (!livePace.timer) { livePace.at = performance.now(); livePace.timer = setTimeout(liveTick, 0); }
+}
+function liveTick() {
+  livePace.timer = 0;
+  const behind = livePace.target.length - livePace.shown.length;
+  if (behind <= 0 || closed) return;
+  const now = performance.now();
+  const dt = Math.min(0.25, (now - livePace.at) / 1000);
+  livePace.at = now;
+  livePace.carry = (livePace.carry || 0) + livePaceRate(behind) * dt;
+  const n = Math.floor(livePace.carry);
+  if (n > 0) {
+    livePace.carry -= n;
+    livePace.shown = livePace.target.slice(0, livePace.shown.length + n);
+    renderLiveTranscript(livePace.stable);
+  }
+  livePace.timer = setTimeout(liveTick, 40);
 }
 function renderLiveTranscript(stable) {
   const open = stable === null ? (liveFinal ? null : liveTurnStable) : stable;
-  fillTranscript($("live-transcript"), liveSegs, liveTurns, views.live, open !== null && open < liveTurns.length ? open : null);
+  fillTranscript($("live-transcript"), liveSegs, liveTurns, views.live, open !== null && open < liveTurns.length ? open : null,
+    liveFinal ? "" : livePartialText());
 }
 function renderLive(live) {
   const activeLive = live.state === "running" || live.state === "stopping";
@@ -1845,7 +2134,10 @@ function renderLive(live) {
   liveSegs.push(...live.segments);
   if (live.turns) liveTurns.splice(sentFrom, liveTurns.length - sentFrom, ...live.turns);
   liveTurnStable = live.turns_stable ?? liveTurns.length;
-  if (changed) renderLiveTranscript(live.state === "running" || live.state === "stopping" ? liveTurnStable : null);
+  const before = livePartialText();
+  setLivePartial(live.state === "running" ? live.partial : null);
+  livePace.stable = live.state === "running" || live.state === "stopping" ? liveTurnStable : null;
+  if (changed || livePartialText() !== before) renderLiveTranscript(livePace.stable);
   liveNext = live.next;
   const st = live.status || {};
   const labels = {running: live.paused ? "一時停止中" : "文字起こし中", stopping: "停止中（残りを処理しています）…", done: "停止しました", failed: "失敗: " + (live.error || "")};
@@ -1881,13 +2173,84 @@ function renderLive(live) {
 $("report-text").addEventListener("change", (e) => { $("report-link").href = "/api/report" + (e.target.checked ? "?text=1" : ""); });
 
 loadSystem(false);
-/* A file runs ~10x faster than real time: polled once a second, its finals
- * arrived on screen ten seconds of audio at a time. While it runs, poll 4x a
- * second (the state of a local app; the payload is the transcript so far). */
+// ---- 「この声は誰？」（話者を聞いて決める、diarization_deferred） ----
+// The engine shows a person only from the user's answers (and voiceprints);
+// it asks about a new voice or the least sure "?" piece. One question at a
+// time, under the transcript's heading; "あとで" skips that piece here.
+const askSkip = new Set();
+let askShown = "", askTimer = 0;
+function askTarget() {
+  const s = state || {};
+  if (s.file && s.file.state === "running") return "file";
+  if (liveSnap && liveSnap.state === "running") return "live";
+  return (document.querySelector("section.tab.active") || {}).id === "tab-live" ? "live" : "file";
+}
+async function pollAsk() {
+  clearTimeout(askTimer);
+  if (closed) return;
+  let res = null;
+  try { res = await api("/api/speaker/requests"); } catch (e) { /* engine busy: next time */ }
+  const target = askTarget();
+  const reqs = ((res && res.requests) || []).filter((r) => !askSkip.has(spanKey(r.t0, r.t1)));
+  for (const t of ["file", "live"]) {
+    const card = $(t + "-ask");
+    if (card && (t !== target || !reqs.length)) { card.classList.add("hidden"); if (t === target) askShown = ""; }
+  }
+  if (reqs.length) showAsk(target, reqs[0]);
+  askTimer = setTimeout(pollAsk, res && res.on ? 3000 : 10000);
+}
+function showAsk(target, r) {
+  const card = $(target + "-ask");
+  if (!card) return;
+  const key = spanKey(r.t0, r.t1);
+  if (askShown === key && !card.classList.contains("hidden")) return; // keep the name being typed
+  askShown = key;
+  const why = r.why === "new_voice" ? "新しい声です。" : "誰の声か迷っています。";
+  const name = el("input", {class: "ask-name", placeholder: "新しい人の名前", autocomplete: "off", "aria-label": "新しい人の名前"});
+  const answer = async (into, nm) => {
+    card.querySelectorAll("button, input").forEach((b) => { b.disabled = true; });
+    try {
+      const res = await post("/api/speaker/answer", {t0: r.t0, t1: r.t1, into: into || "", name: nm || ""});
+      askSkip.add(key);
+      card.classList.add("hidden");
+      askShown = "";
+      // the same path as 話者を直す: the file result and the live lines take the new speakers
+      afterFeedback(res, nm ? `「${nm}」の声として覚えました。` : "答えた人の声として覚えました。");
+    } catch (error) { showError(error); card.querySelectorAll("button, input").forEach((b) => { b.disabled = false; }); }
+    pollAsk();
+  };
+  const button = (cls, text, title, fn) => {
+    const b = el("button", {type: "button", class: cls, title}, text);
+    b.addEventListener("click", fn);
+    return b;
+  };
+  const people = (r.candidates || []).map((c) =>
+    button("ask-person", c.label || c.id, `この人です（近さ ${Number(c.score).toFixed(2)}）`, () => answer(c.id, "")));
+  const add = button("primary", "この名前で", "新しい人として名前を付けます", () => {
+    if (!name.value.trim()) { name.focus(); return; }
+    answer("", name.value.trim());
+  });
+  name.addEventListener("keydown", (e) => { if (e.key === "Enter") add.click(); });
+  const later = button("ask-later", "あとで", "この区間は今は答えません", () => {
+    askSkip.add(key); card.classList.add("hidden"); askShown = ""; pollAsk();
+  });
+  const play = playButton(r.t0, r.t1, "");
+  play.addEventListener("click", (e) => { e.stopPropagation(); playClip({id: target + "-transcript"}, play); });
+  card.replaceChildren(
+    el("span", {class: "ask-q"}, "この声は誰？"), play,
+    el("span", {class: "muted ask-why"}, `${clock(r.t0)} – ${clock(r.t1)}　${why}`),
+    ...people, name, add, later);
+  card.classList.remove("hidden");
+}
+pollAsk();
+
+/* While a file runs, ask ~7x a second: the state of a local app, and the
+ * transcript comes as changes only (fileRows), so a long meeting costs no
+ * more per poll than a short one. Idle: once a second. */
 function refreshLoop() {
   if (closed) return;
   const running = state && state.file && state.file.state === "running";
-  refresh().finally(() => { if (!closed) refreshTimer = setTimeout(refreshLoop, running ? 250 : 1000); });
+  refresh().finally(() => { if (!closed) refreshTimer = setTimeout(refreshLoop, running ? 150 : 1000); /* the transcript comes as changes (fileRows) */ });
 }
 refreshLoop();
 pollLive();

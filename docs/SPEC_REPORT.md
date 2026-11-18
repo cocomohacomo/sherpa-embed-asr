@@ -28,7 +28,7 @@ C ABI（`asr_c_api.h`）の DLL / .so として他のアプリに組み込む前
 | ASR（必須） | Zipformer encoder INT8 / decoder / joiner / tokens | 169 MB |
 | VAD（必須） | Silero VAD INT8 | 0.2 MB |
 | 句読点（既定） | punct_ja_conv.bin ＋ BiGRU punct_ja_gru.bin（混合、[PUNCT_NN.md](PUNCT_NN.md)） | 3.7 MB ＋ 0.8 MB |
-| 正文化（既定） | 文字 3-gram seibunka_ngram.bin ＋ かな慣用表 ＋ かな漢字表（[SEIBUNKA_TINY.md](SEIBUNKA_TINY.md)） | 3.6 MB ＋ 0.3 MB ＋ 10.5 MB |
+| 正文化（既定） | 文字 3-gram seibunka_ngram.bin ＋ かな慣用表 ＋ かな漢字表（[SEIBUNKA_TINY.md](SEIBUNKA_TINY.md)。配布物はエンジンが読む部分だけ、[DOWNSIZING.md](DOWNSIZING.md) §6） | 3.6 MB ＋ 0.3 MB ＋ 7.1 MB |
 | 話者分離（任意） | CAM++ 埋め込み（共有トランク分割版 28.5 MB）+ segmentation-3.0 | 34 MB |
 | 文脈補正（任意） | LFM2.5-230M Q8_0 GGUF、日本語語彙版（プロセス内 llama.cpp） | 192 MB |
 | **合計（話者分離あり）** | | **約 207 MB** |
@@ -89,6 +89,7 @@ C ABI（`asr_c_api.h`）の DLL / .so として他のアプリに組み込む前
 | 指標 | この機械 | 目標機の目安 |
 |---|---|---|
 | e2e RTF（話者分離あり、ファイル処理） | **0.024** | 約 0.11 |
+| 同上、正文化・文脈補正あり（2026-11-13 の既定。`Flush` が確定文の補正を待つ） | 約 +0.007（会議 6 本で 0.028 → 0.034） | 約 +0.03 |
 | e2e RTF（話者分離あり、ライブ＝途中経過あり） | 0.031 | 約 0.13 |
 | 途中経過 1 回のデコード（中央値 / p90） | 76 ms / 139 ms | — |
 | 確定までの遅れ（話者交代での即時確定、Phase 16） | p90 2.2 秒 | — |

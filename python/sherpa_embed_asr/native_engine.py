@@ -33,10 +33,10 @@ from __future__ import annotations
 
 import ctypes
 import json
-import time
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -86,6 +86,7 @@ class _AsrEvent(ctypes.Structure):
         ("correction_applied", ctypes.c_int32), ("correction_prob", ctypes.c_double),
         ("correction_options", ctypes.c_char_p),
         ("channel", ctypes.c_int32),
+        ("language", ctypes.c_char_p),
     ]
 
 
@@ -242,6 +243,8 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_engine_relabel_speakers.restype = ctypes.c_int
         lib.asr_engine_reset_diarization.argtypes = [ctypes.c_void_p]
         lib.asr_engine_reset_diarization.restype = ctypes.c_int
+        lib.asr_engine_transcript_clear.argtypes = [ctypes.c_void_p]
+        lib.asr_engine_transcript_clear.restype = None
         lib.asr_engine_drain.argtypes = [ctypes.c_void_p]
         lib.asr_engine_drain.restype = ctypes.c_int
         lib.asr_engine_pending_sec.argtypes = [ctypes.c_void_p]
@@ -292,6 +295,14 @@ def load_library(path: Path) -> ctypes.CDLL:
             ("asr_engine_hotwords_json", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
             ("asr_engine_edit_final", [ctypes.c_void_p, ctypes.c_double, ctypes.c_double, ctypes.c_char_p,
                                        ctypes.c_int32, ctypes.c_char_p, ctypes.c_int32]),
+            ("asr_engine_homophones_json", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
+            ("asr_engine_choose_homophone", [ctypes.c_void_p, ctypes.c_int64, ctypes.c_char_p]),
+            # without these the 64-bit handle went through as a C int: OverflowError on
+            # Windows (real-machine report 2026-11-17)
+            ("asr_engine_homophone_evidence", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
+            ("asr_engine_add_homophone_evidence", [ctypes.c_void_p, ctypes.c_char_p]),
+            ("asr_engine_label_requests_json", [ctypes.c_void_p, ctypes.c_int32, ctypes.c_double, ctypes.c_char_p,
+                                                ctypes.c_int32]),
         ):
             fn = getattr(lib, fname, None)
             if fn is not None:
@@ -431,17 +442,25 @@ class NativeStreamingAsr:
         native_options: str = "",
         correction: bool = True,
         conditioning: bool = True,
+        continuous_time: bool = False,
+        punct_tidy: bool = True,
     ) -> None:
         """seibunka: the C++ 正文化 stage ("normalized" events after each final,
         docs/SEIBUNKA.md); correction: the context correction ("correction"
         events, docs/LIGHT_CORRECTION.md); conditioning: the input conditioning
         (docs/AUDIO_CONDITIONING.md). All on by default like the library, off to
-        mirror the Python engine exactly (it has none of them)."""
+        mirror the Python engine exactly (it has none of them).
+        continuous_time: event times on the library's session axis (they go on
+        across flush / reset, docs/ENGINE.md). Off by default here: like the
+        Python engine, every stream starts at 0 — the evaluation tools and the
+        benchmark app (per-run recordings) count on it."""
         from .pipeline import AsrHarnessConfig
 
         self._seibunka = seibunka
         self._correction = correction
         self._conditioning = conditioning
+        self._continuous_time = continuous_time
+        self._punct_tidy = punct_tidy
         # C++-only options (k=v;...): correction_suggest, seibunka_window,
         # asr_redecode_gap_sec, ... (docs/CONFIG.md) appended after the config's
         self._native_options = native_options.strip("; ")
@@ -525,6 +544,9 @@ class NativeStreamingAsr:
             opts.append("correction_suggest=0")
         if not getattr(self, "_conditioning", True):
             opts.append("audio_conditioning=0")
+        opts.append(f"continuous_time={int(bool(getattr(self, '_continuous_time', False)))}")
+        if not getattr(self, "_punct_tidy", True):
+            opts.append("punct_tidy=0")  # the model's punctuation as the Python engine writes it
         extra = getattr(self, "_native_options", "")
         if extra:
             opts.append(extra)
@@ -651,6 +673,12 @@ class NativeStreamingAsr:
                 return buf.raw[:n].decode("utf-8")
             size = n + 64
 
+    def _stats_due(self) -> bool:
+        """Stage times from the engine at most every 0.5 s while audio is pushed:
+        the stats JSON is built and parsed per call (4.5 % of the push thread
+        when it ran on every 100 ms chunk). flush / drain / reset / close sync."""
+        return time.perf_counter() - getattr(self, "_stats_at", 0.0) >= 0.5
+
     def _sync_stats(self) -> None:
         """Stage wall times since the last call → metrics (clear_run safe)."""
         text = self._read_text(self._lib.asr_engine_stats_json)
@@ -664,9 +692,10 @@ class NativeStreamingAsr:
                 add(delta)
             self._stats[key] = float(now.get(key, 0.0))
 
-    def _check(self, rc: int, what: str) -> None:
-        if self._handle is not None:
+    def _check(self, rc: int, what: str, sync: bool = True) -> None:
+        if self._handle is not None and sync:
             self._sync_stats()
+            self._stats_at = time.perf_counter()
         err, self._error = self._error, None
         if err is not None:
             raise err
@@ -694,7 +723,7 @@ class NativeStreamingAsr:
             )
             if not self._async:  # async: the worker may be inside a final's events
                 self._flush_pending()
-            self._check(rc, "push_pcm")
+            self._check(rc, "push_pcm", sync=self._stats_due())
 
     def push_pcm_channels(self, samples) -> None:  # noqa: ANN001
         """Several time-aligned channels: array (frames, channels) as from a WAV
@@ -718,7 +747,7 @@ class NativeStreamingAsr:
             )
             if not self._async:
                 self._flush_pending()
-            self._check(rc, "push_pcm_channels")
+            self._check(rc, "push_pcm_channels", sync=self._stats_due())
         return None
 
     def input_status(self) -> dict:
@@ -779,7 +808,21 @@ class NativeStreamingAsr:
         with self._lock:
             self._flush_pending()
             self._apply_runtime_options()
-            self._check(self._lib.asr_engine_reset(self._handle), "reset")
+            rc = self._lib.asr_engine_reset(self._handle)
+            # the native reset drains the queued finals: the last of them is
+            # held here (overlap events may follow) and must go out now, to the
+            # handler of this stream, not with the next stream's first event
+            self._flush_pending()
+            self._check(rc, "reset")
+
+    def clear_transcript(self) -> None:
+        """Forget the session transcript (export) without touching the speakers."""
+        if self._handle is None:
+            return
+        with self._lock:
+            self._flush_pending()
+            self._lib.asr_engine_transcript_clear(self._handle)
+            self._check(0, "clear_transcript", sync=False)
 
     def reset_diarization(self) -> None:
         """New meeting: speakers restart at spk_0, transcript / turns cleared."""
@@ -853,6 +896,19 @@ class NativeStreamingAsr:
         return self._user_edit("asr_engine_merge_speakers", lambda: self._lib.asr_engine_merge_speakers(
             self._handle, str(from_id).encode("utf-8"), str(into_id).encode("utf-8")))
 
+    def label_requests(self, k: int = 1, min_sec: float = 2.0) -> list[dict[str, Any]]:
+        """diarization_deferred: the pieces worth asking "who is this?" about,
+        [{t0, t1, why, candidates: [{speaker, score}]}]. Answer with
+        ``move_segment(t0, t1, person or None)``."""
+        fn = getattr(self._lib, "asr_engine_label_requests_json", None)
+        if self._handle is None or fn is None:
+            return []
+        text = self._read_text(fn, int(k), float(min_sec))
+        try:
+            return list(json.loads(text)) if text else []
+        except json.JSONDecodeError:
+            return []
+
     def move_segment(self, t0: float, t1: float, speaker_id: Optional[str] = None) -> str:
         """The piece overlapping ``[t0, t1]`` is ``speaker_id``'s (None = a new speaker).
         Returns the id it now has."""
@@ -906,6 +962,49 @@ class NativeStreamingAsr:
             return [str(t) for t in json.loads(out.value.decode("utf-8") or "[]")]
         except json.JSONDecodeError:
             return []
+
+    def homophones(self) -> list[dict[str, Any]]:
+        """Pending same-reading choices: [{id, final, at, len, reading, current,
+        options: [{text, p}]}] — ``final`` is the ``id`` of the "normalized" event."""
+        if self._handle is None or getattr(self._lib, "asr_engine_homophones_json", None) is None:
+            return []
+        text = self._read_text(self._lib.asr_engine_homophones_json)
+        try:
+            return list(json.loads(text)) if text else []
+        except json.JSONDecodeError:
+            return []
+
+    def homophone_evidence(self) -> str:
+        """The user's homophone picks ("reading\\tspelling\\tnats" lines) to keep
+        for a later session (``add_homophone_evidence``)."""
+        if self._handle is None or getattr(self._lib, "asr_engine_homophone_evidence", None) is None:
+            return ""
+        return self._read_text(self._lib.asr_engine_homophone_evidence) or ""
+
+    def add_homophone_evidence(self, lines: str) -> int:
+        """Give back picks saved from an earlier session. Returns the lines taken."""
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        fn = getattr(self._lib, "asr_engine_add_homophone_evidence", None)
+        if fn is None:
+            raise RuntimeError("asr_engine_add_homophone_evidence: the native library is too old")
+        with self._lock:
+            n = fn(self._handle, str(lines).encode("utf-8"))
+        self._check(-1 if n < 0 else 0, "add_homophone_evidence")
+        return int(n)
+
+    def choose_homophone(self, choice_id: int, text: str) -> int:
+        """The user's pick for a pending choice (an option's text or any other
+        text). The finals that change — the picked one and the ones the
+        re-estimate decides — arrive as "normalized" events. Returns their number."""
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        if getattr(self._lib, "asr_engine_choose_homophone", None) is None:
+            raise RuntimeError("asr_engine_choose_homophone: the native library is too old")
+        with self._lock:
+            n = self._lib.asr_engine_choose_homophone(self._handle, int(choice_id), str(text).encode("utf-8"))
+            self._check(-1 if n < 0 else 0, "choose_homophone")
+        return int(n)
 
     def hotwords(self) -> dict[str, Any]:
         """{terms, rejected, active, pending, dictionary}."""
@@ -1070,6 +1169,8 @@ class NativeStreamingAsr:
                 "audio_sec": e.audio_sec, "wall_sec": e.wall_sec, "provider_used": self.provider_used,
                 "chars": self._chars(raw, e),
             }
+            if e.language and _s(e.language) != "ja":  # another language's model decoded it (docs/MULTILINGUAL.md)
+                ev["language"] = _s(e.language)
             if getattr(self, "_multi", False):
                 ev["channel"] = int(e.channel)
                 if not dia and _s(e.spk_id):  # input_mode=separate: the speaker is the channel
@@ -1111,6 +1212,8 @@ class NativeStreamingAsr:
             edits = _s(e.correction_options)
             self._emit({"type": "normalized", "id": int(e.turn_index), "text": _s(e.text),
                         "original": _s(e.raw_text), "edits": json.loads(edits) if edits else {},
+                        # homophone choices of this final: [原価/喧嘩/other] (docs/HOMOPHONE.md)
+                        "choices": (json.loads(edits) if edits else {}).get("choices", []),
                         "t0_unix": e.t0_unix, "t1_unix": e.t1_unix})
         elif kind == "llm_context":
             rec = json.loads(_s(e.text))
@@ -1134,6 +1237,8 @@ class NativeStreamingAsr:
             pe = {"type": "partial", "text": _s(e.text), "t0": e.t0_sec, "t1": e.t1_sec,
                   "t0_unix": e.t0_unix, "t1_unix": e.t1_unix, "rtf": sample.rtf,
                   "audio_sec": e.audio_sec, "wall_sec": e.wall_sec, "provider_used": self.provider_used}
+            if e.language and _s(e.language) != "ja":  # following the last final's language
+                pe["language"] = _s(e.language)
             if getattr(self, "_multi", False):
                 pe["channel"] = int(e.channel)
                 if _s(e.spk_id):

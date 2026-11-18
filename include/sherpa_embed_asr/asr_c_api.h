@@ -42,9 +42,10 @@ typedef enum AsrEventType {
                               spk_id = partner (may be NULL/""),
                               other_spk_id = primary, t0/t1 = range */
   ASR_EVENT_RELABEL = 9,   /* Phase 17 session re-labeling, one event per
-                              labeled piece: t0/t1 = piece on the current
-                              stream's clock (pieces of streams before the
-                              last reset are negative; t0_unix is absolute),
+                              labeled piece: t0/t1 = piece on the event
+                              time axis (continuous_time=0: on the current
+                              stream's clock, pieces of earlier streams
+                              negative; t0_unix is absolute),
                               spk_id = corrected
                               id, other_spk_id = live id, turn_index = piece
                               index, speaker_count = pieces in this batch,
@@ -153,7 +154,13 @@ typedef struct AsrEvent {
   double speaker_confidence;
   const char* speaker_candidates; /* JSON array of {speaker,llr,posterior} */
   /* ---- Unique timestamps (appended; older readers ignore) ------------
-   *  t0_sec / t1_sec restart at 0 with every stream (after reset / flush).
+   *  Event times (t0_sec, speech_t0_sec, char_times, …) are on the session
+   *  axis: they go on across reset / flush, and the stream after
+   *  asr_engine_reset_diarization (a new meeting) starts at 0 again. The
+   *  times the host passes back (label_speaker, move_segment, edit_final …)
+   *  are on the same axis. Option continuous_time=0: every stream from 0
+   *  (the editing APIs then name pieces of the current stream only).
+   *  stats_json stream_offset_sec = where the current stream starts.
    *  t0_unix / t1_unix are seconds since 1970 (system clock): the session
    *  starts at the wall-clock time of its first sample and every later
    *  stream at max(elapsed wall clock, end of the previous stream), so they
@@ -166,7 +173,8 @@ typedef struct AsrEvent {
    *  correction_applied = 1: decided by the library (the audio was decoded
    *  again and LFM chose it with P >= correction_auto_prob, or only commas
    *  were dropped) — replace the final; transcript exports already have it.
-   *  0: a suggestion for the user to confirm (text may carry 【】 around
+   *  0: a suggestion for the user to confirm; correction_options NULL =
+   *     no alternative (nothing to pick), only 【】 around
    *  doubtful spans when no alternative was heard). */
   int32_t correction_applied;
   double correction_prob;
@@ -175,13 +183,18 @@ typedef struct AsrEvent {
    *  FINAL / SPEAKER / PARTIAL: the input channel (0 for single-channel
    *  input and input_mode=mix). */
   int32_t channel;
+  /* ---- Language profiles (appended; docs/MULTILINGUAL.md) -------------
+   *  FINAL: the language whose model decoded it (option `language` for the
+   *  main model, else a language of asr_languages). */
+  const char* language;
 } AsrEvent;
 
 /* Event callback. It runs on the thread that made the event (push_pcm's
  * caller, the finalization worker, or the polish worker). Inside it, only
  * read-only calls are allowed: push_pcm, flush, relabel*, drain, reset*,
- * set_options, set_callback, the voiceprint edits and destroy return -1 (or
- * do nothing) with last_error "not allowed from inside the event callback". */
+ * set_options, set_callback, transcript_clear, diarization_set_soft_cap, the
+ * voiceprint edits and destroy return -1 (or do nothing) with last_error
+ * "not allowed from inside the event callback". */
 typedef void (*AsrEventCallback)(const AsrEvent* event, void* user_data);
 
 typedef struct AsrEngine AsrEngine;
@@ -281,6 +294,10 @@ ASR_API void asr_engine_set_callback(AsrEngine* engine,
 /**
  * Push mono PCM float samples in [-1, 1]. sample_rate must match config
  * (16 kHz) or be resampled by the caller. Returns 0 on success.
+ * Broken input does not fail the stream: NaN / Inf samples become 0 and
+ * samples outside [-1, 1] are clipped (stats_json "input_repaired" counts
+ * the chunks that needed it; a wrong scale such as int16 values as float
+ * shows there: it no longer fails, but the clipped audio rarely gives text).
  *
  * Option parallel_workers (default 1): 1 = finals are made inside this call
  * (events on the caller's thread). Any other value = one worker thread
@@ -353,8 +370,9 @@ ASR_API double asr_engine_pending_sec(AsrEngine* engine);
 
 /** New meeting: forget the speakers (numbering restarts at spk_0), the
  *  session transcript and open turns; keeps models and audio state. Call it
- *  between unrelated recordings / files (reset alone keeps the speakers so a
- *  live session can continue). 0 ok, -1 when a queued final failed. */
+ *  between unrelated recordings / files (reset alone keeps the speakers and
+ *  the time axis so a live session can continue): the next stream's event
+ *  times start at 0. 0 ok, -1 when a queued final failed. */
 ASR_API int asr_engine_reset_diarization(AsrEngine* engine);
 
 /** Reset VAD/ASR buffers; keeps loaded models (waits for queued finals). */
@@ -422,11 +440,19 @@ ASR_API int asr_engine_unlabel_speaker(AsrEngine* engine, double t0, double t1);
  */
 /** One person was split in two: every piece of `from_id` becomes `into_id`. */
 ASR_API int asr_engine_merge_speakers(AsrEngine* engine, const char* from_id, const char* into_id);
-/** The piece overlapping [t0, t1] (current stream clock) is `speaker_id`'s.
+/** The piece overlapping [t0, t1] (event times) is `speaker_id`'s.
  *  NULL / "" = a new speaker; its id is written to new_id (when not NULL,
  *  up to new_id_len - 1 bytes). */
 ASR_API int asr_engine_move_segment(AsrEngine* engine, double t0, double t1, const char* speaker_id,
                                     char* new_id, int32_t new_id_len);
+/** diarization_deferred=1 (docs/SPEAKER_HOTWORD_PLAN.md S2/S3): finals and
+ *  relabel rows show a person only from the user's answers, else "?".
+ *  The pieces worth asking about, at most k (-1 = all), each >= min_sec:
+ *  [{"t0","t1","why":"new_voice"|"uncertain","candidates":[{"speaker","score"}]}]
+ *  (new voices first, oldest first; then the least sure). The answer is
+ *  asr_engine_move_segment(t0, t1, person or NULL = a new person) and,
+ *  for a new person, asr_engine_rename_speaker. */
+ASR_API int asr_engine_label_requests_json(AsrEngine* engine, int32_t k, double min_sec, char* out, int32_t out_len);
 /** Display name of a speaker ("" clears). Finals, speaker and relabel events
  *  carry it in speaker_name from now on; it follows merges and relabels. */
 ASR_API int asr_engine_rename_speaker(AsrEngine* engine, const char* speaker_id, const char* display_name);
@@ -453,7 +479,7 @@ ASR_API int asr_engine_set_hotwords(AsrEngine* engine, const char* terms);
 ASR_API int asr_engine_hotwords_json(const AsrEngine* engine, char* out, int32_t out_len);
 /**
  * The user corrected a final on screen: the final overlapping [t0, t1]
- * (current stream clock, its speech span) takes `text` in the session
+ * (event times, its speech span) takes `text` in the session
  * transcript (exports use it). With learn_hotwords != 0 the words the edit
  * introduced (the differing span widened to its run of kanji / katakana /
  * Latin letters: "落雪" -> "落石" gives 落石; kana-only and punctuation edits
@@ -487,6 +513,57 @@ ASR_API int asr_engine_enroll_speaker(AsrEngine* engine, const float* samples,
                                       int32_t num_samples,
                                       const char* speaker_id,
                                       const char* display_name);
+
+/*
+ * Same-reading spellings the 正文化 stage was not sure of (docs/HOMOPHONE.md).
+ * asr_engine_homophones_json: the pending decision points,
+ * [{"id","final","at","len","reading","current","options":[{"text","p"}]}]
+ * ("final" = turn_index of the final's ASR_EVENT_NORMALIZED, at / len in code
+ * points of its text; p = masked-estimate probability, most likely first).
+ * A host shows them as [原価/喧嘩/other]. They also arrive in the
+ * "choices" array of the NORMALIZED event's correction_options.
+ * asr_engine_choose_homophone: the user's pick (an option's text, or any
+ * other text). The final's text changes, every pending point of the session
+ * is estimated again with the pick as evidence, and the ones now above
+ * homophone_confirm_prob are decided too: one ASR_EVENT_NORMALIZED per final
+ * that changed (text = the new text, raw_text = the old one), exports follow.
+ * Returns the number of finals changed (0 = the text was already that), -1
+ * (last_error) for an unknown id. Not allowed from inside the event callback.
+ */
+ASR_API int asr_engine_homophones_json(AsrEngine* engine, char* out, int32_t out_len);
+ASR_API int asr_engine_choose_homophone(AsrEngine* engine, int64_t choice_id, const char* text);
+/** The user's picks so far ("reading\tspelling\tnats" lines; kept across
+ *  reset_diarization while homophone_keep_evidence=1) — a host saves them and
+ *  gives them back to a later engine with asr_engine_add_homophone_evidence
+ *  (returns the lines taken, -1 when the text stages are off). */
+ASR_API int asr_engine_homophone_evidence(AsrEngine* engine, char* out, int32_t out_len);
+ASR_API int asr_engine_add_homophone_evidence(AsrEngine* engine, const char* lines);
+
+/*
+ * The text core alone, without a recognizer (docs/HOMOPHONE.md): 正文化, the
+ * masked estimate and the homophone choices on text the host has. options:
+ * "root=<install root>;seibunka_dict=...;homophone_confirm_prob=..." (the
+ * engine's option names, schema defaults). JSON results use the buffer rules
+ * of asr_engine_stats_json (return = full length, -1 on error).
+ *  normalize: one final → {"final":id,"text","marked":"…[a/b/other]…",
+ *             "edits":{"applied","suggestions"},"choices":[…]}
+ *  choose:    [{"final","by":"user"|"auto","before","text","choices":[ids]}]
+ *  pending:   every pending choice of the session
+ *  final:     a final's current text (marked != 0: with [a/b/other])
+ *  mask_probs: P(option) for the slot between left and right; options are
+ *             separated by '\n' → [p, …]
+ */
+typedef struct AsrText AsrText;
+ASR_API AsrText* asr_text_create(const char* options);
+ASR_API void asr_text_destroy(AsrText* text);
+ASR_API const char* asr_text_last_error(const AsrText* text);
+ASR_API int asr_text_normalize(AsrText* text, const char* final_text, char* out, int32_t out_len);
+ASR_API int asr_text_choose(AsrText* text, int64_t choice_id, const char* choice, char* out, int32_t out_len);
+ASR_API int asr_text_pending(AsrText* text, char* out, int32_t out_len);
+ASR_API int asr_text_final(AsrText* text, int64_t final_id, int32_t marked, char* out, int32_t out_len);
+ASR_API int asr_text_mask_probs(AsrText* text, const char* left, const char* options, const char* right, char* out,
+                                int32_t out_len);
+ASR_API void asr_text_reset(AsrText* text);
 
 /* Phase 4: async LLM polish (llama-server). Never blocks push_pcm. */
 ASR_API int asr_polish_available(void);

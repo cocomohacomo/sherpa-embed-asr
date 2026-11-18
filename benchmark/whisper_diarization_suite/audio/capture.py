@@ -168,3 +168,45 @@ class MicrophoneStream:
                 )
             arr = np.asarray(data, dtype=np.float32)
             yield arr.reshape(-1) if self.channels == 1 else arr.reshape(-1, self.channels)
+
+
+class WavFileStream:
+    """A WAV file played as the microphone, in real time (``speed`` x): the
+    live path tried without a microphone (env ASR_BENCH_LIVE_WAV, checks).
+    Mono 16 kHz 16-bit; 100 ms frames; silence after the end until stopped."""
+
+    def __init__(self, path: str, speed: float = 1.0) -> None:
+        import wave
+
+        with wave.open(str(path), "rb") as w:
+            if w.getframerate() != 16000 or w.getsampwidth() != 2:
+                raise ValueError(f"{path}: 16 kHz 16-bit WAV only")
+            pcm = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+            if w.getnchannels() > 1:
+                pcm = pcm.reshape(-1, w.getnchannels()).mean(axis=1)
+        self._pcm = pcm
+        self._speed = max(0.1, float(speed))
+        self.channels = 1
+        self.dropped_seconds = 0.0
+
+    def __enter__(self) -> "WavFileStream":
+        return self
+
+    def __exit__(self, *_a: object) -> None:
+        return None
+
+    def frames(self, stop=None):  # noqa: ANN001, ANN201
+        import time
+
+        step = 1600
+        t0 = time.perf_counter()
+        for i in range(0, self._pcm.size, step):
+            if stop is not None and stop.is_set():
+                return
+            due = t0 + (i / 16000.0) / self._speed
+            while time.perf_counter() < due:
+                time.sleep(0.005)
+            yield self._pcm[i: i + step]
+        while stop is not None and not stop.is_set():
+            time.sleep(0.1)
+            yield np.zeros(step, dtype=np.float32)

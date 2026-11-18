@@ -55,8 +55,19 @@ def main() -> int:
     ap.add_argument("--count", type=int, default=100)
     ap.add_argument("--options", default="", help="extra engine options (k=v;...)")
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--meetings", action="store_true",
+                    help="the corpus is a directory of meet*.wav (+ .json turns): one utterance per meeting (long finals)")
     a = ap.parse_args()
-    utts, _ = load_corpus(a.corpus, a.count)
+    if a.meetings:
+        from sherpa_embed_asr.audio_io import read_wav
+
+        utts = []
+        for w in sorted(a.corpus.glob("meet*.wav"))[: a.count]:
+            pcm, _ = read_wav(w)
+            ref = "".join(t["text"] for t in json.loads(w.with_suffix(".json").read_text(encoding="utf-8")))
+            utts.append({"id": w.stem, "text": ref, "audio": pcm.astype(np.float32)})
+    else:
+        utts, _ = load_corpus(a.corpus, a.count)
 
     events: list[dict] = []
 
