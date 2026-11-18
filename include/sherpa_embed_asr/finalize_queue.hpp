@@ -30,6 +30,7 @@ namespace sherpa_embed_asr {
 /* Whole-utterance decode started by the pool when the job was queued. */
 struct PreDecode {
   std::shared_ptr<const std::vector<float>> audio;
+  bool cut_start = false; /* the audio starts at a commit cut (in speech) */
   DecodedUtterance whole;
   std::exception_ptr error;
   bool done = false;
@@ -48,6 +49,9 @@ struct FinalJob {
   std::shared_ptr<const std::vector<float>> audio;
   double audio_t0 = 0, speech_t0 = 0, speech_t1 = 0;
   bool cut_end = false;
+  /* starts right at an early / sentence commit cut, without pre-roll: the
+   * decoder drops a first phrase that starts at once (asr_cut_lead_sec) */
+  bool cut_start = false;
   double time_offset = 0.0; /* session time of the stream's sample 0 */
   int32_t channel = -1;      /* input_mode=separate: the channel (speaker); -1 = single */
   /* null: the process step decodes itself */

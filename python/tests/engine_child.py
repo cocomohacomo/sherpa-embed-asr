@@ -63,8 +63,9 @@ def run(spec: dict) -> dict:
         from sherpa_embed_asr.native_engine import NativeStreamingAsr
 
         # parity with the Python engine, which has no 正文化
+        # nor the longer lead of a piece after a commit cut (C++ only, docs/CER_TARGET.md §3)
         eng = NativeStreamingAsr(cfg, on_event=on_event, root=REPO, seibunka=False, correction=False, conditioning=False,
-                                 punct_tidy=False)
+                                 punct_tidy=False, native_options="asr_cut_lead_sec=0")
     else:
         from sherpa_embed_asr.pipeline import SimulateStreamingAsr
 

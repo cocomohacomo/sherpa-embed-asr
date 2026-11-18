@@ -34,6 +34,7 @@ void FinalizeQueue::Submit(FinalJob job, bool predecode) {
   if (predecode && !pool_.empty() && job.audio) {
     job.pre = std::make_shared<PreDecode>();
     job.pre->audio = job.audio;
+    job.pre->cut_start = job.cut_start;
     pool_q_.push_back(job.pre);
     pool_cv_.notify_one();
   }

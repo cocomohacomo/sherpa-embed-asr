@@ -8,11 +8,28 @@
 
 namespace sherpa_embed_asr {
 
+namespace {
+/* RMS of the loudest 20 ms frame (is there sound at all) */
+double LoudestFrameRms(const float* audio, int32_t n) {
+  const int32_t fr = static_cast<int32_t>(0.02 * kSampleRate);
+  double best = 0.0;
+  for (int32_t i = 0; i + fr <= n; i += fr) {
+    double e = 0.0;
+    for (int32_t k = 0; k < fr; ++k) e += static_cast<double>(audio[i + k]) * audio[i + k];
+    best = std::max(best, e / fr);
+  }
+  return std::sqrt(best);
+}
+}  // namespace
+
 std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
                            std::vector<float>* char_times, std::vector<AsrToken>* tokens, bool partial,
-                           std::string* lang) {
+                           std::string* lang, bool cut_start) {
   if (lang) lang->clear();
-  const double lead = std::max(0.0, impl_->opt.asr_lead_pad_sec);
+  /* a final that starts at a commit cut, in speech: more silence in front
+   * (the decoder drops a first phrase that starts at once; docs/CER_TARGET.md) */
+  const double lead = std::max(std::max(0.0, impl_->opt.asr_lead_pad_sec),
+                               cut_start && !partial ? impl_->opt.asr_cut_lead_sec : 0.0);
   const double tail = std::max(0.0, impl_->opt.asr_tail_pad_sec);
   double gap = 0.0, first = 0.0, mean_lp = 0.0;
   /* partials follow the language of the last final: an English speaker's
@@ -44,7 +61,12 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
   const double max_gap = impl_->opt.asr_redecode_gap_sec;
   const bool sparse = min_cps > 0.0 && sec >= 1.5 && ShortTextLength(text) < min_cps * sec;
   const bool hole = max_gap > 0.0 && gap >= max_gap;
-  if (!partial && (sparse || hole)) {
+  /* nothing decoded from audio with speech in it (a piece cut right after a
+   * phrase, with no trailing silence, decodes to nothing): the gap rule
+   * cannot see it (no tokens) */
+  const bool empty = impl_->opt.asr_redecode_empty && ShortTextLength(text) == 0 && sec >= 0.3 &&
+                     LoudestFrameRms(audio, n) >= 0.006;
+  if (!partial && (sparse || hole || empty)) {
     double wall2 = 0.0, gap2 = 0.0;
     std::vector<float> times2;
     std::vector<AsrToken> tokens2;
@@ -457,7 +479,7 @@ std::vector<AsrToken> Engine::Redecode(const std::vector<float>& audio, const st
 void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, double speech_t0,
                        double speech_t1, const std::string& spk,
                        const std::vector<OverlapRange>& overlaps, double base_t0,
-                       int32_t speaker_count, const Decoded* pre, bool cut_end) {
+                       int32_t speaker_count, const Decoded* pre, bool cut_end, bool cut_start) {
   double wall = 0.0;
   std::vector<float> times;
   std::string raw;
@@ -472,7 +494,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     tokens = &pre->tokens;
     lang = pre->lang;
   } else {
-    raw = RunAsr(audio, n, &wall, &times, WantTokens() ? &own_tokens : nullptr, false, &lang);
+    raw = RunAsr(audio, n, &wall, &times, WantTokens() ? &own_tokens : nullptr, false, &lang, cut_start);
   }
   /* another language's final: its own post-processing set, none of the
    * Japanese text stages (docs/MULTILINGUAL.md) */
@@ -721,7 +743,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
 }
 
 void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, double speech_t0,
-                           double speech_t1, bool cut_end, PreDecode* pre) {
+                           double speech_t1, bool cut_end, PreDecode* pre, bool cut_start) {
   if (audio.empty()) return;
   const double sr = kSampleRate;
   /* input_mode=separate: the speaker is the channel, no diarization */
@@ -753,10 +775,10 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   const bool want_parallel =
       !pre && dia && impl_->opt.segment_decode && impl_->opt.diar_asr_parallel;
   if (want_parallel) {
-    asr_thread = std::thread([this, &audio, n, &whole, &asr_err] {
+    asr_thread = std::thread([this, &audio, n, &whole, &asr_err, cut_start] {
       try {
         whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
-                            WantTokens() ? &whole.tokens : nullptr, false, &whole.lang);
+                            WantTokens() ? &whole.tokens : nullptr, false, &whole.lang, cut_start);
       } catch (...) {
         asr_err = std::current_exception();
       }
@@ -813,7 +835,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   if (use_whole) {
     if (!have_whole) {
       whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
-                          WantTokens() ? &whole.tokens : nullptr, false, &whole.lang);
+                          WantTokens() ? &whole.tokens : nullptr, false, &whole.lang, cut_start);
     }
     if (pieces.size() == 1) {
       /* python: segment_future covers the one piece that spans the job. */
@@ -833,7 +855,8 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
       split.resize(pieces.size());
       for (size_t i = 0; i < pieces.size(); ++i)
         split[i].text = RunAsr(audio.data() + pieces[i].lo, pieces[i].hi - pieces[i].lo, &split[i].wall,
-                               &split[i].times, WantTokens() ? &split[i].tokens : nullptr, false, &split[i].lang);
+                               &split[i].times, WantTokens() ? &split[i].tokens : nullptr, false, &split[i].lang,
+                               cut_start && pieces[i].lo == 0);
     }
     int32_t retracted = 0;
     std::vector<std::pair<std::string, int32_t>> movable = created;
@@ -879,7 +902,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
     const auto& p = pieces[i];
     EmitFinal(audio.data() + p.lo, p.hi - p.lo, audio_t0 + p.lo / sr, audio_t0 + p.hi / sr,
               audio_t0 + p.s_lo / sr, audio_t0 + p.s_hi / sr, p.spk, p.ovs, audio_t0, count,
-              split.empty() ? nullptr : &split[i], cut_end || i + 1 < pieces.size());
+              split.empty() ? nullptr : &split[i], cut_end || i + 1 < pieces.size(), cut_start && p.lo == 0);
   }
   if (relabeled) EmitRelabel(live, false);
   PublishStats();
