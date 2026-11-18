@@ -139,6 +139,10 @@ cat > "$OUT/BENCH_README.md" <<'EOF'
 
 起動にはシステム Python 3.10+ と `pip install -r benchmark/requirements-dist.txt`
 および `pip install --no-deps` で配布内の harness（またはリポジトリの `python/`）が必要です。
+
+認識モデルのエンコーダは事前最適化していません（エンジンの起動が約 3 割長い）。Windows で
+`bin\asr_optimize_model.exe models\...\encoder-epoch-99-avg-1.int8.onnx enc.opt` を実行し、
+できたファイルで置き換えると短くなります（出力は同じ）。
 EOF
 
 if [[ "$WITH_MODELS" == 1 ]]; then
@@ -161,6 +165,28 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   for f in model.onnx LICENSE README.md; do
     cp "$M/$SEG/$f" "$OUT/models/$SEG/"
   done
+  # 正文化 (default on): Mozc-derived kana-kanji table (the n-gram is in configs/)
+  if [[ -f "$M/seibunka/kana_kanji.tsv" ]]; then
+    mkdir -p "$OUT/models/seibunka"
+    # only what the engine reads (10.5 -> 7.1 MB) as the native packs do, checked with a
+    # Linux build of kana_kanji_check (the cross build's is a Windows .exe); without one,
+    # the full table (same results, 3 MB larger)
+    CHECK="$ROOT/build/kana_kanji_check"
+    if [[ -x "$CHECK" ]] && python3 "$ROOT/scripts/prune_kana_kanji.py" "$M/seibunka/kana_kanji.tsv" "$OUT/models/seibunka/kana_kanji.tsv" \
+        && "$CHECK" "$M/seibunka/kana_kanji.tsv" "$OUT/models/seibunka/kana_kanji.tsv" "$ROOT/configs/seibunka_keep.tsv"; then
+      :
+    else
+      echo "note: kana-kanji table not pruned (no Linux build/kana_kanji_check, or the check failed): full table packed" >&2
+      cp "$M/seibunka/kana_kanji.tsv" "$OUT/models/seibunka/"
+    fi
+    cp "$M/seibunka/NOTICE" "$OUT/models/seibunka/"
+    cp "$M/seibunka/NOTICE" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt"
+  else
+    echo "warning: kana-kanji table missing (python3 scripts/fetch_text_assets.py --only seibunka) — 正文化 off in the package" >&2
+  fi
+  # The encoder is not pre-optimized here (bin\asr_optimize_model.exe runs on Windows only):
+  # pack on Windows with scripts/windows/pack_distro.ps1 for the shorter engine start.
+  echo "note: encoder not pre-optimized in a cross pack (docs/DOWNSIZING.md §5)" >&2
 fi
 
 PV="$(sed -n 's/^project(sherpa_embed_asr VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"

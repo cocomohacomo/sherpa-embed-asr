@@ -84,7 +84,7 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 
 - `kana_kanji_check: ... 0 differ ... identical`（刈り込んだ表がエンジンで元の表と同じに読める。`prune_kana_kanji.py` の「247646 → 186905 readings, 10.5 → 7.1 MB」も出る）
 - `optimized: ...encoder-epoch-99-avg-1.int8.onnx.opt`（`warning: encoder not optimized` が出たら報告に書く。パッケージは元のモデルで作られる）
-- `engine smoke: {... "textcore": {"ok": true, ...} ... "seibunka": true ... "ok": true}`
+- `engine smoke: {... "textcore": {"ok": true, ...} ... "seibunka": true ... "ok": true}`（`load_sec` の値も報告に書く。エンジンの起動時間）
   （`textcore.text` が「もう何度も夫婦喧嘩して、どうするんだ。」、`textcore.marked` が「あおぐね、[内輪/うちわ/団扇/other]で。」）
 - `bundle: OK`、版が `0.16.0`
 - `dist\sherpa-embed-asr-0.16.0-windows-x64.zip` と `.sha256` ができる
@@ -99,7 +99,10 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 
 ```powershell
 $D = "dist\sherpa-embed-asr"
-Get-ChildItem $D\bin -Name                 # sherpa_embed_asr.dll, sherpa-onnx-c-api.dll, onnxruntime.dll, VC++ ランタイム, exe（asr_demo_file など）
+Get-ChildItem $D\bin -Name                 # sherpa_embed_asr.dll, sherpa-onnx-c-api.dll, onnxruntime.dll, VC++ ランタイム,
+                                           # exe（asr_bundle_check, asr_events_jsonl, asr_demo_file, asr_optimize_model など）
+$E = "models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01\encoder-epoch-99-avg-1.int8.onnx"
+(Get-FileHash $D\$E).Hash -ne (Get-FileHash $E).Hash   # True（パッケージのエンコーダは事前最適化版。docs\DOWNSIZING.md §5）
 Test-Path $D\bin\llama.dll                 # False（LFM なし）
 Test-Path $D\models\lfm                    # False
 (Get-Item $D\models\seibunka\kana_kanji.tsv).Length    # 約 7.1〜7.3 MB（前回の Windows 版は 7,305,031 bytes）。10 MB を超えたら刈り込みが効いていない
@@ -206,6 +209,22 @@ sf.write(r'C:\tmp\mc_test.wav', x, sr, subtype='PCM_16')
 ```
 
 期待: final の `spk_id` が `ch_0` と `ch_1` に分かれる（同じ音声なので文字は似ていてよい）。
+
+起動時間（エンコーダの事前最適化の効果。目標機で一番知りたい値）— 元のエンコーダに差し替えた別フォルダと、交互に 3 回ずつ測る:
+
+```powershell
+$P0 = "C:\tmp\sea_pkg_016_orig"
+if (Test-Path $P0) { Remove-Item -Recurse -Force $P0 }
+Copy-Item -Recurse $P $P0
+Copy-Item -Force $E (Join-Path $P0 $E)                 # 元の（最適化前の）エンコーダ（$E は手順 3）
+foreach ($dir in @($P, $P0, $P, $P0, $P, $P0)) {
+  $t = Measure-Command { & $dir\bin\asr_events_jsonl.exe $dir\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0" | Out-Null }
+  "{0}  {1:N2} s" -f $dir, $t.TotalSeconds | Tee-Object -Append benchmark_out\package\logs\4.log
+}
+Remove-Item -Recurse -Force $P0
+```
+
+期待: 最適化版（`sea_pkg_016`）の方が短い（開発機ではエンジンの起動 1.43 → 1.11 秒。1 回目はディスクの読み込みで長くてよい）。
 
 先頭の欠落の修正（0.16.0）— リポジトリのテスト用の 12 秒（実機の会議の冒頭）で、2 つ目の確定が「研修のため」で始まること:
 
@@ -333,9 +352,9 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
 | 手順 | 結果 | 備考（失敗時はエラーの要点とログのパス） |
 |---|---|---|
 | 1 モデル | | int8 デコーダ / campplus_split / kana_kanji の有無 |
-| 2 作成 | | zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、engine smoke の textcore、bundle check（0.16.0） |
-| 3 中身 | | llama.dll / lfm / 分割前 CAM++ / fp32 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、HOMOPHONE.md と POSTPROCESS.md と AsrTextCore.cs、sherpa_onnx が import できないこと |
-| 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択）、数字（1.5cm・30分）、時刻軸（`[0.0, 20.0]`）、複数チャンネル（ch_0 / ch_1）、先頭の欠落（研修のため）、選択の持ち越し、（できれば）英語の振り分け |
+| 2 作成 | | zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、`optimized:` の行、engine smoke の textcore と `load_sec`、bundle check（0.16.0） |
+| 3 中身 | | asr_optimize_model.exe があり、エンコーダが最適化版（ハッシュが元と違う）、llama.dll / lfm / 分割前 CAM++ / fp32 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、HOMOPHONE.md と POSTPROCESS.md と AsrTextCore.cs、sherpa_onnx が import できないこと |
+| 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択）、数字（1.5cm・30分）、時刻軸（`[0.0, 20.0]`）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、選択の持ち越し、（できれば）英語の振り分け |
 | 5 ベンチ | | A〜E（前回の指摘。B は秒数）と 1〜18 の確認結果（選択肢が出たか・出なかったかも書く） |
 
 気づいたこと:

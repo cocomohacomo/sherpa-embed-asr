@@ -67,7 +67,7 @@ dist/sherpa-embed-asr/
   asr-bench-console.cmd
   asr-bench-web.cmd
   BENCH_README.md            エンドユーザー向け起動手順
-  bin/                       native library + demos (if built)
+  bin/                       native library + demos + asr_bundle_check / asr_optimize_model
   include/sherpa_embed_asr/    C ABI headers
   configs/                   asr_default.json（CPU・diarization OFF）+ OV opt-in configs
   models/                    default weights (no CC BY-NC suite samples)

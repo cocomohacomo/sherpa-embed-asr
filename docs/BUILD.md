@@ -13,6 +13,8 @@
 
 ```bash
 # Prerequisite: sherpa-onnx C API installed, or set SHERPA_ONNX_ROOT
+# Linux: OpenSSL headers for the encrypted voiceprint store (Debian / Ubuntu: apt install libssl-dev);
+# Windows uses CNG / DPAPI (no extra package). docs/VOICEPRINT_ENCRYPTION.md
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ./build/asr_demo_file /path/to/16k_mono.wav --provider cpu
@@ -109,7 +111,15 @@ SHERPA_ONNX_ROOT=<sherpa-onnx> LLAMA_CPP_ROOT=<llama.cpp> ./scripts/pack_distro.
   （正文化は文字 n-gram で動く。未指定で `.cache/llama_sdk` があればそれを使う）。
 - **`runtime/python/`** に再配置可能な CPython 3.11（python-build-standalone）とベンチマークの依存を入れる。
   展開して `./asr-bench.sh` でブラウザ版が起動する（システムの Python は不要）。`asr-bench-console.sh` はコンソール版。
+- 同梱の認識モデルのエンコーダは、同梱する onnxruntime で 1 回だけ最適化したものに置き換える（`bin/asr_optimize_model`。
+  出力は同じでエンジンの起動が約 3 割短い。docs/DOWNSIZING.md §5）。失敗したら元のまま（警告）。
 - 最後に `benchmark/smoke_engine.py --expect-seibunka` で、展開した配布物が C++ エンジンで認識し、正文化が動くことを確かめる。
-- オプション: `--no-models`、`--no-runtime`（システムの python3 を使う）、`--no-fetch`（取得しない）、`--out DIR`。
+- 検査: OpenSSL のヘッダが無いと止まる（声紋 DB を暗号化して保存できないため。`PACK_ALLOW_NO_CRYPTO=1` で警告にする）。
+  `lib/` と `bin/` のすべてで共有ライブラリが解決できること（`ldd` に not found が無いこと）を確かめる。
+  実行時に OS から使うのは glibc / libstdc++ と OpenSSL 3 の `libcrypto.so.3`（Ubuntu 22.04 以降・Debian 12 以降・RHEL 9 以降に標準）。
+- オプション: `--no-models`、`--no-runtime`（システムの python3 を使う）、`--no-fetch`（取得しない）、`--with-lfm`、`--out DIR`。
+  オフラインのビルドは `PACK_CMAKE_ARGS="-DFETCHCONTENT_SOURCE_DIR_KISSFFT=… -DFETCHCONTENT_SOURCE_DIR_KALDI_NATIVE_FBANK=… -DFETCHCONTENT_SOURCE_DIR_EIGEN=…"`。
 
-Windows: `scripts/windows/pack_distro.ps1 -LlamaCppRoot <llama.cpp>`（埋め込み CPython ＋ `.cmd` ランチャー、同じモデル一式）。
+Windows: `scripts/windows/pack_distro.ps1`（埋め込み CPython ＋ `.cmd` ランチャー、同じモデル一式、エンコーダの事前最適化。
+LFM を入れるときだけ `-WithLfm -LlamaCppRoot <llama.cpp>`）。Linux からのクロス（`scripts/pack_distro_windows_cross.sh`）は
+埋め込み CPython とエンコーダの事前最適化を含まない（Windows の実行ファイルを動かせないため）。
