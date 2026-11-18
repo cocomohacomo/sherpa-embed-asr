@@ -386,6 +386,11 @@ def apply_text_event(ev: dict, by_unix: dict) -> bool:
     return False
 
 
+# How long a final waits for its 正文 before the ASR text is shown instead
+# (bench, final_postprocess=0). The 正文 comes 0.01 s after it (p90) today.
+FINAL_HOLD_SEC = float(os.environ.get("ASR_BENCH_FINAL_HOLD", "0.5") or 0.5)
+
+
 class FeedClock:
     """When the audio up to each stream second was handed to the engine
     (monotonic): the lag of a final = its arrival − when its speech end was fed."""
@@ -584,6 +589,7 @@ class ZipformerRealtimePipeline:
         self.streaming_engine = None
         self._live_finals: list[TranscriptSegment] = []
         self._live_final_evs: list[dict] = []  # their events, for the provisional lines
+        self._live_final_at: list[float] = []  # when each came (monotonic)
         self._live_lock = threading.Lock()
         # the text still being heard, one line per open utterance (live tab)
         self._live_board = PartialBoard()
@@ -868,6 +874,8 @@ class ZipformerRealtimePipeline:
             # its provisional line goes when the final is drained to the screen
             # (drain_live_finals), not before: no poll may show neither
             self._live_final_evs.append(ev)
+            if hasattr(self, "_live_final_at"):
+                self._live_final_at.append(now)
             if seg.unix_t0 is not None:
                 self._live_by_unix[round(seg.unix_t0, 3)] = seg
             raw = seg.engine_speaker or seg.speaker
@@ -893,13 +901,29 @@ class ZipformerRealtimePipeline:
         board = getattr(self, "_live_board", None)
         return board.lines() if board is not None else []
 
-    def drain_live_finals(self) -> list[TranscriptSegment]:
+    def drain_live_finals(self, everything: bool = False) -> list[TranscriptSegment]:
+        """The finals for the screen, in order. A final whose 正文 follows waits
+        here up to ``FINAL_HOLD_SEC`` for it (its provisional line stays on
+        screen meanwhile): the line then changes once, from the provisional
+        text to the 正文, instead of twice (docs/POSTPROCESS.md §7).
+        ``everything``: all of them now (the end of a run)."""
+        now = time.monotonic()
         with self._live_lock:
-            out = list(self._live_finals)
-            self._live_finals.clear()
-            evs = list(getattr(self, "_live_final_evs", []))
+            at = getattr(self, "_live_final_at", None)
+            k = 0
+            while k < len(self._live_finals):
+                seg = self._live_finals[k]
+                if (not everything and seg.stage == "asr" and at is not None and k < len(at)
+                        and now - at[k] < FINAL_HOLD_SEC):
+                    break  # later ones wait too: the order on screen is kept
+                k += 1
+            out = self._live_finals[:k]
+            del self._live_finals[:k]
+            evs = list(getattr(self, "_live_final_evs", [])[:k])
             if evs:
-                self._live_final_evs.clear()
+                del self._live_final_evs[:k]
+            if at is not None:
+                del at[:k]
         board = getattr(self, "_live_board", None)
         if board is not None:
             for ev in evs:
@@ -955,7 +979,7 @@ class ZipformerRealtimePipeline:
             samples = getattr(metrics, "samples", None)
             if isinstance(samples, list):
                 samples.clear()
-        self.drain_live_finals()
+        self.drain_live_finals(everything=True)
         self.realtime_lag_seconds = 0.0
         self.shedding_level = 0
         self.dropped_audio_seconds = 0.0
@@ -1089,7 +1113,7 @@ class ZipformerRealtimePipeline:
         clear_run = getattr(metrics, "clear_run", None)
         if callable(clear_run):
             clear_run()
-        self.drain_live_finals()
+        self.drain_live_finals(everything=True)
         box: list[TranscriptSegment] = []
         finals: list[dict] = []
         relabel: list[dict] = []
@@ -1230,7 +1254,7 @@ class ZipformerRealtimePipeline:
             engine.on_event = previous or self._on_live_event
             for key, value in saved_cfg.items():
                 setattr(cfg, key, value)
-            self.drain_live_finals()
+            self.drain_live_finals(everything=True)
         if cancelled:
             self._file_track = []
             raise FileCancelled(f"キャンセルしました（{fed / 16000.0:.1f} / {duration:.1f} 秒の時点）")

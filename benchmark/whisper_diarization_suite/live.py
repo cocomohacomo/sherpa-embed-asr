@@ -303,9 +303,7 @@ class LiveTranscriber:
                             note(0, asr_wall)
                         except Exception:  # noqa: BLE001
                             pass
-                    for seg in getattr(
-                        self._pipeline, "drain_live_finals", lambda: []
-                    )():
+                    for seg in _drain_all(self._pipeline):
                         self._segments.append(seg)
                         if self._on_segment:
                             try:
@@ -334,3 +332,14 @@ class LiveTranscriber:
                     stream.__exit__(None, None, None)
                 except Exception:
                     pass
+
+
+def _drain_all(pipeline: Any) -> list:
+    """Every final left (the end of a run: none may wait for its 正文 any more)."""
+    fn = getattr(pipeline, "drain_live_finals", None)
+    if not callable(fn):
+        return []
+    try:
+        return list(fn(everything=True))
+    except TypeError:  # a pipeline without the hold
+        return list(fn())
