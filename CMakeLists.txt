@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sherpa_embed_asr VERSION 0.16.0 LANGUAGES CXX)
+project(sherpa_embed_asr VERSION 0.17.0 LANGUAGES CXX)
 
 # Prefer g++ on mixed clang/g++ hosts (e.g. some cloud images).
 # Override with -DCMAKE_CXX_COMPILER=...

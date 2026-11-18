@@ -8,6 +8,6 @@
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <Description>P/Invoke wrapper for sherpa_embed_asr.dll (Windows DX).</Description>
-    <Version>0.16.0</Version>
+    <Version>0.17.0</Version>
   </PropertyGroup>
 </Project>

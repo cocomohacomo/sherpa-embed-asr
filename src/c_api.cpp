@@ -82,7 +82,7 @@ bool RejectInCallback(AsrEngine* engine) {
 extern "C" {
 
 #ifndef SHERPA_EMBED_ASR_VERSION_STRING
-#define SHERPA_EMBED_ASR_VERSION_STRING "0.16.0"
+#define SHERPA_EMBED_ASR_VERSION_STRING "0.17.0"
 #endif
 /* Single source: CMake project(VERSION) → asr_version(), package config, .pc */
 ASR_API const char* asr_version(void) { return SHERPA_EMBED_ASR_VERSION_STRING; }

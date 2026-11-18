@@ -10,7 +10,7 @@ This review checks the C ABI (`asr_c_api.h`), the C++ engine and the Python wrap
 | R2 | `asr_engine_transcript_clear` and `asr_diarization_set_soft_cap` did not check whether they were called from inside the event callback, unlike the other mutating calls | Calling them from the callback raced with the worker's transcript and diarizer | Added `RejectInCallback` to both, and to the header's list | `test_refactor_r1.py::test_callback_reentry_is_rejected` |
 | R3 | The sherpa-onnx C API opens model files through narrow, ANSI-code-page paths on Windows. Our own files already used `FsPath` (u8path), but the model paths handed to sherpa-onnx did not | Models under a Japanese user name or a folder such as `C:\会議\` could not be loaded on Japanese Windows | `NativeModelPath()` converts non-ASCII paths to their 8.3 short names (`GetShortPathNameW`, which is ASCII). It is used for every model path given to sherpa-onnx: ASR ×2, language profiles, VAD, embedding. It is a no-op on other OSes, for ASCII paths, and on volumes without 8.3 names (where the original error still appears) | Linux: no-op (golden). Needs a check on a real Windows machine |
 | R4 | The Python reader only accepted 16-bit WAV | 24-bit or 32-bit recordings gave a `ValueError` | `read_wav` reads 8/16/24/32-bit integer PCM. `read_audio` reads FLAC / OGG / float WAV through soundfile, when it is installed | `test_eval_cli.py::test_8_24_32_bit_pcm_are_read` |
-| R5 | `__version__` was 0.9.0 (stale) | Wrong version reports | Now 0.16.0, the same as the library | – |
+| R5 | `__version__` was 0.9.0 (stale) | Wrong version reports | Now the same as the library (0.17.0) | – |
 
 ## Checked and fine
 

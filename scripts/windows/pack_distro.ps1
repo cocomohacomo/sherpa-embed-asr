@@ -28,9 +28,22 @@ param(
     [string]$SherpaOnnxRoot = "",
     [string]$LlamaCppRoot = "",
     [switch]$WithLfm,
-    [switch]$NoFetch
+    [switch]$NoFetch,
+    # no network for pip: the wheels already in .cache\python-embed\wheelhouse
+    # (tried by itself when the download fails, e.g. a host Python without SSL)
+    [switch]$Offline
 )
 $ErrorActionPreference = "Stop"
+# Native tools (cmake, python, the packed exes) write warnings to stderr. With
+# "Stop", Windows PowerShell 5.1 turns those lines into terminating errors once
+# the output is redirected (2>&1 | Tee-Object, docs/CURSOR_PACKAGE.md): run them
+# with "Continue" and judge them by their exit code only.
+function Invoke-Native([scriptblock]$Block, [string]$What) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try { & $Block } finally { $ErrorActionPreference = $prev }
+    if ($LASTEXITCODE -ne 0) { throw "$What failed (exit $LASTEXITCODE)" }
+}
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $Out) { $Out = Join-Path $Root "dist\sherpa-embed-asr" }
 if ($SherpaOnnxRoot) { $env:SHERPA_ONNX_ROOT = $SherpaOnnxRoot }
@@ -61,13 +74,10 @@ if (-not $LlamaCppRoot) { $LlamaCppRoot = $env:LLAMA_CPP_ROOT }
 if (-not $WithLfm) { $LlamaCppRoot = "" }  # default: no llama.cpp / ggml DLLs, no LFM model
 $HasLlama = [bool]($LlamaCppRoot -and (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")))
 if ($WithLfm -and -not $HasLlama) { Write-Warning "-WithLfm but no llama.cpp (-LlamaCppRoot): the LFM scorer stays off"; $LlamaCppRoot = "" }
-cmake -S $Root -B $Build -A x64 "-DLLAMA_CPP_ROOT=$LlamaCppRoot"
-if ($LASTEXITCODE -ne 0) { throw "cmake configure failed (exit $LASTEXITCODE)" }
-cmake --build $Build --config Release --parallel
-if ($LASTEXITCODE -ne 0) { throw "cmake --build failed (exit $LASTEXITCODE)" }
+Invoke-Native { cmake -S $Root -B $Build -A x64 "-DLLAMA_CPP_ROOT=$LlamaCppRoot" } "cmake configure"
+Invoke-Native { cmake --build $Build --config Release --parallel } "cmake --build"
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
-cmake --install $Build --config Release --prefix $Out
-if ($LASTEXITCODE -ne 0) { throw "cmake --install failed (exit $LASTEXITCODE)" }
+Invoke-Native { cmake --install $Build --config Release --prefix $Out } "cmake --install"
 if (Test-Path "$Out\share") { Remove-Item -Recurse -Force "$Out\share" }
 
 # Ensure ORT / sherpa C API sit next to sherpa_embed_asr.dll (mirrors
@@ -128,21 +138,18 @@ if (-not $NoModels) {
     $tsv = Join-Path $M "seibunka\kana_kanji.tsv"
     $hostPy = if ($env:ASR_PYTHON) { $env:ASR_PYTHON } else { "python" }
     if (-not $NoFetch -and -not (Test-Path $tsv)) {
-        & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only seibunka
-        if ($LASTEXITCODE -ne 0) { throw "fetch_text_assets.py failed (exit $LASTEXITCODE)" }
+        Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only seibunka } "fetch_text_assets.py"
     }
     if ($HasLlama -and -not $NoFetch -and -not (Test-Path $gguf)) {
-        & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only lfm
-        if ($LASTEXITCODE -ne 0) { throw "fetch_text_assets.py failed (exit $LASTEXITCODE)" }
+        Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only lfm } "fetch_text_assets.py"
     }
     if (Test-Path $tsv) {
         New-Item -ItemType Directory -Force -Path "$Out\models\seibunka" | Out-Null
         # only what the engine reads (10.5 -> 7.1 MB), verified to load identically (docs/DOWNSIZING.md §6)
         $pruned = "$Out\models\seibunka\kana_kanji.tsv"
-        & $hostPy (Join-Path $Root "scripts\prune_kana_kanji.py") $tsv $pruned
-        if ($LASTEXITCODE -ne 0) { throw "prune_kana_kanji.py failed (exit $LASTEXITCODE)" }
-        & (Join-Path $Build "Release\kana_kanji_check.exe") $tsv $pruned "$Root\configs\seibunka_keep.tsv"
-        if ($LASTEXITCODE -ne 0) { throw "kana_kanji_check: the pruned table loads differently (exit $LASTEXITCODE)" }
+        Invoke-Native { & $hostPy (Join-Path $Root "scripts\prune_kana_kanji.py") $tsv $pruned } "prune_kana_kanji.py"
+        Invoke-Native { & (Join-Path $Build "Release\kana_kanji_check.exe") $tsv $pruned "$Root\configs\seibunka_keep.tsv" } `
+            "kana_kanji_check (the pruned table must load identically)"
         Copy-Item (Join-Path $M "seibunka\NOTICE") "$Out\models\seibunka\"
         Copy-Item (Join-Path $M "seibunka\NOTICE") "$Out\licenses\mozc_dictionary_oss.NOTICE.txt"
     } else {
@@ -161,15 +168,15 @@ if (-not $NoModels) {
 
 # Benchmark app (suite UI + Zipformer) + embeddable CPython runtime.
 # CC BY-NC suite samples are excluded; OpenVINO EP stays opt-in (unset).
-& "$PSScriptRoot\pack_bench_runtime.ps1" -Out $Out
-if ($LASTEXITCODE -ne 0) { throw "pack_bench_runtime failed (exit $LASTEXITCODE)" }
+& "$PSScriptRoot\pack_bench_runtime.ps1" -Out $Out -Offline:$Offline
 
 # Encoder optimized once by the shipped onnxruntime (same outputs, engine start
 # about 30 % shorter: docs/DOWNSIZING.md section 5). Replaces the original; on any
 # failure the original stays. The smoke below loads what is shipped.
 $enc = "$Out\models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01\encoder-epoch-99-avg-1.int8.onnx"
 if (-not $NoModels -and (Test-Path "$Out\bin\asr_optimize_model.exe") -and (Test-Path $enc)) {
-    & "$Out\bin\asr_optimize_model.exe" $enc "$enc.opt"
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { & "$Out\bin\asr_optimize_model.exe" $enc "$enc.opt" } finally { $ErrorActionPreference = $prevEap }
     if ($LASTEXITCODE -eq 0 -and (Test-Path "$enc.opt") -and ((Get-Item "$enc.opt").Length -gt 0)) {
         Move-Item -Force "$enc.opt" $enc
     } else {
@@ -186,9 +193,10 @@ if ($NoModels) { $smokeArgs += "--load-only" }
 $env:SHERPA_EMBED_ASR_LIB = ""
 $prevEnc = [Console]::OutputEncoding
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8  # smoke prints UTF-8 JSON
-$smoke = & "$Out\python\python.exe" @smokeArgs
-[Console]::OutputEncoding = $prevEnc
+$prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+try { $smoke = & "$Out\python\python.exe" @smokeArgs } finally { $ErrorActionPreference = $prevEap }
 $smokeRc = $LASTEXITCODE
+[Console]::OutputEncoding = $prevEnc
 Write-Host "engine smoke: $smoke"
 if ($smokeRc -ne 0) { throw "engine smoke failed on the packed folder (exit $smokeRc): $smoke" }
 
@@ -208,7 +216,7 @@ $files = Get-ChildItem -Recurse -File $Out | ForEach-Object {
     ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 "$Out\sherpa_embed_asr_manifest.json"
 
 Write-Host "Distro staged at $Out"
-& "$Out\bin\asr_bundle_check.exe"
+Invoke-Native { & "$Out\bin\asr_bundle_check.exe" } "asr_bundle_check"
 $zip = Join-Path (Split-Path -Parent $Out) "sherpa-embed-asr-$version-windows-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 # Compress-Archive can silently omit large trees; ZipFile includes every file.

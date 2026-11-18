@@ -1,21 +1,28 @@
 # 配布パッケージ作成の指示（Cursor エージェント用、Windows 実機）
 
-この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は main の **0.16.0**。
+この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は main の **0.17.0**。
 
-0.15.0 からの変更（詳細は [DISTRIBUTION.md](DISTRIBUTION.md)「0.16.0 の変更」）。前回の実機確認（ブランチ `package-report-20261116-PC21T0075` の `docs/real_machine/PACKAGE_20261116_PC21T0075.md`）の指摘への対応を含む:
+0.16.0 からの変更（詳細は [DISTRIBUTION.md](DISTRIBUTION.md)「0.17.0 の変更」）:
 
-- 先頭の欠落を直した（実機の会議で冒頭の「研修のため不在です。」が消えた。`asr_head_gap_sec`）
-- ベンチ: ファイル処理の文字を読む速さで伸ばして表示（「数十秒ずつまとめて出る」「もっさり」への対応）、最初の途中表示を早めた、【】の「提案 N」は既定で隠す
-- 多言語の経路（`asr_languages`、[MULTILINGUAL.md](MULTILINGUAL.md)）。他の言語のモデルは配布物に入れない
-- 同音異義の選択を会議をまたいで持ち越す API、話者の保留＋問い合わせ（`diarization_deferred`、既定 OFF）
-- `AsrEvent` の末尾に `language` を追加（末尾への追加。古いホストはそのまま動く）
+- 欠落ガードを既定で有効（途中表示に出ていた句が確定で消える問題。`asr_redecode_gap_sec` = 1.2）
+- 新しいオプション `final_postprocess`（既定 true = 従来どおり。false で FINAL は ASR の文字、後処理は NORMALIZED で届く）
+- ベンチ: 途中の行を発話ごとに持ち確定で置き換える、確定は正文を最大 0.5 秒待つ（チラツキ防止）、行ごとの遅れと中央値のカード、
+  リアルタイムの保存（コピー / TXT / SRT）、文字起こしと音声の保存と「履歴」から開き直す機能
+
+前回の実機確認（ブランチ `package-report-20261118-PC21T0075`、0.16.0）の指摘への対応:
+
+- `pack_distro.ps1` が cmake の警告（標準エラー）で止まり、子の PowerShell で回避していた → 外部コマンドは終了コードだけで判定するようにした。
+  手順 2 は **そのまま** `2>&1 | Tee-Object` で実行する（子の PowerShell は不要。必要だったら報告に書く）
+- ホストの Python に SSL が無く pip がダウンロードできなかった → 失敗したら `.cache\python-embed\wheelhouse` の wheel で続ける（`-Offline` で明示も可）。
+  前回のように `PIP_NO_INDEX` などの環境変数を自分で設定しない
+- 手順 4 の「先頭の欠落」で `asr_head_gap_sec=0` でも欠落が再現しなかった → 再現は PC により出ないことがある。default 側に「研修のため」があれば合格
 
 ---
 
 ## Cursor に貼るプロンプト
 
 ```text
-あなたは Windows 実機（D:\DX\sherpa-embed-asr）で sherpa-embed-asr 0.16.0 の配布パッケージを作り、検証して報告するエージェントです。
+あなたは Windows 実機（D:\DX\sherpa-embed-asr）で sherpa-embed-asr 0.17.0 の配布パッケージを作り、検証して報告するエージェントです。
 docs\CURSOR_PACKAGE.md の「手順」を上から順に実行してください。
 
 約束事:
@@ -42,7 +49,7 @@ git checkout main
 git pull --ff-only origin main
 git log --oneline -3                                   # 記録用（報告に先頭の行を書く）
 git status -sb | Select-Object -First 1                 # "## main...origin/main"（遅れ・進みが無い）
-Select-String -Path CMakeLists.txt -Pattern "project\(sherpa_embed_asr VERSION"   # 0.16.0
+Select-String -Path CMakeLists.txt -Pattern "project\(sherpa_embed_asr VERSION"   # 0.17.0
 New-Item -ItemType Directory -Force benchmark_out\package\logs | Out-Null
 $PY = "C:\py311\python.exe"   # 無ければ python
 ```
@@ -87,14 +94,15 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 - `optimized: ...encoder-epoch-99-avg-1.int8.onnx.opt`（`warning: encoder not optimized` が出たら報告に書く。パッケージは元のモデルで作られる）
 - `engine smoke: {... "textcore": {"ok": true, ...} ... "seibunka": true ... "ok": true}`（`load_sec` の値も報告に書く。エンジンの起動時間）
   （`textcore.text` が「もう何度も夫婦喧嘩して、どうするんだ。」、`textcore.marked` が「あおぐね、[内輪/うちわ/団扇/other]で。」）
-- `bundle: OK`、版が `0.16.0`
-- `dist\sherpa-embed-asr-0.16.0-windows-x64.zip` と `.sha256` ができる
+- `bundle: OK`、版が `0.17.0`
+- `dist\sherpa-embed-asr-0.17.0-windows-x64.zip` と `.sha256` ができる
 
 報告に書くこと:
 
-- zip の大きさ（`(Get-Item dist\sherpa-embed-asr-0.16.0-windows-x64.zip).Length`）と sha256
+- zip の大きさ（`(Get-Item dist\sherpa-embed-asr-0.17.0-windows-x64.zip).Length`）と sha256
 - 展開前フォルダ `dist\sherpa-embed-asr` の大きさ
-- 前回（0.15.0: zip 233,969,376 bytes、展開前 381,393,894 bytes）と比べる。モデルは同じなので、差はほぼ無いはず（数 MB 以上違えば報告に書く）
+- 前回（0.16.0: zip 235,055,051 bytes、展開前 384,912,884 bytes）と比べる。モデルは同じなので、差はほぼ無いはず（数 MB 以上違えば報告に書く）
+- pip の取得に失敗して手元の wheel で続けた場合は、ログの `pip could not download` の警告を報告に書く
 
 ### 3. 中身の確認
 
@@ -127,9 +135,9 @@ Test-Path $D\csharp\SherpaEmbedAsr\AsrTextCore.cs
 リポジトリと無関係の場所で、PATH や環境変数なしに動くことを確かめる。
 
 ```powershell
-$X = "C:\tmp\sea_pkg_016"
+$X = "C:\tmp\sea_pkg_017"
 if (Test-Path $X) { Remove-Item -Recurse -Force $X }
-Expand-Archive dist\sherpa-embed-asr-0.16.0-windows-x64.zip -DestinationPath $X
+Expand-Archive dist\sherpa-embed-asr-0.17.0-windows-x64.zip -DestinationPath $X
 $P = Join-Path $X "sherpa-embed-asr"
 & $P\bin\asr_bundle_check.exe 2>&1 | Tee-Object benchmark_out\package\logs\4.log
 & $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0" 2>&1 |
@@ -142,6 +150,16 @@ LLM インターフェース /2 の確認（`llm_context` に `t0_unix`・`chann
 & $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0;llm_context=1" 2>&1 |
     Select-String "llm-context/2" | Select-Object -First 1 | Tee-Object -Append benchmark_out\package\logs\4.log
 ```
+
+ASR の文字と後処理の 2 段（`final_postprocess=0`、0.17.0）— 会議用フィクスチャで、FINAL に句読点が無く、NORMALIZED に句読点付きの正文が来る:
+
+```powershell
+& $P\bin\asr_events_jsonl.exe D:\DX\sherpa-embed-asr\testdata\fixtures\ja_meeting_synth_16k.wav --options "emit_partials=0;final_postprocess=0" 2>&1 |
+    Select-String '"type":"(final|normalized)"' | Select-Object -First 4 | Tee-Object -Append benchmark_out\package\logs\4.log
+```
+
+期待: final と normalized が交互に出て、final の `text` に「、」「。」が無く、normalized の `text` にある。
+`final_postprocess` を付けない（既定）と、final の `text` に句読点がある。normalized の行が出ないときは、出力の先頭数行を報告に書く。
 
 テキストコア（認識器なし）と同音異義の選択（埋め込み Python から）:
 
@@ -214,7 +232,7 @@ sf.write(r'C:\tmp\mc_test.wav', x, sr, subtype='PCM_16')
 起動時間（エンコーダの事前最適化の効果。目標機で一番知りたい値）— 元のエンコーダに差し替えた別フォルダと、交互に 3 回ずつ測る:
 
 ```powershell
-$P0 = "C:\tmp\sea_pkg_016_orig"
+$P0 = "C:\tmp\sea_pkg_017_orig"
 if (Test-Path $P0) { Remove-Item -Recurse -Force $P0 }
 Copy-Item -Recurse $P $P0
 Copy-Item -Force $E (Join-Path $P0 $E)                 # 元の（最適化前の）エンコーダ（$E は手順 3）
@@ -225,7 +243,7 @@ foreach ($dir in @($P, $P0, $P, $P0, $P, $P0)) {
 Remove-Item -Recurse -Force $P0
 ```
 
-期待: 最適化版（`sea_pkg_016`）の方が短い（開発機ではエンジンの起動 1.43 → 1.11 秒。1 回目はディスクの読み込みで長くてよい）。
+期待: 最適化版（`sea_pkg_017`）の方が短い（開発機ではエンジンの起動 1.43 → 1.11 秒。1 回目はディスクの読み込みで長くてよい）。
 
 先頭の欠落の修正（0.16.0）— リポジトリのテスト用の 12 秒（実機の会議の冒頭）で、2 つ目の確定が「研修のため」で始まること:
 
@@ -246,7 +264,8 @@ for opt in ('asr_head_gap_sec=0', ''):
 "@ 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
 ```
 
-期待: `asr_head_gap_sec=0` の行は 2 つ目が「それ以外の皆さんは…」（欠落を再現）、`default` の行は「研修のため、不在です。それ以外…」。
+期待: `default` の行に「研修のため」がある（合格の条件）。`asr_head_gap_sec=0` の行は、開発機では 2 つ目が「それ以外の皆さんは…」（欠落を再現）だが、
+PC によっては再現しない（前回の実機）。どちらだったか書く。
 
 同音異義の選択の持ち越し（0.16.0）:
 
@@ -292,11 +311,25 @@ cd $P
 
 ブラウザで次を確認し、結果を報告に書く（スクリーンショットは不要。言葉で）。
 
-**前回の指摘の確認（0.16.0）** — 前回（ブランチ package-report-20261116-PC21T0075）の 5 件。前回と同じ録音（冒頭が欠落した会議の録音。手元に無ければ `testdata\fixtures` のいちばん長い WAV）で確かめる。
+**0.17.0 の確認** — 前回（0.16.0）は多くを API で確かめた。今回は**ブラウザの画面で**確かめる（画面を開けないときだけ API で代え、その旨を書く）。
+
+F. **途中の行**: リアルタイムタブ（マイク、または下の G の方法）で話すと、話している間の文が点線の枠の行で新しい端に出て、確定するとその位置が確定文に置き換わる。
+   途中の文字が一度出てから消えて空白になる瞬間が無いか（あれば、どんなときか書く）
+G. **確定の書き換え**: 確定した行の文字が、表示された後にもう一度書き換わることがほとんど無い（「ASR」の札の行が出たら、その後どう変わったか書く）。
+   マイクが無いときは `ASR_BENCH_LIVE_WAV` に 16 kHz の WAV（リポジトリの `testdata\fixtures\ja_meeting_synth_16k.wav`。パッケージには入っていない）を指定して起動すると、リアルタイムタブでその WAV が等速で流れる:
+   `$env:ASR_BENCH_LIVE_WAV = "D:\DX\sherpa-embed-asr\testdata\fixtures\ja_meeting_synth_16k.wav"; .\asr-bench-web.cmd`（確認後に `Remove-Item Env:ASR_BENCH_LIVE_WAV`）
+H. **遅れのカード**: リアルタイムタブの処理状況に「文字まで（話し終わりから）」「正文化まで（文字から）」が出る。値（中央値と p90）を書く。
+   行の時刻にカーソルを置くと「話し終わりから文字まで N 秒・正文化 +M 秒」が出る
+I. **リアルタイムの保存**: リアルタイムタブの「表示と保存」で、録音中と停止後に「TXT 保存」「SRT 保存」「コピー」ができる。ファイル名が `リアルタイム_<日時>.txt`
+J. **履歴**: ファイルを 1 本文字起こしし、リアルタイムも 1 回止める。ファイルタブの「履歴」に 2 件並ぶ。
+   アプリを終了して起動し直し、履歴から開くと文字起こしが出て ▶ で音声が流れる。1 行を ✎ で直し、もう一度起動し直して開くと直した文が残っている。
+   「削除」で消え、`%LOCALAPPDATA%\sherpa-embed-asr\sessions\` からもそのフォルダが消える
+
+**前回までの指摘の確認（0.16.0）** — 前々回（ブランチ package-report-20261116-PC21T0075）の 5 件。前回は B〜D を目視で確かめていない。前回と同じ録音（冒頭が欠落した会議の録音。手元に無ければ `testdata\fixtures` のいちばん長い WAV）で確かめる。
 
 A. **冒頭の欠落**: ファイルタブで文字起こしし、冒頭（最初の 10 秒）に抜けが無いこと。前回抜けた文（「研修のため不在です」）が出るか書く
 B. **最初の文字までの待ち**: 「文字起こし」を押してから最初の文字が出るまでの秒数（ストップウォッチで概算）。前回の体感と比べてどうか
-C. **表示の伸び方**: 文字が数十秒分ずつまとめて出るのではなく、読む速さで少しずつ伸びるか
+C. **表示の伸び方**: 文字が数十秒分ずつまとめて出るのではなく、確定ごとに少しずつ増えるか（0.17.0 から読む速さの打ち出しはやめ、届いたらすぐ出す）
 D. **もっさり感**: 処理中にスクロール・タブ切り替えが引っかからないか
 E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で隠す）。「表示と保存」の「補正の提案（「提案 N」）を表示する」に印を付けると出て、
    開いたとき【】ではなく色付きの箇所で示される。外すと消える
@@ -345,7 +378,7 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
 `docs\real_machine\PACKAGE_<yyyymmdd>_<PC名>.md`:
 
 ```markdown
-# 配布パッケージ作成 <yyyy-mm-dd> <PC名>（0.16.0）
+# 配布パッケージ作成 <yyyy-mm-dd> <PC名>（0.17.0）
 - CPU / RAM / OS:
 - コミット: （git log --oneline -1）
 - sherpa-onnx: （SHERPA_ONNX_ROOT）
@@ -353,10 +386,10 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
 | 手順 | 結果 | 備考（失敗時はエラーの要点とログのパス） |
 |---|---|---|
 | 1 モデル | | int8 デコーダ / campplus_split / kana_kanji の有無 |
-| 2 作成 | | zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、`optimized:` の行、engine smoke の textcore と `load_sec`、bundle check（0.16.0） |
+| 2 作成 | | zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、`optimized:` の行、engine smoke の textcore と `load_sec`、bundle check（0.17.0）、子の PowerShell が要ったか、pip を手元の wheel で続けたか |
 | 3 中身 | | asr_optimize_model.exe があり、エンコーダが最適化版（ハッシュが元と違う）、llama.dll / lfm / 分割前 CAM++ / fp32 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、HOMOPHONE.md と POSTPROCESS.md と AsrTextCore.cs、sherpa_onnx が import できないこと |
-| 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択）、数字（1.5cm・30分）、時刻軸（`[0.0, 20.0]`）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、選択の持ち越し、（できれば）英語の振り分け |
-| 5 ベンチ | | A〜E（前回の指摘。B は秒数）と 1〜18 の確認結果（選択肢が出たか・出なかったかも書く） |
+| 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択）、数字（1.5cm・30分）、時刻軸（`[0.0, 20.0]`）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり）、選択の持ち越し、（できれば）英語の振り分け |
+| 5 ベンチ | | F〜J（0.17.0。H は値）、A〜E（前回までの指摘。B は秒数）と 1〜18 の確認結果（選択肢が出たか・出なかったかも書く）。画面で見たか API で代えたか |
 
 気づいたこと:
 ```

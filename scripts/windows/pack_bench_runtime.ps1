@@ -12,7 +12,9 @@
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$PythonVersion = "3.11.9",
-    [switch]$SkipEmbed
+    [switch]$SkipEmbed,
+    # pip without network: only the wheels already in .cache\python-embed\wheelhouse
+    [switch]$Offline
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -109,13 +111,34 @@ else { "python" }
 $wheelhouse = Join-Path $cache "wheelhouse"
 New-Item -ItemType Directory -Force -Path $wheelhouse | Out-Null
 Write-Host "Fetching bench wheels with $hostPy → $wheelhouse"
-& $hostPy -m pip download -d $wheelhouse --only-binary=:all: `
-    --python-version 311 --platform win_amd64 `
-    "numpy>=1.24,<2.3" "soundfile>=0.12" `
-    "sounddevice>=0.4" "av>=12" "cffi" "pycparser" "typing_extensions"
-if ($LASTEXITCODE -ne 0) { throw "pip download bench deps failed (exit $LASTEXITCODE)" }
-& $hostPy -m pip wheel --no-deps -q (Join-Path $Root "python") -w $wheelhouse
-if ($LASTEXITCODE -ne 0) { throw "pip wheel harness failed (exit $LASTEXITCODE)" }
+# pip writes notices to stderr: judged by its exit code only (see pack_distro.ps1)
+function Invoke-Pip([string[]]$PipArgs) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    # to the console, not into the return value (a function returns all its output)
+    try { & $hostPy -m pip @PipArgs 2>&1 | Out-Host } finally { $ErrorActionPreference = $prev }
+    return ($LASTEXITCODE -eq 0)
+}
+$deps = @("download", "-d", $wheelhouse, "--only-binary=:all:", "--python-version", "311", "--platform", "win_amd64",
+          "numpy>=1.24,<2.3", "soundfile>=0.12", "sounddevice>=0.4", "av>=12", "cffi", "pycparser", "typing_extensions")
+$harness = @("wheel", "--no-deps", "-q", (Join-Path $Root "python"), "-w", $wheelhouse)
+# the harness wheel is built fresh: an older version left here would be unpacked too
+Remove-Item (Join-Path $wheelhouse "sherpa_embed_asr-*.whl") -ErrorAction SilentlyContinue
+$ok = $false
+if (-not $Offline) { $ok = (Invoke-Pip $deps) -and (Invoke-Pip $harness) }
+if (-not $ok) {
+    # no network (or a host Python without SSL): the wheels fetched before
+    if (-not $Offline) { Write-Warning "pip could not download: using the wheels already in $wheelhouse" }
+    $env:PIP_NO_INDEX = "1"
+    $env:PIP_FIND_LINKS = $wheelhouse
+    try {
+        if (-not (Invoke-Pip $deps)) { throw "pip download bench deps failed offline: $wheelhouse lacks a wheel" }
+        if (-not (Invoke-Pip $harness)) { throw "pip wheel harness failed offline (setuptools / wheel must be in $wheelhouse)" }
+    } finally {
+        Remove-Item Env:PIP_NO_INDEX -ErrorAction SilentlyContinue
+        Remove-Item Env:PIP_FIND_LINKS -ErrorAction SilentlyContinue
+    }
+}
 
 # Build embed under .cache then move (avoids locked DLLs under dist\python).
 $stage = Join-Path $cache "bench-python-stage"
@@ -155,7 +178,9 @@ foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "ms
 
 # Quick import smoke (no model load).
 # no sherpa-onnx wheel: the bench runs the bundled C++ engine (bin\sherpa_embed_asr.dll), docs/DOWNSIZING.md
-& $py -c "import numpy, soundfile, sounddevice, av, sherpa_embed_asr; print('bench-runtime: OK')"
+$prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+try { & $py -c "import numpy, soundfile, sounddevice, av, sherpa_embed_asr; print('bench-runtime: OK')" }
+finally { $ErrorActionPreference = $prevEap }
 if ($LASTEXITCODE -ne 0) { throw "embed import smoke failed" }
 
 $pyHome = Join-Path $Out "python"
