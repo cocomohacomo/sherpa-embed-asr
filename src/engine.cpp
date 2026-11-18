@@ -123,7 +123,11 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   CorrectionHooks h;
   if (correction) h.redecode = [this](const std::vector<float>& a, const std::string& hw) { return Redecode(a, hw); };
   h.postprocess = [this](const std::string& raw, const std::vector<float>& t, bool cut) {
-    return PostprocessText(raw, t, cut);
+    const auto w0 = std::chrono::steady_clock::now();
+    std::string out = PostprocessText(raw, t, cut);
+    stats_text_post_us_ += std::chrono::duration_cast<std::chrono::microseconds>(
+                               std::chrono::steady_clock::now() - w0).count();
+    return out;
   };
   h.emit = [this](const CorrectionResult& r) { EmitCorrection(r); };
   /* user terms are candidates too (out-of-domain words) */
@@ -754,6 +758,7 @@ EngineStats Engine::StatsSnapshot() const {
   }
   out.language_decodes = stats_language_decodes_;
   out.head_restores = stats_head_restores_;
+  out.punctuation_wall_sec += static_cast<double>(stats_text_post_us_.load()) / 1e6;
   out.input_repaired = stats_input_repaired_;
   if (correction_) {
     out.correction_pending = correction_->Pending();

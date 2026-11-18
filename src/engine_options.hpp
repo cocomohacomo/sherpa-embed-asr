@@ -48,8 +48,9 @@ struct EngineOptionsNative {
    * is decoded again with 0.3 s more trailing silence; 0 = off. */
   double asr_redecode_min_cps{};
   /* ... or with a stretch of at least this many seconds without a token
-   * (a dropped phrase); 0 = off. */
-  double asr_redecode_gap_sec{};
+   * (a dropped phrase: the partial showed it, the final lost it); 0 = off.
+   * Default 1.2 (docs/CER_TARGET.md). */
+  double asr_redecode_gap_sec{1.2};
   /* A final whose first token comes this many seconds after its start, with
    * sound before it, is a dropped head: that part is decoded alone and put in
    * front (the decoder drops the first phrase of long segments). 0 = off. */
@@ -105,6 +106,12 @@ struct EngineOptionsNative {
   int32_t correction_candidates{};    /* LFM candidates per flagged span */
   float correction_hotword_score{};   /* boost of the candidates in the re-decode */
   bool correction_share_asr{true};     /* re-decode on the engine's recognizer when it is beam search already */
+  /* true: a FINAL's text is post-processed (punctuation, dictionary, numerals)
+   * before it is emitted. false: the FINAL carries the text as the ASR decoded
+   * it, at once, and all text post-processing (with 正文化) arrives in its
+   * NORMALIZED event — the screen follows the ASR's own speed (docs/POSTPROCESS.md §7).
+   * Needs the text worker (seibunka or correction on); else as true. */
+  bool final_postprocess{true};
   double correction_comma_delta{};    /* drop 、 when LL(with) - LL(without) <= this; 0 = off */
   bool correction_repack{};
   int32_t correction_session_terms{}; /* session term pool fed back as hotwords; 0 = off */

@@ -141,6 +141,9 @@ struct CorrectionJob {
   std::vector<float> times;      /* char start times (punctuation pauses) */
   bool cut_end = false;
   bool overlapped = false;
+  /* text is the ASR's own text: punctuation / dictionary / numerals run here
+   * first (final_postprocess=false), and a NORMALIZED event always follows */
+  bool postprocess = false;
   double t0_unix = 0.0, t1_unix = 0.0;
   double session_t0 = 0.0, session_t1 = 0.0; /* transcript key */
   /* backlog: the correction stage is skipped (audio / tokens freed), 正文化 still runs */
@@ -226,7 +229,7 @@ class CorrectionRuntime {
   double CpuSec() const { return cpu_us_ / 1e6; }
   /** The decision for one final (worker thread; synchronous for tests):
    *  correction results, then the 正文化 of the (corrected) final. */
-  std::vector<CorrectionResult> Process(const CorrectionJob& job);
+  std::vector<CorrectionResult> Process(CorrectionJob& job);
 
  private:
   std::vector<CorrectionResult> ProcessCorrection(const CorrectionJob& job);

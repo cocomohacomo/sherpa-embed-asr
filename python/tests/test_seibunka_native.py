@@ -89,6 +89,27 @@ class SeibunkaNativeTests(unittest.TestCase):
             if n["text"]:
                 self.assertIn(n["text"], txt)
 
+    @unittest.skipUnless(TABLE.is_file(), "kana_kanji.tsv required")
+    def test_final_carries_the_asr_text_when_postprocess_follows(self) -> None:
+        """final_postprocess=0 (docs/POSTPROCESS.md §7): the FINAL is the ASR's own
+        text (no punctuation added), its NORMALIZED brings the post-processed 正文 —
+        the same text the default (post-processed FINAL) ends with."""
+        f1, n1, _, txt1 = self._run("final_postprocess=1")
+        f0, n0, _, txt0 = self._run("final_postprocess=0")
+        self.assertEqual(len(f0), len(f1))
+        self.assertEqual(len(n0), len(f0))                       # every final gets its 正文
+        self.assertEqual([n["text"] for n in n0], [n["text"] for n in n1])
+        self.assertEqual(txt0, txt1)                             # the export too
+        punct = set("、。？！")
+        self.assertTrue(any(punct & set(f[0]) for f in f1))      # the default FINAL is punctuated
+        self.assertFalse(any(punct & set(f[0]) for f in f0))     # the ASR text is not
+        self.assertEqual([n["raw"] for n in n0], [f[0] for f in f0])
+
+        # no text worker (正文化 and correction off): post-processed FINAL as before
+        f2, n2, _, _ = self._run("final_postprocess=0;seibunka=0;correction_suggest=0")
+        self.assertFalse(n2)
+        self.assertTrue(any(punct & set(f[0]) for f in f2))
+
     @unittest.skipUnless(LFM.is_file() and TABLE.is_file(), "LFM2.5 ja model and kana_kanji.tsv required")
     def test_lfm_scorer_still_works(self) -> None:
         finals, normalized, st, _ = self._run("seibunka_lm=")

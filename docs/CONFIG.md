@@ -176,7 +176,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `short_text_max_chars` | short_text_max_chars | short_text_max_chars | `3` |
 | `asr_lead_pad_sec` | asr_lead_pad_sec | asr_lead_pad_sec | `0.3` |
 | `asr_redecode_min_cps` | — | asr_redecode_min_cps | `0.0` |
-| `asr_redecode_gap_sec` | — | asr_redecode_gap_sec | `0.0` |
+| `asr_redecode_gap_sec` | — | asr_redecode_gap_sec | `1.2` |
 | `language` | — | language | `ja` |
 | `asr_languages` | — | asr_languages | `""` |
 | `language_route_logprob` | — | language_route_logprob | `-0.2` |
@@ -226,6 +226,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `correction.share_asr` | — | correction_share_asr | `true` |
 | `correction.session_terms` | — | correction_session_terms | `50` |
 | `seibunka.enabled` | — | seibunka | `true` |
+| `postprocess.on_final` | — | final_postprocess | `true` |
 | `seibunka.window` | — | seibunka_window | `3` |
 | `seibunka.margin` | — | seibunka_margin | `1.0` |
 | `seibunka.fillers` | — | seibunka_fillers | `true` |

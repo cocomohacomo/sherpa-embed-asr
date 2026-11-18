@@ -55,16 +55,19 @@ def test_live_partial_is_kept_until_its_final() -> None:
     import threading
 
     pipe._live_lock = threading.Lock()
-    pipe._live_partial = None
+    pipe._live_board = zp.PartialBoard()
     pipe._live_finals = []
+    pipe._live_final_evs = []
     pipe._live_by_unix = {}
     pipe._live_track = []
     pipe._live_names = zp._SpeakerNames()
     pipe._on_live_event({"type": "partial", "text": "Good mor", "t0": 1.0, "t1": 2.0, "language": "en"})
-    assert pipe.live_partial() == {"text": "Good mor", "t0": 1.0, "t1": 2.0, "language": "en"}
+    assert pipe.live_partial() == {"text": "Good mor", "t0": 1.0, "t1": 2.0, "channel": 0, "language": "en"}
     pipe._on_live_event({"type": "final", "text": "Good morning.", "t0": 1.0, "t1": 2.5, "language": "en"})
-    assert pipe.live_partial() is None
+    # the line stays until the final reaches the screen (no poll shows neither)
+    assert pipe.live_partial()["text"] == "Good mor"
     assert [s.text for s in pipe.drain_live_finals()] == ["Good morning."]
+    assert pipe.live_partial() is None
 
 
 def test_wav_file_stream_plays_the_file(tmp_path) -> None:

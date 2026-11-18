@@ -35,6 +35,8 @@ from whisper_diarization_suite.types import (
     is_anonymous_speaker,
 )
 
+from partial_board import PartialBoard
+
 
 def _map_device(device: str) -> str:
     d = (device or "AUTO").upper()
@@ -276,10 +278,10 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
 
 # Text processing on the C++ engine's text worker (docs/SEIBUNKA.md,
 # docs/LFM_CORRECTION.md, docs/CER_TARGET.md). seibunka follows the library
-# default (on); the others are opt-in. Env ASR_SEIBUNKA / ASR_CORRECTION /
+# default (on), like the deletion guard; the others are opt-in. Env ASR_SEIBUNKA / ASR_CORRECTION /
 # ASR_SESSION_TERMS / ASR_DELETION_GUARD (1/0) override the defaults.
 # full spec by default, like the library (docs/LIGHT_CORRECTION.md)
-TEXT_OPTION_DEFAULTS = {"seibunka": True, "correction": True, "session_terms": True, "deletion_guard": False,
+TEXT_OPTION_DEFAULTS = {"seibunka": True, "correction": True, "session_terms": True, "deletion_guard": True,
                         "other_languages": False, "speaker_ask": False}
 _TEXT_ENV = {"seibunka": "ASR_SEIBUNKA", "correction": "ASR_CORRECTION",
              "session_terms": "ASR_SESSION_TERMS", "deletion_guard": "ASR_DELETION_GUARD",
@@ -329,12 +331,17 @@ def resolve_text_options(given: dict | None = None) -> dict[str, Any]:
 
 def native_text_options(opts: dict[str, Any]) -> str:
     """The C++ options string of the text worker (and input) settings."""
-    parts = [f"seibunka={1 if opts['seibunka'] else 0}",
+    # final_postprocess=0: each final shows the ASR's text at once and its
+    # NORMALIZED event brings the post-processed 正文 (the library's own
+    # speed on screen, docs/POSTPROCESS.md §7)
+    parts = ["final_postprocess=0",
+             f"seibunka={1 if opts['seibunka'] else 0}",
              f"correction_suggest={1 if opts['correction'] else 0}",
              f"correction_session_terms={50 if opts['session_terms'] else 0}",
              f"input_mode={opts.get('input_mode', INPUT_MODE_DEFAULT)}"]
-    if opts["deletion_guard"]:
-        parts += ["asr_redecode_gap_sec=1.2", "asr_redecode_min_cps=3"]
+    # 欠落ガード: the library default (1.2 s, docs/CER_TARGET.md); the density
+    # rule (asr_redecode_min_cps) made meetings no better, so it stays off
+    parts.append(f"asr_redecode_gap_sec={1.2 if opts['deletion_guard'] else 0}")
     if opts.get("other_languages"):
         langs = other_language_models()
         if langs:
@@ -377,6 +384,61 @@ def apply_text_event(ev: dict, by_unix: dict) -> bool:
             seg.suggestions.append({"kind": "seibunka", "from": e.get("from"), "to": e.get("to")})
         return True
     return False
+
+
+# How long a final waits for its 正文 before the ASR text is shown instead
+# (bench, final_postprocess=0). The 正文 comes 0.01 s after it (p90) today.
+FINAL_HOLD_SEC = float(os.environ.get("ASR_BENCH_FINAL_HOLD", "0.5") or 0.5)
+
+
+class FeedClock:
+    """When the audio up to each stream second was handed to the engine
+    (monotonic): the lag of a final = its arrival − when its speech end was fed."""
+
+    def __init__(self) -> None:
+        self._sec: list[float] = []
+        self._wall: list[float] = []
+
+    def clear(self) -> None:
+        self._sec.clear()
+        self._wall.clear()
+
+    def fed(self, stream_sec: float, wall: float) -> None:
+        if self._sec and stream_sec <= self._sec[-1]:
+            return
+        self._sec.append(stream_sec)
+        self._wall.append(wall)
+
+    def wall_at(self, stream_sec: float) -> float | None:
+        """The wall time the audio at ``stream_sec`` was fed (None before any)."""
+        import bisect
+
+        i = bisect.bisect_left(self._sec, stream_sec)
+        if i >= len(self._sec):
+            return self._wall[-1] if self._wall else None
+        return self._wall[i]
+
+
+def stamp_final(seg: TranscriptSegment, ev: dict, clock: FeedClock, now: float, text_follows: bool) -> None:
+    """The ASR stage of a final: its lag and whether a 正文 follows."""
+    fed = clock.wall_at(float(ev.get("speech_t1", seg.end) or seg.end))
+    seg.asr_lag = None if fed is None else round(max(0.0, now - fed), 3)
+    seg.stage = "asr" if text_follows else ""
+
+
+def stamp_text(ev: dict, by_unix: dict, arrived: dict, now: float) -> None:
+    """The 正文 of a final came: its lag after the ASR text."""
+    if ev.get("type") != "normalized":
+        return
+    key = ev.get("t0_unix")
+    key = None if key is None else round(float(key), 3)
+    seg = by_unix.get(key)
+    if seg is None:
+        return
+    seg.stage = "text"
+    t = arrived.pop(key, None)
+    if t is not None and seg.text_lag is None:
+        seg.text_lag = round(max(0.0, now - t), 3)
 
 
 class _SpeakerNames:
@@ -526,8 +588,14 @@ class ZipformerRealtimePipeline:
         self.config_path: Path | None = None
         self.streaming_engine = None
         self._live_finals: list[TranscriptSegment] = []
+        self._live_final_evs: list[dict] = []  # their events, for the provisional lines
+        self._live_final_at: list[float] = []  # when each came (monotonic)
         self._live_lock = threading.Lock()
-        self._live_partial: dict | None = None  # the open utterance (live tab)
+        # the text still being heard, one line per open utterance (live tab)
+        self._live_board = PartialBoard()
+        self._live_clock = FeedClock()   # stream second -> when it was fed
+        self.text_follows = False        # a NORMALIZED event follows every final
+        self._live_arrived: dict = {}    # final (unix start) -> when its ASR text came
         self._live_names = _SpeakerNames()
         # Shown segments with their engine ids / speech spans: the periodic
         # re-labeling rewrites their labels; relabel_rev counts rewrites so a
@@ -652,6 +720,9 @@ class ZipformerRealtimePipeline:
                                       "languages": [c for c, _ in other_language_models()]
                                       if native and self.text_options.get("other_languages") else [],
                                       "speaker_ask": bool(native and self.text_options.get("speaker_ask"))}
+                # the engine's text worker runs: every final's 正文 follows it
+                # (final_postprocess=0, native_text_options)
+                self.text_follows = bool(native and (self.textproc_info["seibunka"] or self.textproc_info["correction"]))
                 missing = [k for k in ("seibunka", "correction") if self.text_options[k] and not self.textproc_info[k]]
                 scorer = {"ngram": "文字 n-gram", "ngram+ranker": "文字 n-gram＋BiGRU",
                           "lfm": "LFM2.5-230M"}.get(self.textproc_info["seibunka_scorer"], "")
@@ -778,22 +849,33 @@ class ZipformerRealtimePipeline:
                     self.relabel_rev += 1
             return
         if kind in ("normalized", "correction"):
+            now = time.monotonic()
             with self._live_lock:
                 if apply_text_event(ev, self._live_by_unix):
+                    stamp_text(ev, self._live_by_unix, getattr(self, "_live_arrived", {}), now)
                     self.relabel_rev += 1  # the screen fetches the transcript again
             return
         if kind == "partial":
-            # the text still being heard (docs/REALTIME_FEEDBACK.md): shown
-            # under the finals, paced on the page
-            with self._live_lock:
-                self._live_partial = {"text": str(ev.get("text") or ""), "t0": ev.get("t0"), "t1": ev.get("t1"),
-                                      "language": str(ev.get("language") or "")}
+            # the text still being heard (docs/REALTIME_FEEDBACK.md): a
+            # provisional line per utterance until its final replaces it
+            self._live_board.on_partial(ev)
             return
         if kind != "final":
             return
         seg = segment_from_final_event(ev)
+        now = time.monotonic()
+        stamp_final(seg, ev, getattr(self, "_live_clock", None) or FeedClock(), now,
+                    bool(getattr(self, "text_follows", False)))
         with self._live_lock:
-            self._live_partial = None
+            if seg.unix_t0 is not None and seg.stage == "asr" and hasattr(self, "_live_arrived"):
+                self._live_arrived[round(seg.unix_t0, 3)] = now
+                if len(self._live_arrived) > 512:
+                    self._live_arrived.pop(next(iter(self._live_arrived)))
+            # its provisional line goes when the final is drained to the screen
+            # (drain_live_finals), not before: no poll may show neither
+            self._live_final_evs.append(ev)
+            if hasattr(self, "_live_final_at"):
+                self._live_final_at.append(now)
             if seg.unix_t0 is not None:
                 self._live_by_unix[round(seg.unix_t0, 3)] = seg
             raw = seg.engine_speaker or seg.speaker
@@ -810,15 +892,43 @@ class ZipformerRealtimePipeline:
             self._live_finals.append(seg)
 
     def live_partial(self) -> dict | None:
-        """The partial of the open utterance (None between utterances)."""
-        with self._live_lock:
-            return dict(self._live_partial) if getattr(self, "_live_partial", None) else None
+        """The newest provisional line (None when every utterance has its final)."""
+        lines = self.live_partials()
+        return lines[-1] if lines else None
 
-    def drain_live_finals(self) -> list[TranscriptSegment]:
+    def live_partials(self) -> list[dict]:
+        """Provisional lines (the text heard and not yet final), oldest first."""
+        board = getattr(self, "_live_board", None)
+        return board.lines() if board is not None else []
+
+    def drain_live_finals(self, everything: bool = False) -> list[TranscriptSegment]:
+        """The finals for the screen, in order. A final whose 正文 follows waits
+        here up to ``FINAL_HOLD_SEC`` for it (its provisional line stays on
+        screen meanwhile): the line then changes once, from the provisional
+        text to the 正文, instead of twice (docs/POSTPROCESS.md §7).
+        ``everything``: all of them now (the end of a run)."""
+        now = time.monotonic()
         with self._live_lock:
-            out = list(self._live_finals)
-            self._live_finals.clear()
-            return out
+            at = getattr(self, "_live_final_at", None)
+            k = 0
+            while k < len(self._live_finals):
+                seg = self._live_finals[k]
+                if (not everything and seg.stage == "asr" and at is not None and k < len(at)
+                        and now - at[k] < FINAL_HOLD_SEC):
+                    break  # later ones wait too: the order on screen is kept
+                k += 1
+            out = self._live_finals[:k]
+            del self._live_finals[:k]
+            evs = list(getattr(self, "_live_final_evs", [])[:k])
+            if evs:
+                del self._live_final_evs[:k]
+            if at is not None:
+                del at[:k]
+        board = getattr(self, "_live_board", None)
+        if board is not None:
+            for ev in evs:
+                board.on_final(ev)
+        return out
 
     def prepare_live(self) -> None:
         """Reset engine and rebind live ``on_event`` before mic capture.
@@ -869,7 +979,7 @@ class ZipformerRealtimePipeline:
             samples = getattr(metrics, "samples", None)
             if isinstance(samples, list):
                 samples.clear()
-        self.drain_live_finals()
+        self.drain_live_finals(everything=True)
         self.realtime_lag_seconds = 0.0
         self.shedding_level = 0
         self.dropped_audio_seconds = 0.0
@@ -877,6 +987,9 @@ class ZipformerRealtimePipeline:
         self._live_t0 = None
         self._live_samples = 0
         self._live_asr_wall = 0.0
+        if hasattr(self, "_live_clock"):
+            self._live_clock.clear()
+            self._live_arrived.clear()
 
     def note_live_audio(self, samples: int, asr_wall: float) -> None:
         """Accumulate live capture ASR wall time and realtime lag.
@@ -889,6 +1002,9 @@ class ZipformerRealtimePipeline:
             self._live_t0 = now
         if samples > 0:
             self._live_samples += int(samples)
+            # pushed just before this call: the audio was fed asr_wall ago
+            if hasattr(self, "_live_clock"):
+                self._live_clock.fed(self._live_samples / 16000.0, time.monotonic() - max(0.0, asr_wall))
         if asr_wall > 0:
             self._live_asr_wall += float(asr_wall)
         heard = self._live_samples / 16000.0
@@ -913,8 +1029,7 @@ class ZipformerRealtimePipeline:
             for k, v in (getattr(self, "_live_saved_partial_cfg", None) or {}).items():
                 setattr(cfg, k, v)
         self._live_partials_armed = False
-        with self._live_lock:
-            self._live_partial = None
+        self._live_board.clear()  # the last flush brought every final
 
     def _publish_live_stats(self, heard: float) -> None:
         """Publish StageTimes for EngineHost live verdict.
@@ -998,7 +1113,7 @@ class ZipformerRealtimePipeline:
         clear_run = getattr(metrics, "clear_run", None)
         if callable(clear_run):
             clear_run()
-        self.drain_live_finals()
+        self.drain_live_finals(everything=True)
         box: list[TranscriptSegment] = []
         finals: list[dict] = []
         relabel: list[dict] = []
@@ -1018,9 +1133,14 @@ class ZipformerRealtimePipeline:
                     saved_cfg[key] = getattr(cfg, key)
                     setattr(cfg, key, value)
 
+        board = PartialBoard()  # provisional lines until their finals
+        clock = FeedClock()     # stream second -> when it was fed
+        arrived: dict = {}      # final (unix start) -> when its ASR text came
+
         def _notify(kind: str, text: str, t0: float, t1: float) -> None:
             if on_progress is None:
                 return
+            lines = board.lines()
             on_progress(
                 {
                     "type": kind,
@@ -1028,7 +1148,8 @@ class ZipformerRealtimePipeline:
                     "t0": t0,
                     "t1": t1,
                     "committed_text": "".join(s.text for s in box),
-                    "partial_text": text if kind == "partial" else "",
+                    "partial_text": "".join(line["text"] for line in lines),
+                    "partials": lines,
                     "segments": list(box),
                     "position": fed / 16000.0,
                     "duration": duration,
@@ -1042,13 +1163,19 @@ class ZipformerRealtimePipeline:
             if control is not None and control.cancelled:
                 return  # finals still queued in the engine: discarded
             if kind in ("normalized", "correction"):
+                now = time.monotonic()
                 if apply_text_event(ev, by_unix):
+                    stamp_text(ev, by_unix, arrived, now)
                     _notify("text", "", 0.0, 0.0)
                 return
             if kind == "final":
                 seg = segment_from_final_event(ev)
+                now = time.monotonic()
+                stamp_final(seg, ev, clock, now, bool(getattr(self, "text_follows", False)))
                 if seg.unix_t0 is not None:
                     by_unix[round(seg.unix_t0, 3)] = seg
+                    if seg.stage == "asr":
+                        arrived[round(seg.unix_t0, 3)] = now
                 raw_id = seg.engine_speaker or seg.speaker
                 seg.speaker = seg.speaker_name or names(raw_id)
                 track.append(
@@ -1061,10 +1188,11 @@ class ZipformerRealtimePipeline:
                 )
                 finals.append(ev)
                 box.append(seg)
+                board.on_final(ev)
                 _notify("final", seg.text, seg.start, seg.end)
             elif kind == "partial":
                 text = str(ev.get("text") or "")
-                if text:
+                if text and board.on_partial(ev):
                     _notify(
                         "partial",
                         text,
@@ -1103,6 +1231,7 @@ class ZipformerRealtimePipeline:
                 else:
                     engine.push_pcm(pcm[i : i + chunk])
                 fed = min(len(pcm), i + chunk)
+                clock.fed(fed / 16000.0, time.monotonic())
                 now = time.monotonic()
                 if now - last_tick >= 0.25:
                     last_tick = now
@@ -1125,7 +1254,7 @@ class ZipformerRealtimePipeline:
             engine.on_event = previous or self._on_live_event
             for key, value in saved_cfg.items():
                 setattr(cfg, key, value)
-            self.drain_live_finals()
+            self.drain_live_finals(everything=True)
         if cancelled:
             self._file_track = []
             raise FileCancelled(f"キャンセルしました（{fed / 16000.0:.1f} / {duration:.1f} 秒の時点）")

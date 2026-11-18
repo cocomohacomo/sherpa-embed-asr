@@ -18,7 +18,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -182,6 +182,8 @@ class _FileJob:
     partial_text: str = ""
     partial_t0: float | None = None
     partial_t1: float | None = None
+    # provisional lines (one per utterance heard and not yet final)
+    partials: list = field(default_factory=list)
     # 中断・再開・停止・キャンセル（パイプラインが対応しているときだけ有効）。
     control: FileControl = field(default_factory=FileControl)
     controllable: bool = False
@@ -239,9 +241,13 @@ class EngineHost:
         der_profile: bool | None = None,
         text_options: Mapping[str, Any] | None = None,
         settings: Any = None,
+        sessions: Any = None,
     ) -> None:
         """``settings``: userdata.UserSettings — the screen's choices are saved
-        there and the turn options / live hotwords come back from it."""
+        there and the turn options / live hotwords come back from it.
+        ``sessions``: sessions.SessionStore — every finished file / realtime
+        run is saved there with its audio, edits included, and can be opened
+        again after a restart (None: nothing is kept)."""
         if system_info is None:
             from whisper_diarization_suite.benchmark.sysinfo import collect_system_info
 
@@ -255,6 +261,10 @@ class EngineHost:
         # None = the pipeline's defaults (正文化 on, the rest off)
         self._text_options: dict | None = dict(text_options) if text_options else None
         self._settings = settings
+        self._sessions = sessions
+        # the saved transcript of the shown file / realtime result (its id)
+        self._session_ids: dict[str, str | None] = {"file": None, "live": None}
+        self._session_timers: dict[str, threading.Timer] = {}
         if self._voiceprint:
             self._diarization = True
         self._stream_factory = stream_factory
@@ -565,7 +575,7 @@ class EngineHost:
                     current[key] = str(options[key]) if key == "input_mode" else bool(options[key])
             self._text_options = current
             device = self._device
-        self._save_settings(text_options=current)
+        self._save_settings(text_options=current, text_options_rev=2)  # asr_bench.TEXT_OPTIONS_REV
         labels = {"seibunka": "正文化", "correction": "文脈補正", "session_terms": "語の再投入",
                   "deletion_guard": "欠落ガード", "other_languages": "他の言語", "speaker_ask": "話者の問い合わせ",
                   "input_mode": "複数チャンネル"}
@@ -712,6 +722,7 @@ class EngineHost:
                     path.unlink(missing_ok=True)
                 raise
             job = _FileJob(name=name)
+            self._detach_session("file")  # edits of the new result must not reach the old one
             job.controllable = "control" in inspect.signature(pipeline.transcribe_file).parameters
             self._file = job
             thread = threading.Thread(
@@ -737,14 +748,24 @@ class EngineHost:
             segs = event.get("segments")
             if isinstance(segs, list):
                 job.segments = list(segs)
-            if kind == "partial":
+            lines = event.get("partials")
+            if isinstance(lines, list):
+                # the pipeline's board: a final replaces only what it covers
+                job.partials = [dict(x) for x in lines]
+                job.partial_text = "".join(str(x.get("text") or "") for x in lines)
+                job.partial_t0 = float(lines[-1]["t0"]) if lines else None
+                job.partial_t1 = float(lines[-1]["t1"]) if lines else None
+            elif kind == "partial":
                 job.partial_text = str(event.get("partial_text") or event.get("text") or "")
                 job.partial_t0 = float(event["t0"]) if event.get("t0") is not None else None
                 job.partial_t1 = float(event["t1"]) if event.get("t1") is not None else None
+                job.partials = ([{"text": job.partial_text, "t0": job.partial_t0, "t1": job.partial_t1}]
+                                if job.partial_text else [])
             elif kind == "final":
                 job.partial_text = ""
                 job.partial_t0 = None
                 job.partial_t1 = None
+                job.partials = []
 
     def _run_file(self, pipeline: RealtimePipeline, job: _FileJob, path: Path, remove: bool = True) -> None:
         started_at = _now()
@@ -768,6 +789,7 @@ class EngineHost:
             with self._lock:
                 job.state, job.error = "cancelled", f"{job.name}: {exc}"
                 job.partial_text = ""
+                job.partials = []
                 job.segments = []
             self._event("file_cancelled", job.error or str(exc), "benchmark")
             return
@@ -786,6 +808,7 @@ class EngineHost:
         with self._lock:
             job.state = "done"
             job.partial_text = ""
+            job.partials = []
             job.partial_t0 = None
             job.partial_t1 = None
             job.segments = list(result.segments)
@@ -808,7 +831,232 @@ class EngineHost:
                 "text": result.text,
             }
             _attach_identification(job.run, result.segments)
+            job.run["latency"] = latency_summary(result.segments)
             self._runs.append(job.run)
+            audio = self._playback.get("file")
+        self._session_new("file", job.name, job, audio)
+
+    # --- 保存した文字起こし（sessions.py） --------------------------------------------
+
+    def _session_new(self, kind: str, name: str, owner: Any, audio: Path | None) -> None:
+        """Save a finished run (``owner``: the file job or the live run)."""
+        store = self._sessions
+        if store is None:
+            return
+        segs = self._session_rows(kind, owner)
+        if not segs:
+            return
+        try:
+            sid = store.create(kind, name, segs, audio)
+        except Exception as exc:  # noqa: BLE001 - 保存できなくても結果は画面にある
+            self._event("session_error", f"文字起こしを保存できませんでした: {exc}", "benchmark")
+            return
+        with self._lock:
+            self._session_ids[kind] = sid
+            if kind == "file" and getattr(owner, "run", None) is not None:
+                owner.run["session_id"] = sid
+
+    def _session_rows(self, kind: str, owner: Any = None) -> list[dict]:
+        with self._lock:
+            if kind == "file":
+                job = owner if owner is not None else self._file
+                if job is None or job.run is None:
+                    return []
+                return [dict(r) for r in job.run.get("segments") or []]
+            live = owner if owner is not None else self._live
+            if live is None:
+                return []
+            return [seg.to_dict() for seg in live.segments]
+
+    def _detach_session(self, kind: str) -> None:
+        """A new run replaces the shown result (call with ``_lock`` held): the
+        pending save of the old one is written, later changes no longer go to it."""
+        timer = self._session_timers.pop(kind, None)
+        sid = self._session_ids.get(kind)
+        self._session_ids[kind] = None
+        if timer is not None and sid is not None:
+            timer.cancel()
+            rows = ([dict(r) for r in (self._file.run or {}).get("segments") or []]
+                    if kind == "file" and self._file is not None
+                    else [seg.to_dict() for seg in self._live.segments] if kind == "live" and self._live is not None
+                    else [])
+            if rows and self._sessions is not None:
+                threading.Thread(target=self._sessions.update, args=(sid, rows), daemon=True).start()
+
+    def _save_session_later(self, kind: str, delay: float = 0.8) -> None:
+        """Save the shown result's lines a moment after a change (the engine's
+        text events of an edit arrive just after it)."""
+        if self._sessions is None or self._session_ids.get(kind) is None:
+            return
+        old = self._session_timers.pop(kind, None)
+        if old is not None:
+            old.cancel()
+        timer = threading.Timer(delay, self._save_session_now, args=(kind,))
+        timer.daemon = True
+        self._session_timers[kind] = timer
+        timer.start()
+
+    def _save_session_now(self, kind: str) -> None:
+        store, sid = self._sessions, self._session_ids.get(kind)
+        if store is None or sid is None:
+            return
+        rows = self._session_rows(kind)
+        if not rows:
+            return
+        try:
+            store.update(sid, rows)
+        except Exception as exc:  # noqa: BLE001
+            logging.getLogger(__name__).info("session %s not saved: %s", sid, exc)
+
+    def flush_sessions(self) -> None:
+        """Write pending saves now (shutdown)."""
+        for kind, timer in list(self._session_timers.items()):
+            timer.cancel()
+            self._save_session_now(kind)
+        self._session_timers.clear()
+
+    def sessions(self) -> dict[str, Any]:
+        store = self._sessions
+        if store is None:
+            return {"available": False, "sessions": []}
+        with self._lock:
+            shown = dict(self._session_ids)
+        return {"available": True, "sessions": store.list(), "shown": shown}
+
+    def _reopened(self) -> _FileJob | None:
+        job = self._file
+        return job if job is not None and job.state == "done" and (job.run or {}).get("reopened") else None
+
+    def open_session(self, sid: str) -> dict[str, Any]:
+        """Show a saved transcript in the file tab again (edits and ▶ work)."""
+        store = self._sessions
+        if store is None:
+            raise BusyError("文字起こしの保存は無効です（--no-user-settings）。")
+        data = store.load(sid)
+        segs = [_segment_from_saved(d) for d in data.get("segments") or []]
+        with self._lock:
+            if self._file is not None and self._file.state == "running":
+                raise BusyError("ファイルを処理中です。終わってから開いてください。")
+            run: dict[str, Any] = {
+                "kind": "file",
+                "name": str(data.get("name") or sid),
+                "started_at": f"saved:{sid}:{time.time():.3f}",
+                "asr_device": "",
+                "audio_seconds": float(data.get("audio_seconds") or 0.0),
+                "processing_seconds": 0.0,
+                "rtf": 0.0,
+                "meets_realtime_budget": True,
+                "stages": {},
+                "warnings": [f"保存した文字起こしを開きました（{_saved_label(data)}）。"
+                             + ("" if data.get("audio_path") else "音声は保存されていないため ▶ は使えません。")],
+                "stopped": False,
+                "num_speakers": 0,
+                "total_audio_seconds": float(data.get("audio_seconds") or 0.0),
+                "reopened": True,
+                "session_id": sid,
+                "session_kind": data.get("kind") or "file",
+            }
+            self._detach_session("file")
+            job = _FileJob(name=run["name"], state="done")
+            self._set_reopened_rows(job, run, segs)
+            self._file = job
+            self._playback["file"] = Path(data["audio_path"]) if data.get("audio_path") else None
+            self._session_ids["file"] = sid
+        self._event("session_open", f"保存した文字起こしを開きました: {run['name']}", "benchmark")
+        return {"ok": True, "id": sid}
+
+    def _set_reopened_rows(self, job: _FileJob, run: dict[str, Any], segs: list[TranscriptSegment]) -> None:
+        job.segments = list(segs)
+        run["segments"] = [s.to_dict() for s in segs]
+        run["turns"] = _turn_dicts(merge_speaker_turns(segs, self._turn_options))
+        run["text"] = "".join(s.text for s in segs)
+        _attach_identification(run, segs)
+        job.run = run
+
+    def delete_session(self, sid: str) -> dict[str, Any]:
+        store = self._sessions
+        if store is None:
+            raise BusyError("文字起こしの保存は無効です。")
+        with self._lock:
+            for kind, cur in self._session_ids.items():
+                if cur == sid:
+                    self._session_ids[kind] = None
+                    timer = self._session_timers.pop(kind, None)
+                    if timer is not None:
+                        timer.cancel()
+            job = self._reopened()
+            if job is not None and (job.run or {}).get("session_id") == sid:
+                self._playback["file"] = None  # the audio goes with it
+        store.delete(sid)
+        self._event("session_delete", "保存した文字起こしを削除しました", "benchmark")
+        return {"ok": True}
+
+    def _reopened_feedback(self, method: str, *args: Any) -> dict[str, Any]:
+        """Text and speaker corrections on a saved transcript opened again."""
+        with self._lock:
+            job = self._reopened()
+            if job is None:
+                raise BusyError("開き直した文字起こしがありません。")
+            segs = [replace(s) for s in job.segments]
+
+            def best(t0: float, t1: float) -> TranscriptSegment | None:
+                hit, hit_ov = None, 0.0
+                for seg in segs:
+                    a = seg.speech_t0 if seg.speech_t0 is not None else seg.start
+                    b = seg.speech_t1 if seg.speech_t1 is not None else seg.end
+                    ov = min(float(t1), float(b)) - max(float(t0), float(a))
+                    if ov > hit_ov:
+                        hit, hit_ov = seg, ov
+                return hit
+
+            def ids(seg: TranscriptSegment) -> set[str]:
+                return {x for x in (seg.engine_speaker, seg.speaker) if x}
+
+            if method == "edit_final":
+                t0, t1, text = float(args[0]), float(args[1]), str(args[2]).strip()
+                seg = best(t0, t1)
+                if seg is None:
+                    raise ValueError("直す行が見つかりません。")
+                if seg.raw_text is None:
+                    seg.raw_text = seg.text
+                seg.text, seg.edited, seg.suggestions, seg.choices = text, True, [], []
+            elif method == "rename_speaker":
+                eid, name = str(args[0]), str(args[1])
+                for seg in segs:
+                    if eid in ids(seg):
+                        seg.speaker_name = name or None
+                        seg.speaker = name or seg.engine_speaker or seg.speaker
+                        seg.speaker_by = "user"
+            elif method == "merge_speakers":
+                src, into = str(args[0]), str(args[1])
+                target = next((s for s in segs if into in ids(s)), None)
+                for seg in segs:
+                    if src in ids(seg):
+                        seg.engine_speaker = into
+                        seg.speaker = (target.speaker if target is not None else into)
+                        seg.speaker_name = None if target is None else target.speaker_name
+                        seg.speaker_by = "user"
+            elif method == "move_segment":
+                seg = best(float(args[0]), float(args[1]))
+                if seg is None:
+                    raise ValueError("移す行が見つかりません。")
+                into = args[2]
+                if not into:
+                    used = {x for s in segs for x in ids(s)}
+                    n = 0
+                    while f"spk_{n}" in used:
+                        n += 1
+                    into = f"spk_{n}"
+                target = next((s for s in segs if into in ids(s) and s is not seg), None)
+                seg.engine_speaker = str(into)
+                seg.speaker = target.speaker if target is not None else str(into)
+                seg.speaker_name = None if target is None else target.speaker_name
+                seg.speaker_by = "user"
+            else:
+                raise BusyError("開き直した文字起こしでは、この操作はできません（文の修正と話者の名前・移動・統合ができます）。")
+            self._set_reopened_rows(job, job.run or {}, segs)
+            payload = self._file_voiceprint_payload(dict(job.run or {}))
+        return {"reopened": True, "added": [], "file": payload}
 
     # --- 確定文の再生（▶） ---------------------------------------------------------
 
@@ -930,8 +1178,8 @@ class EngineHost:
         if segs is None:
             return None
         job = self._file
-        if job is None:
-            return None
+        if job is None or (job.run or {}).get("reopened"):
+            return None  # a saved transcript opened again: not the engine's file
         job.segments = list(segs)
         payload: dict[str, Any] = {
             "segments": [segment.to_dict() for segment in segs],
@@ -987,9 +1235,23 @@ class EngineHost:
         return result
 
     # ---- realtime feedback (docs/REALTIME_FEEDBACK.md) -------------------
-    def _feedback(self, method: str, *args: Any) -> dict[str, Any]:
+    def _feedback(self, method: str, *args: Any, target: str | None = None) -> dict[str, Any]:
         """Speaker / hotword corrections on the C++ engine: any time, also while
-        a live session or a file runs (the engine serializes them)."""
+        a live session or a file runs (the engine serializes them). A saved
+        transcript opened again (``target`` "file") is changed here: the
+        engine no longer knows its lines."""
+        if target == "file" and self._reopened() is not None:
+            result = self._reopened_feedback(method, *args)
+            self._save_session_later("file")
+            return result
+        try:
+            return self._feedback_engine(method, *args)
+        finally:
+            if method != "set_hotwords":
+                self._save_session_later("file")
+                self._save_session_later("live")
+
+    def _feedback_engine(self, method: str, *args: Any) -> dict[str, Any]:
         with self._lock:
             pipeline = self._ready_pipeline()
             fn = getattr(pipeline, method, None)
@@ -1011,18 +1273,18 @@ class EngineHost:
         fn = getattr(pipeline, "speakers", None) if pipeline is not None and pipeline.ready else None
         return {"speakers": fn() if callable(fn) else []}
 
-    def rename_speaker(self, engine_id: str, name: str) -> dict[str, Any]:
+    def rename_speaker(self, engine_id: str, name: str, target: str | None = None) -> dict[str, Any]:
         if not engine_id:
             raise ValueError("話者を選んでください。")
-        return self._feedback("rename_speaker", engine_id, name.strip())
+        return self._feedback("rename_speaker", engine_id, name.strip(), target=target)
 
-    def merge_speakers(self, from_id: str, into_id: str) -> dict[str, Any]:
+    def merge_speakers(self, from_id: str, into_id: str, target: str | None = None) -> dict[str, Any]:
         if not from_id or not into_id or from_id == into_id:
             raise ValueError("まとめる 2 人を選んでください。")
-        return self._feedback("merge_speakers", from_id, into_id)
+        return self._feedback("merge_speakers", from_id, into_id, target=target)
 
-    def move_segment(self, t0: float, t1: float, into_id: str | None) -> dict[str, Any]:
-        return self._feedback("move_segment", t0, t1, into_id or None)
+    def move_segment(self, t0: float, t1: float, into_id: str | None, target: str | None = None) -> dict[str, Any]:
+        return self._feedback("move_segment", t0, t1, into_id or None, target=target)
 
     def speaker_requests(self) -> dict[str, Any]:
         """「話者を聞いて決める」: the engine's next question (none when off)."""
@@ -1036,13 +1298,14 @@ class EngineHost:
             raise ValueError("新しい人の名前を入れてください。")
         return self._feedback("answer_speaker", t0, t1, into_id or None, name)
 
-    def edit_final(self, t0: float, t1: float, text: str, learn: bool = True) -> dict[str, Any]:
+    def edit_final(self, t0: float, t1: float, text: str, learn: bool = True,
+                   target: str | None = None) -> dict[str, Any]:
         if not str(text or "").strip():
             raise ValueError("空の文にはできません。")
         if len(text) > 2000:
             raise ValueError("文が長すぎます。")
-        result = self._feedback("edit_final", t0, t1, text, learn)
-        if learn:
+        result = self._feedback("edit_final", t0, t1, text, learn, target=target)
+        if learn and not result.get("reopened"):
             self._save_hotwords(self._pipeline)
         return result
 
@@ -1271,6 +1534,7 @@ class EngineHost:
             )
             transcriber.start()  # 開けなければ CaptureError（HTTP で 400 にする）
             live = _Live(transcriber, device, _now(), record_dir=record_dir)
+            self._detach_session("live")
             self._playback["live"] = self._temp / "play-live.wav" if record_dir is None else record_dir / "mic.wav"
             holder["live"] = live
             self._live = live
@@ -1395,6 +1659,12 @@ class EngineHost:
                 }
             )
             _attach_identification(self._runs[-1], live.segments)
+            audio = self._playback.get("live")
+        if live.segments:
+            self._session_new("live", "リアルタイム " + time.strftime("%Y-%m-%d %H:%M"), live, audio)
+            # 正文 / corrections of the last finals come from the text worker
+            # after the stop: save them too
+            self._save_session_later("live", delay=5.0)
 
     def live_state(self, since: int = 0, turn_since: int = 0) -> dict[str, Any]:
         """画面の問い合わせ（区間は ``since`` 番目から、発話は ``turn_since`` 番目から後だけ）。
@@ -1444,6 +1714,14 @@ class EngineHost:
         # 録音中は、まだ伸びうる発話から後を「未確定」として送り直す。
         turns, stable = _live_turns(confirmed, options, running=running)
         counts = identification_counts(confirmed)
+        partials: list = []
+        if pipeline is not None and live.state in ("running", "stopping"):
+            fn = getattr(pipeline, "live_partials", None)
+            if callable(fn):
+                partials = list(fn())
+            elif callable(getattr(pipeline, "live_partial", None)):
+                one = pipeline.live_partial()
+                partials = [one] if one else []
         return {
             "state": live.state,
             "error": live.error,
@@ -1463,6 +1741,7 @@ class EngineHost:
             "device": transcriber.describe(),
             "segments": segments,
             "next": total,
+            "latency": latency_summary(confirmed),
             "turns": _turn_dicts(turns[max(0, turn_since):]),
             "turns_total": len(turns),
             "turns_stable": stable,
@@ -1471,9 +1750,10 @@ class EngineHost:
             # screen then fetches the transcript again from the start.
             "relabel_rev": 0 if pipeline is None else int(getattr(pipeline, "relabel_rev", 0) or 0),
             "lag_seconds": None if pipeline is None else round(pipeline.realtime_lag_seconds, 1),
-            # the text still being heard (paced on the page)
-            "partial": (pipeline.live_partial() if pipeline is not None and live.state == "running"
-                        and callable(getattr(pipeline, "live_partial", None)) else None),
+            # the text still being heard: one provisional line per utterance
+            # (shown at the newest end, each replaced by its final)
+            "partials": partials,
+            "partial": partials[-1] if partials else None,
             "shedding_level": None if pipeline is None else pipeline.shedding_level,
             "max_lag_seconds": round(live.max_lag, 1),
             "level": level,
@@ -1667,6 +1947,9 @@ class EngineHost:
         data["partial_text"] = job.partial_text
         data["partial"] = ({"text": job.partial_text, "t0": job.partial_t0, "t1": job.partial_t1}
                            if job.partial_text else None)
+        data["partials"] = [dict(x) for x in job.partials] if job.state == "running" else []
+        if job.state == "running":
+            data["latency"] = latency_summary(segs)
         if have is not None:
             # the changes since the page's copy (the page rebuilds the lists)
             mine = str(have.get("job") or "") == job.uid
@@ -1792,6 +2075,7 @@ class EngineHost:
         if finisher is not None:
             # 中断で止まった後始末が、結果を記録し終えるのを待つ。
             finisher.join(_FINISH_RECORD_SECONDS)
+        self.flush_sessions()  # edits not yet written
         shutil.rmtree(self._temp, ignore_errors=True)
         return released
 
@@ -2001,3 +2285,37 @@ def wav_clip(path: Path, t0: float, t1: float, channel: int | None = None, pad: 
         w.setframerate(rate)
         w.writeframes(mono.astype("<i2").tobytes())
     return out.getvalue()
+
+
+def _segment_from_saved(d: Mapping[str, Any]) -> TranscriptSegment:
+    """A saved line back as a segment (every field the screen uses)."""
+    names = {f.name for f in fields(TranscriptSegment)}
+    data = {k: v for k, v in d.items() if k in names}
+    data["overlap_ranges"] = tuple(tuple(x) for x in (d.get("overlap_ranges") or ()))
+    data.setdefault("start", 0.0)
+    data.setdefault("end", 0.0)
+    data.setdefault("text", "")
+    return TranscriptSegment(**data)
+
+
+def _saved_label(data: Mapping[str, Any]) -> str:
+    kind = "リアルタイム" if data.get("kind") == "live" else "ファイル"
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(data.get("created") or 0)))
+    return f"{kind}・{when}" + ("・編集あり" if data.get("edited") else "")
+
+
+def latency_summary(segments: Sequence[TranscriptSegment]) -> dict[str, Any]:
+    """The library's speed as the screen got it: seconds from the end of the
+    speech (its audio fed) to the ASR text, and from that to its 正文
+    (median / p90), and the lines still waiting for their 正文."""
+    def q(values: list[float]) -> dict[str, float] | None:
+        if not values:
+            return None
+        v = sorted(values)
+        return {"median": round(v[len(v) // 2], 2), "p90": round(v[min(len(v) - 1, int(0.9 * len(v)))], 2),
+                "n": len(v)}
+
+    asr = [float(s.asr_lag) for s in segments if getattr(s, "asr_lag", None) is not None]
+    text = [float(s.text_lag) for s in segments if getattr(s, "text_lag", None) is not None]
+    return {"asr": q(asr), "text": q(text),
+            "waiting": sum(1 for s in segments if getattr(s, "stage", "") == "asr")}

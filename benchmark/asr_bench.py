@@ -146,12 +146,34 @@ def _show_error(message: str) -> None:
     print(text, file=sys.stderr, flush=True)
 
 
+def _session_store(settings, args):  # noqa: ANN001
+    """文字起こしの保存先（ユーザーフォルダの sessions）。設定を使わないとき・
+    --no-save-transcripts のときは保存しない。"""
+    if settings is None or getattr(args, "no_save_transcripts", False):
+        return None
+    try:
+        from whisper_diarization_suite.benchmark.sessions import SessionStore
+        from whisper_diarization_suite.benchmark.userdata import user_dir
+
+        return SessionStore(user_dir() / "sessions")
+    except Exception as exc:  # noqa: BLE001 - 保存できなくても起動する
+        print(f"文字起こしの保存先を使えません: {exc}", file=sys.stderr)
+        return None
+
+
+# 保存したテキスト処理の版。既定を変えた項目は古い版の保存値を使わない。
+TEXT_OPTIONS_REV = 2
+
+
 def _saved_text_options(settings, explicit: dict[str, bool]) -> dict | None:  # noqa: ANN001
     """前回画面で選んだテキスト処理（コマンドライン・環境変数で指定した項目は除く）。"""
     saved = settings.get("text_options") if settings is not None else None
     if not isinstance(saved, dict):
         return None
     out = {k: v for k, v in saved.items() if k in explicit and not explicit[k]}
+    if settings.get("text_options_rev") != TEXT_OPTIONS_REV:
+        # 欠落ガードは既定 OFF だった頃の保存値（OFF）を引き継がない（既定 ON に変更）
+        out.pop("deletion_guard", None)
     return out or None
 
 
@@ -215,7 +237,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="正文化 OFF（既定 ON。C++ エンジン・llama.cpp・models/lfm・models/seibunka が必要）")
     parser.add_argument("--correction", action="store_true", help="文脈補正 ON（LFM2.5 で聞き直して選ぶ）")
     parser.add_argument("--session-terms", action="store_true", help="会議の語の再投入 ON（文脈補正を含む）")
-    parser.add_argument("--deletion-guard", action="store_true", help="欠落ガード ON（句が消えた確定をデコードし直す）")
+    parser.add_argument("--deletion-guard", action="store_true", help="欠落ガード ON（既定 ON。句が消えた確定をデコードし直す）")
+    parser.add_argument("--no-deletion-guard", action="store_true", help="欠落ガード OFF")
+    parser.add_argument("--no-save-transcripts", action="store_true",
+                        help="文字起こし（編集と音声）をユーザーフォルダに保存しない")
     parser.add_argument("--no-user-settings", action="store_true",
                         help="ユーザーフォルダの設定（前回の画面の選択）を読まず、保存もしない")
     args = parser.parse_args(argv)
@@ -234,12 +259,14 @@ def main(argv: list[str] | None = None) -> int:
     text_explicit = {"seibunka": args.no_seibunka or _env_given("ASR_SEIBUNKA"),
                      "correction": args.correction or _env_given("ASR_CORRECTION"),
                      "session_terms": args.session_terms or _env_given("ASR_SESSION_TERMS"),
-                     "deletion_guard": args.deletion_guard or _env_given("ASR_DELETION_GUARD"),
+                     "deletion_guard": args.deletion_guard or args.no_deletion_guard or _env_given("ASR_DELETION_GUARD"),
                      "input_mode": _env_given("ASR_INPUT_MODE")}
     # text worker settings → env (zipformer_pipeline.resolve_text_options); the
     # screen can change them later
     if args.no_seibunka:
         os.environ["ASR_SEIBUNKA"] = "0"
+    if args.no_deletion_guard:
+        os.environ["ASR_DELETION_GUARD"] = "0"
     for flag, env in ((args.correction, "ASR_CORRECTION"), (args.session_terms, "ASR_SESSION_TERMS"),
                       (args.deletion_guard, "ASR_DELETION_GUARD")):
         if flag:
@@ -338,6 +365,7 @@ def main(argv: list[str] | None = None) -> int:
         idle_stop_seconds=float("inf") if args.console else 60.0,
         text_options=_saved_text_options(settings, text_explicit),
         settings=settings,
+        sessions=_session_store(settings, args),
     )
 
     if args.web:

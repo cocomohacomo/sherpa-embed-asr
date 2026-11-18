@@ -906,23 +906,48 @@ function rowKey(item, open, textMode) {
   return [JSON.stringify(item), textMode, open ? 1 : 0, isPicked(t0, t1) ? 1 : 0, isPending(t0, t1) ? 1 : 0,
     openSuggestions.has(spanKey(t0, t1)) ? 1 : 0, playing ? 1 : 0, showSuggestions ? 1 : 0].join("\u0001");
 }
+// The library's two steps on each line (docs/POSTPROCESS.md §7): the ASR's
+// text is shown as soon as it comes (stage "asr", tagged ASR), then the text
+// post-processing (正文化) replaces it. The tooltip gives how long each took.
+function stageOf(x) {
+  if (x.stage === "asr") return "asr";
+  return (x.parts || []).some((p) => p.stage === "asr") ? "asr" : "";
+}
+function lagTitle(x) {
+  const parts = (x.parts && x.parts.length ? x.parts : [x]);
+  const last = parts[parts.length - 1] || {};
+  const bits = [];
+  if (last.asr_lag != null) bits.push(`話し終わりから文字まで ${Number(last.asr_lag).toFixed(2)} 秒`);
+  if (last.text_lag != null) bits.push(`正文化 +${Number(last.text_lag).toFixed(2)} 秒`);
+  else if (stageOf(x) === "asr") bits.push("正文化を待っています");
+  return bits.join("・");
+}
+function stageTag(x) {
+  return stageOf(x) === "asr" ? el("span", {class: "stage-tag", title: "ASR の文字（正文化の前）"}, "ASR") : null;
+}
+function latencyCards(lat) {
+  if (!lat || !lat.asr) return [];
+  const out = [card("文字まで（話し終わりから）", `${fmtSec(lat.asr.median)}（p90 ${fmtSec(lat.asr.p90)}）`)];
+  if (lat.text) out.push(card("正文化まで（文字から）", `+${fmtSec(lat.text.median)}（p90 +${fmtSec(lat.text.p90)}）`));
+  return out;
+}
 function segmentLine(s, textMode, boxId) {
   const [t0, t1] = speechSpan(s);
   const changed = speakerMark(boxId || "", t0, t1, s);
-  return el("div", {class: "seg" + (isPicked(t0, t1) ? " picked" : "") + (changed ? " spk-changed" : ""), tabindex: "0", role: "button",
+  return el("div", {class: "seg" + (isPicked(t0, t1) ? " picked" : "") + (changed ? " spk-changed" : "") + (stageOf(s) ? " stage-asr" : ""), tabindex: "0", role: "button",
     title: changed === "auto" ? "話者を自動で直しました（会議中の振り直し）" : (changed === "user" ? "話者を直しました" : ""),
     "data-t0": String(t0), "data-t1": String(t1), "data-speaker": s.speaker || "", "data-eid": s.engine_speaker || "",
     "data-parts": JSON.stringify([{t0, t1, text: shownText(s, textMode) || ""}])},
     playButton(s.start, s.end, s.speaker),
-    el("span", {class: "time"}, `${clock(s.start)} – ${clock(s.end)}`),
-    speakerBadge(s), langBadge(s),
+    el("span", {class: "time", title: lagTitle(s)}, `${clock(s.start)} – ${clock(s.end)}`),
+    speakerBadge(s), langBadge(s), stageTag(s),
     ...textParts(s, textMode, [s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null], spanKey(t0, t1)));
 }
 function turnLine(t, open, textMode, boxId) {
   const parts = (t.parts || []).length;
   const [t0, t1] = speechSpan(t);
   const changed = speakerMark(boxId || "", t0, t1, t);
-  return el("div", {class: "seg" + (open ? " open" : "") + (isPicked(t0, t1) ? " picked" : "") + (changed ? " spk-changed" : ""), tabindex: "0", role: "button",
+  return el("div", {class: "seg" + (open ? " open" : "") + (isPicked(t0, t1) ? " picked" : "") + (changed ? " spk-changed" : "") + (stageOf(t) ? " stage-asr" : ""), tabindex: "0", role: "button",
     title: changed === "auto" ? "話者を自動で直しました（会議中の振り直し）" : (changed === "user" ? "話者を直しました" : ""),
     "data-t0": String(t0), "data-t1": String(t1), "data-speaker": t.speaker || "", "data-eid": t.engine_speaker || "",
     "data-parts": JSON.stringify((t.parts && t.parts.length ? t.parts : [t]).map((p) => {
@@ -930,13 +955,28 @@ function turnLine(t, open, textMode, boxId) {
       return {t0: a, t1: b, text: shownText(p, textMode) || ""};
     }))},
     playButton(t.start, t.end, t.speaker),
-    el("span", {class: "time"}, `${clock(t.start)} – ${clock(t.end)}`),
-    speakerBadge(t), langBadge(t),
+    el("span", {class: "time", title: lagTitle(t)}, `${clock(t.start)} – ${clock(t.end)}`),
+    speakerBadge(t), langBadge(t), stageTag(t),
     ...textParts(t, textMode, [t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
       parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null], spanKey(t0, t1)));
 }
-// partial: the text still being heard (file preview) — one more line at the
-// newest end, inside the same redraw so the scroll position is kept.
+// partials: the text still being heard — one provisional line per utterance
+// (the server's board: [{text, t0, t1, channel, speaker, language}], or a
+// plain string), at the newest end, inside the same redraw so the scroll
+// position is kept. Each is shown as soon as it comes and its final takes
+// its place (the final lands where the line was: the lines are in time order).
+function partialLines(partials) {
+  if (!partials) return [];
+  if (typeof partials === "string") return partials ? [{text: partials}] : [];
+  return partials.filter((p) => p && p.text);
+}
+function partialRow(p) {
+  const who = p.speaker ? (p.speaker_name || p.speaker) : "";
+  return el("div", {class: "seg open partial", "aria-live": "off"},
+    el("span", {class: "time"}, p.t0 != null ? clock(p.t0) + " –" : "…"),
+    el("span", {class: "spk"}, who ? who + "・途中" : "途中"),
+    el("span", {class: "ptext"}, (p.language ? `[${String(p.language).toUpperCase()}] ` : "") + p.text));
+}
 function fillTranscript(box, segments, turns, mode, openFrom, partial) {
   if (box.dataset.editing === "1") {
     box._pending = [segments, turns, mode, openFrom, partial]; // shown after the edit
@@ -949,16 +989,20 @@ function fillTranscript(box, segments, turns, mode, openFrom, partial) {
   // same objects between two polls (a poll brings new ones), so comparing
   // their identity is enough — no serializing of the whole transcript per tick.
   const list = mode === "turns" ? turns : segments;
+  const plines = partialLines(partial);
   const sig = [mode, openFrom, textModes[target], orders[target], showSuggestions, list.length].join("|");
   const same = box._sig === sig && box._first === list[0] && box._last === list[list.length - 1];
-  if (partial && same && box._partialEl && box._partialEl.isConnected) {
-    box._partialEl.lastChild.textContent = partial;
+  const pkeys = plines.map((p) => `${p.channel || 0}:${p.t0}`).join(",");
+  if (same && box._pkeys === pkeys && (box._partialEls || []).every((n) => n.isConnected)) {
+    // only the provisional texts changed: replace them in place
+    plines.forEach((p, i) => { box._partialEls[i].replaceWith(box._partialEls[i] = partialRow(p)); });
     return;
   }
   box._sig = sig;
   box._first = list[0];
   box._last = list[list.length - 1];
-  box._partialEl = null;
+  box._pkeys = pkeys;
+  box._partialEls = [];
   const atEdge = newest ? box.scrollTop < 40 : box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   // Away from the edge the reader is reading: keep the line at the top of the
   // view where it is (new lines above it must not push it down, a line whose
@@ -991,10 +1035,10 @@ function fillTranscript(box, segments, turns, mode, openFrom, partial) {
     return node;
   });
   box._rowCache = nextRows;
-  if (partial) {
-    box._partialEl = el("div", {class: "seg open partial"},
-      el("span", {class: "time"}, "…"), el("span", {class: "spk"}, "途中"), partial);
-    lines.push(box._partialEl);
+  for (const p of plines) {
+    const row = partialRow(p);
+    box._partialEls.push(row);
+    lines.push(row);
   }
   if (newest) lines.reverse(); // the latest line on top: no scrolling to follow a meeting
   box.replaceChildren(...(lines.length ? lines : [el("span", {class: "muted"}, "文字は出ませんでした。")]));
@@ -1063,7 +1107,7 @@ function bindTranscriptClicks(id) {
   const pick = (row) => {
     if (!row || row.dataset.t0 == null) return;
     selectedSeg = {t0: Number(row.dataset.t0), t1: Number(row.dataset.t1), speaker: row.dataset.speaker || "",
-      eid: row.dataset.eid || ""};
+      eid: row.dataset.eid || "", target: id === "live-transcript" ? "live" : "file"};
     box.querySelectorAll(".seg").forEach((s) => s.classList.toggle("picked", s === row));
     const other = id === "file-transcript" ? $("live-transcript") : $("file-transcript");
     if (other) other.querySelectorAll(".seg.picked").forEach((s) => s.classList.remove("picked"));
@@ -1429,7 +1473,8 @@ function startEdit(box, row) {
       for (let i = 0; i < parts.length; i++) {
         const text = areas[i].value.trim();
         if (!text || text === parts[i].text) continue;
-        const r = await post("/api/segment/edit", {t0: parts[i].t0, t1: parts[i].t1, text, learn: learn.checked});
+        const r = await post("/api/segment/edit", {t0: parts[i].t0, t1: parts[i].t1, text, learn: learn.checked,
+          target: box.id === "live-transcript" ? "live" : "file"});
         changed++;
         added.push(...(r.added || []));
         if (r.file) applyVoiceprintFile(r);
@@ -1514,7 +1559,26 @@ function patchFeedback() {
         + fbSpeakers.map(fbLabel).join("、");
   });
 }
+// a saved transcript opened again: its speakers are its lines' (the engine
+// does not know them)
+function savedSpeakers() {
+  const by = new Map();
+  for (const sg of (fileResult && fileResult.segments) || []) {
+    const id = sg.engine_speaker || sg.speaker;
+    if (!id) continue;
+    const x = by.get(id) || {id, label: sg.speaker || id, name: sg.speaker_name || "", seconds: 0, pieces: 0};
+    x.seconds += Math.max(0, (sg.end || 0) - (sg.start || 0));
+    x.pieces += 1;
+    by.set(id, x);
+  }
+  return [...by.values()];
+}
 async function refreshSpeakers() {
+  if (selectedSeg && selectedSeg.target === "file" && fileResult && fileResult.reopened) {
+    fbSpeakers = savedSpeakers();
+    patchFeedback();
+    return;
+  }
   try {
     const r = await api("/api/speakers");
     fbSpeakers = r.speakers || [];
@@ -1547,18 +1611,18 @@ async function feedbackAction(act, bar) {
   try {
     if (act === "rename") {
       const name = (bar.querySelector(".fb-name").value || "").trim();
-      const r = await post("/api/speaker/rename", {id: eid, name});
+      const r = await post("/api/speaker/rename", {id: eid, name, target: selectedSeg.target});
       afterFeedback(r, name ? `この話者を「${name}」と表示します。` : "名前を外しました。");
     } else if (act === "move") {
       const into = bar.querySelector(".fb-move").value;
-      const r = await post("/api/speaker/move", {t0: selectedSeg.t0, t1: selectedSeg.t1, into});
+      const r = await post("/api/speaker/move", {t0: selectedSeg.t0, t1: selectedSeg.t1, into, target: selectedSeg.target});
       selectedSeg.eid = r.speaker || "";
       afterFeedback(r, into ? "この行を移しました。" : "この行を新しい人にしました。");
     } else if (act === "merge") {
       const into = bar.querySelector(".fb-merge").value;
       const target = fbSpeakers.find((x) => x.id === into);
       const me = fbSpeakers.find((x) => x.id === eid);
-      const r = await post("/api/speaker/merge", {from: eid, into});
+      const r = await post("/api/speaker/merge", {from: eid, into, target: selectedSeg.target});
       selectedSeg.eid = into;
       afterFeedback(r, `${me ? (me.label || me.id) : eid} の ${me ? me.pieces : ""} 区間を ${target ? (target.label || target.id) : into} にまとめました。`);
     }
@@ -1729,13 +1793,19 @@ document.querySelectorAll(".textmode").forEach((group) => {
   });
 });
 // ---- 保存 / コピー（表示中の正文 / 原文で） ----
-function fileLines() {
+// TXT / SRT / copy of what a tab shows (file result, or the realtime
+// transcript — also while it runs: the finals so far, without the 途中 lines)
+function transcriptRows(target) {
+  if (target === "live") return views.live === "turns" ? liveTurns : liveSegs;
   if (!fileResult) return [];
-  const mode = textModes.file;
-  const rows = views.file === "turns" ? (fileResult.turns || []) : (fileResult.segments || []);
-  return rows.map((r) => ({start: r.start, end: r.end, speaker: r.speaker_name || r.speaker || "", text: shownText(r, mode)}))
+  return views.file === "turns" ? (fileResult.turns || []) : (fileResult.segments || []);
+}
+function exportLines(target) {
+  const mode = textModes[target];
+  return transcriptRows(target).map((r) => ({start: r.start, end: r.end, speaker: r.speaker_name || r.speaker || "", text: shownText(r, mode)}))
     .filter((r) => r.text);
 }
+function fileLines() { return exportLines("file"); }
 function srtTime(sec) {
   const ms = Math.max(0, Math.round(sec * 1000));
   const p = (n, w) => String(n).padStart(w, "0");
@@ -1744,31 +1814,44 @@ function srtTime(sec) {
 function saveText(name, text) {
   const url = URL.createObjectURL(new Blob(["\ufeff" + text], {type: "text/plain;charset=utf-8"}));
   const a = el("a", {href: url, download: name});
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  document.body.append(a); a.click();
+  // removed a moment later: taken out at once, Chromium can drop the name
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1000);
 }
-function baseName() {
+let liveStartedAt = null; // when the shown realtime transcript began (its file name)
+function stamp(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+}
+function baseName(target = "file") {
+  const raw = textModes[target] === "raw" ? "_原文" : "";
+  if (target === "live") return "リアルタイム_" + stamp(liveStartedAt || new Date()) + raw;
   const n = (state && state.file && state.file.name) || "transcript";
-  return n.replace(/\.[^.]+$/, "") + (textModes.file === "raw" ? "_原文" : "");
+  return n.replace(/\.[^.]+$/, "") + raw;
 }
-$("file-dl-txt").addEventListener("click", () => {
-  const lines = fileLines();
+function exportTxt(target) {
+  const lines = exportLines(target);
   if (!lines.length) return showError(new Error("保存する文字起こしがありません。"));
-  saveText(baseName() + ".txt", lines.map((r) => `[${clock(r.start)}] ${r.speaker ? r.speaker + ": " : ""}${r.text}`).join("\n") + "\n");
-});
-$("file-dl-srt").addEventListener("click", () => {
-  const lines = fileLines();
+  saveText(baseName(target) + ".txt", lines.map((r) => `[${clock(r.start)}] ${r.speaker ? r.speaker + ": " : ""}${r.text}`).join("\n") + "\n");
+}
+function exportSrt(target) {
+  const lines = exportLines(target);
   if (!lines.length) return showError(new Error("保存する文字起こしがありません。"));
-  saveText(baseName() + ".srt", lines.map((r, i) =>
+  saveText(baseName(target) + ".srt", lines.map((r, i) =>
     `${i + 1}\n${srtTime(r.start)} --> ${srtTime(r.end)}\n${r.speaker ? "[" + r.speaker + "] " : ""}${r.text}\n`).join("\n"));
-});
-$("file-copy").addEventListener("click", async () => {
-  const text = fileLines().map((r) => (r.speaker ? r.speaker + ": " : "") + r.text).join("\n");
+}
+async function exportCopy(target, button) {
+  const text = exportLines(target).map((r) => (r.speaker ? r.speaker + ": " : "") + r.text).join("\n");
   if (!text) return showError(new Error("コピーする文字起こしがありません。"));
-  try { await navigator.clipboard.writeText(text); $("file-copy").textContent = "コピーしました"; }
+  try { await navigator.clipboard.writeText(text); button.textContent = "コピーしました"; }
   catch (error) { showError(error); }
-  setTimeout(() => { $("file-copy").textContent = "コピー"; }, 1500);
-});
+  setTimeout(() => { button.textContent = "コピー"; }, 1500);
+}
+for (const target of ["file", "live"]) {
+  $(target + "-dl-txt").addEventListener("click", () => exportTxt(target));
+  $(target + "-dl-srt").addEventListener("click", () => exportSrt(target));
+  $(target + "-copy").addEventListener("click", (e) => exportCopy(target, e.currentTarget));
+}
 document.querySelectorAll(".view").forEach((group) => {
   group.addEventListener("click", (event) => {
     const button = event.target.closest("button");
@@ -1881,7 +1964,8 @@ function drawFilePreview(job) {
   if (!job) return;
   const segs = job.segments || [];
   const turns = job.turns || [];
-  const partial = job.partial_text || (job.partial && job.partial.text) || "";
+  const partial = (job.partials && job.partials.length) ? job.partials
+    : (job.partial_text || (job.partial && job.partial.text) || "");
   const box = $("file-transcript");
   if (views.file === "turns") {
     fillTranscript(box, segs, turns, "turns", turns.length ? turns.length - 1 : null, partial);
@@ -1908,7 +1992,8 @@ function renderFilePreview(job) {
     card("経過", fmtSec(job.elapsed_seconds)),
     card("位置", job.duration_seconds ? `${fmtSec(job.position_seconds)} / ${fmtSec(job.duration_seconds)}` : "–"),
     card("話者", (ids.speakers || 0) + " 人"),
-    card("声紋で確定", (ids.identified_segments || 0) + " 区間"));
+    card("声紋で確定", (ids.identified_segments || 0) + " 区間"),
+    ...latencyCards(job.latency));
 }
 function renderFile(st) {
   const job = st.file;
@@ -1934,14 +2019,20 @@ function renderFile(st) {
   const r = job.result;
   if (!r || $("file-result").dataset.shown === r.started_at + r.name) return;
   $("file-result").dataset.shown = r.started_at + r.name;
-  $("file-status").textContent = r.stopped
+  $("file-status").textContent = r.reopened ? `保存した文字起こし「${job.name}」を開いています（直した内容は自動で保存されます）。`
+    : r.stopped
     ? `${job.name} を途中で停止しました（${fmtSec(r.audio_seconds)} / ${fmtSec(r.total_audio_seconds)} を処理）。`
-    : `${job.name} の処理が終わりました。`;
-  const fileCards = [
+    : `${job.name} の処理が終わりました。` + (r.session_id ? "（文字起こしと音声を保存しました。「履歴」から次回も開けます）" : "");
+  const fileCards = r.reopened ? [
+    card("音声の長さ", r.audio_seconds ? fmtSec(r.audio_seconds) : "（なし）"),
+    card("区間", String((r.segments || []).length)),
+    card("話者", (r.speakers != null ? r.speakers : 0) + " 人")] : [
     card("音声の長さ", fmtSec(r.audio_seconds)),
     card("RTF", r.rtf.toFixed(2), r.rtf <= 1 ? "" : "warn"),
     card("話者", (r.speakers != null ? r.speakers : 0) + " 人"),
-    card("声紋で確定", (r.identified_segments || 0) + " 区間")];
+    card("声紋で確定", (r.identified_segments || 0) + " 区間"),
+    ...latencyCards(r.latency)];
+  loadSessions();
   $("file-cards").replaceChildren(...fileCards);
   warningsBox($("file-warnings"), r.warnings);
   stagesTable($("file-stages"), Object.assign({processing: r.processing_seconds, device: r.asr_device}, r.stages || {}));
@@ -1963,7 +2054,7 @@ $("mictest").addEventListener("click", async () => {
 $("live-start").addEventListener("click", async () => {
   try {
     await post("/api/live/start", {device: micDevice(), record: $("live-record").checked});
-    liveNext = 0; liveFinal = null; liveRev = null; liveCleared = false;
+    liveNext = 0; liveFinal = null; liveRev = null; liveCleared = false; liveStartedAt = new Date();
     liveSegs = []; liveTurns = []; liveTurnStable = 0;
     $("live-transcript").replaceChildren();
     $("live-verdict").replaceChildren();
@@ -2065,66 +2156,17 @@ async function pollLive() {
   const active = live.state === "running" || live.state === "stopping" || live.mictest;
   liveTimer = setTimeout(pollLive, active ? 100 : 1000); // incremental: cheap to ask often
 }
-// The live partial at a steady pace: the engine's partials come every
-// 0.2-2 s (0.8 s median on the target PC; their decode cost grows with the
-// utterance), so the text would jump. What is shown keeps the part the new
-// partial still agrees with and types the rest at reading speed, between
-// LIVE_MIN_CPS and LIVE_MAX_CPS characters a second (catching up in about
-// gapEma, below): the cap keeps a long partial from appearing in one
-// blink (target-PC feedback). A final replaces the line at once. Live is
-// the only paced view: speech arrives at speaking speed there, so the pace
-// never falls far behind (a file does — see filePreview).
-// The catch-up time follows how often partials come (gapEma): the text
-// typed since the last partial is done by about when the next one arrives,
-// so no lag piles up — never faster than LIVE_MAX_CPS (no blink dumps).
-const LIVE_MIN_CPS = 12, LIVE_MAX_CPS = 40;
-const livePace = {shown: "", target: "", lang: "", at: 0, timer: 0, stable: null, lastPartial: 0, gapEma: 0.8};
-function livePartialText() {
-  if (!livePace.shown) return "";
-  return (livePace.lang ? `[${livePace.lang.toUpperCase()}] ` : "") + livePace.shown + (livePace.shown.length < livePace.target.length ? "…" : "");
-}
-function livePaceRate(behind) {
-  const catchup = Math.max(0.25, 0.8 * livePace.gapEma); // finish a little before the next partial
-  return Math.min(LIVE_MAX_CPS, Math.max(LIVE_MIN_CPS, behind / catchup));
-}
-function setLivePartial(p) {
-  const target = (p && p.text) || "";
-  livePace.lang = (p && p.language) || "";
-  let k = 0; // what was typed and still holds
-  while (k < livePace.shown.length && k < target.length && livePace.shown[k] === target[k]) k++;
-  livePace.shown = livePace.shown.slice(0, k);
-  if (target && target !== livePace.target) { // a new partial: how long since the last one
-    const now = performance.now();
-    if (livePace.lastPartial) {
-      const gap = Math.min(3, (now - livePace.lastPartial) / 1000);
-      livePace.gapEma = 0.7 * livePace.gapEma + 0.3 * gap;
-    }
-    livePace.lastPartial = now;
-  }
-  livePace.target = target;
-  if (!target) { livePace.shown = ""; return; }
-  if (!livePace.timer) { livePace.at = performance.now(); livePace.timer = setTimeout(liveTick, 0); }
-}
-function liveTick() {
-  livePace.timer = 0;
-  const behind = livePace.target.length - livePace.shown.length;
-  if (behind <= 0 || closed) return;
-  const now = performance.now();
-  const dt = Math.min(0.25, (now - livePace.at) / 1000);
-  livePace.at = now;
-  livePace.carry = (livePace.carry || 0) + livePaceRate(behind) * dt;
-  const n = Math.floor(livePace.carry);
-  if (n > 0) {
-    livePace.carry -= n;
-    livePace.shown = livePace.target.slice(0, livePace.shown.length + n);
-    renderLiveTranscript(livePace.stable);
-  }
-  livePace.timer = setTimeout(liveTick, 40);
-}
+// The text still being heard: every provisional line the server keeps (one
+// per utterance, docs/REALTIME_FEEDBACK.md) is shown as soon as a poll brings
+// it — typing it out at reading speed made the screen feel slow — and each
+// final takes its line's place.
+let livePartials = [];
+const livePace = {stable: null};
+function setLivePartials(lines) { livePartials = partialLines(lines || []); }
 function renderLiveTranscript(stable) {
   const open = stable === null ? (liveFinal ? null : liveTurnStable) : stable;
   fillTranscript($("live-transcript"), liveSegs, liveTurns, views.live, open !== null && open < liveTurns.length ? open : null,
-    liveFinal ? "" : livePartialText());
+    liveFinal ? [] : livePartials);
 }
 function renderLive(live) {
   const activeLive = live.state === "running" || live.state === "stopping";
@@ -2134,10 +2176,10 @@ function renderLive(live) {
   liveSegs.push(...live.segments);
   if (live.turns) liveTurns.splice(sentFrom, liveTurns.length - sentFrom, ...live.turns);
   liveTurnStable = live.turns_stable ?? liveTurns.length;
-  const before = livePartialText();
-  setLivePartial(live.state === "running" ? live.partial : null);
-  livePace.stable = live.state === "running" || live.state === "stopping" ? liveTurnStable : null;
-  if (changed || livePartialText() !== before) renderLiveTranscript(livePace.stable);
+  const before = JSON.stringify(livePartials);
+  setLivePartials(activeLive ? (live.partials || (live.partial ? [live.partial] : [])) : []);
+  livePace.stable = activeLive ? liveTurnStable : null;
+  if (changed || JSON.stringify(livePartials) !== before) renderLiveTranscript(livePace.stable);
   liveNext = live.next;
   const st = live.status || {};
   const labels = {running: live.paused ? "一時停止中" : "文字起こし中", stopping: "停止中（残りを処理しています）…", done: "停止しました", failed: "失敗: " + (live.error || "")};
@@ -2149,9 +2191,11 @@ function renderLive(live) {
     card("経過", clock(live.elapsed_seconds)),
     card("遅れ（最大）", `${fmtSec(lag)}（${fmtSec(live.max_lag_seconds)}）`, lag > 30 ? "warn" : ""),
     card("話者", (speakers || 0) + " 人"),
-    card("声紋で確定", (identified || 0) + " 区間"));
+    card("声紋で確定", (identified || 0) + " 区間"),
+    ...latencyCards(live.latency));
   if ((live.state === "done" || live.state === "failed") && !liveFinal) {
     liveFinal = true;
+    setTimeout(loadSessions, 500); // the run was saved (履歴)
     renderLiveTranscript(null);
     refresh().then(() => {
       const runs = (state && state.runs) || [];
@@ -2256,3 +2300,51 @@ refreshLoop();
 pollLive();
 bindTranscriptClicks("file-transcript");
 bindTranscriptClicks("live-transcript");
+
+// ---- 保存した文字起こし（次回の起動でも、編集と音声ごと開ける） ----
+function sessionWhen(sec) {
+  const d = new Date((sec || 0) * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+async function loadSessions() {
+  const box = $("session-list");
+  if (!box) return;
+  let r;
+  try { r = await api("/api/sessions"); } catch (e) { return; }
+  if (!r.available) {
+    box.replaceChildren(el("p", {class: "muted"}, "文字起こしの保存は無効です（--no-user-settings / --no-save-transcripts）。"));
+    return;
+  }
+  const shown = (r.shown || {}).file;
+  if (!(r.sessions || []).length) {
+    box.replaceChildren(el("p", {class: "muted"}, "まだありません。ファイルやリアルタイムの文字起こしが終わると、ここに保存されます。"));
+    return;
+  }
+  box.replaceChildren(...r.sessions.map((x) => {
+    const open = el("button", {type: "button", class: x.id === shown ? "" : "primary"}, x.id === shown ? "表示中" : "開く");
+    open.disabled = x.id === shown;
+    open.addEventListener("click", async () => {
+      try {
+        await post("/api/session/open", {id: x.id});
+        fileResult = null; $("file-result").dataset.shown = "";
+        showTab("file");
+        await refresh();
+        loadSessions();
+      } catch (error) { showError(error); }
+    });
+    const del = el("button", {type: "button", title: "文字起こしと音声をこの PC から消します"}, "削除");
+    del.addEventListener("click", async () => {
+      if (!window.confirm(`「${x.name}」の文字起こしと音声を削除します。元に戻せません。`)) return;
+      try { await post("/api/session/delete", {id: x.id}); loadSessions(); } catch (error) { showError(error); }
+    });
+    const len = x.audio_seconds ? `・${clock(x.audio_seconds)}` : "";
+    return el("div", {class: "session-row"},
+      el("div", {}, el("b", {}, x.name), " ",
+        el("span", {class: "muted"}, `${x.kind === "live" ? "リアルタイム" : "ファイル"}・${sessionWhen(x.created)}${len}・${x.lines} 区間`
+          + (x.edited ? "・編集あり" : "") + (x.audio ? "" : "・音声なし"))),
+      x.preview ? el("div", {class: "muted session-preview"}, x.preview + "…") : null,
+      el("div", {class: "row"}, open, del));
+  }));
+}
+loadSessions();

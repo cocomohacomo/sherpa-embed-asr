@@ -124,6 +124,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(host.speaker_requests())
             elif url.path == "/api/hotwords":
                 self._json(host.hotwords())
+            elif url.path == "/api/sessions":
+                self._json(host.sessions())
             elif url.path == "/api/live":
                 self._json(
                     host.live_state(
@@ -244,11 +246,19 @@ class _Handler(BaseHTTPRequestHandler):
                     )
                 )
                 return
+            elif path == "/api/session/open":
+                self._json(host.open_session(str(body.get("id") or "")))
+                return
+            elif path == "/api/session/delete":
+                self._json(host.delete_session(str(body.get("id") or "")))
+                return
             elif path == "/api/speaker/rename":
-                self._json(host.rename_speaker(str(body.get("id") or ""), str(body.get("name") or "")))
+                self._json(host.rename_speaker(str(body.get("id") or ""), str(body.get("name") or ""),
+                                               target=_target(body)))
                 return
             elif path == "/api/speaker/merge":
-                self._json(host.merge_speakers(str(body.get("from") or ""), str(body.get("into") or "")))
+                self._json(host.merge_speakers(str(body.get("from") or ""), str(body.get("into") or ""),
+                                               target=_target(body)))
                 return
             elif path == "/api/speaker/answer":
                 self._json(host.answer_speaker(float(body.get("t0") or 0), float(body.get("t1") or 0),
@@ -256,11 +266,12 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             elif path == "/api/speaker/move":
                 self._json(host.move_segment(float(body.get("t0") or 0), float(body.get("t1") or 0),
-                                             str(body.get("into") or "") or None))
+                                             str(body.get("into") or "") or None, target=_target(body)))
                 return
             elif path == "/api/segment/edit":
                 self._json(host.edit_final(float(body.get("t0") or 0), float(body.get("t1") or 0),
-                                           str(body.get("text") or ""), bool(body.get("learn", True))))
+                                           str(body.get("text") or ""), bool(body.get("learn", True)),
+                                           target=_target(body)))
                 return
             elif path == "/api/homophone/choose":
                 self._json(host.choose_homophone(int(body.get("id") or 0), str(body.get("text") or "")))
@@ -535,6 +546,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.CONFLICT, str(exc))
         elif isinstance(exc, (SuiteError, ValueError)):
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
+        elif isinstance(exc, FileNotFoundError):
+            self._error(HTTPStatus.NOT_FOUND, str(exc))
         else:
             _log.exception("要求の処理に失敗した: %s", self.path)
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
@@ -717,3 +730,9 @@ def serve(
             exit_if_not_released(False)
         # Native ORT / C++ スレッドがインタプリタを止めないよう、ここで切る。
         os._exit(0)
+
+
+def _target(body: dict) -> str | None:
+    """Which tab's transcript an edit is for ("file" / "live"; None = any)."""
+    t = str(body.get("target") or "")
+    return t if t in ("file", "live") else None

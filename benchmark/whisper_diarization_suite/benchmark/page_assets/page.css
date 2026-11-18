@@ -81,6 +81,9 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .spk.pending { color: var(--warn); }
 .spk.unknown { color: var(--muted); }
 .seg.open { border-left: 3px solid var(--accent); padding-left: 6px; }
+.seg.partial { border-left-style: dashed; }
+.seg.partial .ptext { color: var(--muted); }
+.seg.partial .spk { color: var(--muted); font-weight: 400; }
 .seg .parts { color: var(--muted); font-size: 12px; margin-left: 6px; }
 .view { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .view button { border: 0; border-radius: 0; padding: 4px 10px; }
@@ -248,3 +251,11 @@ section.tab.fit.active { display: flex; flex-direction: column; flex: 1 1 auto; 
 .ask-card .ask-name { width: 9em; }
 .ask-card .ask-later { margin-left: auto; }
 .seg .lang { font-size: 11px; border: 1px solid var(--muted); color: var(--muted); border-radius: 3px; padding: 0 3px; margin-right: 6px; }
+
+.session-row { border-top: 1px solid var(--line); padding: 8px 0; }
+.session-row:first-child { border-top: 0; }
+.session-row .row { margin-top: 4px; }
+.session-preview { font-size: 12px; margin-top: 2px; }
+
+/* the ASR's text before its 正文 (docs/POSTPROCESS.md §7) */
+.stage-tag { font-size: 10px; border: 1px solid var(--line); color: var(--muted); border-radius: 4px; padding: 0 4px; margin-right: 6px; vertical-align: 1px; }
