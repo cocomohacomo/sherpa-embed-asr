@@ -177,6 +177,8 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `asr_lead_pad_sec` | asr_lead_pad_sec | asr_lead_pad_sec | `0.3` |
 | `asr_redecode_min_cps` | — | asr_redecode_min_cps | `0.0` |
 | `asr_redecode_gap_sec` | — | asr_redecode_gap_sec | `1.2` |
+| `asr_redecode_empty` | — | asr_redecode_empty | `false` |
+| `asr_cut_lead_sec` | — | asr_cut_lead_sec | `1.0` |
 | `language` | — | language | `ja` |
 | `asr_languages` | — | asr_languages | `""` |
 | `language_route_logprob` | — | language_route_logprob | `-0.2` |

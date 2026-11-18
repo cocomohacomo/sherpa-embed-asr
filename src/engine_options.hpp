@@ -51,6 +51,11 @@ struct EngineOptionsNative {
    * (a dropped phrase: the partial showed it, the final lost it); 0 = off.
    * Default 1.2 (docs/CER_TARGET.md). */
   double asr_redecode_gap_sec{1.2};
+  /* ... or with nothing decoded from audio that has sound in it */
+  bool asr_redecode_empty{false};
+  /* silence in front of a final that starts at an early / sentence commit cut
+   * (in speech, no pre-roll); 0 = asr_lead_pad_sec as for any final */
+  double asr_cut_lead_sec{1.0};
   /* A final whose first token comes this many seconds after its start, with
    * sound before it, is a dropped head: that part is decoded alone and put in
    * front (the decoder drops the first phrase of long segments). 0 = off. */

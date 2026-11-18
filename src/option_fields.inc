@@ -77,6 +77,8 @@ SEA_OPTION("early_commit_force_factor", early_commit_force_factor, DOUBLE, false
 SEA_OPTION("short_text_max_chars", short_text_max_chars, INT32, false)
 SEA_OPTION("asr_redecode_min_cps", asr_redecode_min_cps, DOUBLE, false)
 SEA_OPTION("asr_redecode_gap_sec", asr_redecode_gap_sec, DOUBLE, false)
+SEA_OPTION("asr_redecode_empty", asr_redecode_empty, BOOL, false)
+SEA_OPTION("asr_cut_lead_sec", asr_cut_lead_sec, DOUBLE, false)
 SEA_OPTION("language", language, STRING, false)
 SEA_OPTION("asr_languages", asr_languages, STRING, false)
 SEA_OPTION("language_route_logprob", language_route_logprob, DOUBLE, false)

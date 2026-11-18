@@ -320,13 +320,13 @@ class Engine {
                     bool cut_end = false);
   void FinalizeAudio(const std::vector<float>& audio, double audio_t0,
                      double speech_t0, double speech_t1, bool cut_end = false,
-                     PreDecode* pre = nullptr);
+                     PreDecode* pre = nullptr, bool cut_start = false);
   using Decoded = DecodedUtterance;
   void EmitFinal(const float* audio, int32_t n, double t0, double t1,
                  double speech_t0, double speech_t1, const std::string& spk,
                  const std::vector<OverlapRange>& overlaps, double base_t0,
                  int32_t speaker_count, const Decoded* pre = nullptr,
-                 bool cut_end = false);
+                 bool cut_end = false, bool cut_start = false);
   /** The final's text pipeline on a raw ASR text: punctuation, dictionary,
    *  numerals (const; also from the correction worker). */
   std::string PostprocessText(const std::string& raw, const std::vector<float>& times, bool cut_end,
@@ -337,7 +337,8 @@ class Engine {
    * dropped or the model gives no timestamps). */
   std::string RunAsr(const float* audio, int32_t n, double* wall_sec,
                      std::vector<float>* char_times = nullptr,
-                     std::vector<AsrToken>* tokens = nullptr, bool partial = false, std::string* lang = nullptr);
+                     std::vector<AsrToken>* tokens = nullptr, bool partial = false, std::string* lang = nullptr,
+                     bool cut_start = false);
   /* One decode with lead_sec / tail_sec of zeros around the audio;
    * *max_gap = longest stretch without a token (s, from the audio start);
    * *first_token = time of the first token in the audio (s). */

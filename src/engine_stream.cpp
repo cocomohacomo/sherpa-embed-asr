@@ -47,6 +47,9 @@ void Engine::DecodePartial(ChannelState& ch, const std::vector<float>& pcm, doub
 void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end, int64_t pad_start,
                           int64_t pad_end, const std::vector<float>* fallback, bool cut_end) {
   const double sr = kSampleRate;
+  /* the piece after an early / sentence commit: it starts at the cut, in
+   * speech, with no pre-roll (turn commits give the pause as pre-roll) */
+  const bool cut_start = pad_start == core_start && core_start > 0 && core_start == ch.committed;
   std::vector<float> audio = ch.ring.Slice(pad_start, pad_end);
   if ((ch.ring.Start() > core_start || audio.empty()) && fallback) {
     audio = *fallback;
@@ -68,7 +71,7 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
     auto lock = WorkLock();
     job_.offset = time_offset_;
     job_.channel = ch.index;
-    FinalizeAudio(audio, pad_start / sr, core_start / sr, speech_t1, cut_end);
+    FinalizeAudio(audio, pad_start / sr, core_start / sr, speech_t1, cut_end, nullptr, cut_start);
     return;
   }
   if (audio.empty()) return;
@@ -78,6 +81,7 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
   job.speech_t0 = core_start / sr;
   job.speech_t1 = speech_t1;
   job.cut_end = cut_end;
+  job.cut_start = cut_start;
   job.time_offset = time_offset_;
   job.channel = ch.index;
   /* asr_unit=piece with diarization decodes per speaker piece: no whole decode */
@@ -352,8 +356,22 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
     }
     ch.preroll_from = -1;
     if (core_end > core_start) FinalizeSpan(ch, core_start, core_end, pad_start, pad_end, fallback);
-    ch.buffer_start = ch.ring.End();
-    ch.speech_started = false;
+    /* The VAD closes a segment only after its trailing silence, by when the
+     * pushed chunk may already hold the next speech (vad_seg_from: where the
+     * VAD detects speech again). The next utterance starts there (with its
+     * pad, after this one's audio), not at the end of the chunk: the speech
+     * between would be in no final once an early commit takes the buffer
+     * start as its start. */
+    const int64_t again = ch.vad_seg_from;
+    if (again >= core_end && again < ch.ring.End()) {
+      ch.buffer_start = std::max(std::max(pad_end, core_end), again - pad);
+      ch.speech_started = true;
+      ch.partial_t0 = ch.buffer_start / static_cast<double>(kSampleRate);
+      ch.partial_clock = std::chrono::steady_clock::time_point{};
+    } else {
+      ch.buffer_start = ch.ring.End();
+      ch.speech_started = false;
+    }
   }
   int64_t cut = -1;
   if (ch.vad_cut_ended >= 0 && ch.vad_cut_ends.empty()) {
