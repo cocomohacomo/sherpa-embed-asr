@@ -35,6 +35,8 @@ from whisper_diarization_suite.types import (
     is_anonymous_speaker,
 )
 
+from partial_board import PartialBoard
+
 
 def _map_device(device: str) -> str:
     d = (device or "AUTO").upper()
@@ -527,8 +529,10 @@ class ZipformerRealtimePipeline:
         self.config_path: Path | None = None
         self.streaming_engine = None
         self._live_finals: list[TranscriptSegment] = []
+        self._live_final_evs: list[dict] = []  # their events, for the provisional lines
         self._live_lock = threading.Lock()
-        self._live_partial: dict | None = None  # the open utterance (live tab)
+        # the text still being heard, one line per open utterance (live tab)
+        self._live_board = PartialBoard()
         self._live_names = _SpeakerNames()
         # Shown segments with their engine ids / speech spans: the periodic
         # re-labeling rewrites their labels; relabel_rev counts rewrites so a
@@ -784,17 +788,17 @@ class ZipformerRealtimePipeline:
                     self.relabel_rev += 1  # the screen fetches the transcript again
             return
         if kind == "partial":
-            # the text still being heard (docs/REALTIME_FEEDBACK.md): shown
-            # under the finals, paced on the page
-            with self._live_lock:
-                self._live_partial = {"text": str(ev.get("text") or ""), "t0": ev.get("t0"), "t1": ev.get("t1"),
-                                      "language": str(ev.get("language") or "")}
+            # the text still being heard (docs/REALTIME_FEEDBACK.md): a
+            # provisional line per utterance until its final replaces it
+            self._live_board.on_partial(ev)
             return
         if kind != "final":
             return
         seg = segment_from_final_event(ev)
         with self._live_lock:
-            self._live_partial = None
+            # its provisional line goes when the final is drained to the screen
+            # (drain_live_finals), not before: no poll may show neither
+            self._live_final_evs.append(ev)
             if seg.unix_t0 is not None:
                 self._live_by_unix[round(seg.unix_t0, 3)] = seg
             raw = seg.engine_speaker or seg.speaker
@@ -811,15 +815,27 @@ class ZipformerRealtimePipeline:
             self._live_finals.append(seg)
 
     def live_partial(self) -> dict | None:
-        """The partial of the open utterance (None between utterances)."""
-        with self._live_lock:
-            return dict(self._live_partial) if getattr(self, "_live_partial", None) else None
+        """The newest provisional line (None when every utterance has its final)."""
+        lines = self.live_partials()
+        return lines[-1] if lines else None
+
+    def live_partials(self) -> list[dict]:
+        """Provisional lines (the text heard and not yet final), oldest first."""
+        board = getattr(self, "_live_board", None)
+        return board.lines() if board is not None else []
 
     def drain_live_finals(self) -> list[TranscriptSegment]:
         with self._live_lock:
             out = list(self._live_finals)
             self._live_finals.clear()
-            return out
+            evs = list(getattr(self, "_live_final_evs", []))
+            if evs:
+                self._live_final_evs.clear()
+        board = getattr(self, "_live_board", None)
+        if board is not None:
+            for ev in evs:
+                board.on_final(ev)
+        return out
 
     def prepare_live(self) -> None:
         """Reset engine and rebind live ``on_event`` before mic capture.
@@ -914,8 +930,7 @@ class ZipformerRealtimePipeline:
             for k, v in (getattr(self, "_live_saved_partial_cfg", None) or {}).items():
                 setattr(cfg, k, v)
         self._live_partials_armed = False
-        with self._live_lock:
-            self._live_partial = None
+        self._live_board.clear()  # the last flush brought every final
 
     def _publish_live_stats(self, heard: float) -> None:
         """Publish StageTimes for EngineHost live verdict.
@@ -1019,9 +1034,12 @@ class ZipformerRealtimePipeline:
                     saved_cfg[key] = getattr(cfg, key)
                     setattr(cfg, key, value)
 
+        board = PartialBoard()  # provisional lines until their finals
+
         def _notify(kind: str, text: str, t0: float, t1: float) -> None:
             if on_progress is None:
                 return
+            lines = board.lines()
             on_progress(
                 {
                     "type": kind,
@@ -1029,7 +1047,8 @@ class ZipformerRealtimePipeline:
                     "t0": t0,
                     "t1": t1,
                     "committed_text": "".join(s.text for s in box),
-                    "partial_text": text if kind == "partial" else "",
+                    "partial_text": "".join(line["text"] for line in lines),
+                    "partials": lines,
                     "segments": list(box),
                     "position": fed / 16000.0,
                     "duration": duration,
@@ -1062,10 +1081,11 @@ class ZipformerRealtimePipeline:
                 )
                 finals.append(ev)
                 box.append(seg)
+                board.on_final(ev)
                 _notify("final", seg.text, seg.start, seg.end)
             elif kind == "partial":
                 text = str(ev.get("text") or "")
-                if text:
+                if text and board.on_partial(ev):
                     _notify(
                         "partial",
                         text,

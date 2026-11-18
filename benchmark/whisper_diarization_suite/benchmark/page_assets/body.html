@@ -144,6 +144,7 @@
           <button type="button" data-side="terms" role="tab">用語</button>
           <button type="button" data-side="view" role="tab">表示と保存</button>
           <button type="button" data-side="speaker" role="tab">話者</button>
+          <button type="button" data-side="history" role="tab">履歴</button>
         </div>
         <div class="panel" data-side-panel="settings">
           <h2>設定</h2>
@@ -190,6 +191,11 @@
             <button id="file-dl-txt" type="button">TXT 保存</button>
             <button id="file-dl-srt" type="button">SRT 保存</button></div>
           <div class="turn-settings-slot"></div>
+        </div>
+        <div class="panel" data-side-panel="history">
+          <h2>保存した文字起こし</h2>
+          <p class="muted" style="margin:0 0 8px">終わったファイル・リアルタイムの文字起こしは、音声と一緒にこの PC のユーザーフォルダ（本人だけが読める場所）に保存されます。直した文や話者も保存され、次回の起動でも開いて ▶ で聞き直せます。</p>
+          <div id="session-list"></div>
         </div>
         <div id="file-vp-slot" class="panel pick-bar" data-side-panel="speaker">
           <h2>話者を直す</h2>
@@ -249,7 +255,7 @@
         <div class="side-tabs" data-target="live" role="tablist" aria-label="右の操作">
           <button type="button" data-side="settings" role="tab">設定</button>
           <button type="button" data-side="terms" role="tab">用語</button>
-          <button type="button" data-side="view" role="tab">表示</button>
+          <button type="button" data-side="view" role="tab">表示と保存</button>
           <button type="button" data-side="speaker" role="tab">話者</button>
         </div>
         <div class="panel" data-side-panel="settings">
@@ -279,12 +285,16 @@
           <p class="hw-status muted" style="margin:6px 0 0" aria-live="polite">誤認識された語を足すと、次の確定から効きます。「環境」タブの辞書も引き続き効きます。</p>
         </div>
         <div class="panel" data-side-panel="view">
-          <h2>表示</h2>
+          <h2>表示と保存</h2>
           <div class="row"><span class="view" data-target="live"><button data-mode="turns" class="on">発話（話者ごと）</button><button data-mode="segments">区間</button></span>
             <span class="textmode" data-target="live" title="正文 = 正文化・補正のあと / 原文 = 認識したまま"><button data-mode="normalized" class="on">正文</button><button data-mode="raw">原文</button></span></div>
           <label class="row muted" style="margin-top:6px" title="文脈補正が決めきれなかった候補です。多くは認識が迷った箇所の推測で、直す操作には使えないため既定では隠します。">
             <input type="checkbox" class="opt-sugg"> 補正の提案（「提案 N」）を表示する</label>
-          <div class="muted" style="margin-top:6px"><span class="turn-summary"></span>枠線付きはまだ伸びる発話。</div>
+          <div class="muted" style="margin-top:6px"><span class="turn-summary"></span>枠線付きはまだ伸びる発話。点線は確定前の途中の文で、確定するとその行が確定文に置き換わります。</div>
+          <div class="row" style="margin-top:8px">
+            <button id="live-copy" type="button" title="表示中の確定文をクリップボードへ（途中の文は含みません）">コピー</button>
+            <button id="live-dl-txt" type="button" title="録音中でも、それまでの確定文を保存できます">TXT 保存</button>
+            <button id="live-dl-srt" type="button">SRT 保存</button></div>
           <div class="turn-settings-slot"></div>
         </div>
         <div id="live-vp-slot" class="panel pick-bar" data-side-panel="speaker">
