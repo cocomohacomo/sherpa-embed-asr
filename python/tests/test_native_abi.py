@@ -13,6 +13,7 @@ Build first::
 from __future__ import annotations
 
 import json
+import re
 import os
 import subprocess
 import unittest
@@ -572,7 +573,8 @@ class ReleaseArchiveTests(unittest.TestCase):
             run = subprocess.run([f"{tmp}/b/transcribe", str(WAVS[1]), "srt"], cwd="/", env=env,
                                  capture_output=True, text=True, encoding="utf-8", check=True)
             self.assertIn("-->", run.stdout)
-            self.assertIn("0.14.0", run.stderr)
+            pv = re.search(r"project\(sherpa_embed_asr VERSION ([0-9.]+)", (REPO / "CMakeLists.txt").read_text()).group(1)
+            self.assertIn(pv, run.stderr)
             js = subprocess.run([f"{tmp}/b/transcribe", str(WAVS[1]), "json"], cwd="/", env=env,
                                 capture_output=True, text=True, encoding="utf-8", check=True).stdout
             self.assertTrue(json.loads(js)["segments"][0]["chars"])

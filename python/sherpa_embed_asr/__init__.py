@@ -22,7 +22,7 @@ from .session import PushResult, SessionStatus, StreamingSession
 from .textpost import TermDictionary, punctuate_rule
 from .transcript import TranscriptStore
 
-__version__ = "0.9.0"
+__version__ = "0.15.0"
 
 __all__ = [
     "SimulateStreamingAsr",

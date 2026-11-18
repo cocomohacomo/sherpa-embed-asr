@@ -15,9 +15,14 @@
 # n-gram / ranker in configs/, which is the product default anyway (docs/LIGHT_CORRECTION.md).
 # PACK_CMAKE_ARGS: extra cmake configure arguments.
 #
+# System libraries the package uses: glibc / libstdc++ and OpenSSL 3 libcrypto (libcrypto.so.3,
+# the encrypted voiceprint store: docs/VOICEPRINT_ENCRYPTION.md). Building needs the OpenSSL
+# headers (libssl-dev); without them the pack stops (PACK_ALLOW_NO_CRYPTO=1 to pack anyway: the
+# library then refuses to save voiceprints).
+#
 # Layout (no network, no Python, no LD_LIBRARY_PATH needed at run time):
 #   <out>/lib/        libsherpa_embed_asr + bundled sherpa-onnx C API + onnxruntime ($ORIGIN rpath)
-#   <out>/bin/        asr_bundle_check, asr_events_jsonl, asr_demo_file
+#   <out>/bin/        asr_bundle_check, asr_events_jsonl, asr_demo_file, asr_optimize_model
 #   <out>/include/    asr_c_api.h (+ internal headers)
 #   <out>/models/     only the files the default configuration loads
 #   <out>/configs/    product configs + punctuation models (punct_ja_conv.bin + punct_ja_gru.bin, CC0 alt
@@ -68,11 +73,29 @@ cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DLLAMA_CPP_ROOT="${LLAM
 HAS_LLAMA=0
 [[ -n "${LLAMA_CPP_ROOT:-}" && -f "$LLAMA_CPP_ROOT/include/llama.h" ]] && HAS_LLAMA=1
 [[ "$HAS_LLAMA" == 1 || "$WITH_LFM" == 0 ]] || echo "note: --with-lfm but no llama.cpp (LLAMA_CPP_ROOT) — the LFM scorer stays off" >&2
-grep -q "SHERPA_EMBED_ASR_HAS_SHERPA:INTERNAL=1\|sherpa-onnx found" "$BUILD/CMakeCache.txt" 2>/dev/null || true
+# The encrypted voiceprint store needs OpenSSL libcrypto (Windows uses CNG / DPAPI).
+if ! grep -q '^OPENSSL_CRYPTO_LIBRARY:FILEPATH=/' "$BUILD/CMakeCache.txt"; then
+  if [[ "${PACK_ALLOW_NO_CRYPTO:-0}" == 1 ]]; then
+    echo "warning: OpenSSL libcrypto not found: voiceprints cannot be saved in this package" >&2
+  else
+    echo "OpenSSL libcrypto (headers) not found: install libssl-dev, or PACK_ALLOW_NO_CRYPTO=1" >&2
+    exit 1
+  fi
+fi
+# asr_optimize_model (the encoder pre-optimization below) needs onnxruntime beside sherpa-onnx.
+grep -q '^SHERPA_EMBED_ASR_ONNXRUNTIME_LIB:FILEPATH=/' "$BUILD/CMakeCache.txt" \
+  || echo "warning: onnxruntime not found beside sherpa-onnx: the encoder is shipped unoptimized" >&2
 cmake --build "$BUILD" --parallel >/dev/null
 rm -rf "$OUT"
 cmake --install "$BUILD" --prefix "$OUT" >/dev/null
 rm -rf "$OUT/share"
+# every shared library and tool must resolve (bundled ones by $ORIGIN, the rest from the system)
+for f in "$OUT"/lib/*.so* "$OUT"/bin/*; do
+  [[ -f "$f" && ! -L "$f" ]] || continue
+  if ldd "$f" 2>/dev/null | grep -q "not found"; then
+    echo "unresolved libraries in $f:" >&2; ldd "$f" | grep "not found" >&2; exit 1
+  fi
+done
 cp "$ROOT/docs/QUICKSTART.md" "$OUT/QUICKSTART.md"
 mkdir -p "$OUT/python"
 # Package source too, so `python3 benchmark/asr_bench.py` works with any Python (sys.path has python/).
@@ -182,7 +205,6 @@ if [[ "$WITH_RUNTIME" == 1 ]]; then
   cp "$OUT/runtime/python/lib/python3."*/LICENSE.txt "$OUT/licenses/CPython_LICENSE.txt" 2>/dev/null || true
 fi
 
-# Smoke: the packed folder transcribes with the C++ engine (and 正文化 when bundled).
 # Encoder optimized once by the shipped onnxruntime (same outputs, engine start
 # about 30 % shorter: docs/DOWNSIZING.md §5). The file replaces the original;
 # on any failure the original stays. The smoke below loads what is shipped.
@@ -196,6 +218,7 @@ if [[ "$WITH_MODELS" == 1 && -x "$OUT/bin/asr_optimize_model" && -f "$ENC" ]]; t
   fi
 fi
 
+# Smoke: the packed folder transcribes with the C++ engine (and 正文化 when bundled).
 SMOKE_PY="python3"
 [[ -x "$OUT/runtime/python/bin/python3" ]] && SMOKE_PY="$OUT/runtime/python/bin/python3"
 if [[ "$WITH_MODELS" == 1 ]]; then

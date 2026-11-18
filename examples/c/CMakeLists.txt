@@ -6,7 +6,7 @@
 cmake_minimum_required(VERSION 3.16)
 project(sherpa_embed_asr_example C)
 
-find_package(sherpa_embed_asr 0.14 REQUIRED)
+find_package(sherpa_embed_asr 0.15 REQUIRED)
 
 add_executable(transcribe transcribe.c)
 target_link_libraries(transcribe PRIVATE sherpa_embed_asr::sherpa_embed_asr)

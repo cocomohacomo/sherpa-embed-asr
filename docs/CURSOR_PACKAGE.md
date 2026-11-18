@@ -1,14 +1,14 @@
 # 配布パッケージ作成の指示（Cursor エージェント用、Windows 実機）
 
-この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は main の 0.14.0
-（複数チャンネル入力、LLM インターフェース /2、ダウンサイジング。[DOWNSIZING.md](DOWNSIZING.md)）。
+この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は main の 0.15.0
+（複数チャンネル入力・近いマイクの音源分離、LLM インターフェース /2、ダウンサイジング・エンコーダの事前最適化、声紋 DB の暗号化。[DOWNSIZING.md](DOWNSIZING.md)・[VOICEPRINT_ENCRYPTION.md](VOICEPRINT_ENCRYPTION.md)）。
 
 ---
 
 ## Cursor に貼るプロンプト
 
 ```text
-あなたは Windows 実機（D:\DX\sherpa-embed-asr）で sherpa-embed-asr 0.14.0 の配布パッケージを作り、検証して報告するエージェントです。
+あなたは Windows 実機（D:\DX\sherpa-embed-asr）で sherpa-embed-asr 0.15.0 の配布パッケージを作り、検証して報告するエージェントです。
 docs\CURSOR_PACKAGE.md の「手順」を上から順に実行してください。
 
 約束事:
@@ -33,7 +33,7 @@ cd D:\DX\sherpa-embed-asr
 git fetch origin
 git checkout claude/modest-hypatia-939e4o
 git pull origin claude/modest-hypatia-939e4o
-git log --oneline -3          # main と同じ内容（0.14.0）であること
+git log --oneline -3          # main と同じ内容（0.15.0）であること
 New-Item -ItemType Directory -Force benchmark_out\package\logs | Out-Null
 $PY = "C:\py311\python.exe"   # 無ければ python
 ```
@@ -74,13 +74,13 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 - `optimized: ...encoder-epoch-99-avg-1.int8.onnx.opt`（エンコーダの事前最適化。`warning: encoder not optimized` が出たら報告に書く。パッケージは元のモデルで作られる）
 - `engine smoke: {... "ok": true ... "seibunka": true ...}`
 - `bundle: OK`
-- `dist\sherpa-embed-asr-0.14.0-windows-x64.zip` と `.sha256` ができる
+- `dist\sherpa-embed-asr-0.15.0-windows-x64.zip` と `.sha256` ができる
 
 報告に書くこと:
 
-- zip の大きさ（`(Get-Item dist\sherpa-embed-asr-0.14.0-windows-x64.zip).Length`）と sha256
+- zip の大きさ（`(Get-Item dist\sherpa-embed-asr-0.15.0-windows-x64.zip).Length`）と sha256
 - 展開前フォルダ `dist\sherpa-embed-asr` の大きさ
-- 前回（r3、0.13.0-phase19）は 288,628,685 bytes。LFM なし・int8 デコーダ・CAM++ 1 つ・sherpa-onnx wheel なしで小さくなる見込み
+- 前回（r3、0.13.0-phase19）は 288,628,685 bytes。LFM なし・int8 デコーダ・CAM++ 1 つ・sherpa-onnx wheel なしで小さくなる見込み（Linux 版の 0.15.0 は tar.gz で約 245 MB）
 
 ### 3. 中身の確認
 
@@ -105,9 +105,9 @@ Test-Path $D\scripts\eval_user_recordings.py
 リポジトリと無関係の場所で、PATH や環境変数なしに動くことを確かめる。
 
 ```powershell
-$X = "C:\tmp\sea_pkg_014"
+$X = "C:\tmp\sea_pkg_015"
 if (Test-Path $X) { Remove-Item -Recurse -Force $X }
-Expand-Archive dist\sherpa-embed-asr-0.14.0-windows-x64.zip -DestinationPath $X
+Expand-Archive dist\sherpa-embed-asr-0.15.0-windows-x64.zip -DestinationPath $X
 $P = Join-Path $X "sherpa-embed-asr"
 & $P\bin\asr_bundle_check.exe 2>&1 | Tee-Object benchmark_out\package\logs\4.log
 & $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0" 2>&1 |
