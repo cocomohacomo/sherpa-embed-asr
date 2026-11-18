@@ -33,7 +33,9 @@ cd D:\DX\sherpa-embed-asr
 git fetch origin
 git checkout claude/modest-hypatia-939e4o
 git pull origin claude/modest-hypatia-939e4o
-git log --oneline -3          # main と同じ内容（0.15.0）であること
+git log --oneline -3
+git diff --stat origin/main   # 何も出ないこと（main と同じ内容 = 0.15.0）
+Select-String -Path CMakeLists.txt -Pattern "VERSION 0.15.0"   # 1 行出ること
 New-Item -ItemType Directory -Force benchmark_out\package\logs | Out-Null
 $PY = "C:\py311\python.exe"   # 無ければ python
 ```
@@ -72,7 +74,7 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 成功の条件（ログの最後）:
 
 - `optimized: ...encoder-epoch-99-avg-1.int8.onnx.opt`（エンコーダの事前最適化。`warning: encoder not optimized` が出たら報告に書く。パッケージは元のモデルで作られる）
-- `engine smoke: {... "ok": true ... "seibunka": true ...}`
+- `engine smoke: {... "ok": true ... "seibunka": true ...}`（`load_sec` の値を報告に書く。エンジンの起動時間）
 - `bundle: OK`
 - `dist\sherpa-embed-asr-0.15.0-windows-x64.zip` と `.sha256` ができる
 
@@ -86,11 +88,15 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 
 ```powershell
 $D = "dist\sherpa-embed-asr"
-Get-ChildItem $D\bin -Name                 # sherpa_embed_asr.dll, sherpa-onnx-c-api.dll, onnxruntime.dll, VC++ ランタイム, exe 3 つ
+Get-ChildItem $D\bin -Name                 # sherpa_embed_asr.dll, sherpa-onnx-c-api.dll, onnxruntime.dll, VC++ ランタイム,
+                                           # exe 4 つ（asr_bundle_check, asr_events_jsonl, asr_demo_file, asr_optimize_model）
+$E = "models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01\encoder-epoch-99-avg-1.int8.onnx"
+(Get-FileHash $D\$E).Hash -ne (Get-FileHash $E).Hash   # True（パッケージのエンコーダは事前最適化版）
+(Get-Item $D\$E).Length; (Get-Item $E).Length          # 大きさ（最適化版は元とほぼ同じか少し小さい）
 Test-Path $D\bin\llama.dll                 # False（LFM なし）
 Test-Path $D\models\lfm                    # False
 Get-ChildItem $D\models -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
-Get-ChildItem $D\docs -Name                # CONFIG.md, MULTICHANNEL_PLAN.md, USER_EVAL.md, LLM_INTERFACE.md, DOWNSIZING.md など
+Get-ChildItem $D\docs -Name                # CONFIG.md, MULTICHANNEL_PLAN.md, USER_EVAL.md, LLM_INTERFACE.md, DOWNSIZING.md, VOICEPRINT_ENCRYPTION.md など
 Test-Path $D\scripts\eval_user_recordings.py
 & $D\python\python.exe -c "import sherpa_onnx" 2>&1   # ModuleNotFoundError になること（wheel を同梱しない）
 ```
@@ -139,6 +145,22 @@ sf.write(r'C:\tmp\mc_test.wav', x, sr, subtype='PCM_16')
 
 期待: final の `spk_id` が `ch_0` と `ch_1` に分かれる（同じ音声なので文字は似ていてよい）。
 
+起動時間の比較（事前最適化の効果。目標機で一番知りたい値）。元のエンコーダに差し替えた別フォルダと、それぞれ 3 回ずつ測る:
+
+```powershell
+$P0 = "C:\tmp\sea_pkg_015_orig"
+if (Test-Path $P0) { Remove-Item -Recurse -Force $P0 }
+Copy-Item -Recurse $P $P0
+Copy-Item -Force $E (Join-Path $P0 $E)                 # 元の（最適化前の）エンコーダ
+foreach ($dir in @($P, $P0, $P, $P0, $P, $P0)) {
+  $t = Measure-Command { & $dir\bin\asr_events_jsonl.exe $dir\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0" | Out-Null }
+  "{0}  {1:N2} s" -f $dir, $t.TotalSeconds | Tee-Object -Append benchmark_out\package\logs\4.log
+}
+Remove-Item -Recurse -Force $P0
+```
+
+期待: `sea_pkg_015`（最適化版）の方が短い（開発機では起動 1.43 → 1.11 秒。1 回目は読み込みのため長くてよい）。
+
 ### 5. ベンチアプリ（展開したフォルダから）
 
 ```powershell
@@ -180,9 +202,9 @@ cd $P
 | 手順 | 結果 | 備考（失敗時はエラーの要点とログのパス） |
 |---|---|---|
 | 1 モデル | | int8 デコーダ / campplus_split / kana_kanji の有無 |
-| 2 作成 | | zip の大きさ・sha256、展開前の大きさ、engine smoke、bundle check |
-| 3 中身 | | llama.dll / lfm / 分割前 CAM++ / fp32 デコーダが無いこと、docs と scripts、sherpa_onnx が import できないこと |
-| 4 展開後の動作 | | bundle check、final、llm-context/2 のフィールド、複数チャンネル（ch_0 / ch_1） |
+| 2 作成 | | zip の大きさ・sha256、展開前の大きさ、`optimized:` の行、engine smoke（`load_sec`）、bundle check |
+| 3 中身 | | exe 4 つ、エンコーダが最適化版（ハッシュが元と違う）、llama.dll / lfm / 分割前 CAM++ / fp32 デコーダが無いこと、docs と scripts、sherpa_onnx が import できないこと |
+| 4 展開後の動作 | | bundle check、final、llm-context/2 のフィールド、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回） |
 | 5 ベンチ | | 1〜11 の確認結果 |
 
 気づいたこと:
