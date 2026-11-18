@@ -10,8 +10,10 @@ from .types import TranscriptSegment
 
 @dataclass
 class TurnOptions:
-    max_gap_seconds: float = 3.0
-    max_turn_seconds: float = 60.0
+    # 0 = no limit: consecutive lines of the same speaker are one turn however
+    # long the pause or the turn (the bench's default)
+    max_gap_seconds: float = 0.0
+    max_turn_seconds: float = 0.0
     backchannel_seconds: float = 1.0
     # Suite UI 互換: 話者なしは既定でまとめない。0 秒上限は「切らない」。
     merge_unknown: bool = False
@@ -78,7 +80,8 @@ class SpeakerTurnMerger:
         if spk is None and not self.options.merge_unknown:
             same_speaker = False
         gap_ok = bool(self.turns) and (
-            segment.start - self.turns[-1].end <= self.options.max_gap_seconds
+            self.options.max_gap_seconds <= 0
+            or segment.start - self.turns[-1].end <= self.options.max_gap_seconds
         )
         limit = self.options.max_turn_seconds
         length_ok = bool(self.turns) and (
