@@ -565,7 +565,7 @@ class EngineHost:
                     current[key] = str(options[key]) if key == "input_mode" else bool(options[key])
             self._text_options = current
             device = self._device
-        self._save_settings(text_options=current)
+        self._save_settings(text_options=current, text_options_rev=2)  # asr_bench.TEXT_OPTIONS_REV
         labels = {"seibunka": "正文化", "correction": "文脈補正", "session_terms": "語の再投入",
                   "deletion_guard": "欠落ガード", "other_languages": "他の言語", "speaker_ask": "話者の問い合わせ",
                   "input_mode": "複数チャンネル"}

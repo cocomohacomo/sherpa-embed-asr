@@ -276,10 +276,10 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
 
 # Text processing on the C++ engine's text worker (docs/SEIBUNKA.md,
 # docs/LFM_CORRECTION.md, docs/CER_TARGET.md). seibunka follows the library
-# default (on); the others are opt-in. Env ASR_SEIBUNKA / ASR_CORRECTION /
+# default (on), like the deletion guard; the others are opt-in. Env ASR_SEIBUNKA / ASR_CORRECTION /
 # ASR_SESSION_TERMS / ASR_DELETION_GUARD (1/0) override the defaults.
 # full spec by default, like the library (docs/LIGHT_CORRECTION.md)
-TEXT_OPTION_DEFAULTS = {"seibunka": True, "correction": True, "session_terms": True, "deletion_guard": False,
+TEXT_OPTION_DEFAULTS = {"seibunka": True, "correction": True, "session_terms": True, "deletion_guard": True,
                         "other_languages": False, "speaker_ask": False}
 _TEXT_ENV = {"seibunka": "ASR_SEIBUNKA", "correction": "ASR_CORRECTION",
              "session_terms": "ASR_SESSION_TERMS", "deletion_guard": "ASR_DELETION_GUARD",
@@ -333,8 +333,9 @@ def native_text_options(opts: dict[str, Any]) -> str:
              f"correction_suggest={1 if opts['correction'] else 0}",
              f"correction_session_terms={50 if opts['session_terms'] else 0}",
              f"input_mode={opts.get('input_mode', INPUT_MODE_DEFAULT)}"]
-    if opts["deletion_guard"]:
-        parts += ["asr_redecode_gap_sec=1.2", "asr_redecode_min_cps=3"]
+    # 欠落ガード: the library default (1.2 s, docs/CER_TARGET.md); the density
+    # rule (asr_redecode_min_cps) made meetings no better, so it stays off
+    parts.append(f"asr_redecode_gap_sec={1.2 if opts['deletion_guard'] else 0}")
     if opts.get("other_languages"):
         langs = other_language_models()
         if langs:

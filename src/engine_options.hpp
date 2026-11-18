@@ -48,8 +48,9 @@ struct EngineOptionsNative {
    * is decoded again with 0.3 s more trailing silence; 0 = off. */
   double asr_redecode_min_cps{};
   /* ... or with a stretch of at least this many seconds without a token
-   * (a dropped phrase); 0 = off. */
-  double asr_redecode_gap_sec{};
+   * (a dropped phrase: the partial showed it, the final lost it); 0 = off.
+   * Default 1.2 (docs/CER_TARGET.md). */
+  double asr_redecode_gap_sec{1.2};
   /* A final whose first token comes this many seconds after its start, with
    * sound before it, is a dropped head: that part is decoded alone and put in
    * front (the decoder drops the first phrase of long segments). 0 = off. */

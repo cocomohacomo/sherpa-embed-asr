@@ -75,7 +75,7 @@
       <label class="row tp-row"><input id="tp-ask" type="checkbox">
         <span><b>話者を聞いて決める</b>（既定 OFF）— 話者を自動で推測して出すのをやめ、確かになるまで「?」にします。新しい声や迷う区間を「この声は誰？」と尋ね、答えた人の声から決めます。声紋を登録した人は最初から名前が出ます。長い会議向け。</span></label>
       <label class="row tp-row"><input id="tp-guard" type="checkbox">
-        <span><b>欠落ガード</b> — 句が丸ごと消えた確定をデコードし直します（ASR の負荷が少し増えます）。</span></label>
+        <span><b>欠落ガード</b>（既定 ON）— 部分結果に出ていた句が確定で丸ごと消えたとき、その確定をデコードし直します（ASR の負荷が 1 割弱増えます）。</span></label>
       <label class="row tp-row" title="docs/MULTICHANNEL_PLAN.md">
         <span><b>複数チャンネルの入力</b>（ファイル・多チャンネルのオーディオインターフェース）
         <select id="tp-input-mode">
