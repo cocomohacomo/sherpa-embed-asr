@@ -127,8 +127,9 @@ function controlFlags() {
     file_stop: _flag(fileRunning, "処理中だけ停止できます。"),
     file_cancel: _flag(fileRunning, "処理中だけ取り消せます。"),
     file_clear: _flag(hostBusy !== "file" && !enrollBusy, "処理中は結果を消せません。"),
-    file_relabel: _flag(hasFileResult && !switching,
-      !hasFileResult ? "結果が出てから、人数を指定して振り直せます。" : "処理中は振り直せません。"),
+    file_relabel: _flag(hasFileResult && !switching && !(fileResult && fileResult.reopened),
+      !hasFileResult ? "結果が出てから、人数を指定して振り直せます。"
+        : (fileResult && fileResult.reopened) ? "開き直した文字起こしでは振り直せません（声の特徴は保存していません）。" : "処理中は振り直せません。"),
     live_start: _flag(engineReady && micAvailable && !enrollBusy && (hostBusy === null || hostBusy === "mictest"),
       !micAvailable ? "マイクを使えません。"
       : !engineReady ? "エンジンの準備完了を待っています。" : "別の処理が終わるまで開始できません。"),
@@ -997,7 +998,9 @@ function fillTranscript(box, segments, turns, mode, openFrom, partial) {
   const sig = [mode, openFrom, textModes[target], orders[target], showSuggestions, list.length].join("|");
   const same = box._sig === sig && box._first === list[0] && box._last === list[list.length - 1];
   const pkeys = plines.map((p) => `${p.channel || 0}:${p.t0}`).join(",");
-  if (same && box._pkeys === pkeys && (box._partialEls || []).every((n) => n.isConnected)) {
+  // (only with provisional lines on screen, and never after a forced rebuild:
+  // an editor closing must get its row back)
+  if (same && plines.length && box._rowCache && box._pkeys === pkeys && (box._partialEls || []).every((n) => n.isConnected)) {
     // only the provisional texts changed: replace them in place
     plines.forEach((p, i) => { box._partialEls[i].replaceWith(box._partialEls[i] = partialRow(p)); });
     return;
@@ -1155,6 +1158,8 @@ function bindTranscriptClicks(id) {
   box.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return;
     if (event.target.closest("button")) return; // the line's own buttons (▶, ✎) act by themselves
+    // typing in the editor (or the "other" field of a choice): not a line pick
+    if (event.target.closest(".editor, textarea, input, select")) return;
     const row = event.target.closest(".seg");
     if (!row) return;
     event.preventDefault();
@@ -1273,7 +1278,8 @@ async function voiceprintLabel() {
   const name = speakerName() || selectedSeg.speaker;
   if (!name || String(name).startsWith("spk_")) { showError(new Error("表示名を入れてください。")); return; }
   try {
-    const r = await post("/api/voiceprint/label", {t0: selectedSeg.t0, t1: selectedSeg.t1, speaker_id: name, display_name: name});
+    const r = await post("/api/voiceprint/label", {t0: selectedSeg.t0, t1: selectedSeg.t1, speaker_id: name, display_name: name,
+      target: selectedSeg.target});
     clearPending(selectedSeg.t0, selectedSeg.t1);
     selectedSeg.speaker = name;
     applyVoiceprintFile(r);
@@ -1287,7 +1293,7 @@ async function voiceprintReject() {
   const name = speakerName() || selectedSeg.speaker;
   if (!name || String(name).startsWith("spk_")) { showError(new Error("対象の表示名を入れてください。")); return; }
   try {
-    const r = await post("/api/voiceprint/reject", {t0: selectedSeg.t0, t1: selectedSeg.t1, speaker_id: name});
+    const r = await post("/api/voiceprint/reject", {t0: selectedSeg.t0, t1: selectedSeg.t1, speaker_id: name, target: selectedSeg.target});
     applyVoiceprintFile(r);
     liveRev = null; liveNext = 0; liveSegs = []; liveTurns = []; liveTurnStable = 0;
     await refresh();
@@ -1302,7 +1308,7 @@ async function voiceprintSave() {
 async function voiceprintHold() {
   if (!selectedSeg) { showError(new Error("先に発話をクリックしてください。")); return; }
   try {
-    const r = await post("/api/voiceprint/unlabel", {t0: selectedSeg.t0, t1: selectedSeg.t1});
+    const r = await post("/api/voiceprint/unlabel", {t0: selectedSeg.t0, t1: selectedSeg.t1, target: selectedSeg.target});
     markPending(selectedSeg.t0, selectedSeg.t1);
     selectedSeg.speaker = "";
     applyVoiceprintFile(r);
@@ -1317,7 +1323,7 @@ async function voiceprintReassign() {
   if (!name || String(name).startsWith("spk_")) { showError(new Error("別の表示名を入れてください。")); return; }
   if (name === cur) { showError(new Error("今と違う表示名を入れてください。")); return; }
   try {
-    await post("/api/voiceprint/unlabel", {t0: selectedSeg.t0, t1: selectedSeg.t1});
+    await post("/api/voiceprint/unlabel", {t0: selectedSeg.t0, t1: selectedSeg.t1, target: selectedSeg.target});
     await voiceprintLabel();
   } catch (error) { showError(error); }
 }
@@ -1438,6 +1444,7 @@ function showNotice(text, actionLabel, action) {
 function endEdit(box) {
   delete box.dataset.editing;
   box._rowCache = null; // the editor changed the row's element: build it again
+  box._sig = null;      // ... and the whole box, even if no line changed
   const pending = box._pending;
   box._pending = null;
   // redraw from the current state (renders deferred while editing are stale
@@ -1596,7 +1603,8 @@ async function chooseHomophone(button) {
     if (!text) return;
   }
   try {
-    const r = await post("/api/homophone/choose", {id: Number(button.dataset.homo), text});
+    const r = await post("/api/homophone/choose", {id: Number(button.dataset.homo), text,
+      target: button.closest("#live-transcript") ? "live" : "file"});
     afterFeedback(r, r.auto ? `「${text}」にしました。同じ読みの ${r.auto} か所も自動で確定しました。` : `「${text}」にしました。`);
     if (r.auto) showNotice(`「${text}」を選んだ結果、ほか ${r.auto} か所も確定しました。`);
   } catch (error) { showError(error); }
@@ -2354,3 +2362,57 @@ async function loadSessions() {
   }));
 }
 loadSessions();
+
+// ---- 文字起こしの幅（左右の仕切りをドラッグ。タブごとに覚え、ダブルクリックで元に戻す） ----
+document.querySelectorAll(".tab.fit .columns").forEach((cols) => {
+  const left = cols.querySelector(".pane-left");
+  if (!left) return;
+  const tab = cols.closest(".tab").id;
+  const key = "split:" + tab;
+  const bar = el("div", {class: "splitter", role: "separator", "aria-orientation": "vertical", tabindex: "0",
+    title: "ドラッグで文字起こしの幅を変えます（ダブルクリックで元に戻す・←→ キーでも動きます）"});
+  left.after(bar);
+  const minLeft = 320, minRight = 260;
+  const apply = (px) => {
+    const total = cols.getBoundingClientRect().width;
+    const w = Math.max(minLeft, Math.min(total - minRight - 14, px));
+    cols.style.setProperty("--left-w", Math.round(w) + "px");
+    bar.setAttribute("aria-valuenow", String(Math.round(w)));
+    return w;
+  };
+  const save = () => { try { localStorage.setItem(key, cols.style.getPropertyValue("--left-w")); } catch (e) { /* ignore */ } };
+  try {
+    const v = localStorage.getItem(key);
+    if (v) cols.style.setProperty("--left-w", v);
+  } catch (e) { /* storage blocked: default */ }
+  bar.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    bar.setPointerCapture(event.pointerId);
+    bar.classList.add("dragging");
+    document.body.classList.add("col-resizing");
+    const x0 = cols.getBoundingClientRect().left;
+    const move = (e) => apply(e.clientX - x0);
+    const up = () => {
+      bar.removeEventListener("pointermove", move);
+      bar.removeEventListener("pointerup", up);
+      bar.removeEventListener("pointercancel", up);
+      bar.classList.remove("dragging");
+      document.body.classList.remove("col-resizing");
+      save();
+    };
+    bar.addEventListener("pointermove", move);
+    bar.addEventListener("pointerup", up);
+    bar.addEventListener("pointercancel", up);
+  });
+  bar.addEventListener("dblclick", () => {
+    cols.style.removeProperty("--left-w");
+    try { localStorage.removeItem(key); } catch (e) { /* ignore */ }
+  });
+  bar.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const now = left.getBoundingClientRect().width;
+    apply(now + (event.key === "ArrowRight" ? 40 : -40));
+    save();
+  });
+});
