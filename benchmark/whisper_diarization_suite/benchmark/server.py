@@ -217,6 +217,9 @@ class _Handler(BaseHTTPRequestHandler):
             elif path == "/api/der-profile":
                 self._json(host.set_der_profile(bool(body.get("on"))))
                 return
+            elif path in ("/api/voiceprint/label", "/api/voiceprint/reject", "/api/voiceprint/unlabel",
+                          "/api/speaker/answer") and host.reopened_target(_target(body)):
+                raise BusyError("開き直した文字起こしでは声紋・話者の問い合わせは使えません（名前・移す・まとめるは使えます）。")
             elif path == "/api/voiceprint/label":
                 self._json(
                     host.label_speaker(
@@ -274,7 +277,8 @@ class _Handler(BaseHTTPRequestHandler):
                                            target=_target(body)))
                 return
             elif path == "/api/homophone/choose":
-                self._json(host.choose_homophone(int(body.get("id") or 0), str(body.get("text") or "")))
+                self._json(host.choose_homophone(int(body.get("id") or 0), str(body.get("text") or ""),
+                                                 target=_target(body)))
                 return
             elif path == "/api/hotwords":
                 terms = body.get("terms")
@@ -291,6 +295,8 @@ class _Handler(BaseHTTPRequestHandler):
             elif path == "/api/live/start":
                 host.start_live(_device(body.get("device")), record=bool(body.get("record")))
             elif path == "/api/file/relabel":
+                if host.reopened_target("file"):
+                    raise BusyError("開き直した文字起こしでは振り直せません（声の特徴は保存していません）。")
                 self._json(host.relabel_file(int(body.get("num_speakers") or 0)))
                 return
             elif path == "/api/file/pause":

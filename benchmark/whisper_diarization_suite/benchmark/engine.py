@@ -1058,6 +1058,31 @@ class EngineHost:
                 seg.speaker = target.speaker if target is not None else str(into)
                 seg.speaker_name = None if target is None else target.speaker_name
                 seg.speaker_by = "user"
+            elif method == "choose_homophone":
+                # the saved choice: its place in the text when the run was saved
+                cid, text = int(args[0]), str(args[1])
+                seg = next((s for s in segs for c in (s.choices or []) if int(c.get("id", -1)) == cid), None)
+                if seg is None:
+                    raise ValueError("選択肢が見つかりません。")
+                c = next(c for c in seg.choices if int(c.get("id", -1)) == cid)
+                at, ln = int(c.get("at", 0)), int(c.get("len", 0))
+                if seg.raw_text is None:
+                    seg.raw_text = seg.text
+                if seg.text[at:at + ln] == str(c.get("current", seg.text[at:at + ln])):
+                    seg.text = seg.text[:at] + text + seg.text[at + ln:]
+                    shift = len(text) - ln
+                    rest = []
+                    for o in seg.choices:
+                        if o is c:
+                            continue
+                        o = dict(o)
+                        if int(o.get("at", 0)) > at:
+                            o["at"] = int(o.get("at", 0)) + shift
+                        rest.append(o)
+                    seg.choices = rest
+                else:
+                    seg.choices = [o for o in seg.choices if o is not c]
+                seg.edited = True
             else:
                 raise BusyError("開き直した文字起こしでは、この操作はできません（文の修正と話者の名前・移動・統合ができます）。")
             self._set_reopened_rows(job, job.run or {}, segs)
@@ -1315,12 +1340,17 @@ class EngineHost:
             self._save_hotwords(self._pipeline)
         return result
 
-    def choose_homophone(self, choice_id: int, text: str) -> dict[str, Any]:
+    def choose_homophone(self, choice_id: int, text: str, target: str | None = None) -> dict[str, Any]:
         if not str(text or "").strip():
             raise ValueError("空の表記は選べません。")
         if len(str(text)) > 64:
             raise ValueError("表記が長すぎます。")
-        return self._feedback("choose_homophone", int(choice_id), str(text))
+        return self._feedback("choose_homophone", int(choice_id), str(text), target=target)
+
+    def reopened_target(self, target: str | None) -> bool:
+        """The file tab shows a saved transcript opened again: its lines are not
+        the engine's (voiceprint / relabel / question operations do not apply)."""
+        return target == "file" and self._reopened() is not None
 
     def hotwords(self) -> dict[str, Any]:
         pipeline = self._pipeline

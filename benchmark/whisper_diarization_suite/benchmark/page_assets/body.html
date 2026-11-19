@@ -156,16 +156,6 @@
             <button id="file-stop" disabled title="ここまでの結果を残して終える">停止</button>
             <button id="file-cancel" disabled title="結果を残さずに取り消す">キャンセル</button>
           </div>
-          <details id="file-relabel-box" style="margin-top:10px">
-            <summary class="muted">話者数の振り直し（クラスタ。声紋の名前付けとは別）</summary>
-            <div class="row" id="file-relabel-row" style="margin-top:10px">
-              <span class="muted">話者</span><span id="file-speakers">-</span>
-              <label class="muted">人数を指定して振り直す
-                <input id="file-num-speakers" type="number" min="0" max="64" value="2" style="width:4.5em"></label>
-              <button id="file-relabel" title="声の特徴でこの人数にまとめ直す（0 = 自動）">振り直す</button>
-              <span id="file-relabel-status" class="muted"></span>
-            </div>
-          </details>
           <div class="row" style="margin-top:10px">
             <button id="file-clear" type="button">文字起こし結果を削除</button>
           </div>
@@ -221,6 +211,16 @@
               <button type="button" data-vp="reject">この人ではない</button>
               <button type="button" data-vp="hold">保留にする</button>
               <button type="button" data-vp="reassign">別の人にする</button>
+            </div>
+          </details>
+          <details id="file-relabel-box" style="margin-top:10px">
+            <summary class="muted">話者数の振り直し（クラスタ。声紋の名前付けとは別）</summary>
+            <div class="row" id="file-relabel-row" style="margin-top:10px">
+              <span class="muted">話者</span><span id="file-speakers">-</span>
+              <label class="muted">人数を指定して振り直す
+                <input id="file-num-speakers" type="number" min="0" max="64" value="2" style="width:4.5em"></label>
+              <button id="file-relabel" title="声の特徴でこの人数にまとめ直す（0 = 自動）">振り直す</button>
+              <span id="file-relabel-status" class="muted"></span>
             </div>
           </details>
         </div>
