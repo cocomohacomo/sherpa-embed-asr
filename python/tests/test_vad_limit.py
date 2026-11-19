@@ -139,7 +139,8 @@ class RealVadTests(unittest.TestCase):
                 # Same worker setting as _rows_python (parallel_workers=1): with the ASR pool
                 # the recognizer runs on 1 ORT thread, which can flip a near-tie decode.
                 opts = (f"config={path};root={REPO};embedding_model={EMB};segmentation_model={SEG};"
-                        "emit_partials=0;parallel_workers=1;audio_conditioning=0;punct_tidy=0")
+                        "emit_partials=0;parallel_workers=1;audio_conditioning=0;punct_tidy=0;"
+                        "asr_cut_lead_sec=0;asr_hole_sec=0;vad_rescue_db=0")  # C++-only stages
                 out = subprocess.run(
                     [str(tool), str(self.wav), "--diarization", "--options", opts],
                     capture_output=True, text=True, encoding="utf-8", env=subprocess_env(), check=True, cwd=REPO,

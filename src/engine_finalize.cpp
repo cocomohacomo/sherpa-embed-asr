@@ -149,6 +149,15 @@ void Engine::RestoreHoles(const float* audio, int32_t n, std::string* text, std:
     /* where it goes, by time; the window's edges can repeat a neighbour's chars */
     size_t at = 0;
     while (at < char_times->size() && (*char_times)[at] < s) ++at;
+    {
+      /* one or two stray chars left alone before the hole are the start of
+       * what follows it (そ…[hole]…れ以外 is それ以外): go in front of them */
+      size_t k = 0;
+      while (k < 2 && at > k && (*char_times)[at - k - 1] >= (*char_times)[at - 1] - 0.3f) ++k;
+      const bool alone = k > 0 && (at == k || (*char_times)[at - k] - (*char_times)[at - k - 1] >= 0.5f);
+      const bool more = alone && at < char_times->size() && (*char_times)[at] - (*char_times)[at - 1] >= 0.8f;
+      if (more) at -= k;
+    }
     size_t cut_l = 0, cut_r = 0;
     for (size_t k = std::min<size_t>({3, p.size(), at}); k >= 1 && !cut_l; --k)
       if (chars.compare(at - k, k, p, 0, k) == 0) cut_l = k;
