@@ -158,6 +158,31 @@ std::vector<int32_t> OnlineSpeakerClusterer::ChangePoints(
 }
 
 /* ------------------------------------------------------------------ */
+std::vector<int32_t> OnlineSpeakerClusterer::SpeakerChanges(const float* audio, int32_t n, int32_t min_piece) const {
+  std::vector<int32_t> out;
+  if (!segmenter_.Loaded() || n < 2 * min_piece) return out;
+  const std::vector<int32_t> cls = segmenter_.Frames(audio, n);
+  int32_t cur = -1, last_f = -1;
+  std::vector<int32_t> raw;
+  for (int32_t f = 0; f < static_cast<int32_t>(cls.size()); ++f) {
+    const int32_t s = PowersetSingle(cls[static_cast<size_t>(f)]);
+    if (s < 0) continue;
+    if (cur >= 0 && s != cur) raw.push_back(((last_f + f) / 2) * kSegFrameShift + kSegFrameSize / 2);
+    cur = s;
+    last_f = f;
+  }
+  const int32_t fr = static_cast<int32_t>(0.02 * opt_.sample_rate);
+  int32_t prev = 0;
+  for (int32_t c : raw) {
+    c = Quietest(audio, n, c, static_cast<int32_t>(0.15 * opt_.sample_rate), fr);
+    if (c - prev >= min_piece && n - c >= min_piece) {
+      out.push_back(c);
+      prev = c;
+    }
+  }
+  return out;
+}
+
 std::string OnlineSpeakerClusterer::Partner(const std::vector<float>& emb,
                                             const std::string& primary) const {
   if (emb.empty() || prototypes_.empty()) return {};

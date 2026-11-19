@@ -284,6 +284,7 @@ class Engine {
   std::atomic<int64_t> stats_language_decodes_{0}; /* finals decoded by another language too */
   std::atomic<int64_t> stats_head_restores_{0}; /* dropped heads decoded alone */
   std::atomic<int64_t> stats_hole_restores_{0}; /* dropped phrases inside a final decoded alone */
+  std::atomic<int64_t> stats_speaker_splits_{0}; /* finals decoded per speaker piece */
   /* audit_log: one JSON object per line, any thread */
   std::FILE* audit_ = nullptr;
   std::mutex audit_mu_;
@@ -334,7 +335,8 @@ class Engine {
   void RescueGap(ChannelState& ch, int64_t upto);
   void FinalizeAudio(const std::vector<float>& audio, double audio_t0,
                      double speech_t0, double speech_t1, bool cut_end = false,
-                     PreDecode* pre = nullptr, bool cut_start = false);
+                     PreDecode* pre = nullptr, bool cut_start = false,
+                     const std::vector<float>* before = nullptr);
   using Decoded = DecodedUtterance;
   void EmitFinal(const float* audio, int32_t n, double t0, double t1,
                  double speech_t0, double speech_t1, const std::string& spk,
@@ -352,7 +354,7 @@ class Engine {
   std::string RunAsr(const float* audio, int32_t n, double* wall_sec,
                      std::vector<float>* char_times = nullptr,
                      std::vector<AsrToken>* tokens = nullptr, bool partial = false, std::string* lang = nullptr,
-                     bool cut_start = false);
+                     bool cut_start = false, const std::vector<float>* before = nullptr);
   /* One decode with lead_sec / tail_sec of zeros around the audio;
    * *max_gap = longest stretch without a token (s, from the audio start);
    * *first_token = time of the first token in the audio (s). */

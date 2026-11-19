@@ -86,6 +86,12 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
     pad_start = std::max(pad_start, ch.ring.Start());
   }
   const double speech_t1 = std::min(core_end, pad_start + static_cast<int64_t>(audio.size())) / sr;
+  /* asr_speaker_split_sec: the voice before the final, for its speaker changes */
+  std::shared_ptr<const std::vector<float>> before;
+  if (impl_->opt.asr_speaker_split_sec > 0.0 && diarizer_ && diarizer_->SegmentationLoaded()) {
+    const int64_t b0 = std::max(ch.ring.Start(), pad_start + static_cast<int64_t>(audio.size()) - static_cast<int64_t>(10 * sr));
+    if (b0 < pad_start) before = std::make_shared<const std::vector<float>>(ch.ring.Slice(b0, pad_start));
+  }
   if (ch.index >= 0 && impl_->opt.channel_min_share > 0.0) {
     /* input_mode=separate, the backup of the gate: an utterance with little
      * of the channel's own speaker is someone else's voice leaking in */
@@ -106,7 +112,7 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
     auto lock = WorkLock();
     job_.offset = time_offset_;
     job_.channel = ch.index;
-    FinalizeAudio(audio, pad_start / sr, core_start / sr, speech_t1, cut_end, nullptr, cut_start);
+    FinalizeAudio(audio, pad_start / sr, core_start / sr, speech_t1, cut_end, nullptr, cut_start, before.get());
     return;
   }
   if (audio.empty()) return;
@@ -117,6 +123,7 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
   job.speech_t1 = speech_t1;
   job.cut_end = cut_end;
   job.cut_start = cut_start;
+  job.before = std::move(before);
   job.time_offset = time_offset_;
   job.channel = ch.index;
   /* asr_unit=piece with diarization decodes per speaker piece: no whole decode */

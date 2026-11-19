@@ -59,6 +59,10 @@ struct EngineOptionsNative {
   /* a stretch of at least this many seconds with sound and no token inside a
    * final is decoded alone and put in (RestoreHoles); 0 = off */
   double asr_hole_sec{0.35};
+  /* a final is decoded per speaker: cut where segmentation-3.0 hears the
+   * voice turn to another speaker, pieces at least this long (0 = off;
+   * docs/COVERAGE.md) */
+  double asr_speaker_split_sec{0.0};
   /* rescue: audio between two jobs with sound (at least this loud, dBFS, for
    * vad_rescue_sec) the VAD did not take is decoded as a job of its own;
    * 0 = off (docs/COVERAGE.md) */
