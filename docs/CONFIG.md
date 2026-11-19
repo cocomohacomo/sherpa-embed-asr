@@ -178,6 +178,11 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `asr_redecode_min_cps` | — | asr_redecode_min_cps | `0.0` |
 | `asr_redecode_gap_sec` | — | asr_redecode_gap_sec | `1.2` |
 | `asr_redecode_empty` | — | asr_redecode_empty | `false` |
+| `asr_hole_sec` | — | asr_hole_sec | `0.35` |
+| `vad.rescue_db` | — | vad_rescue_db | `-45.0` |
+| `vad.rescue_sec` | — | vad_rescue_sec | `0.3` |
+| `vad.rescue_snr_db` | — | vad_rescue_snr_db | `12.0` |
+| `audit_log` | — | audit_log | `""` |
 | `asr_cut_lead_sec` | — | asr_cut_lead_sec | `1.0` |
 | `language` | — | language | `ja` |
 | `asr_languages` | — | asr_languages | `""` |
