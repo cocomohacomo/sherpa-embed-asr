@@ -45,8 +45,35 @@ void Engine::DecodePartial(ChannelState& ch, const std::vector<float>& pcm, doub
 }
 
 void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end, int64_t pad_start,
-                          int64_t pad_end, const std::vector<float>* fallback, bool cut_end) {
+                          int64_t pad_end, const std::vector<float>* fallback, bool cut_end, const char* why) {
   const double sr = kSampleRate;
+  RescueGap(ch, pad_start);
+  if (Auditing()) {
+    /* audio between the last job and this one that has sound: in no final */
+    const int64_t g0 = std::max(ch.covered, ch.ring.Start()), g1 = std::min(pad_start, ch.ring.End());
+    if (g1 - g0 >= static_cast<int64_t>(0.05 * sr)) {
+      const std::vector<float> gap = ch.ring.Slice(g0, g1);
+      const int32_t fr = static_cast<int32_t>(0.02 * sr);
+      double peak = 0.0;
+      int32_t loud = 0;
+      for (size_t i = 0; i + fr <= gap.size(); i += fr) {
+        double e = 0.0;
+        for (int32_t k = 0; k < fr; ++k) e += static_cast<double>(gap[i + k]) * gap[i + k];
+        const double rms = std::sqrt(e / fr);
+        peak = std::max(peak, rms);
+        loud += rms >= 0.01; /* -40 dBFS */
+      }
+      char b[192];
+      std::snprintf(b, sizeof b, "\"ch\":%d,\"t0\":%.3f,\"t1\":%.3f,\"peak_db\":%.1f,\"loud_sec\":%.2f", ch.index,
+                    g0 / sr, g1 / sr, 20.0 * std::log10(peak + 1e-9), loud * 0.02);
+      Audit("gap", b);
+    }
+    char b[256];
+    std::snprintf(b, sizeof b, "\"ch\":%d,\"why\":\"%s\",\"core\":[%.3f,%.3f],\"audio\":[%.3f,%.3f],\"cut_end\":%d", ch.index,
+                  why, core_start / sr, core_end / sr, pad_start / sr, pad_end / sr, cut_end ? 1 : 0);
+    Audit("job", b);
+  }
+  ch.covered = std::max(ch.covered, pad_end);
   /* the piece after an early / sentence commit: it starts at the cut, in
    * speech, with no pre-roll (turn commits give the pause as pre-roll) */
   const bool cut_start = pad_start == core_start && core_start > 0 && core_start == ch.committed;
@@ -65,7 +92,15 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
     const int64_t f0 = core_start / ChannelGate::kFrame;
     const int64_t f1 = std::max(f0 + 1, core_end / ChannelGate::kFrame);
     const double share = ch.gate.Share(f0, f1);
-    if (share < impl_->opt.channel_min_share) return;
+    if (share < impl_->opt.channel_min_share) {
+      if (Auditing()) {
+        char b[160];
+        std::snprintf(b, sizeof b, "\"why\":\"channel_share\",\"ch\":%d,\"t0\":%.3f,\"t1\":%.3f,\"share\":%.3f", ch.index,
+                      core_start / sr, core_end / sr, share);
+        Audit("drop", b);
+      }
+      return;
+    }
   }
   if (!async_) {
     auto lock = WorkLock();
@@ -86,6 +121,58 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
   job.channel = ch.index;
   /* asr_unit=piece with diarization decodes per speaker piece: no whole decode */
   queue_.Submit(std::move(job), impl_->opt.segment_decode || !diarizer_);
+}
+
+void Engine::RescueGap(ChannelState& ch, int64_t upto) {
+  const double db = impl_->opt.vad_rescue_db;
+  /* one microphone per speaker: the gate decides, others' voices leak in */
+  if (db >= 0.0 || ch.rescuing || ch.index >= 0) return;
+  const double sr = kSampleRate;
+  const int64_t g0 = std::max(ch.covered, ch.ring.Start()), g1 = std::min(upto, ch.ring.End());
+  const int64_t min_len = static_cast<int64_t>(std::max(0.1, impl_->opt.vad_rescue_sec) * sr);
+  if (g1 - g0 < min_len) return;
+  const std::vector<float> gap = ch.ring.Slice(g0, g1);
+  const int32_t fr = static_cast<int32_t>(0.02 * sr);
+  /* loud enough in itself and against the room: the noise floor is the 20th
+   * percentile of 20 ms frames over the last 10 s (a noisy room is not speech) */
+  double floor = 0.0;
+  {
+    const int64_t h0 = std::max(ch.ring.Start(), g1 - static_cast<int64_t>(10.0 * sr));
+    const std::vector<float> hist = ch.ring.Slice(h0, g1);
+    std::vector<double> fr_rms;
+    for (size_t i = 0; i + static_cast<size_t>(fr) <= hist.size(); i += static_cast<size_t>(fr)) {
+      double e = 0.0;
+      for (int32_t k = 0; k < fr; ++k) e += static_cast<double>(hist[i + k]) * hist[i + k];
+      fr_rms.push_back(std::sqrt(e / fr));
+    }
+    if (!fr_rms.empty()) {
+      std::nth_element(fr_rms.begin(), fr_rms.begin() + static_cast<std::ptrdiff_t>(fr_rms.size() / 5), fr_rms.end());
+      floor = fr_rms[fr_rms.size() / 5];
+    }
+  }
+  const double thr = std::max(std::pow(10.0, db / 20.0), floor * std::pow(10.0, impl_->opt.vad_rescue_snr_db / 20.0));
+  const int32_t nf = static_cast<int32_t>(gap.size()) / fr;
+  const int32_t bridge = 10; /* 0.2 s of quiet inside a run */
+  const int64_t pad = static_cast<int64_t>(0.2 * sr);
+  for (int32_t f = 0; f < nf;) {
+    auto loud = [&](int32_t k) {
+      double e = 0.0;
+      for (int32_t i = 0; i < fr; ++i) e += static_cast<double>(gap[k * fr + i]) * gap[k * fr + i];
+      return std::sqrt(e / fr) >= thr;
+    };
+    if (!loud(f)) { ++f; continue; }
+    int32_t a = f, b = f + 1, quiet = 0;
+    for (int32_t g = f + 1; g < nf; ++g) {
+      if (loud(g)) { b = g + 1; quiet = 0; }
+      else if (++quiet > bridge) break;
+    }
+    f = b + 1;
+    const int64_t ca = g0 + static_cast<int64_t>(a) * fr, cb = g0 + static_cast<int64_t>(b) * fr;
+    if (cb - ca < min_len) continue;
+    ch.rescuing = true;
+    FinalizeSpan(ch, ca, cb, std::max(g0, ca - pad), std::min(g1, cb + pad), nullptr, false, "rescue");
+    ch.rescuing = false;
+  }
 }
 
 void Engine::MaybeEarlyCommit(ChannelState& ch, int64_t end) {
@@ -110,7 +197,7 @@ void Engine::MaybeEarlyCommit(ChannelState& ch, int64_t end) {
   const bool forced = factor > 0 && end - start >= static_cast<int64_t>(factor * limit * sr);
   if (!quiet && !forced) return;
   const int64_t cut = lo + static_cast<int64_t>(kmin) * frame + frame / 2;
-  FinalizeSpan(ch, start, cut, TakePreroll(ch, start), cut, nullptr, true);
+  FinalizeSpan(ch, start, cut, TakePreroll(ch, start), cut, nullptr, true, "early");
   ch.committed = cut;
   ch.buffer_start = cut;
   ch.partial_t0 = cut / sr;
@@ -148,7 +235,7 @@ void Engine::MaybeTurnCommit(ChannelState& ch, int64_t end) {
   if (cut < 0) return;
   const int64_t abs_cut = start + cut;
   /* Head pads into the pause; the rest gets the pause as pre-roll. */
-  FinalizeSpan(ch, start, abs_cut, TakePreroll(ch, start), std::max(abs_cut, start + p_hi), nullptr, true);
+  FinalizeSpan(ch, start, abs_cut, TakePreroll(ch, start), std::max(abs_cut, start + p_hi), nullptr, true, "turn");
   ch.preroll_from = std::min(abs_cut, start + p_lo);
   ch.committed = abs_cut;
   ch.buffer_start = abs_cut;
@@ -178,7 +265,7 @@ void Engine::MaybeSentenceCommit(ChannelState& ch, int64_t end) {
   const int32_t frame = static_cast<int32_t>(0.02 * sr);
   const int32_t kmin = LowestEnergyFrame(seg, frame);
   const int64_t cut = kmin < 0 ? (best_lo + best_hi) / 2 : best_lo + static_cast<int64_t>(kmin) * frame + frame / 2;
-  FinalizeSpan(ch, start, cut, TakePreroll(ch, start), cut, nullptr);
+  FinalizeSpan(ch, start, cut, TakePreroll(ch, start), cut, nullptr, false, "sentence");
   ch.committed = cut;
   ch.buffer_start = cut;
   ch.partial_t0 = cut / sr;
@@ -323,6 +410,12 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
     auto& cuts = ch.vad_cut_ends;
     const auto hit = std::find(cuts.begin(), cuts.end(), core_end);
     const bool forced = hit != cuts.end();
+    if (Auditing()) {
+      char b[128];
+      std::snprintf(b, sizeof b, "\"ch\":%d,\"t0\":%.3f,\"t1\":%.3f,\"forced\":%d", ch.index, core_start / sr,
+                    core_end / sr, forced ? 1 : 0);
+      Audit("vad", b);
+    }
     if (forced) {
       cuts.erase(hit);
       if (ContinuesAcrossVadCut()) {
@@ -388,7 +481,7 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
       pad_start = TakePreroll(ch, start);
     }
     ch.preroll_from = -1;
-    if (cut > start) FinalizeSpan(ch, start, cut, pad_start, cut + pad, nullptr);
+    if (cut > start) FinalizeSpan(ch, start, cut, pad_start, cut + pad, nullptr, false, "vad_cut");
     ch.buffer_start = ch.ring.End();
     ch.speech_started = false;
   }
@@ -443,11 +536,12 @@ void Engine::FlushChannel(ChannelState& ch, double sr) {
   }
 #endif
   const int64_t end = ch.ring.End();
+  if (!ch.speech_started) RescueGap(ch, end); /* sound after the last job, never taken by the VAD */
   if (ch.speech_started && end > ch.buffer_start) {
     const int64_t pad = static_cast<int64_t>(impl_->opt.speech_pad_sec * sr);
     const int64_t start = ch.buffer_start;
     const int64_t pad_start = ch.committed >= start ? start : std::max<int64_t>(0, start - pad);
-    FinalizeSpan(ch, start, end, std::max(pad_start, ch.committed), end, nullptr);
+    FinalizeSpan(ch, start, end, std::max(pad_start, ch.committed), end, nullptr, false, "flush");
   }
 }
 
@@ -495,6 +589,8 @@ bool Engine::Reset() {
   for (auto& c : impl_->channels) {
     static_cast<StreamState&>(*c) = StreamState{};
     c->ring.Clear();
+    c->covered = 0; /* the ring restarts at sample 0 */
+    c->rescuing = false;
     c->vad_pending.clear(); /* vad_fed restarts at 0 with the ring */
 #if SHERPA_EMBED_ASR_HAS_SHERPA
     if (c->vad) SherpaOnnxVoiceActivityDetectorReset(c->vad);

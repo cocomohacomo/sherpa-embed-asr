@@ -4,6 +4,9 @@
 
 - **欠落ガードを既定で有効**（`asr_redecode_gap_sec` = 1.2）。途中表示に出ていた句が確定で消える問題（確定の末尾の句をデコーダが落とす）を直した。
   会議の CER 12.80 → 12.02%、JVNV 11.47 → 11.18%、ASR の負荷 +7%（[CER_TARGET.md](CER_TARGET.md) §3）
+- **文字起こしの欠落を起こさない仕組み**（[COVERAGE.md](COVERAGE.md)）: `vad_rescue_db`（既定 −45。VAD が見逃した音のある区間を確定にする）、
+  `asr_hole_sec`（既定 0.35。確定の中の音のある穴を聞き直す）、`audit_log`（決定の監査ログ）。発話の間で音声が抜けた区切りの不具合と、
+  早期確定の切れ目の先頭の無音（`asr_cut_lead_sec`）も直した
 - **新しいオプション `final_postprocess`**（既定 `true` = 従来どおり）。`false` で FINAL は ASR の文字をすぐ出し、句読点・用語辞書・数字は正文化と一緒に NORMALIZED で届く
   （[POSTPROCESS.md](POSTPROCESS.md) §7）。最後に残る文は同じ
 - ベンチ:

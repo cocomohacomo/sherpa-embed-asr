@@ -202,6 +202,8 @@ struct ChannelGate {
  * conditioner, ring and VAD. A single microphone is channel 0; the
  * recognizer, queue, diarizer, transcript and hotwords stay shared. */
 struct ChannelState : StreamState {
+  int64_t covered = 0;   /* end of the last job's audio: what lies between it and the next job is in no final */
+  bool rescuing = false; /* a rescue job is being made (no rescue inside it) */
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   const SherpaOnnxVoiceActivityDetector* vad = nullptr;
 #endif
