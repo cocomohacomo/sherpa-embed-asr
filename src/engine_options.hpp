@@ -56,6 +56,19 @@ struct EngineOptionsNative {
   /* silence in front of a final that starts at an early / sentence commit cut
    * (in speech, no pre-roll); 0 = asr_lead_pad_sec as for any final */
   double asr_cut_lead_sec{1.0};
+  /* a stretch of at least this many seconds with sound and no token inside a
+   * final is decoded alone and put in (RestoreHoles); 0 = off */
+  double asr_hole_sec{0.35};
+  /* rescue: audio between two jobs with sound (at least this loud, dBFS, for
+   * vad_rescue_sec) the VAD did not take is decoded as a job of its own;
+   * 0 = off (docs/COVERAGE.md) */
+  double vad_rescue_db{-45.0};
+  double vad_rescue_sec{0.3};
+  double vad_rescue_snr_db{12.0}; /* ... and this much over the room's noise floor */
+  /* JSONL of every segmentation and drop decision (docs/COVERAGE.md):
+   * VAD segments, finalization jobs and why they were cut, decodes and what
+   * was dropped and why. "" = off. */
+  std::string audit_log{};
   /* A final whose first token comes this many seconds after its start, with
    * sound before it, is a dropped head: that part is decoded alone and put in
    * front (the decoder drops the first phrase of long segments). 0 = off. */

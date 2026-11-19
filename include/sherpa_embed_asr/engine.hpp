@@ -22,6 +22,7 @@
 #include <deque>
 #include <exception>
 #include <memory>
+#include <cstdio>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -282,6 +283,16 @@ class Engine {
   std::atomic<int> last_lang_idx_{-1}; /* the language of the last routed final (-1 = main): partials follow it */
   std::atomic<int64_t> stats_language_decodes_{0}; /* finals decoded by another language too */
   std::atomic<int64_t> stats_head_restores_{0}; /* dropped heads decoded alone */
+  std::atomic<int64_t> stats_hole_restores_{0}; /* dropped phrases inside a final decoded alone */
+  /* audit_log: one JSON object per line, any thread */
+  std::FILE* audit_ = nullptr;
+  std::mutex audit_mu_;
+ public:
+  /** Append a decision to the audit log (no-op when off). ``fields``: the
+   *  JSON members after "k" (without braces). */
+  void Audit(const char* kind, const std::string& fields);
+  bool Auditing() const { return audit_ != nullptr; }
+ private:
   /* punctuation / dictionary / numerals run on the text worker
    * (final_postprocess=false): their wall time, in punctuation_wall_sec */
   std::atomic<int64_t> stats_text_post_us_{0};
@@ -317,7 +328,10 @@ class Engine {
    * pause — no forced sentence-end mark (python _finalize_span cut_end). */
   void FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end, int64_t pad_start,
                     int64_t pad_end, const std::vector<float>* fallback,
-                    bool cut_end = false);
+                    bool cut_end = false, const char* why = "vad");
+  /* Coverage (docs/COVERAGE.md): audio between the last job and ``upto`` with
+   * sound the VAD did not take becomes jobs of its own (vad_rescue_db). */
+  void RescueGap(ChannelState& ch, int64_t upto);
   void FinalizeAudio(const std::vector<float>& audio, double audio_t0,
                      double speech_t0, double speech_t1, bool cut_end = false,
                      PreDecode* pre = nullptr, bool cut_start = false);
@@ -355,6 +369,11 @@ class Engine {
   std::string PostprocessLang(const std::string& raw, const std::string& lang) const;
   /* A head that the decoder dropped (no token for seconds at the start of a
    * segment with speech there): decoded on its own and put in front. */
+  /* A stretch with sound and no token inside a final (the decoder dropped a
+   * phrase there: quiet next to loud speech, cut edges): decoded alone and
+   * put in at its time (asr_hole_sec, docs/COVERAGE.md). */
+  void RestoreHoles(const float* audio, int32_t n, std::string* text, std::vector<float>* char_times,
+                    std::vector<AsrToken>* tokens, double* wall_sec);
   void RestoreDroppedHead(const float* audio, int32_t n, double first_token, int depth, std::string* text,
                           std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* wall_sec);
   void MaybeEarlyCommit(ChannelState& ch, int64_t end);

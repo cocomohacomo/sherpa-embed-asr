@@ -53,7 +53,7 @@ def _texts(options: str) -> list[str]:
 @unittest.skipUnless(HAVE, "needs the built library, the Zipformer model and .cache/eval/ja_meet")
 class TailDropTest(unittest.TestCase):
     def test_dropped_tail_comes_back(self) -> None:
-        self.assertNotIn("温度", "".join(_texts("asr_redecode_gap_sec=0")))  # the bug, guard off
+        self.assertNotIn("温度", "".join(_texts("asr_redecode_gap_sec=0;asr_hole_sec=0")))  # the bug, guard off
         text = "".join(_texts(""))
         self.assertIn("リゾートホテル", text)
         self.assertIn("水の温度", text)

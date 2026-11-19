@@ -71,7 +71,7 @@ def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
         # the Python engine has no input conditioning (C++ only, docs/AUDIO_CONDITIONING.md)
         # nor the longer lead of a piece after a commit cut (asr_cut_lead_sec, docs/CER_TARGET.md §3)
         f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;audio_conditioning=0;punct_tidy=0;"
-        "asr_cut_lead_sec=0;" + extra
+        "asr_cut_lead_sec=0;asr_hole_sec=0;vad_rescue_db=0;" + extra
     )
     out = subprocess.run(
         [str(BIN), str(wav), "--diarization", "--options", opts,

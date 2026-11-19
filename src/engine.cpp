@@ -47,8 +47,20 @@ namespace sherpa_embed_asr {
 
 Engine::Engine() = default;
 
+void Engine::Audit(const char* kind, const std::string& fields) {
+  if (!audit_) return;
+  std::lock_guard<std::mutex> lock(audit_mu_);
+  std::fprintf(audit_, "{\"k\":\"%s\",\"offset\":%.3f,%s}\n", kind, job_.offset, fields.c_str());
+  std::fflush(audit_);
+}
+
 Engine::~Engine() {
   queue_.Stop();
+  if (audit_) {
+    std::lock_guard<std::mutex> lock(audit_mu_);
+    std::fclose(audit_);
+    audit_ = nullptr;
+  }
   if (correction_) {
     correction_->Shutdown();
     correction_.reset();
@@ -364,6 +376,11 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   const char* options = prep.options.c_str();
   std::string unknown;
   ParseOptions(options, &impl_->opt, &unknown);
+  if (audit_) {
+    std::fclose(audit_);
+    audit_ = nullptr;
+  }
+  if (!impl_->opt.audit_log.empty()) audit_ = std::fopen(impl_->opt.audit_log.c_str(), "w");
   async_ = impl_->opt.parallel_workers != 1;
   /* python _workers(): 0 = auto (cores - 1, at most 4) */
   pool_size_ = 0;

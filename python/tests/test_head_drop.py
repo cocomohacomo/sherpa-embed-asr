@@ -45,11 +45,18 @@ def _texts(options: str) -> list[str]:
 @unittest.skipUnless(HAVE_MODELS, "needs the built library and the Zipformer model")
 class HeadDropTest(unittest.TestCase):
     def test_dropped_head_comes_back(self) -> None:
-        self.assertNotIn("研修のため", "".join(_texts("asr_head_gap_sec=0")))  # the bug, guard off
+        self.assertNotIn("研修のため", "".join(_texts("asr_head_gap_sec=0;asr_hole_sec=0")))  # the bug, guard off
         text = "".join(_texts(""))
         self.assertIn("研修のため", text)
         self.assertIn("それ以外の皆さん", text)
         self.assertEqual(text.count("それ以外"), 1)
+
+    def test_hole_restore_alone_keeps_words_whole(self) -> None:
+        # head guard off: the hole re-decode finds the same phrase; the stray
+        # 「そ」 the decoder left before it belongs to 「それ以外」 after it
+        text = "".join(_texts("asr_head_gap_sec=0"))
+        self.assertIn("研修のため", text)
+        self.assertIn("それ以外の皆さん", text)
 
 
 if __name__ == "__main__":

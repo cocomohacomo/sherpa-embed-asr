@@ -10,6 +10,7 @@ namespace sherpa_embed_asr {
 
 namespace {
 /* RMS of the loudest 20 ms frame (is there sound at all) */
+thread_local bool tl_partial_decode = false; /* audit_log: partial decodes are not logged */
 double LoudestFrameRms(const float* audio, int32_t n) {
   const int32_t fr = static_cast<int32_t>(0.02 * kSampleRate);
   double best = 0.0;
@@ -26,6 +27,7 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
                            std::vector<float>* char_times, std::vector<AsrToken>* tokens, bool partial,
                            std::string* lang, bool cut_start) {
   if (lang) lang->clear();
+  tl_partial_decode = partial;
   /* a final that starts at a commit cut, in speech: more silence in front
    * (the decoder drops a first phrase that starts at once; docs/CER_TARGET.md) */
   const double lead = std::max(std::max(0.0, impl_->opt.asr_lead_pad_sec),
@@ -80,7 +82,115 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
       if (tokens) tokens->swap(tokens2);
     }
   }
+  if (!partial) RestoreHoles(audio, n, &text, char_times, tokens, wall_sec);
   return text;
+}
+
+void Engine::RestoreHoles(const float* audio, int32_t n, std::string* text, std::vector<float>* char_times,
+                          std::vector<AsrToken>* tokens, double* wall_sec) {
+  const double min_sec = impl_->opt.asr_hole_sec;
+  if (min_sec <= 0.0 || !char_times || n <= 0) return;
+  std::u32string chars = Utf8ToU32(*text);
+  if (chars.size() != char_times->size()) return; /* not plain text: no positions */
+  const double sr = kSampleRate;
+  const int32_t fr = static_cast<int32_t>(0.02 * sr);
+  const int32_t nf = n / fr;
+  if (nf < 10) return;
+  std::vector<double> rms(static_cast<size_t>(nf));
+  for (int32_t f = 0; f < nf; ++f) {
+    double e = 0.0;
+    for (int32_t k = 0; k < fr; ++k) e += static_cast<double>(audio[f * fr + k]) * audio[f * fr + k];
+    rms[static_cast<size_t>(f)] = std::sqrt(e / fr);
+  }
+  std::vector<double> sorted = rms;
+  std::sort(sorted.begin(), sorted.end());
+  const double floor = sorted[sorted.size() / 10], peak = sorted.back();
+  /* sound: 10 dB over the final's own floor, at most 40 dB under its peak,
+   * and not near digital silence */
+  const double thr = std::max({floor * 3.16, peak * 0.01, 0.0018});
+  /* frames a character accounts for: from a little before its start to
+   * where the next one usually begins (a long vowel stays covered) */
+  std::vector<char> covered(static_cast<size_t>(nf), 0);
+  for (float t : *char_times) {
+    const int32_t f0 = std::max(0, static_cast<int32_t>((t - 0.15) / 0.02));
+    const int32_t f1 = std::min(nf, static_cast<int32_t>((t + 0.45) / 0.02) + 1);
+    for (int32_t f = f0; f < f1; ++f) covered[static_cast<size_t>(f)] = 1;
+  }
+  struct Run { int32_t a, b; };
+  std::vector<Run> runs; /* sound no character accounts for */
+  const int32_t bridge = 6; /* 0.12 s */
+  auto open = [&](int32_t f) { return rms[static_cast<size_t>(f)] >= thr && !covered[static_cast<size_t>(f)]; };
+  for (int32_t f = 0; f < nf;) {
+    if (!open(f)) { ++f; continue; }
+    int32_t a = f, b = f + 1, quiet = 0;
+    for (int32_t g = f + 1; g < nf; ++g) {
+      if (covered[static_cast<size_t>(g)]) break;
+      if (rms[static_cast<size_t>(g)] >= thr) { b = g + 1; quiet = 0; }
+      else if (++quiet > bridge) break;
+    }
+    runs.push_back({a, b});
+    f = b + 1;
+  }
+  int restored = 0;
+  for (const Run& r : runs) {
+    if (restored >= 4) break;
+    const double s = r.a * 0.02, e = r.b * 0.02;
+    if (e - s < min_sec) continue;
+    const double w0 = std::max(0.0, s - 0.25), w1 = std::min(n / sr, e + 0.25);
+    const int32_t i0 = static_cast<int32_t>(w0 * sr), i1 = static_cast<int32_t>(w1 * sr);
+    double w = 0.0, gap = 0.0;
+    std::vector<float> times;
+    std::vector<AsrToken> toks;
+    std::string piece = RunAsrOnce(audio + i0, i1 - i0, std::max(0.5, impl_->opt.asr_lead_pad_sec), 0.3, &w, &times,
+                                   tokens ? &toks : nullptr, &gap);
+    *wall_sec += w;
+    std::u32string p = Utf8ToU32(piece);
+    if (ShortTextLength(piece) < 2 || p.size() != times.size()) continue;
+    /* where it goes, by time; the window's edges can repeat a neighbour's chars */
+    size_t at = 0;
+    while (at < char_times->size() && (*char_times)[at] < s) ++at;
+    {
+      /* one or two stray chars left alone before the hole are the start of
+       * what follows it (そ…[hole]…れ以外 is それ以外): go in front of them */
+      size_t k = 0;
+      while (k < 2 && at > k && (*char_times)[at - k - 1] >= (*char_times)[at - 1] - 0.3f) ++k;
+      const bool alone = k > 0 && (at == k || (*char_times)[at - k] - (*char_times)[at - k - 1] >= 0.5f);
+      const bool more = alone && at < char_times->size() && (*char_times)[at] - (*char_times)[at - 1] >= 0.8f;
+      if (more) at -= k;
+    }
+    size_t cut_l = 0, cut_r = 0;
+    for (size_t k = std::min<size_t>({3, p.size(), at}); k >= 1 && !cut_l; --k)
+      if (chars.compare(at - k, k, p, 0, k) == 0) cut_l = k;
+    for (size_t k = std::min<size_t>({3, p.size() - cut_l, chars.size() - at}); k >= 1 && !cut_r; --k)
+      if (chars.compare(at, k, p, p.size() - k, k) == 0) cut_r = k;
+    if (cut_l + cut_r >= p.size()) continue;
+    const std::u32string ins = p.substr(cut_l, p.size() - cut_l - cut_r);
+    {
+      /* already there next to the place (a long vowel heard twice) */
+      const size_t lo = at > 8 ? at - 8 : 0;
+      const std::u32string near = chars.substr(lo, std::min<size_t>(chars.size() - lo, at - lo + 8));
+      if (ins.size() <= 3 && near.find(ins) != std::u32string::npos) continue;
+    }
+    std::vector<float> ins_t(times.begin() + static_cast<std::ptrdiff_t>(cut_l),
+                             times.begin() + static_cast<std::ptrdiff_t>(p.size() - cut_r));
+    for (float& t : ins_t) t += static_cast<float>(w0);
+    chars.insert(at, ins);
+    char_times->insert(char_times->begin() + static_cast<std::ptrdiff_t>(at), ins_t.begin(), ins_t.end());
+    if (tokens) {
+      size_t ta = 0;
+      while (ta < tokens->size() && (*tokens)[ta].t < s) ++ta;
+      for (AsrToken& t : toks) t.t += w0;
+      tokens->insert(tokens->begin() + static_cast<std::ptrdiff_t>(ta), toks.begin(), toks.end());
+    }
+    ++restored;
+    ++stats_hole_restores_;
+    if (Auditing()) {
+      char b[96];
+      std::snprintf(b, sizeof b, "\"t0\":%.3f,\"t1\":%.3f,\"text\":\"", s, e);
+      Audit("hole", b + U32ToUtf8(ins) + "\"");
+    }
+  }
+  if (restored) *text = U32ToUtf8(chars);
 }
 
 void Engine::RouteLanguage(const float* audio, int32_t n, double main_lp, std::string* text,
@@ -274,6 +384,11 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
     double sum = 0.0;
     for (int32_t i = 0; i < r->count; ++i) sum += r->ys_log_probs[i];
     if (sum / r->count < impl_->opt.short_text_min_logprob) {
+      if (Auditing() && !tl_partial_decode) {
+        char b[96];
+        std::snprintf(b, sizeof b, "\"why\":\"short_text\",\"logprob\":%.3f,\"text\":\"", sum / r->count);
+        Audit("drop", b + text + "\"");
+      }
       text.clear(); /* noise heard as a short word */
       dropped = true;
     }
@@ -517,6 +632,24 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   stats_.audio_sec_total += audio_sec;
   stats_.wall_sec_total += wall;
   stats_.last_rtf = audio_sec > 0 ? wall / audio_sec : 0.0;
+  if (Auditing()) {
+    std::string f = "\"t0\":" + std::to_string(t0) + ",\"t1\":" + std::to_string(t1) +
+                    ",\"sp0\":" + std::to_string(speech_t0) + ",\"sp1\":" + std::to_string(speech_t1) +
+                    ",\"cut_start\":" + (cut_start ? "1" : "0") + ",\"raw\":\"";
+    for (char c : raw) {
+      if (c == '"' || c == '\\') f += '\\';
+      if (static_cast<unsigned char>(c) >= 0x20) f += c;
+    }
+    f += "\"";
+    if (TrimAscii(raw).empty()) {
+      char b[96];
+      std::snprintf(b, sizeof b, ",\"why\":\"empty_decode\",\"peak_db\":%.1f",
+                    20.0 * std::log10(LoudestFrameRms(audio, n) + 1e-9));
+      Audit("drop", f + b);
+    } else {
+      Audit("final", f);
+    }
+  }
   /* python _emit_final: nothing heard (or noise dropped) → no empty final */
   if (TrimAscii(raw).empty()) return;
   ++stats_.segment_count;
