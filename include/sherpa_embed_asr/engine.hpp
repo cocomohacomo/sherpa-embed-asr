@@ -285,6 +285,7 @@ class Engine {
   std::atomic<int64_t> stats_head_restores_{0}; /* dropped heads decoded alone */
   std::atomic<int64_t> stats_hole_restores_{0}; /* dropped phrases inside a final decoded alone */
   std::atomic<int64_t> stats_speaker_splits_{0}; /* finals decoded per speaker piece */
+  std::atomic<int64_t> stats_overlap_decodes_{0}; /* finals heard again in overlapping windows */
   /* audit_log: one JSON object per line, any thread */
   std::FILE* audit_ = nullptr;
   std::mutex audit_mu_;

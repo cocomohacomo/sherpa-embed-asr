@@ -196,20 +196,85 @@ void Engine::RestoreHoles(const float* audio, int32_t n, std::string* text, std:
     f = b + 1;
   }
   int restored = 0;
+  struct OvlChar {
+    double t;
+    char32_t ch;
+    double lp;
+  };
+  std::vector<OvlChar> ovl;
+  bool ovl_done = false;
+  const double ovl_len = impl_->opt.asr_hole_overlap_sec;
   for (const Run& r : runs) {
     if (restored >= 4) break;
     const double s = r.a * 0.02, e = r.b * 0.02;
     if (e - s < min_sec) continue;
-    const double w0 = std::max(0.0, s - 0.25), w1 = std::min(n / sr, e + 0.25);
-    const int32_t i0 = static_cast<int32_t>(w0 * sr), i1 = static_cast<int32_t>(w1 * sr);
-    double w = 0.0, gap = 0.0;
+    double w0 = std::max(0.0, s - 0.25);
     std::vector<float> times;
     std::vector<AsrToken> toks;
-    std::string piece = RunAsrOnce(audio + i0, i1 - i0, std::max(0.5, impl_->opt.asr_lead_pad_sec), 0.3, &w, &times,
-                                   tokens ? &toks : nullptr, &gap);
-    *wall_sec += w;
-    std::u32string p = Utf8ToU32(piece);
-    if (ShortTextLength(piece) < 2 || p.size() != times.size()) continue;
+    std::u32string p;
+    bool from_overlap = false;
+    if (ovl_len > 0.0 && n / sr > ovl_len) {
+      /* overlap inference (COVERAGE.md §9): the final heard again in shorter
+       * overlapping windows, each its own stream; a hole takes the window
+       * decode's characters inside it when the model is sure of them and
+       * they are not a re-reading of the characters around the hole */
+      if (!ovl_done) {
+        ovl_done = true;
+        const double hop = ovl_len * 0.625, half = (ovl_len - hop) / 2.0;
+        for (double a = 0.0;; a += hop) {
+          const double b = std::min(n / sr, a + ovl_len);
+          const int32_t i0 = static_cast<int32_t>(a * sr), i1 = static_cast<int32_t>(b * sr);
+          double w = 0.0, gap = 0.0;
+          std::vector<float> t;
+          std::vector<AsrToken> k;
+          const std::u32string q = Utf8ToU32(RunAsrOnce(audio + i0, i1 - i0, std::max(0.0, impl_->opt.asr_lead_pad_sec),
+                                                         0.0, &w, &t, &k, &gap));
+          *wall_sec += w;
+          std::vector<double> lp;
+          for (const AsrToken& x : k)
+            for (size_t c = Utf8ToU32(x.text).size(); c-- > 0;) lp.push_back(x.has_logprob ? x.logprob : 0.0);
+          if (q.size() == t.size() && lp.size() == q.size()) {
+            const double lo = a == 0.0 ? -1.0 : a + half, hi = b >= n / sr ? 1e9 : b - half;
+            for (size_t c = 0; c < q.size(); ++c) {
+              const double at = a + t[c];
+              if (at >= lo && at < hi) ovl.push_back({at, q[c], lp[c]});
+            }
+          }
+          if (b >= n / sr) break;
+        }
+        ++stats_overlap_decodes_;
+      }
+      std::vector<OvlChar> alt;
+      double sum = 0.0;
+      for (const OvlChar& c : ovl) {
+        if (c.t < s - 0.1 || c.t >= e + 0.05) continue;
+        bool again = false;
+        for (size_t m = 0; m < chars.size() && !again; ++m)
+          again = chars[m] == c.ch && std::abs((*char_times)[m] - c.t) < 0.25;
+        if (again) continue;
+        alt.push_back(c);
+        sum += c.lp;
+      }
+      if (alt.size() >= 2 && sum / alt.size() >= impl_->opt.asr_hole_overlap_logprob) {
+        for (const OvlChar& c : alt) {
+          p += c.ch;
+          times.push_back(static_cast<float>(c.t));
+          if (tokens) toks.push_back({U32ToUtf8(std::u32string(1, c.ch)), c.t, true, c.lp});
+        }
+        w0 = 0.0;
+        from_overlap = true;
+      }
+    }
+    if (!from_overlap) {
+      const double w1 = std::min(n / sr, e + 0.25);
+      const int32_t i0 = static_cast<int32_t>(w0 * sr), i1 = static_cast<int32_t>(w1 * sr);
+      double w = 0.0, gap = 0.0;
+      std::string piece = RunAsrOnce(audio + i0, i1 - i0, std::max(0.5, impl_->opt.asr_lead_pad_sec), 0.3, &w, &times,
+                                     tokens ? &toks : nullptr, &gap);
+      *wall_sec += w;
+      p = Utf8ToU32(piece);
+      if (ShortTextLength(piece) < 2 || p.size() != times.size()) continue;
+    }
     /* where it goes, by time; the window's edges can repeat a neighbour's chars */
     size_t at = 0;
     while (at < char_times->size() && (*char_times)[at] < s) ++at;
