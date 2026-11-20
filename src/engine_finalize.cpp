@@ -213,17 +213,7 @@ void Engine::RestoreHoles(const float* audio, int32_t n, std::string* text, std:
     std::vector<AsrToken> toks;
     std::u32string p;
     bool from_overlap = false;
-    {
-      const double w1 = std::min(n / sr, e + 0.25);
-      const int32_t i0 = static_cast<int32_t>(w0 * sr), i1 = static_cast<int32_t>(w1 * sr);
-      double w = 0.0, gap = 0.0;
-      std::string piece = RunAsrOnce(audio + i0, i1 - i0, std::max(0.5, impl_->opt.asr_lead_pad_sec), 0.3, &w, &times,
-                                     tokens ? &toks : nullptr, &gap);
-      *wall_sec += w;
-      p = Utf8ToU32(piece);
-      if (ShortTextLength(piece) < 2 || p.size() != times.size()) { p.clear(); times.clear(); toks.clear(); }
-    }
-    if (p.empty() && ovl_len > 0.0 && n / sr > ovl_len) {
+    if (ovl_len > 0.0 && n / sr > ovl_len) {
       /* overlap inference (COVERAGE.md §9): the final heard again in shorter
        * overlapping windows, each its own stream; a hole takes the window
        * decode's characters inside it when the model is sure of them and
@@ -275,8 +265,16 @@ void Engine::RestoreHoles(const float* audio, int32_t n, std::string* text, std:
         from_overlap = true;
       }
     }
-    if (p.empty()) continue;
-    (void)from_overlap;
+    if (!from_overlap) {
+      const double w1 = std::min(n / sr, e + 0.25);
+      const int32_t i0 = static_cast<int32_t>(w0 * sr), i1 = static_cast<int32_t>(w1 * sr);
+      double w = 0.0, gap = 0.0;
+      std::string piece = RunAsrOnce(audio + i0, i1 - i0, std::max(0.5, impl_->opt.asr_lead_pad_sec), 0.3, &w, &times,
+                                     tokens ? &toks : nullptr, &gap);
+      *wall_sec += w;
+      p = Utf8ToU32(piece);
+      if (ShortTextLength(piece) < 2 || p.size() != times.size()) continue;
+    }
     /* where it goes, by time; the window's edges can repeat a neighbour's chars */
     size_t at = 0;
     while (at < char_times->size() && (*char_times)[at] < s) ++at;
