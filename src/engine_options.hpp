@@ -63,12 +63,6 @@ struct EngineOptionsNative {
    * voice turn to another speaker, pieces at least this long (0 = off;
    * docs/COVERAGE.md) */
   double asr_speaker_split_sec{0.0};
-  /* overlap inference for asr_hole_sec: a final longer than this is heard
-   * again in overlapping windows of this length (hop 5/8) and a hole takes
-   * their characters when their mean log-prob is at least
-   * asr_hole_overlap_logprob; else the hole alone is decoded (0 = off) */
-  double asr_hole_overlap_sec{0.0};
-  double asr_hole_overlap_logprob{-0.6};
   /* rescue: audio between two jobs with sound (at least this loud, dBFS, for
    * vad_rescue_sec) the VAD did not take is decoded as a job of its own;
    * 0 = off (docs/COVERAGE.md) */

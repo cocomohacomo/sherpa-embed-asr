@@ -180,8 +180,6 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `asr_redecode_empty` | — | asr_redecode_empty | `false` |
 | `asr_hole_sec` | — | asr_hole_sec | `0.35` |
 | `asr_speaker_split_sec` | — | asr_speaker_split_sec | `0.0` |
-| `asr_hole_overlap_sec` | — | asr_hole_overlap_sec | `0.0` |
-| `asr_hole_overlap_logprob` | — | asr_hole_overlap_logprob | `-0.6` |
 | `vad.rescue_db` | — | vad_rescue_db | `-45.0` |
 | `vad.rescue_sec` | — | vad_rescue_sec | `0.3` |
 | `vad.rescue_snr_db` | — | vad_rescue_snr_db | `12.0` |
