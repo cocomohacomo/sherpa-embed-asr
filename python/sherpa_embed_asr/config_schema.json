@@ -109,6 +109,7 @@
     {"key": "asr_redecode_gap_sec", "json": ["asr_redecode_gap_sec"], "native": "asr_redecode_gap_sec", "default": 1.2, "python": false, "cxx": "asr_redecode_gap_sec", "cxx_type": "double"},
     {"key": "asr_redecode_empty", "json": ["asr_redecode_empty"], "native": "asr_redecode_empty", "default": false, "python": false, "cxx": "asr_redecode_empty", "cxx_type": "bool"},
     {"key": "asr_hole_sec", "json": ["asr_hole_sec"], "native": "asr_hole_sec", "default": 0.35, "python": false, "cxx": "asr_hole_sec", "cxx_type": "double"},
+    {"key": "asr_ctc_model", "json": ["asr_ctc_model"], "native": "asr_ctc_model", "default": "", "python": false, "cxx": "asr_ctc_model", "cxx_type": "string"},
     {"key": "asr_speaker_split_sec", "json": ["asr_speaker_split_sec"], "native": "asr_speaker_split_sec", "default": 0.0, "python": false, "cxx": "asr_speaker_split_sec", "cxx_type": "double"},
     {"key": "vad_rescue_db", "json": ["vad.rescue_db"], "native": "vad_rescue_db", "default": -45.0, "python": false, "cxx": "vad_rescue_db", "cxx_type": "double"},
     {"key": "vad_rescue_sec", "json": ["vad.rescue_sec"], "native": "vad_rescue_sec", "default": 0.3, "python": false, "cxx": "vad_rescue_sec", "cxx_type": "double"},

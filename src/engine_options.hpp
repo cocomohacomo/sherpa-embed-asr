@@ -63,6 +63,10 @@ struct EngineOptionsNative {
    * voice turn to another speaker, pieces at least this long (0 = off;
    * docs/COVERAGE.md) */
   double asr_speaker_split_sec{0.0};
+  /* another ASR model: a NeMo CTC model.onnx (tokens.txt next to it), e.g.
+   * Parakeet TDT-CTC 0.6B ja; empty = the Zipformer transducer. No hotword
+   * biasing (sherpa-onnx CTC search has none). docs/COVERAGE.md §7 */
+  std::string asr_ctc_model{};
   /* rescue: audio between two jobs with sound (at least this loud, dBFS, for
    * vad_rescue_sec) the VAD did not take is decoded as a job of its own;
    * 0 = off (docs/COVERAGE.md) */
