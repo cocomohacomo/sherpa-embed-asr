@@ -2,6 +2,7 @@
  * @file engine_finalize.cpp
  * @brief Engine: utterance decode, speaker labeling and split, final / speaker / turn / relabel events, the finalization queue hooks.
  */
+#include <optional>
 #include "engine_impl.hpp"
 #include "path_util.hpp"
 #include "sherpa_embed_asr/punct_tidy.hpp"
@@ -799,6 +800,9 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   if (ChannelSpeakerJob() && !spk.empty())
     impl_->channel_speakers.AddFinal(spk, job_.offset + speech_t0, job_.offset + speech_t1);
   Emit(ev);
+  /* queued after the final's llm_context record (below): the worker's
+   * llm_update finds the final's id even when it finishes at once */
+  std::optional<CorrectionJob> correction_job;
   if (correction_ && !other_lang && (async_post || correction_->SeibunkaOn() || !tokens->empty())) {
     /* off the ASR path: LFM and the re-decode run on the correction worker */
     CorrectionJob job;
@@ -816,7 +820,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     job.t1_unix = ev.t1_unix;
     job.session_t0 = job_.offset + speech_t0;
     job.session_t1 = job_.offset + speech_t1;
-    correction_->Enqueue(std::move(job));
+    correction_job = std::move(job);
   }
   if (llm) {
     /* python _emit_llm_context: right after its final (same id) */
@@ -903,6 +907,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     StampUnix(&le, job_.offset);
     Emit(le);
   }
+  if (correction_job) correction_->Enqueue(std::move(*correction_job));
 
   if (spk_on) {
     AsrEvent se = ev;

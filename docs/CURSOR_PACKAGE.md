@@ -1,24 +1,16 @@
 # 配布パッケージ作成の指示（Cursor エージェント用、Windows 実機）
 
-この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は main の **0.17.0**。
+この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は main の **0.18.0**。
 
-0.16.0 からの変更（詳細は [DISTRIBUTION.md](DISTRIBUTION.md)「0.17.0 の変更」）:
+0.17.0 からの変更（詳細は [DISTRIBUTION.md](DISTRIBUTION.md)「0.18.0 の変更」）:
 
-- 欠落ガードを既定で有効（途中表示に出ていた句が確定で消える問題。`asr_redecode_gap_sec` = 1.2）
-- 新しいオプション `final_postprocess`（既定 true = 従来どおり。false で FINAL は ASR の文字、後処理は NORMALIZED で届く）
-- ベンチ: 途中の行を発話ごとに持ち確定で置き換える、確定は正文を最大 0.5 秒待つ（チラツキ防止）、行ごとの遅れと中央値のカード、
-  リアルタイムの保存（コピー / TXT / SRT）、文字起こしと音声の保存と「履歴」から開き直す機能
-- 音声があるのに文字起こしされない区間の修正: VAD が前の発話を閉じたとき、同じ受け渡しの中で始まっていた次の発話の頭が、
-  早期確定（長い発話の途中の確定）でどの確定にも入らなくなっていた（受け渡しが大きいほど長く抜ける）。
-  早期確定の切れ目から始まる確定は先頭の句が落ちやすいので、先頭の無音を 1.0 秒にした（`asr_cut_lead_sec`）。会議の CER 12.02 → 11.93%
-- **文字起こしの欠落を起こさない仕組み**（[COVERAGE.md](COVERAGE.md)）: VAD が見逃した音のある区間を独立した確定として拾う（`vad_rescue_db`）、
-  確定の中で音があるのに文字が無い区間を単独で聞き直して入れる（`asr_hole_sec`）。放送音声の詰まった会議で欠落 551 → 424 字。
-  どの段で何を捨てたかを JSONL に書く監査ログ（`audit_log=<path>`）
-- ベンチの配線の修正: 確定文の校正（保存・取り消し・Enter・Esc）が効かず入力欄が閉じなかった、入力欄でスペースが打てなかった、
-  履歴から開いた文字起こしで振り直し・声紋の操作がエンジンの別の結果に効いていた（無効化・拒否。同音異義の選択は保存した文に反映）。
-  ファイル・リアルタイムのタブは画面の幅いっぱい、文字起こしの幅は仕切りのドラッグで変えられる。「話者数の振り直し」は「話者」の欄へ
-- ベンチ: 「発話（話者ごと）」は同じ話者が続く行を無音や長さで区切らずすべて 1 つにまとめる（既定。以前保存した 3 秒 / 60 秒の設定は引き継がない）。
-  文字起こしの行は「▶・時刻・話者・名前」の列と「文字起こし」の列の 2 カラム（文字が左の列の下に回り込まない）
+- **ASR のデコーダを FP32 に**（`decoder-epoch-99-avg-1.onnx`、約 12 MB。INT8 は約 3 MB）。欠落（音があるのに文字が無い）の主因が
+  デコーダの INT8 化だった。エンジン全体で欠落率が全データで減る（放送音声 5.19 → 4.10%、強い雑音 10.66 → 6.42%、合成会議 0.58 → 0.51%）。
+  RTF・メモリはほぼ同じ（Peak RSS +6 MB）。字幕の省いた発声（感動詞・言い直し）も拾うため、字幕比の挿入は増える（[COVERAGE.md](COVERAGE.md) §9）
+- 穴の聞き直しで、既に文字になった語を別の字で入れ直さない（「こじゃんとうまおじゃんとい」の重複）。放送音声 14.59 → 14.32%
+- 新しいオプション `asr_speaker_split_sec`（既定 0 = 無効）: 確定を話者の切り替わり（segmentation-3.0、直前 10 秒を文脈）で分けてデコード
+- 欠落の測定 `benchmark/coverage_bench.py`（データ組ごとの欠落・挿入・置換、欠落事例、RTF、Peak RSS）
+- 修正: `llm_context` で、確定の補正（correction）の `llm_update` が出ないことがあった（補正の処理が確定の記録より先に終わったとき）
 
 前回の実機確認（ブランチ `package-report-20261118-PC21T0075`、0.16.0）の指摘への対応:
 
@@ -33,7 +25,7 @@
 ## Cursor に貼るプロンプト
 
 ```text
-あなたは Windows 実機（D:\DX\sherpa-embed-asr）で sherpa-embed-asr 0.17.0 の配布パッケージを作り、検証して報告するエージェントです。
+あなたは Windows 実機（D:\DX\sherpa-embed-asr）で sherpa-embed-asr 0.18.0 の配布パッケージを作り、検証して報告するエージェントです。
 docs\CURSOR_PACKAGE.md の「手順」を上から順に実行してください。
 
 約束事:
@@ -60,7 +52,7 @@ git checkout main
 git pull --ff-only origin main
 git log --oneline -3                                   # 記録用（報告に先頭の行を書く）
 git status -sb | Select-Object -First 1                 # "## main...origin/main"（遅れ・進みが無い）
-Select-String -Path CMakeLists.txt -Pattern "project\(sherpa_embed_asr VERSION"   # 0.17.0
+Select-String -Path CMakeLists.txt -Pattern "project\(sherpa_embed_asr VERSION"   # 0.18.0
 New-Item -ItemType Directory -Force benchmark_out\package\logs | Out-Null
 $PY = "C:\py311\python.exe"   # 無ければ python
 ```
@@ -86,7 +78,7 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 
 確認: 次のファイルがある。
 
-- `models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01\decoder-epoch-99-avg-1.int8.onnx`（約 3 MB）
+- `models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01\decoder-epoch-99-avg-1.onnx`（約 12 MB、FP32）
 - `models\campplus_split\campplus_trunk.onnx` と `campplus_head.onnx`
 - `models\seibunka\kana_kanji.tsv`（約 10.5 MB。元の表。パッケージにはビルド中に刈り込んだ版が入る）
 
@@ -105,12 +97,12 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 - `optimized: ...encoder-epoch-99-avg-1.int8.onnx.opt`（`warning: encoder not optimized` が出たら報告に書く。パッケージは元のモデルで作られる）
 - `engine smoke: {... "textcore": {"ok": true, ...} ... "seibunka": true ... "ok": true}`（`load_sec` の値も報告に書く。エンジンの起動時間）
   （`textcore.text` が「もう何度も夫婦喧嘩して、どうするんだ。」、`textcore.marked` が「あおぐね、[内輪/うちわ/団扇/other]で。」）
-- `bundle: OK`、版が `0.17.0`
-- `dist\sherpa-embed-asr-0.17.0-windows-x64.zip` と `.sha256` ができる
+- `bundle: OK`、版が `0.18.0`
+- `dist\sherpa-embed-asr-0.18.0-windows-x64.zip` と `.sha256` ができる
 
 報告に書くこと:
 
-- zip の大きさ（`(Get-Item dist\sherpa-embed-asr-0.17.0-windows-x64.zip).Length`）と sha256
+- zip の大きさ（`(Get-Item dist\sherpa-embed-asr-0.18.0-windows-x64.zip).Length`）と sha256
 - 展開前フォルダ `dist\sherpa-embed-asr` の大きさ
 - 前回（0.16.0: zip 235,055,051 bytes、展開前 384,912,884 bytes）と比べる。モデルは同じなので、差はほぼ無いはず（数 MB 以上違えば報告に書く）
 - pip の取得に失敗して手元の wheel で続けた場合は、ログの `pip could not download` の警告を報告に書く
@@ -137,7 +129,7 @@ Test-Path $D\csharp\SherpaEmbedAsr\AsrTextCore.cs
 期待:
 
 - `models\` に分割前の `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` が無く、`campplus_split\` がある
-- ASR のデコーダは `decoder-epoch-99-avg-1.int8.onnx`（fp32 の `decoder-epoch-99-avg-1.onnx` は無い）
+- ASR のデコーダは FP32 の `decoder-epoch-99-avg-1.onnx`（INT8 の `decoder-epoch-99-avg-1.int8.onnx` は無い）。エンコーダ・ジョイナーは INT8
 - `HOMOPHONE.md`・`POSTPROCESS.md`・`MULTILINGUAL.md` が `docs\` にある
 - 英語など他の言語の Zipformer は入っていない（`models\` に `sherpa-onnx-zipformer-en-*` が無い）
 
@@ -148,7 +140,7 @@ Test-Path $D\csharp\SherpaEmbedAsr\AsrTextCore.cs
 ```powershell
 $X = "C:\tmp\sea_pkg_017"
 if (Test-Path $X) { Remove-Item -Recurse -Force $X }
-Expand-Archive dist\sherpa-embed-asr-0.17.0-windows-x64.zip -DestinationPath $X
+Expand-Archive dist\sherpa-embed-asr-0.18.0-windows-x64.zip -DestinationPath $X
 $P = Join-Path $X "sherpa-embed-asr"
 & $P\bin\asr_bundle_check.exe 2>&1 | Tee-Object benchmark_out\package\logs\4.log
 & $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0" 2>&1 |
@@ -322,7 +314,7 @@ cd $P
 
 ブラウザで次を確認し、結果を報告に書く（スクリーンショットは不要。言葉で）。
 
-**0.17.0 の確認** — 前回（0.16.0）は多くを API で確かめた。今回は**ブラウザの画面で**確かめる（画面を開けないときだけ API で代え、その旨を書く）。
+**0.18.0 の確認**（F〜P は 0.17.0 から、Q は 0.18.0 から） — 前々回（0.16.0）は多くを API で確かめた。今回は**ブラウザの画面で**確かめる（画面を開けないときだけ API で代え、その旨を書く）。
 
 F. **途中の行**: リアルタイムタブ（マイク、または下の G の方法）で話すと、話している間の文が点線の枠の行で新しい端に出て、確定するとその位置が確定文に置き換わる。
    途中の文字が一度出てから消えて空白になる瞬間が無いか（あれば、どんなときか書く）
@@ -346,6 +338,8 @@ O. **幅**: ファイル・リアルタイムのタブは画面の幅いっぱ�
    再読み込みしても保たれる。仕切りのダブルクリックで元の幅に戻る。「話者数の振り直し」は右の「話者」の欄にある
 P. **欠落の監査ログ**: M で欠けた区間が見つかったら、同じ録音を `asr_events_jsonl.exe <wav> --options "emit_partials=0;audit_log=C:\tmp\audit.jsonl"` で流し、
    欠けた時刻の前後の行（`job` / `gap` / `drop` / `hole` / `final`）を報告に貼る（どの段で落ちたかがわかる）
+Q. **デコーダ FP32（0.18.0）**: 普段の会議録音（または M と同じ録音）を流し、0.17.0 で欠けていた区間（覚えていれば）に文字が出るか。
+   相づち・感動詞（「えっ」「うん」など）が以前より多く出ることがある（仕様）。明らかに無い言葉が足されていたら、その時刻と文を報告に書く
 K. **話者ごとのまとめ**: 「発話（話者ごと）」で、同じ話者が続く行が、間に長い無音があっても 1 つの発話にまとまる（別の話者が話すと分かれる）。
    「表示と保存」の説明が「同じ話者が続く区間をすべて 1 つにまとめたもの」になっている。「まとめ方を変える」で無音の秒数を入れると、そこで分かれる
 L. **2 カラム表示**: 各行が「▶・時刻・話者・名前」と「文字起こし」の 2 列に分かれ、長い文が折り返しても 2 行目以降が左の列の下に回り込まない（左端がそろう）。
@@ -404,7 +398,7 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
 `docs\real_machine\PACKAGE_<yyyymmdd>_<PC名>.md`:
 
 ```markdown
-# 配布パッケージ作成 <yyyy-mm-dd> <PC名>（0.17.0）
+# 配布パッケージ作成 <yyyy-mm-dd> <PC名>（0.18.0）
 - CPU / RAM / OS:
 - コミット: （git log --oneline -1）
 - sherpa-onnx: （SHERPA_ONNX_ROOT）
@@ -412,10 +406,10 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
 | 手順 | 結果 | 備考（失敗時はエラーの要点とログのパス） |
 |---|---|---|
 | 1 モデル | | int8 デコーダ / campplus_split / kana_kanji の有無 |
-| 2 作成 | | zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、`optimized:` の行、engine smoke の textcore と `load_sec`、bundle check（0.17.0）、子の PowerShell が要ったか、pip を手元の wheel で続けたか |
+| 2 作成 | | zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、`optimized:` の行、engine smoke の textcore と `load_sec`、bundle check（0.18.0。デコーダが FP32 か）、子の PowerShell が要ったか、pip を手元の wheel で続けたか |
 | 3 中身 | | asr_optimize_model.exe があり、エンコーダが最適化版（ハッシュが元と違う）、llama.dll / lfm / 分割前 CAM++ / fp32 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、HOMOPHONE.md と POSTPROCESS.md と AsrTextCore.cs、sherpa_onnx が import できないこと |
 | 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択）、数字（1.5cm・30分）、時刻軸（`[0.0, 20.0]`）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり）、選択の持ち越し、（できれば）英語の振り分け |
-| 5 ベンチ | | F〜P（0.17.0。H は値、M は欠けた区間の時刻と内容、P はその監査ログ）、A〜E（前回までの指摘。B は秒数）と 1〜18 の確認結果（選択肢が出たか・出なかったかも書く）。画面で見たか API で代えたか |
+| 5 ベンチ | | F〜Q（0.18.0。H は値、M は欠けた区間の時刻と内容、P はその監査ログ）、A〜E（前回までの指摘。B は秒数）と 1〜18 の確認結果（選択肢が出たか・出なかったかも書く）。画面で見たか API で代えたか |
 
 気づいたこと:
 ```

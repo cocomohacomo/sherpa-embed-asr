@@ -9,7 +9,7 @@
     {"key": "vad_min_speech_duration", "json": ["vad.min_speech_duration"], "native": "vad_min_speech", "default": 0.1, "cxx": "vad_min_speech", "cxx_type": "float"},
     {"key": "vad_speech_pad_sec", "json": ["vad.speech_pad_sec"], "native": "speech_pad_sec", "default": 0.35, "cxx": "speech_pad_sec", "cxx_type": "double"},
     {"key": "encoder", "json": ["asr.encoder"], "struct": "encoder_path", "default": "encoder-epoch-99-avg-1.int8.onnx"},
-    {"key": "decoder", "json": ["asr.decoder"], "struct": "decoder_path", "default": "decoder-epoch-99-avg-1.int8.onnx"},
+    {"key": "decoder", "json": ["asr.decoder"], "struct": "decoder_path", "default": "decoder-epoch-99-avg-1.onnx"},
     {"key": "joiner", "json": ["asr.joiner"], "struct": "joiner_path", "default": "joiner-epoch-99-avg-1.int8.onnx"},
     {"key": "tokens", "json": ["asr.tokens"], "struct": "tokens_path", "default": "tokens.txt"},
     {"key": "provider", "json": ["provider"], "struct": "provider", "default": "cpu"},

@@ -118,7 +118,7 @@ const std::vector<std::string>& BundleRequiredFiles() {
   static const std::vector<std::string> k = {
       "models/silero_vad.int8.onnx",
       "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/encoder-epoch-99-avg-1.int8.onnx",
-      "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/decoder-epoch-99-avg-1.int8.onnx",
+      "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/decoder-epoch-99-avg-1.onnx",
       "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/joiner-epoch-99-avg-1.int8.onnx",
       "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt",
       /* speaker embedding: the split CAM++ (product default) or the whole model */

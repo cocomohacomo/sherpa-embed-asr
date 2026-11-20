@@ -79,7 +79,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `vad.min_speech_duration` | vad_min_speech_duration | vad_min_speech | `0.1` |
 | `vad.speech_pad_sec` | vad_speech_pad_sec | speech_pad_sec | `0.35` |
 | `asr.encoder` | encoder | AsrConfig.encoder_path | `encoder-epoch-99-avg-1.int8.onnx` |
-| `asr.decoder` | decoder | AsrConfig.decoder_path | `decoder-epoch-99-avg-1.int8.onnx` |
+| `asr.decoder` | decoder | AsrConfig.decoder_path | `decoder-epoch-99-avg-1.onnx` |
 | `asr.joiner` | joiner | AsrConfig.joiner_path | `joiner-epoch-99-avg-1.int8.onnx` |
 | `asr.tokens` | tokens | AsrConfig.tokens_path | `tokens.txt` |
 | `provider` | provider | AsrConfig.provider | `cpu` |

@@ -158,7 +158,7 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   else
     cp "$M/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$OUT/models/"
   fi
-  for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.int8.onnx \
+  for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.onnx \
            joiner-epoch-99-avg-1.int8.onnx tokens.txt README.md; do
     cp "$M/$ASR/$f" "$OUT/models/$ASR/"
   done
