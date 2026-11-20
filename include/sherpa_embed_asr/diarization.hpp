@@ -233,6 +233,10 @@ class OnlineSpeakerClusterer {
   bool LoadModels(std::string* warning);
   bool EmbeddingLoaded() const;
   bool SegmentationLoaded() const { return segmenter_.Loaded(); }
+  /** Where the voice turns to another speaker (segmentation-3.0, one
+   * speaker before and after), snapped to the quietest 20 ms nearby;
+   * pieces at least ``min_piece`` samples. Thread-safe (const). */
+  std::vector<int32_t> SpeakerChanges(const float* audio, int32_t n, int32_t min_piece) const;
 
   virtual void Reset();
   void SetSoftCap(int32_t max_prototypes);

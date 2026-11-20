@@ -58,6 +58,13 @@ class HeadDropTest(unittest.TestCase):
         self.assertIn("研修のため", text)
         self.assertIn("それ以外の皆さん", text)
 
+    def test_speaker_split_keeps_the_text(self) -> None:
+        # asr_speaker_split_sec decodes per speaker piece: the same words come out
+        text = "".join(_texts("asr_speaker_split_sec=1.5"))
+        self.assertIn("研修のため", text)
+        self.assertIn("それ以外の皆さん", text)
+        self.assertEqual(text.count("それ以外"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

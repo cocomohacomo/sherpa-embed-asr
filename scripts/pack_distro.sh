@@ -150,7 +150,7 @@ if [[ "$WITH_MODELS" == 1 ]]; then
     cp "$M/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$OUT/models/"
   fi
   # int8 decoder (default since 0.14: 3 MB instead of 12 MB, CER no worse, docs/DOWNSIZING.md)
-  for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.int8.onnx joiner-epoch-99-avg-1.int8.onnx tokens.txt README.md; do
+  for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.onnx joiner-epoch-99-avg-1.int8.onnx tokens.txt README.md; do
     cp "$M/$ASR/$f" "$OUT/models/$ASR/"
   done
   for f in model.onnx LICENSE README.md; do

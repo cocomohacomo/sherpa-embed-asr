@@ -19,7 +19,7 @@ MANIFEST = "sherpa_embed_asr_manifest.json"
 REQUIRED_FILES = (
     "models/silero_vad.int8.onnx",
     "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/encoder-epoch-99-avg-1.int8.onnx",
-    "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/decoder-epoch-99-avg-1.int8.onnx",
+    "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/decoder-epoch-99-avg-1.onnx",
     "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/joiner-epoch-99-avg-1.int8.onnx",
     "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt",
     # speaker embedding: the split CAM++ (C++ default) or the whole model ("a|b": either)

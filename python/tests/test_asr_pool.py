@@ -28,7 +28,11 @@ def _events(options: str, diarization: bool) -> list[str]:
     out = subprocess.run(cmd, cwd=REPO, env=subprocess_env(), capture_output=True, text=True,
                          encoding="utf-8", timeout=600, check=True)
     # llm_context (schema /2) carries the final's wall-clock time: differs between runs
-    return [re.sub(r'\\*"t[01]_unix\\*":[-0-9.e+]+,?', "", line) for line in out.stdout.splitlines() if line.strip()]
+    lines = [re.sub(r'\\*"t[01]_unix\\*":[-0-9.e+]+,?', "", line) for line in out.stdout.splitlines() if line.strip()]
+    # corrections come from the text worker, asynchronously to the ASR path under
+    # test: their place in the stream depends on timing, so they are compared as a set
+    asyncs = [x for x in lines if '"type":"correction"' in x or '\\"kind\\":\\"correction\\"' in x]
+    return [x for x in lines if x not in asyncs] + sorted(asyncs)
 
 
 @unittest.skipUnless(BIN is not None and has_sherpa() and ASR.is_file(),

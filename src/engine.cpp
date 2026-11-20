@@ -409,14 +409,15 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       async_ ? pool_size_ : 0, 32,
       [this](PreDecode& p) {
         p.whole.text = RunAsr(p.audio->data(), static_cast<int32_t>(p.audio->size()), &p.whole.wall, &p.whole.times,
-                              WantTokens() ? &p.whole.tokens : nullptr, false, &p.whole.lang, p.cut_start);
+                              WantTokens() ? &p.whole.tokens : nullptr, false, &p.whole.lang, p.cut_start,
+                              p.before.get());
       },
       [this](FinalJob& job) {
         auto lock = WorkLock();
         job_.offset = job.time_offset;
         job_.channel = job.channel;
         FinalizeAudio(*job.audio, job.audio_t0, job.speech_t0, job.speech_t1, job.cut_end, job.pre.get(),
-                      job.cut_start);
+                      job.cut_start, job.before.get());
       });
   /* Relative paths resolve against the install root, not the host cwd. */
   impl_->root = DiscoverInstallRoot(impl_->opt.root);

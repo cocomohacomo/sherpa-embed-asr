@@ -124,7 +124,7 @@ if (-not $NoModels) {
     if (-not (Test-Path (Join-Path $M "campplus_split\campplus_trunk.onnx"))) {
         Copy-Item "$M\3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$Out\models\"
     }
-    foreach ($f in @("encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.int8.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt", "README.md")) {
+    foreach ($f in @("encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt", "README.md")) {
         Copy-Item "$M\$Asr\$f" "$Out\models\$Asr\"
     }
     foreach ($f in @("model.onnx", "LICENSE", "README.md")) { Copy-Item "$M\$Seg\$f" "$Out\models\$Seg\" }

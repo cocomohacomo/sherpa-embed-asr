@@ -2,6 +2,7 @@
  * @file engine_finalize.cpp
  * @brief Engine: utterance decode, speaker labeling and split, final / speaker / turn / relabel events, the finalization queue hooks.
  */
+#include <optional>
 #include "engine_impl.hpp"
 #include "path_util.hpp"
 #include "sherpa_embed_asr/punct_tidy.hpp"
@@ -10,6 +11,13 @@ namespace sherpa_embed_asr {
 
 namespace {
 /* RMS of the loudest 20 ms frame (is there sound at all) */
+thread_local bool tl_speaker_piece = false;
+struct FinalContext {
+  const float* audio = nullptr;
+  int32_t n = 0;
+  const std::vector<float>* before = nullptr;
+};
+thread_local FinalContext tl_job; /* the final being finalized on this thread */
 thread_local bool tl_partial_decode = false; /* audit_log: partial decodes are not logged */
 double LoudestFrameRms(const float* audio, int32_t n) {
   const int32_t fr = static_cast<int32_t>(0.02 * kSampleRate);
@@ -21,13 +29,27 @@ double LoudestFrameRms(const float* audio, int32_t n) {
   }
   return std::sqrt(best);
 }
+/* longest common subsequence of two short strings */
+size_t LcsLength(const std::u32string& a, const std::u32string& b) {
+  std::vector<size_t> row(b.size() + 1, 0);
+  for (char32_t ca : a) {
+    size_t diag = 0;
+    for (size_t j = 1; j <= b.size(); ++j) {
+      const size_t up = row[j];
+      row[j] = ca == b[j - 1] ? diag + 1 : std::max(row[j], row[j - 1]);
+      diag = up;
+    }
+  }
+  return row[b.size()];
+}
 }  // namespace
 
 std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
                            std::vector<float>* char_times, std::vector<AsrToken>* tokens, bool partial,
-                           std::string* lang, bool cut_start) {
+                           std::string* lang, bool cut_start, const std::vector<float>* before) {
   if (lang) lang->clear();
   tl_partial_decode = partial;
+  if (!before && audio == tl_job.audio && n == tl_job.n) before = tl_job.before;
   /* a final that starts at a commit cut, in speech: more silence in front
    * (the decoder drops a first phrase that starts at once; docs/CER_TARGET.md) */
   const double lead = std::max(std::max(0.0, impl_->opt.asr_lead_pad_sec),
@@ -41,6 +63,49 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
     const auto& L = impl_->langs[static_cast<size_t>(sticky)];
     if (lang) *lang = L.lang;
     return RunAsrOnce(audio, n, lead, 0.0, wall_sec, char_times, tokens, &gap, &first, &mean_lp, L.rec.get());
+  }
+  /* two speakers in one final: the decoder follows one voice and drops the
+   * other's phrase; each speaker's piece is decoded on its own (COVERAGE.md) */
+  const double split_sec = impl_->opt.asr_speaker_split_sec;
+  if (!partial && !tl_speaker_piece && split_sec > 0.0 && diarizer_ && diarizer_->SegmentationLoaded() &&
+      n >= static_cast<int32_t>(2 * split_sec * kSampleRate)) {
+    /* heard with the voice before the final as context: a final's own few
+     * seconds rarely show the change (the segmentation model needs context) */
+    std::vector<int32_t> cuts;
+    const int32_t min_piece = static_cast<int32_t>(split_sec * kSampleRate);
+    if (before && !before->empty()) {
+      std::vector<float> ctx(*before);
+      const int32_t off = static_cast<int32_t>(ctx.size());
+      ctx.insert(ctx.end(), audio, audio + n);
+      for (int32_t c : diarizer_->SpeakerChanges(ctx.data(), static_cast<int32_t>(ctx.size()), 1))
+        if (c - off >= min_piece && n - (c - off) >= min_piece && (cuts.empty() || c - off - cuts.back() >= min_piece))
+          cuts.push_back(c - off);
+    } else {
+      cuts = diarizer_->SpeakerChanges(audio, n, min_piece);
+    }
+    if (!cuts.empty()) {
+      ++stats_speaker_splits_;
+      std::string all;
+      std::vector<int32_t> bounds{0};
+      bounds.insert(bounds.end(), cuts.begin(), cuts.end());
+      bounds.push_back(n);
+      tl_speaker_piece = true;
+      for (size_t i = 0; i + 1 < bounds.size(); ++i) {
+        const int32_t a = bounds[i], b = bounds[i + 1];
+        std::vector<float> t;
+        std::vector<AsrToken> k;
+        std::string l;
+        std::string piece = RunAsr(audio + a, b - a, wall_sec, char_times ? &t : nullptr, tokens ? &k : nullptr,
+                                   false, i == 0 ? lang : &l, i == 0 ? cut_start : true);
+        const float off = static_cast<float>(a) / static_cast<float>(kSampleRate);
+        if (char_times) for (float x : t) char_times->push_back(x + off);
+        if (tokens) for (AsrToken& x : k) { x.t += off; tokens->push_back(std::move(x)); }
+        all += piece;
+      }
+      tl_speaker_piece = false;
+      if (Auditing()) Audit("speaker_split", "\"pieces\":" + std::to_string(bounds.size() - 1));
+      return all;
+    }
   }
   std::string text = RunAsrOnce(audio, n, lead, tail, wall_sec, char_times, tokens, &gap, &first, &mean_lp);
   if (!partial && !impl_->langs.empty()) {
@@ -170,6 +235,11 @@ void Engine::RestoreHoles(const float* audio, int32_t n, std::string* text, std:
       const size_t lo = at > 8 ? at - 8 : 0;
       const std::u32string near = chars.substr(lo, std::min<size_t>(chars.size() - lo, at - lo + 8));
       if (ins.size() <= 3 && near.find(ins) != std::u32string::npos) continue;
+      /* the same words read again (the char times missed them: こじゃんと
+       * heard as おじゃんと next to it): most of it is already beside it */
+      const size_t wlo = at > ins.size() + 4 ? at - ins.size() - 4 : 0;
+      const size_t whi = std::min(chars.size(), at + ins.size() + 4);
+      if (LcsLength(ins, chars.substr(wlo, whi - wlo)) * 10 >= ins.size() * 6) continue;
     }
     std::vector<float> ins_t(times.begin() + static_cast<std::ptrdiff_t>(cut_l),
                              times.begin() + static_cast<std::ptrdiff_t>(p.size() - cut_r));
@@ -730,6 +800,9 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   if (ChannelSpeakerJob() && !spk.empty())
     impl_->channel_speakers.AddFinal(spk, job_.offset + speech_t0, job_.offset + speech_t1);
   Emit(ev);
+  /* queued after the final's llm_context record (below): the worker's
+   * llm_update finds the final's id even when it finishes at once */
+  std::optional<CorrectionJob> correction_job;
   if (correction_ && !other_lang && (async_post || correction_->SeibunkaOn() || !tokens->empty())) {
     /* off the ASR path: LFM and the re-decode run on the correction worker */
     CorrectionJob job;
@@ -747,7 +820,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     job.t1_unix = ev.t1_unix;
     job.session_t0 = job_.offset + speech_t0;
     job.session_t1 = job_.offset + speech_t1;
-    correction_->Enqueue(std::move(job));
+    correction_job = std::move(job);
   }
   if (llm) {
     /* python _emit_llm_context: right after its final (same id) */
@@ -834,6 +907,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     StampUnix(&le, job_.offset);
     Emit(le);
   }
+  if (correction_job) correction_->Enqueue(std::move(*correction_job));
 
   if (spk_on) {
     AsrEvent se = ev;
@@ -876,8 +950,14 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
 }
 
 void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, double speech_t0,
-                           double speech_t1, bool cut_end, PreDecode* pre, bool cut_start) {
+                           double speech_t1, bool cut_end, PreDecode* pre, bool cut_start,
+                           const std::vector<float>* before) {
   if (audio.empty()) return;
+  /* a decode of this whole job further down (EmitFinal) finds its context */
+  struct JobGuard {
+    explicit JobGuard(FinalContext c) { tl_job = c; }
+    ~JobGuard() { tl_job = {}; }
+  } job_guard({audio.data(), static_cast<int32_t>(audio.size()), before});
   const double sr = kSampleRate;
   /* input_mode=separate: the speaker is the channel, no diarization */
   OnlineSpeakerClusterer* dia = ChannelSpeakerJob() ? nullptr : diarizer_.get();
@@ -908,10 +988,10 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   const bool want_parallel =
       !pre && dia && impl_->opt.segment_decode && impl_->opt.diar_asr_parallel;
   if (want_parallel) {
-    asr_thread = std::thread([this, &audio, n, &whole, &asr_err, cut_start] {
+    asr_thread = std::thread([this, &audio, n, &whole, &asr_err, cut_start, before] {
       try {
         whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
-                            WantTokens() ? &whole.tokens : nullptr, false, &whole.lang, cut_start);
+                            WantTokens() ? &whole.tokens : nullptr, false, &whole.lang, cut_start, before);
       } catch (...) {
         asr_err = std::current_exception();
       }
@@ -968,7 +1048,7 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   if (use_whole) {
     if (!have_whole) {
       whole.text = RunAsr(audio.data(), n, &whole.wall, &whole.times,
-                          WantTokens() ? &whole.tokens : nullptr, false, &whole.lang, cut_start);
+                          WantTokens() ? &whole.tokens : nullptr, false, &whole.lang, cut_start, before);
     }
     if (pieces.size() == 1) {
       /* python: segment_future covers the one piece that spans the job. */
