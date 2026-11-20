@@ -436,11 +436,6 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   impl_->joiner = config.joiner_path ? R(config.joiner_path)
                                      : JoinPath(impl_->model_dir, SchemaDefault("joiner"));
   impl_->tokens = config.tokens_path ? R(config.tokens_path) : JoinPath(impl_->model_dir, SchemaDefault("tokens"));
-  if (!impl_->opt.asr_ctc_model.empty()) {
-    impl_->opt.asr_ctc_model = R(impl_->opt.asr_ctc_model);
-    impl_->tokens = JoinPath(FsPath(impl_->opt.asr_ctc_model).parent_path().string(), "tokens.txt");
-    impl_->encoder = impl_->decoder = impl_->joiner = impl_->opt.asr_ctc_model;
-  }
   impl_->provider = (config.provider && config.provider[0] != '\0') ? config.provider : kDefaultProvider;
   impl_->rtf_warn = config.rtf_warn_threshold > 0.f ? config.rtf_warn_threshold : 1.2f;
   const float max_speech = config.max_speech_sec > 0.f ? config.max_speech_sec : 20.f;

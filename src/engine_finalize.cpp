@@ -539,19 +539,13 @@ const SherpaOnnxOfflineRecognizer* Engine::Impl::CreateAsr(const std::string& pr
   memset(&c, 0, sizeof(c));
   const std::string enc = NativeModelPath(encoder), dec = NativeModelPath(decoder),
                     joi = NativeModelPath(joiner), tok = NativeModelPath(tokens);
-  const bool ctc = !opt.asr_ctc_model.empty();
-  if (ctc) {
-    c.model_config.nemo_ctc.model = enc.c_str();
-  } else {
-    c.model_config.transducer.encoder = enc.c_str();
-    c.model_config.transducer.decoder = dec.c_str();
-    c.model_config.transducer.joiner = joi.c_str();
-  }
+  c.model_config.transducer.encoder = enc.c_str();
+  c.model_config.transducer.decoder = dec.c_str();
+  c.model_config.transducer.joiner = joi.c_str();
   c.model_config.tokens = tok.c_str();
   /* Given, sherpa-onnx does not open the 155 MB encoder an extra time to read
    * the model type from its metadata: recognizer creation 2.3-3.0 s -> 1.1 s. */
-  c.model_config.model_type = ctc ? "nemo_ctc" : "transducer";
-  if (ctc) beam = false; /* CTC: greedy only, no hotwords */
+  c.model_config.model_type = "transducer";
   c.model_config.num_threads = asr_threads;
   c.model_config.debug = asr_debug ? 1 : 0;
   c.model_config.provider = provider_name.c_str();
@@ -566,7 +560,7 @@ const SherpaOnnxOfflineRecognizer* Engine::Impl::CreateAsr(const std::string& pr
 }
 
 const SherpaOnnxOfflineRecognizer* Engine::Impl::VerifyRecognizer() {
-  if (!verify_wanted || !opt.asr_ctc_model.empty()) return nullptr;
+  if (!verify_wanted) return nullptr;
   std::call_once(verify_once, [this] {
     /* the re-decode recognizer: same model, beam search for hotwords, 1 thread
      * (~246 MB). Measured against sharing the engine's recognizer (beam
