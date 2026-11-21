@@ -19,6 +19,8 @@ Selectors (``--selector``):
   (e.g. LiquidAI/LFM2.5-230M-ONNX model_q4.onnx) through onnxruntime,
   prefill only with empty caches; tokenizer.json is looked up next to the
   model or one directory up.
+* ``hf:<model dir or Hub id>`` — the same log-likelihood with Hugging Face
+  transformers on the CPU (FP32), for models with no GGUF yet (screening).
 * ``kev:<server URL>`` — a running Kev server (TypeSafe System One API,
   POST /v1/systemone) asked a ``choice`` question; needs the Kev repository
   and its weights, which this script does not install.
@@ -132,6 +134,37 @@ class LfmSelector:
         return list(p / p.sum())
 
 
+class HfSelector:
+    """Sentence log-likelihood with transformers (CPU, FP32): screening of a model before a GGUF exists."""
+
+    def __init__(self, model: str, threads: int) -> None:
+        import torch
+        from transformers import AutoModelForCausalLM, AutoTokenizer
+
+        torch.set_num_threads(max(1, threads))
+        self.torch = torch
+        self.tok = AutoTokenizer.from_pretrained(model)
+        self.model = AutoModelForCausalLM.from_pretrained(model, torch_dtype=torch.float32).eval()
+        self.bos = [self.tok.bos_token_id] if self.tok.bos_token_id is not None else []
+        self.name = f"hf:{model}"
+
+    def _loglik(self, text: str) -> float:
+        toks = self.tok(text, add_special_tokens=False)["input_ids"]
+        ids = self.bos + toks
+        start = len(self.bos)
+        if not self.bos:  # no BOS: the first token is not scored
+            start = 1
+        with self.torch.no_grad():
+            logits = self.model(self.torch.tensor([ids])).logits[0].double()
+        lp = self.torch.log_softmax(logits, dim=-1)
+        return float(sum(lp[k - 1, ids[k]] for k in range(start, len(ids))))
+
+    def choose(self, left: str, right: str, options: list[str]) -> list[float]:
+        ll = np.array([self._loglik(left + o + right) for o in options])
+        p = np.exp(ll - ll.max())
+        return list(p / p.sum())
+
+
 class OnnxSelector:
     """Prefill-only LFM2 scoring on onnxruntime (no KV-cache loop, no server)."""
 
@@ -196,7 +229,7 @@ class KevSelector:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--tag", default="jvnv")
-    ap.add_argument("--selector", required=True, help="lfm:<gguf> | onnx:<model.onnx> | kev:<url>")
+    ap.add_argument("--selector", required=True, help="lfm:<gguf> | hf:<model> | onnx:<model.onnx> | kev:<url>")
     ap.add_argument("--threads", type=int, default=1)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--out", type=Path, default=None)
@@ -205,7 +238,7 @@ def main() -> int:
     if a.limit:
         items = items[: a.limit]
     kind, _, arg = a.selector.partition(":")
-    sel = {"lfm": LfmSelector, "onnx": OnnxSelector}[kind](arg, a.threads) if kind != "kev" else KevSelector(arg)
+    sel = {"lfm": LfmSelector, "hf": HfSelector, "onnx": OnnxSelector}[kind](arg, a.threads) if kind != "kev" else KevSelector(arg)
     res = {"pair": [0, 0], "four": [0, 0]}
     brier = {"pair": 0.0, "four": 0.0}
     t0 = time.perf_counter()
