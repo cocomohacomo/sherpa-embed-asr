@@ -44,7 +44,15 @@ python scripts/convert_llmjp_gguf.py <llm-jp/llm-jp-3-150m の取得先> models/
 # エンジン: correction_lm=lfm;correction_model=models/lfm/llm-jp-3-150m-Q8_0.gguf
 ```
 
-## 4. 結論
+## 4. 結論（0.19.0 で採用）
+
+**0.19.0 から既定**: `correction_lm=llm`、`correction_model=models/llm/llm-jp-3-150m-Q8_0.gguf`。配布パッケージに
+llama.cpp / ggml と llm-jp-3-150m を同梱する（`pack_distro.sh --no-llm` / `pack_distro.ps1 -NoLlm` で外せる。Windows の
+llama.cpp は `scripts/windows/build_llama_sdk.ps1` がタグ b11998 をソースから MSVC でビルドする）。モデルは
+`python scripts/fetch_text_assets.py --only llm` が Hugging Face から取って変換する（numpy と gguf が要る。出力は毎回同じ、
+sha256 の先頭 `d2ee7869ad6116f5`）。llama.cpp がない・モデルが無いときは文字 n-gram の補正に切り替わる。
+
+
 
 - **llm-jp-3-150m が最有力**: Apache-2.0、LFM より小さく（164 / 192 MB）速い（判断 2 倍、補正の CPU −23%、RSS −69 MB）。
   精度は同等: 候補選択は 4 択で上、2 択で 1 件下。エンジンの補正は JVNV で LFM がやや上（12.10 / 12.25%）、

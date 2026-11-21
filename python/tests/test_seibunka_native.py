@@ -115,7 +115,7 @@ class SeibunkaNativeTests(unittest.TestCase):
         finals, normalized, st, _ = self._run("seibunka_lm=")
         if not st.get("seibunka_active"):
             self.skipTest("library built without llama.cpp")
-        self.assertEqual(st.get("seibunka_scorer"), "lfm")
+        self.assertEqual(st.get("seibunka_scorer"), "llm")
         self.assertEqual(len(normalized), len(finals))
 
     @unittest.skipUnless(TABLE.is_file(), "kana_kanji.tsv required")

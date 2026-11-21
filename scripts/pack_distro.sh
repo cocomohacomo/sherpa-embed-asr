@@ -2,17 +2,17 @@
 # Build a self-contained, offline distribution of the C ABI library.
 #
 #   SHERPA_ONNX_ROOT=<sherpa-onnx with include/ + lib/> \
-#     ./scripts/pack_distro.sh [--no-models] [--no-runtime] [--no-fetch] [--with-lfm] [--out DIR]
+#     ./scripts/pack_distro.sh [--no-models] [--no-runtime] [--no-fetch] [--no-llm] [--with-lfm] [--out DIR]
 #
-# Standalone by default: models (ASR, VAD, diarization, the kana-kanji table of 正文化 and, with
-# llama.cpp, LFM2.5-230M-ja for the opt-in correction) are collected (scripts/fetch_models.sh /
+# Standalone by default: models (ASR, VAD, diarization, the kana-kanji table of 正文化 and
+# llm-jp-3-150m, the LLM of the context correction) are collected (scripts/fetch_models.sh /
 # fetch_text_assets.py when missing) and bundled. 正文化 itself scores with the character n-gram
 # in configs/ (no llama.cpp needed, docs/SEIBUNKA_TINY.md),
 # and a relocatable CPython (python-build-standalone) with the benchmark app's dependencies goes
 # to runtime/ so ./asr-bench.sh starts the browser UI without a system Python.
-# --with-lfm: also llama.cpp (LLAMA_CPP_ROOT, default .cache/llama_sdk) and LFM2.5-230M-ja (+190 MB) for the
-# opt-in LFM scorer. Without it (default) the package has neither: 正文化 and the light correction use the
-# n-gram / ranker in configs/, which is the product default anyway (docs/LIGHT_CORRECTION.md).
+# llama.cpp (LLAMA_CPP_ROOT, default .cache/llama_sdk) and llm-jp-3-150m (Apache-2.0, 164 MB) are in by default:
+# the context correction scores with it (correction_lm=llm, docs/LFM_ALTERNATIVES.md). --no-llm leaves both out
+# (the correction then uses the n-gram, docs/LIGHT_CORRECTION.md). --with-lfm adds LFM2.5-230M-ja (LFM Open License).
 # PACK_CMAKE_ARGS: extra cmake configure arguments.
 #
 # System libraries the package uses: glibc / libstdc++ and OpenSSL 3 libcrypto (libcrypto.so.3,
@@ -42,6 +42,7 @@ WITH_MODELS=1
 WITH_RUNTIME=1
 FETCH=1
 WITH_LFM=0
+WITH_LLM=1
 PY_STANDALONE_URL="${ASR_PY_STANDALONE_URL:-https://github.com/astral-sh/python-build-standalone/releases/download/20241016/cpython-3.11.10+20241016-$(uname -m)-unknown-linux-gnu-install_only_stripped.tar.gz}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -49,6 +50,7 @@ while [[ $# -gt 0 ]]; do
     --no-runtime) WITH_RUNTIME=0 ;;
     --no-fetch) FETCH=0 ;;
     --with-lfm) WITH_LFM=1 ;;
+    --no-llm) WITH_LLM=0 ;;
     --out) OUT="$2"; shift ;;
     *) echo "unknown arg $1" >&2; exit 2 ;;
   esac
@@ -59,7 +61,7 @@ if [[ -z "${SHERPA_ONNX_ROOT:-}" ]]; then
   exit 2
 fi
 
-if [[ "$WITH_LFM" == 1 ]]; then
+if [[ "$WITH_LLM" == 1 || "$WITH_LFM" == 1 ]]; then
   if [[ -z "${LLAMA_CPP_ROOT:-}" && -f "$ROOT/.cache/llama_sdk/include/llama.h" ]]; then
     LLAMA_CPP_ROOT="$ROOT/.cache/llama_sdk"
   fi
@@ -72,7 +74,9 @@ BUILD="$ROOT/build-dist"
 cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DLLAMA_CPP_ROOT="${LLAMA_CPP_ROOT:-}" ${PACK_CMAKE_ARGS:-} >/dev/null
 HAS_LLAMA=0
 [[ -n "${LLAMA_CPP_ROOT:-}" && -f "$LLAMA_CPP_ROOT/include/llama.h" ]] && HAS_LLAMA=1
-[[ "$HAS_LLAMA" == 1 || "$WITH_LFM" == 0 ]] || echo "note: --with-lfm but no llama.cpp (LLAMA_CPP_ROOT) — the LFM scorer stays off" >&2
+if [[ "$HAS_LLAMA" == 0 && ( "$WITH_LLM" == 1 || "$WITH_LFM" == 1 ) ]]; then
+  echo "warning: no llama.cpp (LLAMA_CPP_ROOT) — no LLM in the package; the correction uses the n-gram" >&2
+fi
 # The encrypted voiceprint store needs OpenSSL libcrypto (Windows uses CNG / DPAPI).
 if ! grep -q '^OPENSSL_CRYPTO_LIBRARY:FILEPATH=/' "$BUILD/CMakeCache.txt"; then
   if [[ "${PACK_ALLOW_NO_CRYPTO:-0}" == 1 ]]; then
@@ -138,7 +142,10 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   if [[ "$FETCH" == 1 ]]; then
     [[ -f "$M/$ASR/tokens.txt" && -f "$M/silero_vad.int8.onnx" ]] || "$ROOT/scripts/fetch_models.sh"
     python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M" --only seibunka
-    if [[ "$HAS_LLAMA" == 1 ]]; then
+    if [[ "$HAS_LLAMA" == 1 && "$WITH_LLM" == 1 ]]; then
+      python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M" --only llm
+    fi
+    if [[ "$HAS_LLAMA" == 1 && "$WITH_LFM" == 1 ]]; then
       python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M" --only lfm
     fi
   fi
@@ -170,8 +177,18 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   else
     echo "warning: kana-kanji table missing (python3 scripts/fetch_text_assets.py --only seibunka) — 正文化 off in the package" >&2
   fi
-  # Context correction (opt-in, llama.cpp): vocabulary-pruned LFM2.5-230M.
-  if [[ "$HAS_LLAMA" == 1 && -f "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" ]]; then
+  # Context correction (default, llama.cpp): llm-jp-3-150m Q8_0 (scripts/convert_llmjp_gguf.py).
+  if [[ "$HAS_LLAMA" == 1 && "$WITH_LLM" == 1 ]]; then
+    if [[ -f "$M/llm/llm-jp-3-150m-Q8_0.gguf" ]]; then
+      mkdir -p "$OUT/models/llm"
+      cp "$M/llm/llm-jp-3-150m-Q8_0.gguf" "$OUT/models/llm/"
+    else
+      echo "warning: llm-jp-3-150m missing (python3 scripts/fetch_text_assets.py --only llm) — the correction uses the n-gram" >&2
+    fi
+  fi
+  [[ -f "$OUT/models/llm/llm-jp-3-150m-Q8_0.gguf" ]] || rm -f "$OUT/licenses/llm-jp-3-150m.NOTICE.txt" "$OUT/licenses/Apache-2.0.txt"
+  # LFM2.5-230M (--with-lfm): correction_lm=llm;correction_model=models/lfm/LFM2.5-230M-ja-Q8_0.gguf
+  if [[ "$HAS_LLAMA" == 1 && "$WITH_LFM" == 1 && -f "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" ]]; then
     mkdir -p "$OUT/models/lfm"
     cp "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" "$OUT/models/lfm/"
     if [[ -f "$M/lfm/LICENSE" ]]; then
@@ -181,6 +198,11 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   fi
 fi
 
+# without llama.cpp: no llama.cpp / ggml / libgomp notices
+if [[ "$HAS_LLAMA" == 0 ]]; then
+  rm -f "$OUT/licenses/llama_cpp_ggml.LICENSE.txt" "$OUT/licenses/libgomp.NOTICE.txt" "$OUT/licenses/GPL-3.0.txt" \
+        "$OUT/licenses/GCC_RUNTIME_LIBRARY_EXCEPTION-3.1.txt" "$OUT/licenses/llm-jp-3-150m.NOTICE.txt" "$OUT/licenses/Apache-2.0.txt"
+fi
 # GCC OpenMP runtime used by ggml (not on every minimal system); GPL with the runtime exception.
 if [[ -f "$OUT/lib/libggml-base.so.0" ]]; then
   GOMP="$(ldd "$OUT/lib/libggml-base.so.0" 2>/dev/null | awk '/libgomp/ {print $3}')"

@@ -224,7 +224,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `llm.context` | llm_context | llm_context | `false` |
 | `llm.low_logprob` | llm_context_low_logprob | llm_low_logprob | `-0.5` |
 | `correction.suggest` | — | correction_suggest | `true` |
-| `correction.model` | — | correction_model | `models/lfm/LFM2.5-230M-ja-Q8_0.gguf` |
+| `correction.model` | — | correction_model | `models/llm/llm-jp-3-150m-Q8_0.gguf` |
 | `correction.auto_prob` | — | correction_auto_prob | `0.9` |
 | `correction.suggest_prob` | — | correction_suggest_prob | `0.1` |
 | `correction.lm_surprisal` | — | correction_lm_surprisal | `10.5` |
@@ -269,7 +269,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `input.auto_array` | — | input_auto_array | `true` |
 | `input.channel_speakers` | — | channel_speakers | `""` |
 | `audio.notch` | — | audio_notch | `false` |
-| `correction.lm` | — | correction_lm | `ngram` |
+| `correction.lm` | — | correction_lm | `llm` |
 | `correction.ngram_surprisal` | — | correction_ngram_surprisal | `11.0` |
 | `correction.redecode_span` | — | correction_redecode_span | `false` |
 | `correction.span_context` | — | correction_span_context | `1` |

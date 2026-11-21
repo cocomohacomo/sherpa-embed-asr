@@ -1,5 +1,18 @@
 # 配布セット（Distribution package）
 
+## 0.19.0 の変更（0.18.0 から）
+
+- **文脈補正の既定を LLM 版に**（`correction_lm=llm`、`correction_model=models/llm/llm-jp-3-150m-Q8_0.gguf`）。採点モデルは
+  llm-jp-3-150m（LLM-jp・国立情報学研究所、Apache-2.0）を GGUF Q8_0 にしたもの（164 MB）。n-gram 版より補正で直った発話が多い
+  （JVNV 150 + ReazonSpeech 100 で 5 → 13、悪化 0。補正の CPU RTF 0.005 → 0.07〜0.08。[LFM_ALTERNATIVES.md](LFM_ALTERNATIVES.md)）
+- 配布パッケージに llama.cpp / ggml と llm-jp-3-150m を**標準で同梱**（`pack_distro.sh --no-llm` / `pack_distro.ps1 -NoLlm` で外す）。
+  ライセンス表記: `llm-jp-3-150m.NOTICE.txt`、`Apache-2.0.txt`、`llama_cpp_ggml.LICENSE.txt`（Linux は libgomp の表記も）
+- `scripts/convert_llmjp_gguf.py`（numpy と gguf だけで GGUF を作る。トークナイザは llama.cpp の UGM）、
+  `fetch_text_assets.py --only llm`（取得と変換）、`scripts/windows/build_llama_sdk.ps1`（llama.cpp b11998 を MSVC でビルド）
+- llama.cpp のないビルドやモデルが無いときは、補正は文字 n-gram 版に自動で切り替わる
+  （`correction_lm` / `correction_model` を明示したときだけ `correction_llm_unavailable` を警告）
+- 状態の `correction_scorer` / `seibunka_scorer` の値: `"lfm"` → `"llm"`（`correction_lm=lfm` は `llm` と同じ意味で受け付ける）
+
 ## 0.18.0 の変更（0.17.0 から）
 
 - **ASR のデコーダを FP32 に**（`decoder-epoch-99-avg-1.onnx`、約 12 MB。INT8 は約 3 MB）。欠落（音があるのに文字が無い）の主因が

@@ -1,11 +1,12 @@
 ﻿# Build a self-contained, offline Windows distribution of the C ABI library.
 #
-#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-WithLfm [-LlamaCppRoot C:\llama.cpp]] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
-# -WithLfm: also llama.cpp and LFM2.5-230M-ja (+190 MB) for the opt-in LFM scorer; without it (default)
-# neither is packed (正文化 and the light correction use the n-gram / ranker in configs\).
+#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-LlamaCppRoot C:\llama.cpp] [-NoLlm] [-WithLfm] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
+# llama.cpp and llm-jp-3-150m (Apache-2.0, 164 MB) are packed by default: the context correction scores
+# with it (correction_lm=llm, docs/LFM_ALTERNATIVES.md). -NoLlm leaves both out (the correction then uses
+# the n-gram). -WithLfm also packs LFM2.5-230M-ja (LFM Open License: commercial-use conditions).
 #
 # -LlamaCppRoot: llama.cpp with include\llama.h + lib\llama.lib and bin\llama.dll / ggml*.dll
-# (default $env:LLAMA_CPP_ROOT): only the opt-in LFM correction needs it. 正文化 (default on)
+# (default $env:LLAMA_CPP_ROOT, else .cache\llama_sdk, built by build_llama_sdk.ps1 when missing). 正文化 (default on)
 # scores with the character n-gram in configs\ and needs the Mozc-derived kana-kanji table;
 # scripts\fetch_text_assets.py collects it (and LFM2.5-230M-ja with llama.cpp) into models\
 # when missing (-NoFetch skips that).
@@ -28,6 +29,7 @@ param(
     [string]$SherpaOnnxRoot = "",
     [string]$LlamaCppRoot = "",
     [switch]$WithLfm,
+    [switch]$NoLlm,
     [switch]$NoFetch,
     # no network for pip: the wheels already in .cache\python-embed\wheelhouse
     # (tried by itself when the download fails, e.g. a host Python without SSL)
@@ -71,9 +73,15 @@ if (Test-Path $cacheFile) {
 }
 # VS multi-config: pass -A x64 so platform matches a prior cache (or wipe).
 if (-not $LlamaCppRoot) { $LlamaCppRoot = $env:LLAMA_CPP_ROOT }
-if (-not $WithLfm) { $LlamaCppRoot = "" }  # default: no llama.cpp / ggml DLLs, no LFM model
+if (-not $LlamaCppRoot) { $LlamaCppRoot = Join-Path $Root ".cache\llama_sdk" }
+if ($NoLlm -and -not $WithLfm) { $LlamaCppRoot = "" }  # -NoLlm: no llama.cpp / ggml DLLs, no LLM
+if ($LlamaCppRoot -and -not (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")) -and -not $NoFetch) {
+    # the context correction's LLM needs llama.cpp: build the pinned tag (MSVC, a few minutes)
+    & "$PSScriptRoot\build_llama_sdk.ps1" -Out $LlamaCppRoot
+}
 $HasLlama = [bool]($LlamaCppRoot -and (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")))
-if ($WithLfm -and -not $HasLlama) { Write-Warning "-WithLfm but no llama.cpp (-LlamaCppRoot): the LFM scorer stays off"; $LlamaCppRoot = "" }
+if (-not $HasLlama) { Write-Warning "no llama.cpp: no LLM in the package, the correction uses the n-gram"; $LlamaCppRoot = "" }
+Write-Host "llama.cpp: $(if ($HasLlama) { $LlamaCppRoot } else { 'none' })"
 Invoke-Native { cmake -S $Root -B $Build -A x64 "-DLLAMA_CPP_ROOT=$LlamaCppRoot" } "cmake configure"
 Invoke-Native { cmake --build $Build --config Release --parallel } "cmake --build"
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
@@ -133,14 +141,20 @@ if (-not $NoModels) {
         $src = Join-Path $M "campplus_split\$f"
         if (Test-Path $src) { Copy-Item $src "$Out\models\campplus_split\" }
     }
-    # 正文化 (default on): Mozc-derived kana-kanji table; the opt-in correction: pruned LFM2.5-230M.
+    # 正文化 (default on): Mozc-derived kana-kanji table; the correction's LLM: llm-jp-3-150m;
+    # LFM2.5-230M only with -WithLfm.
+    $llm = Join-Path $M "llm\llm-jp-3-150m-Q8_0.gguf"
     $gguf = Join-Path $M "lfm\LFM2.5-230M-ja-Q8_0.gguf"
     $tsv = Join-Path $M "seibunka\kana_kanji.tsv"
     $hostPy = if ($env:ASR_PYTHON) { $env:ASR_PYTHON } else { "python" }
     if (-not $NoFetch -and -not (Test-Path $tsv)) {
         Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only seibunka } "fetch_text_assets.py"
     }
-    if ($HasLlama -and -not $NoFetch -and -not (Test-Path $gguf)) {
+    if ($HasLlama -and -not $NoLlm -and -not $NoFetch -and -not (Test-Path $llm)) {
+        # llm-jp-3-150m from Hugging Face, converted to GGUF Q8_0 (needs the gguf package: pip install gguf)
+        Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only llm } "fetch_text_assets.py --only llm"
+    }
+    if ($HasLlama -and $WithLfm -and -not $NoFetch -and -not (Test-Path $gguf)) {
         Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only lfm } "fetch_text_assets.py"
     }
     if (Test-Path $tsv) {
@@ -155,7 +169,19 @@ if (-not $NoModels) {
     } else {
         Write-Warning "kana-kanji table missing: 正文化 off in the package"
     }
-    if ($HasLlama -and (Test-Path $gguf)) {
+    if ($HasLlama -and -not $NoLlm -and (Test-Path $llm)) {
+        New-Item -ItemType Directory -Force -Path "$Out\models\llm" | Out-Null
+        Copy-Item $llm "$Out\models\llm\"
+    } else {
+        if ($HasLlama -and -not $NoLlm) { Write-Warning "llm-jp-3-150m missing: the correction uses the n-gram" }
+        Remove-Item -Force -ErrorAction SilentlyContinue "$Out\licenses\llm-jp-3-150m.NOTICE.txt", "$Out\licenses\Apache-2.0.txt"
+    }
+    if (-not $HasLlama) {
+        Remove-Item -Force -ErrorAction SilentlyContinue "$Out\licenses\llama_cpp_ggml.LICENSE.txt"
+    }
+    # libgomp is Linux only (GGML_OPENMP=OFF on Windows)
+    Remove-Item -Force -ErrorAction SilentlyContinue "$Out\licenses\libgomp.NOTICE.txt", "$Out\licenses\GPL-3.0.txt", "$Out\licenses\GCC_RUNTIME_LIBRARY_EXCEPTION-3.1.txt"
+    if ($HasLlama -and $WithLfm -and (Test-Path $gguf)) {
         New-Item -ItemType Directory -Force -Path "$Out\models\lfm" | Out-Null
         Copy-Item $gguf "$Out\models\lfm\"
         $lic = Join-Path $M "lfm\LICENSE"

@@ -107,7 +107,8 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.comma_delta = impl_->opt.correction_comma_delta;
   p.repack = impl_->opt.correction_repack;
   p.session_terms = std::max<int32_t>(0, impl_->opt.correction_session_terms);
-  p.light = impl_->opt.correction_lm != "lfm";
+  /* "llm" (default, llm-jp-3-150m) or "lfm" (the older name): the LLM scorer; "ngram": the light one */
+  p.light = impl_->opt.correction_lm != "llm" && impl_->opt.correction_lm != "lfm";
   p.light_lm = impl_->opt.seibunka_lm.empty() ? ResolveUnder(impl_->root, "configs/seibunka_ngram.bin")
                                               : ResolveUnder(impl_->root, impl_->opt.seibunka_lm);
   p.light_surprisal = impl_->opt.correction_ngram_surprisal;
@@ -640,7 +641,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
      * only when the host asked for it */
     const bool asked_correction = opts_s.find("correction_suggest=1") != std::string::npos ||
                                   opts_s.find("correction_suggest=true") != std::string::npos ||
-                                  opts_s.find("correction_lm=lfm") != std::string::npos;
+                                  opts_s.find("correction_lm=lfm") != std::string::npos ||
+                                  opts_s.find("correction_lm=llm") != std::string::npos;
     const std::string& why = text_why;
     if (!text_ok) {
       if (asked_correction) warn += "correction_unavailable: " + why + "; ";
@@ -648,6 +650,10 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       correction_.reset();
     } else if (asked_correction && !correction_->CorrectionOn()) {
       warn += "correction_unavailable: " + why + "; ";
+    } else if (correction_ && !correction_->LlmFallback().empty() &&
+               (opts_s.find("correction_lm=") != std::string::npos || opts_s.find("correction_model=") != std::string::npos)) {
+      /* the LLM scorer was asked for by name and did not load: the n-gram took over */
+      warn += "correction_llm_unavailable: " + correction_->LlmFallback() + " (n-gram used); ";
     } else if (!why.empty() && asked_seibunka) {
       warn += "seibunka_unavailable: " + why + "; ";
     }
@@ -787,10 +793,10 @@ EngineStats Engine::StatsSnapshot() const {
     out.seibunka_normalized = correction_->Normalized();
     out.correction_cpu_sec = correction_->CpuSec();
     out.seibunka_active = correction_->SeibunkaOn() ? 1 : 0;
-    out.seibunka_lfm = std::string(correction_->SeibunkaScorer()) == "lfm" ? 1 : 0;
+    out.seibunka_lfm = std::string(correction_->SeibunkaScorer()) == "llm" ? 1 : 0;
     out.seibunka_ranker = std::string(correction_->SeibunkaScorer()) == "ngram+ranker" ? 1 : 0;
     out.correction_active = correction_->CorrectionOn() ? 1 : 0;
-    out.correction_lfm = std::string(correction_->CorrectionScorer()) == "lfm" ? 1 : 0;
+    out.correction_lfm = std::string(correction_->CorrectionScorer()) == "llm" ? 1 : 0;
     out.session_terms = static_cast<int32_t>(correction_->SessionTerms().size());
     out.text_degraded = correction_->Degraded();
     out.text_latency_max_sec = correction_->LatencyMaxSec();

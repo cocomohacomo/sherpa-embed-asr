@@ -26,14 +26,32 @@ REPO = Path(__file__).resolve().parents[2]
 ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
 WAV = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs/1.wav"
 LFM = REPO / "models/lfm/LFM2.5-230M-ja-Q8_0.gguf"
+LLM = REPO / "models/llm/llm-jp-3-150m-Q8_0.gguf"
+
+
+def _built_with_llama() -> bool:
+    """the native build links llama.cpp (LLAMA_CPP_ROOT given to cmake)"""
+    for d in ("build", "build-dist"):
+        cache = REPO / d / "CMakeCache.txt"
+        if cache.is_file():
+            for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("LLAMA_CPP_ROOT:PATH="):
+                    return bool(line.split("=", 1)[1].strip())
+    return False
 
 
 @unittest.skipUnless(library() is not None and has_sherpa() and ASR.is_file(),
                      "native build with sherpa-onnx and the JA models required")
 class CorrectionSuggestTests(unittest.TestCase):
     def test_choice_correction_events(self) -> None:
-        """Light context correction (default): n-gram + session term graph, re-decode, choice."""
+        """Default context correction: the LLM (llm-jp-3-150m) when llama.cpp and the model are there,
+        else the light one (n-gram) takes over by itself."""
         st = self._correction_events("")
+        self.assertEqual(st["correction_scorer"], "llm" if LLM.is_file() and _built_with_llama() else "ngram")
+
+    def test_choice_correction_events_light(self) -> None:
+        """Light context correction (correction_lm=ngram): n-gram + session term graph, re-decode, choice."""
+        st = self._correction_events("correction_lm=ngram;")
         self.assertEqual(st["correction_scorer"], "ngram")
 
     def test_correction_on_the_engines_beam_recognizer(self) -> None:
@@ -45,17 +63,17 @@ class CorrectionSuggestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             terms = Path(d) / "terms.json"
             terms.write_text(json.dumps([{"term": "気象庁"}, {"term": "落雪"}], ensure_ascii=False), encoding="utf-8")
-            st = self._correction_events(f"dictionary={terms};parallel_workers=2;")
+            st = self._correction_events(f"correction_lm=ngram;dictionary={terms};parallel_workers=2;")
             self.assertEqual(st["correction_scorer"], "ngram")
-            off = self._correction_events(f"dictionary={terms};correction_share_asr=0;")
+            off = self._correction_events(f"correction_lm=ngram;dictionary={terms};correction_share_asr=0;")
             self.assertEqual(off["correction_scorer"], "ngram")
 
     def test_choice_correction_events_lfm(self) -> None:
-        """Context correction with in-process LFM (correction_lm=lfm)."""
-        if not LFM.is_file():
-            self.skipTest("models/lfm/LFM2.5-230M-ja-Q8_0.gguf missing (scripts/prune_lfm_vocab.py)")
-        st = self._correction_events("correction_lm=lfm;")
-        self.assertEqual(st["correction_scorer"], "lfm")
+        """Another GGUF as the LLM (LFM2.5; correction_lm=lfm is the older name of llm)."""
+        if not LFM.is_file() or not _built_with_llama():
+            self.skipTest("models/lfm/LFM2.5-230M-ja-Q8_0.gguf or llama.cpp missing")
+        st = self._correction_events(f"correction_lm=lfm;correction_model={LFM};")
+        self.assertEqual(st["correction_scorer"], "llm")
 
     def _correction_events(self, extra: str) -> dict:
         import json

@@ -80,6 +80,16 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
       p_.seibunka = false;
     }
   }
+  /* the LLM scorer of the correction (llm-jp-3-150m by default). Not there
+   * (no llama.cpp in this build, the model file missing): the light
+   * correction (n-gram) takes over, so the correction never just stops */
+  if (p_.correction && !p_.light) {
+    std::string lerr;
+    if (!scorer_.Load(model, 1, p_.repack, &lerr)) {
+      llm_fallback_ = lerr;
+      p_.light = true;
+    }
+  }
   /* light correction without 正文化: the table still gives the session terms'
    * readings. Without it the term filter below cannot tell and every final
    * with a session term is heard again (~4x the correction's CPU, e2e RTF
@@ -96,15 +106,11 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
     }
   }
   /* one thread: the correction stays off the ASR cores as much as possible */
-  if ((p_.correction && !p_.light) || (p_.seibunka && !ngram)) {
+  if (p_.seibunka && !ngram && !scorer_.Loaded()) {
     std::string lerr;
     if (!scorer_.Load(model, 1, p_.repack, &lerr)) {
-      if (p_.correction && !p_.light) {
-        correction_warning_ = lerr;
-        p_.correction = false;
-      }
-      if (p_.seibunka && !ngram) seibunka_warning_ = lerr;
-      if (!ngram) p_.seibunka = false;
+      seibunka_warning_ = lerr;
+      p_.seibunka = false;
     }
   }
   sb_scorer_ = ngram ? static_cast<TextScorer*>(&ngram_) : &scorer_;

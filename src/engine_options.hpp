@@ -157,7 +157,8 @@ struct EngineOptionsNative {
   bool input_auto_array{true};    /* auto: two microphones of one device -> input_mode=array (AuxIVA) */
   bool channel_diarization{};    /* separate: speakers by voice (diarization), not by channel */
   bool channel_xtc{};            /* cross-talk cancellation before the gate (crosstalk.hpp) */
-  /* "ngram" = light correction (no LFM, docs/LIGHT_CORRECTION.md), "lfm" = LFM2.5 */
+  /* "llm" (default) = the LLM scorer (correction_model, llm-jp-3-150m; "lfm" is the older name),
+   * "ngram" = light correction (docs/LIGHT_CORRECTION.md); no LLM loaded: the n-gram takes over */
   std::string correction_lm{};
   double correction_ngram_surprisal{}; /* light: flag on n-gram surprisal (nats per char) */
   int32_t correction_term_min_count{};  /* light: a session term recurred this often */

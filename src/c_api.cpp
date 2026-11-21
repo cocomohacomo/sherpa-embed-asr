@@ -82,7 +82,7 @@ bool RejectInCallback(AsrEngine* engine) {
 extern "C" {
 
 #ifndef SHERPA_EMBED_ASR_VERSION_STRING
-#define SHERPA_EMBED_ASR_VERSION_STRING "0.18.0"
+#define SHERPA_EMBED_ASR_VERSION_STRING "0.19.0"
 #endif
 /* Single source: CMake project(VERSION) → asr_version(), package config, .pc */
 ASR_API const char* asr_version(void) { return SHERPA_EMBED_ASR_VERSION_STRING; }
@@ -432,8 +432,8 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 static_cast<long long>(s.correction_suggested), s.correction_wall_sec,
                 static_cast<long long>(s.seibunka_normalized), s.correction_cpu_sec,
                 static_cast<int>(s.seibunka_active), static_cast<int>(s.correction_active),
-                !s.seibunka_active ? "" : s.seibunka_lfm ? "lfm" : s.seibunka_ranker ? "ngram+ranker" : "ngram",
-                !s.correction_active ? "" : s.correction_lfm ? "lfm" : "ngram", static_cast<int>(s.session_terms),
+                !s.seibunka_active ? "" : s.seibunka_lfm ? "llm" : s.seibunka_ranker ? "ngram+ranker" : "ngram",
+                !s.correction_active ? "" : s.correction_lfm ? "llm" : "ngram", static_cast<int>(s.session_terms),
                 static_cast<long long>(s.text_degraded), s.text_latency_max_sec, s.text_latency_mean_sec,
                 static_cast<int>(s.diarization_active), s.punct_model ? s.punct_model : "",
                 static_cast<int>(s.audio_conditioning), s.audio_gain_db, s.audio_speech_dbfs, s.audio_noise_dbfs,

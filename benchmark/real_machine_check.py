@@ -52,7 +52,7 @@ for _p in (_ROOT / "python", _BENCH):
 CASES = {
     "base": ("configs/asr_default.json", "seibunka=0;correction_suggest=0;punct_nn_model="),
     "default": ("configs/asr_default.json", ""),  # full spec: 正文化 + light correction + session terms
-    "lfm": ("configs/asr_default.json", "seibunka_lm=;correction_lm=lfm"),
+    "llm": ("configs/asr_default.json", "seibunka_lm=;correction_lm=llm"),
     "diar": ("configs/asr_diarization.json", ""),
     "nocorr": ("configs/asr_default.json", "correction_suggest=0"),  # default without the correction re-decode (its cost)
     "diar_noshare": ("configs/asr_diarization.json", "embed_trunk_share=0"),  # diar without the shared trunk
@@ -204,8 +204,8 @@ def run_case(name: str, root: Path, wav: Path | None, repeat: int) -> dict:
     norms = [e["text"] for e in events if e["type"] == "normalized"]
     warnings = sorted({f'{e.get("text")}: {e.get("warning")}' for e in events
                        if e.get("type") == "metrics" and e.get("warning")})
-    if name == "lfm" and (status.get("seibunka_scorer") != "lfm" or status.get("correction_scorer") != "lfm"):
-        return {"case": name, "ok": None, "skipped": "LFM scorer unavailable (llama.cpp / models/lfm)",
+    if name == "llm" and (status.get("seibunka_scorer") != "llm" or status.get("correction_scorer") != "llm"):
+        return {"case": name, "ok": None, "skipped": "LLM scorer unavailable (llama.cpp / models/llm)",
                 "warnings": warnings}
     return {
         "case": name, "ok": bool(finals), "library": str(lib), "version": version, "options": options,

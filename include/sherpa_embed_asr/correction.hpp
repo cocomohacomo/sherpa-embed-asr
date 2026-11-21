@@ -206,11 +206,13 @@ class CorrectionRuntime {
   const std::string& SeibunkaWarning() const { return seibunka_warning_; }
   /** Why the correction stage is off although asked for (no LFM / llama.cpp). */
   const std::string& CorrectionWarning() const { return correction_warning_; }
+  /** Why the LLM scorer did not load and the n-gram took over ("" = it loaded or was not asked). */
+  const std::string& LlmFallback() const { return llm_fallback_; }
   /** "ngram" (light) / "lfm" ("" when the correction is off). */
-  const char* CorrectionScorer() const { return !p_.correction ? "" : p_.light ? "ngram" : "lfm"; }
-  /** "ngram" / "lfm" ("" when 正文化 is off). */
+  const char* CorrectionScorer() const { return !p_.correction ? "" : p_.light ? "ngram" : "llm"; }
+  /** "ngram" / "ngram+ranker" / "llm" ("" when 正文化 is off). */
   const char* SeibunkaScorer() const {
-    return !p_.seibunka ? "" : sb_scorer_ != &ngram_ ? "lfm" : ranker_.Loaded() ? "ngram+ranker" : "ngram";
+    return !p_.seibunka ? "" : sb_scorer_ != &ngram_ ? "llm" : ranker_.Loaded() ? "ngram+ranker" : "ngram";
   }
   int64_t Suggested() const { return suggested_; }
   /* the kana-kanji table / character n-gram once loaded (const lookups:
@@ -253,6 +255,7 @@ class CorrectionRuntime {
   SeibunkaRanker ranker_;
   TextScorer* sb_scorer_ = nullptr; /* 正文化: &ngram_ or &scorer_ */
   std::string correction_warning_;
+  std::string llm_fallback_;
   std::mutex mu_;
   std::condition_variable cv_;
   std::deque<CorrectionJob> queue_;

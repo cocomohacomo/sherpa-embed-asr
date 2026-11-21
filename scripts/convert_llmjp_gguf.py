@@ -3,28 +3,28 @@
 No GGUF of llm-jp-3-150m is published; this writes one with the gguf
 package (the layout of llama.cpp's convert_hf_to_gguf for LlamaForCausalLM:
 q/k rotary permutation, tensor names) and the Unigram vocabulary as llama.cpp's
-UGM tokenizer (exact: same token ids as the Hugging Face tokenizer), F16, then
-quantizes it with llama.cpp (llama-cpp-python) to Q8_0. Reads safetensors
-without torch (bfloat16 widened by hand). docs/LFM_ALTERNATIVES.md.
+UGM tokenizer (exact: same token ids as the Hugging Face tokenizer), with the
+matrices in Q8_0 (gguf's quantizer, llama.cpp's Q8_0 format) and the norms in
+F32. Needs only numpy and gguf (no torch, no llama.cpp): safetensors are read
+by hand (bfloat16 widened). docs/LFM_ALTERNATIVES.md.
 
-    python scripts/convert_llmjp_gguf.py <llm-jp-3-150m dir> models/lfm/llm-jp-3-150m-Q8_0.gguf
+    python scripts/convert_llmjp_gguf.py <llm-jp-3-150m dir> models/llm/llm-jp-3-150m-Q8_0.gguf
 """
 import sys, json
 from pathlib import Path
 import numpy as np, gguf
 src, out = Path(sys.argv[1]), sys.argv[2]
-out16 = out + '.f16.tmp'
 cfg = json.load(open(src / "config.json"))
 tj = json.load(open(src / "tokenizer.json"))
 tc = json.load(open(src / "tokenizer_config.json"))
-w = gguf.GGUFWriter(out16, "llama")
+w = gguf.GGUFWriter(out + ".tmp", "llama")
 H, nh, nkv = cfg["hidden_size"], cfg["num_attention_heads"], cfg["num_key_value_heads"]
-w.add_name(src.name)
+w.add_name("llm-jp-3-150m")
 w.add_context_length(cfg["max_position_embeddings"]); w.add_embedding_length(H)
 w.add_block_count(cfg["num_hidden_layers"]); w.add_feed_forward_length(cfg["intermediate_size"])
 w.add_head_count(nh); w.add_head_count_kv(nkv); w.add_rope_dimension_count(H // nh)
 w.add_layer_norm_rms_eps(cfg["rms_norm_eps"]); w.add_rope_freq_base(cfg.get("rope_theta", 10000.0))
-w.add_vocab_size(cfg["vocab_size"]); w.add_file_type(gguf.LlamaFileType.MOSTLY_F16)
+w.add_vocab_size(cfg["vocab_size"]); w.add_file_type(gguf.LlamaFileType.MOSTLY_Q8_0)
 # tokenizer: SentencePiece-style ("llama") with Unigram scores
 vocab = tj["model"]["vocab"]; unk = tj["model"]["unk_id"]
 special = {t["id"]: t for t in tj.get("added_tokens", [])}
@@ -75,12 +75,13 @@ for k, v in st.items():
         p = k.split("."); L = p[2]; sub = ".".join(p[3:-1]); n = f"blk.{L}.{per[sub]}.weight"
         if sub == "self_attn.q_proj": v = permute(v, nh)
         if sub == "self_attn.k_proj": v = permute(v, nkv)
-    w.add_tensor(n, v.astype(np.float32 if v.ndim == 1 else np.float16))
+    if v.ndim == 1:
+        w.add_tensor(n, v.astype(np.float32))
+    else:
+        q = gguf.quants.quantize(v, gguf.GGMLQuantizationType.Q8_0)
+        w.add_tensor(n, q, raw_shape=q.shape, raw_dtype=gguf.GGMLQuantizationType.Q8_0)
 if "lm_head.weight" not in st: print("tied embeddings")
 w.write_header_to_file(); w.write_kv_data_to_file(); w.write_tensors_to_file(); w.close()
-import ctypes, os, llama_cpp
-qp = llama_cpp.llama_model_quantize_default_params(); qp.ftype = llama_cpp.LLAMA_FTYPE_MOSTLY_Q8_0
-rc = llama_cpp.llama_model_quantize(out16.encode(), out.encode(), ctypes.byref(qp))
-os.remove(out16)
-if rc != 0: raise SystemExit(f"quantize failed ({rc})")
+import os
+os.replace(out + ".tmp", out)
 print("wrote", out)

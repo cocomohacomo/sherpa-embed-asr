@@ -725,9 +725,9 @@ class ZipformerRealtimePipeline:
                 self.text_follows = bool(native and (self.textproc_info["seibunka"] or self.textproc_info["correction"]))
                 missing = [k for k in ("seibunka", "correction") if self.text_options[k] and not self.textproc_info[k]]
                 scorer = {"ngram": "文字 n-gram", "ngram+ranker": "文字 n-gram＋BiGRU",
-                          "lfm": "LFM2.5-230M"}.get(self.textproc_info["seibunka_scorer"], "")
+                          "llm": "LLM"}.get(self.textproc_info["seibunka_scorer"], "")
                 on = [n for k, n in (("seibunka", f"正文化（{scorer}）" if scorer else "正文化"),
-                                     ("correction", "文脈補正（LFM2.5-230M）" if self.textproc_info["correction_scorer"] == "lfm"
+                                     ("correction", "文脈補正（LLM: llm-jp-3-150m）" if self.textproc_info["correction_scorer"] == "llm"
                                       else "文脈補正（文字 n-gram＋語のグラフ）")) if self.textproc_info[k]]
                 if on:
                     self._emit("textproc", "テキスト処理 ON: " + "・".join(on) + "（プロセス内）")

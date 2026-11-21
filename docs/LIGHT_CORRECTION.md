@@ -1,5 +1,9 @@
 # LFM を使わない文脈補正（軽量版、2026-11-10）
 
+> 2026-11-21 追記（0.19.0）: 既定の文脈補正は **LLM 版（llm-jp-3-150m、Apache-2.0、`correction_lm=llm`）** に戻した
+> （[LFM_ALTERNATIVES.md](LFM_ALTERNATIVES.md)）。この軽量版は `correction_lm=ngram` で使え、llama.cpp のないビルドや
+> モデルが無いときは自動でこちらになる（`correction_lm` / `correction_model` を明示したときだけ `correction_llm_unavailable` を警告）。
+
 ## 結論
 
 - LFM2.5-230M が担っていた処理を、すべて軽い部品に置き換えた。llama.cpp も LFM のモデルも要らない。
