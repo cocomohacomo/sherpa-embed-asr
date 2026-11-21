@@ -147,7 +147,8 @@ class SeibunkaNativeTests(unittest.TestCase):
         if not st.get("correction_active"):
             self.skipTest("library built without llama.cpp")
         self.assertGreater(len(finals), 4)
-        self.assertEqual(len(normalized), len(finals))           # every final got its 正文
+        # every final got its 正文 (an applied correction sends that final's 正文 again)
+        self.assertEqual(len({n["t0"] for n in normalized}), len(finals))
         self.assertGreater(st["text_degraded"], 0)               # the backlog skipped corrections
 
     def test_off_emits_nothing(self) -> None:
