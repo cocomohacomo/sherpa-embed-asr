@@ -12,6 +12,8 @@
 - llama.cpp のないビルドやモデルが無いときは、補正は文字 n-gram 版に自動で切り替わる
   （`correction_lm` / `correction_model` を明示したときだけ `correction_llm_unavailable` を警告）
 - 状態の `correction_scorer` / `seibunka_scorer` の値: `"lfm"` → `"llm"`（`correction_lm=lfm` は `llm` と同じ意味で受け付ける）
+- パッケージの大きさ（Linux x86_64）: アーカイブ 253 → 405 MB、展開後 518 → 721 MB。既定の設定で測り直した補正: JVNV 12.48 → 12.25%、
+  ReazonSpeech 18.12 → 17.27%（悪化 0、補正の CPU RTF 0.076〜0.080）
 
 ## 0.18.0 の変更（0.17.0 から）
 
