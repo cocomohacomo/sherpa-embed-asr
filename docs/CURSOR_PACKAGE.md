@@ -1,6 +1,6 @@
 # 配布パッケージ作成の指示（Cursor エージェント用、Windows 実機）
 
-この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は main の **0.19.0**。
+この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は作業ブランチ `claude/modest-hypatia-939e4o` の **0.19.0**（main へのマージ前。マージ後は手順 0 の 3 行を `main` に読み替える）。
 
 0.18.0 からの変更（詳細は [DISTRIBUTION.md](DISTRIBUTION.md)「0.19.0 の変更」）:
 
@@ -11,6 +11,16 @@
 - Windows の llama.cpp は `scripts\windows\build_llama_sdk.ps1` がタグ b11998 のソースを取得し MSVC でビルドする（`.cache\llama_sdk`）
 - llama.cpp やモデルが無いときは、補正は文字 n-gram 版（従来の既定）に自動で切り替わる
 - 状態の `correction_scorer` / `seibunka_scorer` の値は `"lfm"` → `"llm"`
+- テキスト処理の 2 段化: 確定の正文（NORMALIZED）を先に出し、文脈補正はそのあと。補正が採られた確定だけ、
+  CORRECTION のあとに同じ確定の NORMALIZED がもう一度来る（[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）
+- 声紋ストアの保存に失敗したとき、理由に Windows のエラー番号（`Windows error N`）や NTSTATUS が付く
+
+前回の確認（ブランチ `package-report-20261121-PC21T0075`、0.18.0）と実機テスト（`real-machine-result-20261121-PC21T0075`）の指摘への対応:
+
+- 手順 4 の `continuous_time` が期待の 2 final でなく 4 final だった → FP32 デコーダで final が増えたため。期待値を「1 本目と 2 本目の
+  final の数が同じで、差がすべて 20.0」に改めた（数は問わない）
+- 手順 2 の初回にシェルが途切れた → ビルドが長い（今回は llama.cpp のビルドも加わる）。途切れたら、同じ手順 2 をもう一度実行し、回数を報告に書く
+- 実機テストで確定から正文までの遅延が 16.7 秒あった → 正文を先に出すようにした（開発機 2 コアで 10.4 → 3.0 秒）
 
 前回の実機確認（ブランチ `package-report-20261118-PC21T0075`、0.16.0）の指摘への対応:
 
@@ -48,10 +58,10 @@ docs\CURSOR_PACKAGE.md の「手順」を上から順に実行してください
 ```powershell
 cd D:\DX\sherpa-embed-asr
 git fetch origin
-git checkout main
-git pull --ff-only origin main
-git log --oneline -3                                   # 記録用（報告に先頭の行を書く）
-git status -sb | Select-Object -First 1                 # "## main...origin/main"（遅れ・進みが無い）
+git checkout claude/modest-hypatia-939e4o
+git pull --ff-only origin claude/modest-hypatia-939e4o
+git log --oneline -3                                   # 記録用（報告に先頭の行を書く。4ad551d 以降であること）
+git status -sb | Select-Object -First 1                 # "## claude/modest-hypatia-939e4o...origin/claude/modest-hypatia-939e4o"（遅れ・進みが無い）
 Select-String -Path CMakeLists.txt -Pattern "project\(sherpa_embed_asr VERSION"   # 0.19.0
 New-Item -ItemType Directory -Force benchmark_out\package\logs | Out-Null
 $PY = "C:\py311\python.exe"   # 無ければ python
@@ -174,7 +184,8 @@ ASR の文字と後処理の 2 段（`final_postprocess=0`、0.17.0）— 会議
     Select-String '"type":"(final|normalized)"' | Select-Object -First 4 | Tee-Object -Append benchmark_out\package\logs\4.log
 ```
 
-期待: final と normalized が交互に出て、final の `text` に「、」「。」が無く、normalized の `text` にある。
+期待: 各 final のあとにその normalized が出て、final の `text` に「、」「。」が無く、normalized の `text` にある
+（文脈補正が採られた確定は、少しあとに同じ確定の normalized がもう一度来ることがある。0.19.0 の 2 段化）。
 `final_postprocess` を付けない（既定）と、final の `text` に句読点がある。normalized の行が出ないときは、出力の先頭数行を報告に書く。
 
 テキストコア（認識器なし）と同音異義の選択（埋め込み Python から）:
@@ -428,7 +439,7 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
 | 1 モデル | | int8 デコーダ / campplus_split / kana_kanji の有無 |
 | 2 作成 | | zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、`optimized:` の行、engine smoke の textcore と `load_sec`、bundle check（0.19.0）、`llama.cpp:` の行、build_llama_sdk の成否と所要時間、子の PowerShell が要ったか、pip を手元の wheel で続けたか |
 | 3 中身 | | asr_optimize_model.exe があり、エンコーダが最適化版（ハッシュが元と違う）、llama.dll・ggml*.dll・models\llm（164,256,704 bytes）・llm-jp と llama.cpp のライセンス表記があること、lfm / 分割前 CAM++ / INT8 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、HOMOPHONE.md と POSTPROCESS.md と AsrTextCore.cs、sherpa_onnx が import できないこと |
-| 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択）、数字（1.5cm・30分）、時刻軸（`[0.0, 20.0]`）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり）、選択の持ち越し、（できれば）英語の振り分け |
+| 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択）、数字（1.5cm・30分）、時刻軸（1 本目と 2 本目の t0 の差がすべて 20.0）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり。同じ確定の normalized が 2 回来たらその件数）、選択の持ち越し、（できれば）英語の振り分け |
 | 5 ベンチ | | F〜R（0.19.0。H は値、M は欠けた区間の時刻と内容、P はその監査ログ）、A〜E（前回までの指摘。B は秒数）と 1〜18 の確認結果（選択肢が出たか・出なかったかも書く）。画面で見たか API で代えたか |
 
 気づいたこと:
