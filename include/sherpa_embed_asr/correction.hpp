@@ -148,6 +148,7 @@ struct CorrectionJob {
   double session_t0 = 0.0, session_t1 = 0.0; /* transcript key */
   /* backlog: the correction stage is skipped (audio / tokens freed), 正文化 still runs */
   bool degraded = false;
+  std::string asr_text;          /* the ASR's own text (the NORMALIZED original) */
   std::chrono::steady_clock::time_point queued{}; /* Final -> NORMALIZED latency */
 };
 
@@ -159,6 +160,7 @@ struct CorrectionResult {
   std::string options_json;
   double t0_unix = 0.0, t1_unix = 0.0, session_t0 = 0.0, session_t1 = 0.0;
   bool normalized = false; /* 正文化 of the final (ASR_EVENT_NORMALIZED), not a correction */
+  bool update = false;     /* a second NORMALIZED of a final: its 正文 after an applied correction */
 };
 
 struct CorrectionHooks {
@@ -259,6 +261,11 @@ class CorrectionRuntime {
   std::mutex mu_;
   std::condition_variable cv_;
   std::deque<CorrectionJob> queue_;
+  /* the costly stage after 正文化: a final's 正文 goes out first, its correction
+   * follows when the worker has no 正文 to do (an applied one updates the 正文) */
+  std::deque<CorrectionJob> corr_queue_;
+  std::vector<CorrectionResult> ProcessLater(CorrectionJob& job);
+  CorrectionResult Normalize(const CorrectionJob& job, const std::string& text, bool update);
   bool busy_ = false;
   std::atomic<bool> stop_{false};
   std::atomic<int64_t> applied_{0}, suggested_{0}, normalized_{0}, wall_us_{0}, cpu_us_{0};

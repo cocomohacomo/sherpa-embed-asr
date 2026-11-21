@@ -540,7 +540,16 @@ static void TestSecureStore() {
   st.AddUserSample("yamada", emb, 5.0, "enroll", 1.0, "enroll", "山田", "");
   SecureStoreOptions opt;
   std::string err;
-  CHECK(SaveSecureStore(path, opt, st, &err));
+  if (!SaveSecureStore(path, opt, st, &err)) {
+    /* the reason (with the Windows / CNG error code) is the diagnosis; the
+     * checks below would only repeat the failure */
+    std::fprintf(stderr, "%s:%d: SaveSecureStore failed: %s (store %s)\n", __FILE__, __LINE__, err.c_str(),
+                 path.c_str());
+    ++g_fail;
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    return;
+  }
   const std::string disk = Slurp(path);
   CHECK(disk.compare(0, 8, "SEAVPE01") == 0);
   CHECK(disk.find("yamada") == std::string::npos && disk.find("山田") == std::string::npos);
@@ -551,6 +560,7 @@ static void TestSecureStore() {
 #endif
   oed::Store back;
   CHECK(LoadSecureStore(path, opt, &back, &err) == StoreLoad::kLoaded);
+  if (!err.empty()) std::fprintf(stderr, "secure store load: %s\n", err.c_str());
   CHECK(back.Profiles().size() == 1 && back.Profiles()[0].name == "山田");
   /* a fresh key and nonce per save: same content, different bytes */
   CHECK(SaveSecureStore(path, opt, st, &err));

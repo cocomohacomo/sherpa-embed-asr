@@ -219,13 +219,17 @@ cfg = AsrHarnessConfig.from_json(Path(r'$P') / 'configs/asr_default.json').resol
 ev = []
 e = NativeStreamingAsr(cfg, on_event=ev.append, root=Path(r'$P'), continuous_time=True); e.init()
 pcm = read_wav_mono(R / 'testdata/fixtures/ja_meeting_synth_16k.wav', 16000)[:16000 * 20]
-for _ in range(2): e.push_pcm(pcm); e.flush()
+t = []
+for _ in range(2):
+    e.push_pcm(pcm); e.flush()
+    t.append([round(x['t0'], 2) for x in ev if x['type'] == 'final'][len(sum(t, [])):])
 e.close()
-print([round(x['t0'], 2) for x in ev if x['type'] == 'final'])
+print(t, [round(b - a, 2) for a, b in zip(t[0], t[1])])
 "@ 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
 ```
 
-期待: `[0.0, 20.0]`（2 つ目の final の `t0` が 1 本目の長さ 20 秒だけ後ろ。`continuous_time=False` なら両方 0.0 になる）。
+期待: 1 本目と 2 本目の final の数が同じで、差がすべて `20.0`（例: `[[0.0, 6.33], [20.0, 26.33]] [20.0, 20.0]`。
+0.18.0 の FP32 デコーダから、20 秒の中の final は複数になった（開発機 3 本、目標機 2 本）。数は問わない。`continuous_time=False` なら差が 0.0 になる）。
 
 複数チャンネル入力の確認（2 チャンネルの WAV を作り、話者がマイクごとに分かれること）:
 

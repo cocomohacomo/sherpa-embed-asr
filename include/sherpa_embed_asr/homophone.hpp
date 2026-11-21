@@ -77,6 +77,8 @@ class HomophoneSession {
   /** A final after 正文化. Returns its text — changed where the session's
    *  evidence already decides a point — and leaves the unsure points pending. */
   std::string AddFinal(int64_t final_id, const SeibunkaOutput& normalized);
+  /** Drop a final's text and choices (it is normalized again after a correction). */
+  void Forget(int64_t final_id);
   /** The user's pick for a pending point (an option's text, or any other
    *  text). Returns the finals whose text changed (the picked one first, then
    *  the ones the re-estimate decided); empty + *err for an unknown id. */

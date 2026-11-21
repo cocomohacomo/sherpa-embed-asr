@@ -138,8 +138,9 @@ class Seibunka {
     p_ = p;
     dict_ = dict;
   }
-  /** Normalize one final (worker thread) and push it into the window. */
-  SeibunkaOutput Normalize(const std::string& text, TextScorer* lm);
+  /** Normalize one final (worker thread) and push it into the window
+   * (remember=false: a final normalized again after its correction, already there). */
+  SeibunkaOutput Normalize(const std::string& text, TextScorer* lm, bool remember = true);
   void ClearSession() { window_.clear(); }
   /** Mix a candidate ranker into the gains: weight * ranker + (1 - weight) * LM. */
   void SetRanker(const SeibunkaRanker* r, double weight) {

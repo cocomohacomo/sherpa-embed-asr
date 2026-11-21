@@ -14,6 +14,10 @@
 - 状態の `correction_scorer` / `seibunka_scorer` の値: `"lfm"` → `"llm"`（`correction_lm=lfm` は `llm` と同じ意味で受け付ける）
 - パッケージの大きさ（Linux x86_64）: アーカイブ 253 → 405 MB、展開後 518 → 721 MB。既定の設定で測り直した補正: JVNV 12.48 → 12.25%、
   ReazonSpeech 18.12 → 17.27%（悪化 0、補正の CPU RTF 0.076〜0.080）
+- **テキスト処理の 2 段化**: 確定の正文を先に出し、文脈補正はそのあと（採られたら正文を出し直す。[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）。
+  確定から正文までの最大遅延: 開発機 2 コアで 10.4 → 3.0 秒（前回の実機 0.18.0 では 16.7 秒だった）。補正の結果は同じ
+- 声紋ストアの保存に失敗したとき、理由に Windows のエラー番号・CNG の NTSTATUS を付ける（実機の SecureStore 失敗の調査用）
+- `benchmark/real_machine_check.py`: `asr_rtf` は最後の確定まで、`flush_rtf` は Flush（テキスト処理の完了待ち）まで
 
 ## 0.18.0 の変更（0.17.0 から）
 

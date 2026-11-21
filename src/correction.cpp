@@ -131,6 +131,7 @@ void CorrectionRuntime::Shutdown() {
     std::lock_guard<std::mutex> lock(mu_);
     stop_ = true;
     queue_.clear();
+    corr_queue_.clear();
   }
   cv_.notify_all();
   if (thread_.joinable()) thread_.join();
@@ -142,23 +143,6 @@ bool CorrectionRuntime::Enqueue(CorrectionJob job) {
     std::lock_guard<std::mutex> lock(mu_);
     job.queued = std::chrono::steady_clock::now();
     queue_.push_back(std::move(job));
-    /* Falling behind: never drop a final (its 正文 and the exports would be
-     * missing). The oldest jobs give up the costly correction stage instead
-     * — audio and tokens freed, so the backlog stays small — and keep 正文化,
-     * which is cheap with the n-gram scorer. */
-    if (p_.correction) {
-      size_t full = 0;
-      for (const CorrectionJob& j : queue_) full += j.degraded ? 0 : 1;
-      for (CorrectionJob& j : queue_) {
-        if (full <= static_cast<size_t>(std::max<int32_t>(1, p_.queue_max))) break;
-        if (j.degraded) continue;
-        j.degraded = true;
-        std::vector<float>().swap(j.audio);
-        std::vector<AsrToken>().swap(j.tokens);
-        --full;
-        ++degraded_;
-      }
-    }
   }
   cv_.notify_all();
   return true;
@@ -166,7 +150,7 @@ bool CorrectionRuntime::Enqueue(CorrectionJob job) {
 
 int64_t CorrectionRuntime::Pending() {
   std::lock_guard<std::mutex> lock(mu_);
-  return static_cast<int64_t>(queue_.size()) + (busy_ ? 1 : 0);
+  return static_cast<int64_t>(queue_.size() + corr_queue_.size()) + (busy_ ? 1 : 0);
 }
 
 void CorrectionRuntime::ClearSession() {
@@ -260,13 +244,13 @@ std::vector<double> CorrectionRuntime::LmSurprisal(const std::string& text) {
 
 void CorrectionRuntime::Wait() {
   std::unique_lock<std::mutex> lock(mu_);
-  cv_.wait(lock, [this] { return stop_ || (queue_.empty() && !busy_); });
+  cv_.wait(lock, [this] { return stop_ || (queue_.empty() && corr_queue_.empty() && !busy_); });
 }
 
 bool CorrectionRuntime::WaitFor(double seconds) {
   std::unique_lock<std::mutex> lock(mu_);
   return cv_.wait_for(lock, std::chrono::duration<double>(std::max(0.0, seconds)),
-                      [this] { return stop_ || (queue_.empty() && !busy_); });
+                      [this] { return stop_ || (queue_.empty() && corr_queue_.empty() && !busy_); });
 }
 
 void CorrectionRuntime::Main() {
@@ -280,29 +264,43 @@ void CorrectionRuntime::Main() {
 #endif
   for (;;) {
     CorrectionJob job;
+    bool later = false;
     {
       std::unique_lock<std::mutex> lock(mu_);
-      cv_.wait(lock, [this] { return stop_ || !queue_.empty(); });
+      cv_.wait(lock, [this] { return stop_ || !queue_.empty() || !corr_queue_.empty(); });
       if (stop_) return;
-      job = std::move(queue_.front());
-      queue_.pop_front();
+      later = queue_.empty(); /* 正文 first: a correction waits while any final has none */
+      std::deque<CorrectionJob>& q = later ? corr_queue_ : queue_;
+      job = std::move(q.front());
+      q.pop_front();
       busy_ = true;
     }
     std::vector<CorrectionResult> out;
     const auto w0 = std::chrono::steady_clock::now();
     const double c0 = ThreadCpuSec();
     try {
-      out = Process(job);
+      out = later ? ProcessLater(job) : Process(job);
     } catch (...) {
       out.clear(); /* a failed correction must never take the engine down */
+    }
+    if (!later && p_.correction && !job.degraded && !stop_) {
+      /* its correction runs when the worker has no 正文 to do. Falling behind:
+       * never drop a final — the oldest waiting corrections are given up
+       * (their 正文 is out already; audio and tokens freed) */
+      std::lock_guard<std::mutex> lock(mu_);
+      corr_queue_.push_back(std::move(job));
+      while (corr_queue_.size() > static_cast<size_t>(std::max<int32_t>(1, p_.queue_max))) {
+        corr_queue_.pop_front();
+        ++degraded_;
+      }
     }
     wall_us_ += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - w0).count();
     cpu_us_ += static_cast<int64_t>((ThreadCpuSec() - c0) * 1e6);
     for (const CorrectionResult& r : out) {
-      ++(r.normalized ? normalized_ : r.applied ? applied_ : suggested_);
+      if (!r.update) ++(r.normalized ? normalized_ : r.applied ? applied_ : suggested_);
       if (hooks_.emit && !stop_) hooks_.emit(r);
     }
-    {
+    if (!later) {
       const int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(
                              std::chrono::steady_clock::now() - job.queued).count();
       int64_t m = lat_max_us_.load();
@@ -506,27 +504,51 @@ std::string CorrectionRuntime::DropCommas(const std::string& text) {
   return U32ToUtf8(out);
 }
 
-std::vector<CorrectionResult> CorrectionRuntime::Process(CorrectionJob& job) {
-  std::vector<CorrectionResult> out;
-  /* final_postprocess=false: the final went out as the ASR decoded it; its
-   * text pipeline (punctuation, dictionary, numerals) runs here, then the
-   * correction and 正文化 as for any final. The NORMALIZED event shows the
-   * whole change against the ASR text. */
-  const std::string asr_text = job.text;
-  if (job.postprocess && hooks_.postprocess) job.text = hooks_.postprocess(job.text, job.times, job.cut_end);
-  std::string text = job.text;
-  if (p_.correction && !job.degraded) {
-    out = ProcessCorrection(job);
-    for (const CorrectionResult& r : out)
-      if (r.applied) text = r.text; /* 正文化 starts from the decided text */
+CorrectionResult CorrectionRuntime::Normalize(const CorrectionJob& job, const std::string& text, bool update) {
+  if (clear_window_.exchange(false)) seibunka_.ClearSession();
+  const SeibunkaOutput s = seibunka_.Normalize(text, sb_scorer_, !update);
+  CorrectionResult r;
+  r.normalized = true;
+  r.update = update;
+  r.id = job.id;
+  r.original = job.postprocess ? job.asr_text : text; /* the change against what the host was shown */
+  r.text = s.text;
+  r.t0_unix = job.t0_unix;
+  r.t1_unix = job.t1_unix;
+  r.session_t0 = job.session_t0;
+  r.session_t1 = job.session_t1;
+  r.options_json = SeibunkaEditsJson(s);
+  if (homo_on_) {
+    /* the session's evidence decides what it can; the rest is pending
+     * ("choices": [原価/喧嘩/other] for the host) */
+    std::lock_guard<std::mutex> hl(homo_mu_);
+    if (update) homo_.Forget(job.id);
+    r.text = homo_.AddFinal(job.id, s);
+    homo_meta_[job.id] = FinalMeta{job.t0_unix, job.t1_unix, job.session_t0, job.session_t1};
+    if (homo_meta_.size() > 4096) homo_meta_.erase(homo_meta_.begin());
+    r.options_json.pop_back();
+    r.options_json += ",\"choices\":" + HomophoneSession::Json(homo_.PendingOf(job.id)) + "}";
   }
-  if (!p_.seibunka && job.postprocess) {
+  return r;
+}
+
+std::vector<CorrectionResult> CorrectionRuntime::Process(CorrectionJob& job) {
+  /* the 正文 pass (fast): post-processing (final_postprocess=false) and 正文化
+   * of the final as decoded. Its correction comes later (ProcessLater): the
+   * 正文 never waits for the LLM / the re-decode of this or earlier finals. */
+  std::vector<CorrectionResult> out;
+  job.asr_text = job.text;
+  if (job.postprocess && hooks_.postprocess) job.text = hooks_.postprocess(job.text, job.times, job.cut_end);
+  if (!job.postprocess) job.asr_text = job.text;
+  if (p_.seibunka) {
+    out.push_back(Normalize(job, job.text, false));
+  } else if (job.postprocess) {
     /* no 正文化: the post-processed text itself is the update */
     CorrectionResult r;
     r.normalized = true;
     r.id = job.id;
-    r.original = asr_text;
-    r.text = text;
+    r.original = job.asr_text;
+    r.text = job.text;
     r.t0_unix = job.t0_unix;
     r.t1_unix = job.t1_unix;
     r.session_t0 = job.session_t0;
@@ -534,30 +556,33 @@ std::vector<CorrectionResult> CorrectionRuntime::Process(CorrectionJob& job) {
     r.options_json = "{}";
     out.push_back(std::move(r));
   }
-  if (p_.seibunka) {
-    if (clear_window_.exchange(false)) seibunka_.ClearSession();
-    const SeibunkaOutput s = seibunka_.Normalize(text, sb_scorer_);
-    CorrectionResult r;
-    r.normalized = true;
-    r.id = job.id;
-    r.original = job.postprocess ? asr_text : text;
-    r.text = s.text;
-    r.t0_unix = job.t0_unix;
-    r.t1_unix = job.t1_unix;
-    r.session_t0 = job.session_t0;
-    r.session_t1 = job.session_t1;
-    r.options_json = SeibunkaEditsJson(s);
-    if (homo_on_) {
-      /* the session's evidence decides what it can; the rest is pending
-       * ("choices": [原価/喧嘩/other] for the host) */
-      std::lock_guard<std::mutex> hl(homo_mu_);
-      r.text = homo_.AddFinal(job.id, s);
-      homo_meta_[job.id] = FinalMeta{job.t0_unix, job.t1_unix, job.session_t0, job.session_t1};
-      if (homo_meta_.size() > 4096) homo_meta_.erase(homo_meta_.begin());
-      r.options_json.pop_back();
-      r.options_json += ",\"choices\":" + HomophoneSession::Json(homo_.PendingOf(job.id)) + "}";
+  return out;
+}
+
+std::vector<CorrectionResult> CorrectionRuntime::ProcessLater(CorrectionJob& job) {
+  /* the correction of a final whose 正文 is out: an applied one sends the
+   * CORRECTION, then the 正文 of the corrected text (a second NORMALIZED) */
+  std::vector<CorrectionResult> out = ProcessCorrection(job);
+  std::string text;
+  for (const CorrectionResult& r : out)
+    if (r.applied) text = r.text;
+  if (!text.empty()) {
+    if (p_.seibunka) {
+      out.push_back(Normalize(job, text, true));
+    } else if (job.postprocess) {
+      CorrectionResult r;
+      r.normalized = true;
+      r.update = true;
+      r.id = job.id;
+      r.original = job.asr_text;
+      r.text = text;
+      r.t0_unix = job.t0_unix;
+      r.t1_unix = job.t1_unix;
+      r.session_t0 = job.session_t0;
+      r.session_t1 = job.session_t1;
+      r.options_json = "{}";
+      out.push_back(std::move(r));
     }
-    out.push_back(std::move(r));
   }
   return out;
 }
