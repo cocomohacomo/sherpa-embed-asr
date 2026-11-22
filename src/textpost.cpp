@@ -251,6 +251,45 @@ bool TermDictionaryNative::Load(const std::string& path, std::string* error) {
   return true;
 }
 
+std::string TermDictionaryNative::ToJson() const {
+  auto esc = [](const std::string& s) {
+    std::string o = "\"";
+    for (unsigned char c : s) {
+      if (c == '"' || c == '\\') {
+        o.push_back('\\');
+        o.push_back(static_cast<char>(c));
+      } else if (c < 0x20) {
+        char buf[8];
+        std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+        o += buf;
+      } else {
+        o.push_back(static_cast<char>(c));
+      }
+    }
+    return o + "\"";
+  };
+  std::string o = "[";
+  for (size_t i = 0; i < entries_.size(); ++i) {
+    const Entry& e = entries_[i];
+    if (i) o += ",";
+    o += "{\"term\":" + esc(U32ToUtf8(e.term));
+    o += ",\"reading\":" + (e.reading.empty() ? std::string("null") : esc(U32ToUtf8(e.reading)));
+    o += ",\"aliases\":[";
+    for (size_t a = 0; a < e.aliases.size(); ++a)
+      o += (a ? "," : "") + esc(U32ToUtf8(e.aliases[a]));
+    o += "],\"boost\":";
+    if (e.has_boost) {
+      char b[32];
+      std::snprintf(b, sizeof(b), "%.6g", e.boost);
+      o += b;
+    } else {
+      o += "null";
+    }
+    o += "}";
+  }
+  return o + "]";
+}
+
 bool TermDictionaryNative::LoadFromString(const std::string& text_in, std::string* error,
                                           const std::string& fmt_in) {
   loaded_ = false;

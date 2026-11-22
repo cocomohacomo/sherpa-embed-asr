@@ -60,6 +60,8 @@ class TermDictionaryNative {
   };
   /** Entries in file order (python TermDictionary.entries; llm_session). */
   const std::vector<Entry>& Entries() const { return entries_; }
+  /** Suite JSON list (settings pack / host round-trip). */
+  std::string ToJson() const;
 
  private:
   std::vector<Entry> entries_;

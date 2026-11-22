@@ -717,6 +717,28 @@ bool IdentifyingClusterer::SaveVoiceprint(const std::string& path,
   return SaveSecureStore(dest, SecureOpts(vp_), impl_->store, err);
 }
 
+std::string IdentifyingClusterer::ExportVoiceprintBytes(std::string* err) const {
+  if (!impl_) {
+    if (err) *err = "no voiceprint store";
+    return {};
+  }
+  return impl_->store.SaveBytes();
+}
+
+bool IdentifyingClusterer::ImportVoiceprintBytes(const std::string& bytes, std::string* err) {
+  if (!impl_) {
+    if (err) *err = "no voiceprint store";
+    return false;
+  }
+  oed::Store loaded;
+  if (!loaded.LoadBytes(bytes, err)) return false;
+  impl_->store = std::move(loaded);
+  impl_->store_locked = false;
+  SeedEnrolled();
+  if (vp_.store.empty()) return true;
+  return SaveSecureStore(vp_.store, SecureOpts(vp_), impl_->store, err);
+}
+
 bool IdentifyingClusterer::DeleteVoiceprint(const std::string& speaker_id, std::string* err) {
   if (!impl_) {
     if (err) *err = "no voiceprint store";

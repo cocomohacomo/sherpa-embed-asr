@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <map>
 #include <memory>
 #include <cstdio>
 #include <mutex>
@@ -184,6 +185,17 @@ class Engine {
   std::string VoiceprintProfilesJson() const;
   int32_t EnrollSpeaker(const float* samples, int32_t n,
                         const char* speaker_id, const char* display_name);
+  /* Settings pack SEASET01 (docs/SETTINGS_PACK.md). */
+  bool ExportSettingsPack(const std::string& path, int32_t flags);
+  bool ImportSettingsPack(const std::string& path, int32_t flags);
+  std::map<std::string, std::string> OptionsDump() const;
+  std::string DictionaryJson() const;
+  std::string HotwordsText() const;
+  std::string ExportVoiceprintBytes(std::string* err) const;
+  bool ImportVoiceprintBytes(const std::string& bytes, std::string* err);
+  bool ReplaceDictionary(const std::string& json, std::string* err);
+  bool ApplySpeakersJson(const std::string& json, std::string* warn);
+  void NoteImportedOptions(const std::string& options_json, std::string* warn);
 
   bool RequestPolish(AsrPolishLevel level,
                      const char* text,
@@ -225,6 +237,7 @@ class Engine {
   std::string last_error_;
   bool ready_ = false;
   std::string init_warnings_;
+  std::string imported_options_json_; /* last SEASET01 options.json (host recreate) */
   /* engine creation, seconds: total, the recognizer (+ VAD), diarization
    * models, text worker (the last two in parallel with the recognizer) */
   double init_total_sec_ = 0.0, init_asr_sec_ = 0.0, init_dia_sec_ = 0.0, init_text_sec_ = 0.0;

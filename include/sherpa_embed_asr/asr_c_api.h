@@ -466,11 +466,10 @@ ASR_API int asr_engine_speakers_json(const AsrEngine* engine, char* out, int32_t
  * "term", "term:score" or "term<TAB>score" (score default hotwords_score,
  * less for short terms); replaces the previous live list ("" clears). They
  * apply to finals decoded from now on and to the correction re-decode; the
- * dictionary's terms stay. The first call on an engine without dictionary
- * hotwords makes a beam-search recognizer in the background (greedy search
- * cannot use hotwords): until it is ready (asr_engine_hotwords_json
- * "pending"), finals decode as before. Returns the number of terms the model
- * can spell (the others are listed as "rejected"), or -1.
+ * dictionary's terms stay. The recognizer is beam search from Init, so a new
+ * list is used on the next decode with no rebuild wait ("pending" stays
+ * false). Returns the number of terms the model can spell (the others are
+ * listed as "rejected"), or -1.
  */
 ASR_API int asr_engine_set_hotwords(AsrEngine* engine, const char* terms);
 /** {"terms":[..],"rejected":[..],"active":bool,"pending":bool,"dictionary":bool};
@@ -569,6 +568,21 @@ ASR_API int asr_polish_available(void); /* always 0 */
 ASR_API int asr_polish_request(AsrEngine* engine,
                                AsrPolishLevel level,
                                const char* text); /* always -1 */
+
+/* User settings pack SEASET01 (docs/SETTINGS_PACK.md): dictionary, hotwords,
+ * homophone evidence, speakers, voiceprints (plain OEDSTOR2), options dump.
+ * flags: ASR_SETTINGS_* bitmask; 0 = all. Returns 0 or -1 (last_error). */
+enum {
+  ASR_SETTINGS_OPTIONS = 1,
+  ASR_SETTINGS_DICTIONARY = 2,
+  ASR_SETTINGS_HOTWORDS = 4,
+  ASR_SETTINGS_HOMOPHONE = 8,
+  ASR_SETTINGS_SPEAKERS = 16,
+  ASR_SETTINGS_VOICEPRINTS = 32,
+  ASR_SETTINGS_ALL = 63
+};
+ASR_API int asr_engine_export_settings(AsrEngine* engine, const char* path, int32_t flags);
+ASR_API int asr_engine_import_settings(AsrEngine* engine, const char* path, int32_t flags);
 
 #ifdef __cplusplus
 } /* extern "C" */

@@ -625,9 +625,10 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     impl_->asr_threads = pool_size_ > 1 ? PoolAsrThreads(asr_threads) : asr_threads;
     impl_->asr_debug = config.debug != 0;
     if (impl_->recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
-    /* greedy search unless the dictionary gave hotwords; hotwords added later
-     * (asr_engine_set_hotwords) switch to beam search in the background */
-    impl_->recognizer = impl_->CreateAsr(provider, !impl_->hotwords.empty());
+    /* Always modified_beam_search. Live hotwords / edit_final learning apply on
+     * the next decode with no background rebuild (sherpa cannot switch a made
+     * recognizer from greedy). Empty hot list still uses a plain stream. */
+    impl_->recognizer = impl_->CreateAsr(provider, true);
     if (!impl_->recognizer) {
       SetLastError("Failed to create OfflineRecognizer with provider=" + provider);
       return false;
@@ -649,7 +650,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   {
     std::lock_guard<std::mutex> lock(impl_->asr_mu);
     impl_->asr_provider = impl_->provider_used;
-    impl_->asr_beam = !impl_->hotwords.empty();
+    impl_->asr_beam = true;
     impl_->dict_hotwords = impl_->hotwords;
     impl_->asr = std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
         impl_->recognizer, [](const SherpaOnnxOfflineRecognizer* r) { SherpaOnnxDestroyOfflineRecognizer(r); });

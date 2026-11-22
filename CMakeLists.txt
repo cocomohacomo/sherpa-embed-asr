@@ -108,6 +108,8 @@ add_library(sherpa_embed_asr SHARED
   src/transcript.cpp
   src/install_root.cpp
   src/polish.cpp
+  src/settings_pack.cpp
+  src/engine_settings.cpp
   src/lfm_scorer.cpp
   src/seibunka.cpp
   src/ngram_scorer.cpp

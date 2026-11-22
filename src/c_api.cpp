@@ -691,4 +691,16 @@ ASR_API int asr_polish_request(AsrEngine* engine,
   return Guarded(engine, -1, [&] { return engine->core.RequestPolish(level, text, 0.0, 0.0) ? 0 : -1; });
 }
 
+ASR_API int asr_engine_export_settings(AsrEngine* engine, const char* path, int32_t flags) {
+  if (!engine || !path) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&] { return engine->core.ExportSettingsPack(path, flags) ? 0 : -1; });
+}
+
+ASR_API int asr_engine_import_settings(AsrEngine* engine, const char* path, int32_t flags) {
+  if (!engine || !path) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&] { return engine->core.ImportSettingsPack(path, flags) ? 0 : -1; });
+}
+
 }  /* extern "C" */
