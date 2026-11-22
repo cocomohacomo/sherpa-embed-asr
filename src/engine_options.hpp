@@ -157,8 +157,10 @@ struct EngineOptionsNative {
   bool input_auto_array{true};    /* auto: two microphones of one device -> input_mode=array (AuxIVA) */
   bool channel_diarization{};    /* separate: speakers by voice (diarization), not by channel */
   bool channel_xtc{};            /* cross-talk cancellation before the gate (crosstalk.hpp) */
-  /* "llm" (default) = the LLM scorer (correction_model, llm-jp-3-150m; "lfm" is the older name),
-   * "ngram" = light correction (docs/LIGHT_CORRECTION.md); no LLM loaded: the n-gram takes over */
+  /* "ngram" (default) = light correction (docs/LIGHT_CORRECTION.md).
+   * "llm" = the LLM scorer (correction_model, llm-jp-3-150m; "lfm" is the older name).
+   * correction_lm left unset but a model named (correction_model / ASR_CORRECTION_GGUF): LLM.
+   * No LLM loaded: the n-gram takes over */
   std::string correction_lm{};
   double correction_ngram_surprisal{}; /* light: flag on n-gram surprisal (nats per char) */
   int32_t correction_term_min_count{};  /* light: a session term recurred this often */
@@ -173,7 +175,7 @@ struct EngineOptionsNative {
   double seibunka_margin{};
   bool seibunka_fillers{};
   std::string seibunka_dict{};
-  std::string seibunka_lm{};             /* character n-gram scorer ("" = LFM2.5) */
+  std::string seibunka_lm{};             /* character n-gram scorer ("" = configs/seibunka_ngram.bin) */
   std::string seibunka_keep{};           /* spellings kept in kana */
   std::string seibunka_ranker{};         /* BiGRU candidate ranker ("" = off) */
   double seibunka_ranker_weight{};

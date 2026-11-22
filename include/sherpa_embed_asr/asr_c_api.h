@@ -31,10 +31,9 @@ typedef enum AsrEventType {
   ASR_EVENT_PARTIAL = 1,
   ASR_EVENT_FINAL = 2,
   ASR_EVENT_SPEAKER = 3,   /* anonymous spk_N (unbounded online) */
-  ASR_EVENT_POLISHED = 4,  /* Phase 4: LLM async (keba/filler/normalize/summary).
-                              text = result, raw_text = input. On failure an
-                              ASR_EVENT_ERROR ("polish_failed: ...") comes
-                              first and text is the unchanged input. */
+  ASR_EVENT_POLISHED = 4,  /* Reserved. In-process polish is retired; hosts use
+                              LLM-Context (ASR_EVENT_LLM_CONTEXT). Number kept
+                              for ABI stability; the engine no longer emits it. */
   ASR_EVENT_METRICS = 5,
   ASR_EVENT_ERROR = 6,
   ASR_EVENT_TURN = 7,      /* suite TurnEvent: opened|updated|closed */
@@ -565,11 +564,11 @@ ASR_API int asr_text_mask_probs(AsrText* text, const char* left, const char* opt
                                 int32_t out_len);
 ASR_API void asr_text_reset(AsrText* text);
 
-/* Phase 4: async LLM polish (llama-server). Never blocks push_pcm. */
-ASR_API int asr_polish_available(void);
+/* Retired polish ABI (always unavailable / no-op). Use llm_context instead. */
+ASR_API int asr_polish_available(void); /* always 0 */
 ASR_API int asr_polish_request(AsrEngine* engine,
                                AsrPolishLevel level,
-                               const char* text);
+                               const char* text); /* always -1 */
 
 #ifdef __cplusplus
 } /* extern "C" */

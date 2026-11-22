@@ -44,6 +44,34 @@
 #include "engine_impl.hpp"
 
 namespace sherpa_embed_asr {
+namespace {
+
+bool OptionKeySet(const std::string& opts, const std::string& key) {
+  const std::string needle = key + "=";
+  size_t pos = 0;
+  while (pos <= opts.size()) {
+    size_t end = opts.find_first_of(";\n", pos);
+    if (end == std::string::npos) end = opts.size();
+    const std::string item = TrimAscii(opts.substr(pos, end - pos));
+    if (item.size() >= needle.size() && item.compare(0, needle.size(), needle) == 0) return true;
+    if (end == opts.size()) break;
+    pos = end + 1;
+  }
+  return false;
+}
+
+/* In-process LLM scoring is retired: LLM-Context is the only LLM interface
+ * (docs/LLM_INTERFACE.md). Hosts that still set correction_lm=llm|lfm or a
+ * GGUF path get the n-gram and a deprecation warning. */
+bool CorrectionAskedForRetiredLlm(const std::string& lm, const std::string& user_opts) {
+  if (lm == "llm" || lm == "lfm") return true;
+  if (OptionKeySet(user_opts, "correction_lm")) return false;
+  const char* env = std::getenv("ASR_CORRECTION_GGUF");
+  if (env && *env) return true;
+  return OptionKeySet(user_opts, "correction_model") || OptionKeySet(user_opts, "correction_model_path");
+}
+
+}  // namespace
 
 Engine::Engine() = default;
 
@@ -85,9 +113,10 @@ Engine::~Engine() {
 
 bool Engine::InCallback() const { return sink_.InCallback(); }
 
-bool Engine::InitCorrection(const std::string& model, std::string* why) {
+bool Engine::InitCorrection(const std::string& model, const std::string& user_opts, std::string* why) {
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   (void)model;
+  (void)user_opts;
   *why = "built without sherpa-onnx";
   return false;
 #else
@@ -107,8 +136,8 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.comma_delta = impl_->opt.correction_comma_delta;
   p.repack = impl_->opt.correction_repack;
   p.session_terms = std::max<int32_t>(0, impl_->opt.correction_session_terms);
-  /* "llm" (default, llm-jp-3-150m) or "lfm" (the older name): the LLM scorer; "ngram": the light one */
-  p.light = impl_->opt.correction_lm != "llm" && impl_->opt.correction_lm != "lfm";
+  /* Always the character n-gram (LLM-Context is the external LLM path). */
+  p.light = true;
   p.light_lm = impl_->opt.seibunka_lm.empty() ? ResolveUnder(impl_->root, "configs/seibunka_ngram.bin")
                                               : ResolveUnder(impl_->root, impl_->opt.seibunka_lm);
   p.light_surprisal = impl_->opt.correction_ngram_surprisal;
@@ -546,10 +575,11 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   }
   if (want_text) {
     const std::string model = R(CorrectionModelPath(impl_->opt.correction_model));
-    text_thread = std::thread([this, model, &text_ok, &text_why, since] {
+    const std::string user_opts(options ? options : "");
+    text_thread = std::thread([this, model, user_opts, &text_ok, &text_why, since] {
       const auto t0 = std::chrono::steady_clock::now();
       try {
-        text_ok = InitCorrection(model, &text_why);
+        text_ok = InitCorrection(model, user_opts, &text_why);
       } catch (const std::exception& e) {
         text_ok = false;
         text_why = e.what();
@@ -650,13 +680,18 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       correction_.reset();
     } else if (asked_correction && !correction_->CorrectionOn()) {
       warn += "correction_unavailable: " + why + "; ";
-    } else if (correction_ && !correction_->LlmFallback().empty() &&
-               (opts_s.find("correction_lm=") != std::string::npos || opts_s.find("correction_model=") != std::string::npos)) {
-      /* the LLM scorer was asked for by name and did not load: the n-gram took over */
-      warn += "correction_llm_unavailable: " + correction_->LlmFallback() + " (n-gram used); ";
     } else if (!why.empty() && asked_seibunka) {
       warn += "seibunka_unavailable: " + why + "; ";
     }
+    if (CorrectionAskedForRetiredLlm(impl_->opt.correction_lm, opts_s)) {
+      /* in-process GGUF scoring is retired; n-gram runs, hosts use LLM-Context */
+      warn += "correction_llm_retired: use llm_context (docs/LLM_INTERFACE.md); n-gram used; ";
+    }
+  }
+  /* In-process polish (llama-server) is retired. ASR_EVENT_POLISHED stays
+   * reserved; RequestPolish / asr_polish_* are no-ops. */
+  if (config.polish_level != ASR_POLISH_OFF) {
+    warn += "polish_retired: use llm_context (docs/LLM_INTERFACE.md); ";
   }
   {
     std::string msg;
@@ -664,12 +699,6 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     if (!warn.empty()) msg += (msg.empty() ? "" : " | ") + warn;
     SetLastError(std::move(msg));
     init_warnings_ = warn;
-  }
-
-  if (config.polish_level != ASR_POLISH_OFF && PolishAssetsAvailable()) {
-    std::lock_guard<std::mutex> lock(polish_mu_);
-    polish_ = std::make_unique<PolishRuntime>();
-    if (!polish_->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) polish_.reset();
   }
   init_total_sec_ = since(init_t0);
   ready_ = true;
@@ -690,27 +719,12 @@ bool Engine::RequestPolish(AsrPolishLevel level,
                            const char* text,
                            double t0_sec,
                            double t1_sec) {
-  if (!text || level == ASR_POLISH_OFF || !impl_) {
-    return false;
-  }
-  PolishRuntime* rt = nullptr;
-  {
-    /* host threads (asr_polish_request) and the finalization worker
-     * (EmitFinal) may both create it on first use */
-    std::lock_guard<std::mutex> lock(polish_mu_);
-    if (!polish_) {
-      if (!PolishAssetsAvailable()) {
-        return false;
-      }
-      auto created = std::make_unique<PolishRuntime>();
-      if (!created->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) {
-        return false;
-      }
-      polish_ = std::move(created);
-    }
-    rt = polish_.get();
-  }
-  return rt->Enqueue(level, text, t0_sec, t1_sec);
+  /* Retired: keep the ABI, never enqueue. Hosts use LLM-Context instead. */
+  (void)level;
+  (void)text;
+  (void)t0_sec;
+  (void)t1_sec;
+  return false;
 }
 
 void Engine::EmitPolished(AsrPolishLevel level,

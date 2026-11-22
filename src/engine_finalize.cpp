@@ -933,8 +933,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     SegmentNative seg{speech_t0, speech_t1, text, spk, !ov_t.empty(), bc};
     EmitTurns(impl_->merger.Add(seg)); /* channel speakers: turns across the channels, in finalize order */
   }
-  if (impl_->config.polish_level != ASR_POLISH_OFF && !raw.empty())
-    RequestPolish(impl_->config.polish_level, text.c_str(), t0 + hs, t1 + hs);
+  /* polish_level is ignored: in-process polish is retired (LLM-Context only). */
 
   AsrEvent m{};
   m.type = ASR_EVENT_METRICS;

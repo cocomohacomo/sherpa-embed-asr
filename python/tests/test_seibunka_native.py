@@ -110,7 +110,7 @@ class SeibunkaNativeTests(unittest.TestCase):
         self.assertFalse(n2)
         self.assertTrue(any(punct & set(f[0]) for f in f2))
 
-    @unittest.skipUnless(LFM.is_file() and TABLE.is_file(), "LFM2.5 ja model and kana_kanji.tsv required")
+    @unittest.skip("in-process LFM seibunka scorer retired; n-gram only")
     def test_lfm_scorer_still_works(self) -> None:
         finals, normalized, st, _ = self._run("seibunka_lm=")
         if not st.get("seibunka_active"):
@@ -130,7 +130,7 @@ class SeibunkaNativeTests(unittest.TestCase):
         self.assertEqual(st["punct_model"], "loglinear+gru")
         self.assertGreaterEqual(st["text_latency_max_sec"], 0.0)
 
-    @unittest.skipUnless(LFM.is_file() and TABLE.is_file(), "LFM2.5 ja model and kana_kanji.tsv required")
+    @unittest.skipUnless(TABLE.is_file(), "kana_kanji.tsv required")
     def test_backlog_keeps_every_final(self) -> None:
         """Correction slower than the finals, queue of 1: none is dropped; the
         oldest skip the correction stage and keep 正文化."""
@@ -141,11 +141,11 @@ class SeibunkaNativeTests(unittest.TestCase):
         clips = [read_wav(p)[0] for p in sorted(WAV.parent.glob("*.wav"))]
         gap = np.zeros(8000, dtype=np.float32)
         pcm = np.concatenate([x for c in clips * 2 for x in (c, gap)])
-        # LFM: slower than the finals (the light correction keeps up)
+        # n-gram path with a tiny queue (LFM backlog path retired)
         finals, normalized, st, _ = self._run(
-            "correction_suggest=1;correction_lm=lfm;text_queue_max=1;flush_text_timeout_sec=300", pcm)
+            "correction_suggest=1;correction_lm=ngram;text_queue_max=1;flush_text_timeout_sec=300", pcm)
         if not st.get("correction_active"):
-            self.skipTest("library built without llama.cpp")
+            self.skipTest("correction n-gram unavailable")
         self.assertGreater(len(finals), 4)
         # every final got its 正文 (an applied correction sends that final's 正文 again)
         self.assertEqual(len({n["t0"] for n in normalized}), len(finals))

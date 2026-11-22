@@ -1,8 +1,8 @@
 # LFM を使わない文脈補正（軽量版、2026-11-10）
 
-> 2026-11-21 追記（0.19.0）: 既定の文脈補正は **LLM 版（llm-jp-3-150m、Apache-2.0、`correction_lm=llm`）** に戻した
-> （[LFM_ALTERNATIVES.md](LFM_ALTERNATIVES.md)）。この軽量版は `correction_lm=ngram` で使え、llama.cpp のないビルドや
-> モデルが無いときは自動でこちらになる（`correction_lm` / `correction_model` を明示したときだけ `correction_llm_unavailable` を警告）。
+> 2026-11-23 追記（0.19.0）: 既定の文脈補正は再び **この軽量版（`correction_lm=ngram`）**。
+> エンジン内の llm-jp / LFM 採点は退役し、外部 LLM は [LLM_INTERFACE.md](LLM_INTERFACE.md) のみ。
+> `correction_lm=llm|lfm` は互換で受け付けるが n-gram に落ち、`correction_llm_retired` を警告する。
 
 ## 結論
 

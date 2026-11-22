@@ -80,40 +80,32 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
       p_.seibunka = false;
     }
   }
-  /* the LLM scorer of the correction (llm-jp-3-150m by default). Not there
-   * (no llama.cpp in this build, the model file missing): the light
-   * correction (n-gram) takes over, so the correction never just stops */
-  if (p_.correction && !p_.light) {
-    std::string lerr;
-    if (!scorer_.Load(model, 1, p_.repack, &lerr)) {
-      llm_fallback_ = lerr;
-      p_.light = true;
-    }
-  }
+  /* In-process LLM scoring is retired. Always the character n-gram. */
+  p_.light = true;
   /* light correction without 正文化: the table still gives the session terms'
    * readings. Without it the term filter below cannot tell and every final
    * with a session term is heard again (~4x the correction's CPU, e2e RTF
    * 0.034 -> 0.062 on the JVNV meetings; docs/LIGHT_CORRECTION.md §3) */
-  if (p_.correction && p_.light && !p_.seibunka && !dict_.Loaded() && !p_.seibunka_dict.empty() &&
+  if (p_.correction && !p_.seibunka && !dict_.Loaded() && !p_.seibunka_dict.empty() &&
       dict_.Load(p_.seibunka_dict) && !p_.seibunka_keep.empty())
     dict_.LoadKeep(p_.seibunka_keep); /* the same table as with 正文化 (n-gram) on */
-  /* light correction: the character n-gram, no LFM (docs/LIGHT_CORRECTION.md) */
-  if (p_.correction && p_.light && !ngram_.Loaded()) {
+  if (p_.correction && !ngram_.Loaded()) {
     std::string nerr;
     if (p_.light_lm.empty() || !ngram_.Load(p_.light_lm, &nerr)) {
       correction_warning_ = "correction n-gram not found: " + p_.light_lm;
       p_.correction = false;
     }
   }
-  /* one thread: the correction stays off the ASR cores as much as possible */
-  if (p_.seibunka && !ngram && !scorer_.Loaded()) {
-    std::string lerr;
-    if (!scorer_.Load(model, 1, p_.repack, &lerr)) {
-      seibunka_warning_ = lerr;
-      p_.seibunka = false;
+  /* 正文化 without a loaded n-gram: stay off (no LFM fallback). */
+  if (p_.seibunka && !ngram) {
+    if (seibunka_warning_.empty()) {
+      seibunka_warning_ = p_.seibunka_lm.empty() ? "seibunka n-gram path empty"
+                                                 : ("seibunka n-gram not found: " + p_.seibunka_lm);
     }
+    p_.seibunka = false;
   }
-  sb_scorer_ = ngram ? static_cast<TextScorer*>(&ngram_) : &scorer_;
+  (void)model; /* GGUF path ignored; LfmScorer is unused */
+  sb_scorer_ = &ngram_;
   /* homophone choices need the n-gram's masked estimate */
   homo_on_ = p_.homophone && p_.seibunka && ngram;
   if (homo_on_) homo_.Init(&ngram_, p_.homophone_params);

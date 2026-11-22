@@ -36,8 +36,9 @@ std::vector<AsrPolishLevel> Stages(AsrPolishLevel level) {
 }  // namespace
 
 bool PolishAssetsAvailable() {
-  const std::string root = LlmInstallRoot();
-  return !FindLlamaServer(root).empty() && !DetectGguf(root).empty();
+  /* In-process polish (llama-server) is retired. ASR_EVENT_POLISHED stays
+   * reserved; asr_polish_available always returns 0. */
+  return false;
 }
 
 const char* PolishStageName(AsrPolishLevel level) {

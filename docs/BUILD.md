@@ -61,18 +61,22 @@ cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" -DFETCHCONTENT_SOURCE_DIR_
 
 `-DFETCHCONTENT_SOURCE_DIR_KALDI_NATIVE_FBANK=<dir>` (tag v1.23.0) makes the build fully offline.
 
-### Context correction with LFM2.5 (opt-in: llama.cpp in-process)
+### Context correction with LFM2.5 (legacy opt-in: llama.cpp in-process)
 
 The context correction is on by default and needs no llama.cpp: the character
 n-gram and a session keyword graph do the scoring ([LIGHT_CORRECTION.md](LIGHT_CORRECTION.md)).
-`correction_lm=lfm` scores finals with LFM2.5 inside the library instead (no llama-server;
-[LFM_CORRECTION.md](LFM_CORRECTION.md)). It needs llama.cpp's C API at build time:
+External LLMs use **LLM-Context** only ([LLM_INTERFACE.md](LLM_INTERFACE.md)).
+In-process LFM / llm-jp scoring is a legacy opt-in (`correction_lm=lfm` /
+`llm`, [LFM_CORRECTION.md](LFM_CORRECTION.md)) and is **off** unless you pass
+both `-DSHERPA_EMBED_ASR_WITH_LLAMA=ON` and `LLAMA_CPP_ROOT`:
 
 ```bash
-cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" -DLLAMA_CPP_ROOT=/path/to/llama.cpp
+cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" \
+  -DSHERPA_EMBED_ASR_WITH_LLAMA=ON -DLLAMA_CPP_ROOT=/path/to/llama.cpp
 # LLAMA_CPP_ROOT/include/llama.h (+ ggml headers) and LLAMA_CPP_ROOT/lib/libllama.so | llama.lib
 python scripts/prune_lfm_vocab.py models/lfm/LFM2.5-230M-Q8_0.gguf models/lfm/LFM2.5-230M-ja-Q8_0.gguf
 ```
+`pack_distro.sh --with-llm` / `pack_distro.ps1 -WithLlm` sets the same flags.
 
 正文化 (on by default) needs only the kana-kanji table — its scorer is the character n-gram in
 `configs/seibunka_ngram.bin` (no llama.cpp, docs/SEIBUNKA_TINY.md). The table is built once from the

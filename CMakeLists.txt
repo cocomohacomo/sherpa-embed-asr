@@ -169,16 +169,20 @@ else()
   target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_SHERPA=0)
 endif()
 
-# In-process LFM2.5 scoring for the correction stage (docs/LFM_CORRECTION.md):
-# llama.cpp's C API, linked when LLAMA_CPP_ROOT has include/llama.h and
-# lib/libllama (or llama.lib). Without it the correction stage reports
-# correction_unavailable; everything else is unchanged.
+# Optional in-process LLM scoring (LFM / llm-jp via llama.cpp). Default OFF:
+# the product path uses the character n-gram + LLM-Context (external LLM).
+# Opt in with -DSHERPA_EMBED_ASR_WITH_LLAMA=ON and LLAMA_CPP_ROOT (include/llama.h
+# + lib/libllama | llama.lib). pack_distro --with-llm / -WithLlm sets both.
+option(SHERPA_EMBED_ASR_WITH_LLAMA
+  "Link llama.cpp for optional in-process LLM correction scoring" OFF)
 set(LLAMA_CPP_ROOT "" CACHE PATH "llama.cpp folder with include/llama.h and lib/")
-if(DEFINED ENV{LLAMA_CPP_ROOT} AND NOT "$ENV{LLAMA_CPP_ROOT}" STREQUAL "" AND NOT LLAMA_CPP_ROOT)
-  set(LLAMA_CPP_ROOT "$ENV{LLAMA_CPP_ROOT}" CACHE PATH "" FORCE)
+if(SHERPA_EMBED_ASR_WITH_LLAMA)
+  if(DEFINED ENV{LLAMA_CPP_ROOT} AND NOT "$ENV{LLAMA_CPP_ROOT}" STREQUAL "" AND NOT LLAMA_CPP_ROOT)
+    set(LLAMA_CPP_ROOT "$ENV{LLAMA_CPP_ROOT}" CACHE PATH "" FORCE)
+  endif()
 endif()
 set(SHERPA_EMBED_ASR_HAS_LLAMA 0)
-if(LLAMA_CPP_ROOT AND EXISTS "${LLAMA_CPP_ROOT}/include/llama.h")
+if(SHERPA_EMBED_ASR_WITH_LLAMA AND LLAMA_CPP_ROOT AND EXISTS "${LLAMA_CPP_ROOT}/include/llama.h")
   find_library(_llama_lib NAMES llama libllama PATHS "${LLAMA_CPP_ROOT}/lib" NO_DEFAULT_PATH)
   if(_llama_lib)
     target_include_directories(sherpa_embed_asr PRIVATE "${LLAMA_CPP_ROOT}/include")
@@ -188,10 +192,14 @@ if(LLAMA_CPP_ROOT AND EXISTS "${LLAMA_CPP_ROOT}/include/llama.h")
       set_property(TARGET sherpa_embed_asr APPEND PROPERTY INSTALL_RPATH "$ORIGIN")
     endif()
     set(SHERPA_EMBED_ASR_HAS_LLAMA 1)
+  else()
+    message(WARNING "SHERPA_EMBED_ASR_WITH_LLAMA=ON but llama library not found under ${LLAMA_CPP_ROOT}/lib")
   endif()
+elseif(SHERPA_EMBED_ASR_WITH_LLAMA)
+  message(WARNING "SHERPA_EMBED_ASR_WITH_LLAMA=ON but LLAMA_CPP_ROOT has no include/llama.h")
 endif()
 target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_LLAMA=${SHERPA_EMBED_ASR_HAS_LLAMA})
-message(STATUS "sherpa_embed_asr: llama.cpp scoring = ${SHERPA_EMBED_ASR_HAS_LLAMA}")
+message(STATUS "sherpa_embed_asr: llama.cpp scoring = ${SHERPA_EMBED_ASR_HAS_LLAMA} (WITH_LLAMA=${SHERPA_EMBED_ASR_WITH_LLAMA})")
 
 # Phase 21 P2: CAM++ trunk/head (same ORT .so as sherpa; knf fbank).
 set(SHERPA_EMBED_ASR_HAS_TRUNK 0)

@@ -2,18 +2,15 @@
 
 ## 0.19.0 の変更（0.18.0 から）
 
-- **文脈補正の既定を LLM 版に**（`correction_lm=llm`、`correction_model=models/llm/llm-jp-3-150m-Q8_0.gguf`）。採点モデルは
-  llm-jp-3-150m（LLM-jp・国立情報学研究所、Apache-2.0）を GGUF Q8_0 にしたもの（164 MB）。n-gram 版より補正で直った発話が多い
-  （JVNV 150 + ReazonSpeech 100 で 5 → 13、悪化 0。補正の CPU RTF 0.005 → 0.07〜0.08。[LFM_ALTERNATIVES.md](LFM_ALTERNATIVES.md)）
-- 配布パッケージに llama.cpp / ggml と llm-jp-3-150m を**標準で同梱**（`pack_distro.sh --no-llm` / `pack_distro.ps1 -NoLlm` で外す）。
-  ライセンス表記: `llm-jp-3-150m.NOTICE.txt`、`Apache-2.0.txt`、`llama_cpp_ggml.LICENSE.txt`（Linux は libgomp の表記も）
-- `scripts/convert_llmjp_gguf.py`（numpy と gguf だけで GGUF を作る。トークナイザは llama.cpp の UGM）、
-  `fetch_text_assets.py --only llm`（取得と変換）、`scripts/windows/build_llama_sdk.ps1`（llama.cpp b11998 を MSVC でビルド）
-- llama.cpp のないビルドやモデルが無いときは、補正は文字 n-gram 版に自動で切り替わる
-  （`correction_lm` / `correction_model` を明示したときだけ `correction_llm_unavailable` を警告）
-- 状態の `correction_scorer` / `seibunka_scorer` の値: `"lfm"` → `"llm"`（`correction_lm=lfm` は `llm` と同じ意味で受け付ける）
-- パッケージの大きさ（Linux x86_64）: アーカイブ 253 → 405 MB、展開後 518 → 721 MB。既定の設定で測り直した補正: JVNV 12.48 → 12.25%、
-  ReazonSpeech 18.12 → 17.27%（悪化 0、補正の CPU RTF 0.076〜0.080）
+- **文脈補正の既定は文字 n-gram**（`correction_lm=ngram`）。外部 LLM は
+  **LLM-Context のみ**（[LLM_INTERFACE.md](LLM_INTERFACE.md)）。エンジン内の
+  llm-jp / LFM 採点と polish（`ASR_EVENT_POLISHED`）は退役
+- 標準ビルドは `-DSHERPA_EMBED_ASR_WITH_LLAMA=OFF`（既定）。配布も既定では
+  llama.cpp / ggml / llm-jp を入れない。レガシー同梱は
+  `pack_distro.sh --with-llm` / `pack_distro.ps1 -WithLlm`（`-DSHERPA_EMBED_ASR_WITH_LLAMA=ON`）
+- `correction_lm=llm|lfm` や `polish_level≠off` は互換で受け付けるが n-gram / no-op に落ち、
+  `correction_llm_retired` / `polish_retired` を警告する
+- 状態の `correction_scorer` / `seibunka_scorer` は既定で `"ngram"` / `"ngram+ranker"`
 - **テキスト処理の 2 段化**: 確定の正文を先に出し、文脈補正はそのあと（採られたら正文を出し直す。[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）。
   確定から正文までの最大遅延: 開発機 2 コアで 10.4 → 3.0 秒（前回の実機 0.18.0 では 16.7 秒だった）。補正の結果は同じ
 - 声紋ストアの保存に失敗したとき、理由に Windows のエラー番号・CNG の NTSTATUS を付ける（実機の SecureStore 失敗の調査用）

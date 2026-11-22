@@ -299,7 +299,7 @@ class Engine {
   std::atomic<int64_t> stats_text_post_us_{0};
   std::atomic<int64_t> stats_redecodes_{0}; /* low-density finals decoded again */
   bool WantTokens() const;
-  bool InitCorrection(const std::string& model, std::string* why);
+  bool InitCorrection(const std::string& model, const std::string& user_opts, std::string* why);
 
   void Emit(const AsrEvent& event);
   void EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch);
