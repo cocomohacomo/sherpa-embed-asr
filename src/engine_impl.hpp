@@ -142,19 +142,18 @@ struct StreamStatePartialHyp {
   std::u32string chars;
   std::vector<float> times;  /* each char's start, seconds from origin */
 };
-/* the partials' text of the final being decoded on this thread, one run per
- * line (asr_partial_hotword_score); set around a final's decodes. And the
- * extra hotword lines of a decode (the phrases a final lost). */
+/* hotword lines of the final being decoded on this thread, from its partials
+ * (asr_partial_hotword_score); set around a final's decodes, never a partial's */
 extern thread_local const std::string* tl_partial_hot;
-extern thread_local const std::string* tl_extra_hot;
 struct PartialHotGuard {
   explicit PartialHotGuard(const std::string* h) : prev(tl_partial_hot) { tl_partial_hot = h; }
   ~PartialHotGuard() { tl_partial_hot = prev; }
   const std::string* prev;
 };
-/* The partials' text inside [from, to) (samples), one run per line (cut at
- * punctuation, 2+ characters, no duplicates, newest partial first, at most 16
- * runs); "" when score <= 0. */
+/* Hotword lines from the partials of [from, to) (samples): each partial's
+ * characters stamped inside the span, cut at punctuation into phrases of 2-8
+ * characters (longer runs: 6-character windows, 3 apart); only characters the
+ * model can spell; at most 64 lines. */
 std::string PartialHotwords(const std::deque<StreamStatePartialHyp>& hist, int64_t from, int64_t to, double score,
                             const std::unordered_set<char32_t>& vocab);
 

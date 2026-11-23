@@ -291,7 +291,6 @@ class Engine {
   std::atomic<int64_t> stats_language_decodes_{0}; /* finals decoded by another language too */
   std::atomic<int64_t> stats_head_restores_{0}; /* dropped heads decoded alone */
   std::atomic<int64_t> stats_hole_restores_{0}; /* dropped phrases inside a final decoded alone */
-  std::atomic<int64_t> stats_partial_restores_{0}; /* finals that got back what their partials heard */
   std::atomic<int64_t> stats_speaker_splits_{0}; /* finals decoded per speaker piece */
   /* audit_log: one JSON object per line, any thread */
   std::FILE* audit_ = nullptr;
@@ -384,12 +383,6 @@ class Engine {
    * put in at its time (asr_hole_sec, docs/COVERAGE.md). */
   void RestoreHoles(const float* audio, int32_t n, std::string* text, std::vector<float>* char_times,
                     std::vector<AsrToken>* tokens, double* wall_sec);
-  /* What the partials of this final heard and the final lost
-   * (asr_partial_hotword_score): the final is decoded again with those
-   * phrases as hotwords and the result taken only when it adds partial text
-   * and keeps the rest (docs/COVERAGE.md §11). */
-  void RestoreFromPartials(const float* audio, int32_t n, double lead, double tail, std::string* text,
-                           std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* wall_sec);
   void RestoreDroppedHead(const float* audio, int32_t n, double first_token, int depth, std::string* text,
                           std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* wall_sec);
   void MaybeEarlyCommit(ChannelState& ch, int64_t end);

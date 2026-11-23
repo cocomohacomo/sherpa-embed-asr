@@ -45,168 +45,52 @@ size_t LcsLength(const std::u32string& a, const std::u32string& b) {
 }  // namespace
 
 thread_local const std::string* tl_partial_hot = nullptr;
-thread_local const std::string* tl_extra_hot = nullptr;
 
 std::string PartialHotwords(const std::deque<StreamStatePartialHyp>& hist, int64_t from, int64_t to, double score,
                             const std::unordered_set<char32_t>& vocab) {
-  (void)vocab;
-  if (score <= 0.0 || hist.empty()) return {};
-  std::vector<std::u32string> runs;
-  auto add = [&](const std::u32string& r) {
-    if (r.size() < 2 || runs.size() >= 16) return;
-    for (const std::u32string& o : runs)
-      if (o.find(r) != std::u32string::npos) return; /* inside a run already kept */
-    runs.push_back(r);
+  if (score <= 0.0 || hist.empty() || vocab.empty()) return {};
+  std::vector<std::u32string> phrases;
+  auto add = [&](const std::u32string& p) {
+    if (p.size() < 2 || std::find(phrases.begin(), phrases.end(), p) != phrases.end()) return;
+    for (char32_t c : p)
+      if (!vocab.count(c)) return;
+    phrases.push_back(p);
+  };
+  auto cut = [&](const std::u32string& run) {
+    if (run.size() <= 8) {
+      add(run);
+      return;
+    }
+    for (size_t i = 0;; i += 3) {
+      const size_t at = std::min(i, run.size() - 6);
+      add(run.substr(at, 6));
+      if (at + 6 >= run.size()) break;
+    }
   };
   const double sr = kSampleRate;
   /* the newest partials first: they saw the most of the utterance */
-  for (auto h = hist.rbegin(); h != hist.rend(); ++h) {
+  for (auto h = hist.rbegin(); h != hist.rend() && phrases.size() < 64; ++h) {
     if (h->chars.size() != h->times.size()) continue;
     std::u32string run;
     for (size_t i = 0; i < h->chars.size(); ++i) {
       const int64_t at = h->origin + static_cast<int64_t>(h->times[i] * sr);
       const char32_t c = h->chars[i];
+      const bool inside = at >= from && at < to;
       const bool mark = c == U'、' || c == U'。' || c == U'？' || c == U'！' || c == U' ' || c == U'　';
-      if (at < from || at >= to || mark) {
-        add(run);
+      if (!inside || mark) {
+        cut(run);
         run.clear();
         continue;
       }
       run += c;
     }
-    add(run);
+    cut(run);
   }
   std::string out;
-  for (const std::u32string& r : runs) out += (out.empty() ? "" : "\n") + U32ToUtf8(r);
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), " :%.3g", score);
+  for (size_t i = 0; i < phrases.size() && i < 64; ++i) out += (out.empty() ? "" : "\n") + U32ToUtf8(phrases[i]) + buf;
   return out;
-}
-
-namespace {
-/* LCS alignment of a and b: in_a[i] / in_b[j] true when matched */
-size_t LcsMatch(const std::u32string& a, const std::u32string& b, std::vector<bool>* in_a, std::vector<bool>* in_b) {
-  const size_t n = a.size(), m = b.size();
-  std::vector<std::vector<uint16_t>> L(n + 1, std::vector<uint16_t>(m + 1, 0));
-  for (size_t i = n; i-- > 0;)
-    for (size_t j = m; j-- > 0;)
-      L[i][j] = a[i] == b[j] ? static_cast<uint16_t>(L[i + 1][j + 1] + 1) : std::max(L[i + 1][j], L[i][j + 1]);
-  if (in_a) in_a->assign(n, false);
-  if (in_b) in_b->assign(m, false);
-  size_t i = 0, j = 0;
-  while (i < n && j < m) {
-    if (a[i] == b[j]) {
-      if (in_a) (*in_a)[i] = true;
-      if (in_b) (*in_b)[j] = true;
-      ++i;
-      ++j;
-    } else if (L[i + 1][j] >= L[i][j + 1]) {
-      ++i;
-    } else {
-      ++j;
-    }
-  }
-  return L[0][0];
-}
-}  // namespace
-
-void Engine::RestoreFromPartials(const float* audio, int32_t n, double lead, double tail, std::string* text,
-                                 std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* wall_sec) {
-  const double score = impl_->opt.asr_partial_hotword_score;
-  if (score <= 0.0 || !tl_partial_hot || tl_partial_hot->empty()) return;
-  const std::u32string fin = Utf8ToU32(*text);
-  if (fin.size() > 400) return; /* the alignment is quadratic */
-  std::vector<std::u32string> runs;
-  {
-    size_t pos = 0;
-    while (pos <= tl_partial_hot->size()) {
-      size_t end = tl_partial_hot->find('\n', pos);
-      if (end == std::string::npos) end = tl_partial_hot->size();
-      std::u32string r = Utf8ToU32(tl_partial_hot->substr(pos, end - pos));
-      if (r.size() >= 3 && r.size() <= 400) runs.push_back(std::move(r));
-      pos = end + 1;
-    }
-  }
-  /* the parts of each partial the final has not got (3+ chars), with 2
-   * characters of context each side to anchor them */
-  std::vector<std::u32string> lost;
-  size_t lost_chars = 0;
-  for (const std::u32string& r : runs) {
-    std::vector<bool> in_r;
-    LcsMatch(r, fin, &in_r, nullptr);
-    for (size_t i = 0; i < r.size();) {
-      if (in_r[i]) {
-        ++i;
-        continue;
-      }
-      size_t j = i;
-      while (j < r.size() && !in_r[j]) ++j;
-      if (j - i >= 3) {
-        const size_t a = i >= 2 ? i - 2 : 0, b = std::min(r.size(), j + 2);
-        const std::u32string p = r.substr(a, b - a);
-        if (std::find(lost.begin(), lost.end(), p) == lost.end() && lost.size() < 8) {
-          lost.push_back(p);
-          lost_chars += j - i;
-        }
-      }
-      i = j;
-    }
-  }
-  if (lost.empty()) return;
-  std::string hot;
-  {
-    std::lock_guard<std::mutex> lock(impl_->asr_mu);
-    if (!impl_->asr_beam) return; /* greedy search: no hotwords */
-    for (const std::u32string& p : lost) {
-      const std::string line = TermDictionaryNative::HotwordLine(p, score, 0.0, impl_->token_chars);
-      if (!line.empty()) hot += (hot.empty() ? "" : "\n") + line;
-    }
-  }
-  if (hot.empty()) return;
-  double wall2 = 0.0;
-  std::vector<float> times2;
-  std::vector<AsrToken> tokens2;
-  std::string text2;
-  {
-    struct ExtraGuard {
-      explicit ExtraGuard(const std::string* h) : prev(tl_extra_hot) { tl_extra_hot = h; }
-      ~ExtraGuard() { tl_extra_hot = prev; }
-      const std::string* prev;
-    } guard(&hot);
-    text2 = RunAsrOnce(audio, n, lead, tail, &wall2, char_times ? &times2 : nullptr, tokens ? &tokens2 : nullptr,
-                       nullptr);
-  }
-  *wall_sec += wall2;
-  /* taken only when it keeps the final (at most 1 character lost) and what it
-   * adds is partial text, no more than was lost (+2): a boost that made the
-   * decoder repeat or invent is refused */
-  const std::u32string next = Utf8ToU32(text2);
-  if (next.size() > 400) return;
-  std::vector<bool> in_next;
-  const size_t common = LcsMatch(fin, next, nullptr, &in_next);
-  const size_t dropped = fin.size() - common, added = next.size() - common;
-  bool ok = dropped <= 1 && added >= 2 && added <= lost_chars + 2;
-  for (size_t i = 0; ok && i < next.size();) {
-    if (in_next[i]) {
-      ++i;
-      continue;
-    }
-    size_t j = i;
-    while (j < next.size() && !in_next[j]) ++j;
-    const std::u32string span = next.substr(i, j - i);
-    bool seen = false;
-    for (const std::u32string& r : runs) seen = seen || r.find(span) != std::u32string::npos;
-    ok = seen;
-    i = j;
-  }
-  if (Auditing()) {
-    std::string b = "\"ok\":" + std::string(ok ? "1" : "0") + ",\"lost\":" + std::to_string(lost_chars) +
-                    ",\"added\":" + std::to_string(added) + ",\"dropped\":" + std::to_string(dropped) + ",\"text\":\"";
-    Audit("partial_restore", b + text2 + "\"");
-  }
-  if (!ok) return;
-  ++stats_partial_restores_;
-  text->swap(text2);
-  if (char_times) char_times->swap(times2);
-  if (tokens) tokens->swap(tokens2);
 }
 
 
@@ -313,7 +197,6 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
       if (tokens) tokens->swap(tokens2);
     }
   }
-  if (!partial) RestoreFromPartials(audio, n, lead, tail, &text, char_times, tokens, wall_sec);
   if (!partial) RestoreHoles(audio, n, &text, char_times, tokens, wall_sec);
   return text;
 }
@@ -578,9 +461,9 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
     bool beam = false;
     main_rec = impl_->Asr(&hot, &beam); /* held for the decode: a swap cannot free it */
     rec = main_rec.get();
-    /* the phrases a final lost that its partials heard (RestoreFromPartials) */
-    if (beam && !tl_partial_decode && tl_extra_hot && !tl_extra_hot->empty())
-      hot += (hot.empty() ? "" : "\n") + *tl_extra_hot;
+    /* a final's decode: the words its partials showed (asr_partial_hotword_score) */
+    if (beam && !tl_partial_decode && tl_partial_hot && !tl_partial_hot->empty())
+      hot += (hot.empty() ? "" : "\n") + *tl_partial_hot;
   }
   if (!rec) throw std::runtime_error("sherpa-onnx: no recognizer");
   const SherpaOnnxOfflineStream* stream = hot.empty() ? SherpaOnnxCreateOfflineStream(rec)
