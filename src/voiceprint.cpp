@@ -725,6 +725,11 @@ std::string IdentifyingClusterer::ExportVoiceprintBytes(std::string* err) const 
   return impl_->store.SaveBytes();
 }
 
+bool IdentifyingClusterer::ProbeVoiceprintBytes(const std::string& bytes, std::string* err) const {
+  oed::Store loaded;
+  return loaded.LoadBytes(bytes, err);
+}
+
 bool IdentifyingClusterer::ImportVoiceprintBytes(const std::string& bytes, std::string* err) {
   if (!impl_) {
     if (err) *err = "no voiceprint store";
@@ -732,11 +737,40 @@ bool IdentifyingClusterer::ImportVoiceprintBytes(const std::string& bytes, std::
   }
   oed::Store loaded;
   if (!loaded.LoadBytes(bytes, err)) return false;
+  auto ids_of = [](const oed::Store& store) {
+    std::set<std::string> ids;
+    for (const auto& profile : store.Profiles()) ids.insert(profile.id);
+    return ids;
+  };
+  /* Drop prototypes that belonged to a store we are leaving, unless this
+   * session already used them (those pieces keep their name). */
+  auto drop = [&](const std::set<std::string>& ids) {
+    prototypes_.erase(std::remove_if(prototypes_.begin(), prototypes_.end(),
+                                     [&](const Prototype& p) {
+                                       return ids.count(p.spk_id) && !enrolled_uses_.count(p.spk_id);
+                                     }),
+                      prototypes_.end());
+  };
+  const std::set<std::string> old_ids = ids_of(impl_->store);
+  const std::set<std::string> new_ids = ids_of(loaded);
+  const bool was_locked = impl_->store_locked;
+  oed::Store previous = std::move(impl_->store);
   impl_->store = std::move(loaded);
   impl_->store_locked = false;
+  std::set<std::string> gone;
+  std::set_difference(old_ids.begin(), old_ids.end(), new_ids.begin(), new_ids.end(),
+                      std::inserter(gone, gone.end()));
+  drop(gone);
   SeedEnrolled();
-  if (vp_.store.empty()) return true;
-  return SaveSecureStore(vp_.store, SecureOpts(vp_), impl_->store, err);
+  if (vp_.store.empty() || SaveSecureStore(vp_.store, SecureOpts(vp_), impl_->store, err)) return true;
+  impl_->store = std::move(previous);
+  impl_->store_locked = was_locked;
+  std::set<std::string> added;
+  std::set_difference(new_ids.begin(), new_ids.end(), old_ids.begin(), old_ids.end(),
+                      std::inserter(added, added.end()));
+  drop(added);
+  SeedEnrolled();
+  return false;
 }
 
 bool IdentifyingClusterer::DeleteVoiceprint(const std::string& speaker_id, std::string* err) {

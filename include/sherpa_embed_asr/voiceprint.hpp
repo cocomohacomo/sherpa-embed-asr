@@ -102,6 +102,7 @@ class IdentifyingClusterer : public OnlineSpeakerClusterer {
   bool SaveVoiceprint(const std::string& path, std::string* err) override;
   std::string ExportVoiceprintBytes(std::string* err) const override;
   bool ImportVoiceprintBytes(const std::string& bytes, std::string* err) override;
+  bool ProbeVoiceprintBytes(const std::string& bytes, std::string* err) const override;
   bool DeleteVoiceprint(const std::string& speaker_id, std::string* err) override;
   std::string ProfilesJson() const override;
   int32_t EnrollSpeaker(const float* samples, int32_t n,

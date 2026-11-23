@@ -1389,8 +1389,16 @@ class ZipformerRealtimePipeline:
         engine = self.streaming_engine
         return None if engine is None else getattr(engine, "diarizer", None)
 
-    def voiceprint_state(self) -> dict[str, Any]:
-        """Profiles / suggestions for the bench UI."""
+    def voiceprint_state(
+        self, *, read_engine: bool = True, suggest: bool = True
+    ) -> dict[str, Any]:
+        """Profiles / suggestions for the bench UI.
+
+        ``read_engine`` false skips the profile list and the label
+        suggestions. Both take the finalizer lock. The transcript poll
+        passes ``suggest`` false and composes that list from rows it
+        already has. Actions (名前を付ける、登録) still ask the engine.
+        """
         avail = voiceprint_available()
         dia = self._diarizer()
         identifying = bool(dia is not None and hasattr(dia, "reject_segment"))
@@ -1400,7 +1408,7 @@ class ZipformerRealtimePipeline:
             voiceprint_store_for(self._root)
         )
         warning = None if avail["ok"] else avail["reason"]
-        if identifying:
+        if identifying and read_engine:
             store = getattr(dia, "store", None)
             if store is not None:
                 model = getattr(store, "main", None)
@@ -1417,10 +1425,11 @@ class ZipformerRealtimePipeline:
                             "status": prof.status,
                         }
                     )
-            try:
-                suggestions = list(dia.suggest_labels(3) or [])
-            except Exception as exc:  # noqa: BLE001 — UI still works
-                warning = str(exc)
+            if suggest:
+                try:
+                    suggestions = list(dia.suggest_labels(3) or [])
+                except Exception as exc:  # noqa: BLE001 — UI still works
+                    warning = str(exc)
         return {
             "enabled": bool(self.enable_voiceprint) and identifying,
             "available": bool(avail["ok"]),

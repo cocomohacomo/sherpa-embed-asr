@@ -166,6 +166,17 @@ int32_t CorrectionRuntime::AddHomophoneEvidence(const std::string& lines) {
   return homo_.AddEvidence(lines);
 }
 
+int32_t CorrectionRuntime::ReplaceHomophoneEvidence(const std::string& lines) {
+  std::lock_guard<std::mutex> lock(homo_mu_);
+  homo_.ClearEvidence();
+  return homo_.AddEvidence(lines);
+}
+
+void CorrectionRuntime::SetDictionaryHotwords(std::string lines) {
+  std::lock_guard<std::mutex> lock(mu_);
+  hooks_.dictionary_hotwords = std::move(lines);
+}
+
 std::string CorrectionRuntime::HomophonesJson() {
   std::lock_guard<std::mutex> lock(homo_mu_);
   return HomophoneSession::Json(homo_.Pending());
@@ -686,7 +697,12 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
       for (const std::string& c : cands) hot += (hot.empty() ? "" : "\n") + c + score;
       for (const std::string& t : pool)
         if (std::find(cands.begin(), cands.end(), t) == cands.end()) hot += (hot.empty() ? "" : "\n") + t + tscore;
-      if (!hooks_.dictionary_hotwords.empty()) hot += (hot.empty() ? "" : "\n") + hooks_.dictionary_hotwords;
+      std::string dict_hw;
+      {
+        std::lock_guard<std::mutex> lock(mu_);
+        dict_hw = hooks_.dictionary_hotwords;
+      }
+      if (!dict_hw.empty()) hot += (hot.empty() ? "" : "\n") + dict_hw;
       if (hooks_.live_hotwords) {
         const std::string live = hooks_.live_hotwords();
         if (!live.empty()) hot += (hot.empty() ? "" : "\n") + live;

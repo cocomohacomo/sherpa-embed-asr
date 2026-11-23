@@ -897,12 +897,14 @@ std::string Engine::LlmSessionJson() const {
     return o + "]";
   };
   std::vector<std::string> live;
-#if SHERPA_EMBED_ASR_HAS_SHERPA
+  TermDictionaryNative dict_copy;
   {
     std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    dict_copy = impl_->dictionary;
+#if SHERPA_EMBED_ASR_HAS_SHERPA
     live = impl_->live_terms;
-  }
 #endif
+  }
   std::vector<std::string> session_terms;
   bool seibunka = false, correction = false;
   if (correction_) {
@@ -926,7 +928,7 @@ std::string Engine::LlmSessionJson() const {
                       ",\"punctuation\":" +
                       LlmJsonStr(impl_->opt.punctuation == 2 ? "model" : (impl_->opt.punctuation == 1 ? "rule" : "off")) +
                       ",\"diarization\":" + (diarizer_ ? "true" : "false") + "}";
-  return sherpa_embed_asr::LlmSessionJson("ja", name, &impl_->dictionary, kSampleRate, extra);
+  return sherpa_embed_asr::LlmSessionJson("ja", name, &dict_copy, kSampleRate, extra);
 }
 
 }  // namespace sherpa_embed_asr

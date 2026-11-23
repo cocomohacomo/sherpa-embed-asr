@@ -70,6 +70,8 @@ class HomophoneSession {
   void Clear();
   /* a new meeting: the finals go, the user's picks (evidence) stay */
   void ClearKeepEvidence() { texts_.clear(); items_.clear(); }
+  /** Drop the user's picks only (a settings pack replaces them). */
+  void ClearEvidence() { bonus_.clear(); }
   /* the evidence as "reading\tspelling\tnats" lines (to keep across runs) */
   std::string Evidence() const;
   /* adds lines of Evidence() (bonus capped as a pick's); returns how many */

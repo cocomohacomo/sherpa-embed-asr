@@ -516,8 +516,14 @@ void Engine::EmitTurns(const std::vector<TurnEventNative>& evs) {
 
 std::string Engine::PostprocessText(const std::string& raw, const std::vector<float>& times, bool cut_end,
                                     std::vector<DictEdit>* ed) const {
-  /* Same order as python _postprocess_text. */
-  const TermDictionaryNative& dict = impl_->dictionary;
+  /* Same order as python _postprocess_text. Copy under asr_mu: a settings
+   * import replaces the dictionary on the host thread. */
+  TermDictionaryNative dict_owned;
+  {
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    dict_owned = impl_->dictionary;
+  }
+  const TermDictionaryNative& dict = dict_owned;
   std::string text;
   if (impl_->opt.punctuation == 2 && impl_->punct.Loaded() && !impl_->opt.punct_tidy) {
     text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end), ed);

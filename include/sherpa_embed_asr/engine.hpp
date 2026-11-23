@@ -172,6 +172,9 @@ class Engine {
   std::string HomophonesJson();
   std::string HomophoneEvidence();
   int32_t AddHomophoneEvidence(const char* lines);
+  /** Replace the user's homophone evidence (settings pack). -1 when the text stages are off. */
+  int32_t ReplaceHomophoneEvidence(const char* lines);
+  bool TextStagesOn() const { return correction_ != nullptr; }
   int32_t ChooseHomophone(int64_t choice_id, const char* text);
   /* live hotwords (docs/REALTIME_FEEDBACK.md): replace the session's list;
    * the number of terms the recognizer can spell, -1 + last error */
@@ -193,9 +196,13 @@ class Engine {
   std::string HotwordsText() const;
   std::string ExportVoiceprintBytes(std::string* err) const;
   bool ImportVoiceprintBytes(const std::string& bytes, std::string* err);
+  /** True when bytes are a voiceprint store this engine can load. Does not change it. */
+  bool ProbeVoiceprintBytes(const std::string& bytes, std::string* err) const;
   bool ReplaceDictionary(const std::string& json, std::string* err);
   bool ApplySpeakersJson(const std::string& json, std::string* warn);
-  void NoteImportedOptions(const std::string& options_json, std::string* warn);
+  /** Apply runtime keys. False on bad JSON or a set_options failure (*warn).
+   *  Keys that need a new engine are listed in *warn; the call still returns true. */
+  bool NoteImportedOptions(const std::string& options_json, std::string* warn);
 
   bool RequestPolish(AsrPolishLevel level,
                      const char* text,

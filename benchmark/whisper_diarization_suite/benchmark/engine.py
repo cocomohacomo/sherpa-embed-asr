@@ -122,6 +122,120 @@ def _attach_identification(
     run.update(identification_counts(segments))
 
 
+# LabelingSession::Suggest's minimum piece length. Rows shorter than this
+# are not offered as "worth naming".
+_SUGGEST_MIN_SEC = 1.0
+_SUGGEST_LIMIT = 3
+
+
+def _row_field(row: Any, name: str, default: Any = None) -> Any:
+    """A field of a segment object or of the dict the page already holds."""
+    if isinstance(row, Mapping):
+        return row.get(name, default)
+    return getattr(row, name, default)
+
+
+def _row_span(row: Any) -> tuple[float, float]:
+    """Speech span of a row (falls back to the transcript times)."""
+    t0 = _row_field(row, "speech_t0")
+    t1 = _row_field(row, "speech_t1")
+    if t0 is None or t1 is None:
+        t0 = _row_field(row, "start", _row_field(row, "t0", 0.0))
+        t1 = _row_field(row, "end", _row_field(row, "t1", 0.0))
+    try:
+        return float(t0 or 0.0), float(t1 or 0.0)
+    except (TypeError, ValueError):
+        return 0.0, 0.0
+
+
+def _snapshot_rows(rows: Sequence[Any]) -> list[Any]:
+    """Copy the rows the screen already holds.
+
+    A file or live worker mutates segment fields in place. The poll reads
+    them after it has released the host lock, so the copy is taken while
+    the lock is still held.
+    """
+    out: list[Any] = []
+    for row in rows or []:
+        if isinstance(row, Mapping):
+            out.append(dict(row))
+            continue
+        to_dict = getattr(row, "to_dict", None)
+        out.append(to_dict() if callable(to_dict) else row)
+    return out
+
+
+def suggest_from_rows(rows: Sequence[Any], k: int = _SUGGEST_LIMIT) -> list[dict[str, Any]]:
+    """Utterances worth naming, composed from rows the screen already has.
+
+    The engine's ``Suggest`` reads the labeler under the same lock the
+    finalizer holds, so a poll that asks for it stalls the transcript.
+    This uses only the fields already copied onto each row (speaker,
+    status, confidence, length). One row per speaker, highest score first.
+    A row the user already named (``speaker_by == "user"``) is skipped.
+    Cluster ids and dismissed pieces live only in the engine, so the
+    grouping key is the speaker id.
+    """
+    limit = max(0, int(k))
+    if limit == 0:
+        return []
+    scored: list[tuple[float, float, str, dict[str, Any]]] = []
+    mass: dict[str, float] = {}
+    prepared: list[tuple[str, float, float, Any]] = []
+    for index, row in enumerate(rows or []):
+        t0, t1 = _row_span(row)
+        dur = t1 - t0
+        if dur <= 0.0:
+            continue
+        key = str(_row_field(row, "engine_speaker") or _row_field(row, "speaker") or "")
+        if not key:
+            key = f"#{index}"
+        mass[key] = mass.get(key, 0.0) + dur
+        if str(_row_field(row, "speaker_by") or "") == "user":
+            continue
+        if dur < _SUGGEST_MIN_SEC:
+            continue
+        prepared.append((key, dur, t0, row))
+    for key, dur, t0, row in prepared:
+        try:
+            conf = float(_row_field(row, "speaker_confidence") or 0.0)
+        except (TypeError, ValueError):
+            conf = 0.0
+        conf = min(1.0, max(0.0, conf))
+        uncertainty = 1.0 - conf
+        status = str(_row_field(row, "speaker_status") or "")
+        if status == "identified":
+            uncertainty *= 0.25
+            why = "check_identification"
+        elif status == "unknown":
+            uncertainty = max(uncertainty, 0.5)
+            why = "new_voice"
+        else:
+            why = "unidentifiable"
+        novelty = 1.0 if key.startswith("#") else 1.0 + math.log1p(mass.get(key, 0.0))
+        score = min(dur, 6.0) / 6.0 * uncertainty * novelty
+        who = _row_field(row, "speaker_name") or _row_field(row, "speaker") or None
+        t1 = t0 + dur
+        scored.append((score, t0, key, {
+            "t0": t0,
+            "t1": t1,
+            "speaker": None if who in (None, "") else str(who),
+            "why": why,
+            "score": round(score, 4),
+        }))
+    scored.sort(key=lambda item: (-item[0], item[1], item[2]))
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for _score, _t0, key, row in scored:
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(row)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _stages(times: StageTimes) -> dict[str, float]:
     """Flatten StageTimes for JSON/UI (skip nested dicts like ``extras``)."""
     data: dict[str, float] = {}
@@ -283,6 +397,9 @@ class EngineHost:
         self._idle_stop_seconds = idle_stop_seconds
         self._sample_rate = sample_rate
         self._lock = threading.RLock()
+        # Last voiceprint profile list. Refreshed only while nothing is
+        # transcribing: a running file holds the engine lock that lists them.
+        self._voiceprint_profiles: list[dict[str, Any]] = []
         self._pipeline: RealtimePipeline | None = None
         self._device = "AUTO"
         self._loading: Future[float] | None = None
@@ -1178,7 +1295,9 @@ class EngineHost:
             )
             return dict(run)
 
-    def _voiceprint_from_pipeline(self) -> dict[str, Any]:
+    def _voiceprint_from_pipeline(self, *, read_engine: bool = True) -> dict[str, Any]:
+        """Voiceprint panel. ``read_engine`` false skips the calls that take
+        the finalizer's lock (profile list and label suggestions)."""
         pipeline = self._pipeline
         fn = getattr(pipeline, "voiceprint_state", None)
         if not callable(fn):
@@ -1189,7 +1308,15 @@ class EngineHost:
                 "suggestions": [],
             }
         try:
-            return fn()
+            params = inspect.signature(fn).parameters
+            kwargs: dict[str, Any] = {}
+            # The poll never asks the engine for suggestions: those take the
+            # finalizer lock. They are composed from the rows already shown.
+            if "read_engine" in params:
+                kwargs["read_engine"] = read_engine
+            if "suggest" in params:
+                kwargs["suggest"] = False
+            return fn(**kwargs) if kwargs else fn()
         except Exception as exc:  # noqa: BLE001 — UI still polls
             return {
                 "enabled": bool(self._voiceprint),
@@ -1950,11 +2077,33 @@ class EngineHost:
                 "turn_options": asdict(self._turn_options),
                 "turn_defaults": asdict(TurnOptions()),
             }
+            if busy == "live" and live is not None:
+                shown_rows: Sequence[Any] = _snapshot_rows(live.segments)
+            elif file_job is not None:
+                shown_rows = _snapshot_rows(file_job.segments)
+            elif live is not None:
+                shown_rows = _snapshot_rows(live.segments)
+            else:
+                shown_rows = []
+            transcribing = busy in ("file", "live")
+            cached_profiles = [dict(row) for row in self._voiceprint_profiles]
         # Native voiceprint (WorkLock) must not run while holding ``_lock``:
         # a file/live callback takes ``_lock`` from the C++ worker, and that
         # worker already holds WorkLock — the two waits deadlock, hanging
         # transcription and making 終了 / Ctrl+C unusable.
-        payload["engine"]["voiceprint_state"] = self._voiceprint_from_pipeline()
+        # While a run is in progress the finalizer holds that lock for the
+        # whole utterance, so the poll must not read profiles or suggestions
+        # from the engine either. Suggestions are composed from the rows
+        # already copied above; profiles stay at the last idle read.
+        vp = self._voiceprint_from_pipeline(read_engine=not transcribing)
+        if transcribing:
+            vp["profiles"] = cached_profiles
+        else:
+            fresh = [dict(row) for row in (vp.get("profiles") or [])]
+            with self._lock:
+                self._voiceprint_profiles = fresh
+        vp["suggestions"] = suggest_from_rows(shown_rows)
+        payload["engine"]["voiceprint_state"] = vp
         return payload
 
     def _file_state(self, job: _FileJob, have: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:

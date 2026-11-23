@@ -315,6 +315,11 @@ class OnlineSpeakerClusterer {
     if (err) *err = "voiceprint not enabled";
     return false;
   }
+  /** Parse OEDSTOR2 bytes without replacing the live store. */
+  virtual bool ProbeVoiceprintBytes(const std::string& /*bytes*/, std::string* err) const {
+    if (err) *err = "voiceprint not enabled";
+    return false;
+  }
   /** Erase one enrolled speaker from the store (and the file). */
   virtual bool DeleteVoiceprint(const std::string& /*speaker_id*/, std::string* err) {
     if (err) *err = "voiceprint not enabled";

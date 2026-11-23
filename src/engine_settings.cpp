@@ -6,6 +6,7 @@
 #include "settings_pack.hpp"
 #include "sherpa_embed_asr/json_lite.hpp"
 
+#include <cstdio>
 #include <sstream>
 
 namespace sherpa_embed_asr {
@@ -16,6 +17,7 @@ bool Engine::ExportSettingsPack(const std::string& path, int32_t flags) {
     SetLastError(err.empty() ? "export_settings failed" : err);
     return false;
   }
+  SetLastError({});
   return true;
 }
 
@@ -34,7 +36,9 @@ std::map<std::string, std::string> Engine::OptionsDump() const {
 }
 
 std::string Engine::DictionaryJson() const {
-  if (!impl_ || !impl_->dictionary.Loaded()) return "[]";
+  if (!impl_) return "[]";
+  std::lock_guard<std::mutex> lock(impl_->asr_mu);
+  if (!impl_->dictionary.Loaded()) return "[]";
   return impl_->dictionary.ToJson();
 }
 
@@ -74,6 +78,15 @@ bool Engine::ImportVoiceprintBytes(const std::string& bytes, std::string* err) {
   return diarizer_->ImportVoiceprintBytes(bytes, err);
 }
 
+bool Engine::ProbeVoiceprintBytes(const std::string& bytes, std::string* err) const {
+  auto lock = WorkLock();
+  if (!diarizer_) {
+    if (err) *err = "voiceprint not enabled";
+    return false;
+  }
+  return diarizer_->ProbeVoiceprintBytes(bytes, err);
+}
+
 bool Engine::ReplaceDictionary(const std::string& json, std::string* err) {
   if (!impl_) {
     if (err) *err = "engine not ready";
@@ -82,16 +95,33 @@ bool Engine::ReplaceDictionary(const std::string& json, std::string* err) {
   TermDictionaryNative dict;
   if (!dict.LoadFromString(json, err, "json")) return false;
 #if SHERPA_EMBED_ASR_HAS_SHERPA
-  std::lock_guard<std::mutex> lock(impl_->asr_mu);
-  impl_->dictionary = std::move(dict);
-  if (impl_->opt.hotwords_score > 0.f) {
-    if (impl_->token_chars.empty()) impl_->token_chars = LoadTokenChars(impl_->tokens);
-    impl_->dict_hotwords = impl_->dictionary.Hotwords(impl_->token_chars, impl_->opt.hotwords_score);
-    impl_->hotwords = impl_->dict_hotwords;
+  bool need_tokens = false;
+  {
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    need_tokens = impl_->token_chars.empty();
   }
-#else
-  impl_->dictionary = std::move(dict);
+  std::unordered_set<char32_t> loaded_tokens;
+  if (need_tokens) loaded_tokens = LoadTokenChars(impl_->tokens);
 #endif
+  std::string corr_hw;
+  {
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    if (impl_->token_chars.empty()) impl_->token_chars = std::move(loaded_tokens);
+    impl_->dictionary = std::move(dict);
+    if (impl_->opt.hotwords_score > 0.f)
+      impl_->dict_hotwords = impl_->dictionary.Hotwords(impl_->token_chars, impl_->opt.hotwords_score);
+    else
+      impl_->dict_hotwords.clear();
+    impl_->hotwords = impl_->dict_hotwords;
+    corr_hw = impl_->dictionary.Hotwords(impl_->token_chars, impl_->opt.correction_hotword_score);
+#else
+    impl_->dictionary = std::move(dict);
+#endif
+  }
+  /* correction mu_ is not taken under asr_mu: the text worker reads these
+   * hotwords under mu_ and the live list under asr_mu. */
+  if (correction_) correction_->SetDictionaryHotwords(std::move(corr_hw));
   return true;
 }
 
@@ -101,30 +131,77 @@ bool Engine::ApplySpeakersJson(const std::string& json, std::string* warn) {
   JsonValue root;
   std::string jerr;
   if (!JsonReader(json).Parse(&root, &jerr) || root.kind != JsonValue::kArray) {
-    if (warn) *warn = "speakers.json: " + jerr;
+    if (warn) *warn = "speakers.json: " + (jerr.empty() ? "not a JSON array" : jerr);
     return false;
   }
-  int n = 0;
+  int seen = 0;
+  std::string failed;
   for (const auto& item : root.items) {
     if (item.kind != JsonValue::kObject) continue;
     const JsonValue* id = item.Get("id");
     const JsonValue* name = item.Get("name");
     if (!id || id->kind != JsonValue::kString || id->str.empty()) continue;
+    ++seen;
     const char* nm = (name && name->kind == JsonValue::kString) ? name->str.c_str() : "";
-    if (RenameSpeaker(id->str.c_str(), nm) >= 0) ++n;
+    if (RenameSpeaker(id->str.c_str(), nm) < 0) {
+      if (!failed.empty()) failed += ",";
+      failed += id->str;
+    }
   }
-  if (warn && n == 0) *warn = "speakers.json: no renames applied";
+  if (warn) {
+    if (seen == 0) *warn = "speakers.json: no speaker ids";
+    else if (!failed.empty()) *warn = "speakers.json: rename failed for " + failed;
+    else *warn = {};
+  }
   return true;
 }
 
-void Engine::NoteImportedOptions(const std::string& options_json, std::string* warn) {
-  /* Full option restore needs a new engine; keep the JSON for the host and
-   * apply only runtime-safe keys when encoded as k=v lines is impractical
-   * from a dump map. Surface guidance in last_error / *warn. */
+bool Engine::NoteImportedOptions(const std::string& options_json, std::string* warn) {
+  using json::JsonReader;
+  using json::JsonValue;
+  JsonValue root;
+  std::string jerr;
+  if (!JsonReader(options_json).Parse(&root, &jerr) || root.kind != JsonValue::kObject) {
+    if (warn) *warn = "options.json: " + (jerr.empty() ? "not a JSON object" : jerr);
+    return false;
+  }
+  std::string runtime;
+  std::string deferred;
+  int deferred_n = 0;
+  for (const auto& member : root.members) {
+    const std::string& key_in = member.first;
+    const JsonValue& value = member.second;
+    if (value.kind != JsonValue::kString || value.str.find_first_of(";\r\n") != std::string::npos) {
+      if (deferred_n < 8) deferred += (deferred.empty() ? "" : ", ") + key_in;
+      ++deferred_n;
+      continue;
+    }
+    std::string key = key_in;
+    const std::string native = NativeOptionName(key);
+    if (!native.empty()) key = native;
+    if (!IsRuntimeOption(key)) {
+      if (deferred_n < 8) deferred += (deferred.empty() ? "" : ", ") + key_in;
+      ++deferred_n;
+      continue;
+    }
+    runtime += key + "=" + value.str + "\n";
+  }
+  if (!runtime.empty() && !SetRuntimeOptions(runtime.c_str())) {
+    if (warn) *warn = std::string(LastError());
+    if (warn && warn->empty()) *warn = "options.json: set_options failed";
+    return false;
+  }
   imported_options_json_ = options_json;
-  if (warn)
-    *warn = "options.json stored; recreate the engine with matching config/"
-            "options for full effect (runtime set_options covers partial cadence only)";
+  if (warn) {
+    if (deferred_n == 0) {
+      *warn = {};
+    } else {
+      *warn = "options.json: " + std::to_string(deferred_n) +
+              " key(s) need a new engine (" + deferred +
+              (deferred_n > 8 ? ", ..." : "") + ")";
+    }
+  }
+  return true;
 }
 
 }  // namespace sherpa_embed_asr

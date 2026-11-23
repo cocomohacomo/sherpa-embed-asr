@@ -5,7 +5,8 @@
 
 ## ファイル形式 `SEASET01`
 
-リトルエンディアンの連結アーカイブ（ZIP 非依存）。
+リトルエンディアンの連結アーカイブ（ZIP 非依存）。書き込みは一時ファイルへ出してから置き換える。
+長さがファイルを超える、名前が空・重複・制御文字、末尾に余りバイトがあるファイルは拒否する。
 
 | オフセット | 内容 |
 |---|---|
@@ -52,12 +53,12 @@ ASR_API int asr_engine_import_settings(AsrEngine* e, const char* path, int32_t f
 
 | エントリ | 動作 |
 |---|---|
-| hotwords | `set_hotwords`（次の確定からデコーダへ） |
-| homophone | `add_homophone_evidence` |
-| speakers | 各 `id` に `rename_speaker` |
-| dictionary | メモリ上の辞書を差し替え＋デコーダ用ホットワード行を更新 |
-| voiceprints | 平文を読み、設定中の `voiceprint_store` へ暗号化して保存 |
-| options | 実行時変更可能なキーだけ `set_options`。それ以外は `last_error` に「再作成時に config= で渡す」旨 |
+| hotwords | `set_hotwords`（次の確定からデコーダへ）。ファイルが無いときは今の一覧を残す |
+| homophone | 証拠を**差し替え**（足し込みではない）。テキスト処理が無いエンジンでは取込全体を失敗させ、他の項目は変えない |
+| speakers | 各 `id` に `rename_speaker`。JSON が壊れていたら取込全体を失敗させる。名前を付けられなかった id は `last_error` |
+| dictionary | メモリ上の辞書を差し替え、デコーダ用ホットワードと訂正の再デコード用ホットワードを更新する |
+| voiceprints | 平文を検証してから読み、設定中の `voiceprint_store` へ暗号化して保存。保存に失敗したらメモリ上の声紋を元に戻す。声紋が無いエンジンでは取込全体を失敗させ、他の項目は変えない |
+| options | 実行時に変えられるキーだけ `set_options`。それ以外は `last_error` に「エンジンを作り直す」旨（最大 8 件のキー名） |
 
 ## 含めないもの
 

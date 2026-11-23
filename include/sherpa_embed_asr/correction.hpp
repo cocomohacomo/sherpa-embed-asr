@@ -226,6 +226,10 @@ class CorrectionRuntime {
   /** The user's picks as "reading\tspelling\tnats" lines / add such lines. */
   std::string HomophoneEvidence();
   int32_t AddHomophoneEvidence(const std::string& lines);
+  /** Replace the evidence lines (does not drop finals already in the session). */
+  int32_t ReplaceHomophoneEvidence(const std::string& lines);
+  /** Dictionary hotwords for the re-decode, updated when the host replaces the dictionary. */
+  void SetDictionaryHotwords(std::string lines);
   /** The user's pick: one normalized result per final whose text changed
    *  (the caller emits them); empty + *err for an unknown id. */
   std::vector<CorrectionResult> ChooseHomophone(int64_t choice_id, const std::string& text, std::string* err);
