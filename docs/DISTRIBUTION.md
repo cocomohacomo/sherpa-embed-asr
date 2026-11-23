@@ -21,7 +21,8 @@
 - **設定パック SEASET01**（`asr_engine_export_settings` / `asr_engine_import_settings`、[SETTINGS_PACK.md](SETTINGS_PACK.md)）:
   辞書・ライブ用語・同音異義の選択・話者名・声紋・実行時オプションを 1 ファイルで保存・読み戻す
 - **配布パッケージは 3 種類**（`pack_distro.sh --flavor` / `pack_distro.ps1 -Flavor`、[BUILD.md](BUILD.md)）:
-  `lib`（最小ライブラリ版、Python なし）・`python`（Python 版）・`bench`（ベンチアプリ同梱版、既定）
+  `lib`（最小ライブラリ版、Python なし）・`python`（Python 版）・`bench`（ベンチアプリ同梱版、既定）。Linux x86_64 での大きさ（アーカイブ / 展開後）:
+  `lib` 190 MB / 256 MB、`python` 190 MB / 257 MB、`bench` 266 MB / 517 MB（0.19.0 の LLM 同梱版は 405 MB / 721 MB）
 - **テキスト処理の 2 段化**: 確定の正文を先に出し、文脈補正はそのあと（採られたら正文を出し直す。[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）。
   確定から正文までの最大遅延: 開発機 2 コアで 10.4 → 3.0 秒（実機 0.18.0 では 16.7 秒だった）。補正の結果は同じ
 - ライセンス表記: 同梱する Apache-2.0 の部品（ReazonSpeech Zipformer・sherpa-onnx・CAM++）のために `licenses/Apache-2.0.txt` を
