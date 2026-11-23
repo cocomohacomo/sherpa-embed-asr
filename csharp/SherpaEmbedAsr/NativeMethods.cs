@@ -292,6 +292,19 @@ internal static class NativeMethods
         AsrEngineHandle engine,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId);
 
+    /// <summary>SEASET01 settings pack (docs/SETTINGS_PACK.md); flags 0 = all.</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_export_settings(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        int flags);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_import_settings(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        int flags);
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_voiceprint_profiles(
         AsrEngineHandle engine,

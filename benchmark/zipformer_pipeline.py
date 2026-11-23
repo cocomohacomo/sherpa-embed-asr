@@ -277,7 +277,7 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
 
 
 # Text processing on the C++ engine's text worker (docs/SEIBUNKA.md,
-# docs/LFM_CORRECTION.md, docs/CER_TARGET.md). seibunka follows the library
+# docs/LIGHT_CORRECTION.md, docs/CER_TARGET.md). seibunka follows the library
 # default (on), like the deletion guard; the others are opt-in. Env ASR_SEIBUNKA / ASR_CORRECTION /
 # ASR_SESSION_TERMS / ASR_DELETION_GUARD (1/0) override the defaults.
 # full spec by default, like the library (docs/LIGHT_CORRECTION.md)
@@ -724,11 +724,10 @@ class ZipformerRealtimePipeline:
                 # (final_postprocess=0, native_text_options)
                 self.text_follows = bool(native and (self.textproc_info["seibunka"] or self.textproc_info["correction"]))
                 missing = [k for k in ("seibunka", "correction") if self.text_options[k] and not self.textproc_info[k]]
-                scorer = {"ngram": "文字 n-gram", "ngram+ranker": "文字 n-gram＋BiGRU",
-                          "llm": "LLM"}.get(self.textproc_info["seibunka_scorer"], "")
+                scorer = {"ngram": "文字 n-gram", "ngram+ranker": "文字 n-gram＋BiGRU"}.get(
+                    self.textproc_info["seibunka_scorer"], "")
                 on = [n for k, n in (("seibunka", f"正文化（{scorer}）" if scorer else "正文化"),
-                                     ("correction", "文脈補正（LLM: llm-jp-3-150m）" if self.textproc_info["correction_scorer"] == "llm"
-                                      else "文脈補正（文字 n-gram＋語のグラフ）")) if self.textproc_info[k]]
+                                     ("correction", "文脈補正（文字 n-gram＋語のグラフ）")) if self.textproc_info[k]]
                 if on:
                     self._emit("textproc", "テキスト処理 ON: " + "・".join(on) + "（プロセス内）")
                 if missing:
@@ -736,7 +735,7 @@ class ZipformerRealtimePipeline:
                                "テキスト処理を使えません（" + "・".join(
                                    {"seibunka": "正文化", "correction": "文脈補正"}[k] for k in missing) +
                                "）: 正文化は C++ エンジンと models/seibunka/kana_kanji.tsv、"
-                               "文脈補正は configs/seibunka_ngram.bin が必要です（correction_lm=lfm のときは llama.cpp と models/lfm）。")
+                               "文脈補正は configs/seibunka_ngram.bin が必要です。")
                 self.dictionary_info = describe_dictionary(
                     dict_path, getattr(engine, "_hotwords", ""), dict_errors[0] if dict_errors else ""
                 )

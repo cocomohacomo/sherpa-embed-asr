@@ -11,7 +11,6 @@
 #include "sherpa_embed_asr/diarization.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "sherpa_embed_asr/event_sink.hpp"
-#include "sherpa_embed_asr/polish.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/turns.hpp"
 #include "sherpa_embed_asr/transcript.hpp"
@@ -57,9 +56,7 @@ struct EngineStats {
   double correction_wall_sec = 0.0; /* worker wall, off the ASR path */
   int64_t seibunka_normalized = 0;  /* finals given their 正文 */
   double correction_cpu_sec = 0.0;  /* worker CPU (its wall includes waiting at idle priority) */
-  int32_t seibunka_active = 0;      /* 正文化 runs (table + n-gram or LFM2.5 found) */
-  int32_t seibunka_lfm = 0;         /* its scorer is the LLM (0: the character n-gram) */
-  int32_t correction_lfm = 0;       /* the correction scores with the LLM (llm-jp-3-150m; 0: light, n-gram) */
+  int32_t seibunka_active = 0;      /* 正文化 runs (kana-kanji table + n-gram found) */
   int32_t session_terms = 0;        /* keywords fed back now (correction_session_terms) */
   int32_t seibunka_ranker = 0;      /* the n-gram is mixed with the BiGRU ranker */
   int32_t correction_active = 0;    /* context correction runs */
@@ -211,12 +208,6 @@ class Engine {
   /** CorrectionRuntime result (its worker thread): ASR_EVENT_CORRECTION;
    *  an applied one also replaces the final in the transcript. */
   void EmitCorrection(const CorrectionResult& r);
-  void EmitPolished(AsrPolishLevel level,
-                    const std::string& text,
-                    const std::string& original,
-                    double t0_sec,
-                    double t1_sec,
-                    const std::string& error);
 
   /** Thread-safe: a per-thread copy, valid until this thread's next call. */
   const char* LastError() const;
@@ -293,10 +284,6 @@ class Engine {
   bool WorkerFailed();
   EventSink sink_;
   std::unique_ptr<OnlineSpeakerClusterer> diarizer_;
-  std::mutex polish_mu_;           /* polish_ creation (lazy, any thread) */
-  std::unique_ptr<PolishRuntime> polish_;
-  std::string last_polish_text_;  /* backing store for async event text */
-  std::string last_polish_error_;
   std::unique_ptr<CorrectionRuntime> correction_;
   int64_t correction_id_ = 0;
   std::atomic<int64_t> stats_input_repaired_{0}; /* pushed chunks with NaN / Inf / beyond +-1 */
@@ -319,7 +306,7 @@ class Engine {
   std::atomic<int64_t> stats_text_post_us_{0};
   std::atomic<int64_t> stats_redecodes_{0}; /* low-density finals decoded again */
   bool WantTokens() const;
-  bool InitCorrection(const std::string& model, const std::string& user_opts, std::string* why);
+  bool InitCorrection(std::string* why);
 
   void Emit(const AsrEvent& event);
   void EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch);

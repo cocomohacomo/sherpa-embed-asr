@@ -220,11 +220,12 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `hotwords.learned_min` | — | learned_hotword_min | `1.0` |
 | `hotwords.learned_max` | — | learned_hotword_max | `2.5` |
 | `max_active_paths` | max_active_paths | max_active_paths | `8` |
+| `asr.beam_search` | asr_beam_search | asr_beam_search | `true` |
 | `debug` | debug | AsrConfig.debug | `false` |
 | `llm.context` | llm_context | llm_context | `false` |
 | `llm.low_logprob` | llm_context_low_logprob | llm_low_logprob | `-0.5` |
 | `correction.suggest` | — | correction_suggest | `true` |
-| `correction.model` | — | correction_model | `models/llm/llm-jp-3-150m-Q8_0.gguf` |
+| `correction.model` | — | correction_model | `""` |
 | `correction.auto_prob` | — | correction_auto_prob | `0.9` |
 | `correction.suggest_prob` | — | correction_suggest_prob | `0.1` |
 | `correction.lm_surprisal` | — | correction_lm_surprisal | `10.5` |

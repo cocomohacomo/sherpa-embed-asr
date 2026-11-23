@@ -722,6 +722,14 @@ std::string IdentifyingClusterer::ExportVoiceprintBytes(std::string* err) const 
     if (err) *err = "no voiceprint store";
     return {};
   }
+  if (impl_->store_locked) {
+    /* the store on disk could not be opened: what is in memory is not it.
+     * Exporting that (empty) list would erase the voiceprints wherever the
+     * pack is imported. */
+    if (err) *err = "the voiceprint store could not be opened (" + impl_->store_error + "); not exported";
+    return {};
+  }
+  if (impl_->store.Profiles().empty()) return {}; /* nothing enrolled: no entry */
   return impl_->store.SaveBytes();
 }
 
@@ -733,6 +741,12 @@ bool IdentifyingClusterer::ProbeVoiceprintBytes(const std::string& bytes, std::s
 bool IdentifyingClusterer::ImportVoiceprintBytes(const std::string& bytes, std::string* err) {
   if (!impl_) {
     if (err) *err = "no voiceprint store";
+    return false;
+  }
+  if (impl_->store_locked && !vp_.store.empty()) {
+    /* the same rule as SaveVoiceprint: a store this engine cannot open (another
+     * user's or PC's, or altered) is never overwritten */
+    if (err) *err = "the voiceprint store could not be opened (" + impl_->store_error + "); not overwriting it";
     return false;
   }
   oed::Store loaded;

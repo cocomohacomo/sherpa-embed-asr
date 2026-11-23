@@ -1,20 +1,15 @@
-"""Context correction and polish end to end.
+"""Context correction end to end, and the retired in-process LLM paths.
 
 * correction_suggest: re-decode + choice -> ASR_EVENT_CORRECTION, applied or
-  suggested; the light scorer (character n-gram, the default,
-  docs/LIGHT_CORRECTION.md) and in-process LFM2.5 (correction_lm=lfm,
-  docs/LFM_CORRECTION.md; skipped without llama.cpp or the pruned model).
-* polish: fake_llama_server.py stands in for llama-server (same CLI and
-  HTTP API); echo mode needs no model.
+  suggested; the character n-gram scorer (docs/LIGHT_CORRECTION.md).
+* the retired in-process LLM (correction_lm=llm|lfm, polish_level): the
+  n-gram runs / nothing is polished, with a warning pointing at llm_context
+  (docs/LLM_INTERFACE.md).
 """
 
 from __future__ import annotations
 
 import ctypes
-import os
-import shutil
-import stat
-import sys
 import tempfile
 import time
 import unittest
@@ -25,25 +20,6 @@ from native_build import has_sherpa, library
 REPO = Path(__file__).resolve().parents[2]
 ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
 WAV = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs/1.wav"
-LFM = REPO / "models/lfm/LFM2.5-230M-ja-Q8_0.gguf"
-
-
-def _built_with_llama() -> bool:
-    """Native build opted into llama.cpp (WITH_LLAMA=ON and a valid root)."""
-    for d in ("build", "build-dist"):
-        cache = REPO / d / "CMakeCache.txt"
-        if not cache.is_file():
-            continue
-        with_llama = False
-        root = ""
-        for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.startswith("SHERPA_EMBED_ASR_WITH_LLAMA:"):
-                with_llama = line.split("=", 1)[1].strip().upper() in ("ON", "1", "TRUE")
-            elif line.startswith("LLAMA_CPP_ROOT:PATH="):
-                root = line.split("=", 1)[1].strip()
-        if with_llama and root:
-            return True
-    return False
 
 
 @unittest.skipUnless(library() is not None and has_sherpa() and ASR.is_file(),
@@ -73,10 +49,11 @@ class CorrectionSuggestTests(unittest.TestCase):
             off = self._correction_events(f"correction_lm=ngram;dictionary={terms};correction_share_asr=0;")
             self.assertEqual(off["correction_scorer"], "ngram")
 
-    def test_choice_correction_events_lfm(self) -> None:
-        """Retired in-process LLM: correction_lm=lfm falls back to n-gram."""
+    def test_retired_llm_scorer_runs_the_ngram_and_warns(self) -> None:
+        """correction_lm=lfm (or llm): the n-gram corrects, the init warning names llm_context."""
         st = self._correction_events("correction_lm=lfm;")
         self.assertEqual(st["correction_scorer"], "ngram")
+        self.assertIn("correction_llm_retired", self._warnings)
 
     def _correction_events(self, extra: str) -> dict:
         import json
@@ -106,8 +83,9 @@ class CorrectionSuggestTests(unittest.TestCase):
         try:
             self.assertEqual(lib.asr_engine_is_ready(h), 1, lib.asr_engine_last_error(h))
             warn = (lib.asr_engine_last_error(h) or b"").decode()
+            self._warnings = warn
             if "correction_unavailable" in warn:
-                self.skipTest(warn)  # built without LLAMA_CPP_ROOT
+                self.skipTest(warn)  # no configs/seibunka_ngram.bin
             lib.asr_engine_set_callback(h, keep, None)
             pcm, _ = read_wav(WAV)
             t._push(lib, h, pcm)
@@ -144,56 +122,33 @@ class CorrectionSuggestTests(unittest.TestCase):
         finally:
             lib.asr_engine_destroy(h)
 
-    @unittest.skip("in-process polish retired; use llm_context (docs/LLM_INTERFACE.md)")
-    def test_polish_runs_on_the_shared_worker(self) -> None:
+    def test_polish_is_retired(self) -> None:
+        """polish_level is accepted and ignored: no POLISHED event, a warning, the ABI stays (always off)."""
         import test_refactor_r1 as t
         from sherpa_embed_asr.audio_io import read_wav
         from sherpa_embed_asr.native_engine import _AsrConfig, _CALLBACK
 
-        tmp = Path(tempfile.mkdtemp())
-        server = tmp / "llama-server"
-        text = Path(__file__).with_name("fake_llama_server.py").read_text(encoding="utf-8")
-        server.write_text(text.replace("#!/usr/bin/env python3", f"#!{sys.executable}", 1), encoding="utf-8")
-        server.chmod(server.stat().st_mode | stat.S_IEXEC)
-        model = tmp / "polish.gguf"
-        model.write_bytes(b"GGUF")
-        env = {"ASR_LLAMA_SERVER": str(server), "ASR_POLISH_GGUF": str(model), "FAKE_LLM_MODE": "echo"}
-        old = {k: os.environ.get(k) for k in env}
-        os.environ.update(env)
-        finals, polished = [], []
-
-        def cb(ev, _ud):
-            e = ev.contents
-            if e.type == 2:
-                finals.append((e.text or b"").decode())
-            elif e.type == 4:
-                polished.append(((e.text or b"").decode(), (e.raw_text or b"").decode()))
-
-        keep = _CALLBACK(cb)
+        types = []
+        keep = _CALLBACK(lambda ev, _ud: types.append(ev.contents.type))
         lib = t._lib()
         lib.asr_engine_set_callback.argtypes = [ctypes.c_void_p, _CALLBACK, ctypes.c_void_p]
+        lib.asr_polish_request.restype = ctypes.c_int
+        lib.asr_polish_request.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
+        self.assertEqual(lib.asr_polish_available(), 0)
         cfg = _AsrConfig()
         lib.asr_config_init_defaults(ctypes.byref(cfg))
         cfg.polish_level = 1  # keba
         h = lib.asr_engine_create_ex(ctypes.byref(cfg), f"root={REPO};parallel_workers=1;emit_partials=0".encode())
         try:
+            self.assertIn("polish_retired", (lib.asr_engine_last_error(h) or b"").decode())
             lib.asr_engine_set_callback(h, keep, None)
             pcm, _ = read_wav(WAV)
             t._push(lib, h, pcm)
-            deadline = time.time() + 60
-            while len(polished) < len(finals) and time.time() < deadline:
-                time.sleep(0.2)
-            self.assertTrue(finals)
-            self.assertEqual(len(polished), len(finals))
-            self.assertEqual({p[1] for p in polished}, set(finals))  # raw_text = the polished input
+            self.assertIn(2, types)      # finals
+            self.assertNotIn(4, types)   # ASR_EVENT_POLISHED (reserved)
+            self.assertEqual(lib.asr_polish_request(h, 1, "テスト".encode()), -1)
         finally:
             lib.asr_engine_destroy(h)
-            for k, v in old.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
-            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

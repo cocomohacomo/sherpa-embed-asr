@@ -2,18 +2,18 @@
 # Build a self-contained, offline distribution of the C ABI library.
 #
 #   SHERPA_ONNX_ROOT=<sherpa-onnx with include/ + lib/> \
-#     ./scripts/pack_distro.sh [--no-models] [--no-runtime] [--no-fetch] [--no-llm] [--with-llm] [--with-lfm] [--out DIR]
+#     ./scripts/pack_distro.sh [--flavor bench|python|lib] [--no-models] [--no-runtime] [--no-fetch] [--out DIR]
 #
-# Standalone by default: models (ASR, VAD, diarization, the kana-kanji table of 正文化)
-# are collected (scripts/fetch_models.sh / fetch_text_assets.py when missing) and bundled.
-# 正文化 itself scores with the character n-gram
-# in configs/ (no llama.cpp needed, docs/SEIBUNKA_TINY.md),
-# and a relocatable CPython (python-build-standalone) with the benchmark app's dependencies goes
-# to runtime/ so ./asr-bench.sh starts the browser UI without a system Python.
-# Default: no LLM in the package (the context correction uses the character n-gram). --with-llm packs
-# llama.cpp (LLAMA_CPP_ROOT, else .cache/llama_sdk) and llm-jp-3-150m (Apache-2.0, 164 MB) and their licenses.
-# --no-llm still means "do not pack the LLM" (no-op unless --with-llm is also passed; --no-llm wins).
-# --with-lfm adds LFM2.5-230M-ja (LFM Open License) and llama.cpp, which that model needs.
+# Three packages (docs/DISTRIBUTION.md):
+#   lib     the C ABI library, its tools, headers, C# bindings, the C example, models and configs
+#           (no Python at all)
+#   python  lib + the sherpa_embed_asr Python package (source and wheel) for a Python of one's own
+#   bench   python + the benchmark app and a relocatable CPython (runtime/) so ./asr-bench.sh starts
+#           the browser UI without a system Python (the default, the package of earlier versions)
+# Standalone: models (ASR, VAD, diarization, the kana-kanji table of 正文化) are collected
+# (scripts/fetch_models.sh / fetch_text_assets.py when missing) and bundled. 正文化 and the context
+# correction score with the character n-gram in configs/ (docs/SEIBUNKA_TINY.md, docs/LIGHT_CORRECTION.md).
+# No in-process LLM: an external LLM reads llm_context (docs/LLM_INTERFACE.md).
 # PACK_CMAKE_ARGS: extra cmake configure arguments.
 #
 # System libraries the package uses: glibc / libstdc++ and OpenSSL 3 libcrypto (libcrypto.so.3,
@@ -31,29 +31,28 @@
 #   <out>/csharp/     P/Invoke bindings
 #   <out>/lib/cmake/, lib/pkgconfig/   find_package(sherpa_embed_asr) / pkg-config
 #   <out>/examples/c/ minimal C consumer (WAV → SRT / JSON / text)
-#   <out>/python/     sherpa_embed_asr wheel (Python reference API, optional)
+#   <out>/python/     sherpa_embed_asr package + wheel (python, bench)
+#   <out>/benchmark/, <out>/runtime/, asr-bench*.sh   the benchmark app (bench)
 #   <out>/QUICKSTART.md, <out>/docs/ (scripts/dist_docs.txt), <out>/scripts/eval_user_recordings.py
-# and <dist>/sherpa-embed-asr-<version>-<os>-<arch>.tar.gz (+ .sha256)
+# and <dist>/sherpa-embed-asr[-lib|-python]-<version>-<os>-<arch>.tar.gz (+ .sha256)
 #   <out>/licenses/   third-party notices
 #   <out>/sherpa_embed_asr_manifest.json   version + sha256 of every file (install-root marker)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$ROOT/dist/sherpa-embed-asr"
+OUT=""
+FLAVOR=bench
 WITH_MODELS=1
 WITH_RUNTIME=1
 FETCH=1
-WITH_LFM=0
-WITH_LLM=0
-NO_LLM=0
 PY_STANDALONE_URL="${ASR_PY_STANDALONE_URL:-https://github.com/astral-sh/python-build-standalone/releases/download/20241016/cpython-3.11.10+20241016-$(uname -m)-unknown-linux-gnu-install_only_stripped.tar.gz}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-models) WITH_MODELS=0 ;;
     --no-runtime) WITH_RUNTIME=0 ;;
     --no-fetch) FETCH=0 ;;
-    --with-lfm) WITH_LFM=1 ;;
-    --with-llm) WITH_LLM=1 ;;
-    --no-llm) NO_LLM=1 ;;
+    --flavor) FLAVOR="$2"; shift ;;
+    --no-llm) ;;  # accepted: there is no LLM to leave out any more
+    --with-llm|--with-lfm) echo "$1: the in-process LLM is retired (docs/LLM_INTERFACE.md: llm_context)" >&2; exit 2 ;;
     --out) OUT="$2"; shift ;;
     *) echo "unknown arg $1" >&2; exit 2 ;;
   esac
@@ -64,27 +63,17 @@ if [[ -z "${SHERPA_ONNX_ROOT:-}" ]]; then
   exit 2
 fi
 
-if [[ "$NO_LLM" == 1 ]]; then WITH_LLM=0; fi  # --no-llm wins over --with-llm
-if [[ "$WITH_LLM" == 1 || "$WITH_LFM" == 1 ]]; then
-  if [[ -z "${LLAMA_CPP_ROOT:-}" && -f "$ROOT/.cache/llama_sdk/include/llama.h" ]]; then
-    LLAMA_CPP_ROOT="$ROOT/.cache/llama_sdk"
-  fi
-else
-  LLAMA_CPP_ROOT=""  # no llama.cpp / ggml libraries in the package
-fi
+case "$FLAVOR" in
+  lib) NAME="sherpa-embed-asr-lib"; WITH_PYTHON=0; WITH_BENCH=0; WITH_RUNTIME=0 ;;
+  python) NAME="sherpa-embed-asr-python"; WITH_PYTHON=1; WITH_BENCH=0; WITH_RUNTIME=0 ;;
+  bench) NAME="sherpa-embed-asr"; WITH_PYTHON=1; WITH_BENCH=1 ;;
+  *) echo "--flavor must be bench, python or lib (got $FLAVOR)" >&2; exit 2 ;;
+esac
+[[ -n "$OUT" ]] || OUT="$ROOT/dist/$NAME"
 BUILD="$ROOT/build-dist"
 # Extra configure args (e.g. -DFETCHCONTENT_SOURCE_DIR_KISSFFT=<dir> for offline builds, docs/BUILD.md).
-_WITH_LLAMA=OFF
-[[ -n "${LLAMA_CPP_ROOT:-}" && -f "$LLAMA_CPP_ROOT/include/llama.h" ]] && _WITH_LLAMA=ON
 # shellcheck disable=SC2086
-cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
-  -DSHERPA_EMBED_ASR_WITH_LLAMA="${_WITH_LLAMA}" \
-  -DLLAMA_CPP_ROOT="${LLAMA_CPP_ROOT:-}" ${PACK_CMAKE_ARGS:-} >/dev/null
-HAS_LLAMA=0
-[[ "${_WITH_LLAMA}" == ON ]] && HAS_LLAMA=1
-if [[ "$HAS_LLAMA" == 0 && ( "$WITH_LLM" == 1 || "$WITH_LFM" == 1 ) ]]; then
-  echo "warning: no llama.cpp (LLAMA_CPP_ROOT) — no LLM in the package; the correction uses the n-gram" >&2
-fi
+cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release ${PACK_CMAKE_ARGS:-} >/dev/null
 # The encrypted voiceprint store needs OpenSSL libcrypto (Windows uses CNG / DPAPI).
 if ! grep -q '^OPENSSL_CRYPTO_LIBRARY:FILEPATH=/' "$BUILD/CMakeCache.txt"; then
   if [[ "${PACK_ALLOW_NO_CRYPTO:-0}" == 1 ]]; then
@@ -109,15 +98,17 @@ for f in "$OUT"/lib/*.so* "$OUT"/bin/*; do
   fi
 done
 cp "$ROOT/docs/QUICKSTART.md" "$OUT/QUICKSTART.md"
-mkdir -p "$OUT/python"
-# Package source too, so `python3 benchmark/asr_bench.py` works with any Python (sys.path has python/).
-tar -C "$ROOT/python" --exclude '__pycache__' -cf - sherpa_embed_asr | tar -C "$OUT/python" -xf -
-python3 -m pip wheel --no-deps -q "$ROOT/python" -w "$OUT/python" >/dev/null 2>&1 \
-  || python3 -m pip wheel --no-deps --no-build-isolation -q "$ROOT/python" -w "$OUT/python" >/dev/null 2>&1 \
-  || echo "warning: python wheel not built (pip/setuptools missing)" >&2
-rm -rf "$ROOT/python/build"
+if [[ "$WITH_PYTHON" == 1 ]]; then
+  mkdir -p "$OUT/python"
+  # Package source too, so `python3 benchmark/asr_bench.py` works with any Python (sys.path has python/).
+  tar -C "$ROOT/python" --exclude '__pycache__' -cf - sherpa_embed_asr | tar -C "$OUT/python" -xf -
+  python3 -m pip wheel --no-deps -q "$ROOT/python" -w "$OUT/python" >/dev/null 2>&1 \
+    || python3 -m pip wheel --no-deps --no-build-isolation -q "$ROOT/python" -w "$OUT/python" >/dev/null 2>&1 \
+    || echo "warning: python wheel not built (pip/setuptools missing)" >&2
+  rm -rf "$ROOT/python/build"
+fi
 
-mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs" "$OUT/benchmark"
+mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs"
 cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" \
   "$ROOT/configs/punct_ja_gru.bin" "$ROOT/configs/seibunka_ngram.bin" "$ROOT/configs/seibunka_keep.tsv" \
   "$ROOT/configs/seibunka_ranker.bin" "$OUT/configs/"
@@ -129,19 +120,25 @@ cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
 grep -v '^\s*#' "$ROOT/scripts/dist_docs.txt" | while read -r d; do
   [[ -n "$d" ]] && cp "$ROOT/docs/$d" "$OUT/docs/"
 done
-# measuring accuracy on one's own recordings (docs/USER_EVAL.md)
-mkdir -p "$OUT/scripts"
-cp "$ROOT/scripts/eval_user_recordings.py" "$OUT/scripts/"
-# Benchmark app sources (no Windows embed; no CC BY-NC samples/).
-tar -C "$ROOT/benchmark" --exclude '__pycache__' --exclude '.pytest_cache' --exclude 'samples' \
-  --exclude 'tests' -cf - . | tar -C "$OUT/benchmark" -xf -
+if [[ "$WITH_PYTHON" == 1 ]]; then
+  # measuring accuracy on one's own recordings (docs/USER_EVAL.md); the engine check of the package
+  mkdir -p "$OUT/scripts"
+  cp "$ROOT/scripts/eval_user_recordings.py" "$OUT/scripts/"
+  cp "$ROOT/benchmark/smoke_engine.py" "$OUT/scripts/"
+fi
+if [[ "$WITH_BENCH" == 1 ]]; then
+  # Benchmark app sources (no Windows embed; no CC BY-NC samples/).
+  mkdir -p "$OUT/benchmark"
+  tar -C "$ROOT/benchmark" --exclude '__pycache__' --exclude '.pytest_cache' --exclude 'samples' \
+    --exclude 'tests' -cf - . | tar -C "$OUT/benchmark" -xf -
+  # Launchers (Linux / macOS); Windows uses benchmark/launchers/*.cmd via pack_distro.ps1.
+  for f in asr-bench.sh asr-bench-console.sh; do
+    install -m 755 "$ROOT/benchmark/launchers/$f" "$OUT/$f"
+  done
+fi
 mkdir -p "$OUT/testdata/fixtures"
 for f in sample_16k.wav mic_clip_5s.wav; do
   [[ -f "$ROOT/testdata/fixtures/$f" ]] && cp "$ROOT/testdata/fixtures/$f" "$OUT/testdata/fixtures/"
-done
-# Launchers (Linux / macOS); Windows uses benchmark/launchers/*.cmd via pack_distro.ps1.
-for f in asr-bench.sh asr-bench-console.sh; do
-  install -m 755 "$ROOT/benchmark/launchers/$f" "$OUT/$f"
 done
 
 if [[ "$WITH_MODELS" == 1 ]]; then
@@ -150,12 +147,6 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   if [[ "$FETCH" == 1 ]]; then
     [[ -f "$M/$ASR/tokens.txt" && -f "$M/silero_vad.int8.onnx" ]] || "$ROOT/scripts/fetch_models.sh"
     python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M" --only seibunka
-    if [[ "$HAS_LLAMA" == 1 && "$WITH_LLM" == 1 ]]; then
-      python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M" --only llm
-    fi
-    if [[ "$HAS_LLAMA" == 1 && "$WITH_LFM" == 1 ]]; then
-      python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M" --only lfm
-    fi
   fi
   SEG="sherpa-onnx-pyannote-segmentation-3-0"
   mkdir -p "$OUT/models/$ASR" "$OUT/models/$SEG"
@@ -164,7 +155,7 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   if [[ ! -f "$M/campplus_split/campplus_trunk.onnx" ]]; then
     cp "$M/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$OUT/models/"
   fi
-  # int8 decoder (default since 0.14: 3 MB instead of 12 MB, CER no worse, docs/DOWNSIZING.md)
+  # FP32 decoder (default since 0.18: the int8 one caused the deletions, docs/COVERAGE.md §9)
   for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.onnx joiner-epoch-99-avg-1.int8.onnx tokens.txt README.md; do
     cp "$M/$ASR/$f" "$OUT/models/$ASR/"
   done
@@ -185,36 +176,6 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   else
     echo "warning: kana-kanji table missing (python3 scripts/fetch_text_assets.py --only seibunka) — 正文化 off in the package" >&2
   fi
-  # llm-jp-3-150m Q8_0 only with --with-llm (scripts/convert_llmjp_gguf.py).
-  if [[ "$HAS_LLAMA" == 1 && "$WITH_LLM" == 1 ]]; then
-    if [[ -f "$M/llm/llm-jp-3-150m-Q8_0.gguf" ]]; then
-      mkdir -p "$OUT/models/llm"
-      cp "$M/llm/llm-jp-3-150m-Q8_0.gguf" "$OUT/models/llm/"
-    else
-      echo "warning: llm-jp-3-150m missing (python3 scripts/fetch_text_assets.py --only llm) — the correction uses the n-gram" >&2
-    fi
-  fi
-  [[ -f "$OUT/models/llm/llm-jp-3-150m-Q8_0.gguf" ]] || rm -f "$OUT/licenses/llm-jp-3-150m.NOTICE.txt" "$OUT/licenses/Apache-2.0.txt"
-  # LFM2.5-230M (--with-lfm): correction_lm=llm;correction_model=models/lfm/LFM2.5-230M-ja-Q8_0.gguf
-  if [[ "$HAS_LLAMA" == 1 && "$WITH_LFM" == 1 && -f "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" ]]; then
-    mkdir -p "$OUT/models/lfm"
-    cp "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" "$OUT/models/lfm/"
-    if [[ -f "$M/lfm/LICENSE" ]]; then
-      cp "$M/lfm/LICENSE" "$OUT/models/lfm/LICENSE"
-      cp "$M/lfm/LICENSE" "$OUT/licenses/LFM_Open_License_v1.0.txt"
-    fi
-  fi
-fi
-
-# without llama.cpp: no llama.cpp / ggml / libgomp notices
-if [[ "$HAS_LLAMA" == 0 ]]; then
-  rm -f "$OUT/licenses/llama_cpp_ggml.LICENSE.txt" "$OUT/licenses/libgomp.NOTICE.txt" "$OUT/licenses/GPL-3.0.txt" \
-        "$OUT/licenses/GCC_RUNTIME_LIBRARY_EXCEPTION-3.1.txt" "$OUT/licenses/llm-jp-3-150m.NOTICE.txt" "$OUT/licenses/Apache-2.0.txt"
-fi
-# GCC OpenMP runtime used by ggml (not on every minimal system); GPL with the runtime exception.
-if [[ -f "$OUT/lib/libggml-base.so.0" ]]; then
-  GOMP="$(ldd "$OUT/lib/libggml-base.so.0" 2>/dev/null | awk '/libgomp/ {print $3}')"
-  [[ -n "$GOMP" && -f "$GOMP" ]] && cp -L "$GOMP" "$OUT/lib/"
 fi
 
 # Relocatable CPython + benchmark dependencies → runtime/ (asr-bench.sh prefers it).
@@ -252,22 +213,29 @@ if [[ "$WITH_MODELS" == 1 && -x "$OUT/bin/asr_optimize_model" && -f "$ENC" ]]; t
 fi
 
 # Smoke: the packed folder transcribes with the C++ engine (and 正文化 when bundled).
-SMOKE_PY="python3"
-[[ -x "$OUT/runtime/python/bin/python3" ]] && SMOKE_PY="$OUT/runtime/python/bin/python3"
-if [[ "$WITH_MODELS" == 1 ]]; then
+if [[ "$WITH_MODELS" == 1 && "$WITH_PYTHON" == 1 ]]; then
+  SMOKE_PY="python3"
+  [[ -x "$OUT/runtime/python/bin/python3" ]] && SMOKE_PY="$OUT/runtime/python/bin/python3"
   EXPECT=()
   [[ -f "$OUT/models/seibunka/kana_kanji.tsv" ]] && EXPECT=(--expect-seibunka --expect-textcore)
-  PYTHONDONTWRITEBYTECODE=1 SHERPA_EMBED_ASR_LIB= "$SMOKE_PY" -I -B "$OUT/benchmark/smoke_engine.py" \
+  # scripts/smoke_engine.py puts <out>/python first on sys.path: the packed package, not the checkout's
+  PYTHONDONTWRITEBYTECODE=1 SHERPA_EMBED_ASR_LIB= "$SMOKE_PY" -I -B "$OUT/scripts/smoke_engine.py" \
     --root "$OUT" --engine native "${EXPECT[@]}" || { echo "smoke_engine failed on $OUT" >&2; exit 1; }
+elif [[ "$WITH_MODELS" == 1 ]]; then
+  # lib: no Python in the package — the bundled tool transcribes a fixture from outside the tree
+  SMOKE_OUT="$(cd / && env -u SHERPA_EMBED_ASR_LIB "$OUT/bin/asr_events_jsonl" "$OUT/testdata/fixtures/mic_clip_5s.wav" \
+    --options "emit_partials=0" 2>/dev/null)" || { echo "asr_events_jsonl failed on $OUT" >&2; exit 1; }
+  grep -q '"type":"final"' <<<"$SMOKE_OUT" || { echo "no final from asr_events_jsonl on $OUT" >&2; exit 1; }
+  echo "engine smoke (lib): $(grep -c '"type":"final"' <<<"$SMOKE_OUT") final(s)"
 fi
 
 # Manifest = install-root marker + integrity list.
 PV="$(sed -n 's/^project(sherpa_embed_asr VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
 SUF="$(sed -n 's/.*SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}\(-[a-z0-9]*\)".*/\1/p' "$ROOT/CMakeLists.txt")"
 VERSION="$PV$SUF"
-python3 - "$OUT" "$VERSION" "$WITH_MODELS" <<'PY'
+python3 - "$OUT" "$VERSION" "$WITH_MODELS" "$FLAVOR" <<'PY'
 import hashlib, json, os, sys
-out, version, with_models = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+out, version, with_models, flavor = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
 files = []
 for dirpath, _, names in os.walk(out):
     for n in sorted(names):
@@ -278,7 +246,7 @@ for dirpath, _, names in os.walk(out):
             for block in iter(lambda: fh.read(1 << 20), b""):
                 h.update(block)
         files.append({"path": rel, "bytes": os.path.getsize(p), "sha256": h.hexdigest()})
-manifest = {"name": "sherpa-embed-asr", "version": version, "models_included": with_models,
+manifest = {"name": "sherpa-embed-asr", "version": version, "flavor": flavor, "models_included": with_models,
             "files": sorted(files, key=lambda f: f["path"])}
 with open(os.path.join(out, "sherpa_embed_asr_manifest.json"), "w", encoding="utf-8") as fh:
     json.dump(manifest, fh, indent=1)
@@ -289,7 +257,7 @@ echo "Distro staged at $OUT"
 "$OUT/bin/asr_bundle_check" || true
 
 # Release archive (reproducible order, no owner info) + checksum.
-ARCHIVE="$(dirname "$OUT")/sherpa-embed-asr-$VERSION-$(uname -s | tr A-Z a-z)-$(uname -m).tar.gz"
+ARCHIVE="$(dirname "$OUT")/$NAME-$VERSION-$(uname -s | tr A-Z a-z)-$(uname -m).tar.gz"
 tar -C "$(dirname "$OUT")" --sort=name --owner=0 --group=0 --numeric-owner -czf "$ARCHIVE" "$(basename "$OUT")"
 (cd "$(dirname "$ARCHIVE")" && sha256sum "$(basename "$ARCHIVE")" > "$(basename "$ARCHIVE").sha256")
 echo "Archive: $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"

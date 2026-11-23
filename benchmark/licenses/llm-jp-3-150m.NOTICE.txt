@@ -1,9 +1,0 @@
-llm-jp-3-150m (models/llm/llm-jp-3-150m-Q8_0.gguf)
-
-The scorer of the context correction (correction_lm=llm). Built by
-scripts/convert_llmjp_gguf.py from https://huggingface.co/llm-jp/llm-jp-3-150m
-(LLM-jp, National Institute of Informatics) — converted to GGUF with the
-weights quantized to Q8_0; the model is otherwise unchanged.
-
-License: Apache License, Version 2.0 (see Apache-2.0.txt in this folder).
-Copyright: the LLM-jp project / National Institute of Informatics.

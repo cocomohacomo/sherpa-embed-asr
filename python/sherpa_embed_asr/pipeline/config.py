@@ -262,6 +262,9 @@ class AsrHarnessConfig:
     # docs/DICTIONARY.md. 1.5 / 4 before: 8 of 27 JSUT term hits.
     hotwords_score: float
     max_active_paths: int
+    # the finals' recognizer: modified_beam_search (default; live terms apply on
+    # the next decode) or greedy_search (False; beam only with hotwords)
+    asr_beam_search: bool
     # LLM accuracy interface (docs/LLM_INTERFACE.md): emit an llm_session
     # event and one llm_context event per final (with a final "id"). Output
     # only: the consumer handles the LLM result. Python only for now.

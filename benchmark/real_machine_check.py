@@ -13,7 +13,7 @@ Cases (``--cases``, comma list):
 
 * ``base``     — 正文化 off, log-linear punctuation only (the pre-2026-11-10 text path)
 * ``default``  — product defaults: 正文化 with the character n-gram, BiGRU punctuation mix
-* ``lfm``      — 正文化 scored by LFM2.5 (needs llama.cpp + models/lfm; skipped otherwise)
+* ``greedy``   — defaults with greedy-search finals (asr_beam_search=0: the cost of the beam)
 * ``diar``     — defaults + speaker diarization (configs/asr_diarization.json)
 * ``nocorr``   — defaults without the context-correction re-decode (what it costs)
 * ``diar_noshare`` — ``diar`` without the shared CAM++ trunk (embed_trunk_share=0):
@@ -52,7 +52,7 @@ for _p in (_ROOT / "python", _BENCH):
 CASES = {
     "base": ("configs/asr_default.json", "seibunka=0;correction_suggest=0;punct_nn_model="),
     "default": ("configs/asr_default.json", ""),  # full spec: 正文化 + light correction + session terms
-    "llm": ("configs/asr_default.json", "seibunka_lm=;correction_lm=llm"),
+    "greedy": ("configs/asr_default.json", "asr_beam_search=0"),  # default with greedy search finals
     "diar": ("configs/asr_diarization.json", ""),
     "nocorr": ("configs/asr_default.json", "correction_suggest=0"),  # default without the correction re-decode (its cost)
     "diar_noshare": ("configs/asr_diarization.json", "embed_trunk_share=0"),  # diar without the shared trunk
@@ -211,9 +211,6 @@ def run_case(name: str, root: Path, wav: Path | None, repeat: int) -> dict:
     norms = [e["text"] for e in events if e["type"] == "normalized"]
     warnings = sorted({f'{e.get("text")}: {e.get("warning")}' for e in events
                        if e.get("type") == "metrics" and e.get("warning")})
-    if name == "llm" and (status.get("seibunka_scorer") != "llm" or status.get("correction_scorer") != "llm"):
-        return {"case": name, "ok": None, "skipped": "LLM scorer unavailable (llama.cpp / models/llm)",
-                "warnings": warnings}
     return {
         "case": name, "ok": bool(finals), "library": str(lib), "version": version, "options": options,
         "config": cfg_path, "audio_sec": round(audio, 1), "load_sec": round(load, 2),
@@ -240,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", type=Path, default=_ROOT)
     ap.add_argument("--wav", type=Path, default=None, help="default: the model's test_wavs, repeated")
     ap.add_argument("--repeat", type=int, default=3)
-    ap.add_argument("--cases", default="base,default,lfm,diar,nocorr")
+    ap.add_argument("--cases", default="base,default,greedy,diar,nocorr")
     ap.add_argument("--out", type=Path, default=Path("benchmark_out/real_machine"))
     ap.add_argument("--child", default="", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)

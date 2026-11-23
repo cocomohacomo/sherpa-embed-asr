@@ -2,7 +2,7 @@
 
 **このスキーマが、ライブラリが提供する唯一の LLM インターフェースです。**
 エンジン内の in-process GGUF 採点（llm-jp / LFM / `LfmScorer`）と
-llama-server による polish（`ASR_EVENT_POLISHED`）は退役済みです。
+llama-server による polish（`ASR_EVENT_POLISHED`）は 0.20.0 でコードごと削除しました（llama.cpp はビルドに入りません）。
 文脈補正・正文化の既定採点は文字 n-gram です（[LIGHT_CORRECTION.md](LIGHT_CORRECTION.md)）。
 
 LLM（ローカル GGUF / ONNX、クラウド API など）で書き起こしの精度を上げるための**受け渡しの約束**。

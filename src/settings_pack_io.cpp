@@ -18,6 +18,8 @@ namespace {
 
 constexpr char kMagic[8] = {'S', 'E', 'A', 'S', 'E', 'T', '0', '1'};
 constexpr uint32_t kVersion = 1;
+/* a pack holds text and at most one voiceprint store (oed caps that at 256 MB) */
+constexpr uintmax_t kMaxPack = 512ull << 20;
 
 bool Fail(std::string* err, const std::string& m) {
   if (err) *err = m;
@@ -100,6 +102,13 @@ bool WriteSettingsPack(const std::string& path, const std::vector<SettingsEntry>
       return Fail(err, "write failed: " + path);
     }
   }
+  {
+    /* voiceprints (biometric) and names travel in plain form: owner-only, like
+     * the voiceprint store and its key (on Windows the profile's ACL applies) */
+    std::error_code ec;
+    std::filesystem::permissions(tmp, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::replace, ec);
+  }
   std::error_code ec;
   std::filesystem::rename(tmp, dest, ec);
   if (ec) {
@@ -116,6 +125,11 @@ bool WriteSettingsPack(const std::string& path, const std::vector<SettingsEntry>
 
 bool ReadSettingsPack(const std::string& path, std::vector<SettingsEntry>* entries, std::string* err) {
   if (!entries) return Fail(err, "entries required");
+  {
+    std::error_code ec;
+    const uintmax_t size = std::filesystem::file_size(FsPath(path), ec);
+    if (!ec && size > kMaxPack) return Fail(err, "settings pack too large");
+  }
   std::ifstream f(FsPath(path), std::ios::binary);
   if (!f) return Fail(err, "cannot read " + path);
   std::ostringstream ss;

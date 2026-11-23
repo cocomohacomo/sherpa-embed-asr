@@ -331,7 +331,9 @@ struct Engine::Impl {
   float rtf_warn = 1.2f;
   SpeakerTurnMergerNative merger;
   PunctModelNative punct;
-  TermDictionaryNative dictionary;
+  /* read under asr_mu as a snapshot (a settings import swaps it on the host
+   * thread); never null */
+  std::shared_ptr<const TermDictionaryNative> dictionary = std::make_shared<const TermDictionaryNative>();
   std::string hotwords; /* dictionary hotwords of Init (dict_hotwords keeps them) */
   mutable std::mutex asr_mu;
   std::unordered_set<char32_t> token_chars; /* correction: ASR vocabulary */

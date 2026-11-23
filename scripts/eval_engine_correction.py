@@ -9,8 +9,7 @@ finals before / after (inner 、 against the reference), the numbers of
 applied / suggested corrections, and the correction worker wall per audio
 second (it runs after the finals, off the ASR path).
 
-Needs a library built with LLAMA_CPP_ROOT and the vocabulary-pruned model
-(scripts/prune_lfm_vocab.py).
+The correction scores with the character n-gram (configs/seibunka_ngram.bin).
 
     python scripts/eval_engine_correction.py --corpus .cache/eval/jvnv --count 150
     python scripts/eval_engine_correction.py --corpus .cache/reazon_gate --count 100

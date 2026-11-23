@@ -61,37 +61,19 @@ cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" -DFETCHCONTENT_SOURCE_DIR_
 
 `-DFETCHCONTENT_SOURCE_DIR_KALDI_NATIVE_FBANK=<dir>` (tag v1.23.0) makes the build fully offline.
 
-### Context correction with LFM2.5 (legacy opt-in: llama.cpp in-process)
+### Text stages (正文化 / context correction)
 
-The context correction is on by default and needs no llama.cpp: the character
-n-gram and a session keyword graph do the scoring ([LIGHT_CORRECTION.md](LIGHT_CORRECTION.md)).
-External LLMs use **LLM-Context** only ([LLM_INTERFACE.md](LLM_INTERFACE.md)).
-In-process LFM / llm-jp scoring is a legacy opt-in (`correction_lm=lfm` /
-`llm`, [LFM_CORRECTION.md](LFM_CORRECTION.md)) and is **off** unless you pass
-both `-DSHERPA_EMBED_ASR_WITH_LLAMA=ON` and `LLAMA_CPP_ROOT`:
-
-```bash
-cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" \
-  -DSHERPA_EMBED_ASR_WITH_LLAMA=ON -DLLAMA_CPP_ROOT=/path/to/llama.cpp
-# LLAMA_CPP_ROOT/include/llama.h (+ ggml headers) and LLAMA_CPP_ROOT/lib/libllama.so | llama.lib
-python scripts/prune_lfm_vocab.py models/lfm/LFM2.5-230M-Q8_0.gguf models/lfm/LFM2.5-230M-ja-Q8_0.gguf
-```
-`pack_distro.sh --with-llm` / `pack_distro.ps1 -WithLlm` sets the same flags.
-
-正文化 (on by default) needs only the kana-kanji table — its scorer is the character n-gram in
-`configs/seibunka_ngram.bin` (no llama.cpp, docs/SEIBUNKA_TINY.md). The table is built once from the
-open-source Mozc dictionary (license text is written next to it as NOTICE — ship both):
+Both are on by default and need no LLM: the character n-gram in `configs/seibunka_ngram.bin` and a
+session keyword graph do the scoring ([LIGHT_CORRECTION.md](LIGHT_CORRECTION.md),
+[SEIBUNKA_TINY.md](SEIBUNKA_TINY.md)). There is no llama.cpp in the build any more: external LLMs
+read **LLM-Context** ([LLM_INTERFACE.md](LLM_INTERFACE.md)). 正文化 needs the kana-kanji table besides,
+built once from the open-source Mozc dictionary (license text is written next to it as NOTICE — ship both):
 
 ```bash
+python scripts/fetch_text_assets.py      # download Mozc + build models/seibunka/kana_kanji.tsv (skips it when present)
+# or, from a local copy:
 python scripts/build_kana_kanji_dict.py --mozc <mozc/src/data/dictionary_oss> --out models/seibunka/kana_kanji.tsv
 ```
-
-`python scripts/fetch_text_assets.py` does both steps (download + prune the GGUF, download Mozc +
-build the table, fetch the LFM license) and skips what is already present.
-
-Header and library must be the same llama.cpp version. Ship `llama` / `ggml*` shared libraries next to
-`sherpa_embed_asr`. Without `LLAMA_CPP_ROOT` the build is unchanged and the option reports
-`correction_unavailable` in the init warnings.
 
 ## Python harness
 
@@ -102,28 +84,35 @@ python -m sherpa_embed_asr.harness testdata/fixtures/sample_16k.wav \
   --config configs/asr_default.json --provider cpu
 ```
 
-## 配布セット（スタンドアロン）
+## 配布セット（スタンドアロン、3 種類）
 
 ```bash
-SHERPA_ONNX_ROOT=<sherpa-onnx> LLAMA_CPP_ROOT=<llama.cpp> ./scripts/pack_distro.sh
-# → dist/sherpa-embed-asr/ と dist/sherpa-embed-asr-<ver>-linux-<arch>.tar.gz
+SHERPA_ONNX_ROOT=<sherpa-onnx> ./scripts/pack_distro.sh [--flavor bench|python|lib]
+# bench（既定）→ dist/sherpa-embed-asr/        と dist/sherpa-embed-asr-<ver>-linux-<arch>.tar.gz
+# python      → dist/sherpa-embed-asr-python/ と dist/sherpa-embed-asr-python-<ver>-linux-<arch>.tar.gz
+# lib         → dist/sherpa-embed-asr-lib/    と dist/sherpa-embed-asr-lib-<ver>-linux-<arch>.tar.gz
 ```
 
-- ライブラリ・CLI・C# バインディングに加え、**モデル一式**（ASR・VAD・話者分離・LFM2.5-230M-ja・かな漢字表）を
-  集めて同梱する。足りないモデルは `scripts/fetch_models.sh` / `scripts/fetch_text_assets.py` で取得する。
-- llama.cpp / ggml の共有ライブラリは `lib/` に置く（`$ORIGIN` で解決）。`LLAMA_CPP_ROOT` が無いと文脈補正（LFM）の無い配布物になる
-  （正文化は文字 n-gram で動く。未指定で `.cache/llama_sdk` があればそれを使う）。
+| 種類 | 中身 | 向いている使い方 |
+|---|---|---|
+| `lib`（最小ライブラリ版） | `lib/`（ライブラリ・同梱の sherpa-onnx / onnxruntime）、`bin/`（CLI）、`include/`、`csharp/`、`examples/c/`、モデル、`configs/`、ライセンス | C / C++ / C# のアプリに組み込む。Python は入らない |
+| `python`（Python 版） | `lib` ＋ `python/`（`sherpa_embed_asr` のソースと wheel）、`scripts/smoke_engine.py`・`eval_user_recordings.py` | 手元の Python から使う（`pip install python/*.whl`） |
+| `bench`（ベンチアプリ同梱版） | `python` ＋ `benchmark/`、`runtime/python/`（再配置可能な CPython と依存）、`asr-bench*.sh` | 展開してすぐブラウザ版を試す |
+
+- どの種類にも**モデル一式**（ASR・VAD・話者分離・かな漢字表）を集めて同梱する（`--no-models` で外す）。足りないモデルは
+  `scripts/fetch_models.sh` / `scripts/fetch_text_assets.py` で取得する。LLM は入らない（外部 LLM は `llm_context`）。
 - **`runtime/python/`** に再配置可能な CPython 3.11（python-build-standalone）とベンチマークの依存を入れる。
   展開して `./asr-bench.sh` でブラウザ版が起動する（システムの Python は不要）。`asr-bench-console.sh` はコンソール版。
 - 同梱の認識モデルのエンコーダは、同梱する onnxruntime で 1 回だけ最適化したものに置き換える（`bin/asr_optimize_model`。
   出力は同じでエンジンの起動が約 3 割短い。docs/DOWNSIZING.md §5）。失敗したら元のまま（警告）。
-- 最後に `benchmark/smoke_engine.py --expect-seibunka` で、展開した配布物が C++ エンジンで認識し、正文化が動くことを確かめる。
+- 最後に、配布物が C++ エンジンで認識することを確かめる: `bench` / `python` は `scripts/smoke_engine.py --expect-seibunka`
+  （配布物の `python/` を先に読む）、`lib` は `bin/asr_events_jsonl` で同梱の WAV から確定が出ること。
 - 検査: OpenSSL のヘッダが無いと止まる（声紋 DB を暗号化して保存できないため。`PACK_ALLOW_NO_CRYPTO=1` で警告にする）。
   `lib/` と `bin/` のすべてで共有ライブラリが解決できること（`ldd` に not found が無いこと）を確かめる。
   実行時に OS から使うのは glibc / libstdc++ と OpenSSL 3 の `libcrypto.so.3`（Ubuntu 22.04 以降・Debian 12 以降・RHEL 9 以降に標準）。
-- オプション: `--no-models`、`--no-runtime`（システムの python3 を使う）、`--no-fetch`（取得しない）、`--with-lfm`、`--out DIR`。
+- オプション: `--flavor bench|python|lib`、`--no-models`、`--no-runtime`（bench でシステムの python3 を使う）、`--no-fetch`（取得しない）、`--out DIR`。
   オフラインのビルドは `PACK_CMAKE_ARGS="-DFETCHCONTENT_SOURCE_DIR_KISSFFT=… -DFETCHCONTENT_SOURCE_DIR_KALDI_NATIVE_FBANK=… -DFETCHCONTENT_SOURCE_DIR_EIGEN=…"`。
 
-Windows: `scripts/windows/pack_distro.ps1`（埋め込み CPython ＋ `.cmd` ランチャー、同じモデル一式、エンコーダの事前最適化。
-LFM を入れるときだけ `-WithLfm -LlamaCppRoot <llama.cpp>`）。Linux からのクロス（`scripts/pack_distro_windows_cross.sh`）は
+Windows: `scripts/windows/pack_distro.ps1 [-Flavor bench|python|lib]`（bench は埋め込み CPython ＋ `.cmd` ランチャー。
+同じモデル一式、エンコーダの事前最適化。zip の名前は Linux と同じ規則）。Linux からのクロス（`scripts/pack_distro_windows_cross.sh`）は
 埋め込み CPython とエンコーダの事前最適化を含まない（Windows の実行ファイルを動かせないため）。

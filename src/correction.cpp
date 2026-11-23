@@ -1,7 +1,7 @@
 /**
  * @file correction.cpp
  * @brief CorrectionRuntime: choice-based context correction on a background
- *        thread (docs/LFM_CORRECTION.md).
+ *        thread (docs/LIGHT_CORRECTION.md).
  */
 #include "sherpa_embed_asr/correction.hpp"
 
@@ -44,20 +44,12 @@ double ThreadCpuSec() {
   return static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) * 1e-9;
 #endif
 }
-bool IsMark(char32_t c) { return c == U'、' || c == U'。' || c == U'？' || c == U'！'; }
 }  // namespace
 
-std::string CorrectionModelPath(const std::string& option_path) {
-  const char* env = std::getenv("ASR_CORRECTION_GGUF");
-  return env && *env ? std::string(env) : option_path;
-}
-
-bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, CorrectionHooks hooks,
-                             std::string* err) {
+bool CorrectionRuntime::Init(CorrectionParams params, CorrectionHooks hooks, std::string* err) {
   p_ = params;
   hooks_ = std::move(hooks);
-  /* 正文化 scorer: the character n-gram when it loads (no llama.cpp, a few
-   * MB), else LFM2.5 */
+  /* 正文化 scorer: the character n-gram (a few MB) */
   bool ngram = false;
   if (p_.seibunka) {
     if (dict_.Load(p_.seibunka_dict)) {
@@ -66,7 +58,7 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
       if (ngram) {
         /* the n-gram sees two characters of context: kana kept by convention,
          * word boundaries and a larger margin for one-kanji spellings make up
-         * for it (docs/SEIBUNKA_TINY.md); LFM2.5 keeps its own behaviour */
+         * for it (docs/SEIBUNKA_TINY.md) */
         if (!p_.seibunka_keep.empty()) dict_.LoadKeep(p_.seibunka_keep);
         p_.sb.word_bounds = true;
         p_.sb.single_margin = p_.seibunka_single_margin;
@@ -80,9 +72,9 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
       p_.seibunka = false;
     }
   }
-  /* In-process LLM scoring is retired. Always the character n-gram. */
-  p_.light = true;
-  /* light correction without 正文化: the table still gives the session terms'
+  /* the correction scores with the character n-gram (the in-process LLM is
+   * retired: an external LLM reads llm_context, docs/LLM_INTERFACE.md).
+   * Without 正文化 正文化: the table still gives the session terms'
    * readings. Without it the term filter below cannot tell and every final
    * with a session term is heard again (~4x the correction's CPU, e2e RTF
    * 0.034 -> 0.062 on the JVNV meetings; docs/LIGHT_CORRECTION.md §3) */
@@ -96,15 +88,13 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
       p_.correction = false;
     }
   }
-  /* 正文化 without a loaded n-gram: stay off (no LFM fallback). */
+  /* 正文化 without a loaded n-gram: off */
   if (p_.seibunka && !ngram) {
     if (seibunka_warning_.empty()) {
-      seibunka_warning_ = p_.seibunka_lm.empty() ? "seibunka n-gram path empty"
-                                                 : ("seibunka n-gram not found: " + p_.seibunka_lm);
+      seibunka_warning_ = "seibunka n-gram not found: " + p_.seibunka_lm;
     }
     p_.seibunka = false;
   }
-  (void)model; /* GGUF path ignored; LfmScorer is unused */
   sb_scorer_ = &ngram_;
   /* homophone choices need the n-gram's masked estimate */
   homo_on_ = p_.homophone && p_.seibunka && ngram;
@@ -147,7 +137,6 @@ int64_t CorrectionRuntime::Pending() {
 
 void CorrectionRuntime::ClearSession() {
   std::lock_guard<std::mutex> lock(mu_);
-  terms_.clear();
   graph_.Clear();
   clear_window_ = true; /* the worker drops the 正文化 window before its next final */
   std::lock_guard<std::mutex> hl(homo_mu_);
@@ -212,8 +201,7 @@ std::vector<CorrectionResult> CorrectionRuntime::ChooseHomophone(int64_t choice_
 
 std::vector<std::string> CorrectionRuntime::SessionTerms() {
   std::lock_guard<std::mutex> lock(mu_);
-  if (p_.light) return graph_.Top(static_cast<size_t>(std::max<int32_t>(0, p_.session_terms)), p_.term_min_count);
-  return std::vector<std::string>(terms_.begin(), terms_.end());
+  return graph_.Top(static_cast<size_t>(std::max<int32_t>(0, p_.session_terms)), p_.term_min_count);
 }
 
 bool CorrectionRuntime::TermReadings(const std::u32string& term, std::vector<std::u32string>* out) const {
@@ -238,11 +226,11 @@ bool CorrectionRuntime::TermReadings(const std::u32string& term, std::vector<std
 }
 
 double CorrectionRuntime::LmLogLik(const std::string& text) {
-  return p_.light ? ngram_.LogLik(text) : scorer_.LogLik(text);
+  return ngram_.LogLik(text);
 }
 
 std::vector<double> CorrectionRuntime::LmSurprisal(const std::string& text) {
-  return p_.light ? ngram_.Surprisal(text) : scorer_.Surprisal(text);
+  return ngram_.Surprisal(text);
 }
 
 void CorrectionRuntime::Wait() {
@@ -321,10 +309,9 @@ void CorrectionRuntime::Main() {
 }
 
 std::vector<AsrToken> CorrectionRuntime::RedecodeOffThread(const std::vector<float>& audio, const std::string& hot) {
-  /* Not on this thread: onnxruntime's int8 kernels reload the AMX tile
-   * configuration of the thread they run on, while ggml loads its own only
-   * once per thread — LFM scores on this thread came out wrong after the
-   * first re-decode (CPUs with AMX). A short-lived thread keeps them apart. */
+  /* A short-lived thread at the worker's (idle) priority: onnxruntime's
+   * kernels keep per-thread state (AMX tile configuration) apart from the
+   * worker's scoring. */
   std::vector<AsrToken> out;
   std::thread t([&] {
     /* as low as the worker: Windows threads do not inherit the priority
@@ -471,42 +458,6 @@ std::u32string CorrectionRuntime::RedecodeWindows(const CorrectionJob& job, cons
   return out;
 }
 
-std::string CorrectionRuntime::DropCommas(const std::string& text) {
-  /* LFM only: the n-gram's choice did not help the comma F1 or the CER
-   * (docs/LIGHT_CORRECTION.md §3) */
-  if (p_.comma_delta >= 0.0 || p_.light) return text;
-  const std::u32string t = Utf8ToU32(text);
-  /* plain text and the plain index each comma follows (eval_lfm_punct.py) */
-  std::u32string plain;
-  std::vector<std::pair<size_t, size_t>> commas; /* (index in t, chars before it in plain) */
-  for (size_t i = 0; i < t.size(); ++i) {
-    if (IsMark(t[i])) {
-      if (t[i] == U'、' && !plain.empty()) commas.emplace_back(i, plain.size());
-      continue;
-    }
-    plain += t[i];
-  }
-  if (commas.empty()) return text;
-  const double ll0 = LmLogLik(U32ToUtf8(plain));
-  if (std::isnan(ll0)) return text;
-  std::vector<bool> drop(t.size(), false);
-  bool any = false;
-  for (const auto& c : commas) {
-    std::u32string with = plain;
-    with.insert(c.second, 1, U'、');
-    const double ll1 = LmLogLik(U32ToUtf8(with));
-    if (!std::isnan(ll1) && ll1 - ll0 <= p_.comma_delta) {
-      drop[c.first] = true;
-      any = true;
-    }
-  }
-  if (!any) return text;
-  std::u32string out;
-  for (size_t i = 0; i < t.size(); ++i)
-    if (!drop[i]) out += t[i];
-  return U32ToUtf8(out);
-}
-
 CorrectionResult CorrectionRuntime::Normalize(const CorrectionJob& job, const std::string& text, bool update) {
   if (clear_window_.exchange(false)) seibunka_.ClearSession();
   const SeibunkaOutput s = seibunka_.Normalize(text, sb_scorer_, !update);
@@ -600,7 +551,7 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
   /* 1. detect: the whole final through the LM once */
   const std::vector<double> sur = LmSurprisal(plain8);
   const std::vector<CharSpan> spans =
-      FlagSpans(lps, sur, p_.low_logprob, p_.light ? p_.light_surprisal : p_.lm_surprisal, p_.lm_min_logprob);
+      FlagSpans(lps, sur, p_.low_logprob, p_.light_surprisal, p_.lm_min_logprob);
 
   /* 2.-4. propose, hear, choose */
   std::u32string alt;
@@ -608,8 +559,8 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
   bool acoustic_ok = false;
   /* session terms recognized earlier (not this final's own) */
   const std::vector<std::string> pool = p_.session_terms > 0 ? SessionTerms() : std::vector<std::string>();
-  if (p_.session_terms > 0 && p_.light) {
-    /* light: this final's terms the ASR was sure of go into the session's
+  if (p_.session_terms > 0) {
+    /* this final's terms the ASR was sure of go into the session's
      * co-occurrence graph; only recurring, central ones come back (Top) */
     std::vector<std::string> mine;
     for (const CharSpan& t : TermSpans(plain)) {
@@ -620,32 +571,13 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
     }
     std::lock_guard<std::mutex> lock(mu_);
     graph_.AddFinal(mine);
-  } else if (p_.session_terms > 0) {
-    /* this final's terms join the pool when the ASR was sure of them and
-     * LFM does not find them out of place: a wrong term would push the
-     * same error into later finals */
-    std::lock_guard<std::mutex> lock(mu_);
-    for (const CharSpan& t : TermSpans(plain)) {
-      double a = 0.0, l = 0.0;
-      for (size_t i = t.first; i < t.second; ++i) {
-        a += lps[i];
-        l += i < sur.size() ? sur[i] : 0.0;
-      }
-      const double n = static_cast<double>(t.second - t.first);
-      if (a / n < p_.term_asr_min || l / n > p_.term_lm_max) continue;
-      const std::string term = U32ToUtf8(plain.substr(t.first, t.second - t.first));
-      const auto it = std::find(terms_.begin(), terms_.end(), term);
-      if (it != terms_.end()) terms_.erase(it);
-      terms_.push_back(term);
-      while (terms_.size() > static_cast<size_t>(p_.session_terms)) terms_.pop_front();
-    }
   }
   bool term_swap = false;
-  /* light: a session term matters to this final only when its reading is in
-   * the final's kana (しごと → 仕事): otherwise the re-decode could only make
-   * a change the gate rejects — hearing every final again cost ~4x the CPU */
-  bool pool_hit = !p_.light;
-  if (p_.light && !pool.empty()) {
+  /* a session term matters to this final only when its reading is in the
+   * final's kana (しごと → 仕事): otherwise the re-decode could only make a
+   * change the gate rejects — hearing every final again cost ~4x the CPU */
+  bool pool_hit = false;
+  if (!pool.empty()) {
     for (const std::string& t : pool) {
       std::vector<std::u32string> readings;
       if (!TermReadings(Utf8ToU32(t), &readings)) {
@@ -657,12 +589,12 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
       if (pool_hit) break;
     }
   }
-  /* light: hear the final again only when the ASR doubted a character
+  /* hear the final again only when the ASR doubted a character
    * enough (redecode_logprob): the flags at -0.5 mostly come to nothing and
    * the re-decode is the whole cost — CPU 0.037 -> 0.004 per audio second,
    * CER 12.90 -> 12.94 % on JVNV (docs/LIGHT_CORRECTION.md §3) */
   bool weak_enough = !spans.empty();
-  if (p_.light && weak_enough) {
+  if (weak_enough) {
     double m = 0.0;
     for (const CharSpan& sp : spans)
       for (size_t i = sp.first; i < sp.second; ++i) m = std::min(m, lps[i]);
@@ -681,22 +613,13 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
                      [&](const CharSpan& a, const CharSpan& b) { return weakest(a) < weakest(b); });
     if (pick.size() > static_cast<size_t>(p_.max_spans)) pick.resize(static_cast<size_t>(p_.max_spans));
     std::sort(pick.begin(), pick.end());
-    std::vector<std::string> cands;
-    for (const CharSpan& s : pick) {
-      const std::string left = U32ToUtf8(plain.substr(0, s.first));
-      const std::string span = U32ToUtf8(plain.substr(s.first, s.second - s.first));
-      if (p_.light) continue; /* no proposer: the beam search hears the span again */
-      for (std::string& c : scorer_.Propose(left, span, p_.candidates))
-        if (std::find(cands.begin(), cands.end(), c) == cands.end()) cands.push_back(std::move(c));
-    }
-    if (!cands.empty() || !pool.empty() || p_.light) {
+    /* no proposer: the beam search hears the spans again, with the session's
+     * terms, the dictionary's and the live list as hotwords */
+    {
       std::string hot;
-      char score[32], tscore[32];
-      std::snprintf(score, sizeof(score), " :%.3g", static_cast<double>(p_.hotword_score));
+      char tscore[32];
       std::snprintf(tscore, sizeof(tscore), " :%.3g", static_cast<double>(p_.term_score));
-      for (const std::string& c : cands) hot += (hot.empty() ? "" : "\n") + c + score;
-      for (const std::string& t : pool)
-        if (std::find(cands.begin(), cands.end(), t) == cands.end()) hot += (hot.empty() ? "" : "\n") + t + tscore;
+      for (const std::string& t : pool) hot += (hot.empty() ? "" : "\n") + t + tscore;
       std::string dict_hw;
       {
         std::lock_guard<std::mutex> lock(mu_);
@@ -709,13 +632,13 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
       }
       std::vector<double> heard_lp;
       std::u32string heard;
-      if (p_.light && p_.redecode_span) heard = RedecodeWindows(job, plain, lps, pick, pool, hot, &heard_lp);
+      if (p_.redecode_span) heard = RedecodeWindows(job, plain, lps, pick, pool, hot, &heard_lp);
       else heard = TokenChars(RedecodeOffThread(job.audio, hot), &heard_lp);
       std::vector<std::u32string> pool32;
       for (const std::string& t : pool) pool32.push_back(Utf8ToU32(t));
       if (!heard.empty() && heard != plain && ChangesAllowed(plain, heard, spans, pool32, 1, &term_swap)) {
         /* a pure term swap sounds the same: the session's spelling, decided
-         * by LFM's choice alone; anything else needs the ASR's agreement */
+         * by the n-gram's choice alone; anything else needs the ASR's agreement */
         acoustic_ok = term_swap || AcousticallyBetter(plain, lps, heard, heard_lp, p_.low_logprob);
         const double ll0 = LmLogLik(plain8);
         const double ll1 = LmLogLik(U32ToUtf8(heard));
@@ -742,10 +665,10 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
     return hooks_.postprocess ? hooks_.postprocess(U32ToUtf8(raw), t, job.cut_end) : U32ToUtf8(raw);
   };
 
-  /* decided: the heard variant when LFM's choice is clear and the ASR is
-   * surer of it too (never under an overlapping voice), then the comma filter */
+  /* decided: the heard variant when the n-gram's choice is clear and the ASR
+   * is surer of it too (never under an overlapping voice) */
   const bool apply_alt = !alt.empty() && p_alt >= p_.auto_prob && acoustic_ok && !job.overlapped;
-  const std::string decided = DropCommas(apply_alt ? text_of(alt) : job.text);
+  const std::string decided = apply_alt ? text_of(alt) : job.text;
   if (decided != job.text) {
     CorrectionResult r;
     r.applied = true;

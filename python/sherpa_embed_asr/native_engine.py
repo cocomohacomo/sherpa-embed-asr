@@ -272,6 +272,10 @@ def load_library(path: Path) -> ctypes.CDLL:
         if hasattr(lib, "asr_engine_voiceprint_delete"):
             lib.asr_engine_voiceprint_delete.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
             lib.asr_engine_voiceprint_delete.restype = ctypes.c_int
+        for name in ("asr_engine_export_settings", "asr_engine_import_settings"):
+            if hasattr(lib, name):  # SEASET01 settings pack (docs/SETTINGS_PACK.md)
+                getattr(lib, name).argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
+                getattr(lib, name).restype = ctypes.c_int
         lib.asr_engine_voiceprint_profiles.argtypes = [
             ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32,
         ]
@@ -1076,6 +1080,24 @@ class NativeStreamingAsr:
             raise RuntimeError("asr_engine_voiceprint_delete: the native library is too old")
         self._check(self._lib.asr_engine_voiceprint_delete(self._handle, str(speaker_id).encode("utf-8")),
                     "voiceprint_delete")
+
+    def export_settings(self, path: str | os.PathLike, flags: int = 0) -> None:
+        """Write the SEASET01 settings pack (dictionary, live terms, homophone picks,
+        speaker names, voiceprints, options; ``flags`` 0 = all; docs/SETTINGS_PACK.md)."""
+        self._settings_pack("asr_engine_export_settings", path, flags)
+
+    def import_settings(self, path: str | os.PathLike, flags: int = 0) -> None:
+        """Apply a SEASET01 settings pack to this engine (everything is validated first)."""
+        self._settings_pack("asr_engine_import_settings", path, flags)
+
+    def _settings_pack(self, name: str, path: str | os.PathLike, flags: int) -> None:
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        fn = getattr(self._lib, name, None)
+        if fn is None:
+            raise RuntimeError(f"{name}: the native library is too old")
+        # the library takes UTF-8 paths on every platform (FsPath)
+        self._check(fn(self._handle, os.fspath(path).encode("utf-8"), int(flags)), name.replace("asr_engine_", ""))
 
     def voiceprint_profiles(self) -> list[dict[str, Any]]:
         if self._handle is None:

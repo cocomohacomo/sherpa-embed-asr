@@ -37,9 +37,12 @@ std::map<std::string, std::string> Engine::OptionsDump() const {
 
 std::string Engine::DictionaryJson() const {
   if (!impl_) return "[]";
-  std::lock_guard<std::mutex> lock(impl_->asr_mu);
-  if (!impl_->dictionary.Loaded()) return "[]";
-  return impl_->dictionary.ToJson();
+  std::shared_ptr<const TermDictionaryNative> dict;
+  {
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    dict = impl_->dictionary;
+  }
+  return dict->Loaded() ? dict->ToJson() : "[]";
 }
 
 std::string Engine::HotwordsText() const {
@@ -92,8 +95,8 @@ bool Engine::ReplaceDictionary(const std::string& json, std::string* err) {
     if (err) *err = "engine not ready";
     return false;
   }
-  TermDictionaryNative dict;
-  if (!dict.LoadFromString(json, err, "json")) return false;
+  auto dict = std::make_shared<TermDictionaryNative>();
+  if (!dict->LoadFromString(json, err, "json")) return false;
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   bool need_tokens = false;
   {
@@ -104,21 +107,28 @@ bool Engine::ReplaceDictionary(const std::string& json, std::string* err) {
   if (need_tokens) loaded_tokens = LoadTokenChars(impl_->tokens);
 #endif
   std::string corr_hw;
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  std::unordered_set<char32_t> vocab;
   {
     std::lock_guard<std::mutex> lock(impl_->asr_mu);
-#if SHERPA_EMBED_ASR_HAS_SHERPA
     if (impl_->token_chars.empty()) impl_->token_chars = std::move(loaded_tokens);
-    impl_->dictionary = std::move(dict);
-    if (impl_->opt.hotwords_score > 0.f)
-      impl_->dict_hotwords = impl_->dictionary.Hotwords(impl_->token_chars, impl_->opt.hotwords_score);
-    else
-      impl_->dict_hotwords.clear();
-    impl_->hotwords = impl_->dict_hotwords;
-    corr_hw = impl_->dictionary.Hotwords(impl_->token_chars, impl_->opt.correction_hotword_score);
-#else
-    impl_->dictionary = std::move(dict);
-#endif
+    vocab = impl_->token_chars;
   }
+  /* the hotword lines off the lock (the finalizer takes asr_mu per final) */
+  std::string dict_hw = impl_->opt.hotwords_score > 0.f ? dict->Hotwords(vocab, impl_->opt.hotwords_score) : "";
+  corr_hw = dict->Hotwords(vocab, impl_->opt.correction_hotword_score);
+  {
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    impl_->dictionary = std::move(dict);
+    impl_->dict_hotwords = std::move(dict_hw);
+    impl_->hotwords = impl_->dict_hotwords;
+  }
+#else
+  {
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    impl_->dictionary = std::move(dict);
+  }
+#endif
   /* correction mu_ is not taken under asr_mu: the text worker reads these
    * hotwords under mu_ and the live list under asr_mu. */
   if (correction_) correction_->SetDictionaryHotwords(std::move(corr_hw));

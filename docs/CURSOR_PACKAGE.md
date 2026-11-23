@@ -1,26 +1,27 @@
 # 配布パッケージ作成の指示（Cursor エージェント用、Windows 実機）
 
-この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は作業ブランチ `claude/modest-hypatia-939e4o` の **0.19.0**（main へのマージ前。マージ後は手順 0 の 3 行を `main` に読み替える）。
+この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は作業ブランチ `claude/modest-hypatia-939e4o` の **0.20.0**（main へのマージ前。マージ後は手順 0 の 3 行を `main` に読み替える）。
 
-0.18.0 からの変更（詳細は [DISTRIBUTION.md](DISTRIBUTION.md)「0.19.0 の変更」）:
+0.18.0 からの変更（詳細は [DISTRIBUTION.md](DISTRIBUTION.md)「0.20.0 の変更」。0.19.0 の「LLM を既定で同梱」は取りやめた）:
 
-- **文脈補正の既定を LLM 版に**（`correction_lm=llm`）。採点モデルは **llm-jp-3-150m**（国立情報学研究所 LLM-jp、Apache-2.0）を
-  GGUF Q8_0 にしたもの（164 MB、`models\llm\llm-jp-3-150m-Q8_0.gguf`）。LFM2.5-230M より小さく速く、補正の精度は同等
-  （[LFM_ALTERNATIVES.md](LFM_ALTERNATIVES.md)）。llama.cpp / ggml の DLL と一緒に**パッケージに標準で入る**（`-NoLlm` で外せる）
-- モデルは `scripts\fetch_text_assets.py --only llm` が Hugging Face から取得して変換する（Python の `gguf` と `numpy` が要る）
-- Windows の llama.cpp は `scripts\windows\build_llama_sdk.ps1` がタグ b11998 のソースを取得し MSVC でビルドする（`.cache\llama_sdk`）
-- llama.cpp やモデルが無いときは、補正は文字 n-gram 版（従来の既定）に自動で切り替わる
-- 状態の `correction_scorer` / `seibunka_scorer` の値は `"lfm"` → `"llm"`
+- **エンジン内の LLM はコードごと削除**。外部 LLM との受け渡しは `llm_context` だけ（[LLM_INTERFACE.md](LLM_INTERFACE.md)）。
+  llama.cpp / ggml / GGUF はビルドにも配布物にも入らない。`build_llama_sdk.ps1`・`fetch_text_assets.py --only llm`・`-WithLlm` は無い
+  （`-WithLlm` / `-WithLfm` を付けると止まる。`-NoLlm` は付けても何もしない）
+- **配布パッケージは 3 種類**（`pack_distro.ps1 -Flavor`）:
+  - `lib`（最小ライブラリ版）: `bin\`（DLL・exe）、`include\`、`csharp\`、モデル、`configs\`、ライセンス。Python は入らない
+  - `python`（Python 版）: `lib` ＋ `python\`（`sherpa_embed_asr` のソースと wheel）、`scripts\smoke_engine.py`
+  - `bench`（ベンチアプリ同梱版、既定）: 埋め込み CPython（`python\`）＋ `benchmark\` ＋ `.cmd` ランチャー（従来のパッケージ）
+- **確定の認識はビームサーチが既定**（`asr_beam_search`）。会議中に足した語が、認識器を作り直す待ちなしに次の確定から効く
+- **設定パック SEASET01**（辞書・ライブ用語・同音異義の選択・話者名・声紋・オプションを 1 ファイルに。[SETTINGS_PACK.md](SETTINGS_PACK.md)）
 - テキスト処理の 2 段化: 確定の正文（NORMALIZED）を先に出し、文脈補正はそのあと。補正が採られた確定だけ、
   CORRECTION のあとに同じ確定の NORMALIZED がもう一度来る（[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）
-- 声紋ストアの保存に失敗したとき、理由に Windows のエラー番号（`Windows error N`）や NTSTATUS が付く
+- `licenses\Apache-2.0.txt` は常に入る（同梱の Zipformer・sherpa-onnx・CAM++ が Apache-2.0）
 
-前回の確認（ブランチ `package-report-20261121-PC21T0075`、0.18.0）と実機テスト（`real-machine-result-20261121-PC21T0075`）の指摘への対応:
+前回の確認（ブランチ `package-report-20261121-PC21T0075-0.19.0`、0.19.0）への対応:
 
-- 手順 4 の `continuous_time` が期待の 2 final でなく 4 final だった → FP32 デコーダで final が増えたため。期待値を「1 本目と 2 本目の
-  final の数が同じで、差がすべて 20.0」に改めた（数は問わない）
-- 手順 2 の初回にシェルが途切れた → ビルドが長い（今回は llama.cpp のビルドも加わる）。途切れたら、同じ手順 2 をもう一度実行し、回数を報告に書く
-- 実機テストで確定から正文までの遅延が 16.7 秒あった → 正文を先に出すようにした（開発機 2 コアで 10.4 → 3.0 秒）
+- llama.cpp の SDK 組み立て・GGUF 変換の不具合（UTF-8 の再試行など）→ LLM ごと削除したので該当しない
+- 手順 4 の `continuous_time`: 期待値は「1 本目と 2 本目の final の数が同じで、差がすべて 20.0」（数は問わない）
+- 手順 2 の初回にシェルが途切れたら、同じ手順 2 をもう一度実行し、回数を報告に書く
 
 前回の実機確認（ブランチ `package-report-20261118-PC21T0075`、0.16.0）の指摘への対応:
 
@@ -35,7 +36,7 @@
 ## Cursor に貼るプロンプト
 
 ```text
-あなたは Windows 実機（D:\DX\sherpa-embed-asr）で sherpa-embed-asr 0.19.0 の配布パッケージを作り、検証して報告するエージェントです。
+あなたは Windows 実機（D:\DX\sherpa-embed-asr）で sherpa-embed-asr 0.20.0 の配布パッケージ 3 種類（bench / python / lib）を作り、検証して報告するエージェントです。
 docs\CURSOR_PACKAGE.md の「手順」を上から順に実行してください。
 
 約束事:
@@ -43,7 +44,7 @@ docs\CURSOR_PACKAGE.md の「手順」を上から順に実行してください
   手順が続けられないビルドエラーだけは原因を調べて報告する（修正案は書いてよいが適用しない）。
 - 各手順の出力は benchmark_out\package\logs\<手順番号>.log に保存する（2>&1 | Tee-Object）。
 - シェルは PowerShell。長い処理は完了まで待ち、手順を並行させない。
-- 足りないツールは勝手にインストールしない（報告に書く。手順 1 の `gguf` / `numpy` だけは手順どおり入れる）。LFM（-WithLfm）は使わない。
+- 足りないツールは勝手にインストールしない（報告に書く）。
 - 最後に docs\real_machine\PACKAGE_<yyyymmdd>_<PC名>.md を報告テンプレートどおりに作り、
   新しいブランチ package-report-<yyyymmdd>-<PC名> にコミットして push する。main へのマージはしない（ユーザーの指示があるときだけ）。
 - zip 本体はコミットしない（大きい）。パスと大きさと sha256 だけ報告に書く。
@@ -60,14 +61,15 @@ cd D:\DX\sherpa-embed-asr
 git fetch origin
 git checkout claude/modest-hypatia-939e4o
 git pull --ff-only origin claude/modest-hypatia-939e4o
-git log --oneline -3                                   # 記録用（報告に先頭の行を書く。4ad551d 以降であること）
+git log --oneline -3                                   # 記録用（報告に先頭の行を書く）
 git status -sb | Select-Object -First 1                 # "## claude/modest-hypatia-939e4o...origin/claude/modest-hypatia-939e4o"（遅れ・進みが無い）
-Select-String -Path CMakeLists.txt -Pattern "project\(sherpa_embed_asr VERSION"   # 0.19.0
+Select-String -Path CMakeLists.txt -Pattern "project\(sherpa_embed_asr VERSION"   # 0.20.0
 New-Item -ItemType Directory -Force benchmark_out\package\logs | Out-Null
 $PY = "C:\py311\python.exe"   # 無ければ python
 ```
 
 作業ツリーに変更があるとき（`git status --short`）は、報告に書き、`git stash` はせずそのまま続ける（パッケージは作業ツリーから作られる）。
+前回の LLM 用の残り（`models\llm`、`models\lfm`、`.cache\llama_sdk`）は使わない。消さなくてよい（パッケージには入らない）。
 
 前提の確認（足りなければ報告に書く）:
 
@@ -75,19 +77,15 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 |---|---|---|
 | Visual Studio 2022（C++） | `& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property displayName` | 表示される |
 | CMake | `cmake --version` | 3.20 以上 |
-| Python 3.11 | `& $PY --version` | 3.11.x |
+| Python 3.11 | `& $PY --version` | 3.11.x（python 版の wheel 作成と動作確認にも使う） |
 | sherpa-onnx C API | `$env:SHERPA_ONNX_ROOT`、または `build\CMakeCache.txt` の `SHERPA_ONNX_ROOT` | `include\sherpa-onnx\c-api\c-api.h` がある |
 | ディスクの空き | `Get-PSDrive D` | 6 GB 以上 |
-| ネットワーク | github.com（llama.cpp のソース）と huggingface.co（llm-jp-3-150m） | 取得できる |
 
 ### 1. モデルと資産
 
 ```powershell
 .\scripts\windows\fetch_models.ps1 2>&1 | Tee-Object benchmark_out\package\logs\1.log
-& $PY scripts\fetch_text_assets.py --only seibunka 2>&1 | Tee-Object -Append benchmark_out\package\logs\1.log
-& $PY -m pip install gguf numpy 2>&1 | Tee-Object -Append benchmark_out\package\logs\1.log
-& $PY scripts\fetch_text_assets.py --only llm 2>&1 | Tee-Object -Append benchmark_out\package\logs\1.log
-.\scripts\windows\build_llama_sdk.ps1 2>&1 | Tee-Object -Append benchmark_out\package\logs\1.log
+& $PY scripts\fetch_text_assets.py 2>&1 | Tee-Object -Append benchmark_out\package\logs\1.log
 ```
 
 確認: 次のファイルがある。
@@ -95,65 +93,64 @@ $PY = "C:\py311\python.exe"   # 無ければ python
 - `models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01\decoder-epoch-99-avg-1.onnx`（約 12 MB、FP32）
 - `models\campplus_split\campplus_trunk.onnx` と `campplus_head.onnx`
 - `models\seibunka\kana_kanji.tsv`（約 10.5 MB。元の表。パッケージにはビルド中に刈り込んだ版が入る）
-- `models\llm\llm-jp-3-150m-Q8_0.gguf`（164,256,704 bytes。`(Get-FileHash models\llm\llm-jp-3-150m-Q8_0.gguf).Hash` の先頭が
-  `D2EE7869AD6116F5`。変換は毎回同じファイルになる。違えば報告に書く）
-- `.cache\llama_sdk\include\llama.h`、`.cache\llama_sdk\lib\llama.lib`、`.cache\llama_sdk\bin\llama.dll`（ビルドの最後に `llama.cpp b11998 SDK:` が出る）
 
-`build_llama_sdk.ps1` がビルドエラーで止まったら、エラー全文を報告に書き、手順 2 を `-NoLlm` 付きで続ける（LLM なしのパッケージになる）。
-
-`campplus_split` が無いときは報告に書く（パッケージには分割前の CAM++ が代わりに入る）。
+`fetch_text_assets.py` は正文化の表だけを取る（LLM は取らない）。`campplus_split` が無いときは報告に書く（パッケージには分割前の CAM++ が代わりに入る）。
 `kana_kanji.tsv` が無いと、パッケージは正文化・同音異義の選択肢が動かない（警告 `kana-kanji table missing`）ので、必ず取得する。
 
-### 2. パッケージ作成（LLM 同梱、既定）
+### 2. パッケージ作成（3 種類）
 
 ```powershell
-.\scripts\windows\pack_distro.ps1 -NoFetch 2>&1 | Tee-Object benchmark_out\package\logs\2.log
+$env:ASR_PYTHON = $PY   # python 版の wheel 作成と動作確認に使う Python
+.\scripts\windows\pack_distro.ps1 -NoFetch 2>&1 | Tee-Object benchmark_out\package\logs\2.log                    # bench（既定）
+.\scripts\windows\pack_distro.ps1 -NoFetch -Flavor python 2>&1 | Tee-Object -Append benchmark_out\package\logs\2.log
+.\scripts\windows\pack_distro.ps1 -NoFetch -Flavor lib 2>&1 | Tee-Object -Append benchmark_out\package\logs\2.log
 ```
 
-成功の条件（ログの途中と最後）:
+成功の条件（3 回それぞれのログの途中と最後）:
 
-- `kana_kanji_check: ... 0 differ ... identical`（刈り込んだ表がエンジンで元の表と同じに読める。`prune_kana_kanji.py` の「247646 → 186905 readings, 10.5 → 7.1 MB」も出る）
-- `optimized: ...encoder-epoch-99-avg-1.int8.onnx.opt`（`warning: encoder not optimized` が出たら報告に書く。パッケージは元のモデルで作られる）
-- `engine smoke: {... "textcore": {"ok": true, ...} ... "seibunka": true ... "ok": true}`（`load_sec` の値も報告に書く。エンジンの起動時間）
+- `kana_kanji_check: ... 0 differ ... identical`（刈り込んだ表がエンジンで元の表と同じに読める）
+- `optimized: ...encoder-epoch-99-avg-1.int8.onnx.opt`（`warning: encoder not optimized` が出たら報告に書く）
+- `engine smoke (bench): {... "textcore": {"ok": true, ...} ... "seibunka": true ... "ok": true}`（`load_sec` の値も報告に書く）
   （`textcore.text` が「もう何度も夫婦喧嘩して、どうするんだ。」、`textcore.marked` が「あおぐね、[内輪/うちわ/団扇/other]で。」）
-- `llama.cpp: ...\.cache\llama_sdk` の行（`llama.cpp: none` や `no llama.cpp` の警告が出たら報告に書く）
-- `bundle: OK`、版が `0.19.0`
-- `dist\sherpa-embed-asr-0.19.0-windows-x64.zip` と `.sha256` ができる
+- `engine smoke (python): {...}` が同じく `"ok": true`（手元の Python で、パッケージの `python\sherpa_embed_asr` を読む）
+- `engine smoke (lib): ...` に `"type":"final"` の行（`asr_events_jsonl.exe` が同梱の WAV から確定を出す）
+- `bundle: OK`、版が `0.20.0`
+- `dist\sherpa-embed-asr-0.20.0-windows-x64.zip`、`dist\sherpa-embed-asr-python-0.20.0-windows-x64.zip`、
+  `dist\sherpa-embed-asr-lib-0.20.0-windows-x64.zip` と、それぞれの `.sha256` ができる
 
 報告に書くこと:
 
-- zip の大きさ（`(Get-Item dist\sherpa-embed-asr-0.19.0-windows-x64.zip).Length`）と sha256
-- 展開前フォルダ `dist\sherpa-embed-asr` の大きさ
-- 前回（0.16.0: zip 235,055,051 bytes、展開前 384,912,884 bytes）と比べる。llm-jp-3-150m（164 MB）と llama.cpp / ggml の DLL の分だけ大きくなる（展開前で約 +170 MB）
+- 3 つの zip の大きさ（`Get-Item dist\sherpa-embed-asr*-0.20.0-windows-x64.zip | Select Name, Length`）と sha256
+- 展開前フォルダ（`dist\sherpa-embed-asr`、`dist\sherpa-embed-asr-python`、`dist\sherpa-embed-asr-lib`）の大きさ
+- 前回（0.18.0: zip 244,390,028 bytes、展開前 393,857,989 bytes）と比べる。bench は前回とほぼ同じ、lib は埋め込み Python とベンチの分だけ小さい
 - pip の取得に失敗して手元の wheel で続けた場合は、ログの `pip could not download` の警告を報告に書く
 
 ### 3. 中身の確認
 
 ```powershell
-$D = "dist\sherpa-embed-asr"
-Get-ChildItem $D\bin -Name                 # sherpa_embed_asr.dll, sherpa-onnx-c-api.dll, onnxruntime.dll, VC++ ランタイム,
-                                           # exe（asr_bundle_check, asr_events_jsonl, asr_demo_file, asr_optimize_model など）
 $E = "models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01\encoder-epoch-99-avg-1.int8.onnx"
-(Get-FileHash $D\$E).Hash -ne (Get-FileHash $E).Hash   # True（パッケージのエンコーダは事前最適化版。docs\DOWNSIZING.md §5）
-Test-Path $D\bin\llama.dll                 # True（LLM 同梱）
-Get-ChildItem $D\bin -Name -Filter "ggml*.dll"   # ggml.dll, ggml-base.dll, ggml-cpu.dll
-(Get-Item $D\models\llm\llm-jp-3-150m-Q8_0.gguf).Length   # 164,256,704
-Test-Path $D\models\lfm                    # False
-Test-Path $D\licenses\llm-jp-3-150m.NOTICE.txt, $D\licenses\Apache-2.0.txt, $D\licenses\llama_cpp_ggml.LICENSE.txt   # True x3
-(Get-Item $D\models\seibunka\kana_kanji.tsv).Length    # 約 7.1〜7.3 MB（前回の Windows 版は 7,305,031 bytes）。10 MB を超えたら刈り込みが効いていない
-Get-ChildItem $D\models -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
-Get-ChildItem $D\docs -Name                # MULTILINGUAL.md, HOMOPHONE.md, POSTPROCESS.md, CONFIG.md, ENGINE.md, DISTRIBUTION.md, MULTICHANNEL_PLAN.md, USER_EVAL.md など
-Test-Path $D\scripts\eval_user_recordings.py
-Test-Path $D\python\Lib\site-packages\sherpa_embed_asr\textcore.py   # 埋め込み Python のある場所に応じて探す（無ければ $D\python\ の下を検索）
-Test-Path $D\csharp\SherpaEmbedAsr\AsrTextCore.cs
-& $D\python\python.exe -c "import sherpa_onnx" 2>&1   # ModuleNotFoundError になること（wheel を同梱しない）
+foreach ($D in @("dist\sherpa-embed-asr", "dist\sherpa-embed-asr-python", "dist\sherpa-embed-asr-lib")) {
+  "== $D"
+  Get-ChildItem $D\bin -Name                # sherpa_embed_asr.dll, sherpa-onnx-c-api.dll, onnxruntime.dll, VC++ ランタイム, exe
+  (Get-FileHash $D\$E).Hash -ne (Get-FileHash $E).Hash   # True（事前最適化版のエンコーダ。docs\DOWNSIZING.md §5）
+  Test-Path $D\bin\llama.dll, $D\models\llm, $D\models\lfm   # False x3（LLM は入らない）
+  Get-ChildItem $D\bin -Name -Filter "ggml*.dll"               # 何も出ない
+  Test-Path $D\licenses\Apache-2.0.txt                         # True
+  Test-Path $D\licenses\llama_cpp_ggml.LICENSE.txt, $D\licenses\llm-jp-3-150m.NOTICE.txt   # False x2
+  (Get-Item $D\models\seibunka\kana_kanji.tsv).Length          # 約 7.1〜7.3 MB
+  Test-Path $D\python, $D\benchmark, $D\scripts\smoke_engine.py   # bench: True True True / python: True False True / lib: False False False
+  (Get-Content $D\sherpa_embed_asr_manifest.json -Raw | ConvertFrom-Json).flavor   # bench / python / lib
+}
+Get-ChildItem dist\sherpa-embed-asr-python\python -Name            # sherpa_embed_asr と sherpa_embed_asr-0.20.0-*.whl
+Test-Path dist\sherpa-embed-asr\csharp\SherpaEmbedAsr\AsrTextCore.cs
+& dist\sherpa-embed-asr\python\python.exe -c "import sherpa_onnx" 2>&1   # ModuleNotFoundError になること（wheel を同梱しない）
 ```
 
 期待:
 
 - `models\` に分割前の `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` が無く、`campplus_split\` がある
 - ASR のデコーダは FP32 の `decoder-epoch-99-avg-1.onnx`（INT8 の `decoder-epoch-99-avg-1.int8.onnx` は無い）。エンコーダ・ジョイナーは INT8
-- `HOMOPHONE.md`・`POSTPROCESS.md`・`MULTILINGUAL.md` が `docs\` にある
+- `HOMOPHONE.md`・`POSTPROCESS.md`・`MULTILINGUAL.md`・`SETTINGS_PACK.md` が `docs\` にある（SETTINGS_PACK.md が無ければ報告に書く）
 - 英語など他の言語の Zipformer は入っていない（`models\` に `sherpa-onnx-zipformer-en-*` が無い）
 
 ### 4. 別フォルダに展開して動作確認
@@ -161,9 +158,9 @@ Test-Path $D\csharp\SherpaEmbedAsr\AsrTextCore.cs
 リポジトリと無関係の場所で、PATH や環境変数なしに動くことを確かめる。
 
 ```powershell
-$X = "C:\tmp\sea_pkg_017"
+$X = "C:\tmp\sea_pkg_020"
 if (Test-Path $X) { Remove-Item -Recurse -Force $X }
-Expand-Archive dist\sherpa-embed-asr-0.19.0-windows-x64.zip -DestinationPath $X
+Expand-Archive dist\sherpa-embed-asr-0.20.0-windows-x64.zip -DestinationPath $X
 $P = Join-Path $X "sherpa-embed-asr"
 & $P\bin\asr_bundle_check.exe 2>&1 | Tee-Object benchmark_out\package\logs\4.log
 & $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0" 2>&1 |
@@ -185,7 +182,7 @@ ASR の文字と後処理の 2 段（`final_postprocess=0`、0.17.0）— 会議
 ```
 
 期待: 各 final のあとにその normalized が出て、final の `text` に「、」「。」が無く、normalized の `text` にある
-（文脈補正が採られた確定は、少しあとに同じ確定の normalized がもう一度来ることがある。0.19.0 の 2 段化）。
+（文脈補正が採られた確定は、少しあとに同じ確定の normalized がもう一度来ることがある。2 段化）。
 `final_postprocess` を付けない（既定）と、final の `text` に句読点がある。normalized の行が出ないときは、出力の先頭数行を報告に書く。
 
 テキストコア（認識器なし）と同音異義の選択（埋め込み Python から）:
@@ -333,6 +330,68 @@ if (-not (Test-Path $EN)) {
 期待: 英語は「After early nightfall the yellow lamps …」（文頭だけ大文字、末尾に句点、行に `"language":"en"`）、日本語は従来どおり（`language` は出ない）。
 英語の行に `language` が出ないときは、その旨と出力の 1 行を報告に書く。
 
+**ビームサーチと LLM の退役（0.20.0）** — 起動時の警告とビームの有無:
+
+```powershell
+& $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0;correction_lm=llm" 2>&1 |
+    Select-String "correction_llm_retired|engine_ready" | Select-Object -First 2 | Tee-Object -Append benchmark_out\package\logs\4.log
+& $P\python\python.exe -c @"
+import sys, json, time; sys.path.insert(0, r'$P\python')
+from sherpa_embed_asr.native_engine import NativeStreamingAsr
+from sherpa_embed_asr.pipeline import AsrHarnessConfig
+from pathlib import Path
+cfg = AsrHarnessConfig.from_json(Path(r'$P') / 'configs/asr_default.json').resolve(Path(r'$P'))
+for opt in ('', 'asr_beam_search=0'):
+    e = NativeStreamingAsr(cfg, on_event=lambda ev: None, root=Path(r'$P'), native_options=opt); e.init()
+    t = time.perf_counter(); n = e.set_hotwords('ナダレ'); hw = e.hotwords()
+    print(repr(opt), n, 'pending=', hw.get('pending'), round(time.perf_counter() - t, 2), 's')
+    e.close()
+"@ 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
+```
+
+期待: 1 行目に `correction_llm_retired`（n-gram で動く）。2 つ目は、既定（`''`）で `pending= False`（ビームサーチなので作り直し不要）、
+`asr_beam_search=0` で `pending= True`（裏でビームの認識器を作る）。メソッド名が違ってエラーになったら、エラー全文を書く。
+
+**設定パック（0.20.0）** — 辞書と用語を書き出して別のエンジンに読み込む:
+
+```powershell
+& $P\python\python.exe -c @"
+import sys, json; sys.path.insert(0, r'$P\python')
+from sherpa_embed_asr.native_engine import NativeStreamingAsr
+from sherpa_embed_asr.pipeline import AsrHarnessConfig
+from pathlib import Path
+P = Path(r'$P'); cfg = AsrHarnessConfig.from_json(P / 'configs/asr_default.json').resolve(P)
+d = Path(r'C:\tmp\sea_terms.json'); d.write_text(json.dumps([{'term': '落石', 'reading': 'らくせき'}], ensure_ascii=False), encoding='utf-8')
+pack = Path(r'C:\tmp\ユーザー設定.seaset')
+a = NativeStreamingAsr(cfg, on_event=lambda ev: None, root=P, native_options=f'dictionary={d}'); a.init()
+a.set_hotwords('ナダレ'); a.export_settings(pack); a.close()
+print(pack.stat().st_size, pack.read_bytes()[:8])
+b = NativeStreamingAsr(cfg, on_event=lambda ev: None, root=P); b.init(); b.import_settings(pack)
+print(b.hotwords().get("terms")); b.close()
+"@ 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
+```
+
+期待: `<大きさ> b'SEASET01'` と、用語の一覧に `ナダレ`。日本語のファイル名でも動く。
+
+**python 版・lib 版の展開確認（0.20.0）**:
+
+```powershell
+foreach ($n in @("sherpa-embed-asr-python", "sherpa-embed-asr-lib")) {
+  $Y = "C:\tmp\sea_$n"; if (Test-Path $Y) { Remove-Item -Recurse -Force $Y }
+  Expand-Archive "dist\$n-0.20.0-windows-x64.zip" -DestinationPath $Y
+  $Q = Join-Path $Y $n
+  & $Q\bin\asr_bundle_check.exe 2>&1 | Select-Object -Last 1
+  & $Q\bin\asr_events_jsonl.exe $Q\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0" 2>&1 | Select-String '"type":"final"'
+} 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
+$Q = "C:\tmp\sea_sherpa-embed-asr-python\sherpa-embed-asr-python"
+& $PY -I $Q\scripts\smoke_engine.py --root $Q --engine native --expect-seibunka 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
+& $PY -m venv C:\tmp\sea_whl_venv; C:\tmp\sea_whl_venv\Scripts\python.exe -m pip install -q (Get-ChildItem $Q\python\*.whl).FullName 2>&1 | Select-Object -Last 2
+C:\tmp\sea_whl_venv\Scripts\python.exe -c "import sherpa_embed_asr as s; print(s.__version__)" 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
+```
+
+期待: どちらも `bundle: OK` と final の行。python 版の smoke が `"ok": true`。wheel を入れた仮想環境で `0.20.0`
+（wheel の依存の取得に失敗したら、そのエラーを書く）。
+
 ### 5. ベンチアプリ（展開したフォルダから）
 
 ```powershell
@@ -342,7 +401,7 @@ cd $P
 
 ブラウザで次を確認し、結果を報告に書く（スクリーンショットは不要。言葉で）。
 
-**0.19.0 の確認**（F〜P は 0.17.0 から、Q は 0.18.0 から、R は 0.19.0 から） — 前々回（0.16.0）は多くを API で確かめた。今回は**ブラウザの画面で**確かめる（画面を開けないときだけ API で代え、その旨を書く）。
+**0.20.0 の確認**（F〜P は 0.17.0 から、Q は 0.18.0 から、R・S は 0.20.0 から） — 前々回（0.16.0）は多くを API で確かめた。今回は**ブラウザの画面で**確かめる（画面を開けないときだけ API で代え、その旨を書く）。
 
 F. **途中の行**: リアルタイムタブ（マイク、または下の G の方法）で話すと、話している間の文が点線の枠の行で新しい端に出て、確定するとその位置が確定文に置き換わる。
    途中の文字が一度出てから消えて空白になる瞬間が無いか（あれば、どんなときか書く）
@@ -368,9 +427,10 @@ P. **欠落の監査ログ**: M で欠けた区間が見つかったら、同じ
    欠けた時刻の前後の行（`job` / `gap` / `drop` / `hole` / `final`）を報告に貼る（どの段で落ちたかがわかる）
 Q. **デコーダ FP32（0.18.0）**: 普段の会議録音（または M と同じ録音）を流し、0.17.0 で欠けていた区間（覚えていれば）に文字が出るか。
    相づち・感動詞（「えっ」「うん」など）が以前より多く出ることがある（仕様）。明らかに無い言葉が足されていたら、その時刻と文を報告に書く
-R. **LLM の文脈補正（0.19.0）**: 「テキスト処理」の表示が「文脈補正（LLM: llm-jp-3-150m）」になっているか（「文字 n-gram」なら LLM が
-   読み込めていない。起動時の警告 `correction_llm_unavailable` があれば全文を書く）。会議録音を流し、確定文が補正された行（校正の印や
-   提案）の件数と例を 2〜3 件、明らかに悪くなった補正があればその文を書く。補正のあとも表示が待たされないか（確定から正文までの秒数）
+R. **ビームサーチの既定（0.20.0）**: 「用語」タブで会議中に語を足したとき、次の確定からその語が効くか（足してから効くまでの待ちが無いか）。
+   ファイルタブで同じ録音を流し、文字起こしの速さ（「処理状況」の RTF）を前回の体感と比べる（遅くなったと感じたら書く）
+S. **LLM の退役（0.20.0）**: 「テキスト処理」の表示が「文脈補正（文字 n-gram）」になっている（LLM の表示が無い）。確定の正文が待たされずに出るか
+   （確定から正文までの秒数の目安）
 K. **話者ごとのまとめ**: 「発話（話者ごと）」で、同じ話者が続く行が、間に長い無音があっても 1 つの発話にまとまる（別の話者が話すと分かれる）。
    「表示と保存」の説明が「同じ話者が続く区間をすべて 1 つにまとめたもの」になっている。「まとめ方を変える」で無音の秒数を入れると、そこで分かれる
 L. **2 カラム表示**: 各行が「▶・時刻・話者・名前」と「文字起こし」の 2 列に分かれ、長い文が折り返しても 2 行目以降が左の列の下に回り込まない（左端がそろう）。
@@ -429,7 +489,7 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
 `docs\real_machine\PACKAGE_<yyyymmdd>_<PC名>.md`:
 
 ```markdown
-# 配布パッケージ作成 <yyyy-mm-dd> <PC名>（0.19.0）
+# 配布パッケージ作成 <yyyy-mm-dd> <PC名>（0.20.0）
 - CPU / RAM / OS:
 - コミット: （git log --oneline -1）
 - sherpa-onnx: （SHERPA_ONNX_ROOT）
@@ -437,10 +497,10 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
 | 手順 | 結果 | 備考（失敗時はエラーの要点とログのパス） |
 |---|---|---|
 | 1 モデル | | int8 デコーダ / campplus_split / kana_kanji の有無 |
-| 2 作成 | | zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、`optimized:` の行、engine smoke の textcore と `load_sec`、bundle check（0.19.0）、`llama.cpp:` の行、build_llama_sdk の成否と所要時間、子の PowerShell が要ったか、pip を手元の wheel で続けたか |
-| 3 中身 | | asr_optimize_model.exe があり、エンコーダが最適化版（ハッシュが元と違う）、llama.dll・ggml*.dll・models\llm（164,256,704 bytes）・llm-jp と llama.cpp のライセンス表記があること、lfm / 分割前 CAM++ / INT8 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、HOMOPHONE.md と POSTPROCESS.md と AsrTextCore.cs、sherpa_onnx が import できないこと |
-| 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択）、数字（1.5cm・30分）、時刻軸（1 本目と 2 本目の t0 の差がすべて 20.0）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり。同じ確定の normalized が 2 回来たらその件数）、選択の持ち越し、（できれば）英語の振り分け |
-| 5 ベンチ | | F〜R（0.19.0。H は値、M は欠けた区間の時刻と内容、P はその監査ログ）、A〜E（前回までの指摘。B は秒数）と 1〜18 の確認結果（選択肢が出たか・出なかったかも書く）。画面で見たか API で代えたか |
+| 2 作成 | | 3 種類（bench / python / lib）それぞれの zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、`optimized:` の行、engine smoke（bench / python の textcore と `load_sec`、lib の final）、bundle check（0.20.0）、子の PowerShell が要ったか、pip を手元の wheel で続けたか |
+| 3 中身 | | 3 種類とも: asr_optimize_model.exe、最適化版エンコーダ、llama.dll・ggml*.dll・models\llm・models\lfm・llm-jp / llama.cpp の表記が**無い**こと、Apache-2.0.txt があること、manifest の flavor。python / benchmark / scripts\smoke_engine.py の有無が種類どおりか。分割前 CAM++ / INT8 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、SETTINGS_PACK.md、AsrTextCore.cs、sherpa_onnx が import できないこと |
+| 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択）、数字（1.5cm・30分）、時刻軸（1 本目と 2 本目の t0 の差がすべて 20.0）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり。同じ確定の normalized が 2 回来たらその件数）、選択の持ち越し、（できれば）英語の振り分け、`correction_llm_retired`、ビームの pending（既定 False / greedy True）、設定パック（SEASET01・用語の読み戻し）、python 版・lib 版の展開（bundle・final・smoke・wheel の版） |
+| 5 ベンチ | | F〜S（0.20.0。H は値、M は欠けた区間の時刻と内容、P はその監査ログ）、A〜E（前回までの指摘。B は秒数）と 1〜18 の確認結果（選択肢が出たか・出なかったかも書く）。画面で見たか API で代えたか |
 
 気づいたこと:
 ```

@@ -69,8 +69,9 @@ int32_t Engine::SetHotwords(const char* terms) {
     }
   }
   if (build) {
-    /* Fallback only: Init already uses beam search. Kept for engines that
-     * somehow still sit on greedy (older hosts / tests). */
+    /* asr_beam_search=0: greedy search ignores hotwords and sherpa-onnx cannot
+     * switch a made recognizer: make a beam-search one in the background and
+     * swap it in; finals keep decoding meanwhile */
     if (impl_->asr_builder.joinable()) impl_->asr_builder.join();
     impl_->asr_builder = std::thread([this] {
       const SherpaOnnxOfflineRecognizer* r = impl_->CreateAsr(impl_->asr_provider, true);

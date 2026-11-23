@@ -516,14 +516,14 @@ void Engine::EmitTurns(const std::vector<TurnEventNative>& evs) {
 
 std::string Engine::PostprocessText(const std::string& raw, const std::vector<float>& times, bool cut_end,
                                     std::vector<DictEdit>* ed) const {
-  /* Same order as python _postprocess_text. Copy under asr_mu: a settings
-   * import replaces the dictionary on the host thread. */
-  TermDictionaryNative dict_owned;
+  /* Same order as python _postprocess_text. A snapshot under asr_mu: a
+   * settings import swaps the dictionary on the host thread. */
+  std::shared_ptr<const TermDictionaryNative> dict_ref;
   {
     std::lock_guard<std::mutex> lock(impl_->asr_mu);
-    dict_owned = impl_->dictionary;
+    dict_ref = impl_->dictionary;
   }
-  const TermDictionaryNative& dict = dict_owned;
+  const TermDictionaryNative& dict = *dict_ref;
   std::string text;
   if (impl_->opt.punctuation == 2 && impl_->punct.Loaded() && !impl_->opt.punct_tidy) {
     text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end), ed);
@@ -570,11 +570,10 @@ const SherpaOnnxOfflineRecognizer* Engine::Impl::VerifyRecognizer() {
   if (!verify_wanted) return nullptr;
   std::call_once(verify_once, [this] {
     /* the re-decode recognizer: same model, beam search for hotwords, 1 thread
-     * (~246 MB). Measured against sharing the engine's recognizer (beam
-     * search for every final): sharing saved the memory but the ASR got 50 %
-     * slower (RTF 0.029 -> 0.043) with no CER gain, so the finals keep greedy
-     * search. Created here, on the first re-decode (the text worker's
-     * lowest-priority thread), so the engine is ready without waiting for it. */
+     * (~246 MB). Only when the finals' recognizer cannot be shared: greedy
+     * search (asr_beam_search=0) or correction_share_asr=0. Created here, on
+     * the first re-decode (the text worker's lowest-priority thread), so the
+     * engine is ready without waiting for it. */
     SherpaOnnxOfflineRecognizerConfig c;
     memset(&c, 0, sizeof(c));
     const std::string enc = NativeModelPath(encoder), dec = NativeModelPath(decoder),

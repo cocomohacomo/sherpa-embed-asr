@@ -94,6 +94,11 @@ static void TestSettingsPackIo() {
   CHECK(out[0].name == "manifest.json" && out[0].data == "{}");
   CHECK(out[1].name == "hotwords.txt" && out[1].data == "term:2");
   CHECK(!std::filesystem::exists(path + ".tmp"));
+#ifndef _WIN32
+  /* voiceprints and names travel in plain form: owner-only */
+  CHECK((std::filesystem::status(path).permissions() &
+         (std::filesystem::perms::group_all | std::filesystem::perms::others_all)) == std::filesystem::perms::none);
+#endif
 
   {
     std::ifstream f(path, std::ios::binary);

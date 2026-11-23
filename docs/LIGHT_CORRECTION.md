@@ -1,7 +1,7 @@
 # LFM を使わない文脈補正（軽量版、2026-11-10）
 
-> 2026-11-23 追記（0.19.0）: 既定の文脈補正は再び **この軽量版（`correction_lm=ngram`）**。
-> エンジン内の llm-jp / LFM 採点は退役し、外部 LLM は [LLM_INTERFACE.md](LLM_INTERFACE.md) のみ。
+> 2026-11-23 追記（0.20.0）: 文脈補正は **この軽量版だけ**（`correction_lm=ngram`）。
+> エンジン内の llm-jp / LFM 採点はコードごと削除し（llama.cpp もビルドに入らない）、外部 LLM は [LLM_INTERFACE.md](LLM_INTERFACE.md) のみ。
 > `correction_lm=llm|lfm` は互換で受け付けるが n-gram に落ち、`correction_llm_retired` を警告する。
 
 ## 結論
@@ -25,7 +25,7 @@
   | LFM（＋会議の語） | 13.00%（改善 5／悪化 0） | **9.40%** | **13.17%** | 0.072〜0.077 | +916 MB |
   | **軽量版（＋語のグラフ、既定）** | **12.94%**（改善 5／悪化 0） | 9.52% | 13.21% | **0.004〜0.005** | +298 MB（聞き直しのあと +544 MB） |
 - 文脈補正と会議の語の再投入を**既定で有効**にした（フルスペックが既定）。
-  - LFM を使いたいときは `correction_lm=lfm`（llama.cpp 入りのビルドと `models/lfm` が必要）。
+  - LFM の採点（下の表の比較対象）は 0.20.0 で削除した。`correction_lm=lfm` は n-gram で動き、警告が出る。
   - メモリを抑えたいときは `correction_suggest=0`（聞き直し用の認識器 約 +246 MB が不要になる）。
 
 ## 1. 語の共起グラフ（`src/term_graph.cpp`）

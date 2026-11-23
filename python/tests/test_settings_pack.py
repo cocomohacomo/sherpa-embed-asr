@@ -74,6 +74,38 @@ class SettingsPackTests(unittest.TestCase):
             finally:
                 lib.asr_engine_destroy(h)
 
+    def test_python_wrapper_round_trip_owner_only(self) -> None:
+        """NativeStreamingAsr.export_settings / import_settings; the pack is owner-only (POSIX)."""
+        import os
+
+        from sherpa_embed_asr.native_engine import NativeStreamingAsr
+        from sherpa_embed_asr.pipeline import AsrHarnessConfig
+
+        cfg = AsrHarnessConfig.from_json(REPO / "configs/asr_default.json").resolve(REPO)
+        cfg.emit_partials = False
+        with tempfile.TemporaryDirectory() as td:
+            dpath = Path(td) / "terms.json"
+            dpath.write_text(json.dumps(DICT, ensure_ascii=False), encoding="utf-8")
+            pack = Path(td) / "ユーザー設定.seaset"  # a non-ASCII path goes through as UTF-8
+            a = NativeStreamingAsr(cfg, on_event=lambda e: None, root=REPO, native_options=f"dictionary={dpath}")
+            a.init()
+            try:
+                a.export_settings(pack)
+            finally:
+                a.close()
+            self.assertEqual(pack.read_bytes()[:8], b"SEASET01")
+            self.assertIn("落石".encode("utf-8"), pack.read_bytes())
+            if os.name != "nt":
+                self.assertEqual(pack.stat().st_mode & 0o077, 0)
+            b = NativeStreamingAsr(cfg, on_event=lambda e: None, root=REPO)
+            b.init()
+            try:
+                b.import_settings(pack)
+                with self.assertRaises(RuntimeError):
+                    b.import_settings(Path(td) / "missing.seaset")
+            finally:
+                b.close()
+
 
 if __name__ == "__main__":
     unittest.main()

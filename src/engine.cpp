@@ -61,13 +61,10 @@ bool OptionKeySet(const std::string& opts, const std::string& key) {
 }
 
 /* In-process LLM scoring is retired: LLM-Context is the only LLM interface
- * (docs/LLM_INTERFACE.md). Hosts that still set correction_lm=llm|lfm or a
- * GGUF path get the n-gram and a deprecation warning. */
+ * (docs/LLM_INTERFACE.md). Hosts that still ask for it (correction_lm=llm|lfm,
+ * a GGUF in correction_model) get the n-gram and a warning. */
 bool CorrectionAskedForRetiredLlm(const std::string& lm, const std::string& user_opts) {
   if (lm == "llm" || lm == "lfm") return true;
-  if (OptionKeySet(user_opts, "correction_lm")) return false;
-  const char* env = std::getenv("ASR_CORRECTION_GGUF");
-  if (env && *env) return true;
   return OptionKeySet(user_opts, "correction_model") || OptionKeySet(user_opts, "correction_model_path");
 }
 
@@ -93,10 +90,6 @@ Engine::~Engine() {
     correction_->Shutdown();
     correction_.reset();
   }
-  if (polish_) {
-    polish_->Shutdown();
-    polish_.reset();
-  }
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   if (impl_) {
     for (auto& c : impl_->channels) {
@@ -113,10 +106,8 @@ Engine::~Engine() {
 
 bool Engine::InCallback() const { return sink_.InCallback(); }
 
-bool Engine::InitCorrection(const std::string& model, const std::string& user_opts, std::string* why) {
+bool Engine::InitCorrection(std::string* why) {
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
-  (void)model;
-  (void)user_opts;
   *why = "built without sherpa-onnx";
   return false;
 #else
@@ -129,15 +120,9 @@ bool Engine::InitCorrection(const std::string& model, const std::string& user_op
   p.auto_prob = impl_->opt.correction_auto_prob;
   p.suggest_prob = impl_->opt.correction_suggest_prob;
   p.low_logprob = impl_->opt.llm_low_logprob;
-  p.lm_surprisal = impl_->opt.correction_lm_surprisal;
   p.lm_min_logprob = impl_->opt.correction_lm_min_logprob;
-  p.candidates = std::max<int32_t>(1, impl_->opt.correction_candidates);
-  p.hotword_score = impl_->opt.correction_hotword_score;
-  p.comma_delta = impl_->opt.correction_comma_delta;
-  p.repack = impl_->opt.correction_repack;
   p.session_terms = std::max<int32_t>(0, impl_->opt.correction_session_terms);
-  /* Always the character n-gram (LLM-Context is the external LLM path). */
-  p.light = true;
+  /* the character n-gram (an external LLM reads llm_context) */
   p.light_lm = impl_->opt.seibunka_lm.empty() ? ResolveUnder(impl_->root, "configs/seibunka_ngram.bin")
                                               : ResolveUnder(impl_->root, impl_->opt.seibunka_lm);
   p.light_surprisal = impl_->opt.correction_ngram_surprisal;
@@ -151,7 +136,8 @@ bool Engine::InitCorrection(const std::string& model, const std::string& user_op
   p.sb.margin = impl_->opt.seibunka_margin;
   p.sb.fillers = impl_->opt.seibunka_fillers;
   p.seibunka_dict = ResolveUnder(impl_->root, impl_->opt.seibunka_dict);
-  p.seibunka_lm = impl_->opt.seibunka_lm.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_lm);
+  /* "" (the LFM2.5 scorer before it was retired): the n-gram in configs/, as for the correction */
+  p.seibunka_lm = p.light_lm;
   p.queue_max = impl_->opt.text_queue_max;
   p.seibunka_ranker = impl_->opt.seibunka_ranker.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_ranker);
   p.seibunka_ranker_weight = impl_->opt.seibunka_ranker_weight;
@@ -173,21 +159,21 @@ bool Engine::InitCorrection(const std::string& model, const std::string& user_op
   };
   h.emit = [this](const CorrectionResult& r) { EmitCorrection(r); };
   /* user terms are candidates too (out-of-domain words) */
-  h.dictionary_hotwords = impl_->dictionary.Hotwords(impl_->token_chars, impl_->opt.correction_hotword_score);
+  h.dictionary_hotwords = impl_->dictionary->Hotwords(impl_->token_chars, impl_->opt.correction_hotword_score);
   h.live_hotwords = [this]() {
     std::lock_guard<std::mutex> lock(impl_->asr_mu);
     return impl_->live_hotwords_corr;
   };
   correction_ = std::make_unique<CorrectionRuntime>();
   std::string err;
-  if (!correction_->Init(model, p, std::move(h), &err)) {
+  if (!correction_->Init(p, std::move(h), &err)) {
     *why = err;
     impl_->verify_wanted = false;
     return false;
   }
   if (impl_->opt.seibunka && !correction_->SeibunkaOn()) *why = "seibunka: " + correction_->SeibunkaWarning();
   if (correction && !correction_->CorrectionOn()) {
-    /* 正文化 runs on the n-gram, but the correction needs LFM2.5 */
+    /* 正文化 runs, but the correction's n-gram did not load */
     *why = (why->empty() ? "" : *why + "; ") + "correction: " + correction_->CorrectionWarning();
     impl_->verify_wanted = false;
   }
@@ -499,10 +485,13 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   }
   if (!impl_->opt.dictionary.empty()) {
     std::string derr;
-    if (!impl_->dictionary.Load(R(impl_->opt.dictionary), &derr)) {
+    auto dict = std::make_shared<TermDictionaryNative>();
+    if (!dict->Load(R(impl_->opt.dictionary), &derr)) {
       warn += "dictionary_failed: " + derr + "; ";
-    } else if (impl_->opt.hotwords_score > 0.f) {
-      impl_->hotwords = impl_->dictionary.Hotwords(LoadTokenChars(impl_->tokens), impl_->opt.hotwords_score);
+    } else {
+      if (impl_->opt.hotwords_score > 0.f)
+        impl_->hotwords = dict->Hotwords(LoadTokenChars(impl_->tokens), impl_->opt.hotwords_score);
+      impl_->dictionary = std::move(dict);
     }
   }
   if (config.enable_diarization) {
@@ -574,12 +563,10 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     });
   }
   if (want_text) {
-    const std::string model = R(CorrectionModelPath(impl_->opt.correction_model));
-    const std::string user_opts(options ? options : "");
-    text_thread = std::thread([this, model, user_opts, &text_ok, &text_why, since] {
+    text_thread = std::thread([this, &text_ok, &text_why, since] {
       const auto t0 = std::chrono::steady_clock::now();
       try {
-        text_ok = InitCorrection(model, user_opts, &text_why);
+        text_ok = InitCorrection(&text_why);
       } catch (const std::exception& e) {
         text_ok = false;
         text_why = e.what();
@@ -625,10 +612,11 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     impl_->asr_threads = pool_size_ > 1 ? PoolAsrThreads(asr_threads) : asr_threads;
     impl_->asr_debug = config.debug != 0;
     if (impl_->recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
-    /* Always modified_beam_search. Live hotwords / edit_final learning apply on
-     * the next decode with no background rebuild (sherpa cannot switch a made
-     * recognizer from greedy). Empty hot list still uses a plain stream. */
-    impl_->recognizer = impl_->CreateAsr(provider, true);
+    /* modified_beam_search by default (asr_beam_search): live hotwords /
+     * edit_final learning apply on the next decode with no background rebuild
+     * (sherpa cannot switch a made recognizer from greedy). greedy_search
+     * otherwise, unless the dictionary already gives hotwords. */
+    impl_->recognizer = impl_->CreateAsr(provider, impl_->opt.asr_beam_search || !impl_->hotwords.empty());
     if (!impl_->recognizer) {
       SetLastError("Failed to create OfflineRecognizer with provider=" + provider);
       return false;
@@ -650,7 +638,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   {
     std::lock_guard<std::mutex> lock(impl_->asr_mu);
     impl_->asr_provider = impl_->provider_used;
-    impl_->asr_beam = true;
+    impl_->asr_beam = impl_->opt.asr_beam_search || !impl_->hotwords.empty();
     impl_->dict_hotwords = impl_->hotwords;
     impl_->asr = std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
         impl_->recognizer, [](const SherpaOnnxOfflineRecognizer* r) { SherpaOnnxDestroyOfflineRecognizer(r); });
@@ -728,38 +716,6 @@ bool Engine::RequestPolish(AsrPolishLevel level,
   return false;
 }
 
-void Engine::EmitPolished(AsrPolishLevel level,
-                          const std::string& text,
-                          const std::string& original,
-                          double t0_sec,
-                          double t1_sec,
-                          const std::string& error) {
-  (void)level;
-  sink_.Batch([&](const EventSink::Deliver& deliver) {
-    if (!error.empty()) {
-      /* the POLISHED event below then carries the unchanged input */
-      last_polish_error_ = "polish_failed: " + error;
-      AsrEvent er{};
-      er.type = ASR_EVENT_ERROR;
-      er.text = last_polish_error_.c_str();
-      er.raw_text = original.c_str();
-      er.t0_sec = t0_sec;
-      er.t1_sec = t1_sec;
-      er.turn_index = -1;
-      deliver(er);
-    }
-    last_polish_text_ = text;
-    AsrEvent ev{};
-    ev.type = ASR_EVENT_POLISHED;
-    ev.text = last_polish_text_.c_str();
-    ev.raw_text = original.c_str();
-    ev.t0_sec = t0_sec;
-    ev.t1_sec = t1_sec;
-    ev.turn_index = -1;
-    deliver(ev);
-  });
-}
-
 void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
   auto lock = WorkLock();
   if (!diarizer_) {
@@ -808,10 +764,8 @@ EngineStats Engine::StatsSnapshot() const {
     out.seibunka_normalized = correction_->Normalized();
     out.correction_cpu_sec = correction_->CpuSec();
     out.seibunka_active = correction_->SeibunkaOn() ? 1 : 0;
-    out.seibunka_lfm = std::string(correction_->SeibunkaScorer()) == "llm" ? 1 : 0;
     out.seibunka_ranker = std::string(correction_->SeibunkaScorer()) == "ngram+ranker" ? 1 : 0;
     out.correction_active = correction_->CorrectionOn() ? 1 : 0;
-    out.correction_lfm = std::string(correction_->CorrectionScorer()) == "llm" ? 1 : 0;
     out.session_terms = static_cast<int32_t>(correction_->SessionTerms().size());
     out.text_degraded = correction_->Degraded();
     out.text_latency_max_sec = correction_->LatencyMaxSec();
@@ -897,10 +851,10 @@ std::string Engine::LlmSessionJson() const {
     return o + "]";
   };
   std::vector<std::string> live;
-  TermDictionaryNative dict_copy;
+  std::shared_ptr<const TermDictionaryNative> dict_ref;
   {
     std::lock_guard<std::mutex> lock(impl_->asr_mu);
-    dict_copy = impl_->dictionary;
+    dict_ref = impl_->dictionary;
 #if SHERPA_EMBED_ASR_HAS_SHERPA
     live = impl_->live_terms;
 #endif
@@ -928,7 +882,7 @@ std::string Engine::LlmSessionJson() const {
                       ",\"punctuation\":" +
                       LlmJsonStr(impl_->opt.punctuation == 2 ? "model" : (impl_->opt.punctuation == 1 ? "rule" : "off")) +
                       ",\"diarization\":" + (diarizer_ ? "true" : "false") + "}";
-  return sherpa_embed_asr::LlmSessionJson("ja", name, &dict_copy, kSampleRate, extra);
+  return sherpa_embed_asr::LlmSessionJson("ja", name, dict_ref.get(), kSampleRate, extra);
 }
 
 }  // namespace sherpa_embed_asr

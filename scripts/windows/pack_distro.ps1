@@ -1,16 +1,15 @@
 ﻿# Build a self-contained, offline Windows distribution of the C ABI library.
 #
-#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-LlamaCppRoot C:\llama.cpp] [-NoLlm] [-WithLlm] [-WithLfm] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
-# Default: no LLM in the package (the context correction uses the character n-gram). -WithLlm packs
-# llama.cpp, llm-jp-3-150m (Apache-2.0, 164 MB) and their licenses. -NoLlm still means "do not pack
-# the LLM" (no-op unless -WithLlm is also passed; -NoLlm wins). -WithLfm also packs LFM2.5-230M-ja
-# (LFM Open License: commercial-use conditions) and llama.cpp, which that model needs.
+#   .\scripts\windows\pack_distro.ps1 [-Flavor bench|python|lib] [-SherpaOnnxRoot C:\sherpa-onnx] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
 #
-# -LlamaCppRoot: llama.cpp with include\llama.h + lib\llama.lib and bin\llama.dll / ggml*.dll
-# ($env:LLAMA_CPP_ROOT, else .cache\llama_sdk; build_llama_sdk.ps1 builds it when -WithLlm or -WithLfm and it is missing). 正文化 (default on)
-# scores with the character n-gram in configs\ and needs the Mozc-derived kana-kanji table;
-# scripts\fetch_text_assets.py collects it (and LFM2.5-230M-ja with llama.cpp) into models\
-# when missing (-NoFetch skips that).
+# Three packages (docs/DISTRIBUTION.md):
+#   lib     sherpa_embed_asr.dll + tools, headers, C# bindings, the C example, models, configs (no Python)
+#   python  lib + the sherpa_embed_asr Python package (python\: source and wheel) for one's own Python
+#   bench   the benchmark app with an embedded CPython (python\), double-clickable (default; the
+#           package of earlier versions)
+# 正文化 and the context correction score with the character n-gram in configs\; 正文化 needs the
+# Mozc-derived kana-kanji table, which scripts\fetch_text_assets.py collects into models\ when missing
+# (-NoFetch skips that). No in-process LLM: an external LLM reads llm_context (docs/LLM_INTERFACE.md).
 #
 # -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
 # + lib\ / bin\ *.dll). Default: $env:SHERPA_ONNX_ROOT, else the one the dev
@@ -18,20 +17,22 @@
 #
 # The packed bench app uses the C++ engine (ASR_ENGINE=auto finds
 # bin\sherpa_embed_asr.dll); benchmark\smoke_engine.py checks it on the packed
-# folder with the embedded Python before the zip is written.
+# folder with the embedded Python before the zip is written (python: the host
+# Python with scripts\smoke_engine.py; lib: bin\asr_events_jsonl.exe).
 #
 # Mirrors scripts/pack_distro.sh. Result needs no Python, no PATH edits and
 # no network: sherpa_embed_asr.dll, sherpa-onnx-c-api.dll, onnxruntime.dll
 # and the VC++ runtime DLLs sit together in bin\ (first-load-wins is then
 # always our copy — the suite's msvcp140 / onnxruntime clash cannot occur).
 param(
+    [ValidateSet("bench", "python", "lib")]
+    [string]$Flavor = "bench",
     [switch]$NoModels,
     [string]$Out = "",
     [string]$SherpaOnnxRoot = "",
-    [string]$LlamaCppRoot = "",
-    [switch]$WithLfm,
-    [switch]$WithLlm,
-    [switch]$NoLlm,
+    [switch]$NoLlm,   # accepted: there is no LLM to leave out any more
+    [switch]$WithLlm, # retired: refused below
+    [switch]$WithLfm, # retired: refused below
     [switch]$NoFetch,
     # no network for pip: the wheels already in .cache\python-embed\wheelhouse
     # (tried by itself when the download fails, e.g. a host Python without SSL)
@@ -49,7 +50,9 @@ function Invoke-Native([scriptblock]$Block, [string]$What) {
     if ($LASTEXITCODE -ne 0) { throw "$What failed (exit $LASTEXITCODE)" }
 }
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not $Out) { $Out = Join-Path $Root "dist\sherpa-embed-asr" }
+if ($WithLlm -or $WithLfm) { throw "-WithLlm / -WithLfm: the in-process LLM is retired (docs/LLM_INTERFACE.md: llm_context)" }
+$Name = switch ($Flavor) { "lib" { "sherpa-embed-asr-lib" } "python" { "sherpa-embed-asr-python" } default { "sherpa-embed-asr" } }
+if (-not $Out) { $Out = Join-Path $Root "dist\$Name" }
 if ($SherpaOnnxRoot) { $env:SHERPA_ONNX_ROOT = $SherpaOnnxRoot }
 if (-not $env:SHERPA_ONNX_ROOT) {
     $cache = Join-Path $Root "build\CMakeCache.txt"
@@ -74,24 +77,7 @@ if (Test-Path $cacheFile) {
     }
 }
 # VS multi-config: pass -A x64 so platform matches a prior cache (or wipe).
-# -WithLlm: llama.cpp + llm-jp (the old default bundle). -NoLlm wins if both are passed.
-# -WithLfm still needs llama.cpp. Otherwise the package has no LLM.
-$PackLlm = [bool]$WithLlm -and -not $NoLlm
-if (-not $LlamaCppRoot) { $LlamaCppRoot = $env:LLAMA_CPP_ROOT }
-if (-not $LlamaCppRoot) { $LlamaCppRoot = Join-Path $Root ".cache\llama_sdk" }
-if (-not $PackLlm -and -not $WithLfm) { $LlamaCppRoot = "" }
-if ($LlamaCppRoot -and -not (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")) -and -not $NoFetch) {
-    # the context correction's LLM needs llama.cpp: build the pinned tag (MSVC, a few minutes)
-    & "$PSScriptRoot\build_llama_sdk.ps1" -Out $LlamaCppRoot
-}
-$HasLlama = [bool]($LlamaCppRoot -and (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")))
-if (-not $HasLlama) {
-    if ($PackLlm -or $WithLfm) { Write-Warning "no llama.cpp: no LLM in the package, the correction uses the n-gram" }
-    $LlamaCppRoot = ""
-}
-Write-Host "llama.cpp: $(if ($HasLlama) { $LlamaCppRoot } else { 'none' })"
-$WithLlamaCmake = if ($HasLlama) { "ON" } else { "OFF" }
-Invoke-Native { cmake -S $Root -B $Build -A x64 "-DSHERPA_EMBED_ASR_WITH_LLAMA=$WithLlamaCmake" "-DLLAMA_CPP_ROOT=$LlamaCppRoot" } "cmake configure"
+Invoke-Native { cmake -S $Root -B $Build -A x64 } "cmake configure"
 Invoke-Native { cmake --build $Build --config Release --parallel } "cmake --build"
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 Invoke-Native { cmake --install $Build --config Release --prefix $Out } "cmake --install"
@@ -128,8 +114,10 @@ Get-ChildItem "$Root\docs\PHASE1[2-9]*.md" -ErrorAction SilentlyContinue | Copy-
 # user-facing documents (scripts\dist_docs.txt) and the recording evaluation (docs\USER_EVAL.md)
 Get-Content "$Root\scripts\dist_docs.txt" | Where-Object { $_ -and -not $_.TrimStart().StartsWith("#") } |
     ForEach-Object { Copy-Item (Join-Path "$Root\docs" $_.Trim()) "$Out\docs\" }
-New-Item -ItemType Directory -Force -Path "$Out\scripts" | Out-Null
-Copy-Item "$Root\scripts\eval_user_recordings.py" "$Out\scripts\"
+if ($Flavor -ne "lib") {
+    New-Item -ItemType Directory -Force -Path "$Out\scripts" | Out-Null
+    Copy-Item "$Root\scripts\eval_user_recordings.py", "$Root\benchmark\smoke_engine.py" "$Out\scripts\"
+}
 
 if (-not $NoModels) {
     $M = Join-Path $Root "models"
@@ -150,21 +138,11 @@ if (-not $NoModels) {
         $src = Join-Path $M "campplus_split\$f"
         if (Test-Path $src) { Copy-Item $src "$Out\models\campplus_split\" }
     }
-    # 正文化 (default on): Mozc-derived kana-kanji table. llm-jp-3-150m only with -WithLlm.
-    # LFM2.5-230M only with -WithLfm.
-    $llm = Join-Path $M "llm\llm-jp-3-150m-Q8_0.gguf"
-    $gguf = Join-Path $M "lfm\LFM2.5-230M-ja-Q8_0.gguf"
+    # 正文化 (default on): Mozc-derived kana-kanji table.
     $tsv = Join-Path $M "seibunka\kana_kanji.tsv"
     $hostPy = if ($env:ASR_PYTHON) { $env:ASR_PYTHON } else { "python" }
     if (-not $NoFetch -and -not (Test-Path $tsv)) {
         Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only seibunka } "fetch_text_assets.py"
-    }
-    if ($HasLlama -and $PackLlm -and -not $NoFetch -and -not (Test-Path $llm)) {
-        # llm-jp-3-150m from Hugging Face, converted to GGUF Q8_0 (needs the gguf package: pip install gguf)
-        Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only llm } "fetch_text_assets.py --only llm"
-    }
-    if ($HasLlama -and $WithLfm -and -not $NoFetch -and -not (Test-Path $gguf)) {
-        Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only lfm } "fetch_text_assets.py"
     }
     if (Test-Path $tsv) {
         New-Item -ItemType Directory -Force -Path "$Out\models\seibunka" | Out-Null
@@ -178,32 +156,29 @@ if (-not $NoModels) {
     } else {
         Write-Warning "kana-kanji table missing: 正文化 off in the package"
     }
-    if ($HasLlama -and $PackLlm -and (Test-Path $llm)) {
-        New-Item -ItemType Directory -Force -Path "$Out\models\llm" | Out-Null
-        Copy-Item $llm "$Out\models\llm\"
-    } else {
-        if ($HasLlama -and $PackLlm) { Write-Warning "llm-jp-3-150m missing: the correction uses the n-gram" }
-        Remove-Item -Force -ErrorAction SilentlyContinue "$Out\licenses\llm-jp-3-150m.NOTICE.txt", "$Out\licenses\Apache-2.0.txt"
-    }
-    if (-not $HasLlama) {
-        Remove-Item -Force -ErrorAction SilentlyContinue "$Out\licenses\llama_cpp_ggml.LICENSE.txt"
-    }
-    # libgomp is Linux only (GGML_OPENMP=OFF on Windows)
-    Remove-Item -Force -ErrorAction SilentlyContinue "$Out\licenses\libgomp.NOTICE.txt", "$Out\licenses\GPL-3.0.txt", "$Out\licenses\GCC_RUNTIME_LIBRARY_EXCEPTION-3.1.txt"
-    if ($HasLlama -and $WithLfm -and (Test-Path $gguf)) {
-        New-Item -ItemType Directory -Force -Path "$Out\models\lfm" | Out-Null
-        Copy-Item $gguf "$Out\models\lfm\"
-        $lic = Join-Path $M "lfm\LICENSE"
-        if (Test-Path $lic) {
-            Copy-Item $lic "$Out\models\lfm\LICENSE"
-            Copy-Item $lic "$Out\licenses\LFM_Open_License_v1.0.txt"
-        }
-    }
 }
 
-# Benchmark app (suite UI + Zipformer) + embeddable CPython runtime.
-# CC BY-NC suite samples are excluded; OpenVINO EP stays opt-in (unset).
-& "$PSScriptRoot\pack_bench_runtime.ps1" -Out $Out -Offline:$Offline
+$hostPy = if ($env:ASR_PYTHON) { $env:ASR_PYTHON } else { "python" }
+if ($Flavor -eq "bench") {
+    # Benchmark app (suite UI + Zipformer) + embeddable CPython runtime.
+    # CC BY-NC suite samples are excluded; OpenVINO EP stays opt-in (unset).
+    & "$PSScriptRoot\pack_bench_runtime.ps1" -Out $Out -Offline:$Offline
+} else {
+    # short redistributable fixtures for the smoke and a first run
+    New-Item -ItemType Directory -Force -Path "$Out\testdata\fixtures" | Out-Null
+    foreach ($wav in @("sample_16k.wav", "mic_clip_5s.wav")) {
+        $p = Join-Path $Root "testdata\fixtures\$wav"
+        if (Test-Path $p) { Copy-Item $p "$Out\testdata\fixtures\" }
+    }
+}
+if ($Flavor -eq "python") {
+    # the package source (python\sherpa_embed_asr, on sys.path of scripts\*.py) and its wheel
+    New-Item -ItemType Directory -Force -Path "$Out\python" | Out-Null
+    Copy-Item -Recurse "$Root\python\sherpa_embed_asr" "$Out\python\"
+    Get-ChildItem -Recurse -Directory -Filter "__pycache__" "$Out\python" | Remove-Item -Recurse -Force
+    Invoke-Native { & $hostPy -m pip wheel --no-deps -q "$Root\python" -w "$Out\python" } "pip wheel (sherpa_embed_asr)"
+    if (Test-Path "$Root\python\build") { Remove-Item -Recurse -Force "$Root\python\build" }
+}
 
 # Encoder optimized once by the shipped onnxruntime (same outputs, engine start
 # about 30 % shorter: docs/DOWNSIZING.md section 5). Replaces the original; on any
@@ -220,19 +195,34 @@ if (-not $NoModels -and (Test-Path "$Out\bin\asr_optimize_model.exe") -and (Test
     }
 }
 
-# The packed bench must run the C++ engine from bin\ with the embedded Python
-# (no repo, no PATH, no copied DLLs). -B: no __pycache__ in the package.
-$smokeArgs = @("-B", "$Out\benchmark\smoke_engine.py", "--root", $Out, "--engine", "native")
-if (Test-Path "$Out\models\seibunka\kana_kanji.tsv") { $smokeArgs += "--expect-seibunka"; $smokeArgs += "--expect-textcore" }
-if ($NoModels) { $smokeArgs += "--load-only" }
+# The packed folder must run the C++ engine from bin\ (no repo, no PATH, no
+# copied DLLs). bench: the embedded Python; python: the host Python on the
+# packed package (scripts\smoke_engine.py puts python\ first); lib: the tool.
 $env:SHERPA_EMBED_ASR_LIB = ""
 $prevEnc = [Console]::OutputEncoding
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8  # smoke prints UTF-8 JSON
 $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-try { $smoke = & "$Out\python\python.exe" @smokeArgs } finally { $ErrorActionPreference = $prevEap }
-$smokeRc = $LASTEXITCODE
+if ($Flavor -eq "lib") {
+    try {
+        Push-Location $env:SystemRoot  # outside the tree: the tool finds its install root by itself
+        $smoke = if ($NoModels) { & "$Out\bin\asr_bundle_check.exe" } else {
+            & "$Out\bin\asr_events_jsonl.exe" "$Out\testdata\fixtures\mic_clip_5s.wav" --options "emit_partials=0" 2>$null
+        }
+        $smokeRc = $LASTEXITCODE
+    } finally { Pop-Location; $ErrorActionPreference = $prevEap }
+    if ($smokeRc -eq 0 -and -not $NoModels -and -not ($smoke | Select-String '"type":"final"')) { $smokeRc = 1 }
+} else {
+    $smokePy = if ($Flavor -eq "bench") { "$Out\python\python.exe" } else { $hostPy }
+    $smokeScript = if ($Flavor -eq "bench") { "$Out\benchmark\smoke_engine.py" } else { "$Out\scripts\smoke_engine.py" }
+    # -I on the host Python: no user site / PYTHONPATH (an installed sherpa_embed_asr must not win)
+    $smokeArgs = if ($Flavor -eq "bench") { @("-B") } else { @("-I", "-B") }
+    $smokeArgs += @($smokeScript, "--root", $Out, "--engine", "native")
+    if (Test-Path "$Out\models\seibunka\kana_kanji.tsv") { $smokeArgs += "--expect-seibunka"; $smokeArgs += "--expect-textcore" }
+    if ($NoModels) { $smokeArgs += "--load-only" }
+    try { $smoke = & $smokePy @smokeArgs; $smokeRc = $LASTEXITCODE } finally { $ErrorActionPreference = $prevEap }
+}
 [Console]::OutputEncoding = $prevEnc
-Write-Host "engine smoke: $smoke"
+Write-Host "engine smoke ($Flavor): $smoke"
 if ($smokeRc -ne 0) { throw "engine smoke failed on the packed folder (exit $smokeRc): $smoke" }
 
 # Manifest = install-root marker + integrity list.
@@ -247,12 +237,12 @@ $files = Get-ChildItem -Recurse -File $Out | ForEach-Object {
         sha256 = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLower()
     }
 } | Sort-Object { $_.path }
-[ordered]@{ name = "sherpa-embed-asr"; version = $version; models_included = (-not $NoModels); files = @($files) } |
+[ordered]@{ name = "sherpa-embed-asr"; version = $version; flavor = $Flavor; models_included = (-not $NoModels); files = @($files) } |
     ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 "$Out\sherpa_embed_asr_manifest.json"
 
 Write-Host "Distro staged at $Out"
 Invoke-Native { & "$Out\bin\asr_bundle_check.exe" } "asr_bundle_check"
-$zip = Join-Path (Split-Path -Parent $Out) "sherpa-embed-asr-$version-windows-x64.zip"
+$zip = Join-Path (Split-Path -Parent $Out) "$Name-$version-windows-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip }
 # Compress-Archive can silently omit large trees; ZipFile includes every file.
 Add-Type -AssemblyName System.IO.Compression.FileSystem

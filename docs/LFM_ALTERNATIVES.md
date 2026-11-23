@@ -44,7 +44,10 @@ python scripts/convert_llmjp_gguf.py <llm-jp/llm-jp-3-150m の取得先> models/
 # エンジン: correction_lm=lfm;correction_model=models/lfm/llm-jp-3-150m-Q8_0.gguf
 ```
 
-## 4. 結論（0.19.0 で採用）
+> 2026-11-23: 0.20.0 でエンジン内の LLM 採点をやめた（外部 LLM は llm_context だけ、[LLM_INTERFACE.md](LLM_INTERFACE.md)）。
+> 以下は記録として残す。変換スクリプト `scripts/convert_llmjp_gguf.py` は研究用に残している（配布・取得の手順からは外した）。
+
+## 4. 結論（0.19.0 で採用、0.20.0 で取りやめ）
 
 **0.19.0 から既定**: `correction_lm=llm`、`correction_model=models/llm/llm-jp-3-150m-Q8_0.gguf`。配布パッケージに
 llama.cpp / ggml と llm-jp-3-150m を同梱する（`pack_distro.sh --no-llm` / `pack_distro.ps1 -NoLlm` で外せる。Windows の

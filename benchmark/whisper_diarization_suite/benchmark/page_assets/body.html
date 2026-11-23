@@ -65,9 +65,9 @@
       <h2>テキスト処理（プロセス内）</h2>
       <p class="muted">確定した文のあとに、裏のスレッド（最低優先度）で動きます。認識の速さは変わりません。切り替えるとモデルを読み直します。</p>
       <label class="row tp-row"><input id="tp-seibunka" type="checkbox">
-        <span><b>正文化</b>（既定 ON）— 意味のないフィラーを除き、読みが同じで一般的な漢字表記にそろえます。同音異義語で迷う箇所は、文字起こしに <code>[内輪/団扇/other]</code> と出るので、クリックで選べます（選ぶと、同じ読みのほかの箇所も推定し直して確定します）。言い換え・語の追加・削除はしません。文字 n-gram（3.6 MB）で判定し、LFM は不要です。</span></label>
+        <span><b>正文化</b>（既定 ON）— 意味のないフィラーを除き、読みが同じで一般的な漢字表記にそろえます。同音異義語で迷う箇所は、文字起こしに <code>[内輪/団扇/other]</code> と出るので、クリックで選べます（選ぶと、同じ読みのほかの箇所も推定し直して確定します）。言い換え・語の追加・削除はしません。文字 n-gram（3.6 MB）で判定します。</span></label>
       <label class="row tp-row"><input id="tp-correction" type="checkbox">
-        <span><b>文脈補正</b>（既定 ON）— 怪しい確定をビームサーチで聞き直し、文字 n-gram と ASR の確信度で選びます（LFM 不要）。決めきれないものは提案として表示します。</span></label>
+        <span><b>文脈補正</b>（既定 ON）— 怪しい確定をビームサーチで聞き直し、文字 n-gram と ASR の確信度で選びます。決めきれないものは提案として表示します。</span></label>
       <label class="row tp-row"><input id="tp-session" type="checkbox">
         <span><b>会議の語を再投入</b>（既定 ON）— 会議中に繰り返し出た中心的な語（語の共起グラフ）をホットワードにして聞き直します（文脈補正を含みます）。</span></label>
       <label class="row tp-row"><input id="tp-langs" type="checkbox">

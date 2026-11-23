@@ -75,9 +75,9 @@ typedef enum AsrEventType {
 } AsrEventType;
 
 /*
- * Backend: a local llama.cpp GGUF model you provide (models/polish/polish.gguf
- * or ASR_POLISH_GGUF). Async only — never blocks ASR partial/final.
- * See docs/PHASE4_LLM_POLISH.md.
+ * Retired (0.20.0): the levels are kept for ABI stability; the engine accepts a
+ * polish_level and ignores it (init warning "polish_retired"). An external LLM
+ * reads llm_context instead (docs/LLM_INTERFACE.md).
  */
 typedef enum AsrPolishLevel {
   ASR_POLISH_OFF = 0,

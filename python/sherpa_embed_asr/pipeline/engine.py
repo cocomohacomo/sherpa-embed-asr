@@ -231,7 +231,7 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
                 sample_rate=cfg.sample_rate,
                 feature_dim=80,
                 decoding_method=(
-                    "modified_beam_search" if self._hotwords else "greedy_search"
+                    "modified_beam_search" if (cfg.asr_beam_search or self._hotwords) else "greedy_search"
                 ),
                 max_active_paths=max(1, int(cfg.max_active_paths)),
                 hotwords_score=float(cfg.hotwords_score),

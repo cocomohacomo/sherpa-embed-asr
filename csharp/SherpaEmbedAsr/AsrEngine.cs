@@ -408,6 +408,27 @@ public sealed class AsrEngine : IDisposable
         }
     }
 
+    /// <summary>Write the SEASET01 settings pack (dictionary, live terms, homophone picks,
+    /// speaker names, voiceprints, options). flags: ASR_SETTINGS_* bitmask, 0 = all.</summary>
+    public void ExportSettings(string path, int flags = 0)
+    {
+        ThrowIfDisposed();
+        if (NativeMethods.asr_engine_export_settings(_handle, path, flags) != 0)
+        {
+            throw new InvalidOperationException($"asr_engine_export_settings failed: {LastError}");
+        }
+    }
+
+    /// <summary>Apply a SEASET01 settings pack (validated before anything changes).</summary>
+    public void ImportSettings(string path, int flags = 0)
+    {
+        ThrowIfDisposed();
+        if (NativeMethods.asr_engine_import_settings(_handle, path, flags) != 0)
+        {
+            throw new InvalidOperationException($"asr_engine_import_settings failed: {LastError}");
+        }
+    }
+
     /// <summary>JSON array of enrolled profiles.</summary>
     public string VoiceprintProfiles()
     {

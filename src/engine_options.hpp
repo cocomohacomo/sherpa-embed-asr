@@ -97,6 +97,10 @@ struct EngineOptionsNative {
   /* docs/DICTIONARY.md: 4.0 for >= 3-char terms (scaled by length), beam 8 */
   float hotwords_score{};
   int32_t max_active_paths{};
+  /* the finals' recognizer: modified_beam_search from Init (true: live terms
+   * apply on the next decode, no rebuild) or greedy_search (false: a beam
+   * recognizer is built in the background when hotwords arrive) */
+  bool asr_beam_search{true};
   bool emit_partials{};
   /* Phase 16: partial cadence + sentence-boundary commit (python
    * AsrHarnessConfig.partial_* / sentence_commit_*). */
@@ -120,13 +124,13 @@ struct EngineOptionsNative {
    * scores the whole final, ASR re-decodes with its candidates as hotwords,
    * a choice decides — ASR_EVENT_CORRECTION, applied or suggested */
   bool correction_suggest{};
-  std::string correction_model{};
+  std::string correction_model{};     /* retired (in-process LLM): naming it warns */
   double correction_auto_prob{};      /* P(variant) to apply it */
   double correction_suggest_prob{};   /* P(variant) to offer it */
-  double correction_lm_surprisal{};   /* flag: LM surprisal (nats) ... */
-  double correction_lm_min_logprob{}; /* ... and ASR log-prob at most this */
-  int32_t correction_candidates{};    /* LFM candidates per flagged span */
-  float correction_hotword_score{};   /* boost of the candidates in the re-decode */
+  double correction_lm_surprisal{};   /* retired (LLM scorer); accepted, ignored */
+  double correction_lm_min_logprob{}; /* flag: ASR log-prob at most this with the n-gram surprisal */
+  int32_t correction_candidates{};    /* retired (LLM proposer); accepted, ignored */
+  float correction_hotword_score{};   /* boost of the dictionary / live terms in the re-decode */
   bool correction_share_asr{true};     /* re-decode on the engine's recognizer when it is beam search already */
   /* true: a FINAL's text is post-processed (punctuation, dictionary, numerals)
    * before it is emitted. false: the FINAL carries the text as the ASR decoded
@@ -134,8 +138,8 @@ struct EngineOptionsNative {
    * NORMALIZED event — the screen follows the ASR's own speed (docs/POSTPROCESS.md §7).
    * Needs the text worker (seibunka or correction on); else as true. */
   bool final_postprocess{true};
-  double correction_comma_delta{};    /* drop 、 when LL(with) - LL(without) <= this; 0 = off */
-  bool correction_repack{};
+  double correction_comma_delta{};    /* retired (LLM comma filter); accepted, ignored */
+  bool correction_repack{};           /* retired (llama.cpp); accepted, ignored */
   int32_t correction_session_terms{}; /* session term pool fed back as hotwords; 0 = off */
   /* input conditioning before VAD + ASR (docs/AUDIO_CONDITIONING.md) */
   bool audio_conditioning{};
@@ -157,10 +161,8 @@ struct EngineOptionsNative {
   bool input_auto_array{true};    /* auto: two microphones of one device -> input_mode=array (AuxIVA) */
   bool channel_diarization{};    /* separate: speakers by voice (diarization), not by channel */
   bool channel_xtc{};            /* cross-talk cancellation before the gate (crosstalk.hpp) */
-  /* "ngram" (default) = light correction (docs/LIGHT_CORRECTION.md).
-   * "llm" = the LLM scorer (correction_model, llm-jp-3-150m; "lfm" is the older name).
-   * correction_lm left unset but a model named (correction_model / ASR_CORRECTION_GGUF): LLM.
-   * No LLM loaded: the n-gram takes over */
+  /* "ngram" (the only scorer, docs/LIGHT_CORRECTION.md). "llm" / "lfm" (the
+   * retired in-process LLM) run the n-gram with a correction_llm_retired warning */
   std::string correction_lm{};
   double correction_ngram_surprisal{}; /* light: flag on n-gram surprisal (nats per char) */
   int32_t correction_term_min_count{};  /* light: a session term recurred this often */

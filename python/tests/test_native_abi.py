@@ -71,7 +71,9 @@ def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
         # the Python engine has no input conditioning (C++ only, docs/AUDIO_CONDITIONING.md)
         # nor the longer lead of a piece after a commit cut (asr_cut_lead_sec, docs/CER_TARGET.md §3)
         f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;audio_conditioning=0;punct_tidy=0;"
-        "asr_cut_lead_sec=0;asr_hole_sec=0;vad_rescue_db=0;" + extra
+        # nor the deletion guard (asr_redecode_gap_sec: with beam-search finals it restores a dropped
+        # phrase in the noisy session, "およそ100億円と…", which the Python engine keeps dropped)
+        "asr_cut_lead_sec=0;asr_hole_sec=0;vad_rescue_db=0;asr_redecode_gap_sec=0;" + extra
     )
     out = subprocess.run(
         [str(BIN), str(wav), "--diarization", "--options", opts,
@@ -544,29 +546,40 @@ class DistroTests(unittest.TestCase):
         self.assertTrue(finals and all(f["spk_id"] for f in finals))
 
 
-def _release_archive() -> Path | None:
-    found = sorted((REPO / "dist").glob("sherpa-embed-asr-*-linux-*.tar.gz"))
-    return found[-1] if found else None
+def _release_archives() -> list[Path]:
+    """The packed archives of this version (bench / python / lib flavors, docs/BUILD.md)."""
+    pv = re.search(r"project\(sherpa_embed_asr VERSION ([0-9.]+)", (REPO / "CMakeLists.txt").read_text()).group(1)
+    return sorted(p for p in (REPO / "dist").glob("sherpa-embed-asr*-linux-*.tar.gz") if f"-{pv}" in p.name)
 
 
-@unittest.skipUnless(_release_archive() is not None, "release archive not packed")
+@unittest.skipUnless(_release_archives(), "release archive of this version not packed")
 class ReleaseArchiveTests(unittest.TestCase):
-    """Unpack the release tarball elsewhere and build / run a C consumer."""
+    """Unpack each release tarball elsewhere and build / run a C consumer."""
 
     def test_unpacked_archive_builds_and_runs_the_c_example(self) -> None:
+        for archive in _release_archives():
+            with self.subTest(archive=archive.name):
+                self._check_archive(archive)
+
+    def _check_archive(self, archive: Path) -> None:
         import hashlib
         import shutil
         import tarfile
         import tempfile
 
-        archive = _release_archive()
-        assert archive is not None
         digest = (archive.parent / (archive.name + ".sha256")).read_text().split()[0]
         self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), digest)
         with tempfile.TemporaryDirectory() as tmp:
             with tarfile.open(archive) as tf:
+                tops = {m.name.split("/", 1)[0] for m in tf.getmembers()}
+                self.assertEqual(len(tops), 1, tops)  # one top folder
                 tf.extractall(tmp, filter="data")
-            root = Path(tmp) / "sherpa-embed-asr"
+            root = Path(tmp) / tops.pop()
+            flavor = json.loads((root / "sherpa_embed_asr_manifest.json").read_text(encoding="utf-8")).get("flavor")
+            self.assertEqual((root / "python").is_dir(), flavor in ("python", "bench"))
+            self.assertEqual((root / "benchmark").is_dir(), flavor == "bench")
+            self.assertTrue((root / "licenses/Apache-2.0.txt").is_file())
+            self.assertFalse(list(root.glob("lib/libllama*")) or list(root.glob("lib/libggml*")))
             env = {"PATH": "/usr/bin:/bin", "HOME": tmp}
             # CMake package
             subprocess.run(["cmake", "-S", str(root / "examples/c"), "-B", f"{tmp}/b", f"-DCMAKE_PREFIX_PATH={root}"],

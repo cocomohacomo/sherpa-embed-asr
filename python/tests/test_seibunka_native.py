@@ -2,9 +2,7 @@
 
 The scorer is the character n-gram in configs/ (docs/SEIBUNKA_TINY.md); needs
 models/seibunka/kana_kanji.tsv (scripts/fetch_text_assets.py --only seibunka),
-skipped otherwise (then 正文化 stays off without a warning). The LFM2.5 scorer
-(seibunka_lm= empty) needs a library built with LLAMA_CPP_ROOT and the
-vocabulary-pruned model.
+skipped otherwise (then 正文化 stays off without a warning).
 """
 
 from __future__ import annotations
@@ -20,7 +18,6 @@ from native_build import has_sherpa, library
 REPO = Path(__file__).resolve().parents[2]
 ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
 WAV = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs/1.wav"
-LFM = REPO / "models/lfm/LFM2.5-230M-ja-Q8_0.gguf"
 TABLE = REPO / "models/seibunka/kana_kanji.tsv"
 
 
@@ -110,13 +107,13 @@ class SeibunkaNativeTests(unittest.TestCase):
         self.assertFalse(n2)
         self.assertTrue(any(punct & set(f[0]) for f in f2))
 
-    @unittest.skip("in-process LFM seibunka scorer retired; n-gram only")
-    def test_lfm_scorer_still_works(self) -> None:
+    @unittest.skipUnless(TABLE.is_file(), "kana_kanji.tsv required")
+    def test_default_ngram_when_seibunka_lm_is_empty(self) -> None:
+        """seibunka_lm= (empty: the LFM2.5 scorer before) is the n-gram in configs/ now."""
         finals, normalized, st, _ = self._run("seibunka_lm=")
-        if not st.get("seibunka_active"):
-            self.skipTest("library built without llama.cpp")
-        self.assertEqual(st.get("seibunka_scorer"), "llm")
-        self.assertEqual(len(normalized), len(finals))
+        self.assertTrue(st.get("seibunka_active"))
+        self.assertIn(st.get("seibunka_scorer"), ("ngram", "ngram+ranker"))
+        self.assertEqual(len({n["t0"] for n in normalized}), len(finals))
 
     @unittest.skipUnless(TABLE.is_file(), "kana_kanji.tsv required")
     def test_flush_returns_after_the_text_worker(self) -> None:

@@ -1,20 +1,29 @@
 # 配布セット（Distribution package）
 
-## 0.19.0 の変更（0.18.0 から）
+## 0.20.0 の変更（0.18.0 から。0.19.0 の「LLM を既定で同梱」は取りやめ）
 
-- **文脈補正の既定は文字 n-gram**（`correction_lm=ngram`）。外部 LLM は
-  **LLM-Context のみ**（[LLM_INTERFACE.md](LLM_INTERFACE.md)）。エンジン内の
-  llm-jp / LFM 採点と polish（`ASR_EVENT_POLISHED`）は退役
-- 標準ビルドは `-DSHERPA_EMBED_ASR_WITH_LLAMA=OFF`（既定）。配布も既定では
-  llama.cpp / ggml / llm-jp を入れない。レガシー同梱は
-  `pack_distro.sh --with-llm` / `pack_distro.ps1 -WithLlm`（`-DSHERPA_EMBED_ASR_WITH_LLAMA=ON`）
-- `correction_lm=llm|lfm` や `polish_level≠off` は互換で受け付けるが n-gram / no-op に落ち、
-  `correction_llm_retired` / `polish_retired` を警告する
-- 状態の `correction_scorer` / `seibunka_scorer` は既定で `"ngram"` / `"ngram+ranker"`
+- **エンジン内の LLM を完全にやめた**。外部 LLM との受け渡しは **LLM-Context だけ**（[LLM_INTERFACE.md](LLM_INTERFACE.md)）。
+  文脈補正・正文化の採点は文字 n-gram だけ（[LIGHT_CORRECTION.md](LIGHT_CORRECTION.md)）。llama.cpp / ggml / GGUF / libgomp は
+  ビルドにも配布物にも入らない（`SHERPA_EMBED_ASR_WITH_LLAMA`、`--with-llm` / `-WithLlm`、`build_llama_sdk.ps1`、
+  `fetch_text_assets.py --only llm|lfm` は削除）
+  - `correction_lm=llm|lfm`・`correction_model` は互換のため受け付け、n-gram で動かして `correction_llm_retired` を警告する。
+    `polish_level≠off` は何もせず `polish_retired` を警告する（`asr_polish_available` は常に 0、`ASR_EVENT_POLISHED` の番号は予約のまま）
+  - `seibunka_lm=`（空。以前は LFM2.5 の意味）は `configs/seibunka_ngram.bin` になる
+  - 状態の `correction_scorer` / `seibunka_scorer` は `"ngram"` / `"ngram+ranker"` だけ
+- **確定の認識はビームサーチが既定**（`asr_beam_search`、既定 `true`）。会議中に足した語（ライブ用語・確定の編集から学んだ語）が、
+  認識器を作り直す待ち（目標機で数秒）なしに次の確定から効く。補正の聞き直しも同じ認識器を使い、別の認識器（約 250 MB）を作らない。
+  `asr_beam_search=0` で従来の greedy（語が来たら裏でビームの認識器を作る）
+- **設定パック SEASET01**（`asr_engine_export_settings` / `asr_engine_import_settings`、[SETTINGS_PACK.md](SETTINGS_PACK.md)）:
+  辞書・ライブ用語・同音異義の選択・話者名・声紋・実行時オプションを 1 ファイルで保存・読み戻す
+- **配布パッケージは 3 種類**（`pack_distro.sh --flavor` / `pack_distro.ps1 -Flavor`、[BUILD.md](BUILD.md)）:
+  `lib`（最小ライブラリ版、Python なし）・`python`（Python 版）・`bench`（ベンチアプリ同梱版、既定）
 - **テキスト処理の 2 段化**: 確定の正文を先に出し、文脈補正はそのあと（採られたら正文を出し直す。[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）。
-  確定から正文までの最大遅延: 開発機 2 コアで 10.4 → 3.0 秒（前回の実機 0.18.0 では 16.7 秒だった）。補正の結果は同じ
+  確定から正文までの最大遅延: 開発機 2 コアで 10.4 → 3.0 秒（実機 0.18.0 では 16.7 秒だった）。補正の結果は同じ
+- ライセンス表記: 同梱する Apache-2.0 の部品（ReazonSpeech Zipformer・sherpa-onnx・CAM++）のために `licenses/Apache-2.0.txt` を
+  常に入れる（以前は LLM を入れないときに消していた）。llama.cpp / llm-jp / libgomp の表記は削除
 - 声紋ストアの保存に失敗したとき、理由に Windows のエラー番号・CNG の NTSTATUS を付ける（実機の SecureStore 失敗の調査用）
-- `benchmark/real_machine_check.py`: `asr_rtf` は最後の確定まで、`flush_rtf` は Flush（テキスト処理の完了待ち）まで
+- `benchmark/real_machine_check.py`: `asr_rtf` は最後の確定まで、`flush_rtf` は Flush（テキスト処理の完了待ち）まで。
+  ケース `greedy`（`asr_beam_search=0`）を追加し、LLM のケースを削除
 
 ## 0.18.0 の変更（0.17.0 から）
 
