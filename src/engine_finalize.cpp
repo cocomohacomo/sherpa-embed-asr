@@ -44,6 +44,56 @@ size_t LcsLength(const std::u32string& a, const std::u32string& b) {
 }
 }  // namespace
 
+thread_local const std::string* tl_partial_hot = nullptr;
+
+std::string PartialHotwords(const std::deque<StreamStatePartialHyp>& hist, int64_t from, int64_t to, double score,
+                            const std::unordered_set<char32_t>& vocab) {
+  if (score <= 0.0 || hist.empty() || vocab.empty()) return {};
+  std::vector<std::u32string> phrases;
+  auto add = [&](const std::u32string& p) {
+    if (p.size() < 2 || std::find(phrases.begin(), phrases.end(), p) != phrases.end()) return;
+    for (char32_t c : p)
+      if (!vocab.count(c)) return;
+    phrases.push_back(p);
+  };
+  auto cut = [&](const std::u32string& run) {
+    if (run.size() <= 8) {
+      add(run);
+      return;
+    }
+    for (size_t i = 0;; i += 3) {
+      const size_t at = std::min(i, run.size() - 6);
+      add(run.substr(at, 6));
+      if (at + 6 >= run.size()) break;
+    }
+  };
+  const double sr = kSampleRate;
+  /* the newest partials first: they saw the most of the utterance */
+  for (auto h = hist.rbegin(); h != hist.rend() && phrases.size() < 64; ++h) {
+    if (h->chars.size() != h->times.size()) continue;
+    std::u32string run;
+    for (size_t i = 0; i < h->chars.size(); ++i) {
+      const int64_t at = h->origin + static_cast<int64_t>(h->times[i] * sr);
+      const char32_t c = h->chars[i];
+      const bool inside = at >= from && at < to;
+      const bool mark = c == U'、' || c == U'。' || c == U'？' || c == U'！' || c == U' ' || c == U'　';
+      if (!inside || mark) {
+        cut(run);
+        run.clear();
+        continue;
+      }
+      run += c;
+    }
+    cut(run);
+  }
+  std::string out;
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), " :%.3g", score);
+  for (size_t i = 0; i < phrases.size() && i < 64; ++i) out += (out.empty() ? "" : "\n") + U32ToUtf8(phrases[i]) + buf;
+  return out;
+}
+
+
 std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
                            std::vector<float>* char_times, std::vector<AsrToken>* tokens, bool partial,
                            std::string* lang, bool cut_start, const std::vector<float>* before) {
@@ -408,8 +458,12 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
   std::shared_ptr<const SherpaOnnxOfflineRecognizer> main_rec;
   const SherpaOnnxOfflineRecognizer* rec = static_cast<const SherpaOnnxOfflineRecognizer*>(recognizer);
   if (!rec) {
-    main_rec = impl_->Asr(&hot); /* held for the decode: a swap cannot free it */
+    bool beam = false;
+    main_rec = impl_->Asr(&hot, &beam); /* held for the decode: a swap cannot free it */
     rec = main_rec.get();
+    /* a final's decode: the words its partials showed (asr_partial_hotword_score) */
+    if (beam && !tl_partial_decode && tl_partial_hot && !tl_partial_hot->empty())
+      hot += (hot.empty() ? "" : "\n") + *tl_partial_hot;
   }
   if (!rec) throw std::runtime_error("sherpa-onnx: no recognizer");
   const SherpaOnnxOfflineStream* stream = hot.empty() ? SherpaOnnxCreateOfflineStream(rec)

@@ -32,6 +32,7 @@ struct PreDecode {
   std::shared_ptr<const std::vector<float>> audio;
   bool cut_start = false; /* the audio starts at a commit cut (in speech) */
   std::shared_ptr<const std::vector<float>> before; /* audio just before (asr_speaker_split_sec) */
+  std::string partial_hot;  /* hotword lines from the partials (asr_partial_hotword_score) */
   DecodedUtterance whole;
   std::exception_ptr error;
   bool done = false;
@@ -58,6 +59,8 @@ struct FinalJob {
   /* up to 10 s of audio just before ``audio`` (speaker changes are heard
    * with context; asr_speaker_split_sec) */
   std::shared_ptr<const std::vector<float>> before;
+  /* hotword lines from the partials of this span (asr_partial_hotword_score) */
+  std::string partial_hot;
   /* null: the process step decodes itself */
   std::shared_ptr<PreDecode> pre;
 };

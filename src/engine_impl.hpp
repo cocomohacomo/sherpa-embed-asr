@@ -137,6 +137,26 @@ using namespace engine_detail;  // NOLINT
 /* Per-stream position state: everything Reset() puts back. Kept as one
  * value so a new field cannot be missed by Reset (the hand-written list
  * there had drifted from the fields). */
+struct StreamStatePartialHyp {
+  int64_t origin = 0;        /* sample of the partial's first audio */
+  std::u32string chars;
+  std::vector<float> times;  /* each char's start, seconds from origin */
+};
+/* hotword lines of the final being decoded on this thread, from its partials
+ * (asr_partial_hotword_score); set around a final's decodes, never a partial's */
+extern thread_local const std::string* tl_partial_hot;
+struct PartialHotGuard {
+  explicit PartialHotGuard(const std::string* h) : prev(tl_partial_hot) { tl_partial_hot = h; }
+  ~PartialHotGuard() { tl_partial_hot = prev; }
+  const std::string* prev;
+};
+/* Hotword lines from the partials of [from, to) (samples): each partial's
+ * characters stamped inside the span, cut at punctuation into phrases of 2-8
+ * characters (longer runs: 6-character windows, 3 apart); only characters the
+ * model can spell; at most 64 lines. */
+std::string PartialHotwords(const std::deque<StreamStatePartialHyp>& hist, int64_t from, int64_t to, double score,
+                            const std::unordered_set<char32_t>& vocab);
+
 struct StreamState {
   int64_t buffer_start = 0;
   int64_t vad_fed = 0;
@@ -151,6 +171,9 @@ struct StreamState {
   int64_t partial_origin = -1;
   std::u32string partial_chars;
   std::vector<float> partial_times;
+  /* the partials of the open utterances (asr_partial_hotword_score): origin
+   * sample + (char, start sec); dropped once their final is made */
+  std::deque<StreamStatePartialHyp> partial_hist;
   bool speech_started = false;
   int64_t last_partial_start = -1; /* python _last_partial_start / _len */
   double last_partial_len = 0.0;
@@ -289,12 +312,13 @@ struct Engine::Impl {
   std::vector<std::string> live_terms, live_rejected;
   std::map<std::string, double> learned_scores; /* strength of terms learned from edits */
   std::string live_hotwords, live_hotwords_corr; /* sherpa lines (finals / correction re-decode) */
-  std::shared_ptr<const SherpaOnnxOfflineRecognizer> Asr(std::string* hotwords) {
+  std::shared_ptr<const SherpaOnnxOfflineRecognizer> Asr(std::string* hotwords, bool* beam = nullptr) {
     std::lock_guard<std::mutex> lock(asr_mu);
     if (hotwords) {
       *hotwords = asr_beam ? dict_hotwords : std::string();
       if (asr_beam && !live_hotwords.empty()) *hotwords += (hotwords->empty() ? "" : "\n") + live_hotwords;
     }
+    if (beam) *beam = asr_beam;
     return asr;
   }
   const SherpaOnnxOfflineRecognizer* CreateAsr(const std::string& provider_name, bool beam) const;
