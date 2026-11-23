@@ -36,7 +36,6 @@ void FinalizeQueue::Submit(FinalJob job, bool predecode) {
     job.pre->audio = job.audio;
     job.pre->cut_start = job.cut_start;
     job.pre->before = job.before;
-    job.pre->partial_hot = job.partial_hot;
     pool_q_.push_back(job.pre);
     pool_cv_.notify_one();
   }

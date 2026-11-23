@@ -15,10 +15,6 @@ void Engine::DecodePartial(ChannelState& ch, const std::vector<float>& pcm, doub
   /* tokens for sentence commit (python _run_asr_tokens / _set_partial_tokens) */
   std::u32string chars = PlainChars(text);
   if (lang.empty() && !times.empty() && chars.size() == times.size()) {
-    if (impl_->opt.asr_partial_hotword_score > 0.0) {
-      ch.partial_hist.push_back({origin, chars, times});
-      while (ch.partial_hist.size() > 16) ch.partial_hist.pop_front();
-    }
     ch.partial_origin = origin;
     ch.partial_chars = std::move(chars);
     ch.partial_times = std::move(times);
@@ -90,26 +86,6 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
     pad_start = std::max(pad_start, ch.ring.Start());
   }
   const double speech_t1 = std::min(core_end, pad_start + static_cast<int64_t>(audio.size())) / sr;
-  /* asr_partial_hotword_score: the words the partials showed in this span */
-  std::string partial_hot;
-  if (!ch.partial_hist.empty()) {
-    const int64_t span_end = pad_start + static_cast<int64_t>(audio.size());
-    std::unordered_set<char32_t> vocab;
-    {
-      std::lock_guard<std::mutex> lock(impl_->asr_mu);
-      vocab = impl_->token_chars;
-    }
-    partial_hot = PartialHotwords(ch.partial_hist, pad_start, span_end, impl_->opt.asr_partial_hotword_score, vocab);
-    /* what this final covers is done: keep the partials that reach past it */
-    while (!ch.partial_hist.empty()) {
-      const auto& h = ch.partial_hist.front();
-      const int64_t last = h.times.empty() ? h.origin : h.origin + static_cast<int64_t>(h.times.back() * sr);
-      if (last >= span_end) break;
-      ch.partial_hist.pop_front();
-    }
-    if (Auditing() && !partial_hot.empty())
-      Audit("partial_hot", "\"lines\":" + std::to_string(std::count(partial_hot.begin(), partial_hot.end(), '\n') + 1));
-  }
   /* asr_speaker_split_sec: the voice before the final, for its speaker changes */
   std::shared_ptr<const std::vector<float>> before;
   if (impl_->opt.asr_speaker_split_sec > 0.0 && diarizer_ && diarizer_->SegmentationLoaded()) {
@@ -136,7 +112,6 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
     auto lock = WorkLock();
     job_.offset = time_offset_;
     job_.channel = ch.index;
-    PartialHotGuard hot_guard(&partial_hot);
     FinalizeAudio(audio, pad_start / sr, core_start / sr, speech_t1, cut_end, nullptr, cut_start, before.get());
     return;
   }
@@ -149,7 +124,6 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
   job.cut_end = cut_end;
   job.cut_start = cut_start;
   job.before = std::move(before);
-  job.partial_hot = std::move(partial_hot);
   job.time_offset = time_offset_;
   job.channel = ch.index;
   /* asr_unit=piece with diarization decodes per speaker piece: no whole decode */

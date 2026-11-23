@@ -101,10 +101,6 @@ struct EngineOptionsNative {
    * apply on the next decode, no rebuild) or greedy_search (false: a beam
    * recognizer is built in the background when hotwords arrive) */
   bool asr_beam_search{true};
-  /* the words the partials of an utterance showed are hotwords of its final
-   * decode with this boost (beam search; 0 = off): the final's longer
-   * context makes the encoder drop phrases the partials had (COVERAGE.md §11) */
-  double asr_partial_hotword_score{};
   bool emit_partials{};
   /* Phase 16: partial cadence + sentence-boundary commit (python
    * AsrHarnessConfig.partial_* / sentence_commit_*). */
