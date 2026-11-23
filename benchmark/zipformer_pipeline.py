@@ -39,15 +39,8 @@ from partial_board import PartialBoard
 
 
 def _map_device(device: str) -> str:
-    d = (device or "AUTO").upper()
-    if d == "CPU":
-        return "cpu"
-    # Zipformer OV EP needs SHERPA_ONNX_OPENVINO=1 + matching NuGet runtime.
-    # Default bench path is CPU (pip ORT) to avoid OV ABI entry-point dialogs.
-    if os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1":
-        if d == "GPU":
-            return "openvino:configs/openvino-gpu.config"
-        return "openvino:configs/openvino-cpu.config"
+    """Product path is CPU. GPU / AUTO stay on CPU ONNX Runtime."""
+    del device
     return "cpu"
 
 
@@ -725,9 +718,9 @@ class ZipformerRealtimePipeline:
                 self.text_follows = bool(native and (self.textproc_info["seibunka"] or self.textproc_info["correction"]))
                 missing = [k for k in ("seibunka", "correction") if self.text_options[k] and not self.textproc_info[k]]
                 scorer = {"ngram": "文字 n-gram", "ngram+ranker": "文字 n-gram＋BiGRU",
-                          "lfm": "LFM2.5-230M"}.get(self.textproc_info["seibunka_scorer"], "")
+                          "llm": "LLM"}.get(self.textproc_info["seibunka_scorer"], "")
                 on = [n for k, n in (("seibunka", f"正文化（{scorer}）" if scorer else "正文化"),
-                                     ("correction", "文脈補正（LFM2.5-230M）" if self.textproc_info["correction_scorer"] == "lfm"
+                                     ("correction", "文脈補正（LLM: llm-jp-3-150m）" if self.textproc_info["correction_scorer"] == "llm"
                                       else "文脈補正（文字 n-gram＋語のグラフ）")) if self.textproc_info[k]]
                 if on:
                     self._emit("textproc", "テキスト処理 ON: " + "・".join(on) + "（プロセス内）")
@@ -817,11 +810,6 @@ class ZipformerRealtimePipeline:
                         self._emit("punctuation", f"句読点モード={punct_mode}")
                 else:
                     self._emit("punctuation", "句読点 OFF")
-                if engine.fell_back_to_cpu and self._requested in ("GPU", "AUTO"):
-                    self._emit(
-                        "ov_fallback",
-                        "OpenVINO 初期化に失敗したため CPU ONNX にフォールバックしました。",
-                    )
                 self.ready = True
                 future.set_result(time.monotonic() - t0)
             except Exception as exc:  # noqa: BLE001
@@ -1389,8 +1377,16 @@ class ZipformerRealtimePipeline:
         engine = self.streaming_engine
         return None if engine is None else getattr(engine, "diarizer", None)
 
-    def voiceprint_state(self) -> dict[str, Any]:
-        """Profiles / suggestions for the bench UI."""
+    def voiceprint_state(
+        self, *, read_engine: bool = True, suggest: bool = True
+    ) -> dict[str, Any]:
+        """Profiles / suggestions for the bench UI.
+
+        ``read_engine`` false skips the profile list and the label
+        suggestions. Both take the finalizer lock. The transcript poll
+        passes ``suggest`` false and composes that list from rows it
+        already has. Actions (名前を付ける、登録) still ask the engine.
+        """
         avail = voiceprint_available()
         dia = self._diarizer()
         identifying = bool(dia is not None and hasattr(dia, "reject_segment"))
@@ -1400,7 +1396,7 @@ class ZipformerRealtimePipeline:
             voiceprint_store_for(self._root)
         )
         warning = None if avail["ok"] else avail["reason"]
-        if identifying:
+        if identifying and read_engine:
             store = getattr(dia, "store", None)
             if store is not None:
                 model = getattr(store, "main", None)
@@ -1417,10 +1413,11 @@ class ZipformerRealtimePipeline:
                             "status": prof.status,
                         }
                     )
-            try:
-                suggestions = list(dia.suggest_labels(3) or [])
-            except Exception as exc:  # noqa: BLE001 — UI still works
-                warning = str(exc)
+            if suggest:
+                try:
+                    suggestions = list(dia.suggest_labels(3) or [])
+                except Exception as exc:  # noqa: BLE001 — UI still works
+                    warning = str(exc)
         return {
             "enabled": bool(self.enable_voiceprint) and identifying,
             "available": bool(avail["ok"]),

@@ -1,13 +1,11 @@
 ﻿# Build a self-contained, offline Windows distribution of the C ABI library.
 #
-#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-WithLfm [-LlamaCppRoot C:\llama.cpp]] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
-# -WithLfm: also llama.cpp and LFM2.5-230M-ja (+190 MB) for the opt-in LFM scorer; without it (default)
-# neither is packed (正文化 and the light correction use the n-gram / ranker in configs\).
+#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
+# The context correction uses the character n-gram. In-process llama.cpp / llm-jp / LFM
+# and OpenVINO are not on the product path and are not packed.
 #
-# -LlamaCppRoot: llama.cpp with include\llama.h + lib\llama.lib and bin\llama.dll / ggml*.dll
-# (default $env:LLAMA_CPP_ROOT): only the opt-in LFM correction needs it. 正文化 (default on)
-# scores with the character n-gram in configs\ and needs the Mozc-derived kana-kanji table;
-# scripts\fetch_text_assets.py collects it (and LFM2.5-230M-ja with llama.cpp) into models\
+# 正文化 (default on) scores with the character n-gram in configs\ and needs the
+# Mozc-derived kana-kanji table. scripts\fetch_text_assets.py collects it into models\
 # when missing (-NoFetch skips that).
 #
 # -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
@@ -26,8 +24,6 @@ param(
     [switch]$NoModels,
     [string]$Out = "",
     [string]$SherpaOnnxRoot = "",
-    [string]$LlamaCppRoot = "",
-    [switch]$WithLfm,
     [switch]$NoFetch,
     # no network for pip: the wheels already in .cache\python-embed\wheelhouse
     # (tried by itself when the download fails, e.g. a host Python without SSL)
@@ -70,11 +66,8 @@ if (Test-Path $cacheFile) {
     }
 }
 # VS multi-config: pass -A x64 so platform matches a prior cache (or wipe).
-if (-not $LlamaCppRoot) { $LlamaCppRoot = $env:LLAMA_CPP_ROOT }
-if (-not $WithLfm) { $LlamaCppRoot = "" }  # default: no llama.cpp / ggml DLLs, no LFM model
-$HasLlama = [bool]($LlamaCppRoot -and (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")))
-if ($WithLfm -and -not $HasLlama) { Write-Warning "-WithLfm but no llama.cpp (-LlamaCppRoot): the LFM scorer stays off"; $LlamaCppRoot = "" }
-Invoke-Native { cmake -S $Root -B $Build -A x64 "-DLLAMA_CPP_ROOT=$LlamaCppRoot" } "cmake configure"
+# CPU ONNX Runtime only. OpenVINO and llama.cpp are not configured.
+Invoke-Native { cmake -S $Root -B $Build -A x64 } "cmake configure"
 Invoke-Native { cmake --build $Build --config Release --parallel } "cmake --build"
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 Invoke-Native { cmake --install $Build --config Release --prefix $Out } "cmake --install"
@@ -104,6 +97,11 @@ foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "ms
 
 New-Item -ItemType Directory -Force -Path @("$Out\configs", "$Out\licenses", "$Out\csharp", "$Out\docs") | Out-Null
 Copy-Item "$Root\configs\*.json", "$Root\configs\*.config", "$Root\configs\punct_ja_cv.tsv", "$Root\configs\punct_ja_conv.bin", "$Root\configs\punct_ja_gru.bin", "$Root\configs\seibunka_ngram.bin", "$Root\configs\seibunka_keep.tsv", "$Root\configs\seibunka_ranker.bin" "$Out\configs\"
+Remove-Item -Force -ErrorAction SilentlyContinue @(
+    "$Out\configs\openvino-cpu.config", "$Out\configs\openvino-gpu.config",
+    "$Out\configs\asr_openvino_static.json", "$Out\configs\_ov_probe_cpu.config")
+Remove-Item -Force -ErrorAction SilentlyContinue @(
+    "$Out\bin\openvino*.dll", "$Out\bin\onnxruntime_providers_openvino.dll", "$Out\bin\tbb*.dll")
 Copy-Item -Recurse "$Root\benchmark\licenses\*" "$Out\licenses\"
 Copy-Item -Recurse "$Root\csharp\SherpaEmbedAsr" "$Out\csharp\"
 Copy-Item "$Root\README.md", "$Root\docs\QUICKSTART.md" "$Out\"
@@ -133,15 +131,11 @@ if (-not $NoModels) {
         $src = Join-Path $M "campplus_split\$f"
         if (Test-Path $src) { Copy-Item $src "$Out\models\campplus_split\" }
     }
-    # 正文化 (default on): Mozc-derived kana-kanji table; the opt-in correction: pruned LFM2.5-230M.
-    $gguf = Join-Path $M "lfm\LFM2.5-230M-ja-Q8_0.gguf"
+    # 正文化 (default on): Mozc-derived kana-kanji table. Scoring is the character n-gram.
     $tsv = Join-Path $M "seibunka\kana_kanji.tsv"
     $hostPy = if ($env:ASR_PYTHON) { $env:ASR_PYTHON } else { "python" }
     if (-not $NoFetch -and -not (Test-Path $tsv)) {
         Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only seibunka } "fetch_text_assets.py"
-    }
-    if ($HasLlama -and -not $NoFetch -and -not (Test-Path $gguf)) {
-        Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only lfm } "fetch_text_assets.py"
     }
     if (Test-Path $tsv) {
         New-Item -ItemType Directory -Force -Path "$Out\models\seibunka" | Out-Null
@@ -155,19 +149,15 @@ if (-not $NoModels) {
     } else {
         Write-Warning "kana-kanji table missing: 正文化 off in the package"
     }
-    if ($HasLlama -and (Test-Path $gguf)) {
-        New-Item -ItemType Directory -Force -Path "$Out\models\lfm" | Out-Null
-        Copy-Item $gguf "$Out\models\lfm\"
-        $lic = Join-Path $M "lfm\LICENSE"
-        if (Test-Path $lic) {
-            Copy-Item $lic "$Out\models\lfm\LICENSE"
-            Copy-Item $lic "$Out\licenses\LFM_Open_License_v1.0.txt"
-        }
-    }
 }
+Remove-Item -Force -ErrorAction SilentlyContinue @(
+    "$Out\licenses\llm-jp-3-150m.NOTICE.txt", "$Out\licenses\Apache-2.0.txt",
+    "$Out\licenses\llama_cpp_ggml.LICENSE.txt", "$Out\licenses\LFM_Open_License_v1.0.txt",
+    "$Out\licenses\libgomp.NOTICE.txt", "$Out\licenses\GPL-3.0.txt",
+    "$Out\licenses\GCC_RUNTIME_LIBRARY_EXCEPTION-3.1.txt")
 
 # Benchmark app (suite UI + Zipformer) + embeddable CPython runtime.
-# CC BY-NC suite samples are excluded; OpenVINO EP stays opt-in (unset).
+# CC BY-NC suite samples are excluded. The bench uses the CPU engine.
 & "$PSScriptRoot\pack_bench_runtime.ps1" -Out $Out -Offline:$Offline
 
 # Encoder optimized once by the shipped onnxruntime (same outputs, engine start

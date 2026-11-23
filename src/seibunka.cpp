@@ -327,7 +327,7 @@ std::string SeibunkaEditsJson(const SeibunkaOutput& o) {
   return "{\"applied\":" + list(o.applied) + ",\"suggestions\":" + list(o.suggestions) + "}";
 }
 
-SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm) {
+SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm, bool remember) {
   SeibunkaOutput out;
   std::string text8 = p_.fillers ? RemoveFillers(input) : input;
   if (dict_ && dict_->Loaded() && lm && lm->Loaded() && !text8.empty()) {
@@ -526,7 +526,7 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm) {
     text8 = U32ToUtf8(text);
   }
   out.text = text8;
-  if (p_.window > 0) {
+  if (remember && p_.window > 0) {
     window_.push_back(text8);
     while (window_.size() > static_cast<size_t>(p_.window)) window_.pop_front();
   }

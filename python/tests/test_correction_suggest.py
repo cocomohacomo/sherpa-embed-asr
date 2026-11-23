@@ -28,12 +28,35 @@ WAV = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs/
 LFM = REPO / "models/lfm/LFM2.5-230M-ja-Q8_0.gguf"
 
 
+def _built_with_llama() -> bool:
+    """Native build opted into llama.cpp (WITH_LLAMA=ON and a valid root)."""
+    for d in ("build", "build-dist"):
+        cache = REPO / d / "CMakeCache.txt"
+        if not cache.is_file():
+            continue
+        with_llama = False
+        root = ""
+        for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("SHERPA_EMBED_ASR_WITH_LLAMA:"):
+                with_llama = line.split("=", 1)[1].strip().upper() in ("ON", "1", "TRUE")
+            elif line.startswith("LLAMA_CPP_ROOT:PATH="):
+                root = line.split("=", 1)[1].strip()
+        if with_llama and root:
+            return True
+    return False
+
+
 @unittest.skipUnless(library() is not None and has_sherpa() and ASR.is_file(),
                      "native build with sherpa-onnx and the JA models required")
 class CorrectionSuggestTests(unittest.TestCase):
     def test_choice_correction_events(self) -> None:
-        """Light context correction (default): n-gram + session term graph, re-decode, choice."""
+        """Default context correction (correction_lm unset): the character n-gram."""
         st = self._correction_events("")
+        self.assertEqual(st["correction_scorer"], "ngram")
+
+    def test_choice_correction_events_light(self) -> None:
+        """Light context correction (correction_lm=ngram): n-gram + session term graph, re-decode, choice."""
+        st = self._correction_events("correction_lm=ngram;")
         self.assertEqual(st["correction_scorer"], "ngram")
 
     def test_correction_on_the_engines_beam_recognizer(self) -> None:
@@ -45,17 +68,15 @@ class CorrectionSuggestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             terms = Path(d) / "terms.json"
             terms.write_text(json.dumps([{"term": "気象庁"}, {"term": "落雪"}], ensure_ascii=False), encoding="utf-8")
-            st = self._correction_events(f"dictionary={terms};parallel_workers=2;")
+            st = self._correction_events(f"correction_lm=ngram;dictionary={terms};parallel_workers=2;")
             self.assertEqual(st["correction_scorer"], "ngram")
-            off = self._correction_events(f"dictionary={terms};correction_share_asr=0;")
+            off = self._correction_events(f"correction_lm=ngram;dictionary={terms};correction_share_asr=0;")
             self.assertEqual(off["correction_scorer"], "ngram")
 
     def test_choice_correction_events_lfm(self) -> None:
-        """Context correction with in-process LFM (correction_lm=lfm)."""
-        if not LFM.is_file():
-            self.skipTest("models/lfm/LFM2.5-230M-ja-Q8_0.gguf missing (scripts/prune_lfm_vocab.py)")
+        """Retired in-process LLM: correction_lm=lfm falls back to n-gram."""
         st = self._correction_events("correction_lm=lfm;")
-        self.assertEqual(st["correction_scorer"], "lfm")
+        self.assertEqual(st["correction_scorer"], "ngram")
 
     def _correction_events(self, extra: str) -> dict:
         import json
@@ -123,7 +144,7 @@ class CorrectionSuggestTests(unittest.TestCase):
         finally:
             lib.asr_engine_destroy(h)
 
-    @unittest.skipUnless(os.name == "posix", "POSIX launcher for fake_llama_server.py")
+    @unittest.skip("in-process polish retired; use llm_context (docs/LLM_INTERFACE.md)")
     def test_polish_runs_on_the_shared_worker(self) -> None:
         import test_refactor_r1 as t
         from sherpa_embed_asr.audio_io import read_wav

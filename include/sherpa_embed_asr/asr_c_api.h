@@ -31,10 +31,9 @@ typedef enum AsrEventType {
   ASR_EVENT_PARTIAL = 1,
   ASR_EVENT_FINAL = 2,
   ASR_EVENT_SPEAKER = 3,   /* anonymous spk_N (unbounded online) */
-  ASR_EVENT_POLISHED = 4,  /* Phase 4: LLM async (keba/filler/normalize/summary).
-                              text = result, raw_text = input. On failure an
-                              ASR_EVENT_ERROR ("polish_failed: ...") comes
-                              first and text is the unchanged input. */
+  ASR_EVENT_POLISHED = 4,  /* Reserved. In-process polish is retired; hosts use
+                              LLM-Context (ASR_EVENT_LLM_CONTEXT). Number kept
+                              for ABI stability; the engine no longer emits it. */
   ASR_EVENT_METRICS = 5,
   ASR_EVENT_ERROR = 6,
   ASR_EVENT_TURN = 7,      /* suite TurnEvent: opened|updated|closed */
@@ -96,8 +95,9 @@ typedef enum AsrPolishLevel {
 
 /**
  * Engine configuration. Paths are UTF-8. Zero/empty fields use defaults.
- * provider default: "cpu" (product path). "openvino:<cfg>" is opt-in;
- * on OpenVINO init failure the engine falls back to "cpu".
+ * provider default: "cpu" (the only product path). Other values,
+ * including "openvino:<cfg>", fail init. The fields stay so the
+ * struct layout does not move.
  */
 typedef struct AsrConfig {
   const char* model_dir;          /* JA Zipformer directory */
@@ -106,8 +106,8 @@ typedef struct AsrConfig {
   const char* encoder_path;       /* optional; else INT8 under model_dir */
   const char* decoder_path;
   const char* joiner_path;
-  const char* provider;           /* "cpu" (default) or "openvino:<cfg>" */
-  const char* openvino_config;    /* optional OV key=value file */
+  const char* provider;           /* "cpu" (only product value) */
+  const char* openvino_config;    /* ignored; kept for struct layout */
   int32_t sample_rate;            /* default 16000 */
   int32_t num_threads_asr;        /* 1..2 recommended */
   int32_t enable_diarization;     /* embedding diarizer (see create_ex) */
@@ -199,8 +199,7 @@ typedef void (*AsrEventCallback)(const AsrEvent* event, void* user_data);
 
 typedef struct AsrEngine AsrEngine;
 
-/** Fill config with product defaults (CPU provider, JA, RTF warn 1.2).
- *  OpenVINO is opt-in: set provider = "openvino:<config file>". */
+/** Fill config with product defaults (CPU provider, JA, RTF warn 1.2). */
 ASR_API void asr_config_init_defaults(AsrConfig* config);
 
 /**
@@ -467,11 +466,10 @@ ASR_API int asr_engine_speakers_json(const AsrEngine* engine, char* out, int32_t
  * "term", "term:score" or "term<TAB>score" (score default hotwords_score,
  * less for short terms); replaces the previous live list ("" clears). They
  * apply to finals decoded from now on and to the correction re-decode; the
- * dictionary's terms stay. The first call on an engine without dictionary
- * hotwords makes a beam-search recognizer in the background (greedy search
- * cannot use hotwords): until it is ready (asr_engine_hotwords_json
- * "pending"), finals decode as before. Returns the number of terms the model
- * can spell (the others are listed as "rejected"), or -1.
+ * dictionary's terms stay. The recognizer is beam search from Init, so a new
+ * list is used on the next decode with no rebuild wait ("pending" stays
+ * false). Returns the number of terms the model can spell (the others are
+ * listed as "rejected"), or -1.
  */
 ASR_API int asr_engine_set_hotwords(AsrEngine* engine, const char* terms);
 /** {"terms":[..],"rejected":[..],"active":bool,"pending":bool,"dictionary":bool};
@@ -565,11 +563,26 @@ ASR_API int asr_text_mask_probs(AsrText* text, const char* left, const char* opt
                                 int32_t out_len);
 ASR_API void asr_text_reset(AsrText* text);
 
-/* Phase 4: async LLM polish (llama-server). Never blocks push_pcm. */
-ASR_API int asr_polish_available(void);
+/* Retired polish ABI (always unavailable / no-op). Use llm_context instead. */
+ASR_API int asr_polish_available(void); /* always 0 */
 ASR_API int asr_polish_request(AsrEngine* engine,
                                AsrPolishLevel level,
-                               const char* text);
+                               const char* text); /* always -1 */
+
+/* User settings pack SEASET01 (docs/SETTINGS_PACK.md): dictionary, hotwords,
+ * homophone evidence, speakers, voiceprints (plain OEDSTOR2), options dump.
+ * flags: ASR_SETTINGS_* bitmask; 0 = all. Returns 0 or -1 (last_error). */
+enum {
+  ASR_SETTINGS_OPTIONS = 1,
+  ASR_SETTINGS_DICTIONARY = 2,
+  ASR_SETTINGS_HOTWORDS = 4,
+  ASR_SETTINGS_HOMOPHONE = 8,
+  ASR_SETTINGS_SPEAKERS = 16,
+  ASR_SETTINGS_VOICEPRINTS = 32,
+  ASR_SETTINGS_ALL = 63
+};
+ASR_API int asr_engine_export_settings(AsrEngine* engine, const char* path, int32_t flags);
+ASR_API int asr_engine_import_settings(AsrEngine* engine, const char* path, int32_t flags);
 
 #ifdef __cplusplus
 } /* extern "C" */

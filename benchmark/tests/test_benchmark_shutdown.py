@@ -14,7 +14,13 @@ import pytest
 
 import test_benchmark as fake
 from whisper_diarization_suite.benchmark import engine as engine_module
-from whisper_diarization_suite.benchmark.engine import BusyError, EngineHost, exit_if_not_released
+from whisper_diarization_suite.benchmark.engine import (
+    BusyError,
+    EngineHost,
+    exit_if_not_released,
+    suggest_from_rows,
+)
+from whisper_diarization_suite.types import TranscriptSegment
 
 
 class _BlockingPipeline(fake._FakePipeline):
@@ -188,3 +194,72 @@ def test_state_releases_lock_before_voiceprint_query() -> None:
         release.set()
         waiter.join(2.0)
         host.close()
+
+
+def test_suggest_from_rows_ranks_without_the_engine() -> None:
+    """One row per speaker: unknown before a confident identification, short and user-named rows omitted."""
+    rows = [
+        TranscriptSegment(0.0, 0.4, "短い", speaker="spk_0", speaker_status="unknown"),
+        TranscriptSegment(
+            1.0, 5.0, "未知", speaker="spk_0", engine_speaker="spk_0",
+            speaker_status="unknown", speaker_confidence=0.2,
+        ),
+        TranscriptSegment(
+            6.0, 10.0, "確認", speaker="佐藤", engine_speaker="spk_1",
+            speaker_status="identified", speaker_confidence=0.9, speaker_name="佐藤",
+        ),
+        TranscriptSegment(
+            11.0, 14.0, "手で付けた", speaker="鈴木", speaker_by="user",
+        ),
+    ]
+    got = suggest_from_rows(rows)
+    assert [row["speaker"] for row in got] == ["spk_0", "佐藤"]
+    assert got[0]["why"] == "new_voice"
+    assert got[1]["why"] == "check_identification"
+    assert got[0]["t0"] == pytest.approx(1.0)
+    assert got[0]["score"] > got[1]["score"]
+
+
+def test_running_file_does_not_read_voiceprint_from_the_engine() -> None:
+    """The transcript poll must not take the finalizer lock while a file runs."""
+    calls: list[bool] = []
+
+    class _Recording(fake._FakePipeline):
+        def voiceprint_state(self, *, read_engine: bool = True) -> dict:  # noqa: ANN401
+            calls.append(read_engine)
+            return {
+                "enabled": True,
+                "available": True,
+                "profiles": [{"id": "sato", "name": "佐藤"}],
+                "suggestions": [{"t0": 9.0, "speaker": "from-engine"}],
+            }
+
+    host = EngineHost(
+        pipeline_factory=lambda device: _Recording(device),
+        system_info=fake._system,
+        idle_stop_seconds=float("inf"),
+    )
+    host._pipeline = _Recording()
+    host._pipeline.ready = True
+    host._voiceprint_profiles = [{"id": "cached", "name": "キャッシュ"}]
+    job = engine_module._FileJob(name="dialogue.wav")
+    job.segments = [
+        TranscriptSegment(
+            0.0, 3.0, "こんにちは", speaker="spk_0", engine_speaker="spk_0",
+            speaker_status="unknown", speaker_confidence=0.1,
+        ),
+    ]
+    host._file = job
+    running = host.state()
+    vp = running["engine"]["voiceprint_state"]
+    assert calls == [False]
+    assert vp["profiles"] == [{"id": "cached", "name": "キャッシュ"}]
+    assert vp["suggestions"][0]["speaker"] == "spk_0"
+    assert vp["suggestions"][0]["why"] == "new_voice"
+
+    host._file = None
+    idle = host.state()
+    assert calls[-1] is True
+    assert host._voiceprint_profiles == [{"id": "sato", "name": "佐藤"}]
+    assert idle["engine"]["voiceprint_state"]["suggestions"] == []
+    host.close()

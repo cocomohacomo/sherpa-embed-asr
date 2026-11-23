@@ -1,11 +1,12 @@
 # 実機テスト指示（Cursor エージェント用、Windows 実機）
 
 この文書は、Cursor のエージェントが Windows 実機（目標機: i5-10310U 相当、`D:\DX\sherpa-embed-asr`）で上から順に実行するための指示です。
-対象は 2026-11-10 の変更です。
+対象は 0.19.0（2026-11-21）です。
 
-- 句読点の BiGRU 混合（[PUNCT_NN.md](PUNCT_NN.md)）
-- 正文化の文字 n-gram 化（[SEIBUNKA_TINY.md](SEIBUNKA_TINY.md)）
-- ベンチのテキスト処理 UI と配布パッケージ
+- 文脈補正の採点が既定で LLM（llm-jp-3-150m、Apache-2.0。llama.cpp を同梱、[LFM_ALTERNATIVES.md](LFM_ALTERNATIVES.md) §4）
+- テキスト処理の 2 段化: 正文を先に出し、文脈補正はそのあとに行う（[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）
+- 実機計測の ASR RTF を「最後の確定まで」に変更（テキスト処理の待ちは `flush_rtf` に分けた）
+- 声紋ストアの保存失敗に Windows / CNG のエラー番号を付けた（前回 2026-11-21 の SecureStore 失敗の調査用）
 
 ## エージェントへの約束事
 
@@ -37,7 +38,8 @@ New-Item -ItemType Directory -Force benchmark_out\real_machine\logs | Out-Null
 | Python 3.11 | `C:\py311\python.exe --version`（無ければ `python --version`） | 3.11.x |
 | curl | `curl.exe --version` | 表示される |
 | sherpa-onnx C API | `$env:SHERPA_ONNX_ROOT`、または `build\CMakeCache.txt` の `SHERPA_ONNX_ROOT` | `include\sherpa-onnx\c-api\c-api.h` がある |
-| llama.cpp（任意） | `$env:LLAMA_CPP_ROOT` | 無ければ LFM の項目は「スキップ」でよい |
+| llama.cpp | `.cache\llama_sdk\include\llama.h`（無ければ手順 1 で作る） | ある |
+| gguf / numpy（LLM の変換用） | `& $PY -c "import gguf, numpy"` | エラーにならない（無ければ `& $PY -m pip install gguf numpy`） |
 
 以下、`$PY` は使う Python（例: `$PY = "C:\py311\python.exe"`）。
 
@@ -46,22 +48,28 @@ New-Item -ItemType Directory -Force benchmark_out\real_machine\logs | Out-Null
 ```powershell
 .\scripts\windows\fetch_models.ps1
 & $PY scripts\fetch_text_assets.py --only seibunka      # かな漢字表（正文化に必須、約 10 MB）
-# llama.cpp があるときだけ:
-# & $PY scripts\fetch_text_assets.py --only lfm
+& $PY scripts\fetch_text_assets.py --only llm           # llm-jp-3-150m を取得して GGUF に変換（約 300 MB 取得、ネットワークが必要）
+.\scripts\windows\build_llama_sdk.ps1                    # llama.cpp b11998 をソースからビルド（.cache\llama_sdk、初回 10 分前後）
 ```
 
 確認: `models\seibunka\kana_kanji.tsv` と `NOTICE` がある。
+`models\llm\llm-jp-3-150m-Q8_0.gguf` が 164,256,704 bytes。`.cache\llama_sdk\bin\llama.dll` がある。
 `configs\seibunka_ngram.bin`（3.6 MB）、`configs\seibunka_keep.tsv`、`configs\punct_ja_gru.bin`（0.8 MB）はリポジトリに入っている。
 
 ## 2. ビルド
 
 ```powershell
-cmake -S . -B build -A x64            # llama.cpp があれば -DLLAMA_CPP_ROOT=$env:LLAMA_CPP_ROOT を付ける
+cmake -S . -B build -A x64 "-DLLAMA_CPP_ROOT=$PWD\.cache\llama_sdk"
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
 期待: ビルド成功、`ctest` 全件成功（C++ 単体テスト。語境界・かな慣用表のテストを含む）。
+
+- `llama.dll` と `ggml*.dll` が `build\Release` に無ければ、`.cache\llama_sdk\bin` からコピーする（無いと LLM が読めず n-gram で動く）。
+- SecureStore（声紋の暗号化ストア）が失敗したら、ログの `SaveSecureStore failed: ...` の行をそのまま報告に書く。
+  末尾の `(Windows error N / 0x...)` または `(... NTSTATUS 0x...)` が原因の手がかり。
+  あわせて、`whoami`、`$env:TEMP`、`Test-Path $env:APPDATA\Microsoft\Protect` の結果も書く（DPAPI はユーザーのプロファイルの鍵を使う）。
 
 **ビルドに失敗したら手順 4〜9 は意味を持たない**（古い DLL のまま動き、正文化や新しい句読点のオプションが
 `unknown options ignored` で無視される）。その場合は手順 3・5 だけ実行し、残りは「ビルド失敗のため未実施」と書いて報告する。
@@ -83,6 +91,19 @@ cd ..
 ```
 
 - 期待: 失敗 0。スキップは Linux 専用（配布物・`cc`・`pkg-config` の例）だけ。
+- **`Windows fatal exception: access violation` で止まったとき**（前回 2026-11-21、`pipeline\engine.py` の
+  `sherpa_onnx.VoiceActivityDetector` 作成で発生。11-11 の実行では通っていた）は、次を実行して出力を報告に書く。
+
+  ```powershell
+  & $PY -c "import sherpa_onnx, onnxruntime, sys; print(sherpa_onnx.__version__, sherpa_onnx.__file__); print(onnxruntime.__version__, onnxruntime.__file__); print(sys.version)" 2>&1
+  & $PY -m pip list 2>&1 | Select-String -Pattern "sherpa|onnx|harness|numpy"
+  & $PY -X faulthandler -m pytest -q tests\test_diagnostics.py -x 2>&1 | Select-Object -Last 40
+  ```
+
+  - `asr_sherpa_lfm_harness` が editable で入っていると、別版の `sherpa_onnx` / `onnxruntime` の DLL が先に読まれることがある。
+    その場合は、仮想環境を作り直して確かめる（ユーザーの環境は変えない）:
+    `& $PY -m venv C:\tmp\sea_venv; C:\tmp\sea_venv\Scripts\python.exe -m pip install -e .\python pytest` のあと、
+    `C:\tmp\sea_venv\Scripts\python.exe -m pytest -q tests -rs` を実行し、両方の結果を書く。
 - 今回の変更に直接関係するテスト（スキップされていないことも確認する）:
   - `test_punct_nn_seibunka_tiny`: BiGRU 句読点と n-gram の、Python と C++ の一致
   - `test_seibunka_native`: 正文化が既定で n-gram を使い、確定ごとに正文を出す
@@ -102,29 +123,36 @@ cd ..
 ## 6. 実機計測（速度・メモリ・テキスト処理）
 
 ```powershell
-& $PY benchmark\real_machine_check.py --out benchmark_out\real_machine 2>&1 | Tee-Object benchmark_out\real_machine\logs\6_measure.log
+& $PY benchmark\real_machine_check.py --cases base,default,nocorr,diar --out benchmark_out\real_machine 2>&1 | Tee-Object benchmark_out\real_machine\logs\6_measure.log
 ```
 
-- モデル同梱の発話 5 本を 3 回つないだ約 150 秒の音声を、4 つの設定でそれぞれ別プロセスで処理する。
+- モデル同梱の発話 5 本を 3 回つないだ約 160 秒の音声を、4 つの設定でそれぞれ別プロセスで処理する。
+- ASR RTF は「音声を流し始めてから最後の確定まで」。`flush_rtf`（Flush が返るまで。テキスト処理の完了を待つ）も `.json` にあるので報告に書く。
+  前回（0.18.0）は Flush までを ASR RTF としていたので、文脈補正の待ちが入って default が base の 1.22 倍に見えていた。
 - 結果は `benchmark_out\real_machine\real_machine_check.md` と `.json` に出る。
 
 | ケース | 内容 | 合格の目安（目標機） |
 |---|---|---|
 | base | 正文化・文脈補正なし、従来の句読点 | ASR RTF ≤ 0.15 |
-| default | 製品既定＝フルスペック（正文化＝文字 n-gram＋BiGRU、文脈補正＝軽量版＋会議の語、句読点＝混合） | ASR RTF が base の 1.1 倍以内。正文化の件数＝確定数。テキスト CPU RTF ≤ 0.05。最大メモリが base ＋ 300 MB 以内（聞き直しが起きると認識器 約 250 MB が増える）。文脈補正の欄が `ngram` |
-| lfm | 正文化・文脈補正とも LFM | llama.cpp が無ければ「スキップ」で合格。ある場合はテキスト CPU RTF ≤ 1.5（開発機 0.18） |
+| default | 製品既定＝フルスペック（正文化＝文字 n-gram＋BiGRU、文脈補正＝LLM（llm-jp-3-150m）＋会議の語、句読点＝混合） | ASR RTF が base の 1.1 倍以内。正文化の件数＝確定数。文脈補正の欄が `llm`。テキスト CPU RTF ≤ 0.3。`text_latency_max_sec` ≤ 5（確定から正文まで）。最大メモリが base ＋ 900 MB 以内（LLM 約 400 MB と聞き直しの認識器 約 250 MB） |
+| nocorr | 既定から文脈補正だけを外す | テキスト CPU RTF ≤ 0.01、`text_latency_max_sec` ≤ 1 |
 | diar | 既定 ＋ 話者分離 | ASR RTF ≤ 0.2 |
 
-開発機（4 コアのクラウド VM、目標機の約 4.3 倍速）での値は次のとおり。目標機では RTF が 4〜5 倍になる見込み。
+開発機（クラウド VM を 2 コアに制限、`taskset -c 0,1`）での 0.19.0 の値は次のとおり。
 
-| ケース | 読み込み 秒 | ASR RTF | 最大メモリ | テキスト CPU RTF |
-|---|---|---|---|---|
-| base | 1.11 | 0.009 | 483 MB | 0 |
-| default | 1.33 | 0.009 | 505 MB | 0.000 |
-| lfm | 1.13 | 0.191 | 1244 MB | 0.183 |
-| diar | 1.22 | 0.018 | 584 MB | 0.000 |
+| ケース | 読み込み 秒 | ASR RTF | flush_rtf | 最大メモリ | テキスト CPU RTF | text_latency_max |
+|---|---|---|---|---|---|---|
+| base | 1.46 | 0.026 | 0.027 | 458 MB | 0 | 0 |
+| default | 1.55 | 0.027 | 0.094 | 1153 MB | 0.067 | 2.95 s |
+| nocorr | 1.62 | 0.029 | 0.032 | 478 MB | 0 | 3.41 s |
+| diar | — | 0.045 | 0.110 | 1245 MB | 0.071 | 7.85 s |
 
-- 読み込み秒は r3 の実機で 18〜20 秒だった。今回の版で認識器の二重読み込みをなくしたので、短くなるはず（開発機 2.5 秒 → 1.1 秒）。値を報告に書く。
+- 前回の目標機（0.18.0、文脈補正＝n-gram）: base 0.101、default 0.123（Flush まで）、text CPU RTF 0.084、`text_latency_max` 16.7 秒。
+  正文が文脈補正の後ろに並んでいたのが遅延の原因で、0.19.0 で正文を先に出すようにした（開発機 2 コアで 10.4 秒 → 2.95 秒）。
+- `nocorr` の正文化そのものは 1 件 1 ms 前後（テキスト CPU RTF 0）。開発機の遅延 3.4 秒は、2 コアに制限して
+  ASR（実時間の 30 倍以上の速さで流している）と CPU を取り合っているためと見ている（前回の目標機 8 スレッドでは 0.14 秒）。
+
+- 読み込み秒は前回の実機で 8.6〜9.8 秒（`init_sec.asr` がほぼすべて）、配布物の smoke では 7.3 秒だった。開発機は 1.5 秒前後。値を報告に書く。
   - `.json` の各ケースの `init_sec`（`total` / `asr` / `diarization` / `text`、秒）も表にして報告に書く。
     `asr` は認識器と VAD の作成、`diarization`・`text` はそれと並列に読む話者分離モデルとテキスト処理（開発機: asr 1.20、diarization 0.30、text 0.16〜0.21）。
   - 入力補正（[AUDIO_CONDITIONING.md](AUDIO_CONDITIONING.md)、既定で有効）: `.json` の統計に `audio_speech_dbfs` / `audio_gain_db` / `audio_hum_hz` / `audio_clipped` が出る。
@@ -165,7 +193,7 @@ CI と同じ評価で、ReazonSpeech の連続セッションでの句読点を�
 
 ```powershell
 .\scripts\windows\pack_distro.ps1 2>&1 | Tee-Object benchmark_out\real_machine\logs\8_pack.log
-# llama.cpp があるとき: .\scripts\windows\pack_distro.ps1 -LlamaCppRoot $env:LLAMA_CPP_ROOT
+# LLM（llama.cpp と llm-jp-3-150m）は既定で同梱する。.cache\llama_sdk が無ければ build_llama_sdk.ps1 が自動で作る
 ```
 
 - 期待: `dist\sherpa-embed-asr-<版>-windows-x64.zip` ができる。
@@ -184,7 +212,9 @@ CI と同じ評価で、ReazonSpeech の連続セッションでの句読点を�
    - `configs\punct_ja_gru.bin`
    - `licenses\mozc_dictionary_oss.NOTICE.txt`
    - `licenses\seibunka_ngram.NOTICE.txt`
-   - LFM を入れた場合は、さらに `models\lfm\LFM2.5-230M-ja-Q8_0.gguf` と `licenses\LFM_Open_License_v1.0.txt`
+   - `bin\llama.dll`、`bin\ggml*.dll`、`models\llm\llm-jp-3-150m-Q8_0.gguf`（164,256,704 bytes）
+   - `licenses\Apache-2.0.txt`、`licenses\llm-jp-3-150m.NOTICE.txt`、`licenses\llama_cpp_ggml.LICENSE.txt`
+   - `models\lfm` が**無い**こと（LFM は `-WithLfm` のときだけ）
 
 ## 9. ベンチ UI（エージェントは起動と API 確認、画面はユーザーに依頼）
 
@@ -197,15 +227,15 @@ curl.exe -s -H "X-WDS-Request: 1" http://127.0.0.1:8765/api/state | & $PY -c "im
 
 - 期待:
   - `engine_kind: native`
-  - `textproc.seibunka: True`、`seibunka_scorer: ngram`
+  - `textproc.seibunka: True`、`seibunka_scorer: ngram+ranker`、`correction_scorer: llm`
   - `text_options_switchable: True`
 - ユーザーに、ブラウザで次を確認してもらい、結果を報告に書く。
   1. 「環境」タブ → テキスト処理: 「動作中: 正文化（文字 n-gram）」と表示される。チェックの切り替えでエンジンを読み直す。
   2. ファイルタブ: WAV を文字起こしして「正文／原文」を切り替えられる。コピー・TXT 保存・SRT 保存ができる。
   3. リアルタイムタブ: マイクで話し、確定に正文が反映される。
   4. 文脈補正にチェックを入れたとき:
-     - llama.cpp 無しの配布物では「使えません」と表示され、正文化はそのまま動く。
-     - llama.cpp 有りの配布物では動作中になる。
+     - 「動作中: 文脈補正（LLM: llm-jp-3-150m）」と表示される。
+     - 確定の正文が先に出て、補正が採られた確定だけ、少しあとで文が置き換わる。
 
 ## 報告テンプレート（`docs\real_machine\RESULT_<yyyymmdd>_<PC名>.md`）
 
@@ -213,7 +243,7 @@ curl.exe -s -H "X-WDS-Request: 1" http://127.0.0.1:8765/api/state | & $PY -c "im
 # 実機テスト結果 <日付> <PC名>
 - CPU / コア / RAM / OS:
 - コミット: <git log -1 --oneline>
-- llama.cpp: あり / なし
+- llama.cpp: .cache\llama_sdk（llama.dll あり / なし）
 
 | 手順 | 結果 | 備考（失敗時はエラーの要点とログのパス） |
 |---|---|---|
@@ -223,7 +253,7 @@ curl.exe -s -H "X-WDS-Request: 1" http://127.0.0.1:8765/api/state | & $PY -c "im
 | 5 ベンチテスト | 成功 n / 失敗 n | |
 | 6 実機計測 | 表を貼る | 合格の目安との比較 |
 | 7 句読点ゲート | OK / NG / 未実施 | 「。」F1・「、」F1（混合 / 従来） |
-| 8 配布 | OK / NG | zip サイズ、smoke の出力 |
+| 8 配布 | OK / NG | zip サイズ、smoke の出力、`correction_scorer` が `llm` か |
 | 9 UI | OK / NG / ユーザー確認待ち | |
 
 ## 気づいた誤り（正文化・句読点）

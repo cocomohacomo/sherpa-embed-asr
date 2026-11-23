@@ -33,7 +33,7 @@ from .session import PushResult, SessionStatus, StreamingSession
 from .textpost import TermDictionary, punctuate_rule
 from .transcript import TranscriptStore
 
-__version__ = "0.18.0"  # = the library (CMakeLists.txt, pyproject.toml)
+__version__ = "0.19.0"  # = the library (CMakeLists.txt, pyproject.toml)
 
 __all__ = [
     "Transcriber",

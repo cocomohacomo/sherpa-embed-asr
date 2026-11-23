@@ -52,7 +52,7 @@ for _p in (_ROOT / "python", _BENCH):
 CASES = {
     "base": ("configs/asr_default.json", "seibunka=0;correction_suggest=0;punct_nn_model="),
     "default": ("configs/asr_default.json", ""),  # full spec: 正文化 + light correction + session terms
-    "lfm": ("configs/asr_default.json", "seibunka_lm=;correction_lm=lfm"),
+    "llm": ("configs/asr_default.json", "seibunka_lm=;correction_lm=llm"),
     "diar": ("configs/asr_diarization.json", ""),
     "nocorr": ("configs/asr_default.json", "correction_suggest=0"),  # default without the correction re-decode (its cost)
     "diar_noshare": ("configs/asr_diarization.json", "embed_trunk_share=0"),  # diar without the shared trunk
@@ -176,8 +176,15 @@ def run_case(name: str, root: Path, wav: Path | None, repeat: int) -> dict:
     cfg = AsrHarnessConfig.from_json(root / cfg_path).resolve(root)
     cfg.emit_partials = False
     events: list[dict] = []
+    last_final = [0.0]
+
+    def on_event(e: dict) -> None:
+        if e.get("type") == "final":
+            last_final[0] = time.perf_counter()
+        events.append(e)
+
     rss0 = peak_rss_mb()
-    eng = NativeStreamingAsr(cfg, on_event=events.append, root=root, native_options=options)
+    eng = NativeStreamingAsr(cfg, on_event=on_event, root=root, native_options=options)
     t0 = time.perf_counter()
     eng.init()
     load = time.perf_counter() - t0
@@ -204,13 +211,15 @@ def run_case(name: str, root: Path, wav: Path | None, repeat: int) -> dict:
     norms = [e["text"] for e in events if e["type"] == "normalized"]
     warnings = sorted({f'{e.get("text")}: {e.get("warning")}' for e in events
                        if e.get("type") == "metrics" and e.get("warning")})
-    if name == "lfm" and (status.get("seibunka_scorer") != "lfm" or status.get("correction_scorer") != "lfm"):
-        return {"case": name, "ok": None, "skipped": "LFM scorer unavailable (llama.cpp / models/lfm)",
+    if name == "llm" and (status.get("seibunka_scorer") != "llm" or status.get("correction_scorer") != "llm"):
+        return {"case": name, "ok": None, "skipped": "LLM scorer unavailable (llama.cpp / models/llm)",
                 "warnings": warnings}
     return {
         "case": name, "ok": bool(finals), "library": str(lib), "version": version, "options": options,
         "config": cfg_path, "audio_sec": round(audio, 1), "load_sec": round(load, 2),
-        "asr_rtf": round(wall / audio, 3) if audio else None, "text_wait_sec": round(text_wait, 2),
+        # the ASR alone: push → the last final (flush also waits for the text worker)
+        "asr_rtf": round((max(last_final[0], t1) - t1) / audio, 3) if audio else None,
+        "flush_rtf": round(wall / audio, 3) if audio else None, "text_wait_sec": round(text_wait, 2),
         "peak_rss_mb": round(peak_rss_mb(), 0), "rss_before_mb": round(rss0, 0),
         "seibunka": status.get("seibunka"), "seibunka_scorer": status.get("seibunka_scorer"),
         "correction": status.get("correction"), "correction_scorer": status.get("correction_scorer"),

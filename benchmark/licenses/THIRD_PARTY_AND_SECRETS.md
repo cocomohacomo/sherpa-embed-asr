@@ -52,3 +52,11 @@ Do **not** silently rebundle these without notices. Suite `pack_embed.py` writes
 | `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` | MIT (© CNRS) | Overlap / aizuchi; see `pyannote_segmentation3.LICENSE.txt` |
 | `configs/punct_ja_cv.tsv` | CC0-1.0 | Count table derived from Common Voice ja sentences (CC0), evaluation rows excluded |
 
+
+## 0.19.0: the LLM of the context correction
+
+| Asset | License | Notes |
+|-------|---------|-------|
+| `models/llm/llm-jp-3-150m-Q8_0.gguf` | Apache-2.0 (LLM-jp, NII) | GGUF Q8_0 built by `scripts/convert_llmjp_gguf.py` from llm-jp/llm-jp-3-150m; `llm-jp-3-150m.NOTICE.txt`, `Apache-2.0.txt` |
+| llama.cpp / ggml (`libllama`, `libggml*`) | MIT | `llama_cpp_ggml.LICENSE.txt` |
+| libgomp (`lib/libgomp.so.1`, Linux, with ggml) | GPL-3.0 + GCC Runtime Library Exception 3.1 | `libgomp.NOTICE.txt`, `GCC_RUNTIME_LIBRARY_EXCEPTION-3.1.txt` |

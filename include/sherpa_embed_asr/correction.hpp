@@ -37,7 +37,6 @@
 #include <vector>
 
 #include "sherpa_embed_asr/decoded.hpp"
-#include "sherpa_embed_asr/lfm_scorer.hpp"
 #include "sherpa_embed_asr/ngram_scorer.hpp"
 #include "sherpa_embed_asr/homophone.hpp"
 #include "sherpa_embed_asr/seibunka.hpp"
@@ -148,6 +147,7 @@ struct CorrectionJob {
   double session_t0 = 0.0, session_t1 = 0.0; /* transcript key */
   /* backlog: the correction stage is skipped (audio / tokens freed), 正文化 still runs */
   bool degraded = false;
+  std::string asr_text;          /* the ASR's own text (the NORMALIZED original) */
   std::chrono::steady_clock::time_point queued{}; /* Final -> NORMALIZED latency */
 };
 
@@ -159,6 +159,7 @@ struct CorrectionResult {
   std::string options_json;
   double t0_unix = 0.0, t1_unix = 0.0, session_t0 = 0.0, session_t1 = 0.0;
   bool normalized = false; /* 正文化 of the final (ASR_EVENT_NORMALIZED), not a correction */
+  bool update = false;     /* a second NORMALIZED of a final: its 正文 after an applied correction */
 };
 
 struct CorrectionHooks {
@@ -206,11 +207,13 @@ class CorrectionRuntime {
   const std::string& SeibunkaWarning() const { return seibunka_warning_; }
   /** Why the correction stage is off although asked for (no LFM / llama.cpp). */
   const std::string& CorrectionWarning() const { return correction_warning_; }
-  /** "ngram" (light) / "lfm" ("" when the correction is off). */
-  const char* CorrectionScorer() const { return !p_.correction ? "" : p_.light ? "ngram" : "lfm"; }
-  /** "ngram" / "lfm" ("" when 正文化 is off). */
+  /** Why the LLM scorer did not load and the n-gram took over ("" = it loaded or was not asked). */
+  const std::string& LlmFallback() const { return llm_fallback_; }
+  /** "ngram" ("" when the correction is off). */
+  const char* CorrectionScorer() const { return p_.correction ? "ngram" : ""; }
+  /** "ngram" / "ngram+ranker" ("" when 正文化 is off). */
   const char* SeibunkaScorer() const {
-    return !p_.seibunka ? "" : sb_scorer_ != &ngram_ ? "lfm" : ranker_.Loaded() ? "ngram+ranker" : "ngram";
+    return !p_.seibunka ? "" : ranker_.Loaded() ? "ngram+ranker" : "ngram";
   }
   int64_t Suggested() const { return suggested_; }
   /* the kana-kanji table / character n-gram once loaded (const lookups:
@@ -222,6 +225,10 @@ class CorrectionRuntime {
   /** The user's picks as "reading\tspelling\tnats" lines / add such lines. */
   std::string HomophoneEvidence();
   int32_t AddHomophoneEvidence(const std::string& lines);
+  /** Replace the evidence lines (does not drop finals already in the session). */
+  int32_t ReplaceHomophoneEvidence(const std::string& lines);
+  /** Dictionary hotwords for the re-decode, updated when the host replaces the dictionary. */
+  void SetDictionaryHotwords(std::string lines);
   /** The user's pick: one normalized result per final whose text changed
    *  (the caller emits them); empty + *err for an unknown id. */
   std::vector<CorrectionResult> ChooseHomophone(int64_t choice_id, const std::string& text, std::string* err);
@@ -248,14 +255,19 @@ class CorrectionRuntime {
 
   CorrectionParams p_;
   CorrectionHooks hooks_;
-  LfmScorer scorer_;
   NgramScorer ngram_;
   SeibunkaRanker ranker_;
-  TextScorer* sb_scorer_ = nullptr; /* 正文化: &ngram_ or &scorer_ */
+  TextScorer* sb_scorer_ = nullptr; /* 正文化: &ngram_ */
   std::string correction_warning_;
+  std::string llm_fallback_;
   std::mutex mu_;
   std::condition_variable cv_;
   std::deque<CorrectionJob> queue_;
+  /* the costly stage after 正文化: a final's 正文 goes out first, its correction
+   * follows when the worker has no 正文 to do (an applied one updates the 正文) */
+  std::deque<CorrectionJob> corr_queue_;
+  std::vector<CorrectionResult> ProcessLater(CorrectionJob& job);
+  CorrectionResult Normalize(const CorrectionJob& job, const std::string& text, bool update);
   bool busy_ = false;
   std::atomic<bool> stop_{false};
   std::atomic<int64_t> applied_{0}, suggested_{0}, normalized_{0}, wall_us_{0}, cpu_us_{0};
@@ -274,10 +286,10 @@ class CorrectionRuntime {
   std::string seibunka_warning_;
   std::deque<std::string> terms_; /* most recent last; guarded by mu_ */
   TermGraph graph_;               /* light: session keywords; guarded by mu_ */
-  /* the scorer of detection / choice / comma filter: LFM or the n-gram */
+  /* the scorer of detection / choice / comma filter: the n-gram */
   double LmLogLik(const std::string& text);
   std::vector<double> LmSurprisal(const std::string& text);
-  bool LmLoaded() const { return p_.light ? ngram_.Loaded() : scorer_.Loaded(); }
+  bool LmLoaded() const { return ngram_.Loaded(); }
   /** Kana readings a session term may stand for in a final; false without the
    *  kana-kanji table (正文化 off), when it cannot tell. */
   bool TermReadings(const std::u32string& term, std::vector<std::u32string>* out) const;

@@ -22,16 +22,12 @@ cmake --build build --parallel
 
 Without sherpa-onnx, CMake still builds an ABI shell; `asr_engine_create` returns errors directing you to install sherpa or use the Python harness.
 
-### OpenVINO (opt-in; CPU is product default)
+### OpenVINO
 
-1. Default provider: **`cpu`** (`configs/asr_default.json`).
-2. For OpenVINO EP: rebuild sherpa against Intel OV ORT NuGet, then opt in
-   (`SHERPA_ONNX_OPENVINO=1`, `switch_sherpa_ort.ps1 -Mode OpenVino`).
-   See [SHERPA_OPENVINO.md](SHERPA_OPENVINO.md) and
-   [PHASE6_OPENVINO_EP.md](PHASE6_OPENVINO_EP.md).
-3. Zipformer may need a **static-T encoder** to avoid dynamic-rank compile
-   failures; provider string must keep the `openvino:config` suffix.
-4. On init failure the harness falls back to `cpu` and sets `fell_back_to_cpu`.
+OpenVINO is not on the product path. `provider` must be `cpu`. A value such as
+`openvino:<config>` fails engine init. The `AsrConfig` fields stay so existing
+hosts keep the same struct layout. Spike notes remain in
+[PHASE6_OPENVINO_EP.md](PHASE6_OPENVINO_EP.md).
 
 Target laptop: Intel i5-10310U / UHD / ~3.8 GB — keep `num_threads_asr` at 1–2.
 Use `configs/asr_low_mem.json` / `asr_config_init_low_mem` / C# `--low-mem` for the
@@ -61,18 +57,13 @@ cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" -DFETCHCONTENT_SOURCE_DIR_
 
 `-DFETCHCONTENT_SOURCE_DIR_KALDI_NATIVE_FBANK=<dir>` (tag v1.23.0) makes the build fully offline.
 
-### Context correction with LFM2.5 (opt-in: llama.cpp in-process)
+### Context correction
 
-The context correction is on by default and needs no llama.cpp: the character
-n-gram and a session keyword graph do the scoring ([LIGHT_CORRECTION.md](LIGHT_CORRECTION.md)).
-`correction_lm=lfm` scores finals with LFM2.5 inside the library instead (no llama-server;
-[LFM_CORRECTION.md](LFM_CORRECTION.md)). It needs llama.cpp's C API at build time:
-
-```bash
-cmake -S . -B build -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" -DLLAMA_CPP_ROOT=/path/to/llama.cpp
-# LLAMA_CPP_ROOT/include/llama.h (+ ggml headers) and LLAMA_CPP_ROOT/lib/libllama.so | llama.lib
-python scripts/prune_lfm_vocab.py models/lfm/LFM2.5-230M-Q8_0.gguf models/lfm/LFM2.5-230M-ja-Q8_0.gguf
-```
+The context correction is on by default and uses the character n-gram plus a
+session keyword graph ([LIGHT_CORRECTION.md](LIGHT_CORRECTION.md)). External
+LLMs use **LLM-Context** only ([LLM_INTERFACE.md](LLM_INTERFACE.md)).
+In-process LFM / llm-jp scoring is not built. `correction_lm=lfm` or `llm`
+keeps the n-gram and warns `correction_llm_retired`.
 
 正文化 (on by default) needs only the kana-kanji table — its scorer is the character n-gram in
 `configs/seibunka_ngram.bin` (no llama.cpp, docs/SEIBUNKA_TINY.md). The table is built once from the
@@ -107,8 +98,7 @@ SHERPA_ONNX_ROOT=<sherpa-onnx> LLAMA_CPP_ROOT=<llama.cpp> ./scripts/pack_distro.
 
 - ライブラリ・CLI・C# バインディングに加え、**モデル一式**（ASR・VAD・話者分離・LFM2.5-230M-ja・かな漢字表）を
   集めて同梱する。足りないモデルは `scripts/fetch_models.sh` / `scripts/fetch_text_assets.py` で取得する。
-- llama.cpp / ggml の共有ライブラリは `lib/` に置く（`$ORIGIN` で解決）。`LLAMA_CPP_ROOT` が無いと文脈補正（LFM）の無い配布物になる
-  （正文化は文字 n-gram で動く。未指定で `.cache/llama_sdk` があればそれを使う）。
+- llama.cpp / ggml / OpenVINO は同梱しない。文脈補正と正文化は文字 n-gram。
 - **`runtime/python/`** に再配置可能な CPython 3.11（python-build-standalone）とベンチマークの依存を入れる。
   展開して `./asr-bench.sh` でブラウザ版が起動する（システムの Python は不要）。`asr-bench-console.sh` はコンソール版。
 - 同梱の認識モデルのエンコーダは、同梱する onnxruntime で 1 回だけ最適化したものに置き換える（`bin/asr_optimize_model`。
@@ -117,9 +107,9 @@ SHERPA_ONNX_ROOT=<sherpa-onnx> LLAMA_CPP_ROOT=<llama.cpp> ./scripts/pack_distro.
 - 検査: OpenSSL のヘッダが無いと止まる（声紋 DB を暗号化して保存できないため。`PACK_ALLOW_NO_CRYPTO=1` で警告にする）。
   `lib/` と `bin/` のすべてで共有ライブラリが解決できること（`ldd` に not found が無いこと）を確かめる。
   実行時に OS から使うのは glibc / libstdc++ と OpenSSL 3 の `libcrypto.so.3`（Ubuntu 22.04 以降・Debian 12 以降・RHEL 9 以降に標準）。
-- オプション: `--no-models`、`--no-runtime`（システムの python3 を使う）、`--no-fetch`（取得しない）、`--with-lfm`、`--out DIR`。
+- オプション: `--no-models`、`--no-runtime`（システムの python3 を使う）、`--no-fetch`（取得しない）、`--out DIR`。
   オフラインのビルドは `PACK_CMAKE_ARGS="-DFETCHCONTENT_SOURCE_DIR_KISSFFT=… -DFETCHCONTENT_SOURCE_DIR_KALDI_NATIVE_FBANK=… -DFETCHCONTENT_SOURCE_DIR_EIGEN=…"`。
 
-Windows: `scripts/windows/pack_distro.ps1`（埋め込み CPython ＋ `.cmd` ランチャー、同じモデル一式、エンコーダの事前最適化。
-LFM を入れるときだけ `-WithLfm -LlamaCppRoot <llama.cpp>`）。Linux からのクロス（`scripts/pack_distro_windows_cross.sh`）は
-埋め込み CPython とエンコーダの事前最適化を含まない（Windows の実行ファイルを動かせないため）。
+Windows: `scripts/windows/pack_distro.ps1`（埋め込み CPython ＋ `.cmd` ランチャー、同じモデル一式、エンコーダの事前最適化）。
+Linux からのクロス（`scripts/pack_distro_windows_cross.sh`）は埋め込み CPython とエンコーダの事前最適化を含まない
+（Windows の実行ファイルを動かせないため）。

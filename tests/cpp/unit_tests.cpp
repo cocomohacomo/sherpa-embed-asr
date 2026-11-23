@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <cstdio>
 #include <string>
@@ -34,6 +35,7 @@
 #include "sherpa_embed_asr/text_scorer.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
+#include "settings_pack.hpp"
 
 using namespace sherpa_embed_asr;
 
@@ -79,6 +81,66 @@ static void TestSplitEmpty() {
   DecodedUtterance w;
   const auto s = SplitByPieces(w, {{0, 100}, {100, 200}}, 16000.0, 0.0);
   CHECK(s.size() == 2 && s[0].text.empty() && s[1].text.empty());
+}
+
+static void TestSettingsPackIo() {
+  const std::string path = "seaset-unit-test.seaset";
+  std::string err;
+  std::vector<SettingsEntry> in = {{"manifest.json", "{}"}, {"hotwords.txt", "term:2"}};
+  CHECK(WriteSettingsPack(path, in, &err));
+  std::vector<SettingsEntry> out;
+  CHECK(ReadSettingsPack(path, &out, &err));
+  CHECK(out.size() == 2);
+  CHECK(out[0].name == "manifest.json" && out[0].data == "{}");
+  CHECK(out[1].name == "hotwords.txt" && out[1].data == "term:2");
+  CHECK(!std::filesystem::exists(path + ".tmp"));
+
+  {
+    std::ifstream f(path, std::ios::binary);
+    std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    bytes.push_back('x');
+    std::ofstream w(path, std::ios::binary | std::ios::trunc);
+    w.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  }
+  CHECK(!ReadSettingsPack(path, &out, &err));
+  CHECK(err.find("trailing") != std::string::npos);
+
+  auto put32 = [](std::string* o, uint32_t v) {
+    for (int i = 0; i < 4; ++i) o->push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+  };
+  auto put16 = [](std::string* o, uint16_t v) {
+    o->push_back(static_cast<char>(v & 0xff));
+    o->push_back(static_cast<char>((v >> 8) & 0xff));
+  };
+  auto put64 = [](std::string* o, uint64_t v) {
+    for (int i = 0; i < 8; ++i) o->push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+  };
+  std::string evil = "SEASET01";
+  put32(&evil, 1);
+  put32(&evil, 1);
+  put16(&evil, 1);
+  evil.push_back('a');
+  put64(&evil, ~uint64_t{0});
+  {
+    std::ofstream w(path, std::ios::binary | std::ios::trunc);
+    w.write(evil.data(), static_cast<std::streamsize>(evil.size()));
+  }
+  CHECK(!ReadSettingsPack(path, &out, &err));
+  CHECK(err.find("truncated") != std::string::npos);
+
+  std::string bomb = "SEASET01";
+  put32(&bomb, 1);
+  put32(&bomb, 0xffffffffu);
+  {
+    std::ofstream w(path, std::ios::binary | std::ios::trunc);
+    w.write(bomb.data(), static_cast<std::streamsize>(bomb.size()));
+  }
+  CHECK(!ReadSettingsPack(path, &out, &err));
+  CHECK(err.find("too many") != std::string::npos);
+
+  CHECK(!WriteSettingsPack(path, {{"a.json", "1"}, {"a.json", "2"}}, &err));
+  CHECK(err.find("duplicate") != std::string::npos);
+  std::filesystem::remove(path);
 }
 
 static void TestEmbedCache() {
@@ -531,7 +593,10 @@ static void TestSecureStore() {
     std::fprintf(stderr, "secure store: no crypto backend, skipped\n");
     return;
   }
-  const fs::path dir = fs::temp_directory_path() / ("sea_secure_" + std::to_string(std::rand()));
+  /* Relative ASCII path: SaveSecureStore takes UTF-8, while path::string()
+   * on Windows is the ANSI code page. A temp dir under a non-ASCII user
+   * profile (管理者) is not valid UTF-8, so the store path was not found. */
+  const fs::path dir = fs::path("sea_secure_unit_" + std::to_string(std::rand()));
   fs::create_directories(dir);
   const std::string path = (dir / "voiceprints.oed").string();
   oed::Store st("campplus", "campplus");
@@ -540,7 +605,16 @@ static void TestSecureStore() {
   st.AddUserSample("yamada", emb, 5.0, "enroll", 1.0, "enroll", "山田", "");
   SecureStoreOptions opt;
   std::string err;
-  CHECK(SaveSecureStore(path, opt, st, &err));
+  if (!SaveSecureStore(path, opt, st, &err)) {
+    /* the reason (with the Windows / CNG error code) is the diagnosis; the
+     * checks below would only repeat the failure */
+    std::fprintf(stderr, "%s:%d: SaveSecureStore failed: %s (store %s)\n", __FILE__, __LINE__, err.c_str(),
+                 path.c_str());
+    ++g_fail;
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    return;
+  }
   const std::string disk = Slurp(path);
   CHECK(disk.compare(0, 8, "SEAVPE01") == 0);
   CHECK(disk.find("yamada") == std::string::npos && disk.find("山田") == std::string::npos);
@@ -551,6 +625,7 @@ static void TestSecureStore() {
 #endif
   oed::Store back;
   CHECK(LoadSecureStore(path, opt, &back, &err) == StoreLoad::kLoaded);
+  if (!err.empty()) std::fprintf(stderr, "secure store load: %s\n", err.c_str());
   CHECK(back.Profiles().size() == 1 && back.Profiles()[0].name == "山田");
   /* a fresh key and nonce per save: same content, different bytes */
   CHECK(SaveSecureStore(path, opt, st, &err));
@@ -694,6 +769,7 @@ int main() {
   TestSplitTwoPieces();
   TestSplitShiftMovesBoundaryChar();
   TestSplitEmpty();
+  TestSettingsPackIo();
   TestEmbedCache();
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);

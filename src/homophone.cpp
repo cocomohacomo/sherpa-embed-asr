@@ -188,6 +188,12 @@ std::string HomophoneSession::AddFinal(int64_t final_id, const SeibunkaOutput& n
   return U32ToUtf8(texts_[final_id]);
 }
 
+void HomophoneSession::Forget(int64_t final_id) {
+  items_.erase(std::remove_if(items_.begin(), items_.end(), [&](const Item& i) { return i.final_id == final_id; }),
+               items_.end());
+  texts_.erase(final_id);
+}
+
 std::vector<HomophoneUpdate> HomophoneSession::Choose(int64_t choice_id, const std::string& text, std::string* err) {
   std::vector<HomophoneUpdate> out;
   const auto pos = std::find_if(items_.begin(), items_.end(), [&](const Item& i) { return i.id == choice_id; });

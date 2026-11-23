@@ -70,36 +70,6 @@ if not _NATIVE:
     except Exception:  # noqa: BLE001 — never block startup on diagnostics
         pass
 
-# Sherpa OpenVINO ORT is opt-in (SHERPA_ONNX_OPENVINO=1). Default is CPU ORT.
-# Do not preload pip OpenVINO *before* NuGet OV EP — ABI mismatch shows a
-# Windows "entry point not found" dialog on onnxruntime_providers_openvino.dll.
-_ov_opt_in = os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
-if _ov_opt_in:
-    try:
-        from sherpa_embed_asr.sherpa_openvino import ensure_sherpa_openvino
-
-        ensure_sherpa_openvino()
-    except Exception:  # noqa: BLE001 — optional until rebuild lands
-        pass
-else:
-    # Suite diagnostics / host_info: ASCII preload of pip openvino (safe with
-    # CPU-only sherpa ORT pinned above; no OV provider DLL beside ORT).
-    # When openvino/libs is already on an ASCII path this is a cheap WinDLL
-    # pin (no ~200MB cache mirror). Non-ASCII installs junction/copy lazily.
-    try:
-        from sherpa_embed_asr.openvino_win import ensure_openvino_runtime
-
-        ensure_openvino_runtime()
-    except Exception:  # noqa: BLE001 — optional; requirements UI still reports
-        pass
-    try:
-        from sherpa_embed_asr.sherpa_openvino import ensure_sherpa_openvino
-
-        ensure_sherpa_openvino()  # no-op unless env set
-    except Exception:  # noqa: BLE001
-        pass
-
-
 def _log_path() -> Path:
     """With the settings in the user folder (userdata.py): %LOCALAPPDATA%\\sherpa-embed-asr on Windows."""
     try:

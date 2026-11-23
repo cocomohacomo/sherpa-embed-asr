@@ -72,7 +72,7 @@ bin/asr_bundle_check          # "bundle: OK" なら同梱物はそろってい�
 ファイルは 16 kHz に変換したもの、リアルタイムはマイクの音（「録音する」がオフでも再生用に一時フォルダに置く）を使い、**アプリの終了時に消します**（文字起こしが終わると、その音声の写しを「履歴」に保存します）。
 
 話者分離を試す: `set ASR_ENABLE_DIARIZATION=1` のうえ起動、または `python benchmark\asr_bench.py --web --diarization`。
-OpenVINO EP は default-on しません（`SHERPA_ONNX_OPENVINO=1` の opt-in）。
+認識は CPU の ONNX Runtime だけです。OpenVINO は使いません。
 
 サンプル音声: `testdata\fixtures\mic_clip_5s.wav`。suite の CC BY-NC `samples/` は入れていません。
 詳細は `benchmark/README.md`。
@@ -122,7 +122,7 @@ asr_engine_destroy(e);
 ## 会議中の修正・話者ごとのマイク（C API）
 
 ```c
-/* 用語を会議の途中で足す（次の確定から効く。初回はビームサーチの認識器を裏で作る） */
+/* 用語を会議の途中で足す（次の確定からデコーダに即反映。Init からビーム探索） */
 asr_engine_set_hotwords(e, "落石\nヤンバルクイナ");
 /* 確定文を利用者が直す（書き出しに反映。learn=1 で直した語を用語に追加） */
 asr_engine_edit_final(e, t0, t1, "直した文", 1, added_json, sizeof added_json);

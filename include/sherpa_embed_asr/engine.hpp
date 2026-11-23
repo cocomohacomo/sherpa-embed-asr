@@ -11,7 +11,6 @@
 #include "sherpa_embed_asr/diarization.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "sherpa_embed_asr/event_sink.hpp"
-#include "sherpa_embed_asr/polish.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/turns.hpp"
 #include "sherpa_embed_asr/transcript.hpp"
@@ -21,6 +20,7 @@
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <map>
 #include <memory>
 #include <cstdio>
 #include <mutex>
@@ -57,8 +57,8 @@ struct EngineStats {
   int64_t seibunka_normalized = 0;  /* finals given their 正文 */
   double correction_cpu_sec = 0.0;  /* worker CPU (its wall includes waiting at idle priority) */
   int32_t seibunka_active = 0;      /* 正文化 runs (table + n-gram or LFM2.5 found) */
-  int32_t seibunka_lfm = 0;         /* its scorer is LFM2.5 (0: the character n-gram) */
-  int32_t correction_lfm = 0;       /* the correction scores with LFM2.5 (0: light, n-gram) */
+  int32_t seibunka_lfm = 0;         /* its scorer is the LLM (0: the character n-gram) */
+  int32_t correction_lfm = 0;       /* the correction scores with the LLM (llm-jp-3-150m; 0: light, n-gram) */
   int32_t session_terms = 0;        /* keywords fed back now (correction_session_terms) */
   int32_t seibunka_ranker = 0;      /* the n-gram is mixed with the BiGRU ranker */
   int32_t correction_active = 0;    /* context correction runs */
@@ -171,6 +171,9 @@ class Engine {
   std::string HomophonesJson();
   std::string HomophoneEvidence();
   int32_t AddHomophoneEvidence(const char* lines);
+  /** Replace the user's homophone evidence (settings pack). -1 when the text stages are off. */
+  int32_t ReplaceHomophoneEvidence(const char* lines);
+  bool TextStagesOn() const { return correction_ != nullptr; }
   int32_t ChooseHomophone(int64_t choice_id, const char* text);
   /* live hotwords (docs/REALTIME_FEEDBACK.md): replace the session's list;
    * the number of terms the recognizer can spell, -1 + last error */
@@ -184,6 +187,21 @@ class Engine {
   std::string VoiceprintProfilesJson() const;
   int32_t EnrollSpeaker(const float* samples, int32_t n,
                         const char* speaker_id, const char* display_name);
+  /* Settings pack SEASET01 (docs/SETTINGS_PACK.md). */
+  bool ExportSettingsPack(const std::string& path, int32_t flags);
+  bool ImportSettingsPack(const std::string& path, int32_t flags);
+  std::map<std::string, std::string> OptionsDump() const;
+  std::string DictionaryJson() const;
+  std::string HotwordsText() const;
+  std::string ExportVoiceprintBytes(std::string* err) const;
+  bool ImportVoiceprintBytes(const std::string& bytes, std::string* err);
+  /** True when bytes are a voiceprint store this engine can load. Does not change it. */
+  bool ProbeVoiceprintBytes(const std::string& bytes, std::string* err) const;
+  bool ReplaceDictionary(const std::string& json, std::string* err);
+  bool ApplySpeakersJson(const std::string& json, std::string* warn);
+  /** Apply runtime keys. False on bad JSON or a set_options failure (*warn).
+   *  Keys that need a new engine are listed in *warn; the call still returns true. */
+  bool NoteImportedOptions(const std::string& options_json, std::string* warn);
 
   bool RequestPolish(AsrPolishLevel level,
                      const char* text,
@@ -225,6 +243,7 @@ class Engine {
   std::string last_error_;
   bool ready_ = false;
   std::string init_warnings_;
+  std::string imported_options_json_; /* last SEASET01 options.json (host recreate) */
   /* engine creation, seconds: total, the recognizer (+ VAD), diarization
    * models, text worker (the last two in parallel with the recognizer) */
   double init_total_sec_ = 0.0, init_asr_sec_ = 0.0, init_dia_sec_ = 0.0, init_text_sec_ = 0.0;
@@ -273,9 +292,7 @@ class Engine {
   bool WorkerFailed();
   EventSink sink_;
   std::unique_ptr<OnlineSpeakerClusterer> diarizer_;
-  std::mutex polish_mu_;           /* polish_ creation (lazy, any thread) */
-  std::unique_ptr<PolishRuntime> polish_;
-  std::string last_polish_text_;  /* backing store for async event text */
+  std::string last_polish_text_;  /* backing store for the retired polish ABI */
   std::string last_polish_error_;
   std::unique_ptr<CorrectionRuntime> correction_;
   int64_t correction_id_ = 0;
@@ -299,7 +316,7 @@ class Engine {
   std::atomic<int64_t> stats_text_post_us_{0};
   std::atomic<int64_t> stats_redecodes_{0}; /* low-density finals decoded again */
   bool WantTokens() const;
-  bool InitCorrection(const std::string& model, std::string* why);
+  bool InitCorrection(const std::string& model, const std::string& user_opts, std::string* why);
 
   void Emit(const AsrEvent& event);
   void EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch);

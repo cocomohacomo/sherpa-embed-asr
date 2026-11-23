@@ -1,5 +1,19 @@
 # 配布セット（Distribution package）
 
+## 0.19.0 の変更（0.18.0 から）
+
+- **文脈補正の既定は文字 n-gram**（`correction_lm=ngram`）。外部 LLM は
+  **LLM-Context のみ**（[LLM_INTERFACE.md](LLM_INTERFACE.md)）。エンジン内の
+  llm-jp / LFM 採点と polish（`ASR_EVENT_POLISHED`）は退役
+- 標準ビルドに llama.cpp は入らない。配布スクリプトにも `--with-llm` / `-WithLlm` は無い。
+- `correction_lm=llm|lfm` や `polish_level≠off` は互換で受け付けるが n-gram / no-op に落ち、
+  `correction_llm_retired` / `polish_retired` を警告する
+- 状態の `correction_scorer` / `seibunka_scorer` は既定で `"ngram"` / `"ngram+ranker"`
+- **テキスト処理の 2 段化**: 確定の正文を先に出し、文脈補正はそのあと（採られたら正文を出し直す。[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）。
+  確定から正文までの最大遅延: 開発機 2 コアで 10.4 → 3.0 秒（前回の実機 0.18.0 では 16.7 秒だった）。補正の結果は同じ
+- 声紋ストアの保存に失敗したとき、理由に Windows のエラー番号・CNG の NTSTATUS を付ける（実機の SecureStore 失敗の調査用）
+- `benchmark/real_machine_check.py`: `asr_rtf` は最後の確定まで、`flush_rtf` は Flush（テキスト処理の完了待ち）まで
+
 ## 0.18.0 の変更（0.17.0 から）
 
 - **ASR のデコーダを FP32 に**（`decoder-epoch-99-avg-1.onnx`、約 12 MB。INT8 は約 3 MB）。欠落（音があるのに文字が無い）の主因が
@@ -122,11 +136,10 @@ in the zip.
 - Runtime: embeddable **CPython 3.11** under `python\` (double-click; no system
   Python). Deps: `numpy` / `soundfile` / `sherpa-onnx` (CPU ORT) /
   `sounddevice` (mic). See `benchmark/requirements-dist.txt`.
-  OpenVINO is **not** bundled (CPU default; opt-in separately).
+  OpenVINO is not bundled. `provider` other than `cpu` fails init.
 - Do **not** redistribute suite `samples/` (**CC BY-NC**)
 - Diarization / speaker embedding ONNX ships with the default model set when
-  packing with models; product ASR path remains **CPU**. Do not turn on
-  OpenVINO EP (`SHERPA_ONNX_OPENVINO`) in the default launchers.
+  packing with models. The ASR path is CPU ONNX Runtime.
 - See `benchmark/licenses/3dspeaker.NOTICE.txt` (3D-Speaker / Apache-2.0 family).
   Suite pyannote assets (CC BY 4.0) are not required for the default path.
 

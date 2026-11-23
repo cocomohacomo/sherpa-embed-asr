@@ -1,5 +1,10 @@
 # LLM 精度向上インターフェース（スキーマ `sherpa-embed-asr.llm-context/2`）
 
+**このスキーマが、ライブラリが提供する唯一の LLM インターフェースです。**
+エンジン内の in-process GGUF 採点（llm-jp / LFM / `LfmScorer`）と
+llama-server による polish（`ASR_EVENT_POLISHED`）は退役済みです。
+文脈補正・正文化の既定採点は文字 n-gram です（[LIGHT_CORRECTION.md](LIGHT_CORRECTION.md)）。
+
 LLM（ローカル GGUF / ONNX、クラウド API など）で書き起こしの精度を上げるための**受け渡しの約束**。
 エンジンは確定ごとに、LLM の推論に役立つ情報（確信度・かな読み・用語辞書・時刻・話者）をまとめて流す。
 **出力のみ**: エンジンへの戻り値・修正の受け口は無く、確定文・書き起こし（`engine.transcript`）はエンジン側では変わらない。
@@ -7,6 +12,9 @@ LLM の実行・プロンプト・モデル選択・結果の扱い（表示・�
 
 既定は OFF（`llm_context=false`）。OFF のときイベントは一切変わらない。
 Python エンジンと C++ エンジン（C ABI / C#）の両方が同じレコードを出す（`tests/test_native_engine.py` で一致を確認）。
+
+`correction_lm=llm|lfm`・`correction_model`・`polish_level≠off` は互換のため受け付けますが、
+n-gram / no-op に落ち、初期化警告（`correction_llm_retired` / `polish_retired`）を出します。
 
 ## 有効化
 ```json
@@ -133,5 +141,11 @@ ReazonSpeech 400 発話（CER 13.28 %）の誤り 1,229 字の内訳: 読みが�
 - `asr_engine_llm_session_json`（C# `AsrEngine.LlmSessionJson()`）: `llm_session` の JSON。ホストが最初に一度送る。
 - かな読み（`reading`）は C++ では `null`。ホストが付ける（Python の `NativeStreamingAsr` は `llm.reading` に従い pykakasi で付ける）。
 
+## 退役した in-process LLM
+- `correction_lm=llm|lfm` / `LfmScorer` / GGUF 同梱採点
+- `polish_level` / `asr_polish_*` / `ASR_EVENT_POLISHED` の送出（番号 4 は予約のまま）
+
+ホスト側 LLM は本ドキュメントの `llm_session` / `llm_context` / `llm_update` だけを使う。
+
 ## 次段階（未実装）
-- 会話の文脈（直前の確定）を含めた LLM 呼び出しの参照実装（`polish` の非同期ワーカーの流用）と、その評価コマンド。
+- 会話の文脈（直前の確定）を含めたホスト側 LLM 呼び出しの参照実装と、その評価コマンド。

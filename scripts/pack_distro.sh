@@ -2,17 +2,15 @@
 # Build a self-contained, offline distribution of the C ABI library.
 #
 #   SHERPA_ONNX_ROOT=<sherpa-onnx with include/ + lib/> \
-#     ./scripts/pack_distro.sh [--no-models] [--no-runtime] [--no-fetch] [--with-lfm] [--out DIR]
+#     ./scripts/pack_distro.sh [--no-models] [--no-runtime] [--no-fetch] [--out DIR]
 #
-# Standalone by default: models (ASR, VAD, diarization, the kana-kanji table of 正文化 and, with
-# llama.cpp, LFM2.5-230M-ja for the opt-in correction) are collected (scripts/fetch_models.sh /
-# fetch_text_assets.py when missing) and bundled. 正文化 itself scores with the character n-gram
-# in configs/ (no llama.cpp needed, docs/SEIBUNKA_TINY.md),
-# and a relocatable CPython (python-build-standalone) with the benchmark app's dependencies goes
+# Standalone by default: models (ASR, VAD, diarization, the kana-kanji table of 正文化)
+# are collected (scripts/fetch_models.sh / fetch_text_assets.py when missing) and bundled.
+# 正文化 itself scores with the character n-gram
+# in configs/ (no llama.cpp, docs/SEIBUNKA_TINY.md).
+# In-process llama.cpp / llm-jp / LFM and OpenVINO are not packed.
+# A relocatable CPython (python-build-standalone) with the benchmark app's dependencies goes
 # to runtime/ so ./asr-bench.sh starts the browser UI without a system Python.
-# --with-lfm: also llama.cpp (LLAMA_CPP_ROOT, default .cache/llama_sdk) and LFM2.5-230M-ja (+190 MB) for the
-# opt-in LFM scorer. Without it (default) the package has neither: 正文化 and the light correction use the
-# n-gram / ranker in configs/, which is the product default anyway (docs/LIGHT_CORRECTION.md).
 # PACK_CMAKE_ARGS: extra cmake configure arguments.
 #
 # System libraries the package uses: glibc / libstdc++ and OpenSSL 3 libcrypto (libcrypto.so.3,
@@ -41,14 +39,12 @@ OUT="$ROOT/dist/sherpa-embed-asr"
 WITH_MODELS=1
 WITH_RUNTIME=1
 FETCH=1
-WITH_LFM=0
 PY_STANDALONE_URL="${ASR_PY_STANDALONE_URL:-https://github.com/astral-sh/python-build-standalone/releases/download/20241016/cpython-3.11.10+20241016-$(uname -m)-unknown-linux-gnu-install_only_stripped.tar.gz}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-models) WITH_MODELS=0 ;;
     --no-runtime) WITH_RUNTIME=0 ;;
     --no-fetch) FETCH=0 ;;
-    --with-lfm) WITH_LFM=1 ;;
     --out) OUT="$2"; shift ;;
     *) echo "unknown arg $1" >&2; exit 2 ;;
   esac
@@ -59,20 +55,11 @@ if [[ -z "${SHERPA_ONNX_ROOT:-}" ]]; then
   exit 2
 fi
 
-if [[ "$WITH_LFM" == 1 ]]; then
-  if [[ -z "${LLAMA_CPP_ROOT:-}" && -f "$ROOT/.cache/llama_sdk/include/llama.h" ]]; then
-    LLAMA_CPP_ROOT="$ROOT/.cache/llama_sdk"
-  fi
-else
-  LLAMA_CPP_ROOT=""  # no llama.cpp / ggml libraries in the package
-fi
 BUILD="$ROOT/build-dist"
 # Extra configure args (e.g. -DFETCHCONTENT_SOURCE_DIR_KISSFFT=<dir> for offline builds, docs/BUILD.md).
+# CPU ONNX Runtime only. OpenVINO and llama.cpp are not configured.
 # shellcheck disable=SC2086
-cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release -DLLAMA_CPP_ROOT="${LLAMA_CPP_ROOT:-}" ${PACK_CMAKE_ARGS:-} >/dev/null
-HAS_LLAMA=0
-[[ -n "${LLAMA_CPP_ROOT:-}" && -f "$LLAMA_CPP_ROOT/include/llama.h" ]] && HAS_LLAMA=1
-[[ "$HAS_LLAMA" == 1 || "$WITH_LFM" == 0 ]] || echo "note: --with-lfm but no llama.cpp (LLAMA_CPP_ROOT) — the LFM scorer stays off" >&2
+cmake -S "$ROOT" -B "$BUILD" -DCMAKE_BUILD_TYPE=Release ${PACK_CMAKE_ARGS:-} >/dev/null
 # The encrypted voiceprint store needs OpenSSL libcrypto (Windows uses CNG / DPAPI).
 if ! grep -q '^OPENSSL_CRYPTO_LIBRARY:FILEPATH=/' "$BUILD/CMakeCache.txt"; then
   if [[ "${PACK_ALLOW_NO_CRYPTO:-0}" == 1 ]]; then
@@ -109,6 +96,10 @@ mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs" "$OUT/benchmar
 cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" \
   "$ROOT/configs/punct_ja_gru.bin" "$ROOT/configs/seibunka_ngram.bin" "$ROOT/configs/seibunka_keep.tsv" \
   "$ROOT/configs/seibunka_ranker.bin" "$OUT/configs/"
+rm -f "$OUT/configs/openvino-cpu.config" "$OUT/configs/openvino-gpu.config" \
+  "$OUT/configs/asr_openvino_static.json" "$OUT/configs/_ov_probe_cpu.config" \
+  "$OUT"/lib/libopenvino* "$OUT"/lib/onnxruntime_providers_openvino* "$OUT"/bin/openvino*.dll \
+  "$OUT"/bin/onnxruntime_providers_openvino.dll "$OUT"/bin/tbb*.dll
 cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
@@ -138,9 +129,6 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   if [[ "$FETCH" == 1 ]]; then
     [[ -f "$M/$ASR/tokens.txt" && -f "$M/silero_vad.int8.onnx" ]] || "$ROOT/scripts/fetch_models.sh"
     python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M" --only seibunka
-    if [[ "$HAS_LLAMA" == 1 ]]; then
-      python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M" --only lfm
-    fi
   fi
   SEG="sherpa-onnx-pyannote-segmentation-3-0"
   mkdir -p "$OUT/models/$ASR" "$OUT/models/$SEG"
@@ -170,22 +158,11 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   else
     echo "warning: kana-kanji table missing (python3 scripts/fetch_text_assets.py --only seibunka) — 正文化 off in the package" >&2
   fi
-  # Context correction (opt-in, llama.cpp): vocabulary-pruned LFM2.5-230M.
-  if [[ "$HAS_LLAMA" == 1 && -f "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" ]]; then
-    mkdir -p "$OUT/models/lfm"
-    cp "$M/lfm/LFM2.5-230M-ja-Q8_0.gguf" "$OUT/models/lfm/"
-    if [[ -f "$M/lfm/LICENSE" ]]; then
-      cp "$M/lfm/LICENSE" "$OUT/models/lfm/LICENSE"
-      cp "$M/lfm/LICENSE" "$OUT/licenses/LFM_Open_License_v1.0.txt"
-    fi
-  fi
 fi
 
-# GCC OpenMP runtime used by ggml (not on every minimal system); GPL with the runtime exception.
-if [[ -f "$OUT/lib/libggml-base.so.0" ]]; then
-  GOMP="$(ldd "$OUT/lib/libggml-base.so.0" 2>/dev/null | awk '/libgomp/ {print $3}')"
-  [[ -n "$GOMP" && -f "$GOMP" ]] && cp -L "$GOMP" "$OUT/lib/"
-fi
+rm -f "$OUT/licenses/llama_cpp_ggml.LICENSE.txt" "$OUT/licenses/libgomp.NOTICE.txt" "$OUT/licenses/GPL-3.0.txt" \
+      "$OUT/licenses/GCC_RUNTIME_LIBRARY_EXCEPTION-3.1.txt" "$OUT/licenses/llm-jp-3-150m.NOTICE.txt" \
+      "$OUT/licenses/Apache-2.0.txt" "$OUT/licenses/LFM_Open_License_v1.0.txt"
 
 # Relocatable CPython + benchmark dependencies → runtime/ (asr-bench.sh prefers it).
 if [[ "$WITH_RUNTIME" == 1 ]]; then

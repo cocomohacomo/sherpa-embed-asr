@@ -70,6 +70,8 @@ class HomophoneSession {
   void Clear();
   /* a new meeting: the finals go, the user's picks (evidence) stay */
   void ClearKeepEvidence() { texts_.clear(); items_.clear(); }
+  /** Drop the user's picks only (a settings pack replaces them). */
+  void ClearEvidence() { bonus_.clear(); }
   /* the evidence as "reading\tspelling\tnats" lines (to keep across runs) */
   std::string Evidence() const;
   /* adds lines of Evidence() (bonus capped as a pick's); returns how many */
@@ -77,6 +79,8 @@ class HomophoneSession {
   /** A final after 正文化. Returns its text — changed where the session's
    *  evidence already decides a point — and leaves the unsure points pending. */
   std::string AddFinal(int64_t final_id, const SeibunkaOutput& normalized);
+  /** Drop a final's text and choices (it is normalized again after a correction). */
+  void Forget(int64_t final_id);
   /** The user's pick for a pending point (an option's text, or any other
    *  text). Returns the finals whose text changed (the picked one first, then
    *  the ones the re-estimate decided); empty + *err for an unknown id. */

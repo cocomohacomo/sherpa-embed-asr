@@ -3,7 +3,7 @@
  * @brief Silero VAD + JA Zipformer simulate-streaming core (Engine).
  *        Options: engine_options.cpp; C ABI: c_api.cpp.
  *
- * OpenVINO is attempted first (product default); falls back to CPU ONNX.
+ * Product path is CPU ONNX Runtime. Any other provider fails init.
  */
 #include "sherpa_embed_asr/engine.hpp"
 #include "path_util.hpp"
@@ -44,6 +44,34 @@
 #include "engine_impl.hpp"
 
 namespace sherpa_embed_asr {
+namespace {
+
+bool OptionKeySet(const std::string& opts, const std::string& key) {
+  const std::string needle = key + "=";
+  size_t pos = 0;
+  while (pos <= opts.size()) {
+    size_t end = opts.find_first_of(";\n", pos);
+    if (end == std::string::npos) end = opts.size();
+    const std::string item = TrimAscii(opts.substr(pos, end - pos));
+    if (item.size() >= needle.size() && item.compare(0, needle.size(), needle) == 0) return true;
+    if (end == opts.size()) break;
+    pos = end + 1;
+  }
+  return false;
+}
+
+/* In-process LLM scoring is retired: LLM-Context is the only LLM interface
+ * (docs/LLM_INTERFACE.md). Hosts that still set correction_lm=llm|lfm or a
+ * GGUF path get the n-gram and a deprecation warning. */
+bool CorrectionAskedForRetiredLlm(const std::string& lm, const std::string& user_opts) {
+  if (lm == "llm" || lm == "lfm") return true;
+  if (OptionKeySet(user_opts, "correction_lm")) return false;
+  const char* env = std::getenv("ASR_CORRECTION_GGUF");
+  if (env && *env) return true;
+  return OptionKeySet(user_opts, "correction_model") || OptionKeySet(user_opts, "correction_model_path");
+}
+
+}  // namespace
 
 Engine::Engine() = default;
 
@@ -65,10 +93,6 @@ Engine::~Engine() {
     correction_->Shutdown();
     correction_.reset();
   }
-  if (polish_) {
-    polish_->Shutdown();
-    polish_.reset();
-  }
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   if (impl_) {
     for (auto& c : impl_->channels) {
@@ -85,9 +109,10 @@ Engine::~Engine() {
 
 bool Engine::InCallback() const { return sink_.InCallback(); }
 
-bool Engine::InitCorrection(const std::string& model, std::string* why) {
+bool Engine::InitCorrection(const std::string& model, const std::string& user_opts, std::string* why) {
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   (void)model;
+  (void)user_opts;
   *why = "built without sherpa-onnx";
   return false;
 #else
@@ -107,7 +132,8 @@ bool Engine::InitCorrection(const std::string& model, std::string* why) {
   p.comma_delta = impl_->opt.correction_comma_delta;
   p.repack = impl_->opt.correction_repack;
   p.session_terms = std::max<int32_t>(0, impl_->opt.correction_session_terms);
-  p.light = impl_->opt.correction_lm != "lfm";
+  /* Always the character n-gram (LLM-Context is the external LLM path). */
+  p.light = true;
   p.light_lm = impl_->opt.seibunka_lm.empty() ? ResolveUnder(impl_->root, "configs/seibunka_ngram.bin")
                                               : ResolveUnder(impl_->root, impl_->opt.seibunka_lm);
   p.light_surprisal = impl_->opt.correction_ngram_surprisal;
@@ -545,10 +571,11 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   }
   if (want_text) {
     const std::string model = R(CorrectionModelPath(impl_->opt.correction_model));
-    text_thread = std::thread([this, model, &text_ok, &text_why, since] {
+    const std::string user_opts(options ? options : "");
+    text_thread = std::thread([this, model, user_opts, &text_ok, &text_why, since] {
       const auto t0 = std::chrono::steady_clock::now();
       try {
-        text_ok = InitCorrection(model, &text_why);
+        text_ok = InitCorrection(model, user_opts, &text_why);
       } catch (const std::exception& e) {
         text_ok = false;
         text_why = e.what();
@@ -594,9 +621,10 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     impl_->asr_threads = pool_size_ > 1 ? PoolAsrThreads(asr_threads) : asr_threads;
     impl_->asr_debug = config.debug != 0;
     if (impl_->recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
-    /* greedy search unless the dictionary gave hotwords; hotwords added later
-     * (asr_engine_set_hotwords) switch to beam search in the background */
-    impl_->recognizer = impl_->CreateAsr(provider, !impl_->hotwords.empty());
+    /* Always modified_beam_search. Live hotwords / edit_final learning apply on
+     * the next decode with no background rebuild (sherpa cannot switch a made
+     * recognizer from greedy). Empty hot list still uses a plain stream. */
+    impl_->recognizer = impl_->CreateAsr(provider, true);
     if (!impl_->recognizer) {
       SetLastError("Failed to create OfflineRecognizer with provider=" + provider);
       return false;
@@ -605,20 +633,19 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   };
   const std::string base = ProviderBase(impl_->provider);
   const auto asr_t0 = std::chrono::steady_clock::now();
-  if (!try_create(impl_->provider)) {
-    if (base != "openvino") return false;
-    stats_.fell_back_to_cpu = true;
-    if (!try_create("cpu")) return false;
-    impl_->provider_used = "cpu";
-    SetLastError({});
-  } else {
-    impl_->provider_used = impl_->provider;
+  /* OpenVINO is not a product provider. The AsrConfig fields stay so the
+   * struct layout does not move; a non-cpu value fails init. */
+  if (base != "cpu") {
+    SetLastError("provider must be cpu; OpenVINO is not on the product path (" + impl_->provider + ")");
+    return false;
   }
+  if (!try_create("cpu")) return false;
+  impl_->provider_used = "cpu";
   stats_.provider_used = impl_->provider_used;
   {
     std::lock_guard<std::mutex> lock(impl_->asr_mu);
     impl_->asr_provider = impl_->provider_used;
-    impl_->asr_beam = !impl_->hotwords.empty();
+    impl_->asr_beam = true;
     impl_->dict_hotwords = impl_->hotwords;
     impl_->asr = std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
         impl_->recognizer, [](const SherpaOnnxOfflineRecognizer* r) { SherpaOnnxDestroyOfflineRecognizer(r); });
@@ -640,7 +667,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
      * only when the host asked for it */
     const bool asked_correction = opts_s.find("correction_suggest=1") != std::string::npos ||
                                   opts_s.find("correction_suggest=true") != std::string::npos ||
-                                  opts_s.find("correction_lm=lfm") != std::string::npos;
+                                  opts_s.find("correction_lm=lfm") != std::string::npos ||
+                                  opts_s.find("correction_lm=llm") != std::string::npos;
     const std::string& why = text_why;
     if (!text_ok) {
       if (asked_correction) warn += "correction_unavailable: " + why + "; ";
@@ -651,6 +679,15 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     } else if (!why.empty() && asked_seibunka) {
       warn += "seibunka_unavailable: " + why + "; ";
     }
+    if (CorrectionAskedForRetiredLlm(impl_->opt.correction_lm, opts_s)) {
+      /* in-process GGUF scoring is retired; n-gram runs, hosts use LLM-Context */
+      warn += "correction_llm_retired: use llm_context (docs/LLM_INTERFACE.md); n-gram used; ";
+    }
+  }
+  /* In-process polish (llama-server) is retired. ASR_EVENT_POLISHED stays
+   * reserved; RequestPolish / asr_polish_* are no-ops. */
+  if (config.polish_level != ASR_POLISH_OFF) {
+    warn += "polish_retired: use llm_context (docs/LLM_INTERFACE.md); ";
   }
   {
     std::string msg;
@@ -658,12 +695,6 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     if (!warn.empty()) msg += (msg.empty() ? "" : " | ") + warn;
     SetLastError(std::move(msg));
     init_warnings_ = warn;
-  }
-
-  if (config.polish_level != ASR_POLISH_OFF && PolishAssetsAvailable()) {
-    std::lock_guard<std::mutex> lock(polish_mu_);
-    polish_ = std::make_unique<PolishRuntime>();
-    if (!polish_->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) polish_.reset();
   }
   init_total_sec_ = since(init_t0);
   ready_ = true;
@@ -684,27 +715,12 @@ bool Engine::RequestPolish(AsrPolishLevel level,
                            const char* text,
                            double t0_sec,
                            double t1_sec) {
-  if (!text || level == ASR_POLISH_OFF || !impl_) {
-    return false;
-  }
-  PolishRuntime* rt = nullptr;
-  {
-    /* host threads (asr_polish_request) and the finalization worker
-     * (EmitFinal) may both create it on first use */
-    std::lock_guard<std::mutex> lock(polish_mu_);
-    if (!polish_) {
-      if (!PolishAssetsAvailable()) {
-        return false;
-      }
-      auto created = std::make_unique<PolishRuntime>();
-      if (!created->Init(this, impl_->opt.polish_lazy_unload, impl_->opt.polish_idle_unload_sec)) {
-        return false;
-      }
-      polish_ = std::move(created);
-    }
-    rt = polish_.get();
-  }
-  return rt->Enqueue(level, text, t0_sec, t1_sec);
+  /* Retired: keep the ABI, never enqueue. Hosts use LLM-Context instead. */
+  (void)level;
+  (void)text;
+  (void)t0_sec;
+  (void)t1_sec;
+  return false;
 }
 
 void Engine::EmitPolished(AsrPolishLevel level,
@@ -787,10 +803,10 @@ EngineStats Engine::StatsSnapshot() const {
     out.seibunka_normalized = correction_->Normalized();
     out.correction_cpu_sec = correction_->CpuSec();
     out.seibunka_active = correction_->SeibunkaOn() ? 1 : 0;
-    out.seibunka_lfm = std::string(correction_->SeibunkaScorer()) == "lfm" ? 1 : 0;
+    out.seibunka_lfm = std::string(correction_->SeibunkaScorer()) == "llm" ? 1 : 0;
     out.seibunka_ranker = std::string(correction_->SeibunkaScorer()) == "ngram+ranker" ? 1 : 0;
     out.correction_active = correction_->CorrectionOn() ? 1 : 0;
-    out.correction_lfm = std::string(correction_->CorrectionScorer()) == "lfm" ? 1 : 0;
+    out.correction_lfm = std::string(correction_->CorrectionScorer()) == "llm" ? 1 : 0;
     out.session_terms = static_cast<int32_t>(correction_->SessionTerms().size());
     out.text_degraded = correction_->Degraded();
     out.text_latency_max_sec = correction_->LatencyMaxSec();
@@ -876,12 +892,14 @@ std::string Engine::LlmSessionJson() const {
     return o + "]";
   };
   std::vector<std::string> live;
-#if SHERPA_EMBED_ASR_HAS_SHERPA
+  TermDictionaryNative dict_copy;
   {
     std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    dict_copy = impl_->dictionary;
+#if SHERPA_EMBED_ASR_HAS_SHERPA
     live = impl_->live_terms;
-  }
 #endif
+  }
   std::vector<std::string> session_terms;
   bool seibunka = false, correction = false;
   if (correction_) {
@@ -905,7 +923,7 @@ std::string Engine::LlmSessionJson() const {
                       ",\"punctuation\":" +
                       LlmJsonStr(impl_->opt.punctuation == 2 ? "model" : (impl_->opt.punctuation == 1 ? "rule" : "off")) +
                       ",\"diarization\":" + (diarizer_ ? "true" : "false") + "}";
-  return sherpa_embed_asr::LlmSessionJson("ja", name, &impl_->dictionary, kSampleRate, extra);
+  return sherpa_embed_asr::LlmSessionJson("ja", name, &dict_copy, kSampleRate, extra);
 }
 
 }  // namespace sherpa_embed_asr

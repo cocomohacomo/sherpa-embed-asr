@@ -154,7 +154,7 @@
     {"key": "llm_context", "json": ["llm.context"], "native": "llm_context", "default": false, "cxx": "llm_context", "cxx_type": "bool"},
     {"key": "llm_context_low_logprob", "json": ["llm.low_logprob"], "native": "llm_low_logprob", "default": -0.5, "cxx": "llm_low_logprob", "cxx_type": "double"},
     {"key": "correction_suggest", "json": ["correction.suggest"], "native": "correction_suggest", "default": true, "python": false, "cxx": "correction_suggest", "cxx_type": "bool"},
-    {"key": "correction_model_path", "json": ["correction.model"], "native": "correction_model", "default": "models/lfm/LFM2.5-230M-ja-Q8_0.gguf", "python": false, "cxx": "correction_model", "cxx_type": "string"},
+    {"key": "correction_model_path", "json": ["correction.model"], "native": "correction_model", "default": "models/llm/llm-jp-3-150m-Q8_0.gguf", "python": false, "cxx": "correction_model", "cxx_type": "string"},
     {"key": "correction_auto_prob", "json": ["correction.auto_prob"], "native": "correction_auto_prob", "default": 0.9, "python": false, "cxx": "correction_auto_prob", "cxx_type": "double"},
     {"key": "correction_suggest_prob", "json": ["correction.suggest_prob"], "native": "correction_suggest_prob", "default": 0.1, "python": false, "cxx": "correction_suggest_prob", "cxx_type": "double"},
     {"key": "correction_lm_surprisal", "json": ["correction.lm_surprisal"], "native": "correction_lm_surprisal", "default": 10.5, "python": false, "cxx": "correction_lm_surprisal", "cxx_type": "double"},

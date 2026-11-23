@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(sherpa_embed_asr VERSION 0.18.0 LANGUAGES CXX)
+project(sherpa_embed_asr VERSION 0.19.0 LANGUAGES CXX)
 
 # Prefer g++ on mixed clang/g++ hosts (e.g. some cloud images).
 # Override with -DCMAKE_CXX_COMPILER=...
@@ -78,7 +78,6 @@ add_library(sherpa_embed_asr SHARED
   src/engine_finalize.cpp
   src/finalize_split.cpp
   src/finalize_queue.cpp
-  src/llm_worker.cpp
   src/correction.cpp
   src/correction_text.cpp
   src/stream_cuts.cpp
@@ -107,8 +106,9 @@ add_library(sherpa_embed_asr SHARED
   src/punct_loglinear.cpp
   src/transcript.cpp
   src/install_root.cpp
-  src/polish.cpp
-  src/lfm_scorer.cpp
+  src/settings_pack.cpp
+  src/settings_pack_io.cpp
+  src/engine_settings.cpp
   src/seibunka.cpp
   src/ngram_scorer.cpp
   src/term_graph.cpp
@@ -169,29 +169,9 @@ else()
   target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_SHERPA=0)
 endif()
 
-# In-process LFM2.5 scoring for the correction stage (docs/LFM_CORRECTION.md):
-# llama.cpp's C API, linked when LLAMA_CPP_ROOT has include/llama.h and
-# lib/libllama (or llama.lib). Without it the correction stage reports
-# correction_unavailable; everything else is unchanged.
-set(LLAMA_CPP_ROOT "" CACHE PATH "llama.cpp folder with include/llama.h and lib/")
-if(DEFINED ENV{LLAMA_CPP_ROOT} AND NOT "$ENV{LLAMA_CPP_ROOT}" STREQUAL "" AND NOT LLAMA_CPP_ROOT)
-  set(LLAMA_CPP_ROOT "$ENV{LLAMA_CPP_ROOT}" CACHE PATH "" FORCE)
-endif()
-set(SHERPA_EMBED_ASR_HAS_LLAMA 0)
-if(LLAMA_CPP_ROOT AND EXISTS "${LLAMA_CPP_ROOT}/include/llama.h")
-  find_library(_llama_lib NAMES llama libllama PATHS "${LLAMA_CPP_ROOT}/lib" NO_DEFAULT_PATH)
-  if(_llama_lib)
-    target_include_directories(sherpa_embed_asr PRIVATE "${LLAMA_CPP_ROOT}/include")
-    target_link_libraries(sherpa_embed_asr PRIVATE "${_llama_lib}")
-    if(UNIX)
-      set_property(TARGET sherpa_embed_asr APPEND PROPERTY BUILD_RPATH "${LLAMA_CPP_ROOT}/lib")
-      set_property(TARGET sherpa_embed_asr APPEND PROPERTY INSTALL_RPATH "$ORIGIN")
-    endif()
-    set(SHERPA_EMBED_ASR_HAS_LLAMA 1)
-  endif()
-endif()
-target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_LLAMA=${SHERPA_EMBED_ASR_HAS_LLAMA})
-message(STATUS "sherpa_embed_asr: llama.cpp scoring = ${SHERPA_EMBED_ASR_HAS_LLAMA}")
+# In-process LLM scoring (llama.cpp / LFM / llm-jp) is not on the product path.
+# Correction and 正文化 use the character n-gram. Hosts call an external LLM
+# through LLM-Context (src/llm_context.cpp).
 
 # Phase 21 P2: CAM++ trunk/head (same ORT .so as sherpa; knf fbank).
 set(SHERPA_EMBED_ASR_HAS_TRUNK 0)
@@ -259,8 +239,8 @@ endif()
 
 # Model-free C++ unit tests (smoke CI; ctest).
 # Internal functions are not exported from the DLL: compile them in.
-add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/term_learner.cpp src/punct_tidy.cpp src/homophone.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/lfm_scorer.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
-  src/secure_store.cpp src/aux_iva.cpp src/fft.cpp third_party/oed/src/store.cpp)
+add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/term_learner.cpp src/punct_tidy.cpp src/homophone.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
+  src/secure_store.cpp src/aux_iva.cpp src/fft.cpp src/settings_pack_io.cpp third_party/oed/src/store.cpp)
 target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include third_party/oed/include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if(OpenSSL_FOUND)
   target_link_libraries(sherpa_embed_asr_unit_tests PRIVATE OpenSSL::Crypto)
@@ -272,11 +252,11 @@ enable_testing()
 add_test(NAME unit_tests COMMAND sherpa_embed_asr_unit_tests)
 # The engine loads the full and the pruned kana-kanji table identically (pack_distro, docs/DOWNSIZING.md §6).
 add_executable(kana_kanji_check apps/kana_kanji_check.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp
-  src/seibunka_ranker.cpp src/lfm_scorer.cpp src/textpost.cpp src/punct_loglinear.cpp)
+  src/seibunka_ranker.cpp src/textpost.cpp src/punct_loglinear.cpp)
 target_include_directories(kana_kanji_check PRIVATE src include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # Punctuate saved finals as the engine does (scripts/eval_punct_replay.py, docs/POSTPROCESS.md).
 add_executable(punct_replay apps/punct_replay.cpp src/punct_tidy.cpp src/turns.cpp src/punct_loglinear.cpp src/textpost.cpp src/seibunka.cpp
-  src/ngram_scorer.cpp src/term_graph.cpp src/seibunka_ranker.cpp src/lfm_scorer.cpp)
+  src/ngram_scorer.cpp src/term_graph.cpp src/seibunka_ranker.cpp)
 target_include_directories(punct_replay PRIVATE src include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 if(SHERPA_EMBED_ASR_BUILD_APPS)
@@ -318,9 +298,8 @@ if(TARGET asr_events_jsonl)
   install(TARGETS asr_demo_file asr_events_jsonl asr_bundle_check asr_optimize_model RUNTIME DESTINATION bin)
 endif()
 if(WIN32)
-  # MinGW ignores MSVC `#pragma comment(lib, ...)`; link WinHTTP / Winsock
-  # explicitly for polish.cpp (llama-server HTTP client).
-  target_link_libraries(sherpa_embed_asr PRIVATE ws2_32 bcrypt crypt32)  # bcrypt/crypt32: encrypted voiceprint store (CNG AES-GCM + DPAPI)
+  # bcrypt/crypt32: encrypted voiceprint store (CNG AES-GCM + DPAPI).
+  target_link_libraries(sherpa_embed_asr PRIVATE bcrypt crypt32)
   if(MINGW)
     # Append after objects so -Bstatic wins over the earlier -Bdynamic from
     # toolchain INIT flags; avoids a runtime dep on libwinpthread-1.dll.
@@ -395,26 +374,6 @@ if(SHERPA_EMBED_ASR_HAS_SHERPA)
     else()
       install(FILES ${_sherpa_rt} DESTINATION lib)
     endif()
-  endif()
-endif()
-# llama.cpp runtime (正文化 / correction) next to the library. Symlinks are
-# resolved and installed under their SONAME (pip / sdk trees link elsewhere).
-if(SHERPA_EMBED_ASR_HAS_LLAMA)
-  if(WIN32)
-    file(GLOB _llama_rt "${LLAMA_CPP_ROOT}/bin/llama.dll" "${LLAMA_CPP_ROOT}/bin/ggml*.dll"
-                        "${LLAMA_CPP_ROOT}/lib/llama.dll" "${LLAMA_CPP_ROOT}/lib/ggml*.dll")
-    if(_llama_rt)
-      install(FILES ${_llama_rt} DESTINATION bin)
-    endif()
-  else()
-    foreach(_n llama ggml ggml-base ggml-cpu)
-      file(GLOB _so "${LLAMA_CPP_ROOT}/lib/lib${_n}.so.[0-9]" "${LLAMA_CPP_ROOT}/lib/lib${_n}.[0-9].dylib")
-      foreach(_f IN LISTS _so)
-        get_filename_component(_real "${_f}" REALPATH)
-        get_filename_component(_name "${_f}" NAME)
-        install(FILES "${_real}" DESTINATION lib RENAME "${_name}")
-      endforeach()
-    endforeach()
   endif()
 endif()
 install(DIRECTORY include/sherpa_embed_asr DESTINATION include)

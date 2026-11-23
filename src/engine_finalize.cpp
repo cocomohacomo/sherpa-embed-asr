@@ -516,8 +516,14 @@ void Engine::EmitTurns(const std::vector<TurnEventNative>& evs) {
 
 std::string Engine::PostprocessText(const std::string& raw, const std::vector<float>& times, bool cut_end,
                                     std::vector<DictEdit>* ed) const {
-  /* Same order as python _postprocess_text. */
-  const TermDictionaryNative& dict = impl_->dictionary;
+  /* Same order as python _postprocess_text. Copy under asr_mu: a settings
+   * import replaces the dictionary on the host thread. */
+  TermDictionaryNative dict_owned;
+  {
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    dict_owned = impl_->dictionary;
+  }
+  const TermDictionaryNative& dict = dict_owned;
   std::string text;
   if (impl_->opt.punctuation == 2 && impl_->punct.Loaded() && !impl_->opt.punct_tidy) {
     text = dict.Apply(impl_->punct.Punctuate(raw, times, cut_end), ed);
@@ -933,8 +939,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     SegmentNative seg{speech_t0, speech_t1, text, spk, !ov_t.empty(), bc};
     EmitTurns(impl_->merger.Add(seg)); /* channel speakers: turns across the channels, in finalize order */
   }
-  if (impl_->config.polish_level != ASR_POLISH_OFF && !raw.empty())
-    RequestPolish(impl_->config.polish_level, text.c_str(), t0 + hs, t1 + hs);
+  /* polish_level is ignored: in-process polish is retired (LLM-Context only). */
 
   AsrEvent m{};
   m.type = ASR_EVENT_METRICS;

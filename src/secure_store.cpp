@@ -49,6 +49,18 @@ bool Fail(std::string* err, const std::string& m) {
   return false;
 }
 
+#if defined(_WIN32)
+/* " (Windows error N)" for a failed Win32 call: the code tells a locked file
+ * (32), a denied folder (5) and a DPAPI profile problem (e.g. 0x8009000B) apart */
+std::string WinErr() {
+  const DWORD e = GetLastError();
+  char b[48];
+  std::snprintf(b, sizeof b, " (Windows error %lu / 0x%08lX)", static_cast<unsigned long>(e),
+                static_cast<unsigned long>(e));
+  return b;
+}
+#endif
+
 void Wipe(void* p, size_t n) {
   if (p == nullptr || n == 0) return;
 #if defined(_WIN32)
@@ -131,18 +143,20 @@ bool WriteFileAtomic(const std::string& path, const std::string& data, std::stri
 #if defined(_WIN32)
   const std::wstring wtmp = Wide(tmp);
   HANDLE h = CreateFileW(wtmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (h == INVALID_HANDLE_VALUE) return Fail(err, "cannot write " + tmp);
+  if (h == INVALID_HANDLE_VALUE) return Fail(err, "cannot write " + tmp + WinErr());
   DWORD done = 0;
   const bool ok = WriteFile(h, data.data(), static_cast<DWORD>(data.size()), &done, nullptr) &&
                   done == data.size() && FlushFileBuffers(h);
+  const std::string why = ok ? std::string() : WinErr();
   CloseHandle(h);
   if (!ok) {
     DeleteFileW(wtmp.c_str());
-    return Fail(err, "write failed: " + tmp);
+    return Fail(err, "write failed: " + tmp + why);
   }
   if (!MoveFileExW(wtmp.c_str(), Wide(path).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    const std::string why2 = WinErr();
     DeleteFileW(wtmp.c_str());
-    return Fail(err, "cannot replace " + path);
+    return Fail(err, "cannot replace " + path + why2);
   }
   return true;
 #else
@@ -175,18 +189,33 @@ bool WriteFileAtomic(const std::string& path, const std::string& data, std::stri
 
 /* ---- crypto ---------------------------------------------------------- */
 #if SEA_SECURE_BACKEND == 1
+
+thread_local char g_cng_step[64];  /* the CNG call that failed last, for the error text */
+
+bool Cng(NTSTATUS st, const char* step) {
+  if (BCRYPT_SUCCESS(st)) return true;
+  std::snprintf(g_cng_step, sizeof g_cng_step, " (%s NTSTATUS 0x%08lX)", step,
+                static_cast<unsigned long>(static_cast<ULONG>(st)));
+  return false;
+}
+
+std::string CngErr() { return g_cng_step; }
+
 bool Random(unsigned char* p, size_t n) {
-  return BCRYPT_SUCCESS(BCryptGenRandom(nullptr, p, static_cast<ULONG>(n), BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+  g_cng_step[0] = 0;
+  return Cng(BCryptGenRandom(nullptr, p, static_cast<ULONG>(n), BCRYPT_USE_SYSTEM_PREFERRED_RNG), "BCryptGenRandom");
 }
 
 bool Gcm(bool enc, const unsigned char* key, const unsigned char* nonce, const std::string& aad,
          const unsigned char* in, size_t n, unsigned char* out, unsigned char* tag) {
   BCRYPT_ALG_HANDLE alg = nullptr;
   BCRYPT_KEY_HANDLE k = nullptr;
-  bool ok = BCRYPT_SUCCESS(BCryptOpenAlgorithmProvider(&alg, BCRYPT_AES_ALGORITHM, nullptr, 0)) &&
-            BCRYPT_SUCCESS(BCryptSetProperty(alg, BCRYPT_CHAINING_MODE, (PUCHAR)BCRYPT_CHAIN_MODE_GCM,
-                                             sizeof(BCRYPT_CHAIN_MODE_GCM), 0)) &&
-            BCRYPT_SUCCESS(BCryptGenerateSymmetricKey(alg, &k, nullptr, 0, const_cast<PUCHAR>(key), kKey, 0));
+  g_cng_step[0] = 0;
+  bool ok = Cng(BCryptOpenAlgorithmProvider(&alg, BCRYPT_AES_ALGORITHM, nullptr, 0), "BCryptOpenAlgorithmProvider") &&
+            Cng(BCryptSetProperty(alg, BCRYPT_CHAINING_MODE, (PUCHAR)BCRYPT_CHAIN_MODE_GCM,
+                                  sizeof(BCRYPT_CHAIN_MODE_GCM), 0), "BCryptSetProperty") &&
+            Cng(BCryptGenerateSymmetricKey(alg, &k, nullptr, 0, const_cast<PUCHAR>(key), kKey, 0),
+                "BCryptGenerateSymmetricKey");
   if (ok) {
     BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO info;
     BCRYPT_INIT_AUTH_MODE_INFO(info);
@@ -204,7 +233,7 @@ bool Gcm(bool enc, const unsigned char* key, const unsigned char* nonce, const s
                                             static_cast<ULONG>(n), &got, 0)
                             : BCryptDecrypt(k, pin, static_cast<ULONG>(n), &info, nullptr, 0, pout,
                                             static_cast<ULONG>(n), &got, 0);
-    ok = BCRYPT_SUCCESS(st) && got == n;
+    ok = Cng(st, enc ? "BCryptEncrypt" : "BCryptDecrypt") && got == n;
   }
   if (k) BCryptDestroyKey(k);
   if (alg) BCryptCloseAlgorithmProvider(alg, 0);
@@ -219,7 +248,7 @@ bool WrapKey(const SecureStoreOptions&, const std::string&, const unsigned char*
   DATA_BLOB ent{static_cast<DWORD>(sizeof kEntropy - 1), (BYTE*)kEntropy};
   DATA_BLOB out{0, nullptr};
   if (!CryptProtectData(&in, L"sherpa-embed-asr voiceprint", &ent, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
-    return Fail(err, "DPAPI CryptProtectData failed");
+    return Fail(err, "DPAPI CryptProtectData failed" + WinErr());
   wrapped->assign(reinterpret_cast<const char*>(out.pbData), out.cbData);
   LocalFree(out.pbData);
   *source = kKeyDpapi;
@@ -425,7 +454,11 @@ bool SaveSecureStore(const std::string& path, const SecureStoreOptions& opt, con
   unsigned char nonce[kNonce], tag[kTag];
   if (!Random(dk.b.data(), kKey) || !Random(nonce, kNonce)) {
     Wipe(&plain[0], plain.size());
+#if SEA_SECURE_BACKEND == 1
+    return Fail(err, "no random source" + CngErr());
+#else
     return Fail(err, "no random source");
+#endif
   }
   uint8_t source = 0;
   std::string wrapped;
@@ -447,7 +480,11 @@ bool SaveSecureStore(const std::string& path, const SecureStoreOptions& opt, con
   const bool ok = Gcm(true, dk.b.data(), nonce, aad, reinterpret_cast<const unsigned char*>(plain.data()), plain.size(),
                       reinterpret_cast<unsigned char*>(&out[at]), tag);
   Wipe(&plain[0], plain.size());
+#if SEA_SECURE_BACKEND == 1
+  if (!ok) return Fail(err, "voiceprint encryption failed" + CngErr());
+#else
   if (!ok) return Fail(err, "voiceprint encryption failed");
+#endif
   out.resize(at + plain.size());
   out.append(reinterpret_cast<const char*>(tag), kTag);
   return WriteFileAtomic(path, out, err);

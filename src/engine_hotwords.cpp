@@ -69,9 +69,8 @@ int32_t Engine::SetHotwords(const char* terms) {
     }
   }
   if (build) {
-    /* greedy search ignores hotwords and sherpa-onnx cannot switch a made
-     * recognizer: make a beam-search one in the background (1 s here, several
-     * on a slow PC) and swap it in; finals keep decoding meanwhile */
+    /* Fallback only: Init already uses beam search. Kept for engines that
+     * somehow still sit on greedy (older hosts / tests). */
     if (impl_->asr_builder.joinable()) impl_->asr_builder.join();
     impl_->asr_builder = std::thread([this] {
       const SherpaOnnxOfflineRecognizer* r = impl_->CreateAsr(impl_->asr_provider, true);
@@ -170,6 +169,14 @@ int32_t Engine::AddHomophoneEvidence(const char* lines) {
     return -1;
   }
   return correction_->AddHomophoneEvidence(lines ? lines : "");
+}
+
+int32_t Engine::ReplaceHomophoneEvidence(const char* lines) {
+  if (!correction_) {
+    SetLastError("the text stages are off");
+    return -1;
+  }
+  return correction_->ReplaceHomophoneEvidence(lines ? lines : "");
 }
 
 int32_t Engine::ChooseHomophone(int64_t choice_id, const char* text) {

@@ -1,5 +1,9 @@
 # LFM を使わない文脈補正（軽量版、2026-11-10）
 
+> 2026-11-23 追記（0.19.0）: 既定の文脈補正は再び **この軽量版（`correction_lm=ngram`）**。
+> エンジン内の llm-jp / LFM 採点は退役し、外部 LLM は [LLM_INTERFACE.md](LLM_INTERFACE.md) のみ。
+> `correction_lm=llm|lfm` は互換で受け付けるが n-gram に落ち、`correction_llm_retired` を警告する。
+
 ## 結論
 
 - LFM2.5-230M が担っていた処理を、すべて軽い部品に置き換えた。llama.cpp も LFM のモデルも要らない。
