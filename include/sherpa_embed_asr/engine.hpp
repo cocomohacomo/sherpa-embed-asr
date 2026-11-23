@@ -11,7 +11,6 @@
 #include "sherpa_embed_asr/diarization.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "sherpa_embed_asr/event_sink.hpp"
-#include "sherpa_embed_asr/polish.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/turns.hpp"
 #include "sherpa_embed_asr/transcript.hpp"
@@ -293,9 +292,7 @@ class Engine {
   bool WorkerFailed();
   EventSink sink_;
   std::unique_ptr<OnlineSpeakerClusterer> diarizer_;
-  std::mutex polish_mu_;           /* polish_ creation (lazy, any thread) */
-  std::unique_ptr<PolishRuntime> polish_;
-  std::string last_polish_text_;  /* backing store for async event text */
+  std::string last_polish_text_;  /* backing store for the retired polish ABI */
   std::string last_polish_error_;
   std::unique_ptr<CorrectionRuntime> correction_;
   int64_t correction_id_ = 0;

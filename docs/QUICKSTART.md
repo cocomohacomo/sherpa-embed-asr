@@ -72,7 +72,7 @@ bin/asr_bundle_check          # "bundle: OK" なら同梱物はそろってい�
 ファイルは 16 kHz に変換したもの、リアルタイムはマイクの音（「録音する」がオフでも再生用に一時フォルダに置く）を使い、**アプリの終了時に消します**（文字起こしが終わると、その音声の写しを「履歴」に保存します）。
 
 話者分離を試す: `set ASR_ENABLE_DIARIZATION=1` のうえ起動、または `python benchmark\asr_bench.py --web --diarization`。
-OpenVINO EP は default-on しません（`SHERPA_ONNX_OPENVINO=1` の opt-in）。
+認識は CPU の ONNX Runtime だけです。OpenVINO は使いません。
 
 サンプル音声: `testdata\fixtures\mic_clip_5s.wav`。suite の CC BY-NC `samples/` は入れていません。
 詳細は `benchmark/README.md`。

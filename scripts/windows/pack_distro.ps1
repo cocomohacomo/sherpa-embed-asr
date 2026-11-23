@@ -1,15 +1,11 @@
 ﻿# Build a self-contained, offline Windows distribution of the C ABI library.
 #
-#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-LlamaCppRoot C:\llama.cpp] [-NoLlm] [-WithLlm] [-WithLfm] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
-# Default: no LLM in the package (the context correction uses the character n-gram). -WithLlm packs
-# llama.cpp, llm-jp-3-150m (Apache-2.0, 164 MB) and their licenses. -NoLlm still means "do not pack
-# the LLM" (no-op unless -WithLlm is also passed; -NoLlm wins). -WithLfm also packs LFM2.5-230M-ja
-# (LFM Open License: commercial-use conditions) and llama.cpp, which that model needs.
+#   .\scripts\windows\pack_distro.ps1 [-SherpaOnnxRoot C:\sherpa-onnx] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
+# The context correction uses the character n-gram. In-process llama.cpp / llm-jp / LFM
+# and OpenVINO are not on the product path and are not packed.
 #
-# -LlamaCppRoot: llama.cpp with include\llama.h + lib\llama.lib and bin\llama.dll / ggml*.dll
-# ($env:LLAMA_CPP_ROOT, else .cache\llama_sdk; build_llama_sdk.ps1 builds it when -WithLlm or -WithLfm and it is missing). 正文化 (default on)
-# scores with the character n-gram in configs\ and needs the Mozc-derived kana-kanji table;
-# scripts\fetch_text_assets.py collects it (and LFM2.5-230M-ja with llama.cpp) into models\
+# 正文化 (default on) scores with the character n-gram in configs\ and needs the
+# Mozc-derived kana-kanji table. scripts\fetch_text_assets.py collects it into models\
 # when missing (-NoFetch skips that).
 #
 # -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
@@ -28,10 +24,6 @@ param(
     [switch]$NoModels,
     [string]$Out = "",
     [string]$SherpaOnnxRoot = "",
-    [string]$LlamaCppRoot = "",
-    [switch]$WithLfm,
-    [switch]$WithLlm,
-    [switch]$NoLlm,
     [switch]$NoFetch,
     # no network for pip: the wheels already in .cache\python-embed\wheelhouse
     # (tried by itself when the download fails, e.g. a host Python without SSL)
@@ -74,24 +66,8 @@ if (Test-Path $cacheFile) {
     }
 }
 # VS multi-config: pass -A x64 so platform matches a prior cache (or wipe).
-# -WithLlm: llama.cpp + llm-jp (the old default bundle). -NoLlm wins if both are passed.
-# -WithLfm still needs llama.cpp. Otherwise the package has no LLM.
-$PackLlm = [bool]$WithLlm -and -not $NoLlm
-if (-not $LlamaCppRoot) { $LlamaCppRoot = $env:LLAMA_CPP_ROOT }
-if (-not $LlamaCppRoot) { $LlamaCppRoot = Join-Path $Root ".cache\llama_sdk" }
-if (-not $PackLlm -and -not $WithLfm) { $LlamaCppRoot = "" }
-if ($LlamaCppRoot -and -not (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")) -and -not $NoFetch) {
-    # the context correction's LLM needs llama.cpp: build the pinned tag (MSVC, a few minutes)
-    & "$PSScriptRoot\build_llama_sdk.ps1" -Out $LlamaCppRoot
-}
-$HasLlama = [bool]($LlamaCppRoot -and (Test-Path (Join-Path $LlamaCppRoot "include\llama.h")))
-if (-not $HasLlama) {
-    if ($PackLlm -or $WithLfm) { Write-Warning "no llama.cpp: no LLM in the package, the correction uses the n-gram" }
-    $LlamaCppRoot = ""
-}
-Write-Host "llama.cpp: $(if ($HasLlama) { $LlamaCppRoot } else { 'none' })"
-$WithLlamaCmake = if ($HasLlama) { "ON" } else { "OFF" }
-Invoke-Native { cmake -S $Root -B $Build -A x64 "-DSHERPA_EMBED_ASR_WITH_LLAMA=$WithLlamaCmake" "-DLLAMA_CPP_ROOT=$LlamaCppRoot" } "cmake configure"
+# CPU ONNX Runtime only. OpenVINO and llama.cpp are not configured.
+Invoke-Native { cmake -S $Root -B $Build -A x64 } "cmake configure"
 Invoke-Native { cmake --build $Build --config Release --parallel } "cmake --build"
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 Invoke-Native { cmake --install $Build --config Release --prefix $Out } "cmake --install"
@@ -121,6 +97,11 @@ foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "ms
 
 New-Item -ItemType Directory -Force -Path @("$Out\configs", "$Out\licenses", "$Out\csharp", "$Out\docs") | Out-Null
 Copy-Item "$Root\configs\*.json", "$Root\configs\*.config", "$Root\configs\punct_ja_cv.tsv", "$Root\configs\punct_ja_conv.bin", "$Root\configs\punct_ja_gru.bin", "$Root\configs\seibunka_ngram.bin", "$Root\configs\seibunka_keep.tsv", "$Root\configs\seibunka_ranker.bin" "$Out\configs\"
+Remove-Item -Force -ErrorAction SilentlyContinue @(
+    "$Out\configs\openvino-cpu.config", "$Out\configs\openvino-gpu.config",
+    "$Out\configs\asr_openvino_static.json", "$Out\configs\_ov_probe_cpu.config")
+Remove-Item -Force -ErrorAction SilentlyContinue @(
+    "$Out\bin\openvino*.dll", "$Out\bin\onnxruntime_providers_openvino.dll", "$Out\bin\tbb*.dll")
 Copy-Item -Recurse "$Root\benchmark\licenses\*" "$Out\licenses\"
 Copy-Item -Recurse "$Root\csharp\SherpaEmbedAsr" "$Out\csharp\"
 Copy-Item "$Root\README.md", "$Root\docs\QUICKSTART.md" "$Out\"
@@ -150,21 +131,11 @@ if (-not $NoModels) {
         $src = Join-Path $M "campplus_split\$f"
         if (Test-Path $src) { Copy-Item $src "$Out\models\campplus_split\" }
     }
-    # 正文化 (default on): Mozc-derived kana-kanji table. llm-jp-3-150m only with -WithLlm.
-    # LFM2.5-230M only with -WithLfm.
-    $llm = Join-Path $M "llm\llm-jp-3-150m-Q8_0.gguf"
-    $gguf = Join-Path $M "lfm\LFM2.5-230M-ja-Q8_0.gguf"
+    # 正文化 (default on): Mozc-derived kana-kanji table. Scoring is the character n-gram.
     $tsv = Join-Path $M "seibunka\kana_kanji.tsv"
     $hostPy = if ($env:ASR_PYTHON) { $env:ASR_PYTHON } else { "python" }
     if (-not $NoFetch -and -not (Test-Path $tsv)) {
         Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only seibunka } "fetch_text_assets.py"
-    }
-    if ($HasLlama -and $PackLlm -and -not $NoFetch -and -not (Test-Path $llm)) {
-        # llm-jp-3-150m from Hugging Face, converted to GGUF Q8_0 (needs the gguf package: pip install gguf)
-        Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only llm } "fetch_text_assets.py --only llm"
-    }
-    if ($HasLlama -and $WithLfm -and -not $NoFetch -and -not (Test-Path $gguf)) {
-        Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only lfm } "fetch_text_assets.py"
     }
     if (Test-Path $tsv) {
         New-Item -ItemType Directory -Force -Path "$Out\models\seibunka" | Out-Null
@@ -178,31 +149,15 @@ if (-not $NoModels) {
     } else {
         Write-Warning "kana-kanji table missing: 正文化 off in the package"
     }
-    if ($HasLlama -and $PackLlm -and (Test-Path $llm)) {
-        New-Item -ItemType Directory -Force -Path "$Out\models\llm" | Out-Null
-        Copy-Item $llm "$Out\models\llm\"
-    } else {
-        if ($HasLlama -and $PackLlm) { Write-Warning "llm-jp-3-150m missing: the correction uses the n-gram" }
-        Remove-Item -Force -ErrorAction SilentlyContinue "$Out\licenses\llm-jp-3-150m.NOTICE.txt", "$Out\licenses\Apache-2.0.txt"
-    }
-    if (-not $HasLlama) {
-        Remove-Item -Force -ErrorAction SilentlyContinue "$Out\licenses\llama_cpp_ggml.LICENSE.txt"
-    }
-    # libgomp is Linux only (GGML_OPENMP=OFF on Windows)
-    Remove-Item -Force -ErrorAction SilentlyContinue "$Out\licenses\libgomp.NOTICE.txt", "$Out\licenses\GPL-3.0.txt", "$Out\licenses\GCC_RUNTIME_LIBRARY_EXCEPTION-3.1.txt"
-    if ($HasLlama -and $WithLfm -and (Test-Path $gguf)) {
-        New-Item -ItemType Directory -Force -Path "$Out\models\lfm" | Out-Null
-        Copy-Item $gguf "$Out\models\lfm\"
-        $lic = Join-Path $M "lfm\LICENSE"
-        if (Test-Path $lic) {
-            Copy-Item $lic "$Out\models\lfm\LICENSE"
-            Copy-Item $lic "$Out\licenses\LFM_Open_License_v1.0.txt"
-        }
-    }
 }
+Remove-Item -Force -ErrorAction SilentlyContinue @(
+    "$Out\licenses\llm-jp-3-150m.NOTICE.txt", "$Out\licenses\Apache-2.0.txt",
+    "$Out\licenses\llama_cpp_ggml.LICENSE.txt", "$Out\licenses\LFM_Open_License_v1.0.txt",
+    "$Out\licenses\libgomp.NOTICE.txt", "$Out\licenses\GPL-3.0.txt",
+    "$Out\licenses\GCC_RUNTIME_LIBRARY_EXCEPTION-3.1.txt")
 
 # Benchmark app (suite UI + Zipformer) + embeddable CPython runtime.
-# CC BY-NC suite samples are excluded; OpenVINO EP stays opt-in (unset).
+# CC BY-NC suite samples are excluded. The bench uses the CPU engine.
 & "$PSScriptRoot\pack_bench_runtime.ps1" -Out $Out -Offline:$Offline
 
 # Encoder optimized once by the shipped onnxruntime (same outputs, engine start

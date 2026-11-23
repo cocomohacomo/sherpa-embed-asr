@@ -39,15 +39,8 @@ from partial_board import PartialBoard
 
 
 def _map_device(device: str) -> str:
-    d = (device or "AUTO").upper()
-    if d == "CPU":
-        return "cpu"
-    # Zipformer OV EP needs SHERPA_ONNX_OPENVINO=1 + matching NuGet runtime.
-    # Default bench path is CPU (pip ORT) to avoid OV ABI entry-point dialogs.
-    if os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1":
-        if d == "GPU":
-            return "openvino:configs/openvino-gpu.config"
-        return "openvino:configs/openvino-cpu.config"
+    """Product path is CPU. GPU / AUTO stay on CPU ONNX Runtime."""
+    del device
     return "cpu"
 
 
@@ -817,11 +810,6 @@ class ZipformerRealtimePipeline:
                         self._emit("punctuation", f"句読点モード={punct_mode}")
                 else:
                     self._emit("punctuation", "句読点 OFF")
-                if engine.fell_back_to_cpu and self._requested in ("GPU", "AUTO"):
-                    self._emit(
-                        "ov_fallback",
-                        "OpenVINO 初期化に失敗したため CPU ONNX にフォールバックしました。",
-                    )
                 self.ready = True
                 future.set_result(time.monotonic() - t0)
             except Exception as exc:  # noqa: BLE001

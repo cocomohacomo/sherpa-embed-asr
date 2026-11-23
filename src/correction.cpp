@@ -56,8 +56,7 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
                              std::string* err) {
   p_ = params;
   hooks_ = std::move(hooks);
-  /* 正文化 scorer: the character n-gram when it loads (no llama.cpp, a few
-   * MB), else LFM2.5 */
+  /* 正文化 scorer: the character n-gram when it loads (a few MB). */
   bool ngram = false;
   if (p_.seibunka) {
     if (dict_.Load(p_.seibunka_dict)) {
@@ -66,7 +65,7 @@ bool CorrectionRuntime::Init(const std::string& model, CorrectionParams params, 
       if (ngram) {
         /* the n-gram sees two characters of context: kana kept by convention,
          * word boundaries and a larger margin for one-kanji spellings make up
-         * for it (docs/SEIBUNKA_TINY.md); LFM2.5 keeps its own behaviour */
+         * for it (docs/SEIBUNKA_TINY.md) */
         if (!p_.seibunka_keep.empty()) dict_.LoadKeep(p_.seibunka_keep);
         p_.sb.word_bounds = true;
         p_.sb.single_margin = p_.seibunka_single_margin;
@@ -238,11 +237,11 @@ bool CorrectionRuntime::TermReadings(const std::u32string& term, std::vector<std
 }
 
 double CorrectionRuntime::LmLogLik(const std::string& text) {
-  return p_.light ? ngram_.LogLik(text) : scorer_.LogLik(text);
+  return ngram_.LogLik(text);
 }
 
 std::vector<double> CorrectionRuntime::LmSurprisal(const std::string& text) {
-  return p_.light ? ngram_.Surprisal(text) : scorer_.Surprisal(text);
+  return ngram_.Surprisal(text);
 }
 
 void CorrectionRuntime::Wait() {
@@ -681,14 +680,8 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
                      [&](const CharSpan& a, const CharSpan& b) { return weakest(a) < weakest(b); });
     if (pick.size() > static_cast<size_t>(p_.max_spans)) pick.resize(static_cast<size_t>(p_.max_spans));
     std::sort(pick.begin(), pick.end());
+    /* n-gram path has no token proposer; the beam search hears the span again */
     std::vector<std::string> cands;
-    for (const CharSpan& s : pick) {
-      const std::string left = U32ToUtf8(plain.substr(0, s.first));
-      const std::string span = U32ToUtf8(plain.substr(s.first, s.second - s.first));
-      if (p_.light) continue; /* no proposer: the beam search hears the span again */
-      for (std::string& c : scorer_.Propose(left, span, p_.candidates))
-        if (std::find(cands.begin(), cands.end(), c) == cands.end()) cands.push_back(std::move(c));
-    }
     if (!cands.empty() || !pool.empty() || p_.light) {
       std::string hot;
       char score[32], tscore[32];

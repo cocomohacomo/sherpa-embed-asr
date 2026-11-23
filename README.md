@@ -1,11 +1,11 @@
 # sherpa-embed-asr
 
-Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipformer (simulate-streaming), CPU default (OpenVINO opt-in), native-first C ABI → Windows DX / C#.
+Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipformer (simulate-streaming), CPU ONNX Runtime, native-first C ABI → Windows DX / C#.
 
 | | |
 |--|--|
 | Product path | `D:\DX\sherpa-embed-asr` ↔ GitHub repo currently **`sherpa-embed-asr`** (product rename target still `sherpa-embed-asr`) |
-| Targets | RTF ≤ 0.2 · CER < 0.1 · ~3.8 GB laptop (i5-10310U / UHD / OpenVINO) |
+| Targets | RTF ≤ 0.2 · CER < 0.1 · ~3.8 GB laptop (i5-10310U) |
 | Baseline compare | [whisper-diarization-suite](https://github.com/cocomohacomo/whisper-diarization-suite) |
 
 ## Phases (this tree)
@@ -14,7 +14,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - Phase 3: speaker embedding + DER (`python -m sherpa_embed_asr.der_eval`)
 - Phase 4: optional async LLM polish (Python + C ABI `asr_polish_*`; [docs/PHASE4_LLM_POLISH.md](docs/PHASE4_LLM_POLISH.md))
 - Phase 5: full C# sample (`csharp/SherpaEmbedAsr` + `AsrDemo`), `low_mem`, vs-suite ([docs/PHASE5_CSHARP_LOW_MEM.md](docs/PHASE5_CSHARP_LOW_MEM.md))
-- Phase 6: Zipformer OpenVINO EP opt-in + static-T encoder spike ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
+- Phase 6: Zipformer OpenVINO spike, not on the product path ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
 - **Phase 7**: Diarization 製品化 — bench 話者ラベル + 多話者 fixture + CPU DER ([docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md))
 - **Phase 8**: 過分割抑制 + suite vs embedding 比較 / バッチ suite opt-in ([docs/PHASE8_DER_QUALITY.md](docs/PHASE8_DER_QUALITY.md))
 - **Phase 9**: 実会議 JA DER — 合成ミーティング + ローカル suite 同式計測 ([docs/PHASE9_JA_MEETING_DER.md](docs/PHASE9_JA_MEETING_DER.md))
@@ -131,8 +131,7 @@ Phase 10 結論: [docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DE
 ## Known gaps (next phases)
 
 - Phase 2 gate (target PC, JSUT n=20, int8-fp32 + VAD speech_pad): **CER 0.057 / RTF 0.25 — both gates pass**
-- OpenVINO: CPU default; opt-in via `build_sherpa_openvino.ps1` +
-  `switch_sherpa_ort.ps1 -Mode OpenVino` ([docs/SHERPA_OPENVINO.md](docs/SHERPA_OPENVINO.md),
-  [docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
+- OpenVINO is not a product provider. `provider` must be `cpu`
+  ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
 - Phase 4–6: landed（polish / C# low_mem / OV opt-in ADR）
 - Further GitHub rename to product name `sherpa-embed-asr` (ops follow-up; repo is already `sherpa-embed-asr`)

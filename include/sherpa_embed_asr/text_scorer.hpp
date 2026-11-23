@@ -2,9 +2,8 @@
  * @file text_scorer.hpp
  * @brief Sentence scorer of the 正文化 stage: log P(text | prefix).
  *
- * Two implementations: LfmScorer (LFM2.5 through llama.cpp) and NgramScorer
- * (a character n-gram, docs/SEIBUNKA_TINY.md). Not thread-safe: one scorer
- * per worker thread.
+ * Product implementation: NgramScorer (character n-gram,
+ * docs/SEIBUNKA_TINY.md). Not thread-safe: one scorer per worker thread.
  */
 #ifndef SHERPA_EMBED_ASR_TEXT_SCORER_HPP_
 #define SHERPA_EMBED_ASR_TEXT_SCORER_HPP_

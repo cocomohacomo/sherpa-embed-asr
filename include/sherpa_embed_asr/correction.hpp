@@ -37,7 +37,6 @@
 #include <vector>
 
 #include "sherpa_embed_asr/decoded.hpp"
-#include "sherpa_embed_asr/lfm_scorer.hpp"
 #include "sherpa_embed_asr/ngram_scorer.hpp"
 #include "sherpa_embed_asr/homophone.hpp"
 #include "sherpa_embed_asr/seibunka.hpp"
@@ -210,11 +209,11 @@ class CorrectionRuntime {
   const std::string& CorrectionWarning() const { return correction_warning_; }
   /** Why the LLM scorer did not load and the n-gram took over ("" = it loaded or was not asked). */
   const std::string& LlmFallback() const { return llm_fallback_; }
-  /** "ngram" (light) / "lfm" ("" when the correction is off). */
-  const char* CorrectionScorer() const { return !p_.correction ? "" : p_.light ? "ngram" : "llm"; }
-  /** "ngram" / "ngram+ranker" / "llm" ("" when 正文化 is off). */
+  /** "ngram" ("" when the correction is off). */
+  const char* CorrectionScorer() const { return p_.correction ? "ngram" : ""; }
+  /** "ngram" / "ngram+ranker" ("" when 正文化 is off). */
   const char* SeibunkaScorer() const {
-    return !p_.seibunka ? "" : sb_scorer_ != &ngram_ ? "llm" : ranker_.Loaded() ? "ngram+ranker" : "ngram";
+    return !p_.seibunka ? "" : ranker_.Loaded() ? "ngram+ranker" : "ngram";
   }
   int64_t Suggested() const { return suggested_; }
   /* the kana-kanji table / character n-gram once loaded (const lookups:
@@ -256,10 +255,9 @@ class CorrectionRuntime {
 
   CorrectionParams p_;
   CorrectionHooks hooks_;
-  LfmScorer scorer_;
   NgramScorer ngram_;
   SeibunkaRanker ranker_;
-  TextScorer* sb_scorer_ = nullptr; /* 正文化: &ngram_ or &scorer_ */
+  TextScorer* sb_scorer_ = nullptr; /* 正文化: &ngram_ */
   std::string correction_warning_;
   std::string llm_fallback_;
   std::mutex mu_;
@@ -288,10 +286,10 @@ class CorrectionRuntime {
   std::string seibunka_warning_;
   std::deque<std::string> terms_; /* most recent last; guarded by mu_ */
   TermGraph graph_;               /* light: session keywords; guarded by mu_ */
-  /* the scorer of detection / choice / comma filter: LFM or the n-gram */
+  /* the scorer of detection / choice / comma filter: the n-gram */
   double LmLogLik(const std::string& text);
   std::vector<double> LmSurprisal(const std::string& text);
-  bool LmLoaded() const { return p_.light ? ngram_.Loaded() : scorer_.Loaded(); }
+  bool LmLoaded() const { return ngram_.Loaded(); }
   /** Kana readings a session term may stand for in a final; false without the
    *  kana-kanji table (正文化 off), when it cannot tell. */
   bool TermReadings(const std::u32string& term, std::vector<std::u32string>* out) const;

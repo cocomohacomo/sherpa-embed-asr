@@ -95,8 +95,9 @@ typedef enum AsrPolishLevel {
 
 /**
  * Engine configuration. Paths are UTF-8. Zero/empty fields use defaults.
- * provider default: "cpu" (product path). "openvino:<cfg>" is opt-in;
- * on OpenVINO init failure the engine falls back to "cpu".
+ * provider default: "cpu" (the only product path). Other values,
+ * including "openvino:<cfg>", fail init. The fields stay so the
+ * struct layout does not move.
  */
 typedef struct AsrConfig {
   const char* model_dir;          /* JA Zipformer directory */
@@ -105,8 +106,8 @@ typedef struct AsrConfig {
   const char* encoder_path;       /* optional; else INT8 under model_dir */
   const char* decoder_path;
   const char* joiner_path;
-  const char* provider;           /* "cpu" (default) or "openvino:<cfg>" */
-  const char* openvino_config;    /* optional OV key=value file */
+  const char* provider;           /* "cpu" (only product value) */
+  const char* openvino_config;    /* ignored; kept for struct layout */
   int32_t sample_rate;            /* default 16000 */
   int32_t num_threads_asr;        /* 1..2 recommended */
   int32_t enable_diarization;     /* embedding diarizer (see create_ex) */
@@ -198,8 +199,7 @@ typedef void (*AsrEventCallback)(const AsrEvent* event, void* user_data);
 
 typedef struct AsrEngine AsrEngine;
 
-/** Fill config with product defaults (CPU provider, JA, RTF warn 1.2).
- *  OpenVINO is opt-in: set provider = "openvino:<config file>". */
+/** Fill config with product defaults (CPU provider, JA, RTF warn 1.2). */
 ASR_API void asr_config_init_defaults(AsrConfig* config);
 
 /**

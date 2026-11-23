@@ -5,9 +5,7 @@
 - **文脈補正の既定は文字 n-gram**（`correction_lm=ngram`）。外部 LLM は
   **LLM-Context のみ**（[LLM_INTERFACE.md](LLM_INTERFACE.md)）。エンジン内の
   llm-jp / LFM 採点と polish（`ASR_EVENT_POLISHED`）は退役
-- 標準ビルドは `-DSHERPA_EMBED_ASR_WITH_LLAMA=OFF`（既定）。配布も既定では
-  llama.cpp / ggml / llm-jp を入れない。レガシー同梱は
-  `pack_distro.sh --with-llm` / `pack_distro.ps1 -WithLlm`（`-DSHERPA_EMBED_ASR_WITH_LLAMA=ON`）
+- 標準ビルドに llama.cpp は入らない。配布スクリプトにも `--with-llm` / `-WithLlm` は無い。
 - `correction_lm=llm|lfm` や `polish_level≠off` は互換で受け付けるが n-gram / no-op に落ち、
   `correction_llm_retired` / `polish_retired` を警告する
 - 状態の `correction_scorer` / `seibunka_scorer` は既定で `"ngram"` / `"ngram+ranker"`
@@ -138,11 +136,10 @@ in the zip.
 - Runtime: embeddable **CPython 3.11** under `python\` (double-click; no system
   Python). Deps: `numpy` / `soundfile` / `sherpa-onnx` (CPU ORT) /
   `sounddevice` (mic). See `benchmark/requirements-dist.txt`.
-  OpenVINO is **not** bundled (CPU default; opt-in separately).
+  OpenVINO is not bundled. `provider` other than `cpu` fails init.
 - Do **not** redistribute suite `samples/` (**CC BY-NC**)
 - Diarization / speaker embedding ONNX ships with the default model set when
-  packing with models; product ASR path remains **CPU**. Do not turn on
-  OpenVINO EP (`SHERPA_ONNX_OPENVINO`) in the default launchers.
+  packing with models. The ASR path is CPU ONNX Runtime.
 - See `benchmark/licenses/3dspeaker.NOTICE.txt` (3D-Speaker / Apache-2.0 family).
   Suite pyannote assets (CC BY 4.0) are not required for the default path.
 

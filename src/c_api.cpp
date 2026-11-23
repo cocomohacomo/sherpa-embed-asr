@@ -104,7 +104,7 @@ ASR_API void asr_config_init_defaults(AsrConfig* config) {
     using sherpa_embed_asr::SchemaInt;
     config->model_dir = SchemaDefault("model_dir").c_str();
     config->vad_model_path = SchemaDefault("vad_model_path").c_str();
-    config->provider = SchemaDefault("provider").c_str(); /* OpenVINO opt-in: "openvino:<config>" */
+    config->provider = SchemaDefault("provider").c_str(); /* product path: cpu */
     config->sample_rate = SchemaInt("sample_rate");
     config->num_threads_asr = SchemaInt("num_threads_asr");
     config->enable_diarization = SchemaBool("enable_diarization") ? 1 : 0;
@@ -681,6 +681,8 @@ ASR_API int asr_engine_enroll_speaker(AsrEngine* engine, const float* samples,
                                       display_name);
   });
 }
+
+ASR_API int asr_polish_available(void) { return 0; }
 
 ASR_API int asr_polish_request(AsrEngine* engine,
                                AsrPolishLevel level,
