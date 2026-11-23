@@ -26,7 +26,8 @@ the Release output dir on `PATH`.
 | `AsrEventCallback` | events: `Partial`, `Final`, `Polished`, `Metrics`, … |
 | `asr_config_init_defaults` | `AsrEngineOptions.CreateDefaults()` |
 | `asr_config_init_low_mem` | `AsrEngineOptions.CreateLowMem()` |
-| `asr_polish_request` | `RequestPolish` |
+| `asr_polish_request` | `RequestPolish`（0.20.0 で退役: 常に失敗。外部 LLM は `llm_context`） |
+| `asr_engine_export_settings` / `asr_engine_import_settings` | `ExportSettings` / `ImportSettings`（設定パック SEASET01） |
 
 OpenVINO remains the default provider string from product defaults.
 Use `--low-mem` / `CreateLowMem()` on ~3.8 GB laptops (`num_threads_asr=1`).

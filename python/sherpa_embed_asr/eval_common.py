@@ -50,7 +50,7 @@ def apply_overrides(cfg: Any, overrides: Iterable[str]) -> list[str]:
         key = key.strip()
         if not sep or not key:
             raise ValueError(f"--set expects KEY=VALUE, got {item!r}")
-        if key not in fields or key == "polish":
+        if key not in fields:
             raise ValueError(f"--set: unknown config field {key!r}")
         hint = hints[key]
         # str fields keep the text as written ("none" is a valid value).

@@ -1,5 +1,9 @@
 # Phase 4 — 非同期 LLM 整形（polish）
 
+> **0.20.0 で削除**（C++ ライブラリも Python も）。`polish_level` は受け付けて無視し、警告 `polish_retired` を出す。
+> `asr_polish_available` は常に 0、`asr_polish_request` は常に -1、`ASR_EVENT_POLISHED`（4）は番号だけ予約。
+> 外部 LLM は `llm_context` を読む（[LLM_INTERFACE.md](LLM_INTERFACE.md)）。以下は記録として残す。
+
 確定した文字起こしを、手元の小型 LLM で非同期に整形する任意機能。**既定は OFF**（`polish_level: off`）。
 特定のモデルには依存しない。llama.cpp で動く GGUF モデルを利用者が用意して有効にする。
 

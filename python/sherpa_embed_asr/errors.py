@@ -63,6 +63,7 @@ DIAGNOSTIC_CODES = {
     "capture_disconnected": "audio device lost; reconnecting",
     "capture_reconnected": "audio device restored",
     "callback_failed": "user callback raised; ignored",
+    "polish_retired": "polish_level is ignored (no in-process LLM); use llm_context",
 }
 
 

@@ -372,8 +372,6 @@ class JobStagesMixin:
             )
             for turn_ev in self.turn_merger.add(seg):
                 self._emit(turn_ev.to_dict())
-        # LLM post-process is async; finals already emitted above.
-        self._request_polish(text, t0, t1)
         self._emit(
             {
                 "type": "metrics",

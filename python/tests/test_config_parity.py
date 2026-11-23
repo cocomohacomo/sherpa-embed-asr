@@ -69,7 +69,7 @@ def _same(py, native: str) -> bool:  # noqa: ANN001
 class SchemaTests(unittest.TestCase):
     def test_every_python_field_is_in_the_schema(self) -> None:
         keys = {e["key"] for e in entries()}
-        fields = {f.name for f in dataclasses.fields(AsrHarnessConfig) if f.init} - {"polish"}
+        fields = {f.name for f in dataclasses.fields(AsrHarnessConfig) if f.init}
         self.assertEqual(fields - keys, set())
 
     def test_python_only_fields_are_declared(self) -> None:

@@ -20,13 +20,6 @@ from ..errors import (
 )
 from ..events import SpeakerTurnMerger
 from ..metrics import RtfAccumulator, rss_bytes
-from ..polish import (
-    STAGE_SUMMARIZE,
-    LlmPolishWorker,
-    build_polish_worker,
-    polish_wants_worker,
-    resolve_stages,
-)
 from .commit import CommitMixin
 from .config import AsrHarnessConfig, build_diarizer, provider_base
 from .decode import DecodeMixin
@@ -53,9 +46,6 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
     diarizer: Optional[OnlineSpeakerClusterer] = (
         field(default=None, init=False, repr=False)
     )
-    polish_worker: Optional[LlmPolishWorker] = field(
-        default=None, init=False, repr=False
-    )
     # Set by StreamingSession under backlog: 1 = no segmentation pass,
     # 2 = no speaker assignment (suite load-shedding semantics).
     shedding_level: int = field(default=0, init=False)
@@ -78,11 +68,6 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
     turn_merger: SpeakerTurnMerger = field(
         default_factory=SpeakerTurnMerger, init=False, repr=False
     )
-    # Window for async LLM summarize (does not affect realtime ASR text).
-    _polish_finals: list[str] = field(
-        default_factory=list, init=False, repr=False
-    )
-    _polish_final_count: int = field(default=0, init=False, repr=False)
     # LLM interface (llm_context, output only): final ids, reading provider.
     _final_id: int = field(default=0, init=False, repr=False)
     _llm_lock: object = field(default_factory=threading.Lock, init=False, repr=False)
@@ -307,17 +292,10 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
                     self._record_diagnostic(
                         Diagnostic("segmentation_missing", msg, "diarization")
                     )
-        polish_ready = False
-        polish_stages = resolve_stages(
-            self.config.polish_level, self.config.polish.stages
-        )
-        if self.polish_worker is not None:
-            polish_ready = True  # init() called again: keep the running worker
-        elif polish_wants_worker(self.config.polish_level, self.config.polish):
-            self.polish_worker = build_polish_worker(self.config.polish)
-            polish_ready = self.polish_worker is not None
-            if self.polish_worker is not None:
-                self.polish_worker.start()
+        if (self.config.polish_level or "off").lower() != "off":
+            # retired: an external LLM reads llm_context (docs/LLM_INTERFACE.md)
+            self._record_diagnostic(
+                Diagnostic("polish_retired", "use llm_context (docs/LLM_INTERFACE.md)", "polish"))
 
         self._emit(
             {
@@ -333,9 +311,7 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
                 "max_speakers": self.config.max_speakers,
                 "diarization_soft_cap": self.config.diarization_soft_cap,
                 "polish_level": self.config.polish_level,
-                "polish_stages": polish_stages,
-                "polish_available": polish_ready,
-                "polish_async": True,
+                "polish_available": False,
                 "asr_realtime": True,
                 "rss_bytes": rss_bytes(),
             }
@@ -696,63 +672,6 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
             self._last_partial = (start, toks) if toks else None
 
 
-    def _request_polish(self, text: str, t0: float, t1: float) -> None:
-        """Enqueue LLM stages without blocking realtime ASR emission."""
-        text = (text or "").strip()
-        if not text or self.polish_worker is None:
-            return
-        stages = resolve_stages(
-            self.config.polish_level, self.config.polish.stages
-        )
-        if stages:
-            self.polish_worker.request(
-                text,
-                self.config.polish_level,
-                stages=stages,
-                t0=t0,
-                t1=t1,
-                on_done=self._emit,
-            )
-        every = int(self.config.polish.summarize_every_finals)
-        level = (self.config.polish_level or "").lower()
-        want_sum = (
-            every > 0
-            or self.config.polish.summarize_on_flush
-            or level in ("summarize", "summary")
-        )
-        if not want_sum:
-            return
-        self._polish_finals.append(text)
-        self._polish_final_count += 1
-        if every > 0 and self._polish_final_count % every == 0:
-            # One window = the finals since the previous summary (the prompt
-            # must not grow with the meeting).
-            self._request_summarize(t0=t0, t1=t1, clear=True)
-
-    def _request_summarize(
-        self,
-        *,
-        t0: float = 0.0,
-        t1: float = 0.0,
-        clear: bool = False,
-    ) -> None:
-        if self.polish_worker is None or not self._polish_finals:
-            return
-        blob = "\n".join(self._polish_finals).strip()
-        if clear:
-            self._polish_finals.clear()
-        if not blob:
-            return
-        self.polish_worker.request(
-            blob,
-            STAGE_SUMMARIZE,
-            stages=[STAGE_SUMMARIZE],
-            t0=t0,
-            t1=t1,
-            on_done=self._emit,
-            emit_each_stage=True,
-        )
-
     def flush(self) -> None:
         self._flush_tail()
         self.drain()
@@ -776,15 +695,6 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
                 self._emit(turn_ev.to_dict())
             if self.config.relabel_on_flush:
                 self.relabel_speakers()
-        if self.config.polish.summarize_on_flush or (
-            (self.config.polish_level or "").lower()
-            in ("summarize", "summary")
-        ):
-            self._request_summarize(
-                t0=0.0,
-                t1=self._stream_time,
-                clear=True,
-            )
         self.reset()
 
     def reset(self) -> None:
@@ -899,10 +809,7 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         self.turn_merger = SpeakerTurnMerger(self.config.turn_options())
 
     def close(self) -> None:
-        """Release polish worker / session resources (idempotent)."""
+        """Release the finalizer / session resources (idempotent)."""
         if self._finalizer is not None:
             self._finalizer.close()
             self._finalizer = None
-        if self.polish_worker is not None:
-            self.polish_worker.close()
-            self.polish_worker = None

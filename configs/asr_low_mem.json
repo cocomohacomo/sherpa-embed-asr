@@ -3,19 +3,7 @@
   "num_threads_asr": 1,
   "emit_partials": false,
   "max_speech_sec": 15,
-  "note": "Phase 5 low_mem: ~3.8 GB laptop (i5-10310U). 1 ASR thread, polish off, small diarization soft_cap if enabled later.",
-  "polish": {
-    "family": "llm",
-    "model_id": "",
-    "runtime": "gguf",
-    "gguf_path": "models/polish/polish.gguf",
-    "stages": [],
-    "n_threads": 1,
-    "n_ctx": 1024,
-    "max_tokens": 128,
-    "idle_unload_sec": 20,
-    "max_rss_bytes": 2800000000
-  },
+  "note": "Phase 5 low_mem: ~3.8 GB laptop (i5-10310U). 1 ASR thread, small diarization soft_cap if enabled later.",
   "diarization": {
     "soft_cap": 8,
     "speaker_memory": 8,

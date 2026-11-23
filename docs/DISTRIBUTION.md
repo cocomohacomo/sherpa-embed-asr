@@ -12,7 +12,12 @@
   - 状態の `correction_scorer` / `seibunka_scorer` は `"ngram"` / `"ngram+ranker"` だけ
 - **確定の認識はビームサーチが既定**（`asr_beam_search`、既定 `true`）。会議中に足した語（ライブ用語・確定の編集から学んだ語）が、
   認識器を作り直す待ち（目標機で数秒）なしに次の確定から効く。補正の聞き直しも同じ認識器を使い、別の認識器（約 250 MB）を作らない。
-  `asr_beam_search=0` で従来の greedy（語が来たら裏でビームの認識器を作る）
+  `asr_beam_search=0` で従来の greedy（語が来たら裏でビームの認識器を作る）。開発機での比較（ビーム / greedy）:
+  - 速さ: ASR の RTF が 1.3〜2 倍（2 コアの実機相当 0.026 → 0.035、欠落ベンチ 0.039 → 0.065）。文脈補正の CPU も 0.005 → 0.014
+  - メモリ: 最大 774 → 532 MB（聞き直し用の 2 つ目の認識器が要らない）
+  - 精度: 欠落（音があるのに文字が無い）は 5 データ組すべてで減る（強い雑音 6.42 → 5.29%、残響 0.97 → 0.52% など）が、挿入が増え、
+    CER は組により ±1 ポイント（ReazonSpeech 13.91 → 13.69%・SNR 10 dB 17.05 → 16.47%、JVNV 補正後 12.29 → 12.04% は改善。
+    放送音声 21.6 → 22.6%、雑踏 12.8 → 13.5% は悪化）
 - **設定パック SEASET01**（`asr_engine_export_settings` / `asr_engine_import_settings`、[SETTINGS_PACK.md](SETTINGS_PACK.md)）:
   辞書・ライブ用語・同音異義の選択・話者名・声紋・実行時オプションを 1 ファイルで保存・読み戻す
 - **配布パッケージは 3 種類**（`pack_distro.sh --flavor` / `pack_distro.ps1 -Flavor`、[BUILD.md](BUILD.md)）:

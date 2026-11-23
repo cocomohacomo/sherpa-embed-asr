@@ -322,7 +322,7 @@ class Transcriber:
         from .eval_common import parse_value
         from .pipeline import _coerce
 
-        fields = {f.name for f in dataclasses.fields(cfg) if f.init} - {"polish"}
+        fields = {f.name for f in dataclasses.fields(cfg) if f.init}
         hints = typing.get_type_hints(type(cfg))
         for key, value in options.items():
             if key in fields:  # a config field: typed ("0" -> False, "2" -> 2.0)

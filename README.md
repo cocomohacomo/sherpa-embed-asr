@@ -12,7 +12,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 
 - Phase 1–2: C ABI + VAD + JA Zipformer + CER gate + target-PC compare harness
 - Phase 3: speaker embedding + DER (`python -m sherpa_embed_asr.der_eval`)
-- Phase 4: optional async LLM polish (Python + C ABI `asr_polish_*`; [docs/PHASE4_LLM_POLISH.md](docs/PHASE4_LLM_POLISH.md))
+- Phase 4: async LLM polish — **retired in 0.20.0** (Python and C++); an external LLM reads `llm_context` ([docs/LLM_INTERFACE.md](docs/LLM_INTERFACE.md))
 - Phase 5: full C# sample (`csharp/SherpaEmbedAsr` + `AsrDemo`), `low_mem`, vs-suite ([docs/PHASE5_CSHARP_LOW_MEM.md](docs/PHASE5_CSHARP_LOW_MEM.md))
 - Phase 6: Zipformer OpenVINO EP opt-in + static-T encoder spike ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
 - **Phase 7**: Diarization 製品化 — bench 話者ラベル + 多話者 fixture + CPU DER ([docs/PHASE7_DIARIZATION.md](docs/PHASE7_DIARIZATION.md))

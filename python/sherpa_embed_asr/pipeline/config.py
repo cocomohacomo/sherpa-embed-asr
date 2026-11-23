@@ -12,7 +12,6 @@ from typing import Optional
 from ..config_schema import coerce as _coerce, schema_defaults
 from ..diarization import DiarizationConfig, OnlineSpeakerClusterer
 from ..events import TurnOptions
-from ..polish import PolishConfig
 
 
 def provider_base(provider: str) -> str:
@@ -156,9 +155,10 @@ class AsrHarnessConfig:
     voiceprint_promote_min_sec: float
     voiceprint_promote_every_sec: float
     voiceprint_create_store: bool
+    # retired (the in-process LLM polish): accepted and ignored, the engine warns
+    # polish_retired; an external LLM reads llm_context (docs/LLM_INTERFACE.md)
     polish_level: str
     polish_residency: str
-    polish: PolishConfig = field(default_factory=PolishConfig)
     # Intermediate partial Offline decodes (UI); disable for CER RTF gate.
     emit_partials: bool
     # Phase 14: finalize the head of long utterances at pauses (latency).
@@ -298,11 +298,6 @@ class AsrHarnessConfig:
             if value is MISSING:
                 continue
             kw[key] = _coerce(value, hints[key], key)
-        residency = kw.get("polish_residency", cls.polish_residency)
-        polish_obj = data.get("polish", {})
-        kw["polish"] = PolishConfig.from_json_obj(
-            polish_obj if isinstance(polish_obj, dict) else {}, residency=residency
-        )
         return cls(**kw)
 
     def resolve(self, root: Path | None = None) -> "AsrHarnessConfig":
@@ -348,7 +343,6 @@ class AsrHarnessConfig:
             dictionary_path=_p(self.dictionary_path),
             punct_model_path=_p(self.punct_model_path),
             punct_nn_model_path=_p(self.punct_nn_model_path),
-            polish=self.polish.resolve(root),
         )
 
     def diarization_config(self) -> DiarizationConfig:

@@ -25,31 +25,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("wav", type=Path, help="16-bit PCM WAV (any rate; mono or down-mixed)")
     add_config_args(parser)
     parser.add_argument("--json-out", type=Path, default=None)
-    parser.add_argument(
-        "--polish",
-        default=None,
-        choices=[
-            "off",
-            "keba",
-            "filler",
-            "normalize",
-            "clean",
-            "formal",
-            "summarize",
-            "a",
-            "b",
-            "c",
-        ],
-        help="Override polish_level (async LLM; ASR stays realtime)",
-    )
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args(argv)
 
-    extra = {} if args.polish is None else {"polish_level": args.polish}
     try:
-        cfg = load_harness_config(
-            args.config, args.root, provider=args.provider, overrides=args.overrides, **extra
-        )
+        cfg = load_harness_config(args.config, args.root, provider=args.provider, overrides=args.overrides)
     except (FileNotFoundError, ValueError) as exc:
         parser.error(str(exc))
 
@@ -66,8 +46,6 @@ def main(argv: list[str] | None = None) -> int:
             "final",
             "metrics",
             "speaker",
-            "polished",
-            "summary",
             "turn",
         ):
             print(f"[{et}] {json.dumps(ev, ensure_ascii=False)}")
@@ -80,15 +58,12 @@ def main(argv: list[str] | None = None) -> int:
         for i in range(0, len(pcm), chunk):
             engine.push_pcm(pcm[i : i + chunk])
         engine.flush()
-        if engine.polish_worker is not None:
-            engine.polish_worker.flush(timeout=180.0)
     finally:
         engine.close()
 
     summary = engine.metrics.summary()
     summary["transcript"] = "".join(finals)
     summary["wav"] = str(args.wav)
-    summary["polish_level"] = cfg.polish_level
     print("--- RTF summary ---")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     write_json(args.json_out, summary)
