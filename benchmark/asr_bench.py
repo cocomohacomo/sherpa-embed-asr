@@ -29,7 +29,6 @@ for _p in (_BENCH, _ROOT / "python", _ROOT):
 # Distro / local root for models + configs
 os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
-os.environ.setdefault("OPENVINO_DISABLE_TELEMETRY", "1")
 
 # Engine: auto (default: the C++ engine through the C ABI when its library
 # is found, else python), native, or python (SimulateStreamingAsr, the
@@ -159,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         "--asr-device",
         choices=("auto", "GPU", "CPU", "AUTO", "gpu", "cpu"),
         default=None,
-        help="ASR 実行デバイス（既定: 前回画面で選んだもの、無ければ CPU。GPU/AUTO は SHERPA_ONNX_OPENVINO=1 時）",
+        help="ASR 実行デバイス（互換のため受け付ける。どれも CPU で動く）",
     )
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--windowless", action="store_true",
@@ -204,8 +203,8 @@ def main(argv: list[str] | None = None) -> int:
         help="辞書の用語をデコーダで優先する強さ（既定 4。用語の長さで自動調整、0 = 置換のみ）",
     )
     parser.add_argument("--no-seibunka", action="store_true",
-                        help="正文化 OFF（既定 ON。C++ エンジン・llama.cpp・models/lfm・models/seibunka が必要）")
-    parser.add_argument("--correction", action="store_true", help="文脈補正 ON（LFM2.5 で聞き直して選ぶ）")
+                        help="正文化 OFF（既定 ON。C++ エンジンと models/seibunka が必要）")
+    parser.add_argument("--correction", action="store_true", help="文脈補正 ON（文字 n-gram で疑わしい箇所を見つけ、聞き直して選ぶ）")
     parser.add_argument("--session-terms", action="store_true", help="会議の語の再投入 ON（文脈補正を含む）")
     parser.add_argument("--deletion-guard", action="store_true", help="欠落ガード ON（既定 ON。句が消えた確定をデコードし直す）")
     parser.add_argument("--no-deletion-guard", action="store_true", help="欠落ガード OFF")

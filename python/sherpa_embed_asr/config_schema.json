@@ -87,7 +87,6 @@
     {"key": "voiceprint_encrypt", "json": ["voiceprint.encrypt"], "native": "voiceprint_encrypt", "default": true, "python": false, "cxx": "voiceprint_encrypt", "cxx_type": "bool"},
     {"key": "voiceprint_key_file", "json": ["voiceprint.key_file"], "native": "voiceprint_key_file", "default": "", "python": false, "cxx": "voiceprint_key_file", "cxx_type": "string"},
     {"key": "polish_level", "json": ["polish_level"], "struct": "polish_level", "default": "off"},
-    {"key": "polish_residency", "json": ["polish_residency", "polish.residency"], "native": "polish_residency", "default": "lazy_unload"},
     {"key": "emit_partials", "json": ["emit_partials"], "native": "emit_partials", "default": true, "runtime": true},
     {"key": "early_commit_sec", "json": ["early_commit_sec"], "native": "early_commit_sec", "default": 8.0, "cxx": "early_commit_sec", "cxx_type": "double"},
     {"key": "early_commit_guard_sec", "json": ["early_commit_guard_sec"], "native": "early_commit_guard_sec", "default": 1.0, "cxx": "early_commit_guard_sec", "cxx_type": "double"},
@@ -159,9 +158,7 @@
     {"key": "correction_model_path", "json": ["correction.model"], "native": "correction_model", "default": "", "python": false, "cxx": "correction_model", "cxx_type": "string"},
     {"key": "correction_auto_prob", "json": ["correction.auto_prob"], "native": "correction_auto_prob", "default": 0.9, "python": false, "cxx": "correction_auto_prob", "cxx_type": "double"},
     {"key": "correction_suggest_prob", "json": ["correction.suggest_prob"], "native": "correction_suggest_prob", "default": 0.1, "python": false, "cxx": "correction_suggest_prob", "cxx_type": "double"},
-    {"key": "correction_lm_surprisal", "json": ["correction.lm_surprisal"], "native": "correction_lm_surprisal", "default": 10.5, "python": false, "cxx": "correction_lm_surprisal", "cxx_type": "double"},
     {"key": "correction_lm_min_logprob", "json": ["correction.lm_min_logprob"], "native": "correction_lm_min_logprob", "default": -0.05, "python": false, "cxx": "correction_lm_min_logprob", "cxx_type": "double"},
-    {"key": "correction_candidates", "json": ["correction.candidates"], "native": "correction_candidates", "default": 4, "python": false, "cxx": "correction_candidates", "cxx_type": "int32"},
     {"key": "correction_hotword_score", "json": ["correction.hotword_score"], "native": "correction_hotword_score", "default": 2.0, "python": false, "cxx": "correction_hotword_score", "cxx_type": "float"},
     {"key": "correction_share_asr", "json": ["correction.share_asr"], "native": "correction_share_asr", "default": true, "python": false, "cxx": "correction_share_asr", "cxx_type": "bool"},
     {"key": "correction_session_terms", "json": ["correction.session_terms"], "native": "correction_session_terms", "default": 50, "python": false, "cxx": "correction_session_terms", "cxx_type": "int32"},
@@ -183,8 +180,6 @@
     {"key": "homophone_user_bonus", "json": ["homophone.user_bonus"], "native": "homophone_user_bonus", "default": 3.0, "python": false, "cxx": "homophone_user_bonus", "cxx_type": "double"},
     {"key": "text_queue_max", "json": ["text.queue_max"], "native": "text_queue_max", "default": 64, "python": false, "cxx": "text_queue_max", "cxx_type": "int32"},
     {"key": "flush_text_timeout_sec", "json": ["text.flush_timeout_sec"], "native": "flush_text_timeout_sec", "default": 30.0, "python": false, "cxx": "flush_text_timeout_sec", "cxx_type": "double"},
-    {"key": "correction_repack", "json": ["correction.repack"], "native": "correction_repack", "default": true, "python": false, "cxx": "correction_repack", "cxx_type": "bool"},
-    {"key": "correction_comma_delta", "json": ["correction.comma_delta"], "native": "correction_comma_delta", "default": -3.0, "python": false, "cxx": "correction_comma_delta", "cxx_type": "double"},
     {"key": "audio_conditioning", "json": ["audio.conditioning"], "native": "audio_conditioning", "default": true, "python": false, "cxx": "audio_conditioning", "cxx_type": "bool"},
     {"key": "audio_hpf_hz", "json": ["audio.hpf_hz"], "native": "audio_hpf_hz", "default": 0.0, "python": false, "cxx": "audio_hpf_hz", "cxx_type": "double"},
     {"key": "audio_gain", "json": ["audio.gain"], "native": "audio_gain", "default": true, "python": false, "cxx": "audio_gain", "cxx_type": "bool"},
@@ -212,7 +207,6 @@
     {"key": "diarization_relabel_min_cluster_sec", "json": ["diarization.relabel_min_cluster_sec"], "native": "relabel_min_cluster_sec", "default": 15.0, "python": false, "cxx": "dia.relabel_min_cluster_sec", "cxx_type": "float"},
     {"key": "diarization_trim_silence_db", "json": ["diarization.trim_silence_db"], "native": "trim_silence_db", "default": 30.0, "python": false, "cxx": "dia.trim_silence_db", "cxx_type": "float"},
     {"key": "turn_max_gap_seconds", "json": ["turns.max_gap_seconds"], "native": "max_gap_seconds", "default": 3.0, "python": false, "cxx": "turns.max_gap_seconds", "cxx_type": "double"},
-    {"key": "turn_max_turn_seconds", "json": ["turns.max_turn_seconds"], "native": "max_turn_seconds", "default": 60.0, "python": false, "cxx": "turns.max_turn_seconds", "cxx_type": "double"},
-    {"key": "polish_idle_unload_sec", "json": ["polish.idle_unload_sec"], "native": "polish_idle_unload_sec", "default": 45.0, "python": false, "cxx": "polish_idle_unload_sec", "cxx_type": "double"}
+    {"key": "turn_max_turn_seconds", "json": ["turns.max_turn_seconds"], "native": "max_turn_seconds", "default": 60.0, "python": false, "cxx": "turns.max_turn_seconds", "cxx_type": "double"}
   ]
 }

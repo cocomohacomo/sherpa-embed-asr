@@ -51,17 +51,17 @@ typedef enum AsrEventType {
                               text = "live" (periodic, Phase 19) or "final" */
   ASR_EVENT_LLM_CONTEXT = 10, /* option llm_context=1: right after each final,
                               text = llm_context JSON record (schema
-                              sherpa-embed-asr.llm-context/1, docs/
+                              sherpa-embed-asr.llm-context/2, docs/
                               LLM_INTERFACE.md; "reading" is null, a host
                               adds the kana reading). Output only. */
   ASR_EVENT_CORRECTION = 11 /* option correction_suggest=1: context correction
-                              of a final from a background worker (LFM2.5
-                              in-process, choice not generation). text = new
+                              of a final from the text worker (character
+                              n-gram + re-decode, choice not generation). text = new
                               text, raw_text = the final's text, turn_index =
                               correction id, t0_unix / t1_unix = the final;
                               correction_applied says whether the library
                               decided it or offers it to the user.
-                              docs/LFM_CORRECTION.md */,
+                              docs/LIGHT_CORRECTION.md */,
   ASR_EVENT_NORMALIZED = 12 /* 正文化 of a final (option seibunka, default on
                               when its model and table exist; docs/SEIBUNKA.md):
                               text = the written-style text, raw_text = the
@@ -112,7 +112,7 @@ typedef struct AsrConfig {
   int32_t num_threads_asr;        /* 1..2 recommended */
   int32_t enable_diarization;     /* embedding diarizer (see create_ex) */
   int32_t max_speakers;           /* 0 = unbounded soft-cap later */
-  AsrPolishLevel polish_level;    /* async LLM; off = disabled */
+  AsrPolishLevel polish_level;    /* retired: anything but off warns polish_retired */
   float max_speech_sec;           /* VAD max speech, default 20 */
   float rtf_warn_threshold;       /* default 1.2 */
   int32_t debug;
@@ -164,14 +164,14 @@ typedef struct AsrEvent {
    *  t0_unix / t1_unix are seconds since 1970 (system clock): the session
    *  starts at the wall-clock time of its first sample and every later
    *  stream at max(elapsed wall clock, end of the previous stream), so they
-   *  never overlap or go back. 0 when unknown (metrics, errors, polish). */
+   *  never overlap or go back. 0 when unknown (metrics, errors). */
   double t0_unix;
   double t1_unix;
   /* ---- Context correction (appended; older readers ignore) -----------
-   *  ASR_EVENT_CORRECTION (docs/LFM_CORRECTION.md): the final whose
+   *  ASR_EVENT_CORRECTION (docs/LIGHT_CORRECTION.md): the final whose
    *  t0_unix / t1_unix match, raw_text = its text, text = the new text.
    *  correction_applied = 1: decided by the library (the audio was decoded
-   *  again and LFM chose it with P >= correction_auto_prob, or only commas
+   *  again and the choice has P >= correction_auto_prob, or only commas
    *  were dropped) — replace the final; transcript exports already have it.
    *  0: a suggestion for the user to confirm; correction_options NULL =
    *     no alternative (nothing to pick), only 【】 around
@@ -190,7 +190,7 @@ typedef struct AsrEvent {
 } AsrEvent;
 
 /* Event callback. It runs on the thread that made the event (push_pcm's
- * caller, the finalization worker, or the polish worker). Inside it, only
+ * caller, the finalization worker, or the text worker). Inside it, only
  * read-only calls are allowed: push_pcm, flush, relabel*, drain, reset*,
  * set_options, set_callback, transcript_clear, diarization_set_soft_cap, the
  * voiceprint edits and destroy return -1 (or do nothing) with last_error
@@ -203,7 +203,7 @@ typedef struct AsrEngine AsrEngine;
 ASR_API void asr_config_init_defaults(AsrConfig* config);
 
 /**
- * ~3.8 GB laptop profile: 1 ASR thread, polish off, diarization off.
+ * ~3.8 GB laptop profile: 1 ASR thread, diarization off.
  * Same JA Zipformer INT8 paths as defaults; prefer for low RSS hosts.
  */
 ASR_API void asr_config_init_low_mem(AsrConfig* config);

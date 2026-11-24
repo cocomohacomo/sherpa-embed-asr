@@ -186,6 +186,7 @@ std::vector<CorrectionResult> CorrectionRuntime::ChooseHomophone(int64_t choice_
     CorrectionResult r;
     r.normalized = true;
     r.id = u.final_id;
+    r.llm_id = m->second.llm_id;
     r.original = u.before;
     r.text = u.text;
     r.t0_unix = m->second.t0_unix;
@@ -274,6 +275,7 @@ void CorrectionRuntime::Main() {
     } catch (...) {
       out.clear(); /* a failed correction must never take the engine down */
     }
+    const int64_t llm_id = job.llm_id; /* job moves to the correction queue below */
     if (!later && p_.correction && !job.degraded && !stop_) {
       /* its correction runs when the worker has no 正文 to do. Falling behind:
        * never drop a final — the oldest waiting corrections are given up
@@ -287,7 +289,8 @@ void CorrectionRuntime::Main() {
     }
     wall_us_ += std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - w0).count();
     cpu_us_ += static_cast<int64_t>((ThreadCpuSec() - c0) * 1e6);
-    for (const CorrectionResult& r : out) {
+    for (CorrectionResult& r : out) {
+      if (!r.llm_id) r.llm_id = llm_id;
       if (!r.update) ++(r.normalized ? normalized_ : r.applied ? applied_ : suggested_);
       if (hooks_.emit && !stop_) hooks_.emit(r);
     }
@@ -478,7 +481,7 @@ CorrectionResult CorrectionRuntime::Normalize(const CorrectionJob& job, const st
     std::lock_guard<std::mutex> hl(homo_mu_);
     if (update) homo_.Forget(job.id);
     r.text = homo_.AddFinal(job.id, s);
-    homo_meta_[job.id] = FinalMeta{job.t0_unix, job.t1_unix, job.session_t0, job.session_t1};
+    homo_meta_[job.id] = FinalMeta{job.t0_unix, job.t1_unix, job.session_t0, job.session_t1, job.llm_id};
     if (homo_meta_.size() > 4096) homo_meta_.erase(homo_meta_.begin());
     r.options_json.pop_back();
     r.options_json += ",\"choices\":" + HomophoneSession::Json(homo_.PendingOf(job.id)) + "}";

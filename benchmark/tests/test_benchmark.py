@@ -229,7 +229,6 @@ def _system() -> dict[str, Any]:
             "name": "sherpa-embed-asr",
             "asr": "zipformer-ja",
             "asr_default_device": "CPU",
-            "openvino_ep_opt_in": False,
             "diarization_default": False,
             "asr_devices": ["CPU"],
         },
@@ -341,7 +340,6 @@ def test_collect_system_info_has_every_section_and_never_raises() -> None:
         "python",
         "cpu",
         "memory",
-        "openvino",
         "onnxruntime",
         "packages",
         "bundle",
@@ -389,21 +387,6 @@ def test_audio_section_mentions_embed_mismatch(monkeypatch: pytest.MonkeyPatch) 
     assert audio["available"] is False
     assert "同梱 Python" in audio["reason"]
     assert "別環境" in audio["reason"]
-
-
-def test_openvino_missing_is_not_a_hard_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    real = sysinfo.importlib.util.find_spec
-    monkeypatch.setattr(
-        sysinfo.importlib.util,
-        "find_spec",
-        lambda name, *args: None if name == "openvino" else real(name, *args),
-    )
-    monkeypatch.setattr(sysinfo, "_is_embedded_python", lambda: True)
-    ov = sysinfo._openvino_info()
-    assert ov["installed"] is False
-    assert ov["devices"] == []
-    assert "同梱 Python" in ov["reason"]
-    assert "CPU 既定" in ov["reason"]
 
 
 # --- エンジンの状態 -------------------------------------------------------------------

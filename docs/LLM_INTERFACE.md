@@ -99,6 +99,11 @@ n-gram / no-op に落ち、初期化警告（`correction_llm_retired` / `polish_
 
 LLM に渡す文は「`llm_context.text` → `normalized` → `correction`（applied）→ `user_edit`」の順に最新のものを使う。
 
+取りこぼしは無い: `llm_context=1` のとき、すべての `final` の直後にその `llm_context` が 1 件出て（`id` は 1 から連番）、
+その後の `normalized` / `correction` イベントは 1 件ごとに同じ `id` の `llm_update` になる（未知の `id` への更新は無い。
+`python/tests/test_llm_context_events.py`）。`normalized` の `edits` は常に `{"applied": [...], "suggestions": [...]}`、
+数値はホストのロケールによらず JSON の数（小数点は `.`）。
+
 ### `llm_session` に追加（`asr_engine_llm_session_json` でいつでも取り直せる。会議中に変わる）
 
 | フィールド | 内容 |

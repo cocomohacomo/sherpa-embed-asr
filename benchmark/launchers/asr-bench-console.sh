@@ -9,7 +9,7 @@ ROOT="$HERE"
 [[ -f "$ROOT/benchmark/asr_bench.py" ]] || { echo "benchmark/asr_bench.py not found from $HERE" >&2; exit 1; }
 PY="python3"
 [[ -x "$ROOT/runtime/python/bin/python3" ]] && PY="$ROOT/runtime/python/bin/python3"
-export SHERPA_EMBED_ASR_ROOT="$ROOT" WDS_INSTALL_ROOT="$ROOT" OPENVINO_DISABLE_TELEMETRY=1
+export SHERPA_EMBED_ASR_ROOT="$ROOT" WDS_INSTALL_ROOT="$ROOT"
 export ASR_ZIPFORMER_MODEL_DIR="$ROOT/models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
 export ASR_VAD_MODEL="$ROOT/models/silero_vad.int8.onnx"
 cd "$ROOT"

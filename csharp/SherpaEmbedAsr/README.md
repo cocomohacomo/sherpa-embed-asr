@@ -29,7 +29,7 @@ the Release output dir on `PATH`.
 | `asr_polish_request` | `RequestPolish`（0.20.0 で退役: 常に失敗。外部 LLM は `llm_context`） |
 | `asr_engine_export_settings` / `asr_engine_import_settings` | `ExportSettings` / `ImportSettings`（設定パック SEASET01） |
 
-OpenVINO remains the default provider string from product defaults.
+The provider is `cpu` (the only product provider; OpenVINO is not on the product path).
 Use `--low-mem` / `CreateLowMem()` on ~3.8 GB laptops (`num_threads_asr=1`).
 
 ## Demo

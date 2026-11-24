@@ -52,15 +52,9 @@ def ensure_native_isolation(*, force: bool = False) -> dict[str, Any]:
     global _DONE, _LAST
     if _DONE and not force:
         return dict(_LAST)
-    ov_opt_in = os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
     if not sys.platform.startswith("win"):
         # Same status shape on every OS (CI runs on Linux).
-        _LAST = {
-            "ok": True,
-            "detail": "non_windows",
-            "skipped": True,
-            "ov_opt_in": ov_opt_in,
-        }
+        _LAST = {"ok": True, "detail": "non_windows", "skipped": True}
         _DONE = True
         return dict(_LAST)
 
@@ -71,71 +65,22 @@ def ensure_native_isolation(*, force: bool = False) -> dict[str, Any]:
         "sherpa_lib": None,
         "ort_pinned": None,
         "path_warnings": [],
-        "ov_opt_in": ov_opt_in,
         "ort_source": None,
     }
     try:
         result["vc_loaded"] = _preload_vc_runtime()
         sherpa_lib = _find_sherpa_lib()
         result["sherpa_lib"] = str(sherpa_lib) if sherpa_lib else None
-        nuget_lib = _find_nuget_ov_ort_lib()
-        result["nuget_ort_lib"] = str(nuget_lib) if nuget_lib else None
-
-        # OV EP must load from an ASCII path. Non-ASCII profiles
-        # (e.g. C:\\Users\\管理者\\...\\site-packages) raise
-        # "Unicode character mapping" when AppendExecutionProvider_OpenVINO.
+        # CPU ONNX Runtime only (OpenVINO is not on the product path)
         pin_dir = sherpa_lib
-        if result["ov_opt_in"] and nuget_lib is not None:
-            pin_dir = nuget_lib
-            result["ort_source"] = "nuget_ascii"
-        elif sherpa_lib is not None:
-            result["ort_source"] = "sherpa_lib"
-            if result["ov_opt_in"] and not str(sherpa_lib).isascii():
-                result["path_warnings"].append(
-                    "OV opt-in but sherpa lib path is non-ASCII; "
-                    "prefer third_party/onnxruntime-openvino-win-x64/lib"
-                )
-
         if pin_dir is not None:
-            if result["ov_opt_in"] and nuget_lib is not None:
-                # Keep NuGet first; demote other foreign ORT dirs only.
-                demoted = _demote_foreign_ort_dirs(
-                    pin_dir, keep_also=[nuget_lib, sherpa_lib]
-                )
-            else:
-                demoted = _demote_foreign_ort_dirs(pin_dir)
-            result["path_demoted"] = demoted
+            result["ort_source"] = "sherpa_lib"
+            result["path_demoted"] = _demote_foreign_ort_dirs(pin_dir)
             _prefer_dir(pin_dir)
-            if sherpa_lib is not None and sherpa_lib != pin_dir:
-                # pyd still lives under sherpa_lib; keep it searchable.
-                _prefer_dir(sherpa_lib)
-                _prefer_dir(pin_dir)  # NuGet stays first
             ort = pin_dir / "onnxruntime.dll"
             if ort.is_file():
                 ctypes.WinDLL(str(ort))
                 result["ort_pinned"] = str(ort.resolve())
-            if result["ov_opt_in"]:
-                for name in (
-                    "onnxruntime_providers_shared.dll",
-                    "onnxruntime_providers_openvino.dll",
-                    "openvino.dll",
-                ):
-                    dll = pin_dir / name
-                    if dll.is_file():
-                        try:
-                            ctypes.WinDLL(str(dll))
-                        except OSError as exc:
-                            result["path_warnings"].append(
-                                f"preload failed {dll}: {exc}"
-                            )
-            # Refuse OV EP beside CPU ORT unless explicitly opted in.
-            if sherpa_lib is not None:
-                ov_ep = sherpa_lib / "onnxruntime_providers_openvino.dll"
-                if ov_ep.is_file() and not result["ov_opt_in"]:
-                    result["path_warnings"].append(
-                        "OV EP present without SHERPA_ONNX_OPENVINO=1: "
-                        f"{ov_ep}"
-                    )
         result["path_warnings"].extend(_scan_path_collisions(pin_dir))
         result["ok"] = result["ort_pinned"] is not None
         result["detail"] = "pinned" if result["ok"] else "sherpa_ort_missing"
@@ -243,24 +188,6 @@ def _find_sherpa_lib() -> Optional[Path]:
                 return lib
     except Exception:  # noqa: BLE001
         return None
-    return None
-
-
-def _find_nuget_ov_ort_lib() -> Optional[Path]:
-    """Locate ASCII NuGet ORT+OV libs under the repo ``third_party`` tree."""
-    env = os.environ.get("SHERPA_EMBED_ASR_ROOT", "").strip()
-    roots: list[Path] = []
-    if env:
-        roots.append(Path(env))
-    # dll_guard lives at python/sherpa_embed_asr/dll_guard.py → repo root.
-    roots.append(Path(__file__).resolve().parents[2])
-    roots.append(Path.cwd())
-    for root in roots:
-        lib = root / "third_party" / "onnxruntime-openvino-win-x64" / "lib"
-        ort = lib / "onnxruntime.dll"
-        ov_ep = lib / "onnxruntime_providers_openvino.dll"
-        if ort.is_file() and ov_ep.is_file() and str(lib).isascii():
-            return lib.resolve()
     return None
 
 

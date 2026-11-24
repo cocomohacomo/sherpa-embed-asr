@@ -226,29 +226,6 @@ function renderSystem(info) {
   if (Array.isArray(adapters)) {
     adapters.forEach((a, i) => out.push([`ディスプレイ ${i + 1}`, `${a.name}（ドライバ ${a.driver_version || "–"}、${a.driver_date || "–"}）`]));
   } else if (adapters && adapters.error) out.push(["ディスプレイ", errorOf(adapters)]);
-  const ov = info.openvino || {};
-  if (ov.error) {
-    out.push(["OpenVINO", errorOf(ov)]);
-  } else if (!ov.installed) {
-    out.push(["OpenVINO", ov.reason || "なし（CPU 既定）"]);
-  } else {
-    const devices = ov.devices || [];
-    if (!devices.length) {
-      out.push(["OpenVINO", `あり${ov.version ? " " + ov.version : ""}（デバイスなし）`]);
-    } else {
-      devices.forEach((d) => {
-        const extra = [];
-        if (d.gpu_device_total_mem_size) extra.push("メモリ " + fmtBytes(d.gpu_device_total_mem_size));
-        if (d.gpu_execution_units_count) extra.push("EU " + d.gpu_execution_units_count);
-        out.push([`OpenVINO ${d.device}`, `${d.full_device_name || "あり"}${extra.length ? "（" + extra.join("、") + "）" : ""}`]);
-      });
-    }
-    if (!product.openvino_ep_opt_in) {
-      out.push(["OpenVINO EP", "未有効（CPU 既定。有効化は SHERPA_ONNX_OPENVINO=1）"]);
-    } else {
-      out.push(["OpenVINO EP", "opt-in 有効（SHERPA_ONNX_OPENVINO=1）"]);
-    }
-  }
   const ort = info.onnxruntime || {};
   out.push(["ONNX Runtime", errorOf(ort) || (ort.installed ? (ort.providers || []).join(", ") : "（sherpa 同梱 ORT を使用）")]);
   out.push(["Python", errorOf(py) || `${py.version}${py.embedded ? "（同梱）" : ""}`]);
@@ -258,7 +235,7 @@ function renderSystem(info) {
   if (!bundle.error) {
     const paths = bundle.paths || {};
     out.push(["配布フォルダ", paths.install_root]);
-    out.push(["Zipformer モデル", paths.zipformer_model_dir || paths.openvino_model_dir || "–"]);
+    out.push(["Zipformer モデル", paths.zipformer_model_dir || "–"]);
     if (paths.vad_model) out.push(["VAD モデル", paths.vad_model]);
     const caches = bundle.compile_caches || [];
     if (caches.length) out.push(["コンパイルキャッシュ", caches.map((c) => `${c.path}（${c.files} 件）`).join("、")]);
@@ -364,15 +341,12 @@ function renderEngine(engine) {
   if (engine.error) { badge.className = "badge bad"; badge.textContent = "エラー: " + engine.error; }
   else if (engine.loading) { badge.className = "badge warn"; badge.textContent = `読み込み中… ${fmtSec(engine.load_elapsed)}`; }
   else if (engine.ready) {
-    const ovOptIn = !!(system && system.product && system.product.openvino_ep_opt_in);
-    const fallback = ((state && state.events) || []).some((e) => e.code === "asr_device_fallback" || e.code === "ov_fallback");
-    const fell = ovOptIn && engine.asr_device === "CPU" && (fallback || engine.requested_device === "GPU");
     const flags = engineFlagList(engine);
     const flagText = flags.length ? "・" + flags.join("・") : "";
-    badge.className = "badge " + (fell ? "warn" : "ok");
+    badge.className = "badge ok";
     // short in the header (one line); the details on hover and in the 環境 tab
-    badge.title = `準備完了（ASR: ${engine.asr_device || "CPU"}${fell ? "・OpenVINO から CPU へフォールバック" : ""}${flagText}、読み込み ${fmtSec(engine.load_seconds)}）`;
-    badge.textContent = fell ? "準備完了（CPU へフォールバック）" : "準備完了";
+    badge.title = `準備完了（ASR: ${engine.asr_device || "CPU"}${flagText}、読み込み ${fmtSec(engine.load_seconds)}）`;
+    badge.textContent = "準備完了";
   } else { badge.className = "badge"; badge.textContent = "準備中…"; }
   if (engine.error || engine.loading) badge.title = badge.textContent;
   const select = $("engine-device");

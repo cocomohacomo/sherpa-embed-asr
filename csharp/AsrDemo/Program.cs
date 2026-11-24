@@ -13,14 +13,12 @@ internal static class Program
         if (args.Length < 1)
         {
             Console.Error.WriteLine(
-                "Usage: AsrDemo <wav16mono.wav> [--provider cpu|openvino:...] " +
-                "[--polish keba|filler|normalize|summarize] [--low-mem]");
+                "Usage: AsrDemo <wav16mono.wav> [--provider cpu] [--low-mem]");
             return 1;
         }
 
         var wav = args[0];
         string? provider = null;
-        var polish = AsrPolishLevel.Off;
         var lowMem = false;
         for (var i = 1; i < args.Length; i++)
         {
@@ -28,10 +26,6 @@ internal static class Program
             if (a == "--provider" && i + 1 < args.Length)
             {
                 provider = args[++i];
-            }
-            else if (a == "--polish" && i + 1 < args.Length)
-            {
-                polish = ParsePolish(args[++i]);
             }
             else if (a == "--low-mem")
             {
@@ -57,17 +51,14 @@ internal static class Program
         {
             options.Provider = provider;
         }
-        options.PolishLevel = polish;
 
         Console.WriteLine($"sherpa-embed-asr {AsrEngine.Version}");
-        Console.WriteLine($"polish_available={AsrEngine.PolishAvailable}");
         Console.WriteLine($"low_mem={lowMem} threads={options.NumThreadsAsr}");
 
         using var engine = new AsrEngine(options);
         engine.Partial += (_, e) => Console.WriteLine($"[partial] {e.Text}");
         engine.Final += (_, e) =>
             Console.WriteLine($"[final]   {e.Text}  rtf={e.Rtf}");
-        engine.Polished += (_, e) => Console.WriteLine($"[polish]  {e.Text}");
         engine.Metrics += (_, e) =>
             Console.WriteLine(
                 $"[metrics] {e.Text} provider={e.ProviderUsed} " +
@@ -90,27 +81,11 @@ internal static class Program
         }
         engine.Flush();
 
-        if (polish != AsrPolishLevel.Off && AsrEngine.PolishAvailable)
-        {
-            Console.WriteLine("(waiting briefly for async polish…)");
-            Thread.Sleep(TimeSpan.FromSeconds(15));
-        }
-
         Console.WriteLine(
             $"segments={engine.SegmentCount} aggregate_rtf={engine.Rtf} " +
             $"provider={engine.ProviderUsed} fallback_cpu={engine.FellBackToCpu}");
         return 0;
     }
-
-    private static AsrPolishLevel ParsePolish(string value) =>
-        value.ToLowerInvariant() switch
-        {
-            "keba" or "a" => AsrPolishLevel.Keba,
-            "filler" or "b" => AsrPolishLevel.Filler,
-            "normalize" or "c" or "seibun" => AsrPolishLevel.Normalize,
-            "summarize" or "summary" => AsrPolishLevel.Summarize,
-            _ => AsrPolishLevel.Off,
-        };
 
     private static bool TryLoadWav16Mono(
         string path,

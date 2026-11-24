@@ -71,6 +71,3 @@ third_party/wine-vc/
 third_party/*.nupkg
 third_party/nuget-tmp/
 
-# Fetched llama.cpp binaries (see scripts/*/fetch_polish_model*)
-tools/llama.cpp/**
-!tools/llama.cpp/.gitkeep

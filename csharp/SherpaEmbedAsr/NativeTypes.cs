@@ -27,7 +27,7 @@ public enum AsrEventType
     Normalized = 12,
 }
 
-/// <summary>Async LLM polish levels (off Zipformer hot path).</summary>
+/// <summary>Retired (in-process polish): anything but Off makes init warn polish_retired.</summary>
 public enum AsrPolishLevel
 {
     Off = 0,
@@ -150,7 +150,7 @@ public sealed class AsrEventArgs : EventArgs
     /// <summary>T0Unix as a local date-time (null when unknown).</summary>
     /// <summary>Correction: true = decided by the library (replace the final), false = suggestion.</summary>
     public bool CorrectionApplied { get; init; }
-    /// <summary>Correction: LFM probability of the new text (0 for a marked suggestion).</summary>
+    /// <summary>Correction: probability of the new text (0 for a marked suggestion).</summary>
     public double CorrectionProb { get; init; }
     /// <summary>Correction: JSON [{"text","prob"}]; empty when none.</summary>
     public string CorrectionOptions { get; init; } = "";
@@ -222,6 +222,7 @@ public sealed class AsrEngineOptions
     public string? DecoderPath { get; set; }
     public string? JoinerPath { get; set; }
     public string? Provider { get; set; }
+    /// <summary>Ignored (OpenVINO is not on the product path); kept for the struct layout.</summary>
     public string? OpenvinoConfig { get; set; }
     public int SampleRate { get; set; }
     public int NumThreadsAsr { get; set; }
@@ -252,7 +253,7 @@ public sealed class AsrEngineOptions
             ? ExtraOptions
             : $"config={ConfigPath};{ExtraOptions}";
 
-    /// <summary>Product defaults (CPU provider, polish off; OpenVINO opt-in).</summary>
+    /// <summary>Product defaults (CPU provider).</summary>
     public static AsrEngineOptions CreateDefaults()
     {
         var native = default(AsrConfigNative);
@@ -260,7 +261,7 @@ public sealed class AsrEngineOptions
         return FromNativeDefaults(ref native);
     }
 
-    /// <summary>~3.8 GB laptop profile (1 ASR thread, polish off).</summary>
+    /// <summary>~3.8 GB laptop profile (1 ASR thread).</summary>
     public static AsrEngineOptions CreateLowMem()
     {
         var native = default(AsrConfigNative);

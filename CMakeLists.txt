@@ -66,7 +66,10 @@ string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," SHERPA_EMBED_ASR_SCHEMA "${_s
 configure_file(src/config_schema_data.inc.in "${CMAKE_CURRENT_BINARY_DIR}/generated/config_schema_data.inc" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_schema_json}")
 
-add_library(sherpa_embed_asr SHARED
+# The engine's objects, built once: the shared library below is made of them,
+# and the Unix-only dev tools link them directly (they call C++ internals the
+# library does not export).
+add_library(sherpa_embed_asr_core OBJECT
   src/engine.cpp
   src/engine_stream.cpp
   src/engine_channels.cpp
@@ -118,17 +121,24 @@ add_library(sherpa_embed_asr SHARED
   third_party/oed/src/labeling.cpp
   third_party/oed/src/store.cpp
 )
+set_target_properties(sherpa_embed_asr_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(sherpa_embed_asr SHARED $<TARGET_OBJECTS:sherpa_embed_asr_core>)
 add_library(sherpa_embed_asr::sherpa_embed_asr ALIAS sherpa_embed_asr)
+# link dependencies of the engine objects (the library and the dev tools)
+set(SEA_LINK_DEPS "")
 
 target_include_directories(sherpa_embed_asr
   PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+    $<INSTALL_INTERFACE:include>)
+target_include_directories(sherpa_embed_asr_core
+  PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
   PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/oed/include"
 )
-target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_BUILD
+target_compile_definitions(sherpa_embed_asr_core PRIVATE SHERPA_EMBED_ASR_BUILD
   SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}")
 
 # Encrypted voiceprint store (docs/VOICEPRINT_ENCRYPTION.md): Windows uses CNG +
@@ -137,8 +147,9 @@ target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_BUILD
 if(NOT WIN32)
   find_package(OpenSSL COMPONENTS Crypto)
   if(OpenSSL_FOUND)
-    target_link_libraries(sherpa_embed_asr PRIVATE OpenSSL::Crypto)
-    target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_OPENSSL=1)
+    target_link_libraries(sherpa_embed_asr_core PRIVATE OpenSSL::Crypto)
+    list(APPEND SEA_LINK_DEPS OpenSSL::Crypto)
+    target_compile_definitions(sherpa_embed_asr_core PRIVATE SHERPA_EMBED_ASR_HAS_OPENSSL=1)
     message(STATUS "Voiceprint store encryption: OpenSSL ${OPENSSL_VERSION}")
   else()
     message(WARNING "Voiceprint store encryption: OFF (OpenSSL libcrypto not found); voiceprints cannot be saved")
@@ -153,7 +164,7 @@ if(MSVC)
 endif()
 
 if(SHERPA_EMBED_ASR_HAS_SHERPA)
-  target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_SHERPA=1)
+  target_compile_definitions(sherpa_embed_asr_core PRIVATE SHERPA_EMBED_ASR_HAS_SHERPA=1)
   # Token log-probs (short low-confidence filter) exist only in newer C APIs.
   include(CheckStructHasMember)
   set(CMAKE_REQUIRED_INCLUDES "${_sherpa_inc}")
@@ -161,12 +172,12 @@ if(SHERPA_EMBED_ASR_HAS_SHERPA)
     "sherpa-onnx/c-api/c-api.h" SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS LANGUAGE CXX)
   unset(CMAKE_REQUIRED_INCLUDES)
   if(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
-    target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS=1)
+    target_compile_definitions(sherpa_embed_asr_core PRIVATE SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS=1)
   endif()
-  target_include_directories(sherpa_embed_asr PRIVATE "${_sherpa_inc}")
-  target_link_libraries(sherpa_embed_asr PRIVATE ${SHERPA_ONNX_C_API_LIB})
+  target_include_directories(sherpa_embed_asr_core PRIVATE "${_sherpa_inc}")
+  list(APPEND SEA_LINK_DEPS ${SHERPA_ONNX_C_API_LIB})
 else()
-  target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_SHERPA=0)
+  target_compile_definitions(sherpa_embed_asr_core PRIVATE SHERPA_EMBED_ASR_HAS_SHERPA=0)
 endif()
 
 # Phase 21 P2: CAM++ trunk/head (same ORT .so as sherpa; knf fbank).
@@ -205,13 +216,11 @@ if(SHERPA_EMBED_ASR_WITH_TRUNK AND SHERPA_EMBED_ASR_HAS_SHERPA)
                        EXCLUDE_FROM_ALL)
     endif()
     set(BUILD_SHARED_LIBS ${_saved_build_shared_libs})
-    target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_TRUNK=1)
-    target_include_directories(sherpa_embed_asr PRIVATE
+    target_compile_definitions(sherpa_embed_asr_core PRIVATE SHERPA_EMBED_ASR_HAS_TRUNK=1)
+    target_include_directories(sherpa_embed_asr_core PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ort_c_api/include"
       "${kaldi_native_fbank_SOURCE_DIR}")
-    target_link_libraries(sherpa_embed_asr PRIVATE
-      kaldi-native-fbank-core
-      ${SHERPA_EMBED_ASR_ONNXRUNTIME_LIB})
+    list(APPEND SEA_LINK_DEPS kaldi-native-fbank-core ${SHERPA_EMBED_ASR_ONNXRUNTIME_LIB})
     set(SHERPA_EMBED_ASR_HAS_TRUNK 1)
     message(STATUS "CAM++ trunk embedder: ON (ORT ${SHERPA_EMBED_ASR_ONNXRUNTIME_LIB})")
   else()
@@ -219,18 +228,32 @@ if(SHERPA_EMBED_ASR_WITH_TRUNK AND SHERPA_EMBED_ASR_HAS_SHERPA)
   endif()
 endif()
 if(NOT SHERPA_EMBED_ASR_HAS_TRUNK)
-  target_compile_definitions(sherpa_embed_asr PRIVATE SHERPA_EMBED_ASR_HAS_TRUNK=0)
+  target_compile_definitions(sherpa_embed_asr_core PRIVATE SHERPA_EMBED_ASR_HAS_TRUNK=0)
 endif()
 
 if(MSVC)
-  target_compile_options(sherpa_embed_asr PRIVATE /W4 /utf-8)
+  target_compile_options(sherpa_embed_asr_core PRIVATE /W4 /utf-8)
   if(TARGET asr_demo_file)
     # asr_demo_file added below; utf-8 applied after target exists
   endif()
 else()
-  target_compile_options(sherpa_embed_asr PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options(sherpa_embed_asr_core PRIVATE -Wall -Wextra -Wpedantic)
   # Segmentation / embedding loops are hot: optimise even in default builds.
-  target_compile_options(sherpa_embed_asr PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O3>)
+  target_compile_options(sherpa_embed_asr_core PRIVATE $<$<NOT:$<CONFIG:Debug>>:-O3>)
+endif()
+target_link_libraries(sherpa_embed_asr PRIVATE ${SEA_LINK_DEPS})
+if(UNIX AND NOT APPLE)
+  # Export the C ABI only (asr_*, cmake/sherpa_embed_asr.map), as the Windows
+  # DLL does: internal C++ symbols hidden and unused sections dropped — a
+  # smaller library that loads faster. The dev tools link the objects.
+  set_target_properties(sherpa_embed_asr_core PROPERTIES
+    CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+  target_compile_options(sherpa_embed_asr_core PRIVATE -ffunction-sections -fdata-sections)
+  target_link_options(sherpa_embed_asr PRIVATE
+    -Wl,--gc-sections -Wl,--exclude-libs,ALL
+    -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/cmake/sherpa_embed_asr.map)
+  set_property(TARGET sherpa_embed_asr APPEND PROPERTY LINK_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/sherpa_embed_asr.map)
 endif()
 
 # Model-free C++ unit tests (smoke CI; ctest).
@@ -265,20 +288,20 @@ if(SHERPA_EMBED_ASR_BUILD_APPS)
   add_executable(asr_optimize_model apps/asr_optimize_model.cpp)
   target_link_libraries(asr_optimize_model PRIVATE sherpa_embed_asr)
   # Dev tool (not installed): train / apply the punctuation model.
-  # Windows DLLs only export the C ABI (ASR_API); C++ LogLinearPunct
-  # symbols are not visible to a separate EXE — keep this tool Unix-only.
+  # The library exports the C ABI only (ASR_API); these tools call C++
+  # internals, so they link the engine objects (Unix-only).
   if(NOT WIN32)
-    add_executable(punct_loglinear_tool apps/punct_loglinear_tool.cpp)
-    target_link_libraries(punct_loglinear_tool PRIVATE sherpa_embed_asr)
+    add_executable(punct_loglinear_tool apps/punct_loglinear_tool.cpp $<TARGET_OBJECTS:sherpa_embed_asr_core>)
+    target_link_libraries(punct_loglinear_tool PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
     # Dev tool: C++ text stages on stdin for python/tests/test_native_text_parity.py.
-    add_executable(asr_parity_tool apps/asr_parity_tool.cpp)
-    target_link_libraries(asr_parity_tool PRIVATE sherpa_embed_asr)
-    add_executable(embed_cache_smoke apps/embed_cache_smoke.cpp)
-    target_link_libraries(embed_cache_smoke PRIVATE sherpa_embed_asr)
-    add_executable(campplus_trunk_smoke apps/campplus_trunk_smoke.cpp)
-    target_link_libraries(campplus_trunk_smoke PRIVATE sherpa_embed_asr)
-    add_executable(seg_skip_smoke apps/seg_skip_smoke.cpp)
-    target_link_libraries(seg_skip_smoke PRIVATE sherpa_embed_asr)
+    add_executable(asr_parity_tool apps/asr_parity_tool.cpp $<TARGET_OBJECTS:sherpa_embed_asr_core>)
+    target_link_libraries(asr_parity_tool PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
+    add_executable(embed_cache_smoke apps/embed_cache_smoke.cpp $<TARGET_OBJECTS:sherpa_embed_asr_core>)
+    target_link_libraries(embed_cache_smoke PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
+    add_executable(campplus_trunk_smoke apps/campplus_trunk_smoke.cpp $<TARGET_OBJECTS:sherpa_embed_asr_core>)
+    target_link_libraries(campplus_trunk_smoke PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
+    add_executable(seg_skip_smoke apps/seg_skip_smoke.cpp $<TARGET_OBJECTS:sherpa_embed_asr_core>)
+    target_link_libraries(seg_skip_smoke PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
   endif()
   if(MSVC)
     target_compile_options(asr_demo_file PRIVATE /utf-8)
@@ -344,8 +367,8 @@ configure_file(cmake/sherpa-embed-asr.pc.in "${CMAKE_CURRENT_BINARY_DIR}/sherpa-
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/sherpa-embed-asr.pc" DESTINATION lib/pkgconfig)
 install(DIRECTORY examples/ DESTINATION examples)
 # Bundle the sherpa-onnx C API runtime (and its onnxruntime) beside us.
-# Official win-x64-shared keeps DLLs in lib/; some local installs (e.g.
-# install-openvino) put import libs in lib/ and DLLs in bin/.
+# Official win-x64-shared keeps DLLs in lib/; some local installs put import
+# libs in lib/ and DLLs in bin/.
 if(SHERPA_EMBED_ASR_HAS_SHERPA)
   get_filename_component(_sherpa_rt_dir "${SHERPA_ONNX_C_API_LIB}" DIRECTORY)
   set(_sherpa_rt_dirs "${_sherpa_rt_dir}")

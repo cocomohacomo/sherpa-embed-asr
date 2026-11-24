@@ -104,7 +104,7 @@ ASR_API void asr_config_init_defaults(AsrConfig* config) {
     using sherpa_embed_asr::SchemaInt;
     config->model_dir = SchemaDefault("model_dir").c_str();
     config->vad_model_path = SchemaDefault("vad_model_path").c_str();
-    config->provider = SchemaDefault("provider").c_str(); /* OpenVINO opt-in: "openvino:<config>" */
+    config->provider = SchemaDefault("provider").c_str(); /* the only provider; others fail init */
     config->sample_rate = SchemaInt("sample_rate");
     config->num_threads_asr = SchemaInt("num_threads_asr");
     config->enable_diarization = SchemaBool("enable_diarization") ? 1 : 0;
@@ -682,17 +682,11 @@ ASR_API int asr_engine_enroll_speaker(AsrEngine* engine, const float* samples,
   });
 }
 
-/* retired (in-process polish via llama-server): LLM-Context is the LLM channel */
+/* retired (in-process polish): LLM-Context is the LLM channel. Kept for the
+ * ABI; never enqueues. */
 ASR_API int asr_polish_available(void) { return 0; }
 
-ASR_API int asr_polish_request(AsrEngine* engine,
-                               AsrPolishLevel level,
-                               const char* text) {
-  if (!engine || !text || level == ASR_POLISH_OFF) {
-    return -1;
-  }
-  return Guarded(engine, -1, [&] { return engine->core.RequestPolish(level, text, 0.0, 0.0) ? 0 : -1; });
-}
+ASR_API int asr_polish_request(AsrEngine*, AsrPolishLevel, const char*) { return -1; }
 
 ASR_API int asr_engine_export_settings(AsrEngine* engine, const char* path, int32_t flags) {
   if (!engine || !path) return -1;

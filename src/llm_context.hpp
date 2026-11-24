@@ -24,6 +24,8 @@ std::string LlmSessionJson(const std::string& language, const std::string& asr_m
 
 /* A JSON string literal (quotes, escapes). */
 std::string LlmJsonStr(const std::string& s);
+/* a JSON number (4 decimals), whatever the host's C locale */
+std::string LlmJsonNum(double v);
 
 struct LlmOverlap {
   std::string speaker;

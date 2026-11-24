@@ -37,17 +37,8 @@ set "WDS_INSTALL_ROOT=%ASR_ROOT%"
 set "ASR_ZIPFORMER_MODEL_DIR=%ASR_ROOT%models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
 set "ASR_VAD_MODEL=%ASR_ROOT%models\silero_vad.int8.onnx"
 REM 話者分離はライブラリ既定 OFF。ON にするときだけ set ASR_ENABLE_DIARIZATION=1
-set "OPENVINO_DISABLE_TELEMETRY=1"
 REM Bundled embeddable Python first (distro), else python on PATH.
 set "ASR_PY=python"
 if exist "%ASR_ROOT%python\python.exe" set "ASR_PY=%ASR_ROOT%python\python.exe"
 cd /d "%ASR_ROOT%"
-REM OpenVINO ORT is opt-in only. Call env.bat yourself or set
-REM SHERPA_ONNX_OPENVINO=1 before launch. Auto-calling env.bat mixed pip
-REM OpenVINO 2026.x with NuGet OV EP 2025.x and raised entry-point dialogs.
-if /I "%SHERPA_ONNX_OPENVINO%"=="1" (
-  if exist "%ASR_ROOT%third_party\sherpa_openvino\env.bat" (
-    call "%ASR_ROOT%third_party\sherpa_openvino\env.bat"
-  )
-)
 exit /b 0

@@ -88,7 +88,7 @@ grep -q '^SHERPA_EMBED_ASR_ONNXRUNTIME_LIB:FILEPATH=/' "$BUILD/CMakeCache.txt" \
   || echo "warning: onnxruntime not found beside sherpa-onnx: the encoder is shipped unoptimized" >&2
 cmake --build "$BUILD" --parallel >/dev/null
 rm -rf "$OUT"
-cmake --install "$BUILD" --prefix "$OUT" >/dev/null
+cmake --install "$BUILD" --prefix "$OUT" --strip >/dev/null  # our targets without symbol tables
 rm -rf "$OUT/share"
 # every shared library and tool must resolve (bundled ones by $ORIGIN, the rest from the system)
 for f in "$OUT"/lib/*.so* "$OUT"/bin/*; do
@@ -109,13 +109,11 @@ if [[ "$WITH_PYTHON" == 1 ]]; then
 fi
 
 mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs"
-cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" \
+cp "$ROOT"/configs/*.json "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" \
   "$ROOT/configs/punct_ja_gru.bin" "$ROOT/configs/seibunka_ngram.bin" "$ROOT/configs/seibunka_keep.tsv" \
   "$ROOT/configs/seibunka_ranker.bin" "$OUT/configs/"
-# CPU ONNX Runtime only: OpenVINO configs / EP libraries are not packed
-rm -f "$OUT/configs/openvino-cpu.config" "$OUT/configs/openvino-gpu.config" \
-  "$OUT/configs/asr_openvino_static.json" "$OUT/configs/_ov_probe_cpu.config" \
-  "$OUT"/lib/libopenvino* "$OUT"/lib/onnxruntime_providers_openvino* "$OUT"/bin/openvino*.dll \
+# CPU ONNX Runtime only: OpenVINO EP libraries of a sherpa-onnx install are not packed
+rm -f "$OUT"/lib/libopenvino* "$OUT"/lib/onnxruntime_providers_openvino* "$OUT"/bin/openvino*.dll \
   "$OUT"/bin/onnxruntime_providers_openvino.dll "$OUT"/bin/tbb*.dll
 cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"

@@ -2,6 +2,7 @@
  * @file engine_finalize.cpp
  * @brief Engine: utterance decode, speaker labeling and split, final / speaker / turn / relabel events, the finalization queue hooks.
  */
+#include <algorithm>
 #include <optional>
 #include "engine_impl.hpp"
 #include "path_util.hpp"
@@ -790,7 +791,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   FillIdentity(&ev, job_.offset + speech_t0, job_.offset + speech_t1, spk);
   StampUnix(&ev, job_.offset);
   /* host axis (continuous_time, B13): the char times too, and below the
-   * llm_context times and the polish request */
+   * llm_context times */
   const double hs = HostShift(job_.offset);
   std::vector<double> host_times;
   if (hs != 0.0 && !abs_times.empty()) {
@@ -810,11 +811,13 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   Emit(ev);
   /* queued after the final's llm_context record (below): the worker's
    * llm_update finds the final's id even when it finishes at once */
+  const int64_t llm_id = llm ? ++llm_final_id_ : 0;
   std::optional<CorrectionJob> correction_job;
   if (correction_ && !other_lang && (async_post || correction_->SeibunkaOn() || !tokens->empty())) {
-    /* off the ASR path: LFM and the re-decode run on the correction worker */
+    /* off the ASR path: 正文化, the n-gram and the re-decode run on the text worker */
     CorrectionJob job;
     job.id = ++correction_id_;
+    job.llm_id = llm_id;
     job.text = text;
     if (correction_->CorrectionOn()) { /* 正文化 alone needs neither */
       job.tokens = *tokens;
@@ -833,7 +836,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   if (llm) {
     /* python _emit_llm_context: right after its final (same id) */
     LlmFinal f;
-    f.id = ++llm_final_id_;
+    f.id = llm_id;
     f.t0 = t0 + hs;
     f.t1 = t1 + hs;
     f.speech_t0 = speech_t0 + hs;
@@ -941,7 +944,6 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     SegmentNative seg{speech_t0, speech_t1, text, spk, !ov_t.empty(), bc};
     EmitTurns(impl_->merger.Add(seg)); /* channel speakers: turns across the channels, in finalize order */
   }
-  /* polish_level is ignored: in-process polish is retired (LLM-Context only). */
 
   AsrEvent m{};
   m.type = ASR_EVENT_METRICS;
@@ -1223,22 +1225,39 @@ namespace sherpa_embed_asr {
  * the user's correction) -> llm_update kind=speaker for its id */
 void Engine::EmitLlmSpeakerUpdates(const std::vector<RelabelSegment>& segs, const char* kind) {
   if (!impl_->opt.llm_context) return;
+  /* segs by start time: each final looks only at the pieces near it (a live
+   * relabel sends every piece of the session; 4096 finals x all pieces was
+   * a quadratic scan under llm_mu_). The first piece in the batch order that
+   * covers half the final decides, as before. */
+  std::vector<size_t> order(segs.size());
+  for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+  std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return segs[a].t0 < segs[b].t0; });
+  double max_len = 0.0;
+  for (const auto& g : segs) max_len = std::max(max_len, g.t1 - g.t0);
+  const bool by_user = std::string(kind) == "user";
   std::vector<std::string> out;
   {
     std::lock_guard<std::mutex> lk(llm_mu_);
     for (auto& r : llm_refs_) {
       const double len = std::max(1e-6, r.s1 - r.s0);
-      for (const auto& g : segs) {
-        if (std::min(r.s1, g.t1) - std::max(r.s0, g.t0) < 0.5 * len) continue;
-        const bool renamed = std::string(kind) == "user" && g.to == r.speaker;
-        if (g.to == r.speaker && !renamed) break;
-        r.speaker = g.to;
-        const std::string name = SpeakerDisplayName(g.to);
-        out.push_back(LlmUpdateJson(r.id, "speaker", ",\"speaker\":" + LlmJsonStr(g.to) + ",\"speaker_name\":" +
-                                                        (name.empty() ? std::string("null") : LlmJsonStr(name)) +
-                                                        ",\"by\":" + LlmJsonStr(kind)));
-        break;
+      /* pieces starting before the final's end and ending after its start */
+      auto hi = std::lower_bound(order.begin(), order.end(), r.s1,
+                                 [&](size_t i, double t) { return segs[i].t0 < t; });
+      size_t best = segs.size();
+      for (auto it = hi; it != order.begin();) {
+        --it;
+        const RelabelSegment& g = segs[*it];
+        if (g.t0 + max_len < r.s0) break; /* no earlier piece reaches the final */
+        if (std::min(r.s1, g.t1) - std::max(r.s0, g.t0) >= 0.5 * len) best = std::min(best, *it);
       }
+      if (best == segs.size()) continue;
+      const RelabelSegment& g = segs[best];
+      if (g.to == r.speaker && !by_user) continue; /* unchanged (a user rename still reports) */
+      r.speaker = g.to;
+      const std::string name = SpeakerDisplayName(g.to);
+      out.push_back(LlmUpdateJson(r.id, "speaker", ",\"speaker\":" + LlmJsonStr(g.to) + ",\"speaker_name\":" +
+                                                      (name.empty() ? std::string("null") : LlmJsonStr(name)) +
+                                                      ",\"by\":" + LlmJsonStr(kind)));
     }
   }
   for (const auto& j : out) EmitLlmUpdate(j);

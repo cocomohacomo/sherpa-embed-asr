@@ -197,7 +197,6 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
         self._hotwords = self._build_hotwords()
 
         def _make_recognizer(provider: str):
-            # Pass the full ``openvino:config`` string — sherpa splits it.
             return sherpa_onnx.OfflineRecognizer.from_transducer(
                 encoder=cfg.encoder,
                 decoder=cfg.decoder,

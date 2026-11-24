@@ -4,15 +4,15 @@
  *        (docs/SEIBUNKA.md §6). Default on when the model and the table exist.
  *
  * Nothing is generated: the text changes only by
- *  1. sentence-initial fillers / interjections (word list; a sentence that is
- *     only one is dropped);
+ *  1. fillers / interjections / laughter (word list, per clause: a clause
+ *     that is only one is dropped, docs/COVERAGE.md §12);
  *  2. kana written with a kanji spelling **of the same reading** from the
- *     Mozc-derived table (models/seibunka/kana_kanji.tsv). LFM2.5 scores the
+ *     Mozc-derived table (models/seibunka/kana_kanji.tsv). The character n-gram scores the
  *     sentence with a sliding window of the previous normalized finals as
  *     prefix; a spelling must raise the log-likelihood by `margin` (0 when the
  *     window already uses it: 表記ゆれ unification). Meaning first:
  *     - only the dictionary's most common spelling of a reading is applied;
- *       LFM preferring a rarer one (ひきょう -> 秘境) becomes a suggestion;
+ *       the n-gram preferring a rarer one (ひきょう -> 秘境) becomes a suggestion;
  *     - two spellings scoring within `ambiguity` nats are left alone;
  *     - grammatical words keep their kana (する / こと / という ...).
  * So no word is added, removed (except listed fillers), reordered or

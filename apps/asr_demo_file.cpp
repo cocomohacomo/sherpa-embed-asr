@@ -8,13 +8,11 @@
 #include "sherpa_embed_asr/asr_c_api.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace {
@@ -39,9 +37,6 @@ void OnEvent(const AsrEvent* ev, void* /*user*/) {
       break;
     case ASR_EVENT_SPEAKER:
       std::cout << "[speaker] " << (ev->spk_id ? ev->spk_id : "") << "\n";
-      break;
-    case ASR_EVENT_POLISHED:
-      std::cout << "[polish]  " << (ev->text ? ev->text : "") << "\n";
       break;
     case ASR_EVENT_ERROR:
       std::cerr << "[error]   " << (ev->text ? ev->text : "") << "\n";
@@ -113,29 +108,16 @@ bool LoadWavPcm16Mono(const std::string& path,
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::cerr << "Usage: " << argv[0]
-              << " <wav16mono.wav> [--provider cpu|openvino:...]"
-              << " [--polish keba|filler|normalize] [--low-mem]\n";
+              << " <wav16mono.wav> [--provider cpu] [--low-mem]\n";
     return 1;
   }
   const std::string wav = argv[1];
   const char* provider = nullptr;
-  AsrPolishLevel polish = ASR_POLISH_OFF;
   bool low_mem = false;
   for (int i = 2; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--provider" && i + 1 < argc) {
       provider = argv[++i];
-    } else if (a == "--polish" && i + 1 < argc) {
-      const std::string p = argv[++i];
-      if (p == "keba" || p == "a") {
-        polish = ASR_POLISH_KEBA;
-      } else if (p == "filler" || p == "b") {
-        polish = ASR_POLISH_FILLER;
-      } else if (p == "normalize" || p == "c" || p == "seibun") {
-        polish = ASR_POLISH_NORMALIZE;
-      } else if (p == "summarize") {
-        polish = ASR_POLISH_SUMMARIZE;
-      }
     } else if (a == "--low-mem") {
       low_mem = true;
     }
@@ -161,11 +143,9 @@ int main(int argc, char** argv) {
   if (provider) {
     cfg.provider = provider;
   }
-  cfg.polish_level = polish;
 
   std::cout << "sherpa-embed-asr " << asr_version() << "\n";
-  std::cout << "polish_available=" << asr_polish_available()
-            << " low_mem=" << (low_mem ? 1 : 0)
+  std::cout << "low_mem=" << (low_mem ? 1 : 0)
             << " threads=" << cfg.num_threads_asr << "\n";
   AsrEngine* engine = asr_engine_create(&cfg);
   asr_engine_set_callback(engine, OnEvent, nullptr);
@@ -187,12 +167,6 @@ int main(int argc, char** argv) {
     }
   }
   asr_engine_flush(engine);
-
-  /* Allow async polish worker to finish a first job when enabled. */
-  if (polish != ASR_POLISH_OFF && asr_polish_available()) {
-    std::cout << "(waiting briefly for async polish…)\n";
-    std::this_thread::sleep_for(std::chrono::seconds(15));
-  }
 
   std::cout << "segments=" << asr_engine_segment_count(engine)
             << " aggregate_rtf=" << asr_engine_rtf(engine)

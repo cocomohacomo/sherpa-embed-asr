@@ -13,7 +13,7 @@
 #
 # -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
 # + lib\ / bin\ *.dll). Default: $env:SHERPA_ONNX_ROOT, else the one the dev
-# build was configured with (build\CMakeCache.txt, e.g. install-openvino).
+# build was configured with (build\CMakeCache.txt).
 #
 # The packed bench app uses the C++ engine (ASR_ENGINE=auto finds
 # bin\sherpa_embed_asr.dll); benchmark\smoke_engine.py checks it on the packed
@@ -84,7 +84,7 @@ Invoke-Native { cmake --install $Build --config Release --prefix $Out } "cmake -
 if (Test-Path "$Out\share") { Remove-Item -Recurse -Force "$Out\share" }
 
 # Ensure ORT / sherpa C API sit next to sherpa_embed_asr.dll (mirrors
-# pack_distro_windows_cross.sh). Local install-openvino keeps DLLs in bin\.
+# pack_distro_windows_cross.sh). Some local installs keep DLLs in bin\.
 New-Item -ItemType Directory -Force -Path "$Out\bin" | Out-Null
 foreach ($dll in @("sherpa-onnx-c-api.dll", "onnxruntime.dll", "onnxruntime_providers_shared.dll")) {
     $dst = Join-Path "$Out\bin" $dll
@@ -106,11 +106,8 @@ foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "ms
 }
 
 New-Item -ItemType Directory -Force -Path @("$Out\configs", "$Out\licenses", "$Out\csharp", "$Out\docs") | Out-Null
-Copy-Item "$Root\configs\*.json", "$Root\configs\*.config", "$Root\configs\punct_ja_cv.tsv", "$Root\configs\punct_ja_conv.bin", "$Root\configs\punct_ja_gru.bin", "$Root\configs\seibunka_ngram.bin", "$Root\configs\seibunka_keep.tsv", "$Root\configs\seibunka_ranker.bin" "$Out\configs\"
-# CPU ONNX Runtime only: OpenVINO configs / EP DLLs are not packed
-Remove-Item -Force -ErrorAction SilentlyContinue @(
-    "$Out\configs\openvino-cpu.config", "$Out\configs\openvino-gpu.config",
-    "$Out\configs\asr_openvino_static.json", "$Out\configs\_ov_probe_cpu.config")
+Copy-Item "$Root\configs\*.json", "$Root\configs\punct_ja_cv.tsv", "$Root\configs\punct_ja_conv.bin", "$Root\configs\punct_ja_gru.bin", "$Root\configs\seibunka_ngram.bin", "$Root\configs\seibunka_keep.tsv", "$Root\configs\seibunka_ranker.bin" "$Out\configs\"
+# CPU ONNX Runtime only: OpenVINO EP DLLs of a sherpa-onnx install are not packed
 Remove-Item -Force -ErrorAction SilentlyContinue @(
     "$Out\bin\openvino*.dll", "$Out\bin\onnxruntime_providers_openvino.dll", "$Out\bin\tbb*.dll")
 Copy-Item -Recurse "$Root\benchmark\licenses\*" "$Out\licenses\"

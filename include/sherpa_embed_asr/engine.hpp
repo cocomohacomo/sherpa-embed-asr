@@ -46,7 +46,7 @@ struct EngineStats {
   /* diarization Embed() accounting (session window cache; PHASE21) */
   int64_t embed_calls = 0;
   int64_t embed_cache_hits = 0;
-  /* context correction (docs/LFM_CORRECTION.md) */
+  /* context correction (docs/LIGHT_CORRECTION.md) */
   int64_t correction_pending = 0;   /* finals queued or in work */
   int64_t correction_applied = 0;
   int64_t correction_suggested = 0;
@@ -105,7 +105,7 @@ struct EngineStats {
  *  - ASR pool (pool_size_ threads): RunAsr on queued utterances, nothing else.
  *  - finalization worker: labeling (diarizer state), split / retract,
  *    EmitFinal, transcript, stats_ — under WorkLock, in stream order.
- *  - polish worker: LLM requests; events through EventSink.
+ *  - text worker: 正文化 / context correction / llm_context; events through EventSink.
  * Host calls that read worker state take WorkLock (or the published copy).
  */
 class Engine {
@@ -201,10 +201,6 @@ class Engine {
    *  Keys that need a new engine are listed in *warn; the call still returns true. */
   bool NoteImportedOptions(const std::string& options_json, std::string* warn);
 
-  bool RequestPolish(AsrPolishLevel level,
-                     const char* text,
-                     double t0_sec,
-                     double t1_sec);
   /** CorrectionRuntime result (its worker thread): ASR_EVENT_CORRECTION;
    *  an applied one also replaces the final in the transcript. */
   void EmitCorrection(const CorrectionResult& r);

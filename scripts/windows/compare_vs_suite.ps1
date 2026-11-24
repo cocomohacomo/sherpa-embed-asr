@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Ready-to-run on the target PC (D:\DX\sherpa-embed-asr). Collects host_info,
-  runs Zipformer (CPU default; OpenVINO opt-in), optionally runs suite `wds transcribe`
+  runs Zipformer (CPU ONNX Runtime), optionally runs suite `wds transcribe`
   on the SAME WAV, and optionally runs Phase-2 CER (JSUT / CV-JA).
 
   Does NOT invent numbers — results are written under -OutDir for this host only.
@@ -18,9 +18,7 @@
   D:\DX\whisper-diarization-suite
 
 .PARAMETER Provider
-  sherpa-embed-asr provider string. Default is cpu. For OV set
-  SHERPA_ONNX_OPENVINO=1 and use openvino:configs\openvino-cpu.config
-  (or openvino-gpu.config) after switch_sherpa_ort -Mode OpenVino.
+  sherpa-embed-asr provider string: cpu (the only provider).
 
 .PARAMETER SuiteAsrDevice
   Suite --asr-device (UHD baseline: GPU).
@@ -39,7 +37,6 @@
   cd D:\DX\sherpa-embed-asr
   .\scripts\windows\compare_vs_suite.ps1 `
     -Wav .\testdata\fixtures\sample_16k.wav `
-    -Provider 'openvino:configs\openvino-gpu.config' `
     -SuiteAsrDevice GPU `
     -CerEval -CerLimit 20
 

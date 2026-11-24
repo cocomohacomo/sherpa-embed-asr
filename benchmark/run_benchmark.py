@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--provider",
         default="cpu",
-        help="cpu (default) or openvino:configs/openvino-cpu.config (opt-in)",
+        help="cpu (the only provider)",
     )
     parser.add_argument(
         "--config",

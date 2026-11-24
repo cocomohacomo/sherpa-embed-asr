@@ -3,7 +3,7 @@
  * @brief Host event callback: registration, serialised delivery and the
  *        re-entry guard (REFACTOR_PLAN R2). Internal.
  *
- * Events come from push_pcm's caller, the finalization worker and the polish
+ * Events come from push_pcm's caller, the finalization worker and the text
  * worker; one mutex serialises them (and set_callback). While a callback
  * runs, InCallback() is true on that thread so the C ABI can refuse calls
  * that would deadlock on this mutex or re-enter the stream state.

@@ -56,7 +56,7 @@ namespace engine_detail {
 
 constexpr int32_t kSampleRate = 16000;
 constexpr int32_t kVadWindow = 512;
-constexpr const char* kDefaultProvider = "cpu"; /* OpenVINO is opt-in */
+constexpr const char* kDefaultProvider = "cpu"; /* the only provider */
 
 inline std::string JoinPath(const std::string& dir, const std::string& name) {
   if (dir.empty()) {

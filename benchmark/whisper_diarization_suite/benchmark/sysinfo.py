@@ -21,22 +21,12 @@ from typing import Any
 # バージョンを表示する配布物（Zipformer パス）。
 PACKAGES = (
     "sherpa-onnx",
-    "openvino",
     "onnxruntime",
     "numpy",
     "soundfile",
     "soxr",
     "sounddevice",
     "wxPython",
-)
-# OpenVINO のデバイスごとに読むプロパティ（無いものは飛ばす）。
-_OV_PROPERTIES = (
-    "FULL_DEVICE_NAME",
-    "DEVICE_ARCHITECTURE",
-    "DEVICE_TYPE",
-    "GPU_DEVICE_TOTAL_MEM_SIZE",
-    "GPU_EXECUTION_UNITS_COUNT",
-    "OPTIMIZATION_CAPABILITIES",
 )
 # 「ディスプレイ アダプター」のデバイス クラス（ドライバの版を読む）。
 _DISPLAY_CLASS = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
@@ -52,7 +42,6 @@ def collect_system_info() -> dict[str, Any]:
         "memory": _guard(_memory_info),
         "power": _guard(_power_info),
         "display_adapters": _guard(_display_adapters),
-        "openvino": _guard(_openvino_info),
         "onnxruntime": _guard(_onnxruntime_info),
         "packages": _guard(_package_versions),
         "bundle": _guard(_bundle_info),
@@ -63,16 +52,12 @@ def collect_system_info() -> dict[str, Any]:
 
 def _product_info() -> dict[str, Any]:
     """sherpa-embed-asr 製品フラグ（Suite Whisper/GPU 前提と区別する）。"""
-    ov_opt_in = os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
     return {
         "name": "sherpa-embed-asr",
         "asr": "zipformer-ja",
         "asr_default_device": "CPU",
-        "openvino_ep_opt_in": ov_opt_in,
         "diarization_default": False,
-        "asr_devices": (
-            ["AUTO", "GPU", "CPU"] if ov_opt_in else ["CPU"]
-        ),
+        "asr_devices": ["CPU"],  # CPU ONNX Runtime only (no OpenVINO)
     }
 
 
@@ -354,62 +339,6 @@ def _registry_value(path: str, name: str) -> Any:
             return winreg.QueryValueEx(key, name)[0]
     except OSError:
         return None
-
-
-def _openvino_info() -> dict[str, Any]:
-    if importlib.util.find_spec("openvino") is None:
-        # 製品 ASR は CPU 既定。未インストールは不足ではなく「この Python に無し」。
-        reason = (
-            "同梱 Python に openvino パッケージなし"
-            "（システム pip にあっても別環境。ASR は CPU 既定で動作）"
-            if _is_embedded_python()
-            else "openvino パッケージなし（ASR は CPU 既定で動作）"
-        )
-        return {"installed": False, "devices": [], "reason": reason}
-    # Windows + non-ASCII profile paths: Core() can throw empty RuntimeError
-    # unless DLLs are preloaded from an ASCII cache (see openvino_win).
-    try:
-        from sherpa_embed_asr.openvino_win import probe_openvino_devices
-
-        return probe_openvino_devices()
-    except Exception as exc:  # noqa: BLE001 — fall back to direct Core()
-        bootstrap_err = f"{type(exc).__name__}:{exc}"
-
-    try:
-        from openvino import Core
-
-        core = Core()
-        devices = []
-        for device in core.available_devices:
-            entry: dict[str, Any] = {"device": device}
-            for prop in _OV_PROPERTIES:
-                try:
-                    value = core.get_property(device, prop)
-                except Exception:  # noqa: BLE001 - デバイスに無いプロパティは飛ばす
-                    continue
-                entry[prop.lower()] = _plain(value)
-            devices.append(entry)
-        return {
-            "installed": True,
-            "devices": devices,
-            "bootstrap_warning": bootstrap_err,
-        }
-    except Exception as exc:  # noqa: BLE001
-        msg = f"{type(exc).__name__}:{exc}".rstrip(":") or "RuntimeError"
-        return {
-            "installed": True,
-            "devices": [],
-            "error": f"{msg}; bootstrap={bootstrap_err}",
-        }
-
-
-def _plain(value: Any) -> Any:
-    """JSON にできる形へ（OpenVINO の列挙型やリストなど）。"""
-    if isinstance(value, (str, int, float, bool)) or value is None:
-        return value
-    if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    return str(value)
 
 
 def _onnxruntime_info() -> dict[str, Any]:

@@ -20,18 +20,10 @@ def provider_base(provider: str) -> str:
 
 
 def resolve_provider_string(provider: str, root: Path) -> str:
-    """Keep ``openvino:config`` intact; make the config path absolute.
-
-    sherpa-onnx parses ``provider:config-file`` itself (see session.cc
-    ``SplitProviderAndConfig``). Callers must **not** strip the suffix.
-    """
-    base, sep, rest = provider.partition(":")
-    if not sep or base.strip().lower() != "openvino":
-        return provider
-    cfg_path = Path(rest.strip().strip("\"'"))
-    if not cfg_path.is_absolute():
-        cfg_path = (root / cfg_path).resolve()
-    return f"openvino:{cfg_path}"
+    """The provider as given: ``cpu`` is the only product provider (any other
+    value fails engine init, OpenVINO is not on the product path)."""
+    del root
+    return provider
 
 
 @dataclass
@@ -158,7 +150,6 @@ class AsrHarnessConfig:
     # retired (the in-process LLM polish): accepted and ignored, the engine warns
     # polish_retired; an external LLM reads llm_context (docs/LLM_INTERFACE.md)
     polish_level: str
-    polish_residency: str
     # Intermediate partial Offline decodes (UI); disable for CER RTF gate.
     emit_partials: bool
     # Phase 14: finalize the head of long utterances at pauses (latency).

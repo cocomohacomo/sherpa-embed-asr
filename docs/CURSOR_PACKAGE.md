@@ -17,6 +17,10 @@
   文字を出しやすくし、増えたフィラー・感動詞・笑い声は正文化が**節（、 で区切る）単位**で落とす（従来は文頭だけ）。
   正文（NORMALIZED）の CER は開発機で greedy 13.88 → 12.95%、ビーム 14.11 → 13.21%。生の確定（`raw_text`）は変わらない
 - ビルド方法は種類ごとに [BUILD.md](BUILD.md)「種類ごとのビルド方法」
+- **LLM と OpenVINO はコードからも削除**（provider は `cpu` だけ。`configs\openvino-*.config` も無い）。C# の `Polished` /
+  `PolishAvailable` / `RequestPolish` は `[Obsolete]`（ビルドで警告が出るのは利用側がそれを使っている場合だけ）
+- **LLM-Context の取りこぼしを修正**: すべての確定・正文化・補正に同じ `id` の `llm_context` / `llm_update` が出る。
+  `asr_events_jsonl` の出力では、その行の `type` が `"llm_context"` になった（以前は `"unknown"`）
 - テキスト処理の 2 段化: 確定の正文（NORMALIZED）を先に出し、文脈補正はそのあと。補正が採られた確定だけ、
   CORRECTION のあとに同じ確定の NORMALIZED がもう一度来る（[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）
 - `licenses\Apache-2.0.txt` は常に入る（同梱の Zipformer・sherpa-onnx・CAM++ が Apache-2.0）
@@ -140,6 +144,7 @@ foreach ($D in @("dist\sherpa-embed-asr", "dist\sherpa-embed-asr-python", "dist\
   Test-Path $D\bin\llama.dll, $D\models\llm, $D\models\lfm   # False x3（LLM は入らない）
   Get-ChildItem $D\bin -Name -Filter "ggml*.dll"               # 何も出ない
   Test-Path $D\licenses\Apache-2.0.txt                         # True
+  Test-Path $D\configs\openvino-cpu.config, $D\configs\asr_openvino_static.json   # False x2（OpenVINO は削除）
   Test-Path $D\licenses\llama_cpp_ggml.LICENSE.txt, $D\licenses\llm-jp-3-150m.NOTICE.txt   # False x2
   (Get-Item $D\models\seibunka\kana_kanji.tsv).Length          # 約 7.1〜7.3 MB
   Test-Path $D\python, $D\benchmark, $D\scripts\smoke_engine.py   # bench: True True True / python: True False True / lib: False False False
@@ -177,6 +182,25 @@ LLM インターフェース /2 の確認（`llm_context` に `t0_unix`・`chann
 & $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0;llm_context=1" 2>&1 |
     Select-String "llm-context/2" | Select-Object -First 1 | Tee-Object -Append benchmark_out\package\logs\4.log
 ```
+
+LLM-Context の取りこぼしが無いこと（確定・正文化・補正の数と、`llm_context` / `llm_update` の数が一致する）:
+
+```powershell
+& $P\python\python.exe -c @"
+import json, subprocess
+out = subprocess.run([r'$P\bin\asr_events_jsonl.exe', r'D:\DX\sherpa-embed-asr\testdata\fixtures\multi_spk_synth_16k.wav',
+                      '--options', 'emit_partials=0;llm_context=1;correction_suggest=1'],
+                     capture_output=True, text=True, encoding='utf-8').stdout
+ev = [json.loads(l) for l in out.splitlines() if l.startswith('{')]
+rec = [json.loads(e['text']) for e in ev if e['type'] == 'llm_context']
+n = lambda t: sum(e['type'] == t for e in ev)
+k = lambda t: sum(r.get('kind') == t for r in rec)
+print('final', n('final'), 'llm_context', sum(r['type'] == 'llm_context' for r in rec),
+      'normalized', n('normalized'), 'upd', k('normalized'), 'correction', n('correction'), 'upd', k('correction'))
+"@ 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
+```
+
+期待: `final` と `llm_context`、`normalized` とその `upd`、`correction` とその `upd` がそれぞれ同じ数。
 
 ASR の文字と後処理の 2 段（`final_postprocess=0`、0.17.0）— 会議用フィクスチャで、FINAL に句読点が無く、NORMALIZED に句読点付きの正文が来る:
 
@@ -506,7 +530,7 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
 | 1 モデル | | int8 デコーダ / campplus_split / kana_kanji の有無 |
 | 2 作成 | | 3 種類（bench / python / lib）それぞれの zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、`optimized:` の行、engine smoke（bench / python の textcore と `load_sec`、lib の final）、bundle check（0.20.0）、子の PowerShell が要ったか、pip を手元の wheel で続けたか |
 | 3 中身 | | 3 種類とも: asr_optimize_model.exe、最適化版エンコーダ、llama.dll・ggml*.dll・models\llm・models\lfm・llm-jp / llama.cpp の表記が**無い**こと、Apache-2.0.txt があること、manifest の flavor。python / benchmark / scripts\smoke_engine.py の有無が種類どおりか。分割前 CAM++ / INT8 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、SETTINGS_PACK.md、AsrTextCore.cs、sherpa_onnx が import できないこと |
-| 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択・節単位のフィラー除去）、数字（1.5cm・30分）、時刻軸（1 本目と 2 本目の t0 の差がすべて 20.0）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり。同じ確定の normalized が 2 回来たらその件数）、選択の持ち越し、（できれば）英語の振り分け、`correction_llm_retired`、ビームの pending（既定 False / greedy True）、設定パック（SEASET01・用語の読み戻し）、python 版・lib 版の展開（bundle・final・smoke・wheel の版） |
+| 4 展開後の動作 | | bundle check、final、llm-context/2、LLM-Context の数（final = llm_context、normalized・correction = 各 upd）、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択・節単位のフィラー除去）、数字（1.5cm・30分）、時刻軸（1 本目と 2 本目の t0 の差がすべて 20.0）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり。同じ確定の normalized が 2 回来たらその件数）、選択の持ち越し、（できれば）英語の振り分け、`correction_llm_retired`、ビームの pending（既定 False / greedy True）、設定パック（SEASET01・用語の読み戻し）、python 版・lib 版の展開（bundle・final・smoke・wheel の版） |
 | 5 ベンチ | | F〜S（0.20.0。H は値、M は欠けた区間の時刻と内容、P はその監査ログ）、A〜E（前回までの指摘。B は秒数）と 1〜18 の確認結果（選択肢が出たか・出なかったかも書く）。画面で見たか API で代えたか |
 
 気づいたこと:

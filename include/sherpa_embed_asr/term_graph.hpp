@@ -1,7 +1,7 @@
 /**
  * @file term_graph.hpp
  * @brief Session keywords by a co-occurrence graph (TextRank), the light
- *        replacement of LFM's term filter (docs/LIGHT_CORRECTION.md).
+ *        keyword filter of the context correction (docs/LIGHT_CORRECTION.md).
  *
  * Nodes are the terms of the finals (katakana 3+ / kanji 2+, the ASR sure of
  * them); an edge joins two terms in the same final or in finals close in

@@ -1,9 +1,0 @@
-{
-  "provider": "openvino:configs/openvino-cpu.config",
-  "provider_fallback": "cpu",
-  "max_speech_sec": 30,
-  "note": "Phase 6 opt-in: static-T encoder for ORT OpenVINO EP. Requires SHERPA_ONNX_OPENVINO=1, switch_sherpa_ort -Mode OpenVino, and make_zipformer_encoder_static.py. Pad/trim audio to ~30s (T=3000). See docs/PHASE6_OPENVINO_EP.md.",
-  "asr": {
-    "encoder": "encoder-epoch-99-avg-1.int8.staticT3000.onnx"
-  }
-}

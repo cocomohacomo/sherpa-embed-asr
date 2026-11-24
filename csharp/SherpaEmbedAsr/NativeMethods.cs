@@ -312,15 +312,6 @@ internal static class NativeMethods
         int outputLen);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_polish_available();
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
-    public static extern int asr_polish_request(
-        AsrEngineHandle engine,
-        AsrPolishLevel level,
-        IntPtr utf8Text);
-
-    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_bundle_check(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string? root,
         byte[] missing,

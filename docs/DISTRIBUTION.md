@@ -22,7 +22,21 @@
   増えたフィラー・感動詞・笑い声は正文化（`seibunka_fillers`）が節単位で落とす。greedy の正文の CER 13.88 → 12.95%、欠落 2.21 → 2.00%
   （5 組の全体）。ビームの正文も節単位の除去で 14.11 → 13.21%。生の確定（`raw_text`）は変わらない
 - **OpenVINO を製品の経路から外した**: `provider` は `cpu` だけ（`openvino:<cfg>` などは初期化が失敗する。`AsrConfig` の欄は構造体の並びを保つため残す）。
-  OpenVINO の DLL・設定は配布物に入らない
+  OpenVINO の DLL・設定は配布物に入らない。コードからも取り除いた（Python の `openvino_win` / `sherpa_openvino`、OpenVINO 用の
+  Windows スクリプト、`configs/openvino-*.config`、ベンチアプリの GPU/AUTO 選択と OpenVINO の環境表示）
+- **LLM の残りも取り除いた**: エンジン内の LLM 用オプション（`polish_residency`・`polish_idle_unload_sec`・`correction_repack`・
+  `correction_candidates`・`correction_comma_delta`・`correction_lm_surprisal`）は欄を削除し、古い設定・設定パックにあっても
+  黙って受け付ける（未知扱いにしない）。`asr_polish_*` は ABI のため残し、常に失敗。C# の `Polished` / `PolishAvailable` /
+  `RequestPolish` は `[Obsolete]`。Python の `seibunka.py` は規則だけになり（LLM の試作と pykakasi の使用を削除）、
+  LLM を使う評価スクリプト（`eval_lfm_*`・`eval_seibunka*`・`eval_choice_correction` など 13 本）と `polish` extra を削除
+- **LLM-Context の取りこぼしを直した**（[LLM_INTERFACE.md](LLM_INTERFACE.md)）: 正文化・補正の `llm_update` は確定の `id` を
+  処理と一緒に運ぶ（以前は `t0_unix` で探し直していたので、テキスト処理の途中で新しい会議にすると最後の確定の更新が落ちた）。
+  `normalized` の `edits` は常にオブジェクト、`correction` の `prob` はホストのロケール（小数点が `,`）でも JSON の数。
+  話者の振り直しの照合は二分探索（確定 4096 件 × 区間すべての総当たりだった）
+- **ライブラリの大きさ**（Linux）: 外に出す記号を C ABI（`asr_*` の 72 個）だけにし（Windows の DLL と同じ。
+  `cmake/sherpa_embed_asr.map`）、使わない節を落とし、配布物は記号表を外す（`cmake --install --strip`）。
+  `libsherpa_embed_asr.so` 2.86 → 2.22 MB、動的再配置 2233 → 1334 件（読み込みが速い）。C++ の内部を呼ぶ開発用ツール
+  （`asr_parity_tool` など）はエンジンのオブジェクトを直接リンクする
 - **設定パック SEASET01**（`asr_engine_export_settings` / `asr_engine_import_settings`、[SETTINGS_PACK.md](SETTINGS_PACK.md)）:
   辞書・ライブ用語・同音異義の選択・話者名・声紋・実行時オプションを 1 ファイルで保存・読み戻す
 - **配布パッケージは 3 種類**（`pack_distro.sh --flavor` / `pack_distro.ps1 -Flavor`、[BUILD.md](BUILD.md)）:

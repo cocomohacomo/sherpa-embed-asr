@@ -117,11 +117,8 @@ class BenchmarkFrame(wx.Frame):
 
         root = wx.Panel(self)
         self.engine_label = wx.StaticText(root, label="起動中…")
-        # 製品は CPU 既定。OpenVINO EP opt-in 時のみ AUTO/GPU を出す。
-        import os as _os
-
-        _ov = _os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
-        _choices = list(DEVICES) if _ov else ["CPU"]
+        # ASR は CPU ONNX Runtime だけ（OpenVINO は製品の経路に無い）
+        _choices = ["CPU"]
         self.device_choice = wx.Choice(root, choices=_choices)
         _want = device.upper() if device.upper() in _choices else "CPU"
         self.device_choice.SetStringSelection(_want)
@@ -438,7 +435,7 @@ class BenchmarkFrame(wx.Frame):
     # --- 環境 ---------------------------------------------------------------------
 
     def refresh_system(self, *, refresh: bool) -> None:
-        """環境を別のスレッドで集め（OpenVINO の問い合わせに数秒かかる）、終わったら描く。"""
+        """環境を別のスレッドで集め（数秒かかることがある）、終わったら描く。"""
         self.summary_label.SetLabel("この PC の動作条件を調べています…")
 
         def work() -> None:

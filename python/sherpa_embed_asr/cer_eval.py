@@ -470,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
 
     engine = SimulateStreamingAsr(config=cfg)
     print(
-        f"Init ASR provider={cfg.provider} (OpenVINO default; CPU fallback)…",
+        f"Init ASR provider={cfg.provider} …",
         file=sys.stderr,
     )
     engine.init()

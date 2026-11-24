@@ -31,17 +31,25 @@ std::string Str(const std::string& s) {
   return o + "\"";
 }
 
+/* snprintf follows the host's LC_NUMERIC: a ',' decimal point is put back
+ * to '.' (a JSON number has no other comma) */
+std::string Dot(char* b) {
+  for (char* p = b; *p; ++p)
+    if (*p == ',') *p = '.';
+  return b;
+}
+
 std::string Num(double v) {
   char b[40];
   std::snprintf(b, sizeof(b), "%.17g", v);
-  return b;
+  return Dot(b);
 }
 
 /* python round(v, digits) as a JSON number */
 std::string Fixed(double v, int digits) {
   char b[40];
   std::snprintf(b, sizeof(b), "%.*f", digits, v);
-  return b;
+  return Dot(b);
 }
 
 std::string Bool(bool b) { return b ? "true" : "false"; }
@@ -57,6 +65,7 @@ std::u32string Strip(const std::u32string& s) {
 }  // namespace
 
 std::string LlmJsonStr(const std::string& s) { return Str(s); }
+std::string LlmJsonNum(double v) { return Fixed(v, 4); }
 
 std::string LlmSessionJson(const std::string& language, const std::string& asr_model,
                            const TermDictionaryNative* dictionary, int32_t sample_rate, const std::string& extra) {

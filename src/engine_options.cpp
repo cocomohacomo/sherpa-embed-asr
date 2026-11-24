@@ -109,8 +109,6 @@ const std::vector<OptionSpec>& OptionTable() {
    [](const EngineOptionsNative& o) -> std::string { return Fmt(o.partial_max_duty); }, true},
   {"partial_growth", [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->partial_growth = num(); },
    [](const EngineOptionsNative& o) -> std::string { return Fmt(o.partial_growth); }, true},
-  {"polish_residency", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->polish_lazy_unload = v == "lazy_unload"; },
-   [](const EngineOptionsNative& o) -> std::string { return o.polish_lazy_unload ? "lazy_unload" : "resident"; }},
   {"short_text_min_logprob", [](EngineOptionsNative* o, const std::string& v, const NumArg& num) { o->short_text_min_logprob = (v == "off" || v == "none") ? 1.0 : num(); },
    [](const EngineOptionsNative& o) -> std::string { return o.short_text_min_logprob >= 0.0 ? "none" : Fmt(o.short_text_min_logprob); }},
   {"asr_unit", [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->segment_decode = v == "segment"; },
@@ -126,6 +124,17 @@ const std::vector<OptionSpec>& OptionTable() {
    [](const EngineOptionsNative& o) -> std::string { return o.numerals_digits ? "digits" : "kanji"; }},
   };
   return table;
+}
+
+/* Options of the retired in-process LLM / polish: old configs, option strings
+ * and settings packs still name them. Accepted and ignored (no field, not
+ * dumped); correction_model stays a field because naming it warns. */
+bool RetiredOption(const std::string& key) {
+  static const char* const kRetired[] = {"polish_residency", "polish_idle_unload_sec", "correction_lm_surprisal",
+                                         "correction_candidates", "correction_comma_delta", "correction_repack"};
+  for (const char* k : kRetired)
+    if (key == k) return true;
+  return false;
 }
 
 const OptionSpec* FindOption(const std::string& key) {
@@ -170,6 +179,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     num.ok = ParseNumber(v, &num.value);
     const OptionSpec* spec = FindOption(k);
     if (!spec) {
+      if (RetiredOption(k)) continue;
       *unknown += k + " ";
       continue;
     }

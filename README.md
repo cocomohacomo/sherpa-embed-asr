@@ -133,5 +133,5 @@ Phase 10 結論: [docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DE
 - Phase 2 gate (target PC, JSUT n=20, int8-fp32 + VAD speech_pad): **CER 0.057 / RTF 0.25 — both gates pass**
 - OpenVINO is not a product provider. `provider` must be `cpu`
   ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
-- Phase 4–6: landed（polish / C# low_mem / OV opt-in ADR）
+- Phase 4–6: landed（C# low_mem。polish と OpenVINO は退役）
 - Further GitHub rename to product name `sherpa-embed-asr` (ops follow-up; repo is already `sherpa-embed-asr`)

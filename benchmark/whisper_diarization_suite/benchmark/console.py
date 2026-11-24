@@ -507,13 +507,8 @@ class ConsoleApp:
     # --- エンジン・レポート -------------------------------------------------------------
 
     def switch_device(self) -> None:
-        import os
-
-        ov = os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
-        choices = ("AUTO", "GPU", "CPU") if ov else ("CPU",)
+        choices = ("CPU",)  # CPU ONNX Runtime only
         prompt = "ASR 実行（" + " / ".join(choices) + "）: "
-        if not ov:
-            self._say("製品既定は CPU。GPU/AUTO は SHERPA_ONNX_OPENVINO=1 のときのみ有効です。")
         raw = self._ask(prompt).strip().upper() or "CPU"
         if raw not in choices:
             self._say("、".join(choices) + " のどれかを入れてください。")
@@ -650,28 +645,6 @@ def describe_system(info: dict[str, Any]) -> list[tuple[str, str]]:
             "会議向け閾値",
             "画面の p / 「会議向け閾値」で ON（change 0.40 / absorb 0.08）",
         ))
-    openvino = info.get("openvino") or {}
-    if openvino.get("error"):
-        rows.append(("OpenVINO", str(openvino.get("error"))))
-    elif not openvino.get("installed"):
-        rows.append(("OpenVINO", str(openvino.get("reason") or "なし（CPU 既定）")))
-    else:
-        devices = openvino.get("devices") or []
-        if not devices:
-            version = openvino.get("version") or ""
-            rows.append(("OpenVINO", f"あり{(' ' + version) if version else ''}（デバイスなし）"))
-        else:
-            for device in devices:
-                rows.append(
-                    (
-                        f"OpenVINO {device.get('device')}",
-                        str(device.get("full_device_name") or "あり"),
-                    )
-                )
-        if product.get("openvino_ep_opt_in"):
-            rows.append(("OpenVINO EP", "opt-in 有効（SHERPA_ONNX_OPENVINO=1）"))
-        else:
-            rows.append(("OpenVINO EP", "未有効（CPU 既定）"))
     onnxruntime = info.get("onnxruntime") or {}
     if onnxruntime.get("installed"):
         rows.append(("ONNX Runtime", ", ".join(onnxruntime.get("providers") or [])))

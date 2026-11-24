@@ -157,7 +157,6 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `voiceprint.encrypt` | — | voiceprint_encrypt | `true` |
 | `voiceprint.key_file` | — | voiceprint_key_file | `""` |
 | `polish_level` | polish_level | AsrConfig.polish_level | `off` |
-| `polish_residency` / `polish.residency` | polish_residency | polish_residency | `lazy_unload` |
 | `emit_partials` | emit_partials | emit_partials | `true` |
 | `early_commit_sec` | early_commit_sec | early_commit_sec | `8.0` |
 | `early_commit_guard_sec` | early_commit_guard_sec | early_commit_guard_sec | `1.0` |
@@ -229,9 +228,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `correction.model` | — | correction_model | `""` |
 | `correction.auto_prob` | — | correction_auto_prob | `0.9` |
 | `correction.suggest_prob` | — | correction_suggest_prob | `0.1` |
-| `correction.lm_surprisal` | — | correction_lm_surprisal | `10.5` |
 | `correction.lm_min_logprob` | — | correction_lm_min_logprob | `-0.05` |
-| `correction.candidates` | — | correction_candidates | `4` |
 | `correction.hotword_score` | — | correction_hotword_score | `2.0` |
 | `correction.share_asr` | — | correction_share_asr | `true` |
 | `correction.session_terms` | — | correction_session_terms | `50` |
@@ -253,8 +250,6 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `homophone.user_bonus` | — | homophone_user_bonus | `3.0` |
 | `text.queue_max` | — | text_queue_max | `64` |
 | `text.flush_timeout_sec` | — | flush_text_timeout_sec | `30.0` |
-| `correction.repack` | — | correction_repack | `true` |
-| `correction.comma_delta` | — | correction_comma_delta | `-3.0` |
 | `audio.conditioning` | — | audio_conditioning | `true` |
 | `audio.hpf_hz` | — | audio_hpf_hz | `0.0` |
 | `audio.gain` | — | audio_gain | `true` |
@@ -283,4 +278,3 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `diarization.trim_silence_db` | — | trim_silence_db | `30.0` |
 | `turns.max_gap_seconds` | — | max_gap_seconds | `3.0` |
 | `turns.max_turn_seconds` | — | max_turn_seconds | `60.0` |
-| `polish.idle_unload_sec` | — | polish_idle_unload_sec | `45.0` |

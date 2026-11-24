@@ -190,6 +190,16 @@ class NativeParityTests(unittest.TestCase):
                 out.append((key, value, got))
         return out
 
+    def test_retired_llm_options_are_accepted_and_not_dumped(self) -> None:
+        """Options of the retired in-process LLM / polish: old configs and settings
+        packs still name them — accepted (not unknown), no field, not dumped."""
+        retired = ("polish_residency=resident;polish_idle_unload_sec=5;correction_lm_surprisal=9;"
+                   "correction_candidates=2;correction_comma_delta=-1;correction_repack=0")
+        native = self.dump(retired)
+        self.assertEqual(native["_unknown"], "")
+        for k in ("polish_residency", "correction_repack", "correction_candidates"):
+            self.assertNotIn(k, native)
+
     def test_every_native_option_is_in_the_schema(self) -> None:
         natives = {e.get("native") for e in entries()}
         dumped = {k for k in self.dump("") if not k.startswith(("struct:", "_"))}

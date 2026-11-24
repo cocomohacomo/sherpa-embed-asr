@@ -109,7 +109,7 @@ copied next to this folder automatically.
 EOF
 
 mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs" "$OUT/benchmark"
-cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config \
+cp "$ROOT"/configs/*.json \
   "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" "$ROOT/configs/punct_ja_gru.bin" \
   "$ROOT/configs/seibunka_ngram.bin" "$ROOT/configs/seibunka_keep.tsv" "$ROOT/configs/seibunka_ranker.bin" "$OUT/configs/"
 cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"

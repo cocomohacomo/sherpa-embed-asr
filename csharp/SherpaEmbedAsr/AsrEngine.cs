@@ -16,7 +16,8 @@ public sealed class AsrEngine : IDisposable
     public event EventHandler<AsrEventArgs>? EventReceived;
     public event EventHandler<AsrEventArgs>? Partial;
     public event EventHandler<AsrEventArgs>? Final;
-    public event EventHandler<AsrEventArgs>? Polished;
+    [Obsolete("In-process polish is retired; never raised. Use llm_context (docs/LLM_INTERFACE.md).")]
+    public event EventHandler<AsrEventArgs>? Polished { add { } remove { } }
     public event EventHandler<AsrEventArgs>? Metrics;
     public event EventHandler<AsrEventArgs>? Error;
     public event EventHandler<AsrEventArgs>? Speaker;
@@ -103,7 +104,8 @@ public sealed class AsrEngine : IDisposable
         }
     }
 
-    public static bool PolishAvailable => NativeMethods.asr_polish_available() != 0;
+    [Obsolete("In-process polish is retired; always false. Use llm_context.")]
+    public static bool PolishAvailable => false;
 
     public static bool DiarizationAvailable =>
         NativeMethods.asr_diarization_available() != 0;
@@ -566,27 +568,12 @@ public sealed class AsrEngine : IDisposable
         }
     }
 
-    /// <summary>Enqueue async LLM polish (never blocks PushPcm).</summary>
+    /// <summary>Retired (in-process polish): always false. An external LLM reads llm_context.</summary>
+    [Obsolete("In-process polish is retired; always false. Use llm_context (docs/LLM_INTERFACE.md).")]
     public bool RequestPolish(AsrPolishLevel level, string text)
     {
         ThrowIfDisposed();
-        if (level == AsrPolishLevel.Off || string.IsNullOrEmpty(text))
-        {
-            return false;
-        }
-        var utf8 = NativeMethods.Utf8Z(text);
-        var pin = GCHandle.Alloc(utf8, GCHandleType.Pinned);
-        try
-        {
-            return NativeMethods.asr_polish_request(
-                       _handle,
-                       level,
-                       pin.AddrOfPinnedObject()) == 0;
-        }
-        finally
-        {
-            pin.Free();
-        }
+        return false;
     }
 
     /// <summary>An exception thrown by an event handler (it must not unwind
@@ -623,9 +610,6 @@ public sealed class AsrEngine : IDisposable
                 break;
             case AsrEventType.Final:
                 Final?.Invoke(this, args);
-                break;
-            case AsrEventType.Polished:
-                Polished?.Invoke(this, args);
                 break;
             case AsrEventType.Metrics:
                 Metrics?.Invoke(this, args);

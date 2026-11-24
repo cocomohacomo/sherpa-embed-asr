@@ -1,4 +1,4 @@
-"""Capture host / ORT / OpenVINO facts for same-machine compare runs.
+"""Capture host / ORT facts for same-machine compare runs.
 
 Used by the Windows target-PC harness. Never invents target-PC numbers;
 records only what this process can observe.
@@ -15,19 +15,6 @@ from pathlib import Path
 from typing import Any, Optional
 
 
-def _ensure_openvino_win_libs() -> Optional[str]:
-    """Load OpenVINO DLLs on Windows when onnxruntime-openvino is installed."""
-    if not sys.platform.startswith("win"):
-        return None
-    try:
-        import onnxruntime.tools.add_openvino_win_libs as utils  # type: ignore
-
-        utils.add_openvino_libs_to_path()
-        return "add_openvino_win_libs"
-    except Exception as exc:  # noqa: BLE001 — optional
-        return f"skip:{type(exc).__name__}:{exc}"
-
-
 def _ort_providers() -> list[str]:
     """Return pip onnxruntime provider names (only when safe to import).
 
@@ -42,7 +29,6 @@ def _ort_providers() -> list[str]:
     try:
         import onnxruntime as ort  # type: ignore
 
-        _ensure_openvino_win_libs()
         return list(ort.get_available_providers())
     except Exception as exc:  # noqa: BLE001 — report, do not crash harness
         return [f"unavailable:{type(exc).__name__}:{exc}"]
@@ -119,7 +105,6 @@ def collect_host_info(
 ) -> dict[str, Any]:
     """Build a JSON-serializable host snapshot for compare manifests."""
     providers = _ort_providers()
-    has_ov = any("OpenVINO" in p for p in providers)
     mem = _memory_bytes()
     info: dict[str, Any] = {
         "platform": platform.platform(),
@@ -131,7 +116,6 @@ def collect_host_info(
         "memory": mem,
         "onnxruntime_providers": providers,
         "native_runtime": _native_audit(),
-        "openvino_ep_available": has_ov,
         "env": {
             "WHISPER_DIARIZATION_SUITE_ROOT": os.environ.get(
                 "WHISPER_DIARIZATION_SUITE_ROOT", ""
@@ -150,8 +134,6 @@ def collect_host_info(
             "rtf_max": 1.2,
             "cer_max": 0.1,
             "language": "ja",
-            # CPU is the product default; OpenVINO EP is opt-in.
-            "openvino_default": False,
         },
         "note": (
             "Values are from this machine only. Do not treat cloud-VM "

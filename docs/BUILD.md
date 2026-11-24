@@ -110,6 +110,8 @@ cmake --install build --config Release --prefix <出力先>   # bin\sherpa_embed
 dotnet build csharp/SherpaEmbedAsr.sln -c Release          # C# から使うとき
 ```
 
+Linux のライブラリが外に出す記号は C ABI（`asr_*`）だけ（`cmake/sherpa_embed_asr.map`、Windows の DLL と同じ）。C++ の内部を呼ぶ
+開発用ツール（`asr_parity_tool`・`punct_loglinear_tool` など、インストールしない）はエンジンのオブジェクト（`sherpa_embed_asr_core`）を直接リンクする。
 sherpa-onnx・onnxruntime の共有ライブラリとモデルは `cmake --install` では集めない（実行時に見つかる場所に置く。まとめて集めるのが `pack_distro --flavor lib`）。
 アプリは C ABI（`include/sherpa_embed_asr/asr_c_api.h`、`find_package(sherpa_embed_asr)` または pkg-config）を呼ぶ。モデルの場所は `models/` を含むフォルダを root として渡す
 （`examples/c/`、`csharp/AsrDemo`）。

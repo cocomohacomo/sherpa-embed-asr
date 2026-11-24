@@ -119,6 +119,7 @@ struct CorrectionParams {
 
 struct CorrectionJob {
   int64_t id = 0;
+  int64_t llm_id = 0;            /* the final's llm_context id (0: llm_context off) */
   std::string text;              /* the final as emitted */
   std::vector<AsrToken> tokens;  /* with log-probs */
   std::vector<float> audio;      /* the final's PCM, 16 kHz */
@@ -138,6 +139,7 @@ struct CorrectionJob {
 
 struct CorrectionResult {
   int64_t id = 0;
+  int64_t llm_id = 0; /* the final's llm_context id: its llm_update goes there */
   bool applied = false;
   std::string original, text;
   double prob = 0.0;
@@ -165,7 +167,7 @@ class CorrectionRuntime {
   CorrectionRuntime(const CorrectionRuntime&) = delete;
   CorrectionRuntime& operator=(const CorrectionRuntime&) = delete;
 
-  /** Load the GGUF (in-process llama.cpp) and start the worker; false + *err otherwise. */
+  /** Load the n-gram / table and start the worker; false + *err otherwise. */
   bool Init(CorrectionParams params, CorrectionHooks hooks, std::string* err);
   void Shutdown();
   bool Available() const { return thread_.joinable(); }
@@ -259,6 +261,7 @@ class CorrectionRuntime {
   bool homo_on_ = false;
   struct FinalMeta {
     double t0_unix, t1_unix, session_t0, session_t1;
+    int64_t llm_id;
   };
   std::map<int64_t, FinalMeta> homo_meta_;
   std::atomic<bool> clear_window_{false};

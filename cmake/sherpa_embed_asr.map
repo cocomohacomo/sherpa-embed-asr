@@ -1,0 +1,8 @@
+/* Exported symbols of libsherpa_embed_asr (Linux): the C ABI only
+ * (include/sherpa_embed_asr/asr_c_api.h). Everything else stays internal. */
+{
+  global:
+    asr_*;
+  local:
+    *;
+};

@@ -117,24 +117,18 @@ struct EngineOptionsNative {
   /* python partial_growth: > 0 = the next partial of the same open
    * utterance also waits until it is (1 + growth) x as long */
   double partial_growth{};
-  /* polish LLM server: lazy_unload = stop it after polish_idle_unload_sec
-   * without a request (python PolishConfig.residency / idle_unload_sec) */
-  bool polish_lazy_unload{};
-  double polish_idle_unload_sec{};
   /* LLM interface (python llm_context / llm_context_low_logprob): one
    * ASR_EVENT_LLM_CONTEXT JSON record after every final (output only;
    * docs/LLM_INTERFACE.md). The kana reading is the host's. */
   bool llm_context{};
-  /* context correction (CorrectionRuntime, docs/LFM_CORRECTION.md): LFM2.5
-   * scores the whole final, ASR re-decodes with its candidates as hotwords,
-   * a choice decides — ASR_EVENT_CORRECTION, applied or suggested */
+  /* context correction (CorrectionRuntime, docs/LIGHT_CORRECTION.md): the
+   * character n-gram flags spans, ASR re-decodes with the session terms as
+   * hotwords, a choice decides — ASR_EVENT_CORRECTION, applied or suggested */
   bool correction_suggest{};
   std::string correction_model{};     /* retired (in-process LLM): naming it warns */
   double correction_auto_prob{};      /* P(variant) to apply it */
   double correction_suggest_prob{};   /* P(variant) to offer it */
-  double correction_lm_surprisal{};   /* retired (LLM scorer); accepted, ignored */
   double correction_lm_min_logprob{}; /* flag: ASR log-prob at most this with the n-gram surprisal */
-  int32_t correction_candidates{};    /* retired (LLM proposer); accepted, ignored */
   float correction_hotword_score{};   /* boost of the dictionary / live terms in the re-decode */
   bool correction_share_asr{true};     /* re-decode on the engine's recognizer when it is beam search already */
   /* true: a FINAL's text is post-processed (punctuation, dictionary, numerals)
@@ -143,8 +137,6 @@ struct EngineOptionsNative {
    * NORMALIZED event — the screen follows the ASR's own speed (docs/POSTPROCESS.md §7).
    * Needs the text worker (seibunka or correction on); else as true. */
   bool final_postprocess{true};
-  double correction_comma_delta{};    /* retired (LLM comma filter); accepted, ignored */
-  bool correction_repack{};           /* retired (llama.cpp); accepted, ignored */
   int32_t correction_session_terms{}; /* session term pool fed back as hotwords; 0 = off */
   /* input conditioning before VAD + ASR (docs/AUDIO_CONDITIONING.md) */
   bool audio_conditioning{};
@@ -176,7 +168,7 @@ struct EngineOptionsNative {
   bool correction_redecode_span{};
   int32_t correction_span_context{};
   double correction_redecode_logprob{}; /* light: re-decode when the ASR doubted a char this much */
-  /* 正文化 (docs/SEIBUNKA.md): default on when model + table + llama.cpp exist */
+  /* 正文化 (docs/SEIBUNKA.md): default on when the kana-kanji table exists */
   bool seibunka{};
   int32_t seibunka_window{};
   double seibunka_margin{};
@@ -188,7 +180,7 @@ struct EngineOptionsNative {
   double seibunka_ranker_weight{};
   double seibunka_single_margin{};       /* n-gram: margin for a one-kanji spelling */
   int32_t text_queue_max{};              /* text worker: finals keeping the correction stage */
-  double flush_text_timeout_sec{};       /* Flush waits for the text worker this long (0 = not) */           /* llama.cpp weight repacking (faster, +~185 MB) */
+  double flush_text_timeout_sec{};       /* Flush waits for the text worker this long (0 = not) */
   /* python parallel_workers: 1 = finals on the caller's thread (push_pcm
    * returns after them); anything else = one worker thread makes them in
    * stream order (push_pcm returns at once, partials skip while finals

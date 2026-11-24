@@ -548,7 +548,7 @@ class ZipformerRealtimePipeline:
     ) -> None:
         self._requested = (device or "AUTO").upper()
         self.text_options = resolve_text_options(text_options)
-        # what the loaded engine actually runs (model / table / llama.cpp found)
+        # what the loaded engine actually runs (n-gram / table found)
         self.textproc_info: dict[str, Any] = {"native": False, "seibunka": False, "correction": False}
         self._live_by_unix: dict = {}
         self.asr_device = self._requested
@@ -646,9 +646,7 @@ class ZipformerRealtimePipeline:
                     )
                 cfg.provider = _map_device(self._requested)
                 # Prefer env model dirs when pack sets them.
-                model_env = os.environ.get("ASR_ZIPFORMER_MODEL_DIR") or os.environ.get(
-                    "WDS_OPENVINO_MODEL_DIR"
-                )
+                model_env = os.environ.get("ASR_ZIPFORMER_MODEL_DIR")
                 if model_env:
                     cfg.model_dir = model_env
                 vad_env = os.environ.get("ASR_VAD_MODEL")

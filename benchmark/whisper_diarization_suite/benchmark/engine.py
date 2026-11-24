@@ -46,7 +46,7 @@ from whisper_diarization_suite.types import (
 
 _log = logging.getLogger(__name__)
 
-# API 互換のため AUTO/GPU も受け付ける。既定経路は CPU（OpenVINO EP は opt-in）。
+# API 互換のため AUTO/GPU も受け付ける（どれも CPU ONNX Runtime で動く）。
 DEVICES = ("AUTO", "GPU", "CPU")
 # 状態の問い合わせがこの秒数途絶えたら、ブラウザを閉じたとみなしてマイクを止める。
 IDLE_STOP_SECONDS = 60.0
@@ -88,7 +88,7 @@ def default_pipeline_factory(
     der_profile: bool | None = None,
     text_options: dict | None = None,
 ) -> RealtimePipeline:
-    """sherpa-embed-asr 既定: JA Zipformer (+ OpenVINO EP when available).
+    """sherpa-embed-asr 既定: JA Zipformer (CPU ONNX Runtime).
 
     Phase 20 の声紋 / 会議向け閾値もキーワードで渡す（画面の切替用）。
     """

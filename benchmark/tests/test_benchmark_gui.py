@@ -107,7 +107,7 @@ def test_system_failure_is_shown(app: object, tmp_path: Path) -> None:
 
 
 def test_engine_libraries_still_load_after_the_window_module() -> None:
-    """ウィンドウ版読込後も sherpa 同梱 ORT がピン留めされ、openvino 診断が読める。
+    """ウィンドウ版読込後も sherpa 同梱 ORT がピン留めされ、OpenVINO EP が読み込まれない。
 
     sherpa-embed-asr では pip ``onnxruntime`` を後から import しない（同名 DLL 先勝ちで
     sherpa_onnx/lib と衝突するため）。代わりに dll_guard のピンと sherpa_onnx を確認する。
@@ -130,8 +130,6 @@ def test_engine_libraries_still_load_after_the_window_module() -> None:
         "orts = audit.get('onnxruntime_paths') or []\n"
         "assert len(orts) == 1 and 'sherpa_onnx' in orts[0].replace('\\\\','/'), orts\n"
         "assert not audit.get('providers_openvino'), audit\n"
-        "import openvino\n"
-        "print(openvino.Core().available_devices)\n"
         "print('ort_pinned', st.get('ort_pinned'))\n"
     )
     completed = subprocess.run(

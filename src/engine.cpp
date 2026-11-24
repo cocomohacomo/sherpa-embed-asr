@@ -281,15 +281,22 @@ void Engine::EmitCorrection(const CorrectionResult& r) {
   });
   /* llm_context schema /2: the same change as an llm_update of the final's id */
   if (impl_->opt.llm_context) {
-    const int64_t id = LlmIdAt(r.t0_unix);
+    /* the id travels with the job: a reset (new meeting) while the text
+     * worker still has the last finals must not lose their updates */
+    const int64_t id = r.llm_id > 0 ? r.llm_id : LlmIdAt(r.t0_unix);
     if (id > 0) {
-      const std::string opts = r.options_json.empty() ? "[]" : r.options_json;
-      EmitLlmUpdate(r.normalized
-                        ? LlmUpdateJson(id, "normalized", ",\"text\":" + LlmJsonStr(r.text) + ",\"edits\":" + opts)
-                        : LlmUpdateJson(id, "correction", ",\"text\":" + LlmJsonStr(r.text) + ",\"original\":" +
-                                                              LlmJsonStr(r.original) + ",\"applied\":" +
-                                                              (r.applied ? "true" : "false") + ",\"prob\":" +
-                                                              std::to_string(r.prob) + ",\"options\":" + opts));
+      if (r.normalized) {
+        const std::string edits = r.options_json.empty() ? "{\"applied\":[],\"suggestions\":[]}" : r.options_json;
+        EmitLlmUpdate(LlmUpdateJson(id, "normalized", ",\"text\":" + LlmJsonStr(r.text) + ",\"edits\":" + edits));
+      } else {
+        /* prob through the JSON number writer: std::to_string follows the
+         * host's C locale (a ',' decimal point would break the JSON) */
+        EmitLlmUpdate(LlmUpdateJson(id, "correction", ",\"text\":" + LlmJsonStr(r.text) + ",\"original\":" +
+                                                          LlmJsonStr(r.original) + ",\"applied\":" +
+                                                          (r.applied ? "true" : "false") + ",\"prob\":" +
+                                                          LlmJsonNum(r.prob) + ",\"options\":" +
+                                                          (r.options_json.empty() ? "[]" : r.options_json)));
+      }
     }
   }
 }
@@ -650,7 +657,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   warn += dia_warn;
   if (want_text) {
     /* before the warnings are published: correction_unavailable is one.
-     * 正文化 is on by default: when its model / table / llama.cpp is missing
+     * 正文化 is on by default: when its n-gram / table is missing
      * it stays off quietly, unless the host asked for it (seibunka=1). */
     const std::string opts_s(options);
     const bool asked_seibunka = opts_s.find("seibunka=1") != std::string::npos ||
@@ -676,8 +683,8 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       warn += "correction_llm_retired: use llm_context (docs/LLM_INTERFACE.md); n-gram used; ";
     }
   }
-  /* In-process polish (llama-server) is retired. ASR_EVENT_POLISHED stays
-   * reserved; RequestPolish / asr_polish_* are no-ops. */
+  /* In-process polish is retired. ASR_EVENT_POLISHED stays reserved;
+   * asr_polish_* are no-ops (c_api.cpp). */
   if (config.polish_level != ASR_POLISH_OFF) {
     warn += "polish_retired: use llm_context (docs/LLM_INTERFACE.md); ";
   }
@@ -701,18 +708,6 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   Emit(ready);
   return true;
 #endif
-}
-
-bool Engine::RequestPolish(AsrPolishLevel level,
-                           const char* text,
-                           double t0_sec,
-                           double t1_sec) {
-  /* Retired: keep the ABI, never enqueue. Hosts use LLM-Context instead. */
-  (void)level;
-  (void)text;
-  (void)t0_sec;
-  (void)t1_sec;
-  return false;
 }
 
 void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {

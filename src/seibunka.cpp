@@ -1,6 +1,6 @@
 /**
  * @file seibunka.cpp
- * @brief 正文化 stage: fillers rule, same-reading spellings scored by LFM2.5
+ * @brief 正文化 stage: fillers rule, same-reading spellings scored by the character n-gram
  *        with a sliding window (python/sherpa_embed_asr/seibunka.py is the
  *        prototype it ports).
  */
@@ -447,7 +447,7 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm, boo
     size_t i = 0;
     while (i < text.size() && tried < p_.max_spans) {
       struct Best {
-        double gain;
+        double gain = 0.0;
         std::u32string src, dst;
         bool compound = false; /* the rest of a compound with the kanji before it */
         std::vector<std::u32string> cands;
@@ -457,7 +457,7 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm, boo
       std::vector<std::u32string> amb_cands;
       bool found = false;
       bool known_longer = false; /* a longer word starts here: not a prefix of it (つき|あう) */
-      Best best{0.0, {}, {}};
+      Best best;
       for (size_t L = std::min<size_t>(10, text.size() - i); L >= 2; --L) {
         const std::u32string src = text.substr(i, L);
         bool hira = true;
@@ -569,7 +569,7 @@ SeibunkaOutput Seibunka::Normalize(const std::string& input, TextScorer* lm, boo
       const auto sit = seen.find(best.src);
       const bool in_window = sit != seen.end() && sit->second.count(best.dst);
       if (!dominant && !in_window) {
-        /* LFM prefers a rarer spelling (ひきょう -> 秘境): the user decides */
+        /* the n-gram prefers a rarer spelling (ひきょう -> 秘境): the user decides */
         out.suggestions.push_back({U32ToUtf8(best.src), U32ToUtf8(best.dst), best.gain});
         choice(i, best.src, best.src, best.cands);
         i += best.src.size();

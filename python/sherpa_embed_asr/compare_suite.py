@@ -358,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--provider",
         default="cpu",
-        help="sherpa-embed-asr provider (cpu default; openvino:config opt-in)",
+        help="sherpa-embed-asr provider (cpu only)",
     )
     parser.add_argument(
         "--config",

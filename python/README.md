@@ -12,7 +12,7 @@ python -m sherpa_embed_asr.host_info --asr-root ..
 
 # Same WAV vs suite (set WHISPER_DIARIZATION_SUITE_ROOT or --suite-root)
 python -m sherpa_embed_asr.eval compare-suite ../testdata/fixtures/sample_16k.wav \
-  --root .. --provider openvino:configs/openvino-cpu.config \
+  --root .. --provider cpu \
   --suite-root "$WHISPER_DIARIZATION_SUITE_ROOT" --suite-asr-device GPU
 
 # CER gate (suite normalize_for_cer; product CER < 0.1 / RTF ≤ 1.2)
