@@ -112,6 +112,11 @@ mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs"
 cp "$ROOT"/configs/*.json "$ROOT"/configs/*.config "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" \
   "$ROOT/configs/punct_ja_gru.bin" "$ROOT/configs/seibunka_ngram.bin" "$ROOT/configs/seibunka_keep.tsv" \
   "$ROOT/configs/seibunka_ranker.bin" "$OUT/configs/"
+# CPU ONNX Runtime only: OpenVINO configs / EP libraries are not packed
+rm -f "$OUT/configs/openvino-cpu.config" "$OUT/configs/openvino-gpu.config" \
+  "$OUT/configs/asr_openvino_static.json" "$OUT/configs/_ov_probe_cpu.config" \
+  "$OUT"/lib/libopenvino* "$OUT"/lib/onnxruntime_providers_openvino* "$OUT"/bin/openvino*.dll \
+  "$OUT"/bin/onnxruntime_providers_openvino.dll "$OUT"/bin/tbb*.dll
 cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"

@@ -21,6 +21,8 @@
 - **greedy の欠落対策**（[COVERAGE.md](COVERAGE.md) §12）: `asr_blank_penalty`（既定 0.3、greedy の認識器にだけ効く）で文字を出しやすくし、
   増えたフィラー・感動詞・笑い声は正文化（`seibunka_fillers`）が節単位で落とす。greedy の正文の CER 13.88 → 12.95%、欠落 2.21 → 2.00%
   （5 組の全体）。ビームの正文も節単位の除去で 14.11 → 13.21%。生の確定（`raw_text`）は変わらない
+- **OpenVINO を製品の経路から外した**: `provider` は `cpu` だけ（`openvino:<cfg>` などは初期化が失敗する。`AsrConfig` の欄は構造体の並びを保つため残す）。
+  OpenVINO の DLL・設定は配布物に入らない
 - **設定パック SEASET01**（`asr_engine_export_settings` / `asr_engine_import_settings`、[SETTINGS_PACK.md](SETTINGS_PACK.md)）:
   辞書・ライブ用語・同音異義の選択・話者名・声紋・実行時オプションを 1 ファイルで保存・読み戻す
 - **配布パッケージは 3 種類**（`pack_distro.sh --flavor` / `pack_distro.ps1 -Flavor`、[BUILD.md](BUILD.md)）:
@@ -156,11 +158,10 @@ in the zip.
 - Runtime: embeddable **CPython 3.11** under `python\` (double-click; no system
   Python). Deps: `numpy` / `soundfile` / `sherpa-onnx` (CPU ORT) /
   `sounddevice` (mic). See `benchmark/requirements-dist.txt`.
-  OpenVINO is **not** bundled (CPU default; opt-in separately).
+  OpenVINO is not bundled. `provider` other than `cpu` fails init.
 - Do **not** redistribute suite `samples/` (**CC BY-NC**)
 - Diarization / speaker embedding ONNX ships with the default model set when
-  packing with models; product ASR path remains **CPU**. Do not turn on
-  OpenVINO EP (`SHERPA_ONNX_OPENVINO`) in the default launchers.
+  packing with models. The ASR path is CPU ONNX Runtime.
 - See `benchmark/licenses/3dspeaker.NOTICE.txt` (3D-Speaker / Apache-2.0 family).
   Suite pyannote assets (CC BY 4.0) are not required for the default path.
 

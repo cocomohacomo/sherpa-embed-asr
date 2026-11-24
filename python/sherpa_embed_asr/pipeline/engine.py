@@ -156,13 +156,6 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
             ensure_native_isolation()
         except Exception:  # noqa: BLE001 — never block ASR init
             pass
-        try:
-            from ..sherpa_openvino import ensure_sherpa_openvino
-
-            # Opt-in only (SHERPA_ONNX_OPENVINO=1); CPU is default.
-            ensure_sherpa_openvino()
-        except Exception:  # noqa: BLE001 — optional until OV rebuild
-            pass
         import sherpa_onnx
 
         cfg = self.config
@@ -224,38 +217,20 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
                 debug=cfg.debug,
             )
 
-        providers_to_try = [cfg.provider]
         base = provider_base(cfg.provider)
-        if base == "openvino":
-            providers_to_try.append("cpu")
-
-        last_err: Optional[Exception] = None
-        for idx, provider in enumerate(providers_to_try):
-            try:
-                # OpenVINO may be unavailable in pip wheels; fall back to cpu.
-                use = provider
-                self._recognizer = _make_recognizer(use)
-                self.provider_used = use
-                used_base = provider_base(use)
-                self.fell_back_to_cpu = idx > 0 or (
-                    used_base == "cpu" and base == "openvino"
-                )
-                # pip sherpa-onnx wheels ship CPU-only ORT; OpenVINO requests
-                # still construct a session that silently runs on CPU.
-                if base == "openvino" and used_base == "openvino":
-                    if os.environ.get("SHERPA_ONNX_OPENVINO", "") != "1":
-                        self.fell_back_to_cpu = True
-                if base == "openvino" and used_base == "cpu":
-                    self.fell_back_to_cpu = True
-                break
-            except Exception as exc:  # noqa: BLE001 — harness must keep trying
-                last_err = exc
-                self._recognizer = None
-                continue
-        if self._recognizer is None:
+        if base != "cpu":
             raise ModelLoadError(
-                f"Failed to create OfflineRecognizer: {last_err}"
+                "provider must be cpu; OpenVINO is not on the product path "
+                f"({cfg.provider})"
             )
+        try:
+            self._recognizer = _make_recognizer("cpu")
+        except Exception as exc:  # noqa: BLE001 — surface the ORT error
+            raise ModelLoadError(
+                f"Failed to create OfflineRecognizer: {exc}"
+            ) from exc
+        self.provider_used = "cpu"
+        self.fell_back_to_cpu = False
 
         self.metrics.provider_used = self.provider_used
         self.metrics.fell_back_to_cpu = self.fell_back_to_cpu

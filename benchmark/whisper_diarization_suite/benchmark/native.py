@@ -10,7 +10,7 @@ sherpa-embed-asr では pip の ``onnxruntime`` を先に import すると、
 ``sherpa_onnx/lib/onnxruntime.dll`` と名前衝突する。そのため:
 
 1. ``dll_guard.ensure_native_isolation`` で同梱 ORT をフルパス先読み
-2. その後に（任意で）``openvino`` を読む（診断用。OV EP は opt-in）
+2. OpenVINO は製品経路に無いので先読みしない
 
 ライブラリ本体はこのモジュールを使わない（ウィンドウ版だけの事情）。
 """
@@ -25,8 +25,8 @@ from pathlib import Path
 
 _log = logging.getLogger(__name__)
 
-# pip onnxruntime は読まない（sherpa 同梱 ORT と衝突するため）。
-ENGINE_LIBRARIES = ("openvino",)
+# pip onnxruntime と OpenVINO は読まない（同梱 ORT と衝突する、製品経路でもない）。
+ENGINE_LIBRARIES: tuple[str, ...] = ()
 
 
 def preload_engine_libraries() -> list[str]:
@@ -50,20 +50,6 @@ def preload_engine_libraries() -> list[str]:
         _log.debug("dll_guard 失敗: %s", exc)
 
     for name in ENGINE_LIBRARIES:
-        # OV EP opt-in 時は NuGet runtime を先に載せる側に任せ、ここでは飛ばす。
-        if (
-            name == "openvino"
-            and os.environ.get("SHERPA_ONNX_OPENVINO", "").strip() == "1"
-        ):
-            continue
-        if name == "openvino":
-            # Non-ASCII profile: Core() needs ASCII preload before import.
-            try:
-                from sherpa_embed_asr.openvino_win import ensure_openvino_runtime
-
-                ensure_openvino_runtime()
-            except Exception as exc:  # noqa: BLE001
-                _log.debug("openvino_win 失敗: %s", exc)
         try:
             importlib.import_module(name)
         except ImportError as exc:

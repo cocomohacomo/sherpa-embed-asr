@@ -3,7 +3,7 @@
  * @brief Silero VAD + JA Zipformer simulate-streaming core (Engine).
  *        Options: engine_options.cpp; C ABI: c_api.cpp.
  *
- * OpenVINO is attempted first (product default); falls back to CPU ONNX.
+ * Product path is CPU ONNX Runtime. Any other provider fails init.
  */
 #include "sherpa_embed_asr/engine.hpp"
 #include "path_util.hpp"
@@ -625,15 +625,14 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   };
   const std::string base = ProviderBase(impl_->provider);
   const auto asr_t0 = std::chrono::steady_clock::now();
-  if (!try_create(impl_->provider)) {
-    if (base != "openvino") return false;
-    stats_.fell_back_to_cpu = true;
-    if (!try_create("cpu")) return false;
-    impl_->provider_used = "cpu";
-    SetLastError({});
-  } else {
-    impl_->provider_used = impl_->provider;
+  /* OpenVINO is not a product provider. The AsrConfig fields stay so the
+   * struct layout does not move; a non-cpu value fails init. */
+  if (base != "cpu") {
+    SetLastError("provider must be cpu; OpenVINO is not on the product path (" + impl_->provider + ")");
+    return false;
   }
+  if (!try_create("cpu")) return false;
+  impl_->provider_used = "cpu";
   stats_.provider_used = impl_->provider_used;
   {
     std::lock_guard<std::mutex> lock(impl_->asr_mu);
