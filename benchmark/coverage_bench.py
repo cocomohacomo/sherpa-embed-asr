@@ -75,6 +75,11 @@ def main() -> int:
                 return s.raw_text if s.raw_text is not None else (s.text or "")
 
             hyp = normalize_for_cer("".join(seg_text(s) for s in segs))
+            # both texts of every WAV, for offline analysis of the same run
+            result.setdefault("hyps", []).append({
+                "set": name, "wav": wav,
+                "raw": "".join(s.raw_text if s.raw_text is not None else (s.text or "") for s in segs),
+                "text": "".join(s.text or "" for s in segs)})
             refs = {"ref": "".join(r["text"] for r in rows)}
             if all("oracle" in r for r in rows):
                 refs["oracle"] = "".join(r["oracle"] for r in rows)
