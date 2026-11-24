@@ -561,7 +561,9 @@ const SherpaOnnxOfflineRecognizer* Engine::Impl::CreateAsr(const std::string& pr
   c.decoding_method = beam ? "modified_beam_search" : "greedy_search";
   c.max_active_paths = std::max<int32_t>(1, opt.max_active_paths);
   c.hotwords_score = opt.hotwords_score;
-  c.blank_penalty = static_cast<float>(std::max(0.0, opt.asr_blank_penalty));
+  /* greedy only: the beam keeps several paths and is not short of characters
+   * (docs/COVERAGE.md §12) */
+  c.blank_penalty = beam ? 0.f : static_cast<float>(std::max(0.0, opt.asr_blank_penalty));
   c.feat_config.sample_rate = kSampleRate;
   c.feat_config.feature_dim = 80;
   return SherpaOnnxCreateOfflineRecognizer(&c);

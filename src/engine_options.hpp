@@ -101,10 +101,11 @@ struct EngineOptionsNative {
    * apply on the next decode, no rebuild) or greedy_search (false: a beam
    * recognizer is built in the background when hotwords arrive) */
   bool asr_beam_search{true};
-  /* subtracted from the blank logit of every frame (sherpa-onnx blank_penalty):
-   * the decoder emits a character where it would keep silent — fewer dropped
-   * phrases, more insertions (docs/COVERAGE.md §12). 0 = off */
-  double asr_blank_penalty{};
+  /* greedy_search only: subtracted from the blank logit of every frame
+   * (sherpa-onnx blank_penalty) — the decoder emits a character where it
+   * would keep silent: fewer dropped phrases, the extra fillers go in 正文化
+   * (docs/COVERAGE.md §12). 0 = off */
+  double asr_blank_penalty{0.3};
   bool emit_partials{};
   /* Phase 16: partial cadence + sentence-boundary commit (python
    * AsrHarnessConfig.partial_* / sentence_commit_*). */

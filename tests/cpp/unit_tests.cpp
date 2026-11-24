@@ -381,6 +381,14 @@ static void TestSeibunkaRules() {
   CHECK(RemoveFillers(u8"うん、今月10日。") == u8"うん、今月10日。");   /* an answer: meaning, kept */
   CHECK(RemoveFillers(u8"さあ、わからない。") == u8"さあ、わからない。");
   CHECK(RemoveFillers(u8"今日はいい天気。") == u8"今日はいい天気。");
+  /* clause level: a filler / exclamation / laughter clause anywhere goes */
+  CHECK(RemoveFillers(u8"会議は、えー、3時から。") == u8"会議は、3時から。");
+  CHECK(RemoveFillers(u8"そうですね、えー。") == u8"そうですね。");
+  CHECK(RemoveFillers(u8"ハハハ、それはいい。") == u8"それはいい。");
+  CHECK(RemoveFillers(u8"フフッ。") == u8"");
+  CHECK(RemoveFillers(u8"あー、うーん、まあそうですね。") == u8"まあそうですね。");
+  CHECK(RemoveFillers(u8"よっしゃ。勝った。") == u8"勝った。");
+  CHECK(RemoveFillers(u8"おい、何だ。") == u8"おい、何だ。");            /* a call: meaning, kept */
   CHECK(KeepKana(U"こと") && KeepKana(U"する") && !KeepKana(U"かいぎ"));
   /* table lines: kanji + okurigana that ends the reading, near the best cost */
   auto e = KanaKanjiDict::ParseLine(U"さんぽ", "散歩:4074,散ぽ:9754");

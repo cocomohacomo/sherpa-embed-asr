@@ -272,35 +272,99 @@ bool KanaKanjiDict::ReadingOf(const std::u32string& surface, std::u32string* rea
   return true;
 }
 
+namespace {
+/* a clause of these alone is dropped (fillers, exclamations, laughter); the
+ * sentence-initial list above plus what the meeting sets showed the captions
+ * leave out (docs/COVERAGE.md §12). Answers (うん / ええ / はい / さあ) and
+ * calls (おい / いや / 何) carry meaning and stay. */
+const std::vector<std::u32string>& ClauseFillers() {
+  static const std::vector<std::u32string> f = [] {
+    std::vector<std::u32string> v = Fillers();
+    for (const char* w : {u8"フフフ", u8"フフッ", u8"ハハ", u8"ハハハ", u8"アハハ", u8"アハッ", u8"エヘヘ", u8"えへへ",
+                          u8"ヘヘ", u8"へへへ", u8"ちぇっ", u8"チェッ", u8"ぎえ", u8"げえ", u8"うえっ", u8"よっしゃ",
+                          u8"やった", u8"ヤッホー", u8"ヤッホ", u8"イエイ", u8"ひゃー", u8"きゃー", u8"ぎゃー", u8"えぇ",
+                          u8"うー", u8"ああっ", u8"はあ", u8"へえ", u8"へー", u8"おー", u8"わっ", u8"よっ", u8"ふん",
+                          u8"フン"})
+      v.push_back(Utf8ToU32(w));
+    std::sort(v.begin(), v.end(), [](const std::u32string& a, const std::u32string& b) { return a.size() > b.size(); });
+    return v;
+  }();
+  return f;
+}
+
+/* laughter: removed wherever it is */
+const std::vector<std::u32string>& Laughter() {
+  static const std::vector<std::u32string> f = [] {
+    std::vector<std::u32string> v;
+    for (const char* w : {u8"ウフフ", u8"フフフ", u8"フフッ", u8"ハハハ", u8"ハハッ", u8"アハハ", u8"アハッ", u8"エヘヘ",
+                          u8"えへへ", u8"へへへ", u8"フフ", u8"ハハ", u8"ヘヘ"})
+      v.push_back(Utf8ToU32(w));
+    return v;
+  }();
+  return f;
+}
+
+bool ClauseMark(char32_t c) { return c == U'、' || IsMark(c); }
+
+/* the clause is nothing but fillers / exclamations (ー っ allowed between) */
+bool OnlyFillers(const std::u32string& body) {
+  size_t k = 0;
+  bool any = false;
+  while (k < body.size()) {
+    const char32_t c = body[k];
+    if (c == U'ー' || c == U'っ' || c == U'ッ' || c == U'〜' || c == U' ') {
+      ++k;
+      continue;
+    }
+    const std::u32string* hit = nullptr;
+    for (const std::u32string& f : ClauseFillers())
+      if (body.compare(k, f.size(), f) == 0) {
+        hit = &f;
+        break;
+      }
+    if (!hit) return false;
+    k += hit->size();
+    any = true;
+  }
+  return any;
+}
+}  // namespace
+
 std::string RemoveFillers(const std::string& text) {
-  const std::u32string t = Utf8ToU32(text);
+  std::u32string t = Utf8ToU32(text);
+  /* laughter anywhere, then the commas it leaves */
+  for (const std::u32string& w : Laughter())
+    for (size_t p = t.find(w); p != std::u32string::npos; p = t.find(w, p)) t.erase(p, w.size());
   std::u32string out;
   size_t i = 0;
   while (i < t.size()) {
     size_t j = i;
-    while (j < t.size() && !IsMark(t[j])) ++j;
+    while (j < t.size() && !ClauseMark(t[j])) ++j;
     size_t k = j;
-    while (k < t.size() && IsMark(t[k])) ++k;
+    while (k < t.size() && ClauseMark(t[k])) ++k;
     std::u32string body = t.substr(i, j - i);
-    const std::u32string tail = t.substr(j, k - j);
+    std::u32string mark = t.substr(j, k - j);
     i = k;
     size_t s = 0;
-    while (s < body.size() && (body[s] == U'、' || body[s] == U' ')) ++s;
-    std::u32string plain = body.substr(s);
-    const std::u32string* head = nullptr;
+    while (s < body.size() && body[s] == U' ') ++s;
+    body = body.substr(s);
+    if (body.empty() || OnlyFillers(body)) {
+      /* the clause goes; a sentence end it carried stays on what came before */
+      size_t e = 0;
+      while (e < mark.size() && mark[e] == U'、') ++e;
+      if (e < mark.size()) {
+        while (!out.empty() && out.back() == U'、') out.pop_back();
+        if (!out.empty()) out += mark.substr(e);
+      }
+      continue;
+    }
+    /* a long filler at the start of a clause (えーと会議は): never a word */
     for (const std::u32string& f : Fillers())
-      if (plain.compare(0, f.size(), f) == 0) {
-        head = &f;
+      if (LongFiller(f) && body.size() > f.size() && body.compare(0, f.size(), f) == 0) {
+        body = body.substr(f.size());
         break;
       }
-    if (head) {
-      std::u32string rest = plain.substr(head->size());
-      size_t r = 0;
-      while (r < rest.size() && (rest[r] == U'、' || rest[r] == U' ')) ++r;
-      if (r == rest.size()) continue; /* only an interjection */
-      if (rest[0] == U'、' || LongFiller(*head)) plain = rest.substr(r);
-    }
-    out += plain + tail;
+    out += body + mark;
   }
   return U32ToUtf8(out);
 }

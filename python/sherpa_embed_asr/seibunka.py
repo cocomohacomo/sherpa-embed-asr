@@ -3,8 +3,9 @@
 Accumulated ASR finals go in one at a time; each comes out normalized. The
 text may change only by
 
-1. **rules** — sentence-initial fillers / interjections from a word list
-   (and sentences that are only one), kanji numerals -> digits;
+1. **rules** — fillers / interjections / laughter from a word list (a clause
+   that is only one goes; a long filler opening a clause goes), kanji
+   numerals -> digits;
 2. **LLM-proposed spelling edits** — the model (LFM2.5 instruct GGUF via
    llama-cpp-python) reads a sliding window of the previous normalized
    sentences (context, read only) and the target sentence, and answers
@@ -40,7 +41,6 @@ KANA_KEEP = set("""する して した します しない いる いた いま
 から ので のに けど けれど けれども でも だけ しか ばかり くらい ぐらい ずつ さん くん ちゃん たち ども かた ごと ちょっと
 すごく とても もう まだ また よく いい よい ちゃんと やっぱり やはり たぶん きっと
 こんにちは こんばんは おはよう ありがとう よろしく すみません ごめんなさい いただきます うん おのれ""".split())
-SENT = re.compile(r"[^。？！]+[。？！]?")
 PUNCT = set("、。？！!?,.・「」『』（）() 　")
 
 SYSTEM = (
@@ -91,25 +91,59 @@ def reading(s: str) -> str:
     return "".join(out)
 
 
+# a clause of these alone is dropped (docs/COVERAGE.md §12); answers (うん / ええ / はい / さあ)
+# and calls (おい / いや / 何) carry meaning and stay
+CLAUSE_FILLERS = sorted(set(FILLERS) | set(
+    "フフフ フフッ ハハ ハハハ アハハ アハッ エヘヘ えへへ ヘヘ へへへ ちぇっ チェッ ぎえ げえ うえっ よっしゃ やった "
+    "ヤッホー ヤッホ イエイ ひゃー きゃー ぎゃー えぇ うー ああっ はあ へえ へー おー わっ よっ ふん フン".split()),
+    key=len, reverse=True)
+LAUGHTER = "ウフフ フフフ フフッ ハハハ ハハッ アハハ アハッ エヘヘ えへへ へへへ フフ ハハ ヘヘ".split()
+LONG_FILLERS = ("えーと", "えっと", "あのー", "そのー", "うーん", "えー", "あー")
+CLAUSE = re.compile(r"([^、。？！]*)([、。？！]*)")
+
+
+def _only_fillers(body: str) -> bool:
+    k, hit = 0, False
+    while k < len(body):
+        if body[k] in "ーっッ〜 ":
+            k += 1
+            continue
+        w = next((f for f in CLAUSE_FILLERS if body.startswith(f, k)), None)
+        if w is None:
+            return False
+        k += len(w)
+        hit = True
+    return hit
+
+
+def remove_fillers(text: str) -> str:
+    """Clause-level fillers / exclamations / laughter (mirrors C++ RemoveFillers)."""
+    for w in LAUGHTER:
+        text = text.replace(w, "")
+    out = ""
+    for m in CLAUSE.finditer(text):
+        body, mark = m.group(1).lstrip(" "), m.group(2)
+        if not body and not mark:
+            continue
+        if not body or _only_fillers(body):
+            end = mark.lstrip("、")
+            if end:
+                out = out.rstrip("、")
+                if out:
+                    out += end
+            continue
+        head = next((f for f in FILLERS if f in LONG_FILLERS and len(body) > len(f) and body.startswith(f)), None)
+        if head:
+            body = body[len(head):]
+        out += body + mark
+    return out
+
+
 def apply_rules(text: str) -> str:
-    """Sentence-initial fillers / interjection-only sentences, numerals."""
+    """Clause fillers / interjections / laughter, numerals."""
     from .textpost import convert_numerals
 
-    out = []
-    for m in SENT.finditer(text):
-        s = m.group(0)
-        body = s.rstrip("。？！")
-        tail = s[len(body):]
-        plain = body.lstrip("、 ")
-        head = next((w for w in FILLERS if plain.startswith(w)), None)
-        if head:
-            rest = plain[len(head):]
-            if not rest.strip("、 "):
-                continue  # only an interjection
-            if rest.startswith("、") or head in ("えーと", "えっと", "あのー", "そのー", "うーん", "えー", "あー"):
-                plain = rest.lstrip("、 ")
-        out.append(plain + tail)
-    return convert_numerals("".join(out), "digits")
+    return convert_numerals(remove_fillers(text), "digits")
 
 
 @dataclass

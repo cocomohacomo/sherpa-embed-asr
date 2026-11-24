@@ -18,6 +18,9 @@
   - 精度: 欠落（音があるのに文字が無い）は 5 データ組すべてで減る（強い雑音 6.42 → 5.29%、残響 0.97 → 0.52% など）が、挿入が増え、
     CER は組により ±1 ポイント（ReazonSpeech 13.91 → 13.69%・SNR 10 dB 17.05 → 16.47%、JVNV 補正後 12.29 → 12.04% は改善。
     放送音声 21.6 → 22.6%、雑踏 12.8 → 13.5% は悪化）
+- **greedy の欠落対策**（[COVERAGE.md](COVERAGE.md) §12）: `asr_blank_penalty`（既定 0.3、greedy の認識器にだけ効く）で文字を出しやすくし、
+  増えたフィラー・感動詞・笑い声は正文化（`seibunka_fillers`）が節単位で落とす。greedy の正文の CER 13.88 → 12.95%、欠落 2.21 → 2.00%
+  （5 組の全体）。ビームの正文も節単位の除去で 14.11 → 13.21%。生の確定（`raw_text`）は変わらない
 - **設定パック SEASET01**（`asr_engine_export_settings` / `asr_engine_import_settings`、[SETTINGS_PACK.md](SETTINGS_PACK.md)）:
   辞書・ライブ用語・同音異義の選択・話者名・声紋・実行時オプションを 1 ファイルで保存・読み戻す
 - **配布パッケージは 3 種類**（`pack_distro.sh --flavor` / `pack_distro.ps1 -Flavor`、[BUILD.md](BUILD.md)）:

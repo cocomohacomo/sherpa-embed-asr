@@ -40,6 +40,13 @@ class SeibunkaTests(unittest.TestCase):
         self.assertEqual(apply_rules("まあ。あの森に行った。"), "あの森に行った。")       # あの (demonstrative) kept
         self.assertEqual(apply_rules("えっ、本当？"), "本当？")
         self.assertEqual(apply_rules("えーと会議は三時から。"), "会議は3時から。")
+        self.assertEqual(apply_rules("会議は、えー、3時から。"), "会議は、3時から。")    # clause level
+        self.assertEqual(apply_rules("そうですね、えー。"), "そうですね。")
+        self.assertEqual(apply_rules("ハハハ、それはいい。"), "それはいい。")
+        self.assertEqual(apply_rules("よっしゃ。勝った。"), "勝った。")
+        self.assertEqual(apply_rules("おい、何だ。"), "おい、何だ。")                    # a call: kept
+        for t in ("お茶を飲む。", "うん、今月10日。", "さあ、わからない。"):
+            self.assertEqual(apply_rules(t), t)
 
     def test_feed_without_model_applies_rules_and_keeps_context(self) -> None:
         out = self.n.feed("うわ。今日はいい日だ。")
