@@ -522,10 +522,5 @@ std::string OnlineSpeakerClusterer::AssignEmbedding(const std::vector<float>& in
   return NewSpeaker(emb, t1, dur);
 }
 
-std::string OnlineSpeakerClusterer::Assign(const float* samples, int32_t n, double t0,
-                                           double t1) {
-  return AssignEmbedding(Embed(samples, n), t0, t1, true);
-}
-
 /* ------------------------------------------------------------------ */
 }  // namespace sherpa_embed_asr

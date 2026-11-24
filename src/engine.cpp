@@ -13,6 +13,7 @@
 #include "finalize_split.hpp"
 #include "stream_cuts.hpp"
 #include "llm_context.hpp"
+#include "text_params.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/voiceprint.hpp"
 
@@ -115,7 +116,7 @@ bool Engine::InitCorrection(std::string* why) {
    * re-decode, so the engine is ready without waiting for a second model load */
   const bool correction = impl_->opt.correction_suggest;
   impl_->verify_wanted = correction;
-  impl_->token_chars = LoadTokenChars(impl_->tokens);
+  impl_->token_chars = LoadTokenChars(impl_->asr_files.tokens);
   CorrectionParams p;
   p.auto_prob = impl_->opt.correction_auto_prob;
   p.suggest_prob = impl_->opt.correction_suggest_prob;
@@ -132,9 +133,7 @@ bool Engine::InitCorrection(std::string* why) {
   p.span_context = impl_->opt.correction_span_context;
   p.correction = correction;
   p.seibunka = impl_->opt.seibunka;
-  p.sb.window = std::max<int32_t>(0, impl_->opt.seibunka_window);
-  p.sb.margin = impl_->opt.seibunka_margin;
-  p.sb.fillers = impl_->opt.seibunka_fillers;
+  p.sb = SeibunkaParamsFrom(impl_->opt, false); /* the n-gram part once it loads (CorrectionRuntime::Init) */
   p.seibunka_dict = ResolveUnder(impl_->root, impl_->opt.seibunka_dict);
   /* "" (the LFM2.5 scorer before it was retired): the n-gram in configs/, as for the correction */
   p.seibunka_lm = p.light_lm;
@@ -143,9 +142,7 @@ bool Engine::InitCorrection(std::string* why) {
   p.seibunka_ranker_weight = impl_->opt.seibunka_ranker_weight;
   p.seibunka_single_margin = impl_->opt.seibunka_single_margin;
   p.homophone = impl_->opt.homophone_choices;
-  p.homophone_params.confirm_prob = impl_->opt.homophone_confirm_prob;
-  p.homophone_params.auto_prob = impl_->opt.homophone_auto_prob;
-  p.homophone_params.user_bonus = impl_->opt.homophone_user_bonus;
+  p.homophone_params = HomophoneParamsFrom(impl_->opt);
   p.homophone_keep_evidence = impl_->opt.homophone_keep_evidence;
   p.seibunka_keep = impl_->opt.seibunka_keep.empty() ? std::string() : ResolveUnder(impl_->root, impl_->opt.seibunka_keep);
   CorrectionHooks h;
@@ -207,49 +204,22 @@ bool Engine::LoadLanguages(std::string* warn) {
     if (item.empty() || colon == std::string::npos) continue;
     Impl::LangModel L;
     L.lang = TrimAscii(item.substr(0, colon));
-    L.dir = ResolveUnder(impl_->root, TrimAscii(item.substr(colon + 1)));
+    const std::string dir = ResolveUnder(impl_->root, TrimAscii(item.substr(colon + 1)));
     if (L.lang.empty() || L.lang == impl_->opt.language) continue;
-    /* the files of a sherpa-onnx Zipformer folder, int8 first */
-    auto pick = [&](const std::string& part) {
-      std::string best;
-      std::error_code ec;
-      for (const auto& f : std::filesystem::directory_iterator(FsPath(L.dir), ec)) {
-        const std::string name = f.path().filename().u8string();
-        if (name.rfind(part, 0) != 0 || f.path().extension() != ".onnx") continue;
-        const bool int8 = name.find(".int8.") != std::string::npos;
-        if (best.empty() || (int8 && best.find(".int8.") == std::string::npos)) best = name;
-      }
-      return best.empty() ? std::string() : JoinPath(L.dir, best);
-    };
-    L.encoder = pick("encoder");
-    L.decoder = pick("decoder");
-    L.joiner = pick("joiner");
-    L.tokens = JoinPath(L.dir, "tokens.txt");
-    if (L.encoder.empty() || L.decoder.empty() || L.joiner.empty() || !std::filesystem::exists(FsPath(L.tokens))) {
-      SetLastError("asr_languages: no Zipformer model in " + L.dir + " (" + L.lang + ")");
+    L.files = FindTransducer(dir); /* the folder's own encoder / decoder / joiner, int8 first */
+    if (!L.files.Missing().empty()) {
+      SetLastError("asr_languages: no " + L.files.Missing() + " of a transducer model in " + dir + " (" + L.lang + ")");
       return false;
     }
     /* the post-processing set: Latin-script languages get sentence case and
      * a period; others (zh, ko, ...) only the spaces tidied */
     L.sentence_case = L.period = CasedLanguage(L.lang);
 #if SHERPA_EMBED_ASR_HAS_SHERPA
-    SherpaOnnxOfflineRecognizerConfig c;
-    memset(&c, 0, sizeof(c));
-    const std::string enc = NativeModelPath(L.encoder), dec = NativeModelPath(L.decoder),
-                      joi = NativeModelPath(L.joiner), tok = NativeModelPath(L.tokens);
-    c.model_config.transducer.encoder = enc.c_str();
-    c.model_config.transducer.decoder = dec.c_str();
-    c.model_config.transducer.joiner = joi.c_str();
-    c.model_config.tokens = tok.c_str();
-    c.model_config.model_type = "transducer";
-    c.model_config.num_threads = impl_->asr_threads;
-    c.model_config.provider = "cpu";
-    c.decoding_method = "greedy_search";
-    c.feat_config.sample_rate = kSampleRate;
-    c.feat_config.feature_dim = 80;
-    const SherpaOnnxOfflineRecognizer* r = SherpaOnnxCreateOfflineRecognizer(&c);
+    DecodeSpec spec;
+    spec.threads = impl_->asr_threads;
+    const SherpaOnnxOfflineRecognizer* r = CreateRecognizer(L.files, spec);
     if (!r) {
-      SetLastError("asr_languages: cannot load the " + L.lang + " model in " + L.dir);
+      SetLastError("asr_languages: cannot load the " + L.lang + " model in " + dir);
       return false;
     }
     L.rec = std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
@@ -452,13 +422,14 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   impl_->opt.dia.trunk_model = R(impl_->opt.dia.trunk_model);
   impl_->opt.dia.head_model = R(impl_->opt.dia.head_model);
   impl_->opt.punct_model = R(impl_->opt.punct_model);
-  impl_->encoder = config.encoder_path ? R(config.encoder_path)
-                                       : JoinPath(impl_->model_dir, SchemaDefault("encoder"));
-  impl_->decoder = config.decoder_path ? R(config.decoder_path)
-                                       : JoinPath(impl_->model_dir, SchemaDefault("decoder"));
-  impl_->joiner = config.joiner_path ? R(config.joiner_path)
-                                     : JoinPath(impl_->model_dir, SchemaDefault("joiner"));
-  impl_->tokens = config.tokens_path ? R(config.tokens_path) : JoinPath(impl_->model_dir, SchemaDefault("tokens"));
+  /* the ASR model: the named files, else the folder's own (another
+   * sherpa-onnx transducer drops in by model_dir alone; asr_model.hpp) */
+  TransducerFiles wanted;
+  wanted.encoder = config.encoder_path ? R(config.encoder_path) : SchemaDefault("encoder");
+  wanted.decoder = config.decoder_path ? R(config.decoder_path) : SchemaDefault("decoder");
+  wanted.joiner = config.joiner_path ? R(config.joiner_path) : SchemaDefault("joiner");
+  wanted.tokens = config.tokens_path ? R(config.tokens_path) : SchemaDefault("tokens");
+  impl_->asr_files = FindTransducer(impl_->model_dir, wanted);
   impl_->provider = (config.provider && config.provider[0] != '\0') ? config.provider : kDefaultProvider;
   impl_->rtf_warn = config.rtf_warn_threshold > 0.f ? config.rtf_warn_threshold : 1.2f;
   const float max_speech = config.max_speech_sec > 0.f ? config.max_speech_sec : 20.f;
@@ -475,13 +446,19 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
                   " (install root: " + (impl_->root.empty() ? std::string("cwd") : impl_->root) + ")");
     return false;
   }
-  if (!FileExists(impl_->encoder) || !FileExists(impl_->decoder) || !FileExists(impl_->joiner) ||
-      !FileExists(impl_->tokens)) {
-    SetLastError("ASR model files missing under " + impl_->model_dir +
-                  " (run scripts/fetch_models.sh or scripts/windows/fetch_models.ps1)");
+  if (const std::string missing = impl_->asr_files.Missing(); !missing.empty()) {
+    SetLastError("ASR model files missing under " + impl_->model_dir + " (" + missing +
+                  "; run scripts/fetch_models.sh or scripts/windows/fetch_models.ps1)");
     return false;
   }
   std::string warn;
+  /* a named file that is not there: the folder's own one is used — say so */
+  for (const auto& [want, got] : {std::pair{&wanted.encoder, &impl_->asr_files.encoder},
+                                  std::pair{&wanted.decoder, &impl_->asr_files.decoder},
+                                  std::pair{&wanted.joiner, &impl_->asr_files.joiner}})
+    if (FsPath(*got).filename() != FsPath(*want).filename())
+      warn += "asr_model_file: " + FsPath(*want).filename().u8string() + " not found, using " +
+              FsPath(*got).filename().u8string() + "; ";
   if (impl_->opt.punctuation == 2) {
     std::string perr;
     if (!impl_->punct.Load(impl_->opt.punct_model, &perr)) warn += "punct_model_missing: " + perr + "; ";
@@ -497,7 +474,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       warn += "dictionary_failed: " + derr + "; ";
     } else {
       if (impl_->opt.hotwords_score > 0.f)
-        impl_->hotwords = dict->Hotwords(LoadTokenChars(impl_->tokens), impl_->opt.hotwords_score);
+        impl_->hotwords = dict->Hotwords(LoadTokenChars(impl_->asr_files.tokens), impl_->opt.hotwords_score);
       impl_->dictionary = std::move(dict);
     }
   }

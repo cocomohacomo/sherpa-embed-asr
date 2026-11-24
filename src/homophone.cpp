@@ -3,6 +3,7 @@
  * @brief Dynamic masked estimation for same-reading spellings (docs/HOMOPHONE.md).
  */
 #include "sherpa_embed_asr/homophone.hpp"
+#include "text_format.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,15 +17,6 @@ namespace sherpa_embed_asr {
 namespace {
 constexpr char32_t kNgramBos = 0x02; /* NgramScorer's sentence start */
 
-std::string Esc(const std::string& s) {
-  std::string o;
-  for (char c : s) {
-    if (c == '"' || c == '\\') o += '\\';
-    if (static_cast<unsigned char>(c) < 0x20) continue;
-    o += c;
-  }
-  return o;
-}
 }  // namespace
 
 void HomophoneSession::Clear() {
@@ -35,12 +27,8 @@ void HomophoneSession::Clear() {
 
 std::string HomophoneSession::Evidence() const {
   std::string out;
-  char buf[32];
   for (const auto& r : bonus_)
-    for (const auto& s : r.second) {
-      std::snprintf(buf, sizeof(buf), "%.3f", s.second);
-      out += U32ToUtf8(r.first) + "\t" + U32ToUtf8(s.first) + "\t" + buf + "\n";
-    }
+    for (const auto& s : r.second) out += U32ToUtf8(r.first) + "\t" + U32ToUtf8(s.first) + "\t" + FormatFixed(s.second, 3) + "\n";
   return out;
 }
 
@@ -54,7 +42,7 @@ int32_t HomophoneSession::AddEvidence(const std::string& lines) {
     p = e + 1;
     const size_t a = line.find('\t'), b = a == std::string::npos ? a : line.find('\t', a + 1);
     if (b == std::string::npos) continue;
-    const double v = std::atof(line.c_str() + b + 1);
+    const double v = ParseLeadingDouble(std::string_view(line).substr(b + 1));
     if (!(v > 0.0)) continue;
     double& x = bonus_[Utf8ToU32(line.substr(0, a))][Utf8ToU32(line.substr(a + 1, b - a - 1))];
     x = std::min(p_.max_bonus, std::max(x, v));
@@ -252,12 +240,11 @@ std::string HomophoneSession::Json(const std::vector<HomophoneChoice>& choices) 
     const HomophoneChoice& c = choices[i];
     std::snprintf(buf, sizeof(buf), "{\"id\":%lld,\"final\":%lld,\"at\":%zu,\"len\":%zu", static_cast<long long>(c.id),
                   static_cast<long long>(c.final_id), c.at, c.len);
-    js += (i ? "," : "") + std::string(buf) + ",\"reading\":\"" + Esc(c.reading) + "\",\"current\":\"" + Esc(c.current) +
-          "\",\"options\":[";
-    for (size_t k = 0; k < c.options.size(); ++k) {
-      std::snprintf(buf, sizeof(buf), "\",\"p\":%.4f}", c.options[k].prob);
-      js += (k ? "," : "") + std::string("{\"text\":\"") + Esc(c.options[k].text) + buf;
-    }
+    js += (i ? "," : "") + std::string(buf) + ",\"reading\":" + JsonQuote(c.reading) + ",\"current\":" +
+          JsonQuote(c.current) + ",\"options\":[";
+    for (size_t k = 0; k < c.options.size(); ++k)
+      js += (k ? "," : "") + std::string("{\"text\":") + JsonQuote(c.options[k].text) +
+            ",\"p\":" + FormatFixed(c.options[k].prob, 4) + "}";
     js += "]}";
   }
   return js + "]";

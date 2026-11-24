@@ -5,6 +5,7 @@
  *        prototype it ports).
  */
 #include "sherpa_embed_asr/seibunka.hpp"
+#include "text_format.hpp"
 #include "path_util.hpp"
 
 #include <algorithm>
@@ -370,22 +371,11 @@ std::string RemoveFillers(const std::string& text) {
 }
 
 std::string SeibunkaEditsJson(const SeibunkaOutput& o) {
-  auto esc = [](const std::string& s) {
-    std::string r;
-    for (char c : s) {
-      if (c == '"' || c == '\\') r += '\\';
-      if (static_cast<unsigned char>(c) >= 0x20) r += c;
-    }
-    return r;
-  };
   auto list = [&](const std::vector<SeibunkaEdit>& v) {
     std::string s = "[";
-    char g[32];
-    for (size_t i = 0; i < v.size(); ++i) {
-      std::snprintf(g, sizeof(g), "%.3f", v[i].gain);
-      s += std::string(i ? "," : "") + "{\"from\":\"" + esc(v[i].from) + "\",\"to\":\"" + esc(v[i].to) +
-           "\",\"gain\":" + g + "}";
-    }
+    for (size_t i = 0; i < v.size(); ++i)
+      s += std::string(i ? "," : "") + "{\"from\":" + JsonQuote(v[i].from) + ",\"to\":" + JsonQuote(v[i].to) +
+           ",\"gain\":" + FormatFixed(v[i].gain, 3) + "}";
     return s + "]";
   };
   return "{\"applied\":" + list(o.applied) + ",\"suggestions\":" + list(o.suggestions) + "}";

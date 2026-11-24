@@ -3,6 +3,7 @@
  * @brief llm_session / llm_context JSON (python sherpa_embed_asr.llm_context).
  */
 #include "llm_context.hpp"
+#include "text_format.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,43 +15,10 @@ namespace {
 
 const char* kSchema = "sherpa-embed-asr.llm-context/2";
 
-std::string Str(const std::string& s) {
-  std::string o = "\"";
-  for (unsigned char c : s) {
-    if (c == '"' || c == '\\') {
-      o.push_back('\\');
-      o.push_back(static_cast<char>(c));
-    } else if (c < 0x20) {
-      char b[8];
-      std::snprintf(b, sizeof(b), "\\u%04x", c);
-      o += b;
-    } else {
-      o.push_back(static_cast<char>(c));
-    }
-  }
-  return o + "\"";
-}
-
-/* snprintf follows the host's LC_NUMERIC: a ',' decimal point is put back
- * to '.' (a JSON number has no other comma) */
-std::string Dot(char* b) {
-  for (char* p = b; *p; ++p)
-    if (*p == ',') *p = '.';
-  return b;
-}
-
-std::string Num(double v) {
-  char b[40];
-  std::snprintf(b, sizeof(b), "%.17g", v);
-  return Dot(b);
-}
-
+std::string Str(const std::string& s) { return JsonQuote(s); }
+std::string Num(double v) { return FormatGeneral(v, 17); }
 /* python round(v, digits) as a JSON number */
-std::string Fixed(double v, int digits) {
-  char b[40];
-  std::snprintf(b, sizeof(b), "%.*f", digits, v);
-  return Dot(b);
-}
+std::string Fixed(double v, int digits) { return FormatFixed(v, digits); }
 
 std::string Bool(bool b) { return b ? "true" : "false"; }
 

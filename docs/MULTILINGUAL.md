@@ -8,7 +8,7 @@
 | オプション | 既定 | 内容 |
 |---|---|---|
 | `language` | `ja` | 主モデル（`model_dir`）の言語。`ja` 以外にすると、日本語専用の段（句読点モデル・正文化・数字・同音異義・文脈補正）を使わず、その言語の後処理になる |
-| `asr_languages` | なし | ほかの言語: `en:models/sherpa-onnx-zipformer-en-2023-06-26,ko:models/…`（sherpa-onnx のオフライン Zipformer のフォルダ。int8 を優先して読む） |
+| `asr_languages` | なし | ほかの言語: `en:models/sherpa-onnx-zipformer-en-2023-06-26,ko:models/…`（sherpa-onnx のオフライン Zipformer のフォルダ。int8 を優先して読む。ファイルの決め方は [MODELS.md](MODELS.md)） |
 | `language_route_logprob` | −0.3 | 主モデルのトークン対数確率の平均がこれ未満の確定だけ、ほかの言語でもデコードする |
 | `language_route_margin` | 0.1 | ほかの言語の平均がこれだけ上回ったときに切り替える |
 

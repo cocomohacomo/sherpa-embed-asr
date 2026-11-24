@@ -65,10 +65,6 @@ class CampplusTrunkEmbedder {
       const float* audio, int32_t n, const std::vector<int32_t>& starts,
       int32_t win) const;
 
-  /** Exposed for smoke tests: fbank frames after global mean (T x 80). */
-  std::vector<float> FbankFrames(const float* samples, int32_t n,
-                                 int32_t* num_frames) const;
-
  private:
   struct Impl;
   std::unique_ptr<Impl> impl_;

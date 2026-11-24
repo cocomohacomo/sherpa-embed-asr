@@ -341,23 +341,6 @@ bool CampplusTrunkEmbedder::Loaded() const {
 #endif
 }
 
-std::vector<float> CampplusTrunkEmbedder::FbankFrames(const float* samples,
-                                                      int32_t n,
-                                                      int32_t* num_frames) const {
-#if !SHERPA_EMBED_ASR_HAS_TRUNK
-  (void)samples;
-  (void)n;
-  if (num_frames) *num_frames = 0;
-  return {};
-#else
-  if (!Loaded() || !samples || n <= 0) {
-    if (num_frames) *num_frames = 0;
-    return {};
-  }
-  return ComputeFbank(samples, n, impl_->opt.sample_rate, num_frames);
-#endif
-}
-
 std::vector<float> CampplusTrunkEmbedder::Embed(const float* samples,
                                                 int32_t n) const {
 #if !SHERPA_EMBED_ASR_HAS_TRUNK

@@ -244,10 +244,6 @@ class OnlineSpeakerClusterer {
     return static_cast<int32_t>(prototypes_.size());
   }
 
-  /** Whole-segment label (compat with Phase 2 API). */
-  std::string Assign(const float* samples, int32_t num_samples, double t0,
-                     double t1);
-
   /** Split at speaker changes, label pieces, attach overlaps / aizuchi. */
   std::vector<SpeakerPiece> LabelSegment(const float* samples,
                                          int32_t num_samples, double t0);

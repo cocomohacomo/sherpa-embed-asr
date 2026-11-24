@@ -75,6 +75,8 @@ Windows: [docs/WINDOWS.md](docs/WINDOWS.md). Distro: [docs/DISTRIBUTION.md](docs
 
 Bench engine: `auto` (default) = the C++ library when found, else the Python reference — `--engine native|python` / `ASR_ENGINE` ([docs/ENGINE.md](docs/ENGINE.md)). Windows distro zip: `scripts/windows/pack_distro.ps1` ([docs/WINDOWS.md](docs/WINDOWS.md)).
 
+Swapping the ASR model (another sherpa-onnx Zipformer: change `model_dir`) and the other models: [docs/MODELS.md](docs/MODELS.md).
+
 ## Layout
 
 ```text

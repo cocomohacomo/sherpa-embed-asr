@@ -34,6 +34,17 @@ inline std::filesystem::path FsPath(const std::string& utf8) {
  */
 std::string NativeModelPath(const std::string& utf8);
 
+/* dir + separator + name (name alone when dir is empty) */
+inline std::string JoinPath(const std::string& dir, const std::string& name) {
+  if (dir.empty()) return name;
+  if (dir.back() == '/' || dir.back() == '\\') return dir + name;
+#if defined(_WIN32)
+  return dir + "\\" + name;
+#else
+  return dir + "/" + name;
+#endif
+}
+
 }  // namespace sherpa_embed_asr
 
 #endif  /* SHERPA_EMBED_ASR_PATH_UTIL_HPP_ */

@@ -4,6 +4,7 @@
  *        (same rules as python AsrHarnessConfig.from_dict).
  */
 #include "sherpa_embed_asr/config.hpp"
+#include "text_format.hpp"
 #include "path_util.hpp"
 
 #include <cstdlib>
@@ -95,7 +96,7 @@ const std::string& SchemaDefault(const std::string& name) {
   return hit->def;
 }
 
-double SchemaDouble(const std::string& name) { return std::atof(SchemaDefault(name).c_str()); }
+double SchemaDouble(const std::string& name) { return ParseLeadingDouble(SchemaDefault(name)); }
 
 bool SchemaBool(const std::string& name) { return SchemaDefault(name) == "1"; }
 

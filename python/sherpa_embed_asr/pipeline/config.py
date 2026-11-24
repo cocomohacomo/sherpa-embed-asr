@@ -19,6 +19,16 @@ def provider_base(provider: str) -> str:
     return provider.split(":", 1)[0].strip().lower()
 
 
+def find_model_part(model_dir: str, wanted: str, part: str) -> str:
+    """A transducer file: ``wanted`` when it exists, else the folder's own
+    ``<part>*.onnx`` (int8 first) — the same rule as the C++ engine
+    (src/asr_model.cpp), so another sherpa-onnx model drops in by model_dir."""
+    if wanted and Path(wanted).is_file():
+        return wanted
+    found = sorted(Path(model_dir).glob(f"{part}*.onnx"), key=lambda f: (".int8." not in f.name, f.name))
+    return str(found[0]) if found else wanted
+
+
 def resolve_provider_string(provider: str, root: Path) -> str:
     """The provider as given: ``cpu`` is the only product provider (any other
     value fails engine init, OpenVINO is not on the product path)."""
@@ -322,9 +332,9 @@ class AsrHarnessConfig:
             self,
             model_dir=model_dir,
             vad_model_path=_p(self.vad_model_path),
-            encoder=_model_file(self.encoder),
-            decoder=_model_file(self.decoder),
-            joiner=_model_file(self.joiner),
+            encoder=find_model_part(model_dir, _model_file(self.encoder), "encoder"),
+            decoder=find_model_part(model_dir, _model_file(self.decoder), "decoder"),
+            joiner=find_model_part(model_dir, _model_file(self.joiner), "joiner"),
             tokens=_model_file(self.tokens),
             provider=resolve_provider_string(self.provider, root),
             embedding_model=_p(self.embedding_model),

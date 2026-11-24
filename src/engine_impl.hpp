@@ -19,6 +19,7 @@
 #include "crosstalk.hpp"
 #include "channel_speakers.hpp"
 #include "llm_context.hpp"
+#include "asr_model.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/voiceprint.hpp"
 
@@ -57,20 +58,6 @@ namespace engine_detail {
 constexpr int32_t kSampleRate = 16000;
 constexpr int32_t kVadWindow = 512;
 constexpr const char* kDefaultProvider = "cpu"; /* the only provider */
-
-inline std::string JoinPath(const std::string& dir, const std::string& name) {
-  if (dir.empty()) {
-    return name;
-  }
-  if (dir.back() == '/' || dir.back() == '\\') {
-    return dir + name;
-  }
-#if defined(_WIN32)
-  return dir + "\\" + name;
-#else
-  return dir + "/" + name;
-#endif
-}
 
 /* Characters the short-text filter counts: python len(normalize_for_cer(t))
  * = NFKC, then without 、。「」『』・ whitespace , . ! ? ！ ？ … and - ー.
@@ -310,11 +297,13 @@ struct Engine::Impl {
 #endif
   AsrConfig config{};
   EngineOptionsNative opt;
-  std::string root, model_dir, vad_path, encoder, decoder, joiner, tokens, provider, provider_used;
+  std::string root, model_dir, vad_path, provider, provider_used;
+  TransducerFiles asr_files; /* the main model (asr_model.hpp) */
   /* language profiles (docs/MULTILINGUAL.md): another Zipformer and the
    * post-processing set of its language; the main model is `language` */
   struct LangModel {
-    std::string lang, dir, encoder, decoder, joiner, tokens;
+    std::string lang;
+    TransducerFiles files;
     bool sentence_case = false, period = false; /* the post-processing set */
 #if SHERPA_EMBED_ASR_HAS_SHERPA
     std::shared_ptr<const SherpaOnnxOfflineRecognizer> rec;

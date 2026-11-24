@@ -71,6 +71,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_schema_json}"
 # library does not export).
 add_library(sherpa_embed_asr_core OBJECT
   src/engine.cpp
+  src/asr_model.cpp
   src/engine_stream.cpp
   src/engine_channels.cpp
   src/engine_speakers.cpp
@@ -217,7 +218,8 @@ if(SHERPA_EMBED_ASR_WITH_TRUNK AND SHERPA_EMBED_ASR_HAS_SHERPA)
     endif()
     set(BUILD_SHARED_LIBS ${_saved_build_shared_libs})
     target_compile_definitions(sherpa_embed_asr_core PRIVATE SHERPA_EMBED_ASR_HAS_TRUNK=1)
-    target_include_directories(sherpa_embed_asr_core PRIVATE
+    # SYSTEM: third-party headers, their warnings are not ours
+    target_include_directories(sherpa_embed_asr_core SYSTEM PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ort_c_api/include"
       "${kaldi_native_fbank_SOURCE_DIR}")
     list(APPEND SEA_LINK_DEPS kaldi-native-fbank-core ${SHERPA_EMBED_ASR_ONNXRUNTIME_LIB})
@@ -258,7 +260,7 @@ endif()
 
 # Model-free C++ unit tests (smoke CI; ctest).
 # Internal functions are not exported from the DLL: compile them in.
-add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/term_learner.cpp src/punct_tidy.cpp src/homophone.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
+add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/asr_model.cpp src/term_learner.cpp src/punct_tidy.cpp src/homophone.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
   src/secure_store.cpp src/aux_iva.cpp src/fft.cpp src/settings_pack_io.cpp third_party/oed/src/store.cpp)
 target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include third_party/oed/include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if(OpenSSL_FOUND)

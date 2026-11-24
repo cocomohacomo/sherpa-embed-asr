@@ -3,6 +3,7 @@
  * @brief Transcript export (mirrors python/sherpa_embed_asr/transcript.py).
  */
 #include "sherpa_embed_asr/transcript.hpp"
+#include "text_format.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -29,33 +30,8 @@ size_t PlainCount(const std::string& s) {
   return n;
 }
 
-std::string Esc(const std::string& s) {
-  std::string out = "\"";
-  for (unsigned char c : s) {
-    switch (c) {
-      case '"': out += "\\\""; break;
-      case '\\': out += "\\\\"; break;
-      case '\n': out += "\\n"; break;
-      case '\r': out += "\\r"; break;
-      case '\t': out += "\\t"; break;
-      default:
-        if (c < 0x20) {
-          char b[8];
-          std::snprintf(b, sizeof(b), "\\u%04x", c);
-          out += b;
-        } else {
-          out.push_back(static_cast<char>(c));
-        }
-    }
-  }
-  return out + "\"";
-}
 
-std::string F3(double x) {
-  char b[48];
-  std::snprintf(b, sizeof(b), "%.3f", x);
-  return b;
-}
+std::string F3(double x) { return FormatFixed(x, 3); }
 
 long long Ms(double t) { return static_cast<long long>(std::floor(std::max(0.0, t) * 1000.0 + 0.5)); }
 
@@ -173,17 +149,17 @@ std::string TranscriptNative::Json() const {
     std::string chars;
     for (size_t k = 0; k < s.chars.size(); ++k) {
       if (k) chars += ",";
-      chars += "{\"c\":" + Esc(s.chars[k].first) + ",\"t\":" + F3(s.chars[k].second) + "}";
+      chars += "{\"c\":" + JsonQuote(s.chars[k].first) + ",\"t\":" + F3(s.chars[k].second) + "}";
     }
     if (i) segs += ",\n";
-    segs += "{\"start\":" + F3(s.start) + ",\"end\":" + F3(s.end) + ",\"speaker\":" + Esc(spk) +
-            ",\"speaker_live\":" + Esc(s.speaker_live) + ",\"text\":" + Esc(s.text) +
-            (s.has_normalized ? ",\"normalized\":" + Esc(s.normalized) : std::string()) +
+    segs += "{\"start\":" + F3(s.start) + ",\"end\":" + F3(s.end) + ",\"speaker\":" + JsonQuote(spk) +
+            ",\"speaker_live\":" + JsonQuote(s.speaker_live) + ",\"text\":" + JsonQuote(s.text) +
+            (s.has_normalized ? ",\"normalized\":" + JsonQuote(s.normalized) : std::string()) +
             ",\"overlapped\":" + (s.overlapped ? "true" : "false") +
             ",\"backchannel\":" + (s.backchannel ? "true" : "false") + ",\"chars\":[" + chars + "]}";
   }
   std::string sp;
-  for (size_t i = 0; i < spks.size(); ++i) sp += (i ? "," : "") + Esc(spks[i]);
+  for (size_t i = 0; i < spks.size(); ++i) sp += (i ? "," : "") + JsonQuote(spks[i]);
   return "{\"version\":1,\"speakers\":[" + sp + "],\"segments\":[\n" + segs + "\n]}\n";
 }
 

@@ -7,32 +7,12 @@
 #include <vector>
 
 #include "sherpa_embed_asr/correction.hpp"
+#include "text_format.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/turns.hpp"
 
 namespace sherpa_embed_asr {
 namespace {
-std::string JsonEscape(const std::string& s) {
-  std::string o;
-  for (char c : s) {
-    switch (c) {
-      case '"': o += "\\\""; break;
-      case '\\': o += "\\\\"; break;
-      case '\n': o += "\\n"; break;
-      case '\r': o += "\\r"; break;
-      case '\t': o += "\\t"; break;
-      default:
-        if (static_cast<unsigned char>(c) < 0x20) {
-          char b[8];
-          std::snprintf(b, sizeof(b), "\\u%04x", c);
-          o += b;
-        } else {
-          o += c;
-        }
-    }
-  }
-  return o;
-}
 }  // namespace
 
 int32_t CharEditDistance(const std::string& a, const std::string& b) {
@@ -264,11 +244,9 @@ std::string MarkSpans(const std::u32string& text, const std::vector<CharSpan>& s
 
 std::string CorrectionOptionsJson(const std::vector<std::pair<std::string, double>>& options) {
   std::string out = "[";
-  char buf[32];
   for (size_t i = 0; i < options.size(); ++i) {
-    std::snprintf(buf, sizeof(buf), "%.4f", options[i].second);
     if (i) out += ",";
-    out += "{\"text\":\"" + JsonEscape(options[i].first) + "\",\"prob\":" + buf + "}";
+    out += "{\"text\":" + JsonQuote(options[i].first) + ",\"prob\":" + FormatFixed(options[i].second, 4) + "}";
   }
   return out + "]";
 }

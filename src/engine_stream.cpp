@@ -3,6 +3,7 @@
  * @brief Engine: VAD feed, partial decodes, early / turn / sentence commits, forced VAD cuts, flush and reset.
  */
 #include "engine_impl.hpp"
+#include "text_format.hpp"
 
 namespace sherpa_embed_asr {
 
@@ -63,15 +64,14 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
         peak = std::max(peak, rms);
         loud += rms >= 0.01; /* -40 dBFS */
       }
-      char b[192];
-      std::snprintf(b, sizeof b, "\"ch\":%d,\"t0\":%.3f,\"t1\":%.3f,\"peak_db\":%.1f,\"loud_sec\":%.2f", ch.index,
-                    g0 / sr, g1 / sr, 20.0 * std::log10(peak + 1e-9), loud * 0.02);
-      Audit("gap", b);
+      Audit("gap", "\"ch\":" + std::to_string(ch.index) + ",\"t0\":" + FormatFixed(g0 / sr, 3) + ",\"t1\":" +
+                       FormatFixed(g1 / sr, 3) + ",\"peak_db\":" + FormatFixed(20.0 * std::log10(peak + 1e-9), 1) +
+                       ",\"loud_sec\":" + FormatFixed(loud * 0.02, 2));
     }
-    char b[256];
-    std::snprintf(b, sizeof b, "\"ch\":%d,\"why\":\"%s\",\"core\":[%.3f,%.3f],\"audio\":[%.3f,%.3f],\"cut_end\":%d", ch.index,
-                  why, core_start / sr, core_end / sr, pad_start / sr, pad_end / sr, cut_end ? 1 : 0);
-    Audit("job", b);
+    Audit("job", "\"ch\":" + std::to_string(ch.index) + ",\"why\":\"" + why + "\",\"core\":[" +
+                     FormatFixed(core_start / sr, 3) + "," + FormatFixed(core_end / sr, 3) + "],\"audio\":[" +
+                     FormatFixed(pad_start / sr, 3) + "," + FormatFixed(pad_end / sr, 3) + "],\"cut_end\":" +
+                     (cut_end ? "1" : "0"));
   }
   ch.covered = std::max(ch.covered, pad_end);
   /* the piece after an early / sentence commit: it starts at the cut, in
@@ -100,10 +100,9 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
     const double share = ch.gate.Share(f0, f1);
     if (share < impl_->opt.channel_min_share) {
       if (Auditing()) {
-        char b[160];
-        std::snprintf(b, sizeof b, "\"why\":\"channel_share\",\"ch\":%d,\"t0\":%.3f,\"t1\":%.3f,\"share\":%.3f", ch.index,
-                      core_start / sr, core_end / sr, share);
-        Audit("drop", b);
+        Audit("drop", "\"why\":\"channel_share\",\"ch\":" + std::to_string(ch.index) + ",\"t0\":" +
+                          FormatFixed(core_start / sr, 3) + ",\"t1\":" + FormatFixed(core_end / sr, 3) +
+                          ",\"share\":" + FormatFixed(share, 3));
       }
       return;
     }
@@ -418,10 +417,8 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
     const auto hit = std::find(cuts.begin(), cuts.end(), core_end);
     const bool forced = hit != cuts.end();
     if (Auditing()) {
-      char b[128];
-      std::snprintf(b, sizeof b, "\"ch\":%d,\"t0\":%.3f,\"t1\":%.3f,\"forced\":%d", ch.index, core_start / sr,
-                    core_end / sr, forced ? 1 : 0);
-      Audit("vad", b);
+      Audit("vad", "\"ch\":" + std::to_string(ch.index) + ",\"t0\":" + FormatFixed(core_start / sr, 3) +
+                       ",\"t1\":" + FormatFixed(core_end / sr, 3) + ",\"forced\":" + (forced ? "1" : "0"));
     }
     if (forced) {
       cuts.erase(hit);

@@ -5,6 +5,7 @@
  * Mirrors python/sherpa_embed_asr/textpost.py exactly (tests compare them).
  */
 #include "sherpa_embed_asr/textpost.hpp"
+#include "text_format.hpp"
 #include "path_util.hpp"
 #include "sherpa_embed_asr/json_lite.hpp"
 
@@ -217,9 +218,7 @@ std::string TrimAsciiStr(const std::string& s) {
 
 bool ParseDouble(const std::string& s, double* out) {
   if (s.empty()) return false;
-  char* end = nullptr;
-  *out = std::strtod(s.c_str(), &end);
-  return end && *end == '\0';
+  return ParseWholeDouble(s, out);
 }
 
 }  // namespace
@@ -252,22 +251,7 @@ bool TermDictionaryNative::Load(const std::string& path, std::string* error) {
 }
 
 std::string TermDictionaryNative::ToJson() const {
-  auto esc = [](const std::string& s) {
-    std::string o = "\"";
-    for (unsigned char c : s) {
-      if (c == '"' || c == '\\') {
-        o.push_back('\\');
-        o.push_back(static_cast<char>(c));
-      } else if (c < 0x20) {
-        char buf[8];
-        std::snprintf(buf, sizeof(buf), "\\u%04x", c);
-        o += buf;
-      } else {
-        o.push_back(static_cast<char>(c));
-      }
-    }
-    return o + "\"";
-  };
+  const auto esc = [](const std::string& s) { return JsonQuote(s); };
   std::string o = "[";
   for (size_t i = 0; i < entries_.size(); ++i) {
     const Entry& e = entries_[i];
@@ -278,13 +262,7 @@ std::string TermDictionaryNative::ToJson() const {
     for (size_t a = 0; a < e.aliases.size(); ++a)
       o += (a ? "," : "") + esc(U32ToUtf8(e.aliases[a]));
     o += "],\"boost\":";
-    if (e.has_boost) {
-      char b[32];
-      std::snprintf(b, sizeof(b), "%.6g", e.boost);
-      o += b;
-    } else {
-      o += "null";
-    }
+    o += e.has_boost ? FormatGeneral(e.boost, 6) : std::string("null");
     o += "}";
   }
   return o + "]";
@@ -604,9 +582,7 @@ std::string TermDictionaryNative::HotwordLine(const std::u32string& term, double
       if (!IsSpace(c) && !vocab.count(c)) { ok = false; break; }
     if (!ok) continue;
     const double s = score > 0.0 ? score : base_score * HotwordLengthFactor(term.size());
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), " :%.3g", s);
-    return U32ToUtf8(HotwordPhrase(*t)) + buf;
+    return U32ToUtf8(HotwordPhrase(*t)) + " :" + FormatGeneral(s, 3);
   }
   return {};
 }

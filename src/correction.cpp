@@ -4,6 +4,7 @@
  *        thread (docs/LIGHT_CORRECTION.md).
  */
 #include "sherpa_embed_asr/correction.hpp"
+#include "text_format.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -620,8 +621,7 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
      * terms, the dictionary's and the live list as hotwords */
     {
       std::string hot;
-      char tscore[32];
-      std::snprintf(tscore, sizeof(tscore), " :%.3g", static_cast<double>(p_.term_score));
+      const std::string tscore = " :" + FormatGeneral(static_cast<double>(p_.term_score), 3);
       for (const std::string& t : pool) hot += (hot.empty() ? "" : "\n") + t + tscore;
       std::string dict_hw;
       {

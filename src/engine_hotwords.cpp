@@ -4,6 +4,7 @@
  *        the user's edits of finals (docs/REALTIME_FEEDBACK.md).
  */
 #include "engine_impl.hpp"
+#include "text_format.hpp"
 #include "llm_context.hpp"
 #include "sherpa_embed_asr/term_learner.hpp"
 
@@ -19,7 +20,7 @@ int32_t Engine::SetHotwords(const char* terms) {
     SetLastError("engine not ready");
     return -1;
   }
-  if (impl_->token_chars.empty()) impl_->token_chars = LoadTokenChars(impl_->tokens);
+  if (impl_->token_chars.empty()) impl_->token_chars = LoadTokenChars(impl_->asr_files.tokens);
   std::vector<std::string> ok, bad;
   std::string lines, lines_corr;
   const std::string all = terms ? terms : "";
@@ -33,9 +34,8 @@ int32_t Engine::SetHotwords(const char* terms) {
     double score = 0.0;
     const size_t sep = term.find_last_of(":\t");
     if (sep != std::string::npos && sep + 1 < term.size()) {
-      char* stop = nullptr;
-      const double v = std::strtod(term.c_str() + sep + 1, &stop);
-      if (stop && *stop == '\0' && v > 0.0) {
+      double v = 0.0;
+      if (ParseWholeDouble(std::string_view(term).substr(sep + 1), &v) && v > 0.0) {
         score = v;
         term.resize(sep);
       }
@@ -139,9 +139,8 @@ int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn, st
     for (const auto& kv : scores) impl_->learned_scores[kv.first] = kv.second;
     for (const auto& t : all) {
       const auto it = impl_->learned_scores.find(t);
-      char sc[32] = "";
-      if (it != impl_->learned_scores.end() && it->second > 0.0) std::snprintf(sc, sizeof(sc), ":%.3g", it->second);
-      joined += (joined.empty() ? "" : "\n") + t + sc;
+      const bool scored = it != impl_->learned_scores.end() && it->second > 0.0;
+      joined += (joined.empty() ? "" : "\n") + t + (scored ? ":" + FormatGeneral(it->second, 3) : std::string());
     }
 #endif
   }

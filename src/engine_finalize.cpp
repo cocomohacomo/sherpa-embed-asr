@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <optional>
 #include "engine_impl.hpp"
+#include "text_format.hpp"
 #include "path_util.hpp"
 #include "sherpa_embed_asr/punct_tidy.hpp"
 
@@ -256,9 +257,7 @@ void Engine::RestoreHoles(const float* audio, int32_t n, std::string* text, std:
     ++restored;
     ++stats_hole_restores_;
     if (Auditing()) {
-      char b[96];
-      std::snprintf(b, sizeof b, "\"t0\":%.3f,\"t1\":%.3f,\"text\":\"", s, e);
-      Audit("hole", b + U32ToUtf8(ins) + "\"");
+      Audit("hole", "\"t0\":" + FormatFixed(s, 3) + ",\"t1\":" + FormatFixed(e, 3) + ",\"text\":" + JsonQuote(U32ToUtf8(ins)));
     }
   }
   if (restored) *text = U32ToUtf8(chars);
@@ -404,7 +403,6 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
     audio = lead_padded.data();
     n += lead_n + tail_n;
   }
-  const auto w0 = std::chrono::steady_clock::now();
   std::string hot;
   std::shared_ptr<const SherpaOnnxOfflineRecognizer> main_rec;
   const SherpaOnnxOfflineRecognizer* rec = static_cast<const SherpaOnnxOfflineRecognizer*>(recognizer);
@@ -413,86 +411,65 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
     rec = main_rec.get();
   }
   if (!rec) throw std::runtime_error("sherpa-onnx: no recognizer");
-  const SherpaOnnxOfflineStream* stream = hot.empty() ? SherpaOnnxCreateOfflineStream(rec)
-                                                      : SherpaOnnxCreateOfflineStreamWithHotwords(rec, hot.c_str());
-  if (!stream) throw std::runtime_error("sherpa-onnx: cannot create an offline stream");
-  SherpaOnnxAcceptWaveformOffline(stream, kSampleRate, audio, n);
-  SherpaOnnxDecodeOfflineStream(rec, stream);
-  const SherpaOnnxOfflineRecognizerResult* r = SherpaOnnxGetOfflineStreamResult(stream);
-  std::string text = (r && r->text) ? r->text : "";
-  if (max_gap && r && r->timestamps && r->count > 0) {
+  RawDecode d;
+  if (!DecodeOnce(rec, audio, n, hot, &d)) throw std::runtime_error("sherpa-onnx: cannot create an offline stream");
+  *wall_sec = d.wall;
+  std::string text = d.text;
+  const size_t count = d.times.size();
+  if (max_gap && count > 0) {
     /* stretches without a token: between tokens and after the last one
      * (the start is not counted: speech may begin late in the segment) */
     const double audio_end = static_cast<double>(n - tail_n) / kSampleRate;
-    double prev = std::max(0.0, static_cast<double>(r->timestamps[0]));
-    for (int32_t i = 1; i < r->count; ++i) {
-      const double t = static_cast<double>(r->timestamps[i]);
+    double prev = std::max(0.0, static_cast<double>(d.times[0]));
+    for (size_t i = 1; i < count; ++i) {
+      const double t = static_cast<double>(d.times[i]);
       *max_gap = std::max(*max_gap, t - prev);
       prev = t;
     }
     *max_gap = std::max(*max_gap, audio_end - prev - 0.5); /* the last token's own length */
   }
-  if (first_token && r && r->timestamps && r->count > 0) {
+  if (first_token && count > 0) {
     /* the first token is often stamped 0 whatever it is: when the second one
      * comes far later, the speech starts there */
-    const double t0 = static_cast<double>(r->timestamps[0]);
-    const double t1 = r->count > 1 ? static_cast<double>(r->timestamps[1]) : t0;
+    const double t0 = static_cast<double>(d.times[0]);
+    const double t1 = count > 1 ? static_cast<double>(d.times[1]) : t0;
     *first_token = std::max(0.0, (t1 - t0 >= 1.0 ? t1 : t0) - lead_sec);
   }
 #if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
-  if (mean_logprob && r && r->ys_log_probs && r->count > 0) {
-    double sum = 0.0;
-    for (int32_t i = 0; i < r->count; ++i) sum += r->ys_log_probs[i];
-    *mean_logprob = sum / r->count;
-  } else if (mean_logprob) {
-    *mean_logprob = -99.0; /* nothing heard */
-  }
+  if (mean_logprob) *mean_logprob = MeanLogprob(d, -99.0); /* -99: nothing heard */
 #endif
   bool dropped = false;
-#if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
-  if (r && r->ys_log_probs && r->count > 0 && impl_->opt.short_text_min_logprob < 0.0 &&
+  if (!d.logprobs.empty() && impl_->opt.short_text_min_logprob < 0.0 &&
       ShortTextLength(text) <= impl_->opt.short_text_max_chars && ShortTextLength(text) > 0) {
-    double sum = 0.0;
-    for (int32_t i = 0; i < r->count; ++i) sum += r->ys_log_probs[i];
-    if (sum / r->count < impl_->opt.short_text_min_logprob) {
+    const double mean = MeanLogprob(d, 0.0);
+    if (mean < impl_->opt.short_text_min_logprob) {
       if (Auditing() && !tl_partial_decode) {
-        char b[96];
-        std::snprintf(b, sizeof b, "\"why\":\"short_text\",\"logprob\":%.3f,\"text\":\"", sum / r->count);
-        Audit("drop", b + text + "\"");
+        Audit("drop", "\"why\":\"short_text\",\"logprob\":" + FormatFixed(mean, 3) + ",\"text\":" + JsonQuote(text));
       }
       text.clear(); /* noise heard as a short word */
       dropped = true;
     }
   }
-#endif
-  if (char_times && !dropped && r && r->timestamps && r->tokens_arr) {
-    std::vector<std::string> toks;
-    std::vector<float> ts;
-    for (int32_t i = 0; i < r->count; ++i) {
-      toks.emplace_back(r->tokens_arr[i] ? r->tokens_arr[i] : "");
-      ts.push_back(std::max(0.f, r->timestamps[i] - lead_sec));
-    }
-    *char_times = CharStartTimes(toks, ts);
+  const bool timed = d.tokens.size() == count; /* token texts with their times */
+  if (char_times && !dropped && timed) {
+    std::vector<float> ts(count);
+    for (size_t i = 0; i < count; ++i) ts[i] = std::max(0.f, d.times[i] - lead_sec);
+    *char_times = CharStartTimes(d.tokens, ts);
   }
   /* python _run_asr_detail tokens: (token, start - lead, logprob) */
-  if (tokens && !dropped && r && r->timestamps && r->tokens_arr) {
+  if (tokens && !dropped && timed) {
     const double lead = static_cast<double>(lead_n) / kSampleRate;
-    for (int32_t i = 0; i < r->count; ++i) {
+    for (size_t i = 0; i < count; ++i) {
       AsrToken t;
-      t.text = r->tokens_arr[i] ? r->tokens_arr[i] : "";
-      t.t = std::max(0.0, static_cast<double>(r->timestamps[i]) - lead);
-#if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
-      if (r->ys_log_probs) {
+      t.text = d.tokens[i];
+      t.t = std::max(0.0, static_cast<double>(d.times[i]) - lead);
+      if (i < d.logprobs.size()) {
         t.has_logprob = true;
-        t.logprob = r->ys_log_probs[i];
+        t.logprob = d.logprobs[i];
       }
-#endif
       tokens->push_back(std::move(t));
     }
   }
-  if (r) SherpaOnnxDestroyOfflineRecognizerResult(r);
-  SherpaOnnxDestroyOfflineStream(stream);
-  *wall_sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
   return text;
 #endif
 }
@@ -543,31 +520,15 @@ std::string Engine::PostprocessText(const std::string& raw, const std::vector<fl
 
 #if SHERPA_EMBED_ASR_HAS_SHERPA
 const SherpaOnnxOfflineRecognizer* Engine::Impl::CreateAsr(const std::string& provider_name, bool beam) const {
-  SherpaOnnxOfflineRecognizerConfig c;
-  memset(&c, 0, sizeof(c));
-  const std::string enc = NativeModelPath(encoder), dec = NativeModelPath(decoder),
-                    joi = NativeModelPath(joiner), tok = NativeModelPath(tokens);
-  c.model_config.transducer.encoder = enc.c_str();
-  c.model_config.transducer.decoder = dec.c_str();
-  c.model_config.transducer.joiner = joi.c_str();
-  c.model_config.tokens = tok.c_str();
-  /* Given, sherpa-onnx does not open the 155 MB encoder an extra time to read
-   * the model type from its metadata: recognizer creation 2.3-3.0 s -> 1.1 s. */
-  c.model_config.model_type = "transducer";
-  c.model_config.num_threads = asr_threads;
-  c.model_config.debug = asr_debug ? 1 : 0;
-  c.model_config.provider = provider_name.c_str();
-  /* sherpa-onnx cannot switch the decoder of a made recognizer (SetConfig
-   * keeps greedy search; checked), so beam search needs a new one */
-  c.decoding_method = beam ? "modified_beam_search" : "greedy_search";
-  c.max_active_paths = std::max<int32_t>(1, opt.max_active_paths);
-  c.hotwords_score = opt.hotwords_score;
-  /* greedy only: the beam keeps several paths and is not short of characters
-   * (docs/COVERAGE.md §12) */
-  c.blank_penalty = beam ? 0.f : static_cast<float>(std::max(0.0, opt.asr_blank_penalty));
-  c.feat_config.sample_rate = kSampleRate;
-  c.feat_config.feature_dim = 80;
-  return SherpaOnnxCreateOfflineRecognizer(&c);
+  DecodeSpec spec;
+  spec.threads = asr_threads;
+  spec.debug = asr_debug;
+  spec.provider = provider_name;
+  spec.beam = beam;
+  spec.max_active_paths = opt.max_active_paths;
+  spec.hotwords_score = opt.hotwords_score;
+  spec.blank_penalty = static_cast<float>(opt.asr_blank_penalty); /* greedy only (docs/COVERAGE.md §12) */
+  return CreateRecognizer(asr_files, spec);
 }
 
 const SherpaOnnxOfflineRecognizer* Engine::Impl::VerifyRecognizer() {
@@ -578,23 +539,11 @@ const SherpaOnnxOfflineRecognizer* Engine::Impl::VerifyRecognizer() {
      * search (asr_beam_search=0) or correction_share_asr=0. Created here, on
      * the first re-decode (the text worker's lowest-priority thread), so the
      * engine is ready without waiting for it. */
-    SherpaOnnxOfflineRecognizerConfig c;
-    memset(&c, 0, sizeof(c));
-    const std::string enc = NativeModelPath(encoder), dec = NativeModelPath(decoder),
-                      joi = NativeModelPath(joiner), tok = NativeModelPath(tokens);
-    c.model_config.transducer.encoder = enc.c_str();
-    c.model_config.transducer.decoder = dec.c_str();
-    c.model_config.transducer.joiner = joi.c_str();
-    c.model_config.tokens = tok.c_str();
-    c.model_config.model_type = "transducer"; /* no extra encoder load to detect the type */
-    c.model_config.num_threads = 1;
-    c.model_config.provider = "cpu";
-    c.decoding_method = "modified_beam_search";
-    c.max_active_paths = 4;
-    c.hotwords_score = opt.correction_hotword_score;
-    c.feat_config.sample_rate = kSampleRate;
-    c.feat_config.feature_dim = 80;
-    verify_recognizer = SherpaOnnxCreateOfflineRecognizer(&c);
+    DecodeSpec spec;
+    spec.beam = true;
+    spec.max_active_paths = 4;
+    spec.hotwords_score = opt.correction_hotword_score;
+    verify_recognizer = CreateRecognizer(asr_files, spec);
     std::lock_guard<std::mutex> lock(asr_mu);
     verify_made = verify_recognizer != nullptr;
   });
@@ -644,28 +593,18 @@ std::vector<AsrToken> Engine::Redecode(const std::vector<float>& audio, const st
   }
   /* no hotwords: a plain beam search (the light correction hears the
    * flagged final again without candidates: docs/LIGHT_CORRECTION.md) */
-  const SherpaOnnxOfflineStream* stream =
-      hot.empty() ? SherpaOnnxCreateOfflineStream(rec) : SherpaOnnxCreateOfflineStreamWithHotwords(rec, hot.c_str());
-  if (!stream) return {};
-  SherpaOnnxAcceptWaveformOffline(stream, kSampleRate, x.data(), static_cast<int32_t>(x.size()));
-  SherpaOnnxDecodeOfflineStream(rec, stream);
-  const SherpaOnnxOfflineRecognizerResult* r = SherpaOnnxGetOfflineStreamResult(stream);
+  RawDecode d;
+  if (!DecodeOnce(rec, x.data(), static_cast<int32_t>(x.size()), hot, &d)) return {};
   std::vector<AsrToken> out;
-  if (r && r->tokens_arr) {
-    for (int32_t i = 0; i < r->count; ++i) {
-      AsrToken t;
-      t.text = r->tokens_arr[i] ? r->tokens_arr[i] : "";
-#if defined(SHERPA_EMBED_ASR_HAS_YS_LOG_PROBS)
-      if (r->ys_log_probs) {
-        t.has_logprob = true;
-        t.logprob = r->ys_log_probs[i];
-      }
-#endif
-      out.push_back(std::move(t));
+  for (size_t i = 0; i < d.tokens.size(); ++i) {
+    AsrToken t;
+    t.text = d.tokens[i];
+    if (i < d.logprobs.size()) {
+      t.has_logprob = true;
+      t.logprob = d.logprobs[i];
     }
+    out.push_back(std::move(t));
   }
-  if (r) SherpaOnnxDestroyOfflineRecognizerResult(r);
-  SherpaOnnxDestroyOfflineStream(stream);
   return out;
 #endif
 }
@@ -712,19 +651,12 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   stats_.wall_sec_total += wall;
   stats_.last_rtf = audio_sec > 0 ? wall / audio_sec : 0.0;
   if (Auditing()) {
-    std::string f = "\"t0\":" + std::to_string(t0) + ",\"t1\":" + std::to_string(t1) +
-                    ",\"sp0\":" + std::to_string(speech_t0) + ",\"sp1\":" + std::to_string(speech_t1) +
-                    ",\"cut_start\":" + (cut_start ? "1" : "0") + ",\"raw\":\"";
-    for (char c : raw) {
-      if (c == '"' || c == '\\') f += '\\';
-      if (static_cast<unsigned char>(c) >= 0x20) f += c;
-    }
-    f += "\"";
+    const std::string f = "\"t0\":" + FormatFixed(t0, 6) + ",\"t1\":" + FormatFixed(t1, 6) +
+                          ",\"sp0\":" + FormatFixed(speech_t0, 6) + ",\"sp1\":" + FormatFixed(speech_t1, 6) +
+                          ",\"cut_start\":" + (cut_start ? "1" : "0") + ",\"raw\":" + JsonQuote(raw);
     if (TrimAscii(raw).empty()) {
-      char b[96];
-      std::snprintf(b, sizeof b, ",\"why\":\"empty_decode\",\"peak_db\":%.1f",
-                    20.0 * std::log10(LoudestFrameRms(audio, n) + 1e-9));
-      Audit("drop", f + b);
+      Audit("drop", f + ",\"why\":\"empty_decode\",\"peak_db\":" +
+                        FormatFixed(20.0 * std::log10(LoudestFrameRms(audio, n) + 1e-9), 1));
     } else {
       Audit("final", f);
     }

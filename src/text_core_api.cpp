@@ -12,6 +12,8 @@
 #include <vector>
 
 #include "sherpa_embed_asr/asr_c_api.h"
+#include "text_format.hpp"
+#include "text_params.hpp"
 #include "sherpa_embed_asr/config.hpp"
 #include "sherpa_embed_asr/homophone.hpp"
 #include "sherpa_embed_asr/install_root.hpp"
@@ -48,35 +50,14 @@ int Out(const std::string& text, char* out, int32_t out_len) {
   return static_cast<int>(text.size());
 }
 
-std::string Esc(const std::string& s) {
-  std::string o;
-  for (char c : s) {
-    if (c == '"' || c == '\\') o += '\\';
-    if (static_cast<unsigned char>(c) < 0x20) continue;
-    o += c;
-  }
-  return o;
-}
 
 /* "k=v;k=v" → the value of key (schema default when absent) */
-std::string Opt(const std::string& options, const char* key) {
-  size_t pos = 0;
-  const std::string k = std::string(key) + "=";
-  while (pos <= options.size()) {
-    size_t end = options.find_first_of(";\n", pos);
-    if (end == std::string::npos) end = options.size();
-    if (options.compare(pos, k.size(), k) == 0) return options.substr(pos + k.size(), end - pos - k.size());
-    pos = end + 1;
-  }
-  return std::string(key) == "root" ? std::string() : SchemaDefault(key);
-}
-
 std::string UpdatesJson(const std::vector<HomophoneUpdate>& ups) {
   std::string js = "[";
   for (size_t i = 0; i < ups.size(); ++i) {
     const HomophoneUpdate& u = ups[i];
     js += (i ? "," : "") + std::string("{\"final\":") + std::to_string(u.final_id) + ",\"by\":\"" +
-          (u.by_user ? "user" : "auto") + "\",\"before\":\"" + Esc(u.before) + "\",\"text\":\"" + Esc(u.text) +
+          (u.by_user ? "user" : "auto") + "\",\"before\":\"" + JsonEscape(u.before) + "\",\"text\":\"" + JsonEscape(u.text) +
           "\",\"choices\":[";
     for (size_t k = 0; k < u.choices.size(); ++k) js += (k ? "," : "") + std::to_string(u.choices[k]);
     js += "]}";
@@ -90,30 +71,23 @@ extern "C" {
 
 ASR_API AsrText* asr_text_create(const char* options) {
   try {
-    const std::string o = options ? options : "";
-    const std::string root = Opt(o, "root");
+    /* the engine's options and schema defaults (seibunka_*, homophone_*, root) */
+    EngineOptionsNative o;
+    std::string unknown;
+    ParseOptions(options, &o, &unknown);
+    const std::string& root = o.root;
     auto R = [&](const std::string& p) { return p.empty() ? p : ResolveUnder(root, p); };
     auto* t = new AsrText();
     std::string err;
-    if (!t->dict.Load(R(Opt(o, "seibunka_dict")))) t->error = "kana-kanji table not found: " + R(Opt(o, "seibunka_dict"));
-    else if (!t->ngram.Load(R(Opt(o, "seibunka_lm")), &err)) t->error = "n-gram: " + err;
+    if (!t->dict.Load(R(o.seibunka_dict))) t->error = "kana-kanji table not found: " + R(o.seibunka_dict);
+    else if (!t->ngram.Load(R(o.seibunka_lm.empty() ? "configs/seibunka_ngram.bin" : o.seibunka_lm), &err))
+      t->error = "n-gram: " + err;
     if (!t->error.empty()) return t;
-    const std::string keep = Opt(o, "seibunka_keep");
-    if (!keep.empty()) t->dict.LoadKeep(R(keep));
-    SeibunkaParams sp; /* as CorrectionRuntime::Init with the n-gram scorer */
-    sp.window = std::atoi(Opt(o, "seibunka_window").c_str());
-    sp.margin = std::atof(Opt(o, "seibunka_margin").c_str());
-    sp.fillers = Opt(o, "seibunka_fillers") != "0";
-    sp.word_bounds = true;
-    sp.single_margin = std::atof(Opt(o, "seibunka_single_margin").c_str());
-    t->seibunka.Init(sp, &t->dict);
-    const std::string ranker = Opt(o, "seibunka_ranker");
-    if (!ranker.empty() && t->ranker.Load(R(ranker), &err))
-      t->seibunka.SetRanker(&t->ranker, std::atof(Opt(o, "seibunka_ranker_weight").c_str()));
-    HomophoneParams hp;
-    hp.confirm_prob = std::atof(Opt(o, "homophone_confirm_prob").c_str());
-    hp.auto_prob = std::atof(Opt(o, "homophone_auto_prob").c_str());
-    hp.user_bonus = std::atof(Opt(o, "homophone_user_bonus").c_str());
+    if (!o.seibunka_keep.empty()) t->dict.LoadKeep(R(o.seibunka_keep));
+    t->seibunka.Init(SeibunkaParamsFrom(o, true), &t->dict); /* as the engine's text worker */
+    if (!o.seibunka_ranker.empty() && t->ranker.Load(R(o.seibunka_ranker), &err))
+      t->seibunka.SetRanker(&t->ranker, o.seibunka_ranker_weight);
+    const HomophoneParams hp = HomophoneParamsFrom(o);
     t->homo.Init(&t->ngram, hp);
     return t;
   } catch (...) {
@@ -136,8 +110,8 @@ ASR_API int asr_text_normalize(AsrText* t, const char* text, char* out, int32_t 
     const std::string final_text = t->homo.AddFinal(id, s);
     std::string edits = SeibunkaEditsJson(s); /* {"applied":[..],"suggestions":[..]} */
     edits.pop_back();
-    const std::string js = "{\"final\":" + std::to_string(id) + ",\"text\":\"" + Esc(final_text) + "\",\"marked\":\"" +
-                           Esc(t->homo.Marked(id)) + "\",\"edits\":" + edits + "},\"choices\":" +
+    const std::string js = "{\"final\":" + std::to_string(id) + ",\"text\":\"" + JsonEscape(final_text) + "\",\"marked\":\"" +
+                           JsonEscape(t->homo.Marked(id)) + "\",\"edits\":" + edits + "},\"choices\":" +
                            HomophoneSession::Json(t->homo.PendingOf(id)) + "}";
     return Out(js, out, out_len);
   } catch (...) {
@@ -189,11 +163,7 @@ ASR_API int asr_text_mask_probs(AsrText* t, const char* left, const char* option
     }
     const std::vector<double> p = t->homo.MaskProbs(Utf8ToU32(left ? left : ""), opts, Utf8ToU32(right ? right : ""));
     std::string js = "[";
-    char buf[32];
-    for (size_t i = 0; i < p.size(); ++i) {
-      std::snprintf(buf, sizeof(buf), "%s%.6f", i ? "," : "", p[i]);
-      js += buf;
-    }
+    for (size_t i = 0; i < p.size(); ++i) js += (i ? "," : "") + FormatFixed(p[i], 6);
     return Out(js + "]", out, out_len);
   } catch (...) {
     return -1;

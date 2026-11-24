@@ -8,6 +8,7 @@
 #include <map>
 #include <cstdio>
 #include "diarization_internal.hpp"
+#include "text_format.hpp"
 
 namespace sherpa_embed_asr {
 using namespace diar_detail;  // NOLINT
@@ -750,18 +751,13 @@ std::string OnlineSpeakerClusterer::LabelRequestsJson(int32_t k, double min_sec)
   });
   if (k >= 0 && static_cast<int32_t>(cands.size()) > k) cands.resize(static_cast<size_t>(k));
   std::string o = "[";
-  char buf[96];
   for (size_t i = 0; i < cands.size(); ++i) {
     const Cand& c = cands[i];
-    std::snprintf(buf, sizeof(buf), "{\"t0\":%.3f,\"t1\":%.3f,\"why\":\"%s\",\"candidates\":[", c.h->t0, c.h->t1,
-                  c.fresh ? "new_voice" : "uncertain");
-    o += (i ? "," : "") + std::string(buf);
-    for (size_t j = 0; j < c.sims.size() && j < 3; ++j) {
-      std::snprintf(buf, sizeof(buf), "%s{\"speaker\":\"", j ? "," : "");
-      o += buf + c.sims[j].second;
-      std::snprintf(buf, sizeof(buf), "\",\"score\":%.3f}", c.sims[j].first);
-      o += buf;
-    }
+    o += (i ? "," : "") + std::string("{\"t0\":") + FormatFixed(c.h->t0, 3) + ",\"t1\":" + FormatFixed(c.h->t1, 3) +
+         ",\"why\":\"" + (c.fresh ? "new_voice" : "uncertain") + "\",\"candidates\":[";
+    for (size_t j = 0; j < c.sims.size() && j < 3; ++j)
+      o += std::string(j ? "," : "") + "{\"speaker\":" + JsonQuote(c.sims[j].second) +
+           ",\"score\":" + FormatFixed(c.sims[j].first, 3) + "}";
     o += "]}";
   }
   return o + "]";
@@ -851,23 +847,12 @@ std::string OnlineSpeakerClusterer::SpeakersJson() const {
     it->last = std::max(it->last, h.t1);
   }
   std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.sec > b.sec; });
-  auto esc = [](const std::string& s) {
-    std::string o;
-    for (char c : s) {
-      if (c == '"' || c == '\\') o += '\\';
-      if (static_cast<unsigned char>(c) < 0x20) continue;
-      o += c;
-    }
-    return o;
-  };
   std::string js = "[";
-  char buf[160];
   for (size_t i = 0; i < rows.size(); ++i) {
     const Row& r = rows[i];
-    std::snprintf(buf, sizeof(buf), ",\"seconds\":%.2f,\"pieces\":%d,\"first\":%.2f,\"last\":%.2f}", r.sec,
-                  r.pieces, r.first, r.last);
-    js += (i ? "," : "") + std::string("{\"id\":\"") + esc(r.id) + "\",\"name\":\"" + esc(DisplayName(r.id)) + "\"" +
-          buf;
+    js += (i ? "," : "") + std::string("{\"id\":") + JsonQuote(r.id) + ",\"name\":" + JsonQuote(DisplayName(r.id)) +
+          ",\"seconds\":" + FormatFixed(r.sec, 2) + ",\"pieces\":" + std::to_string(r.pieces) +
+          ",\"first\":" + FormatFixed(r.first, 2) + ",\"last\":" + FormatFixed(r.last, 2) + "}";
   }
   return js + "]";
 }

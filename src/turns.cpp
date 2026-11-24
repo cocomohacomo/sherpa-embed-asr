@@ -3,6 +3,7 @@
  * @brief Turn merger + rule punctuation + backchannel text check.
  */
 #include "sherpa_embed_asr/turns.hpp"
+#include "text_format.hpp"
 #include "path_util.hpp"
 
 #include <cmath>
@@ -107,7 +108,7 @@ bool PunctModelNative::Load(const std::string& path, std::string* error) {
     std::string x;
     while (std::getline(ss, x, '\t')) f.push_back(x);
     if (f.size() >= 4 && f[0] == "#prior") {
-      for (int k = 0; k < 3; ++k) prior_[k] = std::atof(f[static_cast<size_t>(k) + 1].c_str());
+      for (int k = 0; k < 3; ++k) prior_[k] = ParseLeadingDouble(f[static_cast<size_t>(k) + 1]);
     } else if (f.size() == 5) {
       table_[f[0] + "\t" + f[1]] = {std::atoi(f[2].c_str()), std::atoi(f[3].c_str()), std::atoi(f[4].c_str())};
     }

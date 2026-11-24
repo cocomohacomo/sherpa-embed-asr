@@ -4,6 +4,7 @@
  *        python AsrHarnessConfig.from_dict) and the option dump.
  */
 #include "engine_options.hpp"
+#include "text_format.hpp"
 
 #include <cctype>
 #include <cmath>
@@ -30,15 +31,7 @@ EngineOptionsNative::EngineOptionsNative() {
 bool ParseNumber(const std::string& v, double* out) {
   /* locale-independent (a host may set a ',' decimal locale) and strict:
    * "0.3x" or "" is an error, not 0.3 / 0 like atof */
-  std::istringstream in(v);
-  in.imbue(std::locale::classic());
-  double d = 0.0;
-  in >> d;
-  if (in.fail() || !std::isfinite(d)) return false;
-  in >> std::ws;
-  if (!in.eof()) return false;
-  *out = d;
-  return true;
+  return ParseWholeDouble(v, out);
 }
 
 bool ParseBool(const std::string& v) {
@@ -48,9 +41,7 @@ bool ParseBool(const std::string& v) {
 namespace {
 
 std::string Fmt(double v) {
-  char buf[64];
-  std::snprintf(buf, sizeof(buf), "%.9g", v);
-  return std::string(buf);
+  return FormatGeneral(v, 9);
 }
 std::string Flag(bool b) { return std::string(b ? "true" : "false"); }
 

@@ -3,6 +3,7 @@
  * @brief ChannelSpeakerBook (see channel_speakers.hpp).
  */
 #include "channel_speakers.hpp"
+#include "text_format.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -36,22 +37,12 @@ std::string ChannelSpeakerBook::Json() const {
   for (const auto& kv : book_)
     if (kv.second.pieces > 0) rows.emplace_back(kv.first, &kv.second);
   std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.second->sec > b.second->sec; });
-  auto esc = [](const std::string& s) {
-    std::string o;
-    for (char c : s) {
-      if (c == '"' || c == '\\') o += '\\';
-      if (static_cast<unsigned char>(c) < 0x20) continue;
-      o += c;
-    }
-    return o;
-  };
   std::string js = "[";
-  char buf[160];
   for (size_t i = 0; i < rows.size(); ++i) {
     const Row& r = *rows[i].second;
-    std::snprintf(buf, sizeof(buf), ",\"seconds\":%.2f,\"pieces\":%d,\"first\":%.2f,\"last\":%.2f}", r.sec, r.pieces,
-                  r.first, r.last);
-    js += (i ? "," : "") + std::string("{\"id\":\"") + esc(rows[i].first) + "\",\"name\":\"" + esc(r.name) + "\"" + buf;
+    js += (i ? "," : "") + std::string("{\"id\":") + JsonQuote(rows[i].first) + ",\"name\":" + JsonQuote(r.name) +
+          ",\"seconds\":" + FormatFixed(r.sec, 2) + ",\"pieces\":" + std::to_string(r.pieces) +
+          ",\"first\":" + FormatFixed(r.first, 2) + ",\"last\":" + FormatFixed(r.last, 2) + "}";
   }
   return js + "]";
 }

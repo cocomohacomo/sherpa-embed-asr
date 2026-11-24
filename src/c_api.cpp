@@ -3,6 +3,7 @@
  * @brief C ABI (asr_c_api.h): thin, exception-safe wrappers over Engine.
  */
 #include "sherpa_embed_asr/asr_c_api.h"
+#include "text_format.hpp"
 #include "sherpa_embed_asr/campplus_trunk.hpp"
 #include <vector>
 
@@ -163,22 +164,7 @@ ASR_API int asr_options_dump(const AsrConfig* config, const char* options, char*
   sherpa_embed_asr::ParseOptions(prep.options.c_str(), &opt, &unknown);
   /* JSON string body: quotes, backslashes and control characters escaped
    * (unknown option keys come straight from the caller). */
-  auto esc = [](const std::string& in) {
-    std::string v;
-    for (char ch : in) {
-      if (ch == '"' || ch == '\\') {
-        v.push_back('\\');
-        v.push_back(ch);
-      } else if (static_cast<unsigned char>(ch) < 0x20) {
-        char buf[8];
-        std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(ch)));
-        v += buf;
-      } else {
-        v.push_back(ch);
-      }
-    }
-    return v;
-  };
+  const auto esc = [](const std::string& in) { return sherpa_embed_asr::JsonEscape(in); };
   text = "{";
   bool first = true;
   for (const auto& kv : sherpa_embed_asr::DumpOptions(opt, prep.cfg)) {

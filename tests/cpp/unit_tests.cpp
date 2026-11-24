@@ -19,6 +19,8 @@
 #include <thread>
 
 #include "finalize_split.hpp"
+#include "asr_model.hpp"
+#include "text_format.hpp"
 #include "crosstalk.hpp"
 #include "aux_iva.hpp"
 #include "fft.hpp"
@@ -759,7 +761,50 @@ static void TestRealFft() {
   }
 }
 
+static void TestTextFormat() {
+  using namespace sherpa_embed_asr;
+  /* locale-free numbers both ways (a host LC_NUMERIC with ',' must not leak) */
+  CHECK(FormatFixed(0.25, 3) == "0.250");
+  CHECK(FormatFixed(-1.0 / 3.0, 2) == "-0.33");
+  CHECK(FormatGeneral(4.0, 3) == "4" && FormatGeneral(0.3, 9) == "0.3");
+  CHECK(FormatFixed(std::nan(""), 3) == "null" && FormatGeneral(INFINITY, 6) == "null");
+  double v = 0.0;
+  CHECK(ParseWholeDouble(" 0.3 ", &v) && v == 0.3);
+  CHECK(ParseWholeDouble("+2", &v) && v == 2.0);
+  CHECK(!ParseWholeDouble("0.3x", &v) && !ParseWholeDouble("", &v) && !ParseWholeDouble("nan", &v));
+  CHECK(ParseLeadingDouble("1.5\tx") == 1.5 && ParseLeadingDouble("abc", -1.0) == -1.0);
+  /* one JSON string escaper */
+  CHECK(JsonQuote("a\"b\\c\n\x01") == "\"a\\\"b\\\\c\\n\\u0001\"");
+  CHECK(JsonEscape(u8"会議") == u8"会議");
+}
+
+static void TestFindTransducer() {
+  using namespace sherpa_embed_asr;
+  namespace fs = std::filesystem;
+  const fs::path d = fs::temp_directory_path() / "sea_find_transducer";
+  fs::remove_all(d);
+  fs::create_directories(d);
+  for (const char* f : {"encoder-x.onnx", "encoder-x.int8.onnx", "decoder-x.onnx", "joiner-x.int8.onnx", "tokens.txt"})
+    std::ofstream(d / f) << "x";
+  const std::string dir = d.u8string();
+  /* named files missing: the folder's own (int8 first) */
+  TransducerFiles want;
+  want.encoder = "encoder-epoch-99-avg-1.int8.onnx";
+  TransducerFiles f = FindTransducer(dir, want);
+  CHECK(f.Missing().empty());
+  CHECK(fs::path(f.encoder).filename() == "encoder-x.int8.onnx");
+  CHECK(fs::path(f.decoder).filename() == "decoder-x.onnx");
+  /* a named file that exists wins */
+  want.encoder = "encoder-x.onnx";
+  CHECK(fs::path(FindTransducer(dir, want).encoder).filename() == "encoder-x.onnx");
+  fs::remove(d / "joiner-x.int8.onnx");
+  CHECK(FindTransducer(dir).Missing() == "joiner");
+  fs::remove_all(d);
+}
+
 int main() {
+  TestTextFormat();
+  TestFindTransducer();
   TestRealFft();
   TestAuxIva();
   TestSecureStore();

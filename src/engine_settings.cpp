@@ -3,6 +3,7 @@
  * @brief Engine helpers for SEASET01 settings packs (docs/SETTINGS_PACK.md).
  */
 #include "engine_impl.hpp"
+#include "text_format.hpp"
 #include "settings_pack.hpp"
 #include "sherpa_embed_asr/json_lite.hpp"
 
@@ -52,10 +53,8 @@ std::string Engine::HotwordsText() const {
   std::string o;
   for (const auto& t : impl_->live_terms) {
     const auto it = impl_->learned_scores.find(t);
-    char sc[32] = "";
-    if (it != impl_->learned_scores.end() && it->second > 0.0)
-      std::snprintf(sc, sizeof(sc), ":%.3g", it->second);
-    o += (o.empty() ? "" : "\n") + t + sc;
+    const bool scored = it != impl_->learned_scores.end() && it->second > 0.0;
+    o += (o.empty() ? "" : "\n") + t + (scored ? ":" + FormatGeneral(it->second, 3) : std::string());
   }
   return o;
 #else
@@ -104,7 +103,7 @@ bool Engine::ReplaceDictionary(const std::string& json, std::string* err) {
     need_tokens = impl_->token_chars.empty();
   }
   std::unordered_set<char32_t> loaded_tokens;
-  if (need_tokens) loaded_tokens = LoadTokenChars(impl_->tokens);
+  if (need_tokens) loaded_tokens = LoadTokenChars(impl_->asr_files.tokens);
 #endif
   std::string corr_hw;
 #if SHERPA_EMBED_ASR_HAS_SHERPA

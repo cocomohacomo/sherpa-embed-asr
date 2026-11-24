@@ -4,6 +4,7 @@
  *        clusterer (python IdentifyingSpeakerClusterer).
  */
 #include "sherpa_embed_asr/voiceprint.hpp"
+#include "text_format.hpp"
 
 #include "oed/labeling.hpp"
 #include "oed/store.hpp"
@@ -40,29 +41,7 @@ bool AnyNonZero(const std::vector<float>& v) {
   return false;
 }
 
-std::string Jesc(const std::string& in) {
-  std::string v;
-  for (unsigned char ch : in) {
-    if (ch == '"' || ch == '\\') {
-      v.push_back('\\');
-      v.push_back(static_cast<char>(ch));
-    } else if (ch < 0x20) {
-      char buf[8];
-      std::snprintf(buf, sizeof(buf), "\\u%04x", ch);
-      v += buf;
-    } else {
-      v.push_back(static_cast<char>(ch));
-    }
-  }
-  return v;
-}
-
-std::string JsonNum(double x) {
-  if (x != x) return "null"; /* NaN */
-  char buf[64];
-  std::snprintf(buf, sizeof(buf), "%.6g", x);
-  return buf;
-}
+std::string JsonNum(double x) { return FormatGeneral(x, 6); } /* NaN -> null */
 
 bool LoadBetaJson(const std::string& path, double beta[4], std::string* err) {
   std::ifstream in(path, std::ios::binary);
@@ -323,10 +302,10 @@ std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
       for (size_t i = 0; i < d.candidates.size(); ++i) {
         const auto& c = d.candidates[i];
         if (i) js += ",";
-        js += "{\"speaker\":\"" + Jesc(c.speaker) + "\",\"llr\":" +
+        js += "{\"speaker\":\"" + JsonEscape(c.speaker) + "\",\"llr\":" +
               JsonNum(c.llr) + ",\"posterior\":" + JsonNum(c.posterior);
         if (const oed::Profile* p = impl_->store.Find(c.speaker))
-          js += ",\"name\":\"" + Jesc(p->name) + "\"";
+          js += ",\"name\":\"" + JsonEscape(p->name) + "\"";
         js += "}";
       }
       js += "]";
@@ -425,7 +404,7 @@ std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
     for (size_t i = 0; i < d.candidates.size(); ++i) {
       const auto& c = d.candidates[i];
       if (i) js += ",";
-      js += "{\"speaker\":\"" + Jesc(c.speaker) + "\",\"llr\":" + JsonNum(c.llr) +
+      js += "{\"speaker\":\"" + JsonEscape(c.speaker) + "\",\"llr\":" + JsonNum(c.llr) +
             ",\"posterior\":" + JsonNum(c.posterior) + "}";
     }
     js += "]";
@@ -617,7 +596,7 @@ std::vector<RelabelSegment> IdentifyingClusterer::ToRows() {
     for (size_t i = 0; i < seg.decision.candidates.size(); ++i) {
       const auto& c = seg.decision.candidates[i];
       if (i) js += ",";
-      js += "{\"speaker\":\"" + Jesc(c.speaker) + "\",\"llr\":" + JsonNum(c.llr) +
+      js += "{\"speaker\":\"" + JsonEscape(c.speaker) + "\",\"llr\":" + JsonNum(c.llr) +
             ",\"posterior\":" + JsonNum(c.posterior) + "}";
     }
     js += "]";
@@ -692,8 +671,8 @@ std::string IdentifyingClusterer::SuggestJson(int32_t k) const {
     js += "{\"t0\":" + JsonNum(seg.t0) + ",\"t1\":" + JsonNum(seg.t1) +
           ",\"speaker\":" +
           (spk.empty() ? std::string("null")
-                       : ("\"" + Jesc(spk) + "\"")) +
-          ",\"why\":\"" + Jesc(g.why) + "\",\"score\":" + JsonNum(g.score) + "}";
+                       : ("\"" + JsonEscape(spk) + "\"")) +
+          ",\"why\":\"" + JsonEscape(g.why) + "\",\"score\":" + JsonNum(g.score) + "}";
   }
   js += "]";
   return js;
@@ -884,7 +863,7 @@ std::string IdentifyingClusterer::ProfilesJson() const {
     }
     if (!first) js += ",";
     first = false;
-    js += "{\"id\":\"" + Jesc(p.id) + "\",\"name\":\"" + Jesc(p.name) +
+    js += "{\"id\":\"" + JsonEscape(p.id) + "\",\"name\":\"" + JsonEscape(p.name) +
           "\",\"samples\":" + std::to_string(samples) +
           ",\"seconds\":" + JsonNum(sec) + ",\"status\":\"" +
           (p.active ? "active" : "inactive") + "\"}";
