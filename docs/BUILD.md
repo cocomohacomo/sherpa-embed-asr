@@ -84,6 +84,77 @@ python -m sherpa_embed_asr.harness testdata/fixtures/sample_16k.wav \
   --config configs/asr_default.json --provider cpu
 ```
 
+## 種類ごとのビルド方法（lib / Python / bench）
+
+3 種類とも**同じ C++ エンジン**（`sherpa_embed_asr` の共有ライブラリ）を使い、上に何を載せるかだけが違う。
+共通の前提: sherpa-onnx の C API（`SHERPA_ONNX_ROOT`）、CMake 3.20 以上、C++17 コンパイラ（Windows は Visual Studio 2022）、
+Linux は OpenSSL のヘッダ（`libssl-dev`）。モデルと正文化の表は先に取得する:
+
+```bash
+./scripts/fetch_models.sh                 # Windows: .\scripts\windows\fetch_models.ps1
+python scripts/fetch_text_assets.py       # models/seibunka/kana_kanji.tsv（正文化・同音異義）
+```
+
+### lib（最小ライブラリ版: C / C++ / C# から組み込む）
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSHERPA_ONNX_ROOT=<sherpa-onnx>
+cmake --build build --parallel
+ctest --test-dir build                    # 単体テスト
+cmake --install build --prefix <出力先>    # lib/（libsherpa_embed_asr.so、CMake / pkg-config）、bin/（CLI）、include/、examples/
+./build/asr_events_jsonl testdata/fixtures/ja_meeting_synth_16k.wav --options "emit_partials=0"   # 確定が出れば OK
+```
+
+Windows（開発者用 PowerShell）:
+
+```powershell
+cmake -S . -B build -A x64 -DSHERPA_ONNX_ROOT=<sherpa-onnx>
+cmake --build build --config Release --parallel
+cmake --install build --config Release --prefix <出力先>   # bin\sherpa_embed_asr.dll ほか
+dotnet build csharp/SherpaEmbedAsr.sln -c Release          # C# から使うとき
+```
+
+sherpa-onnx・onnxruntime の共有ライブラリとモデルは `cmake --install` では集めない（実行時に見つかる場所に置く。まとめて集めるのが `pack_distro --flavor lib`）。
+アプリは C ABI（`include/sherpa_embed_asr/asr_c_api.h`、`find_package(sherpa_embed_asr)` または pkg-config）を呼ぶ。モデルの場所は `models/` を含むフォルダを root として渡す
+（`examples/c/`、`csharp/AsrDemo`）。
+
+### Python 版（自分の Python から使う）
+
+lib を上のとおりビルドしてから、Python パッケージを入れる。Python パッケージは C++ エンジンを ctypes で読む（Python 3.10 以上）。
+
+```bash
+python -m pip install -e ./python               # 開発用（ソースのまま）。配る wheel は: python -m pip wheel --no-deps ./python -w dist/
+export SHERPA_EMBED_ASR_LIB=$PWD/build/libsherpa_embed_asr.so   # 見つからないときだけ（Windows: $env:SHERPA_EMBED_ASR_LIB = "build\Release\sherpa_embed_asr.dll"）
+python benchmark/smoke_engine.py --root . --engine native --expect-seibunka   # "ok": true で OK（配布物では scripts/smoke_engine.py）
+```
+
+ライブラリは `SHERPA_EMBED_ASR_LIB`、次に root の `bin/`・`lib/`・`build/`・`build/Release/`・`build-dist/Release/` の順に探す。依存 DLL のフォルダは
+`SHERPA_EMBED_ASR_DLL_DIRS` / `SHERPA_ONNX_ROOT` から足す。使い方は `sherpa_embed_asr.native_engine.NativeStreamingAsr`（[README](../README.md)）。
+
+### bench（ベンチアプリ: ブラウザ版の文字起こし・計測）
+
+Python 版にベンチアプリの依存を足して起動する。
+
+```bash
+python -m pip install -r benchmark/requirements-dist.txt   # numpy・soundfile・sounddevice・av
+./benchmark/launchers/asr-bench.sh                          # ブラウザ版（127.0.0.1）。コンソール版は asr-bench-console.sh
+```
+
+Windows: `pip install -r benchmark\requirements-dist.txt` のあと `benchmark\launchers\asr-bench-web.cmd`。
+起動オプションは [benchmark/README.md](../benchmark/README.md)。
+
+### 配布物にする（3 種類とも 1 コマンド）
+
+上の手順をまとめて行い、モデル・ライセンスを集め、動作確認（smoke）までするのが `pack_distro`（次節）。
+
+| 種類 | Linux | Windows |
+|---|---|---|
+| lib | `./scripts/pack_distro.sh --flavor lib` | `.\scripts\windows\pack_distro.ps1 -Flavor lib` |
+| Python 版 | `./scripts/pack_distro.sh --flavor python` | `.\scripts\windows\pack_distro.ps1 -Flavor python` |
+| bench（既定） | `./scripts/pack_distro.sh` | `.\scripts\windows\pack_distro.ps1` |
+
+ビルドは `build-dist/`（開発用の `build/` とは別）で行う。Windows の python 版は wheel の作成と smoke に `$env:ASR_PYTHON` の Python を使う。
+
 ## 配布セット（スタンドアロン、3 種類）
 
 ```bash

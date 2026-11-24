@@ -1,11 +1,13 @@
 # 実機テスト指示（Cursor エージェント用、Windows 実機）
 
 この文書は、Cursor のエージェントが Windows 実機（目標機: i5-10310U 相当、`D:\DX\sherpa-embed-asr`）で上から順に実行するための指示です。
-対象は 0.20.0（2026-11-23）です。
+対象は main の 0.20.0（2026-11-24）です。
 
 - エンジン内の LLM はコードごと削除（llama.cpp はビルドに入らない。外部 LLM は `llm_context` だけ、[LLM_INTERFACE.md](LLM_INTERFACE.md)）。
   文脈補正・正文化は文字 n-gram で採点する
 - 確定の認識はビームサーチが既定（`asr_beam_search`。会議中に足した語が次の確定から効く）。計測にケース `greedy` を追加
+- greedy の欠落対策: `asr_blank_penalty`（既定 0.3、greedy の認識器にだけ効く）と、正文化の節単位のフィラー・感動詞・笑い声の除去
+  （[COVERAGE.md](COVERAGE.md) §12）。ケース `greedy` はこの設定で測る
 - 設定パック SEASET01（[SETTINGS_PACK.md](SETTINGS_PACK.md)）、配布パッケージ 3 種類（`-Flavor bench|python|lib`）
 - テキスト処理の 2 段化: 正文を先に出し、文脈補正はそのあとに行う（[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）
 - 実機計測の ASR RTF を「最後の確定まで」に変更（テキスト処理の待ちは `flush_rtf` に分けた）
@@ -17,7 +19,7 @@
   ただし、手順が続けられないビルドエラーだけは原因を調べて報告する（修正案は書いてよいが適用しない）。
 - 各手順の出力は `benchmark_out\real_machine\logs\<手順番号>.log` に保存する（`2>&1 | Tee-Object`）。
 - 最後に「報告テンプレート」を埋めた `docs\real_machine\RESULT_<yyyymmdd>_<PC名>.md` を作る。
-  作業ブランチにコミットして push する。main へのマージはユーザーの指示があるときだけ。
+  新しいブランチ real-machine-report-<yyyymmdd>-<PC名> にコミットして push する（main には直接 push しない）。main へのマージはユーザーの指示があるときだけ。
 - シェルは PowerShell。長い処理（ビルド・テスト）は完了まで待つ。途中で別の手順を並行させない（計測値が狂う）。
 - 計測中（手順 6・7）は、他の重いアプリ（ブラウザの動画、ビルド、ウイルススキャン）を止めるようユーザーに一言頼む。
 
@@ -26,8 +28,8 @@
 ```powershell
 cd D:\DX\sherpa-embed-asr
 git fetch origin
-git checkout claude/modest-hypatia-939e4o
-git pull origin claude/modest-hypatia-939e4o
+git checkout main
+git pull origin main
 git log --oneline -3
 New-Item -ItemType Directory -Force benchmark_out\real_machine\logs | Out-Null
 ```
@@ -133,7 +135,7 @@ cd ..
 |---|---|---|
 | base | 正文化・文脈補正なし、従来の句読点 | ASR RTF ≤ 0.15 |
 | default | 製品既定＝フルスペック（確定はビームサーチ、正文化＝文字 n-gram＋BiGRU、文脈補正＝文字 n-gram＋会議の語、句読点＝混合） | ASR RTF が base の 1.1 倍以内。正文化の件数＝確定数。文脈補正の欄が `ngram`。テキスト CPU RTF ≤ 0.1。`text_latency_max_sec` ≤ 5（確定から正文まで）。最大メモリが base ＋ 300 MB 以内（聞き直しは確定の認識器を共有する） |
-| greedy | 既定で確定だけ greedy（`asr_beam_search=0`、0.18.0 までの既定） | 合否なし。default との ASR RTF の比と、確定の文の違い（`.md` の「最初の確定」）を報告に書く |
+| greedy | 既定で確定だけ greedy（`asr_beam_search=0`、`asr_blank_penalty` 0.3 が効く） | 合否なし。default との ASR RTF の比と、確定の文の違い（`.md` の「最初の確定」）を報告に書く |
 | nocorr | 既定から文脈補正だけを外す | テキスト CPU RTF ≤ 0.01、`text_latency_max_sec` ≤ 1 |
 | diar | 既定 ＋ 話者分離 | ASR RTF ≤ 0.2 |
 

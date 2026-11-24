@@ -1,6 +1,6 @@
 # 配布パッケージ作成の指示（Cursor エージェント用、Windows 実機）
 
-この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は作業ブランチ `claude/modest-hypatia-939e4o` の **0.20.0**（main へのマージ前。マージ後は手順 0 の 3 行を `main` に読み替える）。
+この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は `main` の **0.20.0**（2026-11-24 にマージ済み）。
 
 0.18.0 からの変更（詳細は [DISTRIBUTION.md](DISTRIBUTION.md)「0.20.0 の変更」。0.19.0 の「LLM を既定で同梱」は取りやめた）:
 
@@ -13,6 +13,10 @@
   - `bench`（ベンチアプリ同梱版、既定）: 埋め込み CPython（`python\`）＋ `benchmark\` ＋ `.cmd` ランチャー（従来のパッケージ）
 - **確定の認識はビームサーチが既定**（`asr_beam_search`）。会議中に足した語が、認識器を作り直す待ちなしに次の確定から効く
 - **設定パック SEASET01**（辞書・ライブ用語・同音異義の選択・話者名・声紋・オプションを 1 ファイルに。[SETTINGS_PACK.md](SETTINGS_PACK.md)）
+- **greedy の欠落対策**（[COVERAGE.md](COVERAGE.md) §12）: `asr_blank_penalty`（既定 0.3）を greedy の認識器（`asr_beam_search=0`）にだけ掛けて
+  文字を出しやすくし、増えたフィラー・感動詞・笑い声は正文化が**節（、 で区切る）単位**で落とす（従来は文頭だけ）。
+  正文（NORMALIZED）の CER は開発機で greedy 13.88 → 12.95%、ビーム 14.11 → 13.21%。生の確定（`raw_text`）は変わらない
+- ビルド方法は種類ごとに [BUILD.md](BUILD.md)「種類ごとのビルド方法」
 - テキスト処理の 2 段化: 確定の正文（NORMALIZED）を先に出し、文脈補正はそのあと。補正が採られた確定だけ、
   CORRECTION のあとに同じ確定の NORMALIZED がもう一度来る（[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）
 - `licenses\Apache-2.0.txt` は常に入る（同梱の Zipformer・sherpa-onnx・CAM++ が Apache-2.0）
@@ -59,10 +63,10 @@ docs\CURSOR_PACKAGE.md の「手順」を上から順に実行してください
 ```powershell
 cd D:\DX\sherpa-embed-asr
 git fetch origin
-git checkout claude/modest-hypatia-939e4o
-git pull --ff-only origin claude/modest-hypatia-939e4o
+git checkout main
+git pull --ff-only origin main
 git log --oneline -3                                   # 記録用（報告に先頭の行を書く）
-git status -sb | Select-Object -First 1                 # "## claude/modest-hypatia-939e4o...origin/claude/modest-hypatia-939e4o"（遅れ・進みが無い）
+git status -sb | Select-Object -First 1                 # "## main...origin/main"（遅れ・進みが無い）
 Select-String -Path CMakeLists.txt -Pattern "project\(sherpa_embed_asr VERSION"   # 0.20.0
 New-Item -ItemType Directory -Force benchmark_out\package\logs | Out-Null
 $PY = "C:\py311\python.exe"   # 無ければ python
@@ -199,6 +203,8 @@ with TextCore(r'$P') as c:
     print(b['marked'])                                 # あおぐね、[内輪/うちわ/団扇/other]で。
     for u in c.choose(b['choices'][0]['id'], '団扇'): print(u['by'], u['text'])   # user あおぐね、団扇で。
     print(c.mask_probs('夫婦', ['原価','喧嘩'], 'して'))   # 喧嘩が 0.99 以上
+    print(c.normalize('そうですね、えー、ハハハ、会議は三時から。')['text'])   # そうですね、会議は三時から。（節単位のフィラー除去）
+    print(c.normalize('おい、何だ。')['text'])                                 # おい、何だ。（呼びかけは残る）
 "@ 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
 ```
 
@@ -428,7 +434,8 @@ P. **欠落の監査ログ**: M で欠けた区間が見つかったら、同じ
 Q. **デコーダ FP32（0.18.0）**: 普段の会議録音（または M と同じ録音）を流し、0.17.0 で欠けていた区間（覚えていれば）に文字が出るか。
    相づち・感動詞（「えっ」「うん」など）が以前より多く出ることがある（仕様）。明らかに無い言葉が足されていたら、その時刻と文を報告に書く
 R. **ビームサーチの既定（0.20.0）**: 「用語」タブで会議中に語を足したとき、次の確定からその語が効くか（足してから効くまでの待ちが無いか）。
-   ファイルタブで同じ録音を流し、文字起こしの速さ（「処理状況」の RTF）を前回の体感と比べる（遅くなったと感じたら書く）
+   ファイルタブで同じ録音を流し、文字起こしの速さ（「処理状況」の RTF）を前回の体感と比べる（遅くなったと感じたら書く）。
+   正文の文中の「えー」「あのー」・笑い声（ハハハ 等）が消え、「うん」「はい」「おい」は残るか。消えてはいけない語が消えていたら、その文を書く
 S. **LLM の退役（0.20.0）**: 「テキスト処理」の表示が「文脈補正（文字 n-gram）」になっている（LLM の表示が無い）。確定の正文が待たされずに出るか
    （確定から正文までの秒数の目安）
 K. **話者ごとのまとめ**: 「発話（話者ごと）」で、同じ話者が続く行が、間に長い無音があっても 1 つの発話にまとまる（別の話者が話すと分かれる）。
@@ -499,7 +506,7 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
 | 1 モデル | | int8 デコーダ / campplus_split / kana_kanji の有無 |
 | 2 作成 | | 3 種類（bench / python / lib）それぞれの zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、`optimized:` の行、engine smoke（bench / python の textcore と `load_sec`、lib の final）、bundle check（0.20.0）、子の PowerShell が要ったか、pip を手元の wheel で続けたか |
 | 3 中身 | | 3 種類とも: asr_optimize_model.exe、最適化版エンコーダ、llama.dll・ggml*.dll・models\llm・models\lfm・llm-jp / llama.cpp の表記が**無い**こと、Apache-2.0.txt があること、manifest の flavor。python / benchmark / scripts\smoke_engine.py の有無が種類どおりか。分割前 CAM++ / INT8 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、SETTINGS_PACK.md、AsrTextCore.cs、sherpa_onnx が import できないこと |
-| 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択）、数字（1.5cm・30分）、時刻軸（1 本目と 2 本目の t0 の差がすべて 20.0）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり。同じ確定の normalized が 2 回来たらその件数）、選択の持ち越し、（できれば）英語の振り分け、`correction_llm_retired`、ビームの pending（既定 False / greedy True）、設定パック（SEASET01・用語の読み戻し）、python 版・lib 版の展開（bundle・final・smoke・wheel の版） |
+| 4 展開後の動作 | | bundle check、final、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択・節単位のフィラー除去）、数字（1.5cm・30分）、時刻軸（1 本目と 2 本目の t0 の差がすべて 20.0）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり。同じ確定の normalized が 2 回来たらその件数）、選択の持ち越し、（できれば）英語の振り分け、`correction_llm_retired`、ビームの pending（既定 False / greedy True）、設定パック（SEASET01・用語の読み戻し）、python 版・lib 版の展開（bundle・final・smoke・wheel の版） |
 | 5 ベンチ | | F〜S（0.20.0。H は値、M は欠けた区間の時刻と内容、P はその監査ログ）、A〜E（前回までの指摘。B は秒数）と 1〜18 の確認結果（選択肢が出たか・出なかったかも書く）。画面で見たか API で代えたか |
 
 気づいたこと:
