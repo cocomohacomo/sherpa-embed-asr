@@ -5,6 +5,5 @@ onnxruntime>=1.18          # symbolic shape inference + export checks (onnxrunti
 onnx2torch>=1.5.15
 kaldi-native-fbank>=1.20   # the engine's fbank
 sherpa-onnx>=1.10          # export check (host path)
-soundfile
 scipy
 numpy

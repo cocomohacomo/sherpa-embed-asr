@@ -1,8 +1,10 @@
-"""WAV I/O shared by the evaluation commands (stdlib ``wave`` + NumPy).
+"""Audio I/O shared by the package, the evaluation commands and the bench app.
 
-One reader for every eval path (harness / cer / der / journal recovery /
-scripts) instead of one copy per module: 16-bit PCM, any channel count
-(down-mixed), optional resampling to the engine rate.
+Reading: :func:`decode_audio` (any file or bytes the C++ library decodes:
+WAV / W64 / RF64 / AIFF, FLAC, MP3, Ogg Vorbis, CAF; M4A / AAC / WMA on
+Windows; ``asr_audio_decode_*``, no LGPL / GPL decoder), :func:`read_audio`
+(mono), :func:`read_wav` (stdlib ``wave``, integer PCM WAV, when the native
+library is not there). Writing: :func:`write_wav` (16-bit PCM, stdlib).
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
 
     Several channels are averaged. Float WAV and other formats are not read
     here (the ``wave`` module cannot); :func:`read_audio` reads them through
-    ``soundfile`` when that package is installed."""
+    the native library."""
     path = Path(path)
     with wave.open(str(path), "rb") as wf:
         sr = wf.getframerate()
@@ -48,24 +50,75 @@ def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
     return pcm, int(sr)
 
 
-def read_audio(path: str | Path) -> tuple[np.ndarray, int]:
-    """Any audio file → (mono float32, sample rate): ``soundfile`` (FLAC, OGG,
-    float WAV, …) when installed, else :func:`read_wav` (integer PCM WAV)."""
+class AudioDecodeError(ValueError):
+    """The native decoder could not read the audio: ``code`` is its AsrErrorCode
+    (``code_name`` "ASR_ERR_UNSUPPORTED" for a codec this platform cannot decode)."""
+
+    def __init__(self, message: str, code: int = -1, code_name: str = "ASR_ERR_FAILED") -> None:
+        super().__init__(message)
+        self.code = int(code)
+        self.code_name = code_name
+
+
+def _decoder():
     try:
-        import soundfile  # type: ignore
-    except ImportError:
-        soundfile = None
-    if soundfile is not None:
-        try:
-            data, sr = soundfile.read(str(path), dtype="float32", always_2d=True)
-            return np.ascontiguousarray(data.mean(axis=1), dtype=np.float32), int(sr)
-        except Exception:  # noqa: BLE001 — fall back to the wave module
-            pass
+        from .native_abi import find_library, load_library
+
+        path = find_library()
+        lib = load_library(path) if path else None
+    except Exception:  # noqa: BLE001 - no native library
+        return None
+    return lib if lib is not None and hasattr(lib, "asr_audio_decode_file") else None
+
+
+def native_decoder_available() -> bool:
+    return _decoder() is not None
+
+
+def decode_audio(source: "str | Path | bytes") -> tuple[np.ndarray, int, str]:
+    """A file path or the file's bytes → (float32 frames × channels, sample rate,
+    format name). Raises FileNotFoundError, :class:`AudioDecodeError`, or
+    RuntimeError when the native library is not there."""
+    import ctypes
+
+    lib = _decoder()
+    if lib is None:
+        raise RuntimeError("the native library (asr_audio_decode_file) is not available")
+    out = ctypes.POINTER(ctypes.c_float)()
+    frames, ch, sr = ctypes.c_int64(), ctypes.c_int32(), ctypes.c_int32()
+    fmt, err = ctypes.create_string_buffer(32), ctypes.create_string_buffer(512)
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        raw = bytes(source)
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        rc = lib.asr_audio_decode_memory(buf, len(raw), ctypes.byref(out), ctypes.byref(frames), ctypes.byref(ch),
+                                         ctypes.byref(sr), fmt, len(fmt), err, len(err))
+    else:
+        rc = lib.asr_audio_decode_file(str(source).encode("utf-8"), ctypes.byref(out), ctypes.byref(frames),
+                                       ctypes.byref(ch), ctypes.byref(sr), fmt, len(fmt), err, len(err))
+    if rc != 0:
+        text = err.value.decode("utf-8", "replace")
+        if rc == -5:  # ASR_ERR_NOT_FOUND
+            raise FileNotFoundError(text)
+        raise AudioDecodeError(text, rc, lib.asr_error_name(rc).decode("ascii"))
+    try:
+        n = int(frames.value) * int(ch.value)
+        data = np.ctypeslib.as_array(out, shape=(n,)).copy() if n else np.zeros(0, np.float32)
+    finally:
+        lib.asr_buffer_free(out)
+    return data.reshape(-1, max(1, int(ch.value))), int(sr.value), fmt.value.decode("ascii")
+
+
+def read_audio(path: str | Path) -> tuple[np.ndarray, int]:
+    """Any audio file → (mono float32, sample rate): the native decoder (WAV, FLAC,
+    MP3, Ogg Vorbis, AIFF, CAF …), else :func:`read_wav` (integer PCM WAV).
+    Several channels are averaged."""
+    if _decoder() is not None:
+        data, sr, _fmt = decode_audio(path)
+        return np.ascontiguousarray(data.mean(axis=1) if data.shape[1] > 1 else data[:, 0], dtype=np.float32), sr
     try:
         return read_wav(path)
     except (wave.Error, EOFError) as exc:
-        hint = "" if soundfile is not None else " (pip install soundfile to read other formats)"
-        raise ValueError(f"{path}: cannot read audio: {exc}{hint}") from exc
+        raise ValueError(f"{path}: cannot read audio: {exc} (other formats need the native library)") from exc
 
 
 def resample(pcm: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
@@ -97,12 +150,20 @@ def read_wav_mono(path: str | Path, sample_rate: int = SAMPLE_RATE) -> np.ndarra
     return resample(pcm, sr, sample_rate)
 
 
-def write_wav(path: str | Path, audio: np.ndarray, sample_rate: int = SAMPLE_RATE) -> None:
-    """Mono float32 → 16-bit PCM WAV (clipped)."""
-    pcm = np.clip(np.asarray(audio, dtype=np.float32).reshape(-1), -1.0, 1.0)
-    ints = (pcm * 32767.0).astype("<i2")
+def write_wav(path: str | Path, audio: np.ndarray, sample_rate: int = SAMPLE_RATE, *, exact: bool = False) -> None:
+    """float32 (frames,) or (frames, channels) → 16-bit PCM WAV (clipped).
+
+    ``exact``: the conversion other WAV writers use (``floor(x * 32768)``, what a
+    16-bit reader maps back to the same float), for caches compared with older
+    runs; the default keeps this function's earlier ``x * 32767`` truncation."""
+    pcm = np.asarray(audio, dtype=np.float32)
+    channels = 1 if pcm.ndim == 1 else int(pcm.shape[1])
+    if exact:
+        ints = np.clip(np.floor(pcm.astype(np.float64) * 32768.0), -32768, 32767).astype("<i2")
+    else:
+        ints = (np.clip(pcm, -1.0, 1.0) * 32767.0).astype("<i2")
     with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(1)
+        wf.setnchannels(channels)
         wf.setsampwidth(2)
         wf.setframerate(int(sample_rate))
-        wf.writeframes(ints.tobytes())
+        wf.writeframes(np.ascontiguousarray(ints).tobytes())

@@ -37,10 +37,10 @@ New-Item -ItemType Directory -Force -Path $Cache | Out-Null
 
 $env:PYTHONPATH = "$(Join-Path $Root 'python');$env:PYTHONPATH"
 
-python -c "import datasets, soundfile" 2>$null
+python -c "import datasets" 2>$null
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "Installing datasets + soundfile (CER fetch deps)..."
-    python -m pip install -q "datasets>=2.14" soundfile huggingface_hub
+    Write-Host "Installing datasets (CER fetch deps; audio is decoded by the native library)..."
+    python -m pip install -q "datasets>=2.14" huggingface_hub
 }
 
 Write-Host "Fetching corpus=$Corpus limit=$Limit → $Cache"

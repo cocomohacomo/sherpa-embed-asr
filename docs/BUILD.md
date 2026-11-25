@@ -134,7 +134,7 @@ python benchmark/smoke_engine.py --root . --engine native --expect-seibunka   # 
 Python 版にベンチアプリの依存を足して起動する。
 
 ```bash
-python -m pip install -r benchmark/requirements-dist.txt   # numpy・soundfile・sounddevice・av
+python -m pip install -r benchmark/requirements-dist.txt   # numpy・sounddevice（音声ファイルは C++ ライブラリが読む）
 ./benchmark/launchers/asr-bench.sh                          # ブラウザ版（127.0.0.1）。コンソール版は asr-bench-console.sh
 ```
 

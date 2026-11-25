@@ -3,8 +3,5 @@
 # No sherpa-onnx wheel (~42 MB): the C++ engine bundles sherpa-onnx's C API; only the python
 # reference engine (ASR_ENGINE=python, development) needs `pip install sherpa-onnx`.
 numpy>=1.24,<2.3
-soundfile>=0.12
 # Microphone enumeration / live capture (required for リアルタイム tab).
 sounddevice>=0.4
-# M4A / AAC / MP4 decode for file runs (bundled FFmpeg; abi3 wheel for 3.11).
-av>=12

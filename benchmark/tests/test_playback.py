@@ -81,10 +81,10 @@ class _Pipe:
 
 
 def test_host_keeps_the_file_audio_for_playback(tmp_path: Path) -> None:
-    import soundfile as sf
+    from sherpa_embed_asr.audio_io import write_wav
 
     src = tmp_path / "upload.wav"
-    sf.write(str(src), np.sin(np.arange(32000) / 10.0).astype(np.float32) * 0.3, 16000)
+    write_wav(src, np.sin(np.arange(32000) / 10.0).astype(np.float32) * 0.3, 16000)
     host = EngineHost(pipeline_factory=_Pipe, system_info=dict)
     try:
         host.load("CPU")

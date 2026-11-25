@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import argparse
 import difflib
-import io
 import json
 import os
 import sys
@@ -37,6 +36,7 @@ from typing import Any, Optional
 
 import numpy as np
 
+from .audio_io import read_audio, write_wav
 from .cer import character_error_ops, normalize_for_cer
 from .eval_common import parse_value
 
@@ -69,9 +69,9 @@ def _get(url: str, tries: int = 5) -> bytes:
 
 
 def _to_16k_mono(data: bytes) -> np.ndarray:
-    import soundfile as sf
+    from .audio_io import decode_audio
 
-    pcm, sr = sf.read(io.BytesIO(data), dtype="float32", always_2d=True)
+    pcm, sr, _fmt = decode_audio(bytes(data))
     mono = pcm.mean(axis=1)
     if sr != SR:
         try:
@@ -175,15 +175,13 @@ def _fetch_rows(
                 rows.append(have[uid])
                 continue
             r = item["row"]
-            import soundfile as sf
-
             if "bytes" in r:
                 pcm = _to_16k_mono(r["bytes"])
             else:
                 audio = r["audio"][0]["src"] if isinstance(r["audio"], list) else r["audio"]["src"]
                 pcm = _to_16k_mono(_get(audio))
             path = cache / f"{uid}.wav"
-            sf.write(str(path), pcm, SR, subtype="PCM_16")
+            write_wav(path, pcm, SR, exact=True)  # the same 16-bit samples as the earlier soundfile caches
             rows.append({"id": uid, "path": path.name, "text": r["transcription"], "sec": round(pcm.size / SR, 3)})
             have[uid] = rows[-1]
         _write_manifest(manifest, rows)  # keep progress across failures
@@ -276,8 +274,6 @@ def build_sessions(
     seed: int = 0,
 ) -> list[Session]:
     """Concatenate cached utterances (manifest order) into sessions."""
-    import soundfile as sf
-
     rows = [json.loads(x) for x in (cache / "manifest.jsonl").read_text(encoding="utf-8").splitlines()]
     rng = np.random.default_rng(seed)
     out: list[Session] = []
@@ -287,7 +283,7 @@ def build_sessions(
         spans: list[tuple[float, float, str]] = []
         t = 0.0
         for row in chunk:
-            pcm, _ = sf.read(str(cache / row["path"]), dtype="float32")
+            pcm, _ = read_audio(cache / row["path"])
             pause = np.zeros(int(rng.uniform(*gap) * SR), np.float32)
             parts += [pcm, pause]
             spans.append((t, t + pcm.size / SR, row["text"]))

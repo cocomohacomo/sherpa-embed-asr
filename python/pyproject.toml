@@ -22,13 +22,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-audio = [
-  # Optional: FLAC / OGG / float WAV in Transcriber.transcribe (WAV PCM needs nothing).
-  "soundfile>=0.12",
-]
+# Kept for `pip install sherpa_embed_asr[audio]`: FLAC / MP3 / Ogg ... are now decoded by the
+# native library (asr_audio_decode_file), nothing to install.
+audio = []
 cer = [
   "datasets>=2.14",
-  "soundfile>=0.12",
   "huggingface_hub>=0.20",
 ]
 mic = [

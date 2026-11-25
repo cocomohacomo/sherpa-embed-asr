@@ -14,8 +14,10 @@ What every package flavor (`lib` / `python` / `bench`) redistributes, and under 
 | ONNX Runtime (Microsoft) | `lib/` / `bin/` | MIT (+ its third-party notices) | `onnxruntime.LICENSE.txt`, `onnxruntime.ThirdPartyNotices.txt` |
 | oed identification / store code (onnx-embed-diarization, vendored in `third_party/oed`) | compiled into the library | MIT | `oed.LICENSE.txt` |
 | OpenSSL 3 libcrypto | **not shipped** (Linux system library; Windows uses CNG / DPAPI) | Apache-2.0 | — |
+| Windows Media Foundation (M4A / AAC / WMA input) | **not shipped** (part of Windows) | — | — |
 | CPython (bench flavor) | `runtime/` | PSF License | `CPython_LICENSE.txt` (copied by the pack script) |
-| numpy, soundfile (+ libsndfile), sounddevice (+ PortAudio), PyAV (+ FFmpeg) (bench flavor) | `runtime/` site-packages | BSD-3 / BSD-3 (LGPL-2.1) / MIT (MIT) / BSD-3 (LGPL-2.1+) | each package's `*.dist-info/` (shipped with it) |
+| dr_wav / dr_flac / dr_mp3 (dr_libs), stb_vorbis (vendored in `third_party/audio_decoders`) | compiled into the library | public domain (Unlicense) or MIT-0 / public domain or MIT | at the end of each file; `third_party/audio_decoders/README.md` |
+| numpy, sounddevice (+ PortAudio) (bench flavor) | `runtime/` site-packages | BSD-3 / MIT (MIT) | each package's `*.dist-info/` (shipped with it) |
 
 ## Models and data
 

@@ -273,13 +273,14 @@ print(t, [round(b - a, 2) for a, b in zip(t[0], t[1])])
 
 ```powershell
 & $P\python\python.exe -c @"
-import numpy as np, soundfile as sf
-a, sr = sf.read(r'$P\testdata\fixtures\mic_clip_5s.wav', dtype='float32')
+import numpy as np
+from sherpa_embed_asr.audio_io import read_audio, write_wav
+a, sr = read_audio(r'$P\testdata\fixtures\mic_clip_5s.wav')
 n = len(a) * 2 + sr
 x = np.zeros((n, 2), np.float32)
 x[:len(a), 0] = a; x[len(a)//2:len(a)//2+len(a), 1] += a * 0.9
 x[:, 1] += 0.25 * np.roll(x[:, 0], 48); x[:, 0] += 0.25 * np.roll(x[:, 1], 48)
-sf.write(r'C:\tmp\mc_test.wav', x, sr, subtype='PCM_16')
+write_wav(r'C:\tmp\mc_test.wav', x, sr, exact=True)
 "@
 & $P\bin\asr_events_jsonl.exe C:\tmp\mc_test.wav --options "emit_partials=0;input_mode=separate" 2>&1 |
     Select-String '"type":"final"' | Tee-Object -Append benchmark_out\package\logs\4.log

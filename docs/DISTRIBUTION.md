@@ -43,12 +43,18 @@
   制御文字を落とす実装（話者名・同音異義の JSON）もなくした
 - **TextCore（`asr_text_*`）**: オプションをエンジンと同じ解析・既定値で読む（以前は独自の解析で、空白を含む指定が効かなかった）。
   正文化・同音異義のパラメータはエンジンと同じ関数で作る（`src/text_params.hpp`）
-- **ライブラリの大きさ**（Linux）: 外に出す記号を C ABI（`asr_*` の 86 個）だけにし（Windows の DLL と同じ。
+- **ライブラリの大きさ**（Linux）: 外に出す記号を C ABI（`asr_*` の 88 個）だけにし（Windows の DLL と同じ。
   `cmake/sherpa_embed_asr.map`）、使わない節を落とし、配布物は記号表を外す（`cmake --install --strip`）。
   `libsherpa_embed_asr.so` 2.86 → 2.22 MB、動的再配置 2233 → 1334 件（読み込みが速い）。C++ の内部を呼ぶ開発用ツール
   （`asr_parity_tool` など）はエンジンのオブジェクトを直接リンクする
 - **設定パック SEASET01**（`asr_engine_export_settings` / `asr_engine_import_settings`、[SETTINGS_PACK.md](SETTINGS_PACK.md)）:
   辞書・ライブ用語・同音異義の選択・話者名・声紋・実行時オプションを 1 ファイルで保存・読み戻す
+- **音声ファイルの読み込みを C++ ライブラリへ**（`asr_audio_decode_file` / `asr_audio_decode_memory`、[LIBRARY.md](LIBRARY.md)）:
+  WAV / W64 / RF64 / AIFF・FLAC・MP3・Ogg Vorbis・CAF（PCM）を dr_libs / stb_vorbis（パブリックドメイン / MIT-0、
+  `third_party/audio_decoders`）で、M4A / MP4 / AAC / WMA を Windows の Media Foundation で読む。ベンチ版から
+  soundfile（libsndfile）と PyAV（FFmpeg）を外し、LGPL の部品は無くなった。PCM・FLAC は従来と 1 サンプルも違わず
+  （102 ファイルで確認）、MP3 / Vorbis は別のデコーダで SNR 70〜140 dB。M4A は Windows 以外では PATH の `ffmpeg`
+  （利用者が入れたもの）を使う。Ogg Opus は ffmpeg があるときだけ
 - **ライブラリとして配布できる形に**（[LIBRARY.md](LIBRARY.md)）: MIT（`LICENSE`）と同梱部品の表記
   （`licenses/THIRD_PARTY_NOTICES.md`、onnxruntime・sherpa-onnx を追加）。インストールするヘッダーは `asr_c_api.h` だけ
   （内部の C++ ヘッダーは記号を出しておらずリンクできなかった）。エラーコード `AsrErrorCode`
@@ -194,8 +200,8 @@ in the zip.
 - Suite UI (console / wx / web) adapted from whisper-diarization-suite (**MIT**)
 - ASR backend: **Zipformer** via `pipeline_factory` (`benchmark/zipformer_pipeline.py`)
 - Runtime: embeddable **CPython 3.11** under `python\` (double-click; no system
-  Python). Deps: `numpy` / `soundfile` / `sherpa-onnx` (CPU ORT) /
-  `sounddevice` (mic). See `benchmark/requirements-dist.txt`.
+  Python). Deps: `numpy` / `sounddevice` (mic). Audio files are decoded by the
+  C++ library (no soundfile / PyAV). See `benchmark/requirements-dist.txt`.
   OpenVINO is not bundled. `provider` other than `cpu` fails init.
 - Do **not** redistribute suite `samples/` (**CC BY-NC**)
 - Diarization / speaker embedding ONNX ships with the default model set when

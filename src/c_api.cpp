@@ -25,6 +25,7 @@
 #include "user_dir.hpp"
 #include "error_code.hpp"
 #include "archive.hpp"
+#include "audio_decode.hpp"
 #include "file_io.hpp"
 
 /* ---- C ABI ------------------------------------------------------------- */
@@ -813,6 +814,71 @@ ASR_API const char* asr_error_name(int32_t code) {
 }
 
 ASR_API void asr_buffer_free(void* p) { std::free(p); }
+
+namespace {
+int DecodeOut(bool ok, const sherpa_embed_asr::DecodedAudio& d, const std::string& e, float** samples, int64_t* frames,
+              int32_t* channels, int32_t* sample_rate, char* format, int32_t format_len, char* err, int32_t err_len) {
+  using namespace sherpa_embed_asr;
+  if (ok) {
+    void* buf = std::malloc(d.samples.empty() ? 1 : d.samples.size() * sizeof(float));
+    if (!buf) {
+      CopyOut("out of memory", err, err_len);
+      return ASR_ERR_INTERNAL;
+    }
+    if (!d.samples.empty()) std::memcpy(buf, d.samples.data(), d.samples.size() * sizeof(float));
+    *samples = static_cast<float*>(buf);
+    *frames = d.channels > 0 ? static_cast<int64_t>(d.samples.size() / static_cast<size_t>(d.channels)) : 0;
+    *channels = d.channels;
+    *sample_rate = d.sample_rate;
+    CopyOut(d.format, format, format_len);
+    CopyOut({}, err, err_len);
+    return ASR_OK;
+  }
+  CopyOut(e, err, err_len);
+  return TakeErrorCode();
+}
+}  // namespace
+
+ASR_API int asr_audio_decode_file(const char* path, float** samples, int64_t* frames, int32_t* channels,
+                                  int32_t* sample_rate, char* format, int32_t format_len, char* err, int32_t err_len) {
+  using namespace sherpa_embed_asr;
+  ClearErrorCode();
+  if (!path || !*path || !samples || !frames || !channels || !sample_rate) {
+    CopyOut("asr_audio_decode_file: path / outputs required", err, err_len);
+    return ASR_ERR_INVALID_ARGUMENT;
+  }
+  *samples = nullptr;
+  try {
+    DecodedAudio d;
+    std::string e;
+    const bool ok = DecodeAudioFile(path, &d, &e);
+    return DecodeOut(ok, d, e, samples, frames, channels, sample_rate, format, format_len, err, err_len);
+  } catch (const std::exception& ex) {
+    CopyOut(ex.what(), err, err_len);
+    return ASR_ERR_INTERNAL;
+  }
+}
+
+ASR_API int asr_audio_decode_memory(const void* data, int64_t n, float** samples, int64_t* frames,
+                                    int32_t* channels, int32_t* sample_rate, char* format, int32_t format_len,
+                                    char* err, int32_t err_len) {
+  using namespace sherpa_embed_asr;
+  ClearErrorCode();
+  if (!data || n <= 0 || !samples || !frames || !channels || !sample_rate) {
+    CopyOut("asr_audio_decode_memory: data / outputs required", err, err_len);
+    return ASR_ERR_INVALID_ARGUMENT;
+  }
+  *samples = nullptr;
+  try {
+    DecodedAudio d;
+    std::string e;
+    const bool ok = DecodeAudioMemory(data, static_cast<size_t>(n), &d, &e);
+    return DecodeOut(ok, d, e, samples, frames, channels, sample_rate, format, format_len, err, err_len);
+  } catch (const std::exception& ex) {
+    CopyOut(ex.what(), err, err_len);
+    return ASR_ERR_INTERNAL;
+  }
+}
 
 ASR_API int asr_user_dir(const char* user_dir, char* out, int32_t out_len) {
   try {

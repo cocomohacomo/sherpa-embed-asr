@@ -99,13 +99,13 @@ def test_file_partials_do_not_redecode_every_chunk(tmp_path: Path) -> None:
     and a run without a UI listener must not decode partials at all.
     """
     import numpy as np
-    import soundfile as sf
+    from sherpa_embed_asr.audio_io import read_audio, write_wav
 
     from zipformer_pipeline import ZipformerRealtimePipeline
 
-    clips = [sf.read(str(_TEST_WAVS / f"{i}.wav"), dtype="float32")[0] for i in range(1, 6)]
+    clips = [read_audio(_TEST_WAVS / f"{i}.wav")[0] for i in range(1, 6)]
     wav = tmp_path / "continuous.wav"
-    sf.write(str(wav), np.concatenate(clips), 16000)
+    write_wav(wav, np.concatenate(clips), 16000)
 
     pipe = ZipformerRealtimePipeline(device="CPU", root=_ROOT, enable_diarization=False)
     pipe.start_warmup().result(timeout=180)

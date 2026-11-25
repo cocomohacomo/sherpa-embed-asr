@@ -97,10 +97,10 @@ def _ready_host(tmp_path: Path, **kw) -> EngineHost:
 
 
 def _run_file(host: EngineHost, tmp_path: Path) -> None:
-    import soundfile as sf
+    from sherpa_embed_asr.audio_io import write_wav
 
     src = tmp_path / "upload.wav"
-    sf.write(str(src), np.sin(np.arange(32000) / 10.0).astype(np.float32) * 0.3, 16000)
+    write_wav(src, np.sin(np.arange(32000) / 10.0).astype(np.float32) * 0.3, 16000)
     host.start_file(src, "会議A.wav")
     deadline = time.monotonic() + 5
     while host.state()["file"]["state"] == "running" and time.monotonic() < deadline:

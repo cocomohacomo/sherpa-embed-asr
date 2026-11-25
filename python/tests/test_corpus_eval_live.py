@@ -111,10 +111,7 @@ class PartialDutyTests(unittest.TestCase):
 
 class CorpusEvalTests(unittest.TestCase):
     def test_sessions_and_scores(self) -> None:
-        try:
-            import soundfile as sf
-        except ImportError:
-            self.skipTest("soundfile not installed")
+        from sherpa_embed_asr.audio_io import write_wav
 
         from sherpa_embed_asr import corpus_eval as ce
 
@@ -122,7 +119,7 @@ class CorpusEvalTests(unittest.TestCase):
             cache = Path(tmp)
             rows = []
             for i, text in enumerate(["今日は晴れです。", "明日は雨でしょう。", "はい。"]):
-                sf.write(str(cache / f"{i}.wav"), np.full(SR, 0.1 * (i + 1), np.float32), SR)
+                write_wav(cache / f"{i}.wav", np.full(SR, 0.1 * (i + 1), np.float32), SR)
                 rows.append({"id": str(i), "path": f"{i}.wav", "text": text, "sec": 1.0})
             (cache / "manifest.jsonl").write_text(
                 "\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8"

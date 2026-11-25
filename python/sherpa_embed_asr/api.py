@@ -228,7 +228,7 @@ class Resampler:
 
 
 def load_audio(source: Source, sample_rate: Optional[int] = None) -> np.ndarray:
-    """A file path (WAV; FLAC / OGG … with ``soundfile``) or samples → mono
+    """A file path (WAV, FLAC, MP3, Ogg Vorbis … through the native library) or samples → mono
     float32 at 16 kHz. ``sample_rate`` is the rate of samples given directly
     (16 kHz when omitted)."""
     if isinstance(source, (str, Path)):

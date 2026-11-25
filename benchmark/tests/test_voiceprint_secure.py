@@ -9,9 +9,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from sherpa_embed_asr.audio_io import read_audio, write_wav  # noqa: E402
+
 _ROOT = Path(__file__).resolve().parents[2]
 _WAVS = _ROOT / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01" / "test_wavs"
-sf = pytest.importorskip("soundfile")
 
 
 def _pipe():  # noqa: ANN202
@@ -29,8 +30,8 @@ def test_store_is_encrypted_reopens_and_one_speaker_can_be_erased(tmp_path: Path
                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SHERPA_EMBED_ASR_USER_DIR", str(tmp_path))
     monkeypatch.delenv("OED_PROFILES", raising=False)
-    a, _ = sf.read(str(_WAVS / "1.wav"), dtype="float32")
-    b, _ = sf.read(str(_WAVS / "5.wav"), dtype="float32")
+    a, _ = read_audio(_WAVS / "1.wav")
+    b, _ = read_audio(_WAVS / "5.wav")
     p = _pipe()
     try:
         p.enroll_speaker(np.tile(a, 3), "yamada", "山田")

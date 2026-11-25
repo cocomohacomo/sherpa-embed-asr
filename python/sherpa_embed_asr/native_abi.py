@@ -291,6 +291,16 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_engine_llm_session_json.restype = ctypes.c_int
         lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
         lib.asr_dictionary_apply.restype = ctypes.c_int
+        if hasattr(lib, "asr_audio_decode_file"):  # audio files (audio_io.decode_audio)
+            outs = [ctypes.POINTER(ctypes.POINTER(ctypes.c_float)), ctypes.POINTER(ctypes.c_int64),
+                    ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_int32), ctypes.c_char_p, ctypes.c_int32,
+                    ctypes.c_char_p, ctypes.c_int32]
+            lib.asr_audio_decode_file.argtypes = [ctypes.c_char_p] + outs
+            lib.asr_audio_decode_file.restype = ctypes.c_int
+            lib.asr_audio_decode_memory.argtypes = [ctypes.c_void_p, ctypes.c_int64] + outs
+            lib.asr_audio_decode_memory.restype = ctypes.c_int
+            lib.asr_buffer_free.argtypes = [ctypes.c_void_p]
+            lib.asr_buffer_free.restype = None
         if hasattr(lib, "asr_engine_last_error_code"):  # AsrErrorCode (asr_c_api.h)
             lib.asr_engine_last_error_code.argtypes = [ctypes.c_void_p]
             lib.asr_engine_last_error_code.restype = ctypes.c_int32

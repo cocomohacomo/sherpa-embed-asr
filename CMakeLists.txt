@@ -126,6 +126,8 @@ add_library(sherpa_embed_asr_core OBJECT
   src/archive.cpp
   src/session_archive.cpp
   src/session_audio.cpp
+  src/audio_decode.cpp
+  src/audio_decoders_impl.cpp
   src/engine_settings.cpp
   src/seibunka.cpp
   src/ngram_scorer.cpp
@@ -152,7 +154,10 @@ target_include_directories(sherpa_embed_asr_core
   PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/oed/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/audio_decoders"
 )
+# the vendored decoders (public domain / MIT-0) are compiled as they are, without our warnings
+set_source_files_properties(src/audio_decoders_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
 target_compile_definitions(sherpa_embed_asr_core PRIVATE SHERPA_EMBED_ASR_BUILD
   SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}")
 
@@ -334,6 +339,8 @@ if(TARGET asr_events_jsonl)
 endif()
 if(WIN32)
   target_link_libraries(sherpa_embed_asr PRIVATE bcrypt crypt32)  # bcrypt/crypt32: encrypted voiceprint store (CNG AES-GCM + DPAPI)
+  # Media Foundation: M4A / AAC / WMA file input (asr_audio_decode_file)
+  target_link_libraries(sherpa_embed_asr PRIVATE mfplat mfreadwrite mfuuid ole32)
   if(MINGW)
     # Append after objects so -Bstatic wins over the earlier -Bdynamic from
     # toolchain INIT flags; avoids a runtime dep on libwinpthread-1.dll.

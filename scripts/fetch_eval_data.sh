@@ -17,9 +17,9 @@ cd "$ROOT"
 
 export PYTHONPATH="${ROOT}/python${PYTHONPATH:+:$PYTHONPATH}"
 
-if ! python -c "import datasets, soundfile" 2>/dev/null; then
-  echo "Installing datasets + soundfile (CER fetch deps)…"
-  python -m pip install -q 'datasets>=2.14' soundfile huggingface_hub
+if ! python -c "import datasets" 2>/dev/null; then
+  echo "Installing datasets (CER fetch deps; audio is decoded by the native library)…"
+  python -m pip install -q 'datasets>=2.14' huggingface_hub
 fi
 
 echo "Fetching corpus=${CORPUS} limit=${LIMIT} → ${CACHE}"

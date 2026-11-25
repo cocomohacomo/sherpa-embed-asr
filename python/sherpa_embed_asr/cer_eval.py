@@ -90,15 +90,7 @@ def fetch_corpus(
         from datasets import Audio, load_dataset
     except ImportError as exc:
         raise RuntimeError(
-            "Install datasets + soundfile: "
-            "pip install 'datasets>=2.14' soundfile huggingface_hub"
-        ) from exc
-
-    try:
-        import soundfile as sf
-    except ImportError as exc:
-        raise RuntimeError(
-            "Install soundfile: pip install soundfile"
+            "Install datasets: pip install 'datasets>=2.14' huggingface_hub"
         ) from exc
 
     hf_id = meta["hf"]
@@ -120,7 +112,7 @@ def fetch_corpus(
         raise RuntimeError(
             f"No text column in {hf_id}; columns={ds.column_names}"
         )
-    # decode=False + soundfile: datasets≥4 defaults to torchcodec/FFmpeg,
+    # decode=False + the native decoder: datasets≥4 defaults to torchcodec/FFmpeg,
     # which often fails on Windows without full-shared FFmpeg DLLs.
     ds = ds.cast_column(audio_col, Audio(decode=False))
     n = len(ds) if limit is None else min(limit, len(ds))
@@ -131,7 +123,7 @@ def fetch_corpus(
         row = ds[i]
         audio = row[audio_col]
         text = str(row[text_col] or "")
-        arr, sr = _decode_hf_audio_soundfile(audio, sf)
+        arr, sr = _decode_hf_audio(audio)
         if arr.ndim > 1:
             arr = arr.mean(axis=1).astype(np.float32)
         if sr != 16000:
@@ -204,22 +196,20 @@ def iter_cached_utterances(
         )
 
 
-def _decode_hf_audio_soundfile(
-    audio: dict[str, Any],
-    sf: Any,
-) -> tuple[np.ndarray, int]:
-    """Decode HF Audio(decode=False) payload via soundfile (no torchcodec)."""
-    import io
+def _decode_hf_audio(audio: dict[str, Any]) -> tuple[np.ndarray, int]:
+    """Decode an HF Audio(decode=False) payload with the native decoder (no torchcodec):
+    mono (n,) or (n, channels) float32, like the arrays the cache code expects."""
+    from .audio_io import decode_audio
 
     raw = audio.get("bytes")
     path = audio.get("path")
     if raw:
-        arr, sr = sf.read(io.BytesIO(raw), dtype="float32")
+        arr, sr, _fmt = decode_audio(bytes(raw))
     elif path:
-        arr, sr = sf.read(path, dtype="float32")
+        arr, sr, _fmt = decode_audio(path)
     else:
         raise ValueError(f"HF audio row missing bytes/path: {audio!r}")
-    return np.asarray(arr, dtype=np.float32), int(sr)
+    return (arr[:, 0] if arr.shape[1] == 1 else arr), int(sr)
 
 
 def _resample_linear(

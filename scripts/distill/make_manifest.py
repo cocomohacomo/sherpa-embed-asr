@@ -30,7 +30,8 @@ def main() -> int:
     ap.add_argument("--group-by-dir", action="store_true")
     ap.add_argument("--limit", type=int, default=0, help="stop after this many files (smoke tests)")
     a = ap.parse_args()
-    import soundfile as sf
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "python"))
+    from sherpa_embed_asr.audio_io import decode_audio
 
     a.out.mkdir(parents=True, exist_ok=True)
     n = {"train": 0, "valid": 0, "skipped": 0}
@@ -41,11 +42,17 @@ def main() -> int:
                 if p.suffix.lower() not in EXT:
                     continue
                 try:
-                    info = sf.info(str(p))
+                    if p.suffix.lower() == ".wav":  # the header is enough
+                        import wave
+
+                        with wave.open(str(p)) as w:
+                            dur = w.getnframes() / w.getframerate()
+                    else:
+                        x, sr, _fmt = decode_audio(p)
+                        dur = len(x) / sr
                 except Exception:  # unreadable / unsupported container
                     n["skipped"] += 1
                     continue
-                dur = info.frames / info.samplerate
                 if not a.min_sec <= dur <= a.max_sec:
                     n["skipped"] += 1
                     continue

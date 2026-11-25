@@ -644,6 +644,22 @@ ASR_API int asr_file_unseal(const char* user_dir, const char* path, const char* 
                             int64_t* n, char* err, int32_t err_len);
 ASR_API void asr_buffer_free(void* p);
 
+/* Audio files without an engine (docs/LIBRARY.md): WAV / W64 / RF64 / AIFF,
+ * FLAC, MP3, Ogg Vorbis, CAF (linear PCM); M4A / MP4 / AAC / WMA through the OS
+ * on Windows (Media Foundation; files only). The kind comes from the bytes.
+ * *samples: interleaved float frames in [-1, 1] at the file's own rate and
+ * channel count (*frames, *channels, *sample_rate), freed with asr_buffer_free.
+ * format (may be NULL) gets "WAV" / "FLAC" / "MP3" / "OGG" / "AIFF" / "CAF" /
+ * "AAC" / "WMA" ... Returns ASR_OK or an AsrErrorCode: ASR_ERR_NOT_FOUND,
+ * ASR_ERR_IO, ASR_ERR_FORMAT (not audio / damaged), ASR_ERR_UNSUPPORTED (a
+ * codec this platform cannot decode, e.g. AAC outside Windows, Ogg Opus). */
+ASR_API int asr_audio_decode_file(const char* path, float** samples, int64_t* frames, int32_t* channels,
+                                  int32_t* sample_rate, char* format, int32_t format_len, char* err,
+                                  int32_t err_len);
+ASR_API int asr_audio_decode_memory(const void* data, int64_t n, float** samples, int64_t* frames,
+                                    int32_t* channels, int32_t* sample_rate, char* format, int32_t format_len,
+                                    char* err, int32_t err_len);
+
 /* How a file is written (or-ed into flags). Default: settings packs are
  * sealed only when they hold voiceprints, saved sessions always. */
 enum {

@@ -15,16 +15,17 @@ _ROOT = Path(__file__).resolve().parents[2]
 for _p in (_ROOT / "benchmark", _ROOT / "python", _ROOT):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
+
+from sherpa_embed_asr.audio_io import read_audio, write_wav  # noqa: E402
 os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
-sf = pytest.importorskip("soundfile")
 _WAVS = _ROOT / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01" / "test_wavs"
 
 
 def _two_mics(sr_out: int = 16000) -> np.ndarray:
-    a, sr = sf.read(str(_WAVS / "1.wav"), dtype="float32")
-    b, _ = sf.read(str(_WAVS / "5.wav"), dtype="float32")
+    a, sr = read_audio(_WAVS / "1.wav")
+    b, _ = read_audio(_WAVS / "5.wav")
     b0 = sr + len(a) // 3
     n = b0 + len(b) + sr
     own_a = np.zeros(n, np.float32)
@@ -44,12 +45,12 @@ def test_channels_loader(tmp_path: Path) -> None:
     x = np.zeros((48000, 2), np.float32)
     x[:, 0] = 0.1
     path = tmp_path / "two.wav"
-    sf.write(str(path), x, 48000)
+    write_wav(path, x, 48000)
     pcm, meta = load_audio_channels_16k(path)
     assert pcm.ndim == 2 and pcm.shape[1] == 2 and abs(pcm.shape[0] - 16000) < 16
     assert meta["source_channels"] == 2 and meta["resampled"]
     mono = tmp_path / "one.wav"
-    sf.write(str(mono), x[:, 0], 16000)
+    write_wav(mono, x[:, 0], 16000)
     assert load_audio_channels_16k(mono)[0].ndim == 1
 
 
@@ -60,7 +61,7 @@ def test_file_with_one_microphone_per_speaker(tmp_path: Path) -> None:
     if engine_kind(_ROOT) != "native":
         pytest.skip("native engine required")
     path = tmp_path / "meeting.wav"
-    sf.write(str(path), _two_mics(), 16000)
+    write_wav(path, _two_mics(), 16000)
     pipe = ZipformerRealtimePipeline(device="CPU", root=_ROOT, enable_diarization=True,
                                      text_options={"input_mode": "auto"})
     pipe.start_warmup().result(timeout=180)
@@ -73,7 +74,7 @@ def test_file_with_one_microphone_per_speaker(tmp_path: Path) -> None:
     # a stereo recording of one place: mixed, speakers from diarization as before
     mono = _two_mics().mean(axis=1)
     path2 = tmp_path / "stereo.wav"
-    sf.write(str(path2), np.stack([mono, 0.8 * mono], axis=1), 16000)
+    write_wav(path2, np.stack([mono, 0.8 * mono], axis=1), 16000)
     res2 = pipe.transcribe_file(path2)
     assert not any(s.speaker and s.speaker.startswith("ch_") for s in res2.segments)
     assert any("混合" in w for w in res2.warnings), res2.warnings
@@ -83,7 +84,7 @@ def test_requirements_sherpa_wheel_only_without_the_native_engine() -> None:
     """Distribution (C++ engine): no sherpa-onnx wheel needed (docs/DOWNSIZING.md)."""
     from whisper_diarization_suite.benchmark.requirements import _packages
 
-    pk = {"numpy": "1.26", "soundfile": "0.12"}
+    pk = {"numpy": "1.26"}
     assert _packages({"packages": pk, "native_engine": True}).status == "ok"
     assert _packages({"packages": pk, "native_engine": False}).status == "fail"
     assert _packages({"packages": pk}).status == "fail"

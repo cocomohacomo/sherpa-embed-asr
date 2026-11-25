@@ -69,9 +69,9 @@ def read_ref(path: Path) -> list[tuple[str, str]]:
 def load_audio(path: Path, keep_channels: bool = False) -> np.ndarray:
     """16 kHz float32: mono (the channels' mean), or (frames, channels) when
     keep_channels and the file has several (docs/MULTICHANNEL_PLAN.md)."""
-    import soundfile as sf
+    from sherpa_embed_asr.audio_io import decode_audio
 
-    x, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    x, sr, _fmt = decode_audio(path)
     if not keep_channels or x.shape[1] == 1:
         x = x.mean(axis=1)
     if sr != 16000:

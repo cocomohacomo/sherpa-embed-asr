@@ -121,5 +121,48 @@ class AbiBehaviourTests(unittest.TestCase):
             self.assertEqual(cm.exception.code_name, "ASR_ERR_FORMAT")
 
 
+@unittest.skipUnless(library() is not None, "native library not built")
+class AudioDecodeTests(unittest.TestCase):
+    """asr_audio_decode_file / _memory without any Python audio package."""
+
+    def test_wav_round_trip_and_errors(self) -> None:
+        import struct
+
+        import numpy as np
+
+        from sherpa_embed_asr.audio_io import AudioDecodeError, decode_audio, write_wav
+
+        rng = np.random.default_rng(0)
+        x = rng.uniform(-1, 1, (4800, 2)).astype(np.float32)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "a.wav"
+            write_wav(p, x, 48000, exact=True)
+            d, sr, fmt = decode_audio(p)
+            self.assertEqual((d.shape, sr, fmt), ((4800, 2), 48000, "WAV"))
+            # 16-bit: what was written comes back exactly (floor(x * 32768) / 32768)
+            want = np.clip(np.floor(x.astype(np.float64) * 32768), -32768, 32767) / 32768
+            self.assertTrue(np.array_equal(d, want.astype(np.float32)))
+            d2, _, _ = decode_audio(p.read_bytes())
+            self.assertTrue(np.array_equal(d, d2))
+            # CAF, big-endian 16-bit linear PCM, written by hand
+            pcm = (np.arange(-50, 50) * 300).astype(">i2").tobytes()
+            desc = struct.pack(">d4sIIIII", 16000.0, b"lpcm", 0, 2, 1, 1, 16)
+            caf = (b"caff" + struct.pack(">HH", 1, 0) + b"desc" + struct.pack(">q", len(desc)) + desc +
+                   b"data" + struct.pack(">q", len(pcm) + 4) + b"\0\0\0\0" + pcm)
+            d3, sr3, fmt3 = decode_audio(caf)
+            self.assertEqual((sr3, fmt3, d3.shape), (16000, "CAF", (100, 1)))
+            self.assertAlmostEqual(float(d3[0, 0]), -50 * 300 / 32768, places=6)
+            (Path(td) / "t.wav").write_bytes(b"hello, not audio")
+            with self.assertRaises(AudioDecodeError) as cm:
+                decode_audio(Path(td) / "t.wav")
+            self.assertEqual(cm.exception.code_name, "ASR_ERR_FORMAT")
+            with self.assertRaises(FileNotFoundError):
+                decode_audio(Path(td) / "missing.wav")
+            mp4 = b"\0\0\0\x18ftypM4A " + b"\0" * 32
+            with self.assertRaises(AudioDecodeError) as cm:
+                decode_audio(mp4)  # memory: the OS decoder takes files only
+            self.assertEqual(cm.exception.code_name, "ASR_ERR_UNSUPPORTED")
+
+
 if __name__ == "__main__":
     unittest.main()

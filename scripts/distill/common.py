@@ -43,11 +43,21 @@ def fbank(x: np.ndarray) -> np.ndarray:
     return feats
 
 
+def _decoder():
+    """sherpa_embed_asr.audio_io.decode_audio (the native library's decoder; no LGPL)."""
+    import sys
+
+    py = str(Path(__file__).resolve().parents[2] / "python")
+    if py not in sys.path:
+        sys.path.insert(0, py)
+    from sherpa_embed_asr.audio_io import decode_audio
+
+    return decode_audio
+
+
 def read_audio(path: str | Path) -> np.ndarray:
     """Mono float32 at 16 kHz (resampled when needed)."""
-    import soundfile as sf
-
-    x, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    x, sr, _fmt = _decoder()(path)
     x = x.mean(axis=1)
     if sr != SR:
         from math import gcd

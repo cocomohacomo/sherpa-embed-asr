@@ -10,7 +10,7 @@
   Does NOT invent numbers — results are written under -OutDir for this host only.
 
 .PARAMETER Wav
-  Shared 16 kHz mono WAV (or any format soundfile/wave can read via harness).
+  Shared 16 kHz mono WAV (or any format the native library decodes (asr_audio_decode_file)).
 
 .PARAMETER SuiteRoot
   Local whisper-diarization-suite checkout. Defaults to

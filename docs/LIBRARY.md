@@ -51,6 +51,26 @@ sherpa-embed-asr を製品に組み込む人向けの約束ごと。ライセン
 知らない負の値は `ASR_ERR_FAILED` として扱う。Python は `NativeError` / `SealedFileError`（`.code`, `.code_name`、
 従来どおり `RuntimeError` / `OSError` の仲間）、C# は `AsrException`（`.Code`、`InvalidOperationException` の仲間）。
 
+## 音声ファイル
+
+`asr_audio_decode_file` / `asr_audio_decode_memory` がファイル（またはその中身）を float の PCM にする（エンジン不要。
+C# は `AudioFile.Decode`、Python は `sherpa_embed_asr.audio_io.decode_audio`）。種類は中身で見分ける。
+
+| 形式 | デコーダ |
+|---|---|
+| WAV / W64 / RF64 / AIFF（整数・浮動小数の PCM） | dr_wav |
+| FLAC | dr_flac |
+| MP3 | dr_mp3 |
+| Ogg Vorbis | stb_vorbis |
+| CAF（リニア PCM） | 自前（数十行） |
+| M4A / MP4 / AAC / WMA | **Windows の Media Foundation**（OS のデコーダ。ファイルのみ）。他の OS では `ASR_ERR_UNSUPPORTED` |
+| Ogg Opus | 非対応（`ASR_ERR_UNSUPPORTED`） |
+
+デコーダはどれもパブリックドメイン / MIT-0 で、`third_party/audio_decoders` に版を固定して置く（LGPL / GPL なし）。
+従来の libsndfile と比べて PCM・FLAC・AIFF・CAF は 1 サンプルも違わず、MP3 / Ogg Vorbis は別実装のため SNR 70〜140 dB
+（同じ長さ）。Python のベンチアプリは、ライブラリが読めない形式（Windows 以外の M4A など）だけ PATH の `ffmpeg`
+（利用者が入れたもの。同梱しない）を使う。
+
 ## 動作環境
 
 | OS | 必要なもの |

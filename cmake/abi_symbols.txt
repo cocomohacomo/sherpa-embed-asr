@@ -1,5 +1,7 @@
 # The C ABI (asr_c_api.h): every exported function, sorted. A function is never
 # removed or changed; a new one is added here (python/tests/test_abi_surface.py).
+asr_audio_decode_file
+asr_audio_decode_memory
 asr_buffer_free
 asr_bundle_check
 asr_config_init_defaults

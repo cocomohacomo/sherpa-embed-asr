@@ -11,7 +11,7 @@ from typing import Optional
 
 def main(argv: Optional[list[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="python -m sherpa_embed_asr", description=__doc__.splitlines()[0])
-    p.add_argument("audio", nargs="+", help="audio files (WAV; FLAC/OGG… with the soundfile package)")
+    p.add_argument("audio", nargs="+", help="audio files (WAV, FLAC, MP3, Ogg Vorbis, AIFF, CAF; M4A / AAC on Windows)")
     p.add_argument("-d", "--diarization", action="store_true", help="speaker diarization (who spoke)")
     p.add_argument("-n", "--speakers", type=int, default=0, help="expected number of speakers (0 = find out)")
     p.add_argument("-f", "--format", choices=("txt", "srt", "vtt", "json"), default="txt")

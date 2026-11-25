@@ -376,6 +376,19 @@ internal static class NativeMethods
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern void asr_buffer_free(IntPtr buffer);
 
+    /// <summary>Audio files without an engine (WAV / FLAC / MP3 / Ogg Vorbis / AIFF / CAF; M4A / AAC / WMA on Windows).</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_audio_decode_file(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        out IntPtr samples,
+        out long frames,
+        out int channels,
+        out int sampleRate,
+        byte[]? format,
+        int formatLength,
+        byte[]? error,
+        int errorLength);
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_voiceprint_profiles(
         AsrEngineHandle engine,

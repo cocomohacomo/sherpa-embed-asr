@@ -89,11 +89,13 @@ ReazonSpeech は Hugging Face で**利用条件への同意が必要**なデー�
 1. https://huggingface.co/datasets/reazon-research/reazonspeech で利用条件に同意する
 2. この機械で `huggingface-cli login`（または `HF_TOKEN` を設定）する
 
-同意とログインが済んだら、small（約 100 時間）を 16 kHz の flac で書き出す:
+同意とログインが済んだら、small（約 100 時間）を 16 kHz の WAV で書き出す:
 
 ```bash
 python - <<'EOF' 2>&1 | tee runs/logs/4_reazon.log
-import os, soundfile as sf
+import os, sys
+sys.path.insert(0, "python")
+from sherpa_embed_asr.audio_io import write_wav
 from datasets import load_dataset
 out = "/data/reazon_small"          # 置き場所はディスクに合わせて変えてよい
 os.makedirs(out, exist_ok=True)
@@ -103,7 +105,7 @@ for i, row in enumerate(ds):
     assert a["sampling_rate"] == 16000, a["sampling_rate"]
     d = os.path.join(out, f"{i // 10000:03d}")
     os.makedirs(d, exist_ok=True)
-    sf.write(os.path.join(d, f"{i:07d}.flac"), a["array"], 16000)
+    write_wav(os.path.join(d, f"{i:07d}.wav"), a["array"], 16000, exact=True)
     if i % 5000 == 0:
         print(i, flush=True)
 print("done", i + 1)

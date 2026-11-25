@@ -2398,9 +2398,9 @@ def _load_16k(path: Path):  # noqa: ANN202
     try:
         from zipformer_pipeline import load_audio_channels_16k
     except ImportError:
-        import soundfile as sf
+        from sherpa_embed_asr.audio_io import read_audio
 
-        data, sr = sf.read(str(path), dtype="float32", always_2d=False)
+        data, sr = read_audio(path)
         if sr != 16000:
             raise ValueError(f"16 kHz 以外（{sr} Hz）は再生用に変換できません") from None
         return data

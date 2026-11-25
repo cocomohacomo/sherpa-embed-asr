@@ -54,7 +54,7 @@ DEN = REPO / "models" / "denoise"
 def load_corpus(cache: Path, count: int) -> tuple[list[dict], list[dict]]:
     """ReazonSpeech (``manifest.jsonl``: id/path/text) or JVNV (``manifest.json``:
     wav/text/ok). Returns (first ``count`` utterances, all of them as babble pool)."""
-    import soundfile as sf
+    from sherpa_embed_asr.audio_io import decode_audio
 
     if (cache / "manifest.jsonl").exists():
         rows = [json.loads(x) for x in (cache / "manifest.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
@@ -64,7 +64,8 @@ def load_corpus(cache: Path, count: int) -> tuple[list[dict], list[dict]]:
         rows = [{"id": Path(r["wav"]).stem, "path": r["wav"], "text": r["text"]} for r in rows]
     out = []
     for r in rows:
-        a, sr = sf.read(cache / r["path"], dtype="float32")
+        a, sr, _fmt = decode_audio(cache / r["path"])
+        a = a[:, 0] if a.shape[1] == 1 else a
         if sr != SR:
             raise SystemExit(f"{r['path']}: {sr} Hz")
         if a.ndim > 1:

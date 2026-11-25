@@ -23,7 +23,6 @@ PACKAGES = (
     "sherpa-onnx",
     "onnxruntime",
     "numpy",
-    "soundfile",
     "soxr",
     "sounddevice",
     "wxPython",

@@ -14,7 +14,8 @@ from typing import Any
 
 import numpy as np
 import pytest
-import soundfile as sf
+
+from sherpa_embed_asr.audio_io import read_audio, write_wav  # noqa: E402
 
 from whisper_diarization_suite.audio.level import SILENCE_DBFS, LevelMeter
 from whisper_diarization_suite.live import LiveTranscriber
@@ -118,7 +119,7 @@ class _FakePipeline:
         *,
         on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> TranscriptResult:
-        data, rate = sf.read(str(path), dtype="float32")
+        data, rate = read_audio(path)
         if getattr(data, "ndim", 1) > 1:
             data = data.mean(axis=1)
         dur = float(len(data)) / float(rate or _RATE)
@@ -241,7 +242,7 @@ def _system() -> dict[str, Any]:
             "features": {"avx2": True},
         },
         "memory": {"total_bytes": 8 * (1024**3), "available_bytes": 4 * (1024**3)},
-        "packages": {"sherpa-onnx": "1.12", "numpy": "1.26", "soundfile": "0.12"},
+        "packages": {"sherpa-onnx": "1.12", "numpy": "1.26"},
         "bundle": {"missing": [], "disk_free_bytes": 10 * (1024**3)},
         "audio": {"available": True, "devices": [{"index": 0, "name": "mic"}]},
         "power": {"error": "skip"},
@@ -277,7 +278,7 @@ def _ready(host: EngineHost) -> EngineHost:
 
 def _wav(path: Path, seconds: float = 3.0) -> Path:
     t = np.arange(int(_RATE * seconds)) / _RATE
-    sf.write(str(path), (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), _RATE)
+    write_wav(path, (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32), _RATE)
     return path
 
 

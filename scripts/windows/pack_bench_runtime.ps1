@@ -120,7 +120,7 @@ function Invoke-Pip([string[]]$PipArgs) {
     return ($LASTEXITCODE -eq 0)
 }
 $deps = @("download", "-d", $wheelhouse, "--only-binary=:all:", "--python-version", "311", "--platform", "win_amd64",
-          "numpy>=1.24,<2.3", "soundfile>=0.12", "sounddevice>=0.4", "av>=12", "cffi", "pycparser", "typing_extensions")
+          "numpy>=1.24,<2.3", "sounddevice>=0.4", "cffi", "pycparser", "typing_extensions")  # audio files: the C++ library (no LGPL decoder)
 $harness = @("wheel", "--no-deps", "-q", (Join-Path $Root "python"), "-w", $wheelhouse)
 # the harness wheel is built fresh: an older version left here would be unpacked too
 Remove-Item (Join-Path $wheelhouse "sherpa_embed_asr-*.whl") -ErrorAction SilentlyContinue
@@ -179,7 +179,7 @@ foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "ms
 # Quick import smoke (no model load).
 # no sherpa-onnx wheel: the bench runs the bundled C++ engine (bin\sherpa_embed_asr.dll), docs/DOWNSIZING.md
 $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-try { & $py -c "import numpy, soundfile, sounddevice, av, sherpa_embed_asr; print('bench-runtime: OK')" }
+try { & $py -c "import numpy, sounddevice, sherpa_embed_asr; print('bench-runtime: OK')" }
 finally { $ErrorActionPreference = $prevEap }
 if ($LASTEXITCODE -ne 0) { throw "embed import smoke failed" }
 
