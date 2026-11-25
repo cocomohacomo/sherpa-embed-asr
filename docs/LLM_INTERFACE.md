@@ -24,9 +24,9 @@ n-gram / no-op に落ち、初期化警告（`correction_llm_retired` / `polish_
 |---|---|---|
 | `llm_context` | false | `llm_session` / `llm_context` を出し、確定に `id` を付ける |
 | `llm_context_low_logprob` | -0.5 | トークンの対数確率がこれ未満の文字範囲を「低確信度」として列挙 |
-| `llm_context_reading` | `auto` | かな読み: `auto`（`pykakasi` があれば使う。`pip install -e "./python[llm]"`）/ `off` |
+| `llm_context_reading` | `auto` | かな読み: `auto`（ホストが読みの関数を渡していれば使う）/ `off`。組み込みの読みは無い（`reading` は null） |
 
-読みは参考情報（pykakasi は「入った」→「いっった」のような誤りがある）。MeCab / UniDic などを持つ利用側は
+読みは参考情報。MeCab / UniDic などを持つ利用側は
 `engine.set_llm_reading_provider(fn)`（`str -> str`）で差し替える。
 
 ## エンジン → LLM
@@ -144,7 +144,7 @@ ReazonSpeech 400 発話（CER 13.28 %）の誤り 1,229 字の内訳: 読みが�
   後からの変化も同じイベントで `llm_update` の JSON（`type` で見分ける）。
   `id` は 1 から連番（`reset` でも戻らない）。出力のみで、修正を戻す関数は設けない。
 - `asr_engine_llm_session_json`（C# `AsrEngine.LlmSessionJson()`）: `llm_session` の JSON。ホストが最初に一度送る。
-- かな読み（`reading`）は C++ では `null`。ホストが付ける（Python の `NativeStreamingAsr` は `llm.reading` に従い pykakasi で付ける）。
+- かな読み（`reading`）は C++ では `null`。ホストが付ける（Python の `NativeStreamingAsr` / `StreamingAsr` も `set_llm_reading_provider` で渡された関数で付ける。組み込みの読みは無い）。
 
 ## 退役した in-process LLM
 - `correction_lm=llm|lfm` / `LfmScorer` / GGUF 同梱採点

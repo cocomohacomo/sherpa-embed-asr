@@ -272,7 +272,7 @@ class AsrHarnessConfig:
     llm_context: bool
     # Tokens below this mean log-prob are listed as low-confidence ranges.
     llm_context_low_logprob: float
-    # Kana reading of raw_text: "auto" (pykakasi when installed) or "off".
+    # Kana reading of raw_text: "auto" (the host's reader when it set one) or "off".
     llm_context_reading: str
     debug: bool
 

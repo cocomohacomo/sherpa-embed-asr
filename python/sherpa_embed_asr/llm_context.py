@@ -35,17 +35,9 @@ ReadingProvider = Callable[[str], str]
 
 
 def default_reading_provider() -> Optional[ReadingProvider]:
-    """Kana reading via ``pykakasi`` when installed (optional extra), else None."""
-    try:
-        import pykakasi  # type: ignore
-    except ImportError:
-        return None
-    kks = pykakasi.kakasi()
-
-    def reading(text: str) -> str:
-        return "".join(x["hira"] for x in kks.convert(text))
-
-    return reading
+    """No built-in reader: the kana ``reading`` of a record is the host's (MeCab /
+    UniDic ..., via ``set_llm_reading_provider``), else null — as in the C++ engine."""
+    return None
 
 
 def _strip(text: str) -> str:

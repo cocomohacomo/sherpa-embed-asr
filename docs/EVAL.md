@@ -22,7 +22,7 @@ python -m sherpa_embed_asr.eval der --help   # 1 コマンドのオプション
 |---|---|---|
 | `consistency` | 会議の確定文と話者ラベルの一致: 2 人分の発話を含む確定（`mixed_char_rate`）、文字が入る正解区間と違う話者のラベル（`label_wrong_char_rate_live` / `_relabeled`）、文字ゼロの区間、文字の出ない話者 | 会議セット `.cache/eval/ja_meet` |
 | `boundaries` | 区切りの両側で同じ語が二重に出る件数を区切りの種類別に（話者交代 `change` / 早期・交代確定 `commit` / VAD `vad`）、片側が空の区切り、文字ゼロの区間 | `corpus fetch` のキャッシュ `.cache/reazon_test` |
-| `errors` | CER の誤りの内訳: 欠落のみ・挿入のみ・読みが同じ・読みが 1〜2 音違い・読みが違う（LLM・辞書で直せる余地の見積もり。`pykakasi` が必要: `pip install -e "./python[llm]"`） | `corpus run --dump` の出力フォルダ |
+| `errors` | CER の誤りの内訳: 欠落のみ・挿入のみ・読みが同じ・読みが 1〜2 音違い・読みが違う（LLM・辞書で直せる余地の見積もり。読みは製品のかな漢字表 `models/seibunka/kana_kanji.tsv` から付ける近似: 一般語は正しく、固有名詞は粗い） | `corpus run --dump` の出力フォルダ |
 | `speakers` | 埋め込みモデルごとの話者の見分けやすさ: d′（同じ話者 vs 他の話者 / 同性の他の話者）、模擬会議での一括クラスタリングの正解率。そのまま / 会議全体の平均を引いた場合 | `.cache/eval/jvnv/manifest.json` |
 
 ## 評価データの置き場所

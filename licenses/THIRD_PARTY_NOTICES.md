@@ -12,7 +12,7 @@ What every package flavor (`lib` / `python` / `bench`) redistributes, and under 
 |---|---|---|---|
 | sherpa-onnx C API runtime (k2-fsa) | `lib/` / `bin/` | Apache-2.0 | `sherpa-onnx.LICENSE.txt` |
 | ONNX Runtime (Microsoft) | `lib/` / `bin/` | MIT (+ its third-party notices) | `onnxruntime.LICENSE.txt`, `onnxruntime.ThirdPartyNotices.txt` |
-| oed identification / store code (vendored, `third_party/oed`) | compiled into the library | see `third_party/oed/NOTICE` | — |
+| oed identification / store code (onnx-embed-diarization, vendored in `third_party/oed`) | compiled into the library | MIT | `oed.LICENSE.txt` |
 | OpenSSL 3 libcrypto | **not shipped** (Linux system library; Windows uses CNG / DPAPI) | Apache-2.0 | — |
 | CPython (bench flavor) | `runtime/` | PSF License | `CPython_LICENSE.txt` (copied by the pack script) |
 | numpy, soundfile (+ libsndfile), sounddevice (+ PortAudio), PyAV (+ FFmpeg) (bench flavor) | `runtime/` site-packages | BSD-3 / BSD-3 (LGPL-2.1) / MIT (MIT) / BSD-3 (LGPL-2.1+) | each package's `*.dist-info/` (shipped with it) |

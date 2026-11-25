@@ -35,10 +35,6 @@ mic = [
   # Optional: LiveTranscriber / capture.sounddevice_opener only.
   "sounddevice>=0.4",
 ]
-llm = [
-  # Optional: kana reading in llm_context records (docs/LLM_INTERFACE.md).
-  "pykakasi>=2.2",
-]
 
 [project.scripts]
 # Transcribe files: sherpa-embed-asr meeting.wav --diarization --format srt

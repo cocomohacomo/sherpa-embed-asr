@@ -9,8 +9,9 @@ each run of errors is one region, counted in edit operations:
 * ``different_reading``: misheard.
 
 What a text-only post-editor (LLM, dictionary) could fix is mostly the
-``same_reading`` / ``near_reading`` share (docs/LLM_INTERFACE.md). Readings
-need ``pykakasi`` (``pip install -e "./python[llm]"``).
+``same_reading`` / ``near_reading`` share (docs/LLM_INTERFACE.md). Readings come
+from the product's kana-kanji table (``kana_reading``, Mozc OSS dictionary): good
+for common words, approximate for names, so the split is an estimate.
 
 Usage::
 
@@ -35,14 +36,15 @@ KINDS = ("deletion_only", "insertion_only", "same_reading", "near_reading", "dif
 _DIGITS = str.maketrans("0123456789", "〇一二三四五六七八九")
 
 
-def reading_function() -> Callable[[str], str]:
-    import pykakasi  # type: ignore
+def reading_function(root: Optional[Path] = None) -> Callable[[str], str]:
+    from ..kana_reading import default_reading_provider
 
-    kks = pykakasi.kakasi()
+    reader = default_reading_provider(root)
+    if reader is None:
+        raise FileNotFoundError("models/seibunka/kana_kanji.tsv (scripts/fetch_models.sh)")
 
     def reading(text: str) -> str:
-        text = unicodedata.normalize("NFKC", text).translate(_DIGITS)
-        return "".join(x["hira"] for x in kks.convert(text))
+        return reader(unicodedata.normalize("NFKC", text).translate(_DIGITS))
 
     return reading
 
@@ -144,8 +146,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         ap.error(f"no session JSON under {args.dump} (corpus run --dump writes <dump>/<label>_snr<snr>/)")
     try:
         reading = reading_function()
-    except ImportError:
-        print('errors needs pykakasi: pip install -e "./python[llm]"', file=sys.stderr)
+    except FileNotFoundError as exc:
+        print(f"errors needs the kana-kanji table: {exc}", file=sys.stderr)
         return 2
     out = classify_dump(args.dump, reading)
     print(json.dumps(out, ensure_ascii=False))

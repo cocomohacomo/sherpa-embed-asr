@@ -42,7 +42,7 @@ COMMANDS: dict[str, tuple[str, str]] = {
     "compare-suite": ("compare_suite", "same WAV through whisper-diarization-suite"),
     "consistency": ("diagnostics.consistency", "meeting set: mixed finals, wrong labels, phantom speakers"),
     "boundaries": ("diagnostics.boundaries", "ReazonSpeech: text doubled across decoding boundaries"),
-    "errors": ("diagnostics.errors", "CER errors of corpus run --dump by kind (needs pykakasi)"),
+    "errors": ("diagnostics.errors", "CER errors of corpus run --dump by kind (readings: models/seibunka)"),
     "speakers": ("diagnostics.speakers", "speaker separability of embedding models (d', clustering)"),
 }
 ALIASES = {"harness": "rtf", "compare": "compare-suite", "reazon": "corpus"}

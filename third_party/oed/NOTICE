@@ -1,3 +1,5 @@
+License: MIT (licenses/oed.LICENSE.txt).
+
 Vendored identification / labeling / store C++ from onnx-embed-diarization
 (cpp/include/oed and cpp/src: identify.hpp, decision, labeling, store).
 

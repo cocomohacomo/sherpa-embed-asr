@@ -27,7 +27,7 @@
 - **LLM の残りも取り除いた**: エンジン内の LLM 用オプション（`polish_residency`・`polish_idle_unload_sec`・`correction_repack`・
   `correction_candidates`・`correction_comma_delta`・`correction_lm_surprisal`）は欄を削除し、古い設定・設定パックにあっても
   黙って受け付ける（未知扱いにしない）。`asr_polish_*` は ABI のため残し、常に失敗。C# の `Polished` / `PolishAvailable` /
-  `RequestPolish` は `[Obsolete]`。Python の `seibunka.py` は規則だけになり（LLM の試作と pykakasi の使用を削除）、
+  `RequestPolish` は `[Obsolete]`。Python の `seibunka.py` は規則だけになり（LLM の試作と外部の読み辞書の使用を削除）、
   LLM を使う評価スクリプト（`eval_lfm_*`・`eval_seibunka*`・`eval_choice_correction` など 13 本）と `polish` extra を削除
 - **LLM-Context の取りこぼしを直した**（[LLM_INTERFACE.md](LLM_INTERFACE.md)）: 正文化・補正の `llm_update` は確定の `id` を
   処理と一緒に運ぶ（以前は `t0_unix` で探し直していたので、テキスト処理の途中で新しい会議にすると最後の確定の更新が落ちた）。

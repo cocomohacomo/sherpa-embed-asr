@@ -112,12 +112,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(toks.replace(" ", ""), r["raw_text"].replace(" ", ""))
         self.assertTrue(all(r["t0"] - 0.01 <= t["t"] <= r["t1"] + 0.01 for t in r["tokens"]))
         self.assertIsNotNone(r["confidence"]["mean_logprob"])
-        try:
-            import pykakasi  # noqa: F401
-
-            self.assertTrue(r["reading"])
-        except ImportError:
-            self.assertIsNone(r["reading"])
+        self.assertIsNone(r["reading"])  # no built-in reader: the host's (test_host_reading_provider)
         # Output only: nothing flows back into the engine.
         self.assertFalse(hasattr(eng, "apply_llm_correction"))
         self.assertFalse(any(e["type"] == "final_revision" for e in events))
@@ -145,3 +140,17 @@ class EngineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KanaReadingTests(unittest.TestCase):
+    """The product's own reader (no external dictionary) for the error breakdown tool."""
+
+    def test_reads_common_words(self) -> None:
+        from sherpa_embed_asr.kana_reading import default_reading_provider
+
+        r = default_reading_provider(Path(__file__).resolve().parents[2])
+        if r is None:
+            self.skipTest("models/seibunka/kana_kanji.tsv missing")
+        self.assertEqual(r("今日は会議でコーヒーを飲んだ"), "きょうはかいぎでこーひーをのんだ")
+        self.assertEqual(r("十分注意"), "じゅうぶんちゅうい")
+        self.assertEqual(r("ABC"), "ABC")  # unknown characters stay

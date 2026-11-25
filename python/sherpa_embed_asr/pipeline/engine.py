@@ -748,8 +748,8 @@ class SimulateStreamingAsr(TextMixin, DecodeMixin, JobStagesMixin, CommitMixin):
     def set_llm_reading_provider(self, provider) -> None:  # noqa: ANN001
         """Kana reading function for llm_context (``str -> str``, None = off).
 
-        The built-in one (pykakasi, ``llm_context_reading="auto"``) is a
-        best-effort default; a host with MeCab / UniDic should pass its own.
+        There is no built-in reader (``reading`` stays null, as in the C++ engine);
+        a host with MeCab / UniDic passes its own.
         """
         self._llm_reading = provider
 

@@ -28,7 +28,7 @@ CONFIGS = sorted((REPO / "configs").glob("asr_*.json"))
 MODEL_FILES = ("encoder", "decoder", "joiner", "tokens")
 # Python-only knobs (no C++ counterpart); adding a field forces a choice.
 PYTHON_ONLY = {
-    # Kana reading of llm_context: the host's job (pykakasi / MeCab).
+    # Kana reading of llm_context: the host's job (MeCab / UniDic).
     "llm_context_reading",
     # Phase 20 Python-eval only (native ignores; not a C++ port queue).
     "diarization_frame_refine",
