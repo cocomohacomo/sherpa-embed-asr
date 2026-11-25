@@ -21,7 +21,7 @@ from typing import Any, Iterator, Optional
 
 import numpy as np
 
-from .audio_io import read_wav, write_wav
+from .audio_io import read_wav, resample_linear, write_wav
 from .cer import EditOps, character_error_ops, normalize_for_cer
 from .metrics import rss_bytes
 from .eval_common import add_config_args, load_harness_config, write_json
@@ -127,7 +127,7 @@ def fetch_corpus(
         if arr.ndim > 1:
             arr = arr.mean(axis=1).astype(np.float32)
         if sr != 16000:
-            arr = _resample_linear(arr, sr, 16000)
+            arr = resample_linear(arr, sr, 16000, grid="fraction")
             sr = 16000
         utt_id = f"{name}_{i:05d}"
         wav_path = wav_dir / f"{utt_id}.wav"
@@ -210,20 +210,6 @@ def _decode_hf_audio(audio: dict[str, Any]) -> tuple[np.ndarray, int]:
     else:
         raise ValueError(f"HF audio row missing bytes/path: {audio!r}")
     return (arr[:, 0] if arr.shape[1] == 1 else arr), int(sr)
-
-
-def _resample_linear(
-    audio: np.ndarray,
-    src_sr: int,
-    dst_sr: int,
-) -> np.ndarray:
-    """Cheap mono resample for CER cache (eval-only, not product path)."""
-    if src_sr == dst_sr or audio.size == 0:
-        return audio.astype(np.float32, copy=False)
-    n_out = max(1, int(round(audio.size * float(dst_sr) / float(src_sr))))
-    x_old = np.linspace(0.0, 1.0, num=audio.size, endpoint=False)
-    x_new = np.linspace(0.0, 1.0, num=n_out, endpoint=False)
-    return np.interp(x_new, x_old, audio).astype(np.float32)
 
 
 # Back-compat names (scripts / tests import them from here).

@@ -25,37 +25,16 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import wave
+import sys
 from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
+from sherpa_embed_asr.audio_io import read_wav, write_wav  # noqa: E402
+
 DEFAULT_REGEX = r"^(?:(speaker\d+)_[ab]_(cn|en)|([a-z]+))[-_]"
-
-
-def _read_wav(path: Path) -> tuple[np.ndarray, int]:
-    with wave.open(str(path), "rb") as wf:
-        sr = wf.getframerate()
-        ch = wf.getnchannels()
-        sw = wf.getsampwidth()
-        raw = wf.readframes(wf.getnframes())
-    if sw != 2:
-        raise ValueError(f"{path}: expected 16-bit PCM")
-    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-    if ch > 1:
-        pcm = pcm.reshape(-1, ch).mean(axis=1)
-    return pcm, int(sr)
-
-
-def _write_wav(path: Path, pcm: np.ndarray, sample_rate: int) -> None:
-    data = (np.clip(pcm, -1.0, 1.0) * 32767.0).astype(np.int16)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(data.tobytes())
 
 
 def _speaker_of(name: str, regex: re.Pattern[str]) -> str | None:
@@ -190,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
         spk = _speaker_of(path.name, regex)
         if spk is None:
             continue
-        pcm, sr = _read_wav(path)
+        pcm, sr = read_wav(path)
         if sr != args.sample_rate:
             continue
         clips[spk].extend(_split(_trim(pcm, sr), sr, args.max_turn_sec))
@@ -214,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     name = args.name or f"real_voice_{len(names)}spk_s{args.seed}"
     wav_path = args.out_dir / f"{name}.wav"
-    _write_wav(wav_path, pcm, args.sample_rate)
+    write_wav(wav_path, pcm, args.sample_rate)
     rttm = "".join(
         f"SPEAKER {name} 1 {t0:.3f} {t1 - t0:.3f} <NA> <NA> {spk} <NA> <NA>\n"
         for t0, t1, spk in turns

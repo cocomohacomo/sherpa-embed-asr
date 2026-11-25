@@ -23,6 +23,9 @@ from pathlib import Path
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "python"))
+from sherpa_embed_asr.audio_io import resample_linear, write_wav  # noqa: E402
+
 SR_OUT = 16000
 JVNV_SPK = {"F1", "F2", "M1", "M2"}
 SPK_RE = re.compile(r"(jvs\d{3})", re.IGNORECASE)
@@ -35,10 +38,7 @@ def _resample_24k_to_16k(x: np.ndarray) -> np.ndarray:
     try:
         from scipy.signal import resample_poly
     except ImportError:  # pragma: no cover
-        n = int(round(len(x) * SR_OUT / 24000))
-        t = np.linspace(0.0, 1.0, n, endpoint=False)
-        src = np.linspace(0.0, 1.0, len(x), endpoint=False)
-        return np.interp(t, src, x).astype(np.float32)
+        return resample_linear(x, 24000, SR_OUT, grid="fraction")
     return resample_poly(x, 2, 3).astype(np.float32)
 
 
@@ -55,17 +55,6 @@ def _read_pcm16(blob: bytes) -> tuple[np.ndarray, int]:
     if ch > 1:
         pcm = pcm.reshape(-1, ch).mean(axis=1)
     return pcm, sr
-
-
-def _write_pcm16(path: Path, pcm: np.ndarray, sr: int = SR_OUT) -> None:
-    """Write mono float32 as 16-bit PCM WAV."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    clipped = np.clip(pcm, -1.0, 1.0)
-    with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(sr)
-        w.writeframes((clipped * 32767.0).astype("<i2").tobytes())
 
 
 def download_zip(dest: Path) -> Path:
@@ -121,7 +110,7 @@ def layout_from_zip(
                     src = np.linspace(0.0, 1.0, len(pcm), endpoint=False)
                     pcm = np.interp(t, src, pcm).astype(np.float32)
                 stem = Path(name.replace("\\", "/")).stem
-                _write_pcm16(out_dir / spk / f"{stem}.wav", pcm)
+                write_wav(out_dir / spk / f"{stem}.wav", pcm, SR_OUT)
                 counts[spk] += 1
     return dict(counts)
 

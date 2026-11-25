@@ -5,12 +5,17 @@ WAV / W64 / RF64 / AIFF, FLAC, MP3, Ogg Vorbis, CAF; M4A / AAC / WMA on
 Windows; ``asr_audio_decode_*``, no LGPL / GPL decoder), :func:`read_audio`
 (mono), :func:`read_wav` (stdlib ``wave``, integer PCM WAV, when the native
 library is not there). Writing: :func:`write_wav` (16-bit PCM, stdlib).
+Resampling: :func:`resample` (polyphase, else linear), :func:`resample_linear`
+(plain linear on a named grid) and :class:`Resampler` (streaming, anti-aliased;
+also ``sherpa_embed_asr.api.Resampler``). Scripts and the bench app use these
+instead of their own copies.
 """
 
 from __future__ import annotations
 
 import wave
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 
@@ -137,11 +142,82 @@ def resample(pcm: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
         return resample_poly(pcm.astype(np.float64), dst_sr // g, src_sr // g).astype(np.float32)
     except ImportError:
         pass
-    duration = pcm.size / float(src_sr)
+    return resample_linear(pcm, src_sr, dst_sr)
+
+
+def resample_linear(pcm: np.ndarray, src_sr: int, dst_sr: int, *, grid: str = "time") -> np.ndarray:
+    """Plain linear-interpolation resample (no low-pass). ``grid`` picks where the
+    output samples fall, kept per caller so their outputs stay as they were:
+
+    * ``"time"``: sample ``i`` at ``i / dst_sr`` seconds (:func:`resample` without scipy);
+    * ``"ends"``: first and last input samples kept, evenly spaced between
+      (live capture blocks);
+    * ``"fraction"``: input and output both spread over ``[0, 1)`` (CER eval cache).
+    """
+    x = np.asarray(pcm)
+    if grid == "ends":
+        if src_sr == dst_sr or x.size == 0:
+            return x.astype(np.float32)
+        n = int(round(x.size * dst_sr / src_sr))
+        pos = np.linspace(0, x.size - 1, n)
+        return np.interp(pos, np.arange(x.size), x).astype(np.float32)
+    if grid == "fraction":
+        if src_sr == dst_sr or x.size == 0:
+            return x.astype(np.float32, copy=False)
+        n_out = max(1, int(round(x.size * float(dst_sr) / float(src_sr))))
+        x_old = np.linspace(0.0, 1.0, num=x.size, endpoint=False)
+        x_new = np.linspace(0.0, 1.0, num=n_out, endpoint=False)
+        return np.interp(x_new, x_old, x).astype(np.float32)
+    if grid != "time":
+        raise ValueError(f"unknown resample grid {grid!r}")
+    x = np.asarray(x, dtype=np.float32).reshape(-1)
+    if src_sr == dst_sr or x.size == 0:
+        return x
+    duration = x.size / float(src_sr)
     n_out = max(1, int(round(duration * dst_sr)))
-    x_old = np.arange(pcm.size, dtype=np.float64) / float(src_sr)
+    x_old = np.arange(x.size, dtype=np.float64) / float(src_sr)
     x_new = np.arange(n_out, dtype=np.float64) / float(dst_sr)
-    return np.interp(x_new, x_old, pcm).astype(np.float32)
+    return np.interp(x_new, x_old, x).astype(np.float32)
+
+
+class Resampler:
+    """Streaming resampler to 16 kHz: anti-alias low-pass (windowed sinc) and
+    linear interpolation, with state carried between chunks so a stream cut
+    into any chunk sizes gives the same samples (no clicks at chunk joins)."""
+
+    def __init__(self, src_rate: int, dst_rate: int = SAMPLE_RATE) -> None:
+        if src_rate <= 0 or dst_rate <= 0:
+            raise ValueError(f"invalid sample rates {src_rate} -> {dst_rate}")
+        self.src_rate, self.dst_rate = int(src_rate), int(dst_rate)
+        self._step = self.src_rate / self.dst_rate
+        self._pos = 0.0
+        self._last = np.zeros(0, dtype=np.float32)
+        self._h: Optional[np.ndarray] = None
+        if self.src_rate > self.dst_rate:
+            fc = 0.45 * self.dst_rate / self.src_rate  # cycles per input sample
+            n = 2 * int(np.ceil(4.0 / fc)) + 1
+            k = np.arange(n) - (n - 1) / 2.0
+            h = 2.0 * fc * np.sinc(2.0 * fc * k) * np.hamming(n)
+            self._h = (h / h.sum()).astype(np.float32)
+            self._hist = np.zeros(n - 1, dtype=np.float32)
+
+    def __call__(self, x: np.ndarray) -> np.ndarray:
+        x = np.asarray(x, dtype=np.float32).reshape(-1)
+        if self.src_rate == self.dst_rate:
+            return x
+        if self._h is not None:
+            buf = np.concatenate([self._hist, x])
+            self._hist = buf[len(buf) - (len(self._h) - 1):]
+            x = np.convolve(buf, self._h, mode="valid").astype(np.float32)
+        data = np.concatenate([self._last, x])
+        if data.size == 0:
+            return data
+        last = data.size - 1
+        ts = np.arange(self._pos, last + 1e-9, self._step) if self._pos <= last else np.zeros(0)
+        out = np.interp(ts, np.arange(data.size), data).astype(np.float32)
+        self._pos = self._pos + len(ts) * self._step - last
+        self._last = data[-1:]
+        return out
 
 
 def read_wav_mono(path: str | Path, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
@@ -155,13 +231,17 @@ def write_wav(path: str | Path, audio: np.ndarray, sample_rate: int = SAMPLE_RAT
 
     ``exact``: the conversion other WAV writers use (``floor(x * 32768)``, what a
     16-bit reader maps back to the same float), for caches compared with older
-    runs; the default keeps this function's earlier ``x * 32767`` truncation."""
-    pcm = np.asarray(audio, dtype=np.float32)
+    runs; the default keeps this function's earlier ``x * 32767`` truncation.
+    Missing parent folders are created."""
+    pcm = np.asarray(audio)
+    if exact or pcm.dtype != np.float64:  # plain float64 is scaled as given (as the fixture scripts did)
+        pcm = pcm.astype(np.float32, copy=False)
     channels = 1 if pcm.ndim == 1 else int(pcm.shape[1])
     if exact:
         ints = np.clip(np.floor(pcm.astype(np.float64) * 32768.0), -32768, 32767).astype("<i2")
     else:
         ints = (np.clip(pcm, -1.0, 1.0) * 32767.0).astype("<i2")
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
     with wave.open(str(path), "wb") as wf:
         wf.setnchannels(channels)
         wf.setsampwidth(2)

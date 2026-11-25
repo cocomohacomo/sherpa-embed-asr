@@ -2409,18 +2409,13 @@ def _load_16k(path: Path):  # noqa: ANN202
 
 
 def write_wav(path: Path, pcm) -> None:  # noqa: ANN001
-    import wave
-
+    """16 kHz 16-bit WAV, written to a temp file and moved into place."""
     import numpy as np
 
-    x = np.asarray(pcm, dtype=np.float32)
-    channels = 1 if x.ndim == 1 else int(x.shape[1])
+    from sherpa_embed_asr import audio_io
+
     tmp = path.with_suffix(".tmp")
-    with wave.open(str(tmp), "wb") as w:
-        w.setnchannels(channels)
-        w.setsampwidth(2)
-        w.setframerate(16000)
-        w.writeframes((np.clip(x, -1.0, 1.0) * 32767).astype("<i2").tobytes())
+    audio_io.write_wav(tmp, np.asarray(pcm, dtype=np.float32), 16000)
     os.replace(tmp, path)
 
 

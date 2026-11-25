@@ -45,6 +45,8 @@ from typing import Any, Callable, Iterable, Iterator, Optional, Union
 
 import numpy as np
 
+from .audio_io import Resampler  # noqa: F401  (public: sherpa_embed_asr.api.Resampler)
+
 SAMPLE_RATE = 16000
 
 AudioLike = Union[np.ndarray, bytes, bytearray, memoryview, "list[float]"]
@@ -185,46 +187,6 @@ def _scale_int(x: np.ndarray, dtype: np.dtype) -> np.ndarray:
         return np.asarray(x, dtype=np.float32)
     full = float(1 << (8 * dt.itemsize - 1))
     return (np.asarray(x, dtype=np.float64) / full).astype(np.float32)
-
-
-class Resampler:
-    """Streaming resampler to 16 kHz: anti-alias low-pass (windowed sinc) and
-    linear interpolation, with state carried between chunks so a stream cut
-    into any chunk sizes gives the same samples (no clicks at chunk joins)."""
-
-    def __init__(self, src_rate: int, dst_rate: int = SAMPLE_RATE) -> None:
-        if src_rate <= 0 or dst_rate <= 0:
-            raise ValueError(f"invalid sample rates {src_rate} -> {dst_rate}")
-        self.src_rate, self.dst_rate = int(src_rate), int(dst_rate)
-        self._step = self.src_rate / self.dst_rate
-        self._pos = 0.0
-        self._last = np.zeros(0, dtype=np.float32)
-        self._h: Optional[np.ndarray] = None
-        if self.src_rate > self.dst_rate:
-            fc = 0.45 * self.dst_rate / self.src_rate  # cycles per input sample
-            n = 2 * int(np.ceil(4.0 / fc)) + 1
-            k = np.arange(n) - (n - 1) / 2.0
-            h = 2.0 * fc * np.sinc(2.0 * fc * k) * np.hamming(n)
-            self._h = (h / h.sum()).astype(np.float32)
-            self._hist = np.zeros(n - 1, dtype=np.float32)
-
-    def __call__(self, x: np.ndarray) -> np.ndarray:
-        x = np.asarray(x, dtype=np.float32).reshape(-1)
-        if self.src_rate == self.dst_rate:
-            return x
-        if self._h is not None:
-            buf = np.concatenate([self._hist, x])
-            self._hist = buf[len(buf) - (len(self._h) - 1):]
-            x = np.convolve(buf, self._h, mode="valid").astype(np.float32)
-        data = np.concatenate([self._last, x])
-        if data.size == 0:
-            return data
-        last = data.size - 1
-        ts = np.arange(self._pos, last + 1e-9, self._step) if self._pos <= last else np.zeros(0)
-        out = np.interp(ts, np.arange(data.size), data).astype(np.float32)
-        self._pos = self._pos + len(ts) * self._step - last
-        self._last = data[-1:]
-        return out
 
 
 def load_audio(source: Source, sample_rate: Optional[int] = None) -> np.ndarray:

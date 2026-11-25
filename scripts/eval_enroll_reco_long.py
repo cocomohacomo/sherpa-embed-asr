@@ -12,7 +12,6 @@ import os
 import random
 import sys
 import time
-import wave
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
@@ -25,7 +24,7 @@ if OED_ROOT.is_dir() and str(OED_ROOT) not in sys.path:
     sys.path.insert(0, str(OED_ROOT))
 sys.path.insert(0, str(REPO / "python"))
 
-from sherpa_embed_asr.audio_io import read_wav, resample  # noqa: E402
+from sherpa_embed_asr.audio_io import read_wav, resample, write_wav  # noqa: E402
 from sherpa_embed_asr.cer import character_error_ops, normalize_for_cer  # noqa: E402
 from sherpa_embed_asr.der import parse_rttm  # noqa: E402
 from sherpa_embed_asr.der_eval import collect_hyp_turns  # noqa: E402
@@ -137,11 +136,7 @@ def build_split(seed: int = 17) -> dict[str, Any]:
     x = np.concatenate(pcm_parts)
     OUT_MEET.mkdir(parents=True, exist_ok=True)
     wav = OUT_MEET / "meet_long.wav"
-    with wave.open(str(wav), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(SR)
-        w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
+    write_wav(wav, x, SR)
     with open(OUT_MEET / "meet_long.rttm", "w", encoding="utf-8") as fh:
         for tr in turns:
             fh.write(

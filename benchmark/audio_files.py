@@ -76,10 +76,12 @@ def _to_16k(pcm: np.ndarray, sr: int, anti_alias: bool) -> np.ndarray:
     if int(sr) == _TARGET_SR:
         return pcm
     if anti_alias:
-        from sherpa_embed_asr.api import Resampler
+        from sherpa_embed_asr.audio_io import Resampler
 
         return Resampler(int(sr), _TARGET_SR)(pcm)
-    return _resample_mono(pcm, int(sr), _TARGET_SR)
+    from sherpa_embed_asr.audio_io import resample
+
+    return resample(pcm, int(sr), _TARGET_SR)
 
 
 def load_audio_mono_16k(path: Path | str) -> tuple[np.ndarray, dict[str, Any]]:
@@ -174,10 +176,3 @@ def _read_wav_pcm(path: Path) -> tuple[np.ndarray, int, int, str]:
         channels = int(wf.getnchannels())
     pcm, sr = read_wav(path)
     return pcm, int(sr), channels, "WAV"
-
-
-def _resample_mono(pcm: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
-    """Polyphase (scipy) or linear resample (sherpa_embed_asr.audio_io)."""
-    from sherpa_embed_asr.audio_io import resample
-
-    return resample(pcm, src_sr, dst_sr)

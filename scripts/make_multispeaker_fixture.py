@@ -18,35 +18,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import wave
+import sys
 from pathlib import Path
 
 import numpy as np
 
-
-def _read_wav(path: Path) -> tuple[np.ndarray, int]:
-    with wave.open(str(path), "rb") as wf:
-        sr = wf.getframerate()
-        ch = wf.getnchannels()
-        sw = wf.getsampwidth()
-        raw = wf.readframes(wf.getnframes())
-    if sw != 2:
-        raise ValueError(f"{path}: expected 16-bit PCM")
-    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-    if ch > 1:
-        pcm = pcm.reshape(-1, ch).mean(axis=1)
-    return pcm, int(sr)
-
-
-def _write_wav(path: Path, pcm: np.ndarray, sample_rate: int) -> None:
-    clipped = np.clip(pcm, -1.0, 1.0)
-    data = (clipped * 32767.0).astype(np.int16)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(data.tobytes())
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
+from sherpa_embed_asr.audio_io import read_wav, write_wav  # noqa: E402
 
 
 def _pitch_shift(pcm: np.ndarray, ratio: float) -> np.ndarray:
@@ -74,7 +52,7 @@ def build_fixture(
     repeats: int = 1,
     out_json: Path | None = None,
 ) -> dict:
-    pcm, sr = _read_wav(source)
+    pcm, sr = read_wav(source)
     if pcm.size < sr * 1.5:
         raise ValueError(f"source too short for 2-speaker synth: {source}")
 
@@ -112,7 +90,7 @@ def build_fixture(
             turns.append((t, t + dur, spk))
         t += dur
 
-    _write_wav(out_wav, out, sr)
+    write_wav(out_wav, out, sr)
     file_id = out_wav.stem
     lines = [
         f"SPEAKER {file_id} 1 {t0:.3f} {t1 - t0:.3f} "

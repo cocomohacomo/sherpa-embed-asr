@@ -22,6 +22,7 @@ from typing import Callable, Iterator, Optional
 
 import numpy as np
 
+from .audio_io import resample_linear
 from .errors import CaptureError
 
 Opener = Callable[[], Iterator[np.ndarray]]
@@ -157,17 +158,9 @@ def sounddevice_opener(
                     yield None  # type: ignore[misc] — stall tick
                     continue
                 mono = block.mean(axis=1) if block.ndim > 1 else block
-                yield _resample(mono, native, sample_rate)
+                yield resample_linear(mono, native, sample_rate, grid="ends")
         finally:
             stream.stop()
             stream.close()
 
     return _open
-
-
-def _resample(x: np.ndarray, src: int, dst: int) -> np.ndarray:
-    if src == dst or x.size == 0:
-        return x.astype(np.float32)
-    n = int(round(x.size * dst / src))
-    pos = np.linspace(0, x.size - 1, n)
-    return np.interp(pos, np.arange(x.size), x).astype(np.float32)
