@@ -4,6 +4,7 @@
  *        scripts/train_char_ngram.py CharNgram).
  */
 #include "sherpa_embed_asr/ngram_scorer.hpp"
+#include "file_io.hpp"
 #include "path_util.hpp"
 
 #include <algorithm>
@@ -59,12 +60,8 @@ float NgramScorer::Table::Find(uint32_t key, float* second) const {
 }
 
 bool NgramScorer::Load(const std::string& path, std::string* err) {
-  std::ifstream in(FsPath(path), std::ios::binary);
-  if (!in) {
-    if (err) *err = "cannot open " + path;
-    return false;
-  }
-  std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::string data;
+  if (!ReadModelFile(path, &data, err)) return false;
   bytes_ = data.size();
   if (data.size() < 8 || data.compare(0, 8, "SBNGRAM1") != 0) {
     if (err) *err = "not an SBNGRAM1 file: " + path;

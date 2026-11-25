@@ -55,6 +55,8 @@ class LogLinearPunct {
 
   /** "PUNCTLL1" (log-linear) or "PUNCTGR1" (BiGRU, docs/PUNCT_NN.md). */
   bool Load(const std::string& path, std::string* error);
+  /** The model file's bytes (PUNCTLL1 / PUNCTGR1) read by the caller; @p name for messages. */
+  bool LoadBytes(const std::string& data, const std::string& name, std::string* error);
   /** BiGRU model: its tuned decision parameters (thresholds, pause weights). */
   bool IsGru() const { return gru_.H > 0; }
   void ApplyGruParams(LogLinearPunctParams* p) const;
@@ -113,6 +115,7 @@ class LogLinearPunct {
     double params[7] = {0};
   } gru_;
   bool LoadGru(const std::string& path, std::string* error);
+  bool LoadGruBytes(const std::string& data, const std::string& path, std::string* error);
   /** fw/bw hidden states [n * H]; bw only when @p backward. */
   void GruRun(const std::u32string& s, std::vector<float>* fw, std::vector<float>* bw, bool backward) const;
 };

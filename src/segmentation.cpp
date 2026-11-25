@@ -3,6 +3,7 @@
  * @brief NumPy-equivalent pyannote segmentation-3.0 forward pass.
  */
 #include "sherpa_embed_asr/segmentation.hpp"
+#include "file_io.hpp"
 #include "path_util.hpp"
 
 #include <algorithm>
@@ -203,14 +204,9 @@ int32_t PowersetSingle(int32_t c) { return (c >= 1 && c <= 3) ? c - 1 : -1; }
 bool ReadOnnxInitializers(const std::string& path,
                           std::vector<std::pair<std::string, Tensor>>* out,
                           std::string* error) {
-  std::ifstream ifs(FsPath(path), std::ios::binary);
-  if (!ifs) {
-    if (error) *error = "cannot open " + path;
-    return false;
-  }
-  std::vector<uint8_t> buf((std::istreambuf_iterator<char>(ifs)),
-                           std::istreambuf_iterator<char>());
-  const uint8_t* p = buf.data();
+  std::string buf;
+  if (!ReadModelFile(path, &buf, error)) return false;
+  const uint8_t* p = reinterpret_cast<const uint8_t*>(buf.data());
   const bool ok = ForFields(p, p + buf.size(), [&](int num, int wire, uint64_t,
                                                    const uint8_t* q, size_t len) {
     if (num != 7 || wire != 2) return; /* ModelProto.graph */

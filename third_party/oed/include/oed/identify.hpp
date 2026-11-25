@@ -57,6 +57,11 @@ class Identifier {
  public:
   bool Load(const std::string& path, std::string* err = nullptr) {
     std::ifstream f(path, std::ios::binary);
+    return Load(f, err);
+  }
+  /* the OEDBNDL1 bytes from any stream (a host reads the file its own way:
+   * wide paths on Windows) */
+  bool Load(std::istream& f, std::string* err = nullptr) {
     char magic[8];
     if (!f.read(magic, 8) || std::memcmp(magic, "OEDBNDL1", 8) != 0) return Fail(err, "bad magic");
     uint32_t dim = 0, n = 0;
@@ -156,8 +161,8 @@ class Identifier {
   }
 
  private:
-  template <class T> static bool Rd(std::ifstream& f, T* v) { return bool(f.read(reinterpret_cast<char*>(v), sizeof(T))); }
-  static bool RdStr(std::ifstream& f, std::string* s) {
+  template <class T> static bool Rd(std::istream& f, T* v) { return bool(f.read(reinterpret_cast<char*>(v), sizeof(T))); }
+  static bool RdStr(std::istream& f, std::string* s) {
     uint32_t len = 0;
     if (!Rd(f, &len) || len > (1u << 20)) return false;
     s->assign(len, '\0');

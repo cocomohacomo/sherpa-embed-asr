@@ -4,6 +4,7 @@
  *        scripts/export_seibunka_ranker.py RankerNumpy.
  */
 #include "sherpa_embed_asr/seibunka_ranker.hpp"
+#include "file_io.hpp"
 #include "path_util.hpp"
 
 #include <algorithm>
@@ -45,12 +46,8 @@ constexpr int32_t kPad = 0, kSep = 1, kUnk = 2;
 }  // namespace
 
 bool SeibunkaRanker::Load(const std::string& path, std::string* err) {
-  std::ifstream in(FsPath(path), std::ios::binary);
-  if (!in) {
-    if (err) *err = "cannot open " + path;
-    return false;
-  }
-  const std::string d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::string d;
+  if (!ReadModelFile(path, &d, err)) return false;
   size_t off = 8;
   auto get = [&](void* dst, size_t n) {
     if (off + n > d.size()) return false;

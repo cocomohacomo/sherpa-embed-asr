@@ -118,6 +118,14 @@ Python: `sherpa_embed_asr.storage.write_sealed(path, data, key_dir, passphrase)`
 （利用者フォルダの端末鍵）。以前の平文の保存はそのまま開け、次の保存で封印される。▶ の再生用には、開くときに
 アプリの一時フォルダ（本人だけ、終了時に削除）へ平文の WAV を作る。
 
+## モデル・辞書・設定の読み込み
+
+モデル（句読点・正文化の n-gram と順位付け・話者の区切り）、かな漢字辞書、用語辞書、トークン表、設定 JSON、
+声紋の較正・バンドルは、すべて `ReadModelFile`（`src/file_io.cpp`）で丸ごと読む。UTF-8 のパス（Windows は
+ワイド文字）、上限 1 GB、エラーは「`<パス>: not found`」などの同じ形。以前は 13 か所が個別に `ifstream` で開いており、
+声紋の較正（`voiceprint_calibration`）とバンドル（`voiceprint_bundle`、oed の読み込み）は Windows で日本語を含むパスを
+開けなかった。句読点モデルは種類の判定と本体で 2 回開いていたのを 1 回にした。
+
 ## その他の書き込み
 
 - 監査ログ（`audit_log`）: 確定の文字を含むので、本人だけが読める権限で開く（`OpenPrivateFile`、Windows はワイド文字のパス）。

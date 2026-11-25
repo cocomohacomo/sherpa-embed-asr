@@ -8,7 +8,9 @@
 #include "oed/identify.hpp"
 
 #include <cstdint>
-#include <fstream>
+#include <sstream>
+
+#include "file_io.hpp"
 
 namespace sherpa_embed_asr {
 
@@ -18,8 +20,14 @@ bool LoadVoiceprintBundle(const std::string& path, VoiceprintBundle* out,
     if (err) *err = "null bundle";
     return false;
   }
+  /* read once, the library's way (wide path on Windows; oed's own reader took a narrow one) */
+  std::string data;
+  if (!ReadModelFile(path, &data, err)) return false;
   oed::Identifier id;
-  if (!id.Load(path, err)) return false;
+  {
+    std::istringstream in(data, std::ios::binary);
+    if (!id.Load(in, err)) return false;
+  }
   out->model_id = id.ModelId();
   out->speakers.clear();
   for (const auto& s : id.Speakers()) {
@@ -31,7 +39,7 @@ bool LoadVoiceprintBundle(const std::string& path, VoiceprintBundle* out,
     out->speakers.push_back(std::move(p));
   }
   /* Identifier keeps beta/policy private; re-read the OEDBNDL1 header. */
-  std::ifstream f(path, std::ios::binary);
+  std::istringstream f(data, std::ios::binary);
   char magic[8];
   uint32_t dim = 0, n = 0;
   if (!f.read(magic, 8) || !f.read(reinterpret_cast<char*>(&dim), 4) ||

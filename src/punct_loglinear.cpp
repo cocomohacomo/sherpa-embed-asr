@@ -6,6 +6,7 @@
  * python reference; python/tests/test_phase18_punct.py checks parity.
  */
 #include "sherpa_embed_asr/punct_loglinear.hpp"
+#include "file_io.hpp"
 #include "path_util.hpp"
 
 #include <algorithm>
@@ -372,8 +373,12 @@ void LogLinearPunct::ApplyGruParams(LogLinearPunctParams* p) const {
 }
 
 bool LogLinearPunct::LoadGru(const std::string& path, std::string* error) {
-  std::ifstream in(FsPath(path), std::ios::binary);
-  std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::string data;
+  if (!ReadModelFile(path, &data, error)) return false;
+  return LoadGruBytes(data, path, error);
+}
+
+bool LogLinearPunct::LoadGruBytes(const std::string& data, const std::string& path, std::string* error) {
   size_t off = 8;
   auto get = [&](void* dst, size_t bytes) {
     if (off + bytes > data.size()) return false;
@@ -419,12 +424,14 @@ bool LogLinearPunct::LoadGru(const std::string& path, std::string* error) {
 }
 
 bool LogLinearPunct::Load(const std::string& path, std::string* error) {
-  {
-    std::ifstream probe(FsPath(path), std::ios::binary);
-    char m[8] = {0};
-    if (probe && probe.read(m, 8) && std::memcmp(m, "PUNCTGR1", 8) == 0) return LoadGru(path, error);
-  }
-  std::ifstream in(FsPath(path), std::ios::binary);
+  std::string data;
+  if (!ReadModelFile(path, &data, error)) return false;
+  return LoadBytes(data, path, error);
+}
+
+bool LogLinearPunct::LoadBytes(const std::string& data, const std::string& path, std::string* error) {
+  if (data.compare(0, 8, "PUNCTGR1") == 0) return LoadGruBytes(data, path, error);
+  std::istringstream in(data, std::ios::binary);
   char magic[8] = {0};
   uint32_t b = 0;
   if (!in || !in.read(magic, 8) || std::memcmp(magic, "PUNCTLL1", 8) != 0 ||

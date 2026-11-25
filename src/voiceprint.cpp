@@ -4,6 +4,7 @@
  *        clusterer (python IdentifyingSpeakerClusterer).
  */
 #include "sherpa_embed_asr/voiceprint.hpp"
+#include "file_io.hpp"
 #include "text_format.hpp"
 
 #include "oed/labeling.hpp"
@@ -45,13 +46,11 @@ bool AnyNonZero(const std::vector<float>& v) {
 std::string JsonNum(double x) { return FormatGeneral(x, 6); } /* NaN -> null */
 
 bool LoadBetaJson(const std::string& path, double beta[4], std::string* err) {
-  std::ifstream in(path, std::ios::binary);
-  if (!in) {
-    if (err) *err = "calibration not found: " + path;
+  std::string t, rerr;
+  if (!ReadModelFile(path, &t, &rerr)) { /* wide path on Windows (was a narrow one) */
+    if (err) *err = "calibration not found: " + rerr;
     return false;
   }
-  std::string t((std::istreambuf_iterator<char>(in)),
-                std::istreambuf_iterator<char>());
   const auto p = t.find("\"beta\"");
   if (p == std::string::npos) {
     if (err) *err = "calibration has no beta";

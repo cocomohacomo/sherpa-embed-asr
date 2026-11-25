@@ -4,6 +4,7 @@
  *        (same rules as python AsrHarnessConfig.from_dict).
  */
 #include "sherpa_embed_asr/config.hpp"
+#include "file_io.hpp"
 #include "text_format.hpp"
 #include "path_util.hpp"
 
@@ -120,14 +121,11 @@ std::string NativeOptionName(const std::string& key) {
 
 bool LoadConfigJson(const std::string& path, std::string* native_options,
                     std::map<std::string, std::string>* struct_fields, std::string* error) {
-  std::ifstream in(FsPath(path), std::ios::binary);
-  if (!in) {
-    *error = "config not found: " + path;
+  std::string text, rerr;
+  if (!ReadModelFile(path, &text, &rerr)) {
+    *error = "config not found: " + rerr;
     return false;
   }
-  std::stringstream ss;
-  ss << in.rdbuf();
-  std::string text = ss.str();
   if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF) text = text.substr(3); /* BOM */
   json::JsonValue root;
   std::string err;

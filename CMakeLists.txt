@@ -281,11 +281,11 @@ enable_testing()
 add_test(NAME unit_tests COMMAND sherpa_embed_asr_unit_tests)
 # The engine loads the full and the pruned kana-kanji table identically (pack_distro, docs/DOWNSIZING.md §6).
 add_executable(kana_kanji_check apps/kana_kanji_check.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp
-  src/seibunka_ranker.cpp src/textpost.cpp src/punct_loglinear.cpp)
+  src/seibunka_ranker.cpp src/textpost.cpp src/punct_loglinear.cpp src/file_io.cpp)
 target_include_directories(kana_kanji_check PRIVATE src include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # Punctuate saved finals as the engine does (scripts/eval_punct_replay.py, docs/POSTPROCESS.md).
 add_executable(punct_replay apps/punct_replay.cpp src/punct_tidy.cpp src/turns.cpp src/punct_loglinear.cpp src/textpost.cpp src/seibunka.cpp
-  src/ngram_scorer.cpp src/term_graph.cpp src/seibunka_ranker.cpp)
+  src/ngram_scorer.cpp src/term_graph.cpp src/seibunka_ranker.cpp src/file_io.cpp)
 target_include_directories(punct_replay PRIVATE src include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 if(SHERPA_EMBED_ASR_BUILD_APPS)

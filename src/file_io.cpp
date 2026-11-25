@@ -92,6 +92,14 @@ int ReadFileBytes(const std::string& path, uint64_t max_bytes, std::string* out,
   return 1;
 }
 
+bool ReadModelFile(const std::string& path, std::string* out, std::string* err, uint64_t max_bytes) {
+  std::string why;
+  const int r = ReadFileBytes(path, max_bytes, out, &why);
+  if (r == 1) return true;
+  if (err) *err = r == 0 ? path + ": not found" : why;
+  return false;
+}
+
 bool EnsureDirectory(const std::string& dir, std::string* err) {
   if (dir.empty()) return true;
   std::error_code ec;

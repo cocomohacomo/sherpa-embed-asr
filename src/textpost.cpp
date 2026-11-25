@@ -5,6 +5,7 @@
  * Mirrors python/sherpa_embed_asr/textpost.py exactly (tests compare them).
  */
 #include "sherpa_embed_asr/textpost.hpp"
+#include "file_io.hpp"
 #include "text_format.hpp"
 #include "path_util.hpp"
 #include "sherpa_embed_asr/json_lite.hpp"
@@ -123,7 +124,9 @@ int32_t EditDistance(const std::u32string& a, const std::u32string& b, int32_t l
 
 std::unordered_set<char32_t> LoadTokenChars(const std::string& tokens_path) {
   std::unordered_set<char32_t> out;
-  std::ifstream in(FsPath(tokens_path), std::ios::binary);
+  std::string data, err;
+  if (!ReadModelFile(tokens_path, &data, &err)) return out;
+  std::istringstream in(std::move(data), std::ios::binary);
   std::string line;
   while (std::getline(in, line)) {
     while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
@@ -229,14 +232,8 @@ double HotwordLengthFactor(size_t n) {
 }
 
 bool TermDictionaryNative::Load(const std::string& path, std::string* error) {
-  std::ifstream in(FsPath(path), std::ios::binary);
-  if (!in) {
-    *error = path + ": cannot open";
-    return false;
-  }
-  std::stringstream ss;
-  ss << in.rdbuf();
-  std::string body = ss.str();
+  std::string body;
+  if (!ReadModelFile(path, &body, error)) return false;
   std::string fmt = "auto";
   const size_t dot = path.find_last_of('.');
   if (dot != std::string::npos) {

@@ -5,6 +5,9 @@
  *        prototype it ports).
  */
 #include "sherpa_embed_asr/seibunka.hpp"
+#include "file_io.hpp"
+
+#include <sstream>
 #include "text_format.hpp"
 #include "path_util.hpp"
 
@@ -116,8 +119,9 @@ std::vector<KanaKanjiDict::Entry> KanaKanjiDict::ParseLine(const std::u32string&
 }
 
 bool KanaKanjiDict::Load(const std::string& path) {
-  std::ifstream in(FsPath(path), std::ios::binary);
-  if (!in) return false;
+  std::string data, err;
+  if (!ReadModelFile(path, &data, &err)) return false;
+  std::istringstream in(std::move(data), std::ios::binary);
   blob_.clear();
   readings_.clear();
   entries_.clear();
@@ -204,8 +208,9 @@ const KanaKanjiDict::Reading* KanaKanjiDict::FindReading(const std::string& utf8
 }
 
 size_t KanaKanjiDict::LoadKeep(const std::string& path) {
-  std::ifstream in(FsPath(path), std::ios::binary);
-  if (!in) return 0;
+  std::string data, err;
+  if (!ReadModelFile(path, &data, &err)) return 0;
+  std::istringstream in(std::move(data), std::ios::binary);
   size_t dropped = 0;
   std::string line;
   while (std::getline(in, line)) {

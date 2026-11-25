@@ -41,6 +41,7 @@
 #include "byte_io.hpp"
 #include "session_audio.hpp"
 #include "user_dir.hpp"
+#include "file_io.hpp"
 #include "sherpa_embed_asr/speaker_book.hpp"
 #include "sherpa_embed_asr/transcript.hpp"
 
@@ -219,6 +220,24 @@ static void TestSealedArchive() {
         fs::perms::none);
   CHECK((fs::status(dir / "keys").permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
 #endif
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+
+/* model / dictionary files: one reader (UTF-8 path, size cap, one error style) */
+static void TestReadModelFile() {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::u8path(u8"sea_読み込み_" + std::to_string(std::rand()));
+  fs::create_directories(dir);
+  const std::string path = (dir / fs::u8path(u8"辞書.tsv")).u8string();
+  {
+    std::ofstream w(fs::u8path(path), std::ios::binary);
+    w << "あ\tい\n";
+  }
+  std::string data, err;
+  CHECK(ReadModelFile(path, &data, &err) && data == "あ\tい\n");
+  CHECK(!ReadModelFile(path, &data, &err, 3) && err.find("too large") != std::string::npos);
+  CHECK(!ReadModelFile(path + ".none", &data, &err) && err.find("not found") != std::string::npos);
   std::error_code ec;
   fs::remove_all(dir, ec);
 }
@@ -975,6 +994,7 @@ int main() {
   TestSecureStore();
   TestSealedArchive();
   TestUserDir();
+  TestReadModelFile();
   TestByteIo();
   TestSessionAudio();
   TestTranscriptAndBookBytes();

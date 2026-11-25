@@ -3,6 +3,7 @@
  * @brief Turn merger + rule punctuation + backchannel text check.
  */
 #include "sherpa_embed_asr/turns.hpp"
+#include "file_io.hpp"
 #include "text_format.hpp"
 #include "path_util.hpp"
 
@@ -85,21 +86,14 @@ std::vector<float> CharStartTimes(const std::vector<std::string>& tokens,
 }
 
 bool PunctModelNative::Load(const std::string& path, std::string* error) {
-  {
-    std::ifstream probe(FsPath(path), std::ios::binary);
-    char magic[8] = {0};
-    if (probe && probe.read(magic, 8) &&
-        (std::string(magic, 8) == "PUNCTLL1" || std::string(magic, 8) == "PUNCTGR1")) {
-      loaded_ = loglinear_.Load(path, error);
-      loglinear_.ApplyGruParams(&loglinear_params); /* BiGRU: its tuned thresholds */
-      return loaded_;
-    }
+  std::string data;
+  if (!ReadModelFile(path, &data, error)) return false;
+  if (data.compare(0, 8, "PUNCTLL1") == 0 || data.compare(0, 8, "PUNCTGR1") == 0) {
+    loaded_ = loglinear_.LoadBytes(data, path, error); /* read once */
+    loglinear_.ApplyGruParams(&loglinear_params); /* BiGRU: its tuned thresholds */
+    return loaded_;
   }
-  std::ifstream ifs(FsPath(path));
-  if (!ifs) {
-    if (error) *error = "cannot open " + path;
-    return false;
-  }
+  std::istringstream ifs(std::move(data)); /* the TSV table */
   std::string line;
   while (std::getline(ifs, line)) {
     if (line.empty()) continue;

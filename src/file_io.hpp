@@ -16,6 +16,12 @@ namespace sherpa_embed_asr {
 /* 1 read, 0 missing, -1 error (*err). Larger than max_bytes is an error. */
 int ReadFileBytes(const std::string& path, uint64_t max_bytes, std::string* out, std::string* err);
 
+/* A model, dictionary or config file, whole (UTF-8 path, wide on Windows):
+ * false + *err "<path>: not found" / "cannot open" / "too large". */
+constexpr uint64_t kMaxModelFile = 1ull << 30;
+bool ReadModelFile(const std::string& path, std::string* out, std::string* err,
+                   uint64_t max_bytes = kMaxModelFile);
+
 /* <path>.tmp (owner-only), flushed, renamed over <path>; the folder is
  * created (owner-only) when missing. */
 bool WritePrivateFileAtomic(const std::string& path, const std::string& data, std::string* err);
