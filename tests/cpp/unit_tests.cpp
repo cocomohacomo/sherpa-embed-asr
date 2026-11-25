@@ -37,7 +37,12 @@
 #include "sherpa_embed_asr/text_scorer.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
-#include "settings_pack.hpp"
+#include "archive.hpp"
+#include "byte_io.hpp"
+#include "session_audio.hpp"
+#include "user_dir.hpp"
+#include "sherpa_embed_asr/speaker_book.hpp"
+#include "sherpa_embed_asr/transcript.hpp"
 
 using namespace sherpa_embed_asr;
 
@@ -85,12 +90,24 @@ static void TestSplitEmpty() {
   CHECK(s.size() == 2 && s[0].text.empty() && s[1].text.empty());
 }
 
+static std::string Slurp(const std::string& p) {
+  std::ifstream f(p, std::ios::binary);
+  return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+static bool WriteSettingsPack(const std::string& path, const std::vector<ArchiveEntry>& entries, std::string* err) {
+  return WriteArchive(path, kSettingsMagic, entries, nullptr, err);
+}
+static bool ReadSettingsPack(const std::string& path, std::vector<ArchiveEntry>* entries, std::string* err) {
+  return ReadArchive(path, kSettingsMagic, SealKey{}, 1u << 29, entries, nullptr, err);
+}
+
 static void TestSettingsPackIo() {
   const std::string path = "seaset-unit-test.seaset";
   std::string err;
-  std::vector<SettingsEntry> in = {{"manifest.json", "{}"}, {"hotwords.txt", "term:2"}};
+  std::vector<ArchiveEntry> in = {{"manifest.json", "{}"}, {"hotwords.txt", "term:2"}};
   CHECK(WriteSettingsPack(path, in, &err));
-  std::vector<SettingsEntry> out;
+  std::vector<ArchiveEntry> out;
   CHECK(ReadSettingsPack(path, &out, &err));
   CHECK(out.size() == 2);
   CHECK(out[0].name == "manifest.json" && out[0].data == "{}");
@@ -148,6 +165,159 @@ static void TestSettingsPackIo() {
   CHECK(!WriteSettingsPack(path, {{"a.json", "1"}, {"a.json", "2"}}, &err));
   CHECK(err.find("duplicate") != std::string::npos);
   std::filesystem::remove(path);
+}
+
+
+/* sealed archives: passphrase (portable), device key, wrong key, tamper */
+static void TestSealedArchive() {
+  namespace fs = std::filesystem;
+  if (!SealAvailable()) {
+    std::fprintf(stderr, "sealed archive: no crypto backend, skipped\n");
+    return;
+  }
+  const fs::path dir = fs::path("sea_archive_unit_" + std::to_string(std::rand()));
+  fs::create_directories(dir);
+  const std::string path = (dir / "s.seases").string();
+  const std::vector<ArchiveEntry> in = {{"manifest.json", "{\"k\":\"山田\"}"}, {"audio.pcm16", std::string(5000, 'a')}};
+  std::string err;
+  SealKey pass;
+  pass.passphrase = "correct horse";
+  pass.label = "saved session";
+  CHECK(WriteArchive(path, kSessionMagic, in, &pass, &err));
+  const std::string disk = Slurp(path);
+  CHECK(disk.compare(0, 8, "SEASEC01") == 0);
+  CHECK(disk.find("manifest") == std::string::npos && disk.find("山田") == std::string::npos);
+  CHECK(SealSource(disk, kSealedMagic) == 3);
+  std::vector<ArchiveEntry> out;
+  bool sealed = false;
+  CHECK(ReadArchive(path, kSessionMagic, pass, 1u << 20, &out, &sealed, &err));
+  CHECK(sealed && out.size() == 2 && out[0].data == in[0].data && out[1].data == in[1].data);
+  SealKey wrong = pass;
+  wrong.passphrase = "wrong";
+  CHECK(!ReadArchive(path, kSessionMagic, wrong, 1u << 20, &out, nullptr, &err));
+  CHECK(err.find("passphrase") != std::string::npos);
+  CHECK(!ReadArchive(path, kSessionMagic, SealKey{}, 1u << 20, &out, nullptr, &err));
+  CHECK(err.find("passphrase") != std::string::npos);
+  /* another kind of archive inside: refused after opening */
+  CHECK(!ReadArchive(path, kSettingsMagic, pass, 1u << 20, &out, nullptr, &err));
+  CHECK(err.find("SEASET01") != std::string::npos);
+  {
+    std::string bad = disk;
+    bad[bad.size() / 2] = static_cast<char>(bad[bad.size() / 2] ^ 1);
+    std::ofstream w(path, std::ios::binary | std::ios::trunc);
+    w.write(bad.data(), static_cast<std::streamsize>(bad.size()));
+  }
+  CHECK(!ReadArchive(path, kSessionMagic, pass, 1u << 20, &out, nullptr, &err));
+  /* device key (DPAPI on Windows; a key file elsewhere, made on first use) */
+  const SealKey dev = ArchiveKey(dir.string(), "", "settings pack");
+  CHECK(WriteArchive(path, kSettingsMagic, in, &dev, &err));
+  CHECK(ReadArchive(path, kSettingsMagic, dev, 1u << 20, &out, &sealed, &err));
+  CHECK(sealed && out.size() == 2);
+#ifndef _WIN32
+  CHECK(fs::exists(DeviceKeyFile(dir.string())));
+  CHECK((fs::status(DeviceKeyFile(dir.string())).permissions() & (fs::perms::group_all | fs::perms::others_all)) ==
+        fs::perms::none);
+  CHECK((fs::status(dir / "keys").permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+#endif
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+}
+
+static void TestUserDir() {
+  CHECK(UserDir("/x/y") == "/x/y");
+  CHECK(!UserDir("").empty());
+  CHECK(UserDir("").find("sherpa-embed-asr") != std::string::npos ||
+        std::getenv("SHERPA_EMBED_ASR_USER_DIR") != nullptr);
+  CHECK(UserPath("/base", "") == "");
+#ifndef _WIN32
+  CHECK(UserPath("/base", "/abs/f.seases") == "/abs/f.seases");
+  CHECK(UserPath("/base", "sessions/a.seases") == "/base/sessions/a.seases");
+  CHECK(DeviceKeyFile("/base") == "/base/keys/device.key");
+#endif
+}
+
+static void TestByteIo() {
+  ByteWriter w;
+  w.U8(7);
+  w.I32(-5);
+  w.F64(1.25);
+  w.Str("あい");
+  w.F32s({1.f, 2.f});
+  ByteReader r(w.bytes());
+  CHECK(r.U8() == 7 && r.I32() == -5 && r.F64() == 1.25 && r.Str() == "あい");
+  const auto v = r.F32s();
+  CHECK(v.size() == 2 && v[1] == 2.f && r.done());
+  /* a hostile count fails without allocating */
+  ByteWriter h;
+  h.U64(~0ull);
+  ByteReader hr(h.bytes());
+  CHECK(hr.F64s().empty() && !hr.ok());
+  ByteReader tr(std::string("\x01\x02"));
+  tr.U32();
+  CHECK(!tr.ok());
+}
+
+static void TestSessionAudio() {
+  SessionAudio a(16000);
+  std::vector<float> x(1600, 0.5f);
+  a.Begin(0.0);
+  a.Append(x.data(), 1600);
+  a.Begin(0.1); /* continues */
+  a.Append(x.data(), 1600);
+  a.Begin(2.0); /* a gap: a new span */
+  const float* ch[2] = {x.data(), x.data()};
+  a.AppendMean(ch, 2, 1600);
+  CHECK(std::fabs(a.Seconds() - 0.3) < 1e-9);
+  const std::string bytes = a.SaveBytes();
+  CHECK(bytes.size() < 4 * 1600 * 2 + 200); /* the gap costs nothing */
+  SessionAudio b(16000);
+  std::string err;
+  CHECK(b.LoadBytes(bytes, &err));
+  CHECK(b.SaveBytes() == bytes);
+  CHECK(!b.LoadBytes(bytes.substr(0, bytes.size() - 1), &err));
+  const std::string wav = "sea_session_unit.wav";
+  CHECK(b.WriteWav(wav, &err));
+  const std::string disk = Slurp(wav);
+  CHECK(disk.compare(0, 4, "RIFF") == 0 && disk.size() == 44 + static_cast<size_t>(2.1 * 16000) * 2);
+  std::remove(wav.c_str());
+  b.Clear(true);
+  b.Append(x.data(), 10);
+  SessionAudio c(16000);
+  CHECK(c.LoadBytes(b.SaveBytes(), &err));
+  CHECK(std::fabs(c.Seconds() - 10.0 / 16000) < 1e-9);
+}
+
+static void TestTranscriptAndBookBytes() {
+  TranscriptNative t;
+  TranscriptSegmentNative s;
+  s.start = 1.0;
+  s.end = 2.5;
+  s.text = "こんにちは";
+  s.normalized = "今日は";
+  s.has_normalized = true;
+  s.speaker_live = "spk_1";
+  s.chars = {{"こ", 1.1}, {"ん", 1.2}};
+  s.backchannel = true;
+  t.AddFinal(s);
+  t.SetRelabel({{1.0, 2.5, "spk_1", "spk_2"}});
+  const std::string bytes = t.SaveBytes();
+  TranscriptNative u;
+  std::string err;
+  CHECK(u.LoadBytes(bytes, &err));
+  std::string a, b;
+  CHECK(t.Export("json", &a) && u.Export("json", &b) && a == b);
+  CHECK(u.SaveBytes() == bytes);
+  CHECK(!u.LoadBytes(bytes + "x", &err) && u.size() == 1);
+
+  SpeakerBook book;
+  book.Merge("spk_3", "spk_1");
+  book.SetName("spk_1", "山田");
+  book.Pin(SpeakerBook::PieceKey(1.0, 2.0), "spk_1", SpeakerBook::Source::kUser);
+  SpeakerBook back;
+  CHECK(back.LoadBytes(book.SaveBytes()));
+  CHECK(back.Resolve("spk_3") == "spk_1" && back.Name("spk_1") == "山田");
+  CHECK(back.Pinned(SpeakerBook::PieceKey(1.0, 2.0), SpeakerBook::Source::kUser) != nullptr);
+  CHECK(!back.LoadBytes("xx") && back.Name("spk_1") == "山田");
 }
 
 static void TestEmbedCache() {
@@ -596,11 +766,6 @@ static void TestCrosstalkAlignment() {
   CHECK(err < 1e-6);
 }
 
-static std::string Slurp(const std::string& p) {
-  std::ifstream f(p, std::ios::binary);
-  return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-}
-
 static void TestSecureStore() {
   namespace fs = std::filesystem;
   using namespace sherpa_embed_asr;
@@ -808,6 +973,11 @@ int main() {
   TestRealFft();
   TestAuxIva();
   TestSecureStore();
+  TestSealedArchive();
+  TestUserDir();
+  TestByteIo();
+  TestSessionAudio();
+  TestTranscriptAndBookBytes();
   TestConditioningSplit();
   TestTermsFromEdit();
   TestLearnTerms();

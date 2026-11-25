@@ -156,6 +156,8 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `voiceprint.create_store` | voiceprint_create_store | voiceprint_create_store | `true` |
 | `voiceprint.encrypt` | — | voiceprint_encrypt | `true` |
 | `voiceprint.key_file` | — | voiceprint_key_file | `""` |
+| `storage.user_dir` | — | user_dir | `""` |
+| `storage.session_audio` | — | session_audio | `false` |
 | `polish_level` | polish_level | AsrConfig.polish_level | `off` |
 | `emit_partials` | emit_partials | emit_partials | `true` |
 | `early_commit_sec` | early_commit_sec | early_commit_sec | `8.0` |

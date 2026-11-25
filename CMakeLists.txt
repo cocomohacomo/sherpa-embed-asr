@@ -92,12 +92,16 @@ add_library(sherpa_embed_asr_core OBJECT
   src/diarization.cpp
   src/diarization_turncut.cpp
   src/diarization_relabel.cpp
+  src/diarization_state.cpp
   src/speaker_book.cpp
   src/diarization_segment.cpp
   src/campplus_trunk.cpp
   src/voiceprint.cpp
   src/voiceprint_bundle.cpp
   src/secure_store.cpp
+  src/secure_blob.cpp
+  src/file_io.cpp
+  src/user_dir.cpp
   src/aux_iva.cpp
   src/fft.cpp
   src/segmentation.cpp
@@ -111,7 +115,9 @@ add_library(sherpa_embed_asr_core OBJECT
   src/transcript.cpp
   src/install_root.cpp
   src/settings_pack.cpp
-  src/settings_pack_io.cpp
+  src/archive.cpp
+  src/session_archive.cpp
+  src/session_audio.cpp
   src/engine_settings.cpp
   src/seibunka.cpp
   src/ngram_scorer.cpp
@@ -261,7 +267,7 @@ endif()
 # Model-free C++ unit tests (smoke CI; ctest).
 # Internal functions are not exported from the DLL: compile them in.
 add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/asr_model.cpp src/term_learner.cpp src/punct_tidy.cpp src/homophone.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
-  src/secure_store.cpp src/aux_iva.cpp src/fft.cpp src/settings_pack_io.cpp third_party/oed/src/store.cpp)
+  src/secure_store.cpp src/secure_blob.cpp src/file_io.cpp src/user_dir.cpp src/aux_iva.cpp src/fft.cpp src/archive.cpp src/session_audio.cpp src/speaker_book.cpp src/transcript.cpp third_party/oed/src/store.cpp)
 target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include third_party/oed/include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if(OpenSSL_FOUND)
   target_link_libraries(sherpa_embed_asr_unit_tests PRIVATE OpenSSL::Crypto)

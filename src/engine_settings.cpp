@@ -12,9 +12,9 @@
 
 namespace sherpa_embed_asr {
 
-bool Engine::ExportSettingsPack(const std::string& path, int32_t flags) {
+bool Engine::ExportSettingsPack(const std::string& path, int32_t flags, const std::string& passphrase) {
   std::string err;
-  if (!ExportSettings(this, path, flags, &err)) {
+  if (!ExportSettings(this, UserPath(path), flags, passphrase, &err)) {
     SetLastError(err.empty() ? "export_settings failed" : err);
     return false;
   }
@@ -22,9 +22,9 @@ bool Engine::ExportSettingsPack(const std::string& path, int32_t flags) {
   return true;
 }
 
-bool Engine::ImportSettingsPack(const std::string& path, int32_t flags) {
+bool Engine::ImportSettingsPack(const std::string& path, int32_t flags, const std::string& passphrase) {
   std::string err;
-  if (!ImportSettings(this, path, flags, &err)) {
+  if (!ImportSettings(this, UserPath(path), flags, passphrase, &err)) {
     SetLastError(err.empty() ? "import_settings failed" : err);
     return false;
   }

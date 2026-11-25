@@ -276,6 +276,18 @@ def load_library(path: Path) -> ctypes.CDLL:
             if hasattr(lib, name):  # SEASET01 settings pack (docs/SETTINGS_PACK.md)
                 getattr(lib, name).argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
                 getattr(lib, name).restype = ctypes.c_int
+        # storage with a passphrase / saved sessions (docs/STORAGE.md)
+        for name in ("asr_engine_export_settings_ex", "asr_engine_import_settings_ex",
+                     "asr_engine_export_session", "asr_engine_import_session"):
+            if hasattr(lib, name):
+                getattr(lib, name).argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32, ctypes.c_char_p]
+                getattr(lib, name).restype = ctypes.c_int
+        if hasattr(lib, "asr_engine_save_session_audio"):
+            lib.asr_engine_save_session_audio.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+            lib.asr_engine_save_session_audio.restype = ctypes.c_int
+        if hasattr(lib, "asr_user_dir"):
+            lib.asr_user_dir.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
+            lib.asr_user_dir.restype = ctypes.c_int
         lib.asr_engine_voiceprint_profiles.argtypes = [
             ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32,
         ]
@@ -318,6 +330,20 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_dictionary_apply.restype = ctypes.c_int
         _LIBS[key] = lib
         return lib
+
+
+def native_user_dir(configured: str = "", lib: Optional[ctypes.CDLL] = None) -> str:
+    """The user data folder as the C++ library resolves it (sherpa_embed_asr.storage otherwise)."""
+    fn = getattr(lib, "asr_user_dir", None) if lib is not None else None
+    if fn is None:
+        from .storage import user_dir
+
+        return str(user_dir(configured or None))
+    arg = configured.encode("utf-8") if configured else None
+    n = fn(arg, None, 0)
+    buf = ctypes.create_string_buffer(max(1, n + 1))
+    fn(arg, buf, len(buf))
+    return buf.value.decode("utf-8")
 
 
 def _option_value(value: Any) -> str:
@@ -1081,23 +1107,63 @@ class NativeStreamingAsr:
         self._check(self._lib.asr_engine_voiceprint_delete(self._handle, str(speaker_id).encode("utf-8")),
                     "voiceprint_delete")
 
-    def export_settings(self, path: str | os.PathLike, flags: int = 0) -> None:
+    # ---- storage (docs/STORAGE.md) -------------------------------------
+    # A relative path is under the user data folder (option user_dir, env
+    # SHERPA_EMBED_ASR_USER_DIR, else the platform's). A passphrase seals the
+    # file so that it opens anywhere with it; without one, files that are
+    # sealed open only for this user on this machine.
+
+    def export_settings(self, path: str | os.PathLike, flags: int = 0, passphrase: str | None = None) -> None:
         """Write the SEASET01 settings pack (dictionary, live terms, homophone picks,
-        speaker names, voiceprints, options; ``flags`` 0 = all; docs/SETTINGS_PACK.md)."""
-        self._settings_pack("asr_engine_export_settings", path, flags)
+        speaker names, voiceprints, options; ``flags`` 0 = all; docs/SETTINGS_PACK.md).
+        Sealed when it holds voiceprints or ``passphrase`` is given."""
+        self._storage("asr_engine_export_settings", path, flags, passphrase)
 
-    def import_settings(self, path: str | os.PathLike, flags: int = 0) -> None:
+    def import_settings(self, path: str | os.PathLike, flags: int = 0, passphrase: str | None = None) -> None:
         """Apply a SEASET01 settings pack to this engine (everything is validated first)."""
-        self._settings_pack("asr_engine_import_settings", path, flags)
+        self._storage("asr_engine_import_settings", path, flags, passphrase)
 
-    def _settings_pack(self, name: str, path: str | os.PathLike, flags: int) -> None:
+    def export_session(self, path: str | os.PathLike, flags: int = 0, passphrase: str | None = None) -> None:
+        """Save the transcription so far (SEASES01: transcript, speakers with their voice
+        features, recorded audio with ``session_audio``, text settings); always sealed."""
+        self._storage("asr_engine_export_session", path, flags, passphrase)
+
+    def import_session(self, path: str | os.PathLike, flags: int = 0, passphrase: str | None = None) -> None:
+        """Replace this engine's session with a saved one (no stream open); the next audio continues it."""
+        self._storage("asr_engine_import_session", path, flags, passphrase)
+
+    def save_session_audio(self, path: str | os.PathLike) -> None:
+        """The recorded session audio (``session_audio``) as one 16 kHz mono WAV."""
+        fn = self._storage_fn("asr_engine_save_session_audio")
+        self._check(fn(self._handle, os.fspath(path).encode("utf-8")), "save_session_audio")
+
+    def user_dir(self) -> str:
+        """The user data folder this engine resolves relative paths under."""
+        configured = ""
+        for part in getattr(self, "_native_options", "").split(";"):
+            key, _, value = part.partition("=")
+            if key.strip() == "user_dir":
+                configured = value.strip()
+        return native_user_dir(configured, getattr(self, "_lib", None))
+
+    def _storage_fn(self, name: str):
         if self._handle is None:
             raise RuntimeError("engine is closed")
         fn = getattr(self._lib, name, None)
         if fn is None:
             raise RuntimeError(f"{name}: the native library is too old")
+        return fn
+
+    def _storage(self, name: str, path: str | os.PathLike, flags: int, passphrase: str | None) -> None:
         # the library takes UTF-8 paths on every platform (FsPath)
-        self._check(fn(self._handle, os.fspath(path).encode("utf-8"), int(flags)), name.replace("asr_engine_", ""))
+        dest = os.fspath(path).encode("utf-8")
+        if name.endswith("_settings") and passphrase is None and not hasattr(self._lib, name + "_ex"):
+            fn = self._storage_fn(name)  # an older library: no passphrase
+            self._check(fn(self._handle, dest, int(flags)), name.replace("asr_engine_", ""))
+            return
+        fn = self._storage_fn(name + "_ex" if name.endswith("_settings") else name)
+        secret = None if passphrase is None else str(passphrase).encode("utf-8")
+        self._check(fn(self._handle, dest, int(flags), secret), name.replace("asr_engine_", ""))
 
     def voiceprint_profiles(self) -> list[dict[str, Any]]:
         if self._handle is None:

@@ -4,6 +4,8 @@
  */
 #include "sherpa_embed_asr/speaker_book.hpp"
 
+#include "byte_io.hpp"
+
 #include <cmath>
 
 #include "sherpa_embed_asr/diarization.hpp"
@@ -77,6 +79,66 @@ void SpeakerBook::ApplyUser(std::vector<RelabelSegment>* rows) const {
     const std::string* p = Pinned(PieceKey(r.t0, r.t1), Source::kUser);
     r.to = Resolve(p ? *p : r.to);
   }
+}
+
+}  // namespace sherpa_embed_asr
+
+/* ---- saved sessions ---------------------------------------------------- */
+namespace sherpa_embed_asr {
+namespace {
+
+void PutMap(ByteWriter* w, const std::map<std::string, std::string>& m) {
+  w->U64(m.size());
+  for (const auto& kv : m) {
+    w->Str(kv.first);
+    w->Str(kv.second);
+  }
+}
+void PutPins(ByteWriter* w, const std::map<SpeakerBook::Key, std::string>& m) {
+  w->U64(m.size());
+  for (const auto& kv : m) {
+    w->I64(kv.first.first);
+    w->I64(kv.first.second);
+    w->Str(kv.second);
+  }
+}
+bool GetMap(ByteReader* r, std::map<std::string, std::string>* m) {
+  const uint64_t n = r->Count(16);
+  for (uint64_t i = 0; i < n && r->ok(); ++i) {
+    std::string k = r->Str();
+    (*m)[k] = r->Str();
+  }
+  return r->ok();
+}
+bool GetPins(ByteReader* r, std::map<SpeakerBook::Key, std::string>* m) {
+  const uint64_t n = r->Count(24);
+  for (uint64_t i = 0; i < n && r->ok(); ++i) {
+    const int64_t a = r->I64();
+    const int64_t b = r->I64();
+    (*m)[{a, b}] = r->Str();
+  }
+  return r->ok();
+}
+
+}  // namespace
+
+std::string SpeakerBook::SaveBytes() const {
+  ByteWriter w;
+  PutMap(&w, merged_);
+  PutMap(&w, names_);
+  PutPins(&w, user_);
+  PutPins(&w, voiceprint_);
+  return std::move(w.bytes());
+}
+
+bool SpeakerBook::LoadBytes(const std::string& bytes) {
+  ByteReader r(bytes);
+  SpeakerBook b;
+  if (!GetMap(&r, &b.merged_) || !GetMap(&r, &b.names_) || !GetPins(&r, &b.user_) ||
+      !GetPins(&r, &b.voiceprint_) || !r.done())
+    return false;
+  *this = std::move(b);
+  return true;
 }
 
 }  // namespace sherpa_embed_asr

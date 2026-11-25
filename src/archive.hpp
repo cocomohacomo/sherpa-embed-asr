@@ -1,0 +1,52 @@
+/**
+ * @file archive.hpp
+ * @brief The library's one container for user data files (docs/STORAGE.md):
+ *        named entries under an 8-byte magic, plain or sealed. Internal.
+ *
+ *   plain:  magic[8] | version u32 | n u32 | n x (name_len u16 | name | len u64 | data)
+ *   sealed: the plain bytes sealed as SEASEC01 (secure_blob.hpp): with a
+ *           passphrase (opens anywhere) or the device key (this user / machine).
+ * SEASET01 = settings pack, SEASES01 = saved session. Readers take both forms;
+ * hostile lengths are rejected before any allocation.
+ */
+#ifndef SHERPA_EMBED_ASR_ARCHIVE_HPP_
+#define SHERPA_EMBED_ASR_ARCHIVE_HPP_
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "secure_blob.hpp"
+
+namespace sherpa_embed_asr {
+
+struct ArchiveEntry {
+  std::string name; /* 1..64 bytes, no control characters or slashes */
+  std::string data;
+};
+
+extern const char kSettingsMagic[8]; /* SEASET01 */
+extern const char kSessionMagic[8];  /* SEASES01 */
+extern const char kSealedMagic[8];   /* SEASEC01 */
+
+bool EncodeArchive(const char magic[8], const std::vector<ArchiveEntry>& entries, std::string* out,
+                   std::string* err);
+bool DecodeArchive(const char magic[8], const std::string& bytes, std::vector<ArchiveEntry>* entries,
+                   std::string* err);
+
+/* seal == nullptr: plain. The file is written owner-only and atomically. */
+bool WriteArchive(const std::string& path, const char magic[8], const std::vector<ArchiveEntry>& entries,
+                  const SealKey* seal, std::string* err);
+/* key opens a sealed file (unused for a plain one); *sealed = it was sealed */
+bool ReadArchive(const std::string& path, const char magic[8], const SealKey& key, uint64_t max_bytes,
+                 std::vector<ArchiveEntry>* entries, bool* sealed, std::string* err);
+
+/* the key of a user-data archive: the passphrase when given, else the device
+ * key (Windows: DPAPI; elsewhere <user dir>/keys/device.key, made on first use) */
+SealKey ArchiveKey(const std::string& user_dir, const std::string& passphrase, const char* label);
+
+const ArchiveEntry* FindEntry(const std::vector<ArchiveEntry>& entries, const char* name);
+
+}  // namespace sherpa_embed_asr
+
+#endif /* SHERPA_EMBED_ASR_ARCHIVE_HPP_ */

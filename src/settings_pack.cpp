@@ -4,7 +4,8 @@
  *
  * Import validates every requested entry before it changes the engine, so a
  * bad dictionary or a voiceprint the engine cannot hold does not leave the
- * other components half-applied.
+ * other components half-applied. The file is the archive of archive.hpp:
+ * sealed when it holds voiceprints or a passphrase is given (docs/STORAGE.md).
  */
 #include "settings_pack.hpp"
 
@@ -18,6 +19,8 @@
 
 namespace sherpa_embed_asr {
 namespace {
+
+constexpr uint64_t kMaxPack = 512ull << 20; /* text + at most one voiceprint store (oed caps it at 256 MB) */
 
 bool Fail(std::string* err, const std::string& m) {
   if (err) *err = m;
@@ -56,12 +59,6 @@ std::string OptionsJson(const std::map<std::string, std::string>& dump) {
   return o + "}";
 }
 
-const SettingsEntry* Find(const std::vector<SettingsEntry>& es, const char* name) {
-  for (const auto& e : es)
-    if (e.name == name) return &e;
-  return nullptr;
-}
-
 bool JsonArray(const std::string& text, std::string* err) {
   using json::JsonReader;
   using json::JsonValue;
@@ -88,81 +85,66 @@ bool JsonObject(const std::string& text, std::string* err) {
 
 }  // namespace
 
-bool ExportSettings(Engine* engine, const std::string& path, int32_t flags, std::string* err) {
-  if (!engine || path.empty()) return Fail(err, "engine/path required");
-  if (!engine->Ready()) return Fail(err, "engine not ready");
-  if (flags == 0) flags = kSettingsAll;
-  std::vector<SettingsEntry> entries;
-  std::vector<std::string> comps;
-  const auto now = std::chrono::duration_cast<std::chrono::seconds>(
-                       std::chrono::system_clock::now().time_since_epoch())
-                       .count();
+std::string JsonStringArray(const std::vector<std::string>& items) {
+  std::string o = "[";
+  for (size_t i = 0; i < items.size(); ++i) o += (i ? "," : "") + LlmJsonStr(items[i]);
+  return o + "]";
+}
 
+bool CollectSettings(Engine* engine, int32_t flags, std::vector<ArchiveEntry>* entries,
+                     std::vector<std::string>* comps, std::string* err) {
   if (flags & kSettingsOptions) {
-    entries.push_back({"options.json", OptionsJson(engine->OptionsDump())});
-    comps.push_back("options");
+    entries->push_back({"options.json", OptionsJson(engine->OptionsDump())});
+    comps->push_back("options");
   }
   if ((flags & kSettingsDictionary) && engine->DictionaryJson().size() > 2) {
-    entries.push_back({"dictionary.json", engine->DictionaryJson()});
-    comps.push_back("dictionary");
+    entries->push_back({"dictionary.json", engine->DictionaryJson()});
+    comps->push_back("dictionary");
   }
   if (flags & kSettingsHotwords) {
     const std::string hw = engine->HotwordsText();
     if (!hw.empty()) {
-      entries.push_back({"hotwords.txt", hw});
-      comps.push_back("hotwords");
+      entries->push_back({"hotwords.txt", hw});
+      comps->push_back("hotwords");
     }
   }
   if (flags & kSettingsHomophone) {
     const std::string ev = engine->HomophoneEvidence();
     if (!ev.empty()) {
-      entries.push_back({"homophone_evidence.tsv", ev});
-      comps.push_back("homophone");
+      entries->push_back({"homophone_evidence.tsv", ev});
+      comps->push_back("homophone");
     }
   }
   if (flags & kSettingsSpeakers) {
     const std::string sp = engine->SpeakersJson();
     if (sp.size() > 2) {
-      entries.push_back({"speakers.json", sp});
-      comps.push_back("speakers");
+      entries->push_back({"speakers.json", sp});
+      comps->push_back("speakers");
     }
   }
   if (flags & kSettingsVoiceprints) {
     std::string verr;
     const std::string bytes = engine->ExportVoiceprintBytes(&verr);
     if (!bytes.empty()) {
-      entries.push_back({"voiceprints.oed", bytes});
-      comps.push_back("voiceprints");
+      entries->push_back({"voiceprints.oed", bytes});
+      comps->push_back("voiceprints");
     } else if (!verr.empty() && verr.find("not enabled") == std::string::npos &&
                verr.find("no voiceprint store") == std::string::npos) {
       return Fail(err, verr);
     }
   }
 
-  std::string comps_json = "[";
-  for (size_t i = 0; i < comps.size(); ++i) comps_json += (i ? "," : "") + LlmJsonStr(comps[i]);
-  comps_json += "]";
-  const std::string manifest =
-      "{\"schema\":\"sherpa-embed-asr.settings/1\",\"version\":1,\"library_version\":" +
-      LlmJsonStr(asr_version()) + ",\"created_unix\":" + std::to_string(now) +
-      ",\"components\":" + comps_json + "}";
-  entries.insert(entries.begin(), {"manifest.json", manifest});
-  return WriteSettingsPack(path, entries, err);
+  return true;
 }
 
-bool ImportSettings(Engine* engine, const std::string& path, int32_t flags, std::string* err) {
-  if (!engine || path.empty()) return Fail(err, "engine/path required");
-  if (!engine->Ready()) return Fail(err, "engine not ready");
-  if (flags == 0) flags = kSettingsAll;
-  std::vector<SettingsEntry> entries;
-  if (!ReadSettingsPack(path, &entries, err)) return false;
-
-  const SettingsEntry* dict = (flags & kSettingsDictionary) ? Find(entries, "dictionary.json") : nullptr;
-  const SettingsEntry* hot = (flags & kSettingsHotwords) ? Find(entries, "hotwords.txt") : nullptr;
-  const SettingsEntry* homo = (flags & kSettingsHomophone) ? Find(entries, "homophone_evidence.tsv") : nullptr;
-  const SettingsEntry* spk = (flags & kSettingsSpeakers) ? Find(entries, "speakers.json") : nullptr;
-  const SettingsEntry* vp = (flags & kSettingsVoiceprints) ? Find(entries, "voiceprints.oed") : nullptr;
-  const SettingsEntry* opt = (flags & kSettingsOptions) ? Find(entries, "options.json") : nullptr;
+bool ApplySettings(Engine* engine, const std::vector<ArchiveEntry>& entries, int32_t flags, bool apply,
+                   std::string* warn, std::string* err) {
+  const ArchiveEntry* dict = (flags & kSettingsDictionary) ? FindEntry(entries, "dictionary.json") : nullptr;
+  const ArchiveEntry* hot = (flags & kSettingsHotwords) ? FindEntry(entries, "hotwords.txt") : nullptr;
+  const ArchiveEntry* homo = (flags & kSettingsHomophone) ? FindEntry(entries, "homophone_evidence.tsv") : nullptr;
+  const ArchiveEntry* spk = (flags & kSettingsSpeakers) ? FindEntry(entries, "speakers.json") : nullptr;
+  const ArchiveEntry* vp = (flags & kSettingsVoiceprints) ? FindEntry(entries, "voiceprints.oed") : nullptr;
+  const ArchiveEntry* opt = (flags & kSettingsOptions) ? FindEntry(entries, "options.json") : nullptr;
 
   if (dict) {
     TermDictionaryNative tmp;
@@ -183,6 +165,8 @@ bool ImportSettings(Engine* engine, const std::string& path, int32_t flags, std:
     if (!JsonObject(opt->data, &oerr)) return Fail(err, "options.json: " + oerr);
   }
 
+  if (!apply) return true;
+
   /* Voiceprints first: a disk save that fails rolls the store back and no
    * other component has been touched yet. */
   if (vp) {
@@ -199,17 +183,58 @@ bool ImportSettings(Engine* engine, const std::string& path, int32_t flags, std:
   if (homo) {
     if (engine->ReplaceHomophoneEvidence(homo->data.c_str()) < 0) return Fail(err, engine->LastError());
   }
-  std::string warn;
   if (spk) {
     std::string sw;
     if (!engine->ApplySpeakersJson(spk->data, &sw)) return Fail(err, sw.empty() ? "speakers.json" : sw);
-    AddWarn(&warn, sw);
+    AddWarn(warn, sw);
   }
   if (opt) {
     std::string oerr;
     if (!engine->NoteImportedOptions(opt->data, &oerr)) return Fail(err, oerr.empty() ? "options.json" : oerr);
-    AddWarn(&warn, oerr);
+    AddWarn(warn, oerr);
   }
+  return true;
+}
+
+bool ExportSettings(Engine* engine, const std::string& path, int32_t flags, const std::string& passphrase,
+                    std::string* err) {
+  if (!engine || path.empty()) return Fail(err, "engine/path required");
+  if (!engine->Ready()) return Fail(err, "engine not ready");
+  const int32_t store = flags & (kStorePlain | kStoreSeal);
+  flags &= kSettingsAll;
+  if (flags == 0) flags = kSettingsAll;
+  std::vector<ArchiveEntry> entries;
+  std::vector<std::string> comps;
+  if (!CollectSettings(engine, flags, &entries, &comps, err)) return false;
+  const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                       std::chrono::system_clock::now().time_since_epoch())
+                       .count();
+  const std::string manifest =
+      "{\"schema\":\"sherpa-embed-asr.settings/1\",\"version\":1,\"library_version\":" +
+      LlmJsonStr(asr_version()) + ",\"created_unix\":" + std::to_string(now) +
+      ",\"components\":" + JsonStringArray(comps) + "}";
+  entries.insert(entries.begin(), {"manifest.json", manifest});
+  /* voiceprints are biometric: sealed unless the host asks for plain */
+  const bool has_vp = FindEntry(entries, "voiceprints.oed") != nullptr;
+  const bool seal = !passphrase.empty() || (store & kStoreSeal) || (has_vp && !(store & kStorePlain));
+  if (!seal) return WriteArchive(path, kSettingsMagic, entries, nullptr, err);
+  const SealKey key = ArchiveKey(engine->UserDir(), passphrase, "settings pack");
+  return WriteArchive(path, kSettingsMagic, entries, &key, err);
+}
+
+bool ImportSettings(Engine* engine, const std::string& path, int32_t flags, const std::string& passphrase,
+                    std::string* err) {
+  if (!engine || path.empty()) return Fail(err, "engine/path required");
+  if (!engine->Ready()) return Fail(err, "engine not ready");
+  flags &= kSettingsAll;
+  if (flags == 0) flags = kSettingsAll;
+  std::vector<ArchiveEntry> entries;
+  if (!ReadArchive(path, kSettingsMagic, ArchiveKey(engine->UserDir(), passphrase, "settings pack"), kMaxPack, &entries,
+                   nullptr, err))
+    return false;
+  std::string warn;
+  if (!ApplySettings(engine, entries, flags, false, &warn, err)) return false;
+  if (!ApplySettings(engine, entries, flags, true, &warn, err)) return false;
   engine->SetLastError(warn);
   return true;
 }

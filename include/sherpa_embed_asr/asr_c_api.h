@@ -569,9 +569,30 @@ ASR_API int asr_polish_request(AsrEngine* engine,
                                AsrPolishLevel level,
                                const char* text); /* always -1 */
 
+/* ---- Storage (docs/STORAGE.md) ------------------------------------------
+ * Paths: an absolute path is used as it is; a relative one is under the user
+ * data folder: option user_dir, else env SHERPA_EMBED_ASR_USER_DIR, else
+ * %LOCALAPPDATA%\sherpa-embed-asr (Windows), ~/Library/Application Support/
+ * sherpa-embed-asr (macOS), $XDG_DATA_HOME/sherpa-embed-asr (others).
+ * Sealing: a passphrase (non-NULL, non-empty) makes the file open anywhere
+ * with it (PBKDF2-HMAC-SHA256 + AES-256-GCM); without one the file is sealed
+ * for this user on this machine (DPAPI / <user dir>/keys/device.key).
+ * Every call returns 0 or -1 (last_error; a warning may be left on success). */
+
+/* The user data folder for `user_dir` (NULL / "" = env / platform default).
+ * Returns its full length in bytes (out holds it when shorter than out_len). */
+ASR_API int asr_user_dir(const char* user_dir, char* out, int32_t out_len);
+
+/* How a file is written (or-ed into flags). Default: settings packs are
+ * sealed only when they hold voiceprints, saved sessions always. */
+enum {
+  ASR_STORE_PLAIN = 1 << 16, /* never sealed without a passphrase (the host encrypts) */
+  ASR_STORE_SEAL = 1 << 17   /* sealed even without voiceprints */
+};
+
 /* User settings pack SEASET01 (docs/SETTINGS_PACK.md): dictionary, hotwords,
- * homophone evidence, speakers, voiceprints (plain OEDSTOR2), options dump.
- * flags: ASR_SETTINGS_* bitmask; 0 = all. Returns 0 or -1 (last_error). */
+ * homophone evidence, speakers, voiceprints, options dump.
+ * flags: ASR_SETTINGS_* bitmask (0 = all) | ASR_STORE_*. */
 enum {
   ASR_SETTINGS_OPTIONS = 1,
   ASR_SETTINGS_DICTIONARY = 2,
@@ -583,6 +604,26 @@ enum {
 };
 ASR_API int asr_engine_export_settings(AsrEngine* engine, const char* path, int32_t flags);
 ASR_API int asr_engine_import_settings(AsrEngine* engine, const char* path, int32_t flags);
+ASR_API int asr_engine_export_settings_ex(AsrEngine* engine, const char* path, int32_t flags, const char* passphrase);
+ASR_API int asr_engine_import_settings_ex(AsrEngine* engine, const char* path, int32_t flags, const char* passphrase);
+
+/* Saved session SEASES01: a transcription to go on with later or elsewhere —
+ * the transcript, the session's speakers (voice features, merges, names,
+ * pinned pieces), the recorded audio (option session_audio) and the text
+ * settings. flags: ASR_SESSION_* (0 = all) | ASR_STORE_PLAIN.
+ * Import replaces the engine's session (no stream may be open); the next
+ * stream continues its time axis. The voiceprint store is not in it. */
+enum {
+  ASR_SESSION_TRANSCRIPT = 1,
+  ASR_SESSION_SPEAKERS = 2,
+  ASR_SESSION_AUDIO = 4,
+  ASR_SESSION_SETTINGS = 8,
+  ASR_SESSION_ALL = 15
+};
+ASR_API int asr_engine_export_session(AsrEngine* engine, const char* path, int32_t flags, const char* passphrase);
+ASR_API int asr_engine_import_session(AsrEngine* engine, const char* path, int32_t flags, const char* passphrase);
+/* the recorded session audio as one 16 kHz mono WAV (owner-only, plain) */
+ASR_API int asr_engine_save_session_audio(AsrEngine* engine, const char* path);
 
 #ifdef __cplusplus
 } /* extern "C" */

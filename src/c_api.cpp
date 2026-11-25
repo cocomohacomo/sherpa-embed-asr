@@ -20,6 +20,7 @@
 #include "sherpa_embed_asr/engine.hpp"
 #include "sherpa_embed_asr/install_root.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
+#include "user_dir.hpp"
 
 /* ---- C ABI ------------------------------------------------------------- */
 
@@ -77,6 +78,19 @@ bool RejectInCallback(AsrEngine* engine) {
   engine->core.SetLastError("not allowed from inside the event callback");
   return true;
 }
+
+}  // namespace
+
+namespace {
+/* the storage calls: engine + path, not from the event callback */
+template <typename F>
+int StorageCall(AsrEngine* engine, const char* path, F body) {
+  if (!engine || !path || !*path) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&] { return body() ? 0 : -1; });
+}
+
+std::string Pass(const char* p) { return p ? std::string(p) : std::string(); }
 
 }  // namespace
 
@@ -674,16 +688,40 @@ ASR_API int asr_polish_available(void) { return 0; }
 
 ASR_API int asr_polish_request(AsrEngine*, AsrPolishLevel, const char*) { return -1; }
 
+ASR_API int asr_user_dir(const char* user_dir, char* out, int32_t out_len) {
+  try {
+    return CopyOut(sherpa_embed_asr::UserDir(user_dir ? user_dir : ""), out, out_len);
+  } catch (...) {
+    return -1;
+  }
+}
+
 ASR_API int asr_engine_export_settings(AsrEngine* engine, const char* path, int32_t flags) {
-  if (!engine || !path) return -1;
-  if (RejectInCallback(engine)) return -1;
-  return Guarded(engine, -1, [&] { return engine->core.ExportSettingsPack(path, flags) ? 0 : -1; });
+  return asr_engine_export_settings_ex(engine, path, flags, nullptr);
 }
 
 ASR_API int asr_engine_import_settings(AsrEngine* engine, const char* path, int32_t flags) {
-  if (!engine || !path) return -1;
-  if (RejectInCallback(engine)) return -1;
-  return Guarded(engine, -1, [&] { return engine->core.ImportSettingsPack(path, flags) ? 0 : -1; });
+  return asr_engine_import_settings_ex(engine, path, flags, nullptr);
+}
+
+ASR_API int asr_engine_export_settings_ex(AsrEngine* engine, const char* path, int32_t flags, const char* passphrase) {
+  return StorageCall(engine, path, [&] { return engine->core.ExportSettingsPack(path, flags, Pass(passphrase)); });
+}
+
+ASR_API int asr_engine_import_settings_ex(AsrEngine* engine, const char* path, int32_t flags, const char* passphrase) {
+  return StorageCall(engine, path, [&] { return engine->core.ImportSettingsPack(path, flags, Pass(passphrase)); });
+}
+
+ASR_API int asr_engine_export_session(AsrEngine* engine, const char* path, int32_t flags, const char* passphrase) {
+  return StorageCall(engine, path, [&] { return engine->core.ExportSession(path, flags, Pass(passphrase)); });
+}
+
+ASR_API int asr_engine_import_session(AsrEngine* engine, const char* path, int32_t flags, const char* passphrase) {
+  return StorageCall(engine, path, [&] { return engine->core.ImportSession(path, flags, Pass(passphrase)); });
+}
+
+ASR_API int asr_engine_save_session_audio(AsrEngine* engine, const char* path) {
+  return StorageCall(engine, path, [&] { return engine->core.SaveSessionAudio(path); });
 }
 
 }  /* extern "C" */

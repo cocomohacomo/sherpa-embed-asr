@@ -25,7 +25,8 @@ C++ エンジンが**常に暗号化して**書き、読むときに改ざんを
 | 包んだ鍵の長さ u32 | 包んだ鍵 | ノンス 12 | 平文の長さ u64 | 暗号文 | タグ 16
 ```
 
-平文は従来の OEDSTOR2（形式は変えていない）。
+平文は従来の OEDSTOR2（形式は変えていない）。暗号化の処理は設定パック・保存セッションと共通（`src/secure_blob.cpp`、
+[STORAGE.md](STORAGE.md)）。相対パスの `voiceprint_store` / `voiceprint_key_file` は利用者フォルダ（`user_dir`）の下。
 
 ## 2. 読み込みの扱い
 

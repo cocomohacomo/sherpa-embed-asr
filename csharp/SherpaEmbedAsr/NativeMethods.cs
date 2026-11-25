@@ -305,6 +305,47 @@ internal static class NativeMethods
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
         int flags);
 
+    /// <summary>Storage (docs/STORAGE.md): passphrase-sealed settings packs and saved sessions.
+    /// A null passphrase seals for this user on this machine (where the file is sealed).</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_export_settings_ex(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        int flags,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? passphrase);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_import_settings_ex(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        int flags,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? passphrase);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_export_session(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        int flags,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? passphrase);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_import_session(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        int flags,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? passphrase);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_save_session_audio(
+        AsrEngineHandle engine,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_user_dir(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? userDir,
+        byte[]? output,
+        int outputLength);
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_voiceprint_profiles(
         AsrEngineHandle engine,

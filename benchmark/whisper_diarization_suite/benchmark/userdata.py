@@ -26,10 +26,11 @@ import json
 import os
 import shutil
 import sys
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any
+
+from sherpa_embed_asr.storage import make_private, platform_base_dir, write_private  # noqa: F401
 
 APP_DIR_NAME = "sherpa-embed-asr"
 DATA_DIR_NAME = "userdata"
@@ -40,15 +41,7 @@ SETTINGS_VERSION = 1
 
 
 def _base_dir() -> Path:
-    if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA")
-        if base:
-            return Path(base)
-        return Path.home() / "AppData" / "Local"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support"
-    xdg = os.environ.get("XDG_DATA_HOME", "").strip()
-    return Path(xdg) if xdg else Path.home() / ".local" / "share"
+    return platform_base_dir()
 
 
 def _install_root() -> Path:
@@ -87,29 +80,7 @@ def _adopt_run_folder_data(path: Path) -> None:
                 pass
 
 
-def _private(path: Path, mode: int) -> None:
-    if os.name == "nt":
-        return  # %LOCALAPPDATA% は既定で本人だけが読める
-    try:
-        os.chmod(path, mode)
-    except OSError:
-        pass
-
-
-def write_private(path: Path, data: bytes) -> None:
-    """一時ファイルに書いてから置き換える（途中で落ちても壊れない）。本人だけが読める。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        _private(Path(tmp), 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+_private = make_private  # the library's rule (sherpa_embed_asr.storage)
 
 
 def legacy_voiceprint_store(root: Path) -> Path:

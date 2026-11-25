@@ -86,6 +86,8 @@
     {"key": "voiceprint_create_store", "json": ["voiceprint.create_store"], "native": "voiceprint_create_store", "default": true, "cxx": "voiceprint_create_store", "cxx_type": "bool"},
     {"key": "voiceprint_encrypt", "json": ["voiceprint.encrypt"], "native": "voiceprint_encrypt", "default": true, "python": false, "cxx": "voiceprint_encrypt", "cxx_type": "bool"},
     {"key": "voiceprint_key_file", "json": ["voiceprint.key_file"], "native": "voiceprint_key_file", "default": "", "python": false, "cxx": "voiceprint_key_file", "cxx_type": "string"},
+    {"key": "user_dir", "json": ["storage.user_dir"], "native": "user_dir", "default": "", "python": false, "cxx": "user_dir", "cxx_type": "string"},
+    {"key": "session_audio", "json": ["storage.session_audio"], "native": "session_audio", "default": false, "python": false, "cxx": "session_audio", "cxx_type": "bool"},
     {"key": "polish_level", "json": ["polish_level"], "struct": "polish_level", "default": "off"},
     {"key": "emit_partials", "json": ["emit_partials"], "native": "emit_partials", "default": true, "runtime": true},
     {"key": "early_commit_sec", "json": ["early_commit_sec"], "native": "early_commit_sec", "default": 8.0, "cxx": "early_commit_sec", "cxx_type": "double"},

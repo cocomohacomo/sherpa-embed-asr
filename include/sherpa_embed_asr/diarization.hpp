@@ -414,12 +414,26 @@ class OnlineSpeakerClusterer {
    *  [{"t0","t1","why":"new_voice"|"uncertain","candidates":[{"speaker","score"}]}]. */
   std::string LabelRequestsJson(int32_t k, double min_sec) const;
 
+  /* ---- saved sessions (docs/STORAGE.md) --------------------------------
+   * The session's speakers as bytes: prototypes, the labeled pieces with
+   * their embeddings, merges / names / pinned pieces, the session mean.
+   * LoadState replaces them only when the bytes parse and were made with
+   * the same speaker model (ModelTag); otherwise nothing changes. */
+  std::string SaveState() const;
+  bool LoadState(const std::string& bytes, std::string* err);
+  /** The speaker model the embeddings come from (backend + model files). */
+  std::string ModelTag() const;
+
   /** Merge down to the soft cap now (after deferred creations). */
   void EnforceSoftCapNow() { EnforceSoftCap(); }
   /** Engine flow: merge for the soft cap only after retraction. */
   void SetDeferSoftCap(bool on) { defer_soft_cap_ = on; }
 
  protected:
+  /* a subclass's own session state, after the base's (empty = none);
+   * LoadExtra is called with apply=false to check, then apply=true */
+  virtual std::string SaveExtra() const { return {}; }
+  virtual bool LoadExtra(const std::string& /*extra*/, bool /*apply*/, std::string* /*err*/) { return true; }
   struct Prototype {
     std::string spk_id;
     std::vector<float> centroid;

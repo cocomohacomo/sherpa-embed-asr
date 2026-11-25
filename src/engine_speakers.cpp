@@ -17,6 +17,7 @@ bool Engine::ResetDiarization() {
   if (diarizer_) diarizer_->Reset();
   impl_->channel_speakers.Clear();
   impl_->merger.Clear();
+  impl_->session_audio.Clear(true); /* the transcript's audio goes with it */
   /* continuous_time (B13): a new meeting, called between streams as
    * documented — the next stream starts the session axis at 0 again. Mid
    * stream the times go on (the rest of this stream must not collide with
@@ -211,7 +212,7 @@ bool Engine::SaveVoiceprint(const std::string& path) {
   }
   auto lock = WorkLock();
   std::string err;
-  if (!diarizer_->SaveVoiceprint(path, &err)) {
+  if (!diarizer_->SaveVoiceprint(UserPath(path), &err)) { /* relative: under the user folder */
     SetLastError(err.empty() ? "voiceprint save failed" : err);
     return false;
   }

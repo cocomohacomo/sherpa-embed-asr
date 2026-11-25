@@ -302,10 +302,12 @@ void Engine::OpenStream(int32_t first_samples) {
     time_offset_ = 0.0;
     session_end_ = 0.0;
     restart_axis_ = false;
+    impl_->session_audio.Clear(); /* the new meeting's axis */
   } else {
     time_offset_ = std::max(now - session_epoch_unix_, session_end_);
   }
   stream_open_ = true;
+  if (impl_->opt.session_audio) impl_->session_audio.Begin(time_offset_);
 }
 
 void Engine::StampUnix(AsrEvent* ev, double offset) const {
@@ -487,7 +489,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     VoiceprintOptions vp;
     vp.backend = impl_->opt.diarization_backend;
     vp.bundle = impl_->opt.voiceprint_bundle;
-    vp.store = impl_->opt.voiceprint_store;
+    vp.store = UserPath(impl_->opt.voiceprint_store); /* relative: under the user folder */
     vp.calibration = impl_->opt.voiceprint_calibration;
     vp.policy = impl_->opt.voiceprint_policy.empty() ? "strict"
                                                      : impl_->opt.voiceprint_policy;
@@ -495,7 +497,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     vp.link_unverified = impl_->opt.voiceprint_link_unverified;
     vp.create_store = impl_->opt.voiceprint_create_store;
     vp.encrypt = impl_->opt.voiceprint_encrypt;
-    vp.key_file = impl_->opt.voiceprint_key_file;
+    vp.key_file = UserPath(impl_->opt.voiceprint_key_file);
     vp.promote_min_sec = impl_->opt.voiceprint_promote_min_sec;
     vp.promote_every_sec = impl_->opt.voiceprint_promote_every_sec;
     vp.closed_set = impl_->opt.voiceprint_closed_set;

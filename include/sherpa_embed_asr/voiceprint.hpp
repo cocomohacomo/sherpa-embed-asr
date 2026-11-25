@@ -116,6 +116,8 @@ class IdentifyingClusterer : public OnlineSpeakerClusterer {
   std::string Partner(const std::vector<float>& emb,
                       const std::string& primary) const override;
   void EnforceSoftCap() override;
+  std::string SaveExtra() const override;
+  bool LoadExtra(const std::string& extra, bool apply, std::string* err) override;
 
  private:
   struct Impl;

@@ -263,6 +263,10 @@ struct EngineOptionsNative {
   bool voiceprint_create_store{};
   bool voiceprint_encrypt{true};  /* docs/VOICEPRINT_ENCRYPTION.md */
   std::string voiceprint_key_file{};
+  /* docs/STORAGE.md: the user data folder (relative user-data paths are
+   * under it; "" = env / platform default) and the session audio recording */
+  std::string user_dir{};
+  bool session_audio{};
   float voiceprint_promote_min_sec{};
   float voiceprint_promote_every_sec{};
   bool voiceprint_closed_set{};     /* all participants enrolled: closest enrolled speaker (docs/DIAR_VOICEPRINT_CLOSED.md) */

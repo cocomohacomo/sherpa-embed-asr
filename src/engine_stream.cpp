@@ -297,6 +297,7 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
     return false;
   }
   if (!stream_open_) OpenStream(num_samples);
+  if (impl_->opt.session_audio) impl_->session_audio.Append(samples, num_samples);
   return PushChannel(impl_->Ch(0), samples, num_samples);
 #endif
 }

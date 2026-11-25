@@ -8,6 +8,7 @@
 
 #include "oed/labeling.hpp"
 #include "oed/store.hpp"
+#include "byte_io.hpp"
 #include "secure_store.hpp"
 
 #include <algorithm>
@@ -870,6 +871,88 @@ std::string IdentifyingClusterer::ProfilesJson() const {
   }
   js += "]";
   return js;
+}
+
+}  // namespace sherpa_embed_asr
+
+/* ---- saved sessions (docs/STORAGE.md) ----------------------------------
+ * The identity overlay and the enrolled speakers' use counts. The labeling
+ * session (oed) is not saved: on load its pieces are observed again against
+ * the voiceprint store as it is now (the user's labels went into the store). */
+namespace sherpa_embed_asr {
+
+std::string IdentifyingClusterer::SaveExtra() const {
+  ByteWriter w;
+  w.U32(1);
+  w.U64(enrolled_uses_.size());
+  for (const auto& kv : enrolled_uses_) {
+    w.Str(kv.first);
+    w.I32(kv.second);
+  }
+  w.U64(infos_.size());
+  for (const auto& t : infos_) {
+    const SpeakerIdentity& id = std::get<3>(t);
+    w.F64(std::get<0>(t));
+    w.F64(std::get<1>(t));
+    w.Str(std::get<2>(t));
+    w.Str(id.status);
+    w.Str(id.assignment);
+    w.Str(id.name);
+    w.F64(id.confidence);
+    w.Str(id.candidates_json);
+  }
+  w.F64(last_promote_);
+  return std::move(w.bytes());
+}
+
+bool IdentifyingClusterer::LoadExtra(const std::string& extra, bool apply, std::string* err) {
+  std::map<std::string, int32_t> uses;
+  std::vector<std::tuple<double, double, std::string, SpeakerIdentity>> infos;
+  double last_promote = -1e9;
+  if (!extra.empty()) { /* empty: saved without voiceprints */
+    ByteReader r(extra);
+    if (r.U32() != 1) {
+      if (err) *err = "speakers: unsupported voiceprint state";
+      return false;
+    }
+    const uint64_t nu = r.Count(12);
+    for (uint64_t i = 0; i < nu && r.ok(); ++i) {
+      std::string k = r.Str();
+      uses[k] = r.I32();
+    }
+    const uint64_t ni = r.Count(8 * 8);
+    for (uint64_t i = 0; i < ni && r.ok(); ++i) {
+      const double t0 = r.F64(), t1 = r.F64();
+      std::string spk = r.Str();
+      SpeakerIdentity id;
+      id.status = r.Str();
+      id.assignment = r.Str();
+      id.name = r.Str();
+      id.confidence = r.F64();
+      id.candidates_json = r.Str();
+      infos.emplace_back(t0, t1, std::move(spk), std::move(id));
+    }
+    last_promote = r.F64();
+    if (!r.done()) {
+      if (err) *err = "speakers: damaged voiceprint state";
+      return false;
+    }
+  }
+  if (!apply) return true;
+  enrolled_uses_ = std::move(uses);
+  infos_ = std::move(infos);
+  last_promote_ = last_promote;
+  if (impl_) {
+    impl_->session = std::make_unique<oed::LabelingSession>(&impl_->store, impl_->cfg);
+    try {
+      for (const auto& h : history_)
+        if (!h.emb.empty()) impl_->session->Observe(ToFloat(h.emb), h.t0, h.t1);
+      impl_->session->DrainRevisions(); /* the saved rows already hold the outcome */
+    } catch (const std::exception&) {
+      /* fail-open like AssignEmbedding: the pieces stay, labels need new pieces */
+    }
+  }
+  return true;
 }
 
 }  // namespace sherpa_embed_asr

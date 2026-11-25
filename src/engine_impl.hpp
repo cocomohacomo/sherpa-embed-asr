@@ -22,6 +22,7 @@
 #include "asr_model.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/voiceprint.hpp"
+#include "session_audio.hpp"
 
 #ifndef SHERPA_EMBED_ASR_HAS_SHERPA
 #define SHERPA_EMBED_ASR_HAS_SHERPA 0
@@ -317,6 +318,7 @@ struct Engine::Impl {
     return main_lang;
   }
   mutable std::mutex audio_stats_mu; /* channels' conditioner stats, for StatsSnapshot */
+  SessionAudio session_audio{kSampleRate}; /* option session_audio (docs/STORAGE.md) */
   float rtf_warn = 1.2f;
   SpeakerTurnMergerNative merger;
   PunctModelNative punct;

@@ -52,6 +52,11 @@ class SpeakerBook {
   void ApplyVoiceprint(std::vector<RelabelSegment>* rows) const;
   void ApplyUser(std::vector<RelabelSegment>* rows) const;
 
+  /* saved sessions (docs/STORAGE.md): the book as bytes; Load replaces it
+   * only when the bytes parse */
+  std::string SaveBytes() const;
+  bool LoadBytes(const std::string& bytes);
+
  private:
   std::map<std::string, std::string> merged_;
   std::map<std::string, std::string> names_;

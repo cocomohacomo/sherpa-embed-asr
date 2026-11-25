@@ -185,9 +185,23 @@ class Engine {
   std::string VoiceprintProfilesJson() const;
   int32_t EnrollSpeaker(const float* samples, int32_t n,
                         const char* speaker_id, const char* display_name);
-  /* Settings pack SEASET01 (docs/SETTINGS_PACK.md). */
-  bool ExportSettingsPack(const std::string& path, int32_t flags);
-  bool ImportSettingsPack(const std::string& path, int32_t flags);
+  /* Storage (docs/STORAGE.md). The user data folder (option user_dir, env
+   * SHERPA_EMBED_ASR_USER_DIR, else the platform's); a relative user-data
+   * path (voiceprint store, settings pack, saved session) is under it. */
+  std::string UserDir() const;
+  std::string UserPath(const std::string& path) const;
+  /* Settings pack SEASET01 (docs/SETTINGS_PACK.md); a passphrase seals it portably. */
+  bool ExportSettingsPack(const std::string& path, int32_t flags, const std::string& passphrase = {});
+  bool ImportSettingsPack(const std::string& path, int32_t flags, const std::string& passphrase = {});
+  /* Saved session SEASES01: the transcript so far, the speakers (with their
+   * voice features), the recorded audio (session_audio) and the settings;
+   * sealed (passphrase, else the device key). Import needs no open stream:
+   * the next stream continues the session. flags: ASR_SESSION_*. */
+  bool ExportSession(const std::string& path, int32_t flags, const std::string& passphrase = {});
+  bool ImportSession(const std::string& path, int32_t flags, const std::string& passphrase = {});
+  /* the recorded session audio as one 16 kHz mono WAV on the session axis */
+  bool SaveSessionAudio(const std::string& path);
+  double SessionAudioSeconds() const;
   std::map<std::string, std::string> OptionsDump() const;
   std::string DictionaryJson() const;
   std::string HotwordsText() const;

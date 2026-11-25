@@ -52,6 +52,10 @@ class TranscriptNative {
   std::string SpeakerOf(const TranscriptSegmentNative& s) const;
   /** fmt: json | srt | vtt | txt (text). false for an unknown format. */
   bool Export(const std::string& fmt, std::string* out) const;
+  /** Saved sessions (docs/STORAGE.md): segments + the latest relabel batch.
+   *  LoadBytes replaces them only when the bytes parse. */
+  std::string SaveBytes() const;
+  bool LoadBytes(const std::string& bytes, std::string* err);
   size_t size() const {
     std::lock_guard<std::mutex> lock(mu_);
     return segments_.size();

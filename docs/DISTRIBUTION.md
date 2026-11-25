@@ -43,12 +43,18 @@
   制御文字を落とす実装（話者名・同音異義の JSON）もなくした
 - **TextCore（`asr_text_*`）**: オプションをエンジンと同じ解析・既定値で読む（以前は独自の解析で、空白を含む指定が効かなかった）。
   正文化・同音異義のパラメータはエンジンと同じ関数で作る（`src/text_params.hpp`）
-- **ライブラリの大きさ**（Linux）: 外に出す記号を C ABI（`asr_*` の 72 個）だけにし（Windows の DLL と同じ。
+- **ライブラリの大きさ**（Linux）: 外に出す記号を C ABI（`asr_*` の 78 個）だけにし（Windows の DLL と同じ。
   `cmake/sherpa_embed_asr.map`）、使わない節を落とし、配布物は記号表を外す（`cmake --install --strip`）。
   `libsherpa_embed_asr.so` 2.86 → 2.22 MB、動的再配置 2233 → 1334 件（読み込みが速い）。C++ の内部を呼ぶ開発用ツール
   （`asr_parity_tool` など）はエンジンのオブジェクトを直接リンクする
 - **設定パック SEASET01**（`asr_engine_export_settings` / `asr_engine_import_settings`、[SETTINGS_PACK.md](SETTINGS_PACK.md)）:
   辞書・ライブ用語・同音異義の選択・話者名・声紋・実行時オプションを 1 ファイルで保存・読み戻す
+- **保存の一本化と書き起こし途中データ**（[STORAGE.md](STORAGE.md)）: 設定パック・保存セッション・声紋 DB が同じ容器・暗号化
+  （AES-256-GCM、DPAPI / 端末鍵 / パスフレーズ）・書き込み（本人だけ、一時ファイル→置き換え）を使う。
+  保存セッション `SEASES01`（`asr_engine_export_session` / `import_session`）で書き起こし・話者の声の特徴・音声（`session_audio`）・
+  テキスト設定を保存し、別の PC でも続きから書き起こせる。保存先はオプション `user_dir` で任意に指定でき、相対パスはその下。
+  声紋入りの設定パックは既定で封印（以前は平文の声紋が入っていた）。`asr_user_dir`・`*_settings_ex`（パスフレーズ）・
+  `asr_engine_save_session_audio` を追加
 - **配布パッケージは 3 種類**（`pack_distro.sh --flavor` / `pack_distro.ps1 -Flavor`、[BUILD.md](BUILD.md)）:
   `lib`（最小ライブラリ版、Python なし）・`python`（Python 版）・`bench`（ベンチアプリ同梱版、既定）。Linux x86_64 での大きさ（アーカイブ / 展開後）:
   `lib` 190 MB / 256 MB、`python` 190 MB / 257 MB、`bench` 266 MB / 517 MB（0.19.0 の LLM 同梱版は 405 MB / 721 MB）

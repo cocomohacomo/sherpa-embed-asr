@@ -323,6 +323,7 @@ bool Engine::PushChannelsAs(int mode, const float* const* channels, int32_t n_ch
     return false;
   }
   if (!stream_open_) OpenStream(n);
+  if (impl_->opt.session_audio) impl_->session_audio.AppendMean(channels, n_ch, n);
   if (impl_->iva.Active()) {
     /* array: demix first; the gate then keeps each output to what stands out in it */
     impl_->iva.Push(channels, n, &impl_->iva_out);

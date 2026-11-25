@@ -3,6 +3,7 @@
  * @brief Transcript export (mirrors python/sherpa_embed_asr/transcript.py).
  */
 #include "sherpa_embed_asr/transcript.hpp"
+#include "byte_io.hpp"
 #include "text_format.hpp"
 
 #include <algorithm>
@@ -213,6 +214,80 @@ bool TranscriptNative::Export(const std::string& fmt, std::string* out) const {
   else if (fmt == "vtt") *out = "WEBVTT\n\n" + Cues('.', true);
   else if (fmt == "txt" || fmt == "text") *out = Text();
   else return false;
+  return true;
+}
+
+}  // namespace sherpa_embed_asr
+
+/* ---- saved sessions (docs/STORAGE.md) ---------------------------------- */
+namespace sherpa_embed_asr {
+
+std::string TranscriptNative::SaveBytes() const {
+  std::lock_guard<std::mutex> lock(mu_);
+  ByteWriter w;
+  w.U32(1);
+  w.U64(segments_.size());
+  for (const auto& s : segments_) {
+    w.F64(s.start);
+    w.F64(s.end);
+    w.Str(s.text);
+    w.Str(s.normalized);
+    w.Str(s.speaker_live);
+    w.U8(static_cast<uint8_t>((s.has_normalized ? 1 : 0) | (s.overlapped ? 2 : 0) | (s.backchannel ? 4 : 0)));
+    w.U64(s.chars.size());
+    for (const auto& c : s.chars) {
+      w.Str(c.first);
+      w.F64(c.second);
+    }
+  }
+  w.U64(relabel_.size());
+  for (const auto& r : relabel_) {
+    w.F64(r.t0);
+    w.F64(r.t1);
+    w.Str(r.from);
+    w.Str(r.to);
+  }
+  return std::move(w.bytes());
+}
+
+bool TranscriptNative::LoadBytes(const std::string& bytes, std::string* err) {
+  ByteReader r(bytes);
+  if (r.U32() != 1) {
+    if (err) *err = "transcript: unsupported version";
+    return false;
+  }
+  std::vector<TranscriptSegmentNative> segs(static_cast<size_t>(r.Count(8 * 6 + 1)));
+  for (auto& s : segs) {
+    s.start = r.F64();
+    s.end = r.F64();
+    s.text = r.Str();
+    s.normalized = r.Str();
+    s.speaker_live = r.Str();
+    const uint8_t f = r.U8();
+    s.has_normalized = f & 1;
+    s.overlapped = f & 2;
+    s.backchannel = f & 4;
+    const uint64_t nc = r.Count(16);
+    s.chars.reserve(static_cast<size_t>(nc));
+    for (uint64_t i = 0; i < nc && r.ok(); ++i) {
+      std::string ch = r.Str();
+      s.chars.emplace_back(std::move(ch), r.F64());
+    }
+  }
+  std::vector<RelabelSegment> rel(static_cast<size_t>(r.Count(32)));
+  for (auto& x : rel) {
+    x.t0 = r.F64();
+    x.t1 = r.F64();
+    x.from = r.Str();
+    x.to = r.Str();
+  }
+  if (!r.done()) {
+    if (err) *err = "transcript: damaged";
+    return false;
+  }
+  std::lock_guard<std::mutex> lock(mu_);
+  segments_ = std::move(segs);
+  relabel_ = std::move(rel);
   return true;
 }
 

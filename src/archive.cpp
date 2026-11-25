@@ -1,0 +1,137 @@
+/**
+ * @file archive.cpp
+ * @brief Named-entry container, plain or sealed (archive.hpp).
+ */
+#include "archive.hpp"
+
+#include <cstring>
+#include <unordered_set>
+
+#include "byte_io.hpp"
+#include "file_io.hpp"
+#include "user_dir.hpp"
+
+namespace sherpa_embed_asr {
+
+const char kSettingsMagic[8] = {'S', 'E', 'A', 'S', 'E', 'T', '0', '1'};
+const char kSessionMagic[8] = {'S', 'E', 'A', 'S', 'E', 'S', '0', '1'};
+const char kSealedMagic[8] = {'S', 'E', 'A', 'S', 'E', 'C', '0', '1'};
+
+namespace {
+
+constexpr uint32_t kVersion = 1;
+
+bool Fail(std::string* err, const std::string& m) {
+  if (err) *err = m;
+  return false;
+}
+
+bool EntryNameOk(const std::string& name) {
+  if (name.empty() || name.size() > 64) return false;
+  for (unsigned char c : name)
+    if (c < 0x20 || c == 0x7f || c == '/' || c == '\\') return false;
+  return true;
+}
+
+std::string Kind(const char magic[8]) { return std::string(magic, 8); }
+
+}  // namespace
+
+SealKey ArchiveKey(const std::string& user_dir, const std::string& passphrase, const char* label) {
+  SealKey k;
+  k.passphrase = passphrase;
+  k.key_file = DeviceKeyFile(user_dir);
+  k.label = label ? label : "archive";
+  return k;
+}
+
+const ArchiveEntry* FindEntry(const std::vector<ArchiveEntry>& entries, const char* name) {
+  for (const auto& e : entries)
+    if (e.name == name) return &e;
+  return nullptr;
+}
+
+bool EncodeArchive(const char magic[8], const std::vector<ArchiveEntry>& entries, std::string* out,
+                   std::string* err) {
+  if (entries.size() > 0xffffffffu) return Fail(err, "too many entries");
+  ByteWriter w;
+  w.Raw(magic, 8);
+  w.U32(kVersion);
+  w.U32(static_cast<uint32_t>(entries.size()));
+  std::unordered_set<std::string> seen;
+  for (const auto& e : entries) {
+    if (!EntryNameOk(e.name)) return Fail(err, "bad entry name: " + e.name);
+    if (!seen.insert(e.name).second) return Fail(err, "duplicate entry: " + e.name);
+    w.U16(static_cast<uint16_t>(e.name.size()));
+    w.Raw(e.name.data(), e.name.size());
+    w.Str(e.data);
+  }
+  *out = std::move(w.bytes());
+  return true;
+}
+
+bool DecodeArchive(const char magic[8], const std::string& b, std::vector<ArchiveEntry>* entries,
+                   std::string* err) {
+  if (!entries) return Fail(err, "entries required");
+  if (b.size() < 16 || std::memcmp(b.data(), magic, 8) != 0) return Fail(err, "not a " + Kind(magic) + " file");
+  ByteReader r(b, 8);
+  if (r.U32() != kVersion) return Fail(err, "unsupported " + Kind(magic) + " version");
+  const uint32_t n = r.U32();
+  /* each entry is at least 2 + 8 bytes: a huge n must not reserve first */
+  if (!r.ok() || static_cast<uint64_t>(n) > r.left() / 10 + 1) return Fail(err, "too many entries");
+  std::vector<ArchiveEntry> out;
+  out.reserve(n);
+  std::unordered_set<std::string> seen;
+  for (uint32_t k = 0; k < n; ++k) {
+    ArchiveEntry e;
+    e.name = r.Bytes(r.U16());
+    if (!r.ok()) return Fail(err, "truncated entry name");
+    if (!EntryNameOk(e.name)) return Fail(err, "bad entry name");
+    if (!seen.insert(e.name).second) return Fail(err, "duplicate entry: " + e.name);
+    e.data = r.Str();
+    if (!r.ok()) return Fail(err, "truncated entry data");
+    out.push_back(std::move(e));
+  }
+  if (!r.done()) return Fail(err, "trailing data in " + Kind(magic));
+  *entries = std::move(out);
+  return true;
+}
+
+bool WriteArchive(const std::string& path, const char magic[8], const std::vector<ArchiveEntry>& entries,
+                  const SealKey* seal, std::string* err) {
+  if (path.empty()) return Fail(err, "path required");
+  std::string plain;
+  if (!EncodeArchive(magic, entries, &plain, err)) return false;
+  if (!seal) {
+    /* owner-only even in plain form (names, speakers' voices) */
+    const bool ok = WritePrivateFileAtomic(path, plain, err);
+    WipeString(&plain);
+    return ok;
+  }
+  std::string sealed;
+  const bool ok = SealBytes(kSealedMagic, plain, *seal, &sealed, err);
+  WipeString(&plain);
+  if (!ok) {
+    if (err && !SealAvailable()) *err = "encryption is not available in this build (Windows CNG / OpenSSL); not saved";
+    return false;
+  }
+  return WritePrivateFileAtomic(path, sealed, err);
+}
+
+bool ReadArchive(const std::string& path, const char magic[8], const SealKey& key, uint64_t max_bytes,
+                 std::vector<ArchiveEntry>* entries, bool* sealed, std::string* err) {
+  std::string data;
+  const int r = ReadFileBytes(path, max_bytes, &data, err);
+  if (r == 0) return Fail(err, "no such file: " + path);
+  if (r < 0) return false;
+  if (sealed) *sealed = false;
+  if (!HasMagic(data, kSealedMagic)) return DecodeArchive(magic, data, entries, err);
+  if (sealed) *sealed = true;
+  std::string plain;
+  if (!OpenBytes(kSealedMagic, data, key, &plain, err)) return false;
+  const bool ok = DecodeArchive(magic, plain, entries, err);
+  WipeString(&plain);
+  return ok;
+}
+
+}  // namespace sherpa_embed_asr

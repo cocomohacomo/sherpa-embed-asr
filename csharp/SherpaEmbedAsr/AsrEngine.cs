@@ -411,23 +411,47 @@ public sealed class AsrEngine : IDisposable
     }
 
     /// <summary>Write the SEASET01 settings pack (dictionary, live terms, homophone picks,
-    /// speaker names, voiceprints, options). flags: ASR_SETTINGS_* bitmask, 0 = all.</summary>
-    public void ExportSettings(string path, int flags = 0)
-    {
-        ThrowIfDisposed();
-        if (NativeMethods.asr_engine_export_settings(_handle, path, flags) != 0)
-        {
-            throw new InvalidOperationException($"asr_engine_export_settings failed: {LastError}");
-        }
-    }
+    /// speaker names, voiceprints, options). flags: ASR_SETTINGS_* bitmask (0 = all) | ASR_STORE_*.
+    /// A relative path is under the user data folder; a passphrase seals the pack so that it
+    /// opens anywhere with it (docs/STORAGE.md).</summary>
+    public void ExportSettings(string path, int flags = 0, string? passphrase = null) =>
+        Storage(() => NativeMethods.asr_engine_export_settings_ex(_handle, path, flags, passphrase), "export_settings");
 
     /// <summary>Apply a SEASET01 settings pack (validated before anything changes).</summary>
-    public void ImportSettings(string path, int flags = 0)
+    public void ImportSettings(string path, int flags = 0, string? passphrase = null) =>
+        Storage(() => NativeMethods.asr_engine_import_settings_ex(_handle, path, flags, passphrase), "import_settings");
+
+    /// <summary>Save the transcription so far (SEASES01: transcript, speakers with their voice
+    /// features, recorded audio with session_audio=1, text settings); always sealed.
+    /// flags: ASR_SESSION_* (0 = all).</summary>
+    public void ExportSession(string path, int flags = 0, string? passphrase = null) =>
+        Storage(() => NativeMethods.asr_engine_export_session(_handle, path, flags, passphrase), "export_session");
+
+    /// <summary>Replace this engine's session with a saved one (no stream open);
+    /// the next audio continues it.</summary>
+    public void ImportSession(string path, int flags = 0, string? passphrase = null) =>
+        Storage(() => NativeMethods.asr_engine_import_session(_handle, path, flags, passphrase), "import_session");
+
+    /// <summary>The recorded session audio (session_audio=1) as one 16 kHz mono WAV.</summary>
+    public void SaveSessionAudio(string path) =>
+        Storage(() => NativeMethods.asr_engine_save_session_audio(_handle, path), "save_session_audio");
+
+    /// <summary>The user data folder for <paramref name="userDir"/> (null = env / platform default).</summary>
+    public static string UserDir(string? userDir = null)
+    {
+        int n = NativeMethods.asr_user_dir(userDir, null, 0);
+        if (n < 0) throw new InvalidOperationException("asr_user_dir failed");
+        var buf = new byte[n + 1];
+        NativeMethods.asr_user_dir(userDir, buf, buf.Length);
+        return System.Text.Encoding.UTF8.GetString(buf, 0, n);
+    }
+
+    private void Storage(Func<int> call, string what)
     {
         ThrowIfDisposed();
-        if (NativeMethods.asr_engine_import_settings(_handle, path, flags) != 0)
+        if (call() != 0)
         {
-            throw new InvalidOperationException($"asr_engine_import_settings failed: {LastError}");
+            throw new InvalidOperationException($"asr_engine_{what} failed: {LastError}");
         }
     }
 
