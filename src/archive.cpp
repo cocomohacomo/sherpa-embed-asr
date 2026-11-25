@@ -16,6 +16,7 @@ namespace sherpa_embed_asr {
 const char kSettingsMagic[8] = {'S', 'E', 'A', 'S', 'E', 'T', '0', '1'};
 const char kSessionMagic[8] = {'S', 'E', 'A', 'S', 'E', 'S', '0', '1'};
 const char kSealedMagic[8] = {'S', 'E', 'A', 'S', 'E', 'C', '0', '1'};
+const char kFileMagic[8] = {'S', 'E', 'A', 'F', 'I', 'L', '0', '1'};
 
 namespace {
 

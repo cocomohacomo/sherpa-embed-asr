@@ -16,6 +16,7 @@
 #include "sherpa_embed_asr/json_lite.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "llm_context.hpp"
+#include "text_format.hpp"
 
 namespace sherpa_embed_asr {
 namespace {
@@ -54,7 +55,7 @@ std::string OptionsJson(const std::map<std::string, std::string>& dump) {
     if (kv.second.empty() && kv.first.rfind("struct:", 0) == 0) continue;
     if (!first) o += ",";
     first = false;
-    o += LlmJsonStr(kv.first) + ":" + LlmJsonStr(kv.second);
+    o += JsonQuote(kv.first) + ":" + JsonQuote(kv.second);
   }
   return o + "}";
 }
@@ -87,7 +88,7 @@ bool JsonObject(const std::string& text, std::string* err) {
 
 std::string JsonStringArray(const std::vector<std::string>& items) {
   std::string o = "[";
-  for (size_t i = 0; i < items.size(); ++i) o += (i ? "," : "") + LlmJsonStr(items[i]);
+  for (size_t i = 0; i < items.size(); ++i) o += (i ? "," : "") + JsonQuote(items[i]);
   return o + "]";
 }
 
@@ -211,7 +212,7 @@ bool ExportSettings(Engine* engine, const std::string& path, int32_t flags, cons
                        .count();
   const std::string manifest =
       "{\"schema\":\"sherpa-embed-asr.settings/1\",\"version\":1,\"library_version\":" +
-      LlmJsonStr(asr_version()) + ",\"created_unix\":" + std::to_string(now) +
+      JsonQuote(asr_version()) + ",\"created_unix\":" + std::to_string(now) +
       ",\"components\":" + JsonStringArray(comps) + "}";
   entries.insert(entries.begin(), {"manifest.json", manifest});
   /* voiceprints are biometric: sealed unless the host asks for plain */

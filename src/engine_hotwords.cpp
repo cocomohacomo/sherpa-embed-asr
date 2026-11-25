@@ -101,7 +101,7 @@ int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn, st
   }
   if (impl_->opt.llm_context) /* schema /2: the user's text for the final(s) */
     for (int64_t id : LlmIdsIn(ToSession(t0), ToSession(t1)))
-      EmitLlmUpdate(LlmUpdateJson(id, "user_edit", ",\"text\":" + LlmJsonStr(after) + ",\"before\":" + LlmJsonStr(before)));
+      EmitLlmUpdate(LlmUpdateJson(id, "user_edit", ",\"text\":" + JsonQuote(after) + ",\"before\":" + JsonQuote(before)));
   if (!learn) return 0;
   std::vector<std::string> terms;
   std::map<std::string, double> scores;

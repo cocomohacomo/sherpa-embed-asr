@@ -219,6 +219,17 @@ struct ChannelState : StreamState {
   }
 };
 
+/* The final being made on this thread (FinalizeAudio): a decode of the
+ * whole job (RunAsr) finds the audio before it. */
+struct FinalContext {
+  const float* audio = nullptr;
+  int32_t n = 0;
+  const std::vector<float>* before = nullptr;
+};
+FinalContext& CurrentFinal();
+/* RMS of the loudest 20 ms frame (is there sound at all) */
+double LoudestFrameRms(const float* audio, int32_t n);
+
 struct Engine::Impl {
   Impl() { channels.push_back(std::make_unique<ChannelState>()); }
   std::vector<std::unique_ptr<ChannelState>> channels;

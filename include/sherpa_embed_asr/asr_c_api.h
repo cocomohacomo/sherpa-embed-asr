@@ -583,6 +583,19 @@ ASR_API int asr_polish_request(AsrEngine* engine,
  * Returns its full length in bytes (out holds it when shorter than out_len). */
 ASR_API int asr_user_dir(const char* user_dir, char* out, int32_t out_len);
 
+/* Any user file sealed the library's way (SEAFIL01 in SEASEC01): for hosts
+ * that keep their own data (a saved transcript, its audio) next to the
+ * library's. passphrase NULL / "" = the device key of user_dir. err (may be
+ * NULL) gets the reason. asr_file_unseal also reads a plain SEAFIL01 file;
+ * *out is freed with asr_buffer_free. asr_seal_available: 1 when this build
+ * can encrypt (Windows CNG + DPAPI, or OpenSSL). */
+ASR_API int asr_seal_available(void);
+ASR_API int asr_file_seal(const char* user_dir, const char* path, const void* data, int64_t n,
+                          const char* passphrase, char* err, int32_t err_len);
+ASR_API int asr_file_unseal(const char* user_dir, const char* path, const char* passphrase, void** out,
+                            int64_t* n, char* err, int32_t err_len);
+ASR_API void asr_buffer_free(void* p);
+
 /* How a file is written (or-ed into flags). Default: settings packs are
  * sealed only when they hold voiceprints, saved sessions always. */
 enum {

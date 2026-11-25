@@ -6,7 +6,7 @@
  *   plain:  magic[8] | version u32 | n u32 | n x (name_len u16 | name | len u64 | data)
  *   sealed: the plain bytes sealed as SEASEC01 (secure_blob.hpp): with a
  *           passphrase (opens anywhere) or the device key (this user / machine).
- * SEASET01 = settings pack, SEASES01 = saved session. Readers take both forms;
+ * SEASET01 = settings pack, SEASES01 = saved session, SEAFIL01 = a host file. Readers take both forms;
  * hostile lengths are rejected before any allocation.
  */
 #ifndef SHERPA_EMBED_ASR_ARCHIVE_HPP_
@@ -28,6 +28,7 @@ struct ArchiveEntry {
 extern const char kSettingsMagic[8]; /* SEASET01 */
 extern const char kSessionMagic[8];  /* SEASES01 */
 extern const char kSealedMagic[8];   /* SEASEC01 */
+extern const char kFileMagic[8];     /* SEAFIL01: a host's file (asr_file_seal) */
 
 bool EncodeArchive(const char magic[8], const std::vector<ArchiveEntry>& entries, std::string* out,
                    std::string* err);

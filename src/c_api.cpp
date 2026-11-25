@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <map>
@@ -21,6 +22,8 @@
 #include "sherpa_embed_asr/install_root.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "user_dir.hpp"
+#include "archive.hpp"
+#include "file_io.hpp"
 
 /* ---- C ABI ------------------------------------------------------------- */
 
@@ -687,6 +690,70 @@ ASR_API int asr_engine_enroll_speaker(AsrEngine* engine, const float* samples,
 ASR_API int asr_polish_available(void) { return 0; }
 
 ASR_API int asr_polish_request(AsrEngine*, AsrPolishLevel, const char*) { return -1; }
+
+ASR_API int asr_seal_available(void) { return sherpa_embed_asr::SealAvailable() ? 1 : 0; }
+
+ASR_API int asr_file_seal(const char* user_dir, const char* path, const void* data, int64_t n,
+                          const char* passphrase, char* err, int32_t err_len) {
+  using namespace sherpa_embed_asr;
+  std::string e;
+  try {
+    if (!path || !*path || n < 0 || (n > 0 && !data)) {
+      e = "asr_file_seal: path / data required";
+    } else {
+      const std::string dir = user_dir ? user_dir : "";
+      std::vector<ArchiveEntry> entries{{"data", std::string(static_cast<const char*>(data), static_cast<size_t>(n))}};
+      const SealKey key = ArchiveKey(dir, Pass(passphrase), "file");
+      const bool ok = WriteArchive(UserPath(dir, path), kFileMagic, entries, &key, &e);
+      WipeString(&entries[0].data);
+      if (ok) return 0;
+    }
+  } catch (const std::exception& ex) {
+    e = ex.what();
+  }
+  CopyOut(e, err, err_len);
+  return -1;
+}
+
+ASR_API int asr_file_unseal(const char* user_dir, const char* path, const char* passphrase, void** out,
+                            int64_t* n, char* err, int32_t err_len) {
+  using namespace sherpa_embed_asr;
+  std::string e;
+  if (out) *out = nullptr;
+  if (n) *n = 0;
+  try {
+    if (!path || !*path || !out || !n) {
+      e = "asr_file_unseal: path / out required";
+    } else {
+      const std::string dir = user_dir ? user_dir : "";
+      std::vector<ArchiveEntry> entries;
+      if (ReadArchive(UserPath(dir, path), kFileMagic, ArchiveKey(dir, Pass(passphrase), "file"), 4ull << 30,
+                      &entries, nullptr, &e)) {
+        const ArchiveEntry* d = FindEntry(entries, "data");
+        if (!d) {
+          e = "asr_file_unseal: no data in " + std::string(path);
+        } else {
+          void* buf = std::malloc(d->data.empty() ? 1 : d->data.size());
+          if (!buf) {
+            e = "asr_file_unseal: out of memory";
+          } else {
+            std::memcpy(buf, d->data.data(), d->data.size());
+            *out = buf;
+            *n = static_cast<int64_t>(d->data.size());
+          }
+        }
+        for (auto& x : entries) WipeString(&x.data);
+        if (*out) return 0;
+      }
+    }
+  } catch (const std::exception& ex) {
+    e = ex.what();
+  }
+  CopyOut(e, err, err_len);
+  return -1;
+}
+
+ASR_API void asr_buffer_free(void* p) { std::free(p); }
 
 ASR_API int asr_user_dir(const char* user_dir, char* out, int32_t out_len) {
   try {

@@ -13,6 +13,8 @@
 #include "finalize_split.hpp"
 #include "stream_cuts.hpp"
 #include "llm_context.hpp"
+#include "text_format.hpp"
+#include "file_io.hpp"
 #include "text_params.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "sherpa_embed_asr/voiceprint.hpp"
@@ -257,14 +259,14 @@ void Engine::EmitCorrection(const CorrectionResult& r) {
     if (id > 0) {
       if (r.normalized) {
         const std::string edits = r.options_json.empty() ? "{\"applied\":[],\"suggestions\":[]}" : r.options_json;
-        EmitLlmUpdate(LlmUpdateJson(id, "normalized", ",\"text\":" + LlmJsonStr(r.text) + ",\"edits\":" + edits));
+        EmitLlmUpdate(LlmUpdateJson(id, "normalized", ",\"text\":" + JsonQuote(r.text) + ",\"edits\":" + edits));
       } else {
         /* prob through the JSON number writer: std::to_string follows the
          * host's C locale (a ',' decimal point would break the JSON) */
-        EmitLlmUpdate(LlmUpdateJson(id, "correction", ",\"text\":" + LlmJsonStr(r.text) + ",\"original\":" +
-                                                          LlmJsonStr(r.original) + ",\"applied\":" +
+        EmitLlmUpdate(LlmUpdateJson(id, "correction", ",\"text\":" + JsonQuote(r.text) + ",\"original\":" +
+                                                          JsonQuote(r.original) + ",\"applied\":" +
                                                           (r.applied ? "true" : "false") + ",\"prob\":" +
-                                                          LlmJsonNum(r.prob) + ",\"options\":" +
+                                                          FormatFixed(r.prob, 4) + ",\"options\":" +
                                                           (r.options_json.empty() ? "[]" : r.options_json)));
       }
     }
@@ -375,7 +377,13 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     std::fclose(audit_);
     audit_ = nullptr;
   }
-  if (!impl_->opt.audit_log.empty()) audit_ = std::fopen(impl_->opt.audit_log.c_str(), "w");
+  std::string audit_warn;
+  if (!impl_->opt.audit_log.empty()) {
+    /* decisions with the finals' text: owner-only (file_io), any UTF-8 path */
+    std::string aerr;
+    audit_ = OpenPrivateFile(impl_->opt.audit_log, &aerr);
+    if (!audit_) audit_warn = "audit_log: " + aerr + "; ";
+  }
   async_ = impl_->opt.parallel_workers != 1;
   /* python _workers(): 0 = auto (cores - 1, at most 4) */
   pool_size_ = 0;
@@ -453,7 +461,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
                   "; run scripts/fetch_models.sh or scripts/windows/fetch_models.ps1)");
     return false;
   }
-  std::string warn;
+  std::string warn = audit_warn;
   /* a named file that is not there: the folder's own one is used — say so */
   for (const auto& [want, got] : {std::pair{&wanted.encoder, &impl_->asr_files.encoder},
                                   std::pair{&wanted.decoder, &impl_->asr_files.decoder},
@@ -820,7 +828,7 @@ std::string Engine::LlmSessionJson() const {
   /* schema /2: what the session knows now (the host may ask again any time) */
   auto list = [](const std::vector<std::string>& v) {
     std::string o = "[";
-    for (size_t i = 0; i < v.size(); ++i) o += (i ? "," : "") + LlmJsonStr(v[i]);
+    for (size_t i = 0; i < v.size(); ++i) o += (i ? "," : "") + JsonQuote(v[i]);
     return o + "]";
   };
   std::vector<std::string> live;
@@ -846,14 +854,14 @@ std::string Engine::LlmSessionJson() const {
     channels = impl_->input_channels;
     mode = impl_->input_mode_used ? impl_->input_mode_used : "";
   }
-  std::string extra = ",\"library_version\":" + LlmJsonStr(asr_version()) + ",\"live_hotwords\":" + list(live) +
+  std::string extra = ",\"library_version\":" + JsonQuote(asr_version()) + ",\"live_hotwords\":" + list(live) +
                       ",\"session_terms\":" + list(session_terms) + ",\"speakers\":" + SpeakersJson() +
                       ",\"input\":{\"channels\":" + std::to_string(channels) + ",\"mode\":" +
-                      (mode.empty() ? std::string("null") : LlmJsonStr(mode)) + ",\"configured\":" +
-                      LlmJsonStr(impl_->opt.input_mode) + "}" + ",\"text_processing\":{\"seibunka\":" +
+                      (mode.empty() ? std::string("null") : JsonQuote(mode)) + ",\"configured\":" +
+                      JsonQuote(impl_->opt.input_mode) + "}" + ",\"text_processing\":{\"seibunka\":" +
                       (seibunka ? "true" : "false") + ",\"correction\":" + (correction ? "true" : "false") +
                       ",\"punctuation\":" +
-                      LlmJsonStr(impl_->opt.punctuation == 2 ? "model" : (impl_->opt.punctuation == 1 ? "rule" : "off")) +
+                      JsonQuote(impl_->opt.punctuation == 2 ? "model" : (impl_->opt.punctuation == 1 ? "rule" : "off")) +
                       ",\"diarization\":" + (diarizer_ ? "true" : "false") + "}";
   return sherpa_embed_asr::LlmSessionJson("ja", name, dict_ref.get(), kSampleRate, extra);
 }

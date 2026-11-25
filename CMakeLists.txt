@@ -80,6 +80,8 @@ add_library(sherpa_embed_asr_core OBJECT
   src/own_voice.cpp
   src/crosstalk.cpp
   src/engine_finalize.cpp
+  src/engine_decode.cpp
+  src/engine_events.cpp
   src/finalize_split.cpp
   src/finalize_queue.cpp
   src/correction.cpp

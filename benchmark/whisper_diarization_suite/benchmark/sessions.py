@@ -5,7 +5,11 @@ the speakers as corrected, and ▶ playback of every line.
     <user folder>/sessions/<id>/session.json   lines (segments) + metadata
     <user folder>/sessions/<id>/audio.wav      16 kHz WAV (the run's playback audio)
 
-The files are readable by the user only (userdata.write_private); the screen
+Both files are sealed with the library's encryption (docs/STORAGE.md: the
+device key of the user folder; this user on this machine) when the native
+library is there, else written plain and owner-only as before. Older plain
+sessions open as they are and are sealed on their next save. The audio is
+opened only into the app's private temporary folder for ▶. The screen
 deletes a session (both files) on request. ``--no-user-settings`` keeps
 nothing.
 """
@@ -22,7 +26,9 @@ import wave
 from pathlib import Path
 from typing import Any
 
-from .userdata import _private, write_private
+from sherpa_embed_asr.storage import read_maybe_sealed, write_private, write_sealed
+
+from .userdata import _private
 
 SESSION_FILE = "session.json"
 AUDIO_FILE = "audio.wav"
@@ -41,8 +47,10 @@ def _audio_seconds(path: Path) -> float:
 class SessionStore:
     """The saved transcripts under one folder (thread-safe)."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, key_dir: Path | None = None) -> None:
         self.root = Path(root)
+        # the user folder whose device key seals the files (keys/device.key; DPAPI on Windows)
+        self.key_dir = Path(key_dir) if key_dir is not None else self.root.parent
         self._lock = threading.Lock()
 
     def _dir(self, sid: str) -> Path:
@@ -60,12 +68,10 @@ class SessionStore:
             d.mkdir(parents=True, exist_ok=False)
             _private(d, 0o700)
             has_audio = False
+            seconds = 0.0
             if audio is not None and Path(audio).is_file():
-                dest = d / AUDIO_FILE
-                tmp = d / (AUDIO_FILE + ".tmp")
-                shutil.copyfile(audio, tmp)
-                _private(tmp, 0o600)
-                tmp.replace(dest)
+                seconds = _audio_seconds(Path(audio))
+                write_sealed(d / AUDIO_FILE, Path(audio).read_bytes(), self.key_dir)
                 has_audio = True
             now = time.time()
             data = {
@@ -77,7 +83,7 @@ class SessionStore:
                 "updated": now,
                 "edited": False,
                 "audio": AUDIO_FILE if has_audio else None,
-                "audio_seconds": round(_audio_seconds(d / AUDIO_FILE), 2) if has_audio else 0.0,
+                "audio_seconds": round(seconds, 2) if has_audio else 0.0,
                 "segments": list(segments),
             }
             data.update(extra or {})
@@ -85,7 +91,7 @@ class SessionStore:
         return sid
 
     def _write(self, d: Path, data: dict[str, Any]) -> None:
-        write_private(d / SESSION_FILE, json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"))
+        write_sealed(d / SESSION_FILE, json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"), self.key_dir)
 
     def update(self, sid: str, segments: list[dict], *, edited: bool = True, **fields: Any) -> None:
         """Replace the lines of a saved run (the user's edits)."""
@@ -100,8 +106,8 @@ class SessionStore:
 
     def _read(self, d: Path) -> dict[str, Any]:
         try:
-            data = json.loads((d / SESSION_FILE).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            data = json.loads(read_maybe_sealed(d / SESSION_FILE, self.key_dir).decode("utf-8"))
+        except (OSError, ValueError) as exc:  # ValueError: JSON / UTF-8
             raise FileNotFoundError(f"保存した文字起こしを読めません（{d.name}）: {exc}") from exc
         if not isinstance(data, dict) or not isinstance(data.get("segments"), list):
             raise FileNotFoundError(f"保存した文字起こしの形式が正しくありません（{d.name}）")
@@ -116,8 +122,17 @@ class SessionStore:
         return data
 
     def audio_path(self, sid: str) -> Path | None:
+        """The stored (possibly sealed) audio file; play it through ``open_audio``."""
         p = self._dir(sid) / AUDIO_FILE
         return p if p.is_file() else None
+
+    def open_audio(self, sid: str, dest: Path) -> Path | None:
+        """The session's audio as a plain WAV at ``dest`` (the app's private temporary folder)."""
+        src = self.audio_path(sid)
+        if src is None:
+            return None
+        write_private(Path(dest), read_maybe_sealed(src, self.key_dir))
+        return Path(dest)
 
     def list(self) -> list[dict[str, Any]]:
         """Newest first: id, kind, name, dates, length, lines, edited, audio."""

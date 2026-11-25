@@ -32,8 +32,6 @@ std::u32string Strip(const std::u32string& s) {
 
 }  // namespace
 
-std::string LlmJsonStr(const std::string& s) { return Str(s); }
-std::string LlmJsonNum(double v) { return Fixed(v, 4); }
 
 std::string LlmSessionJson(const std::string& language, const std::string& asr_model,
                            const TermDictionaryNative* dictionary, int32_t sample_rate, const std::string& extra) {

@@ -111,6 +111,33 @@ bool EnsureDirectory(const std::string& dir, std::string* err) {
   return std::filesystem::is_directory(p, ec) ? true : Fail(err, "cannot create folder " + dir);
 }
 
+std::FILE* OpenPrivateFile(const std::string& path, std::string* err) {
+  const std::filesystem::path parent = FsPath(path).parent_path();
+  if (!parent.empty() && !EnsureDirectory(parent.u8string(), err)) return nullptr;
+#if defined(_WIN32)
+  std::FILE* f = _wfopen(FsPath(path).c_str(), L"wb"); /* the profile's ACL applies */
+  if (!f) Fail(err, "cannot write " + path);
+  return f;
+#else
+  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC
+#ifdef O_CLOEXEC
+                                          | O_CLOEXEC
+#endif
+                        , 0600);
+  if (fd < 0) {
+    Fail(err, "cannot write " + path);
+    return nullptr;
+  }
+  ::fchmod(fd, 0600); /* an existing file keeps its mode otherwise */
+  std::FILE* f = ::fdopen(fd, "w");
+  if (!f) {
+    ::close(fd);
+    Fail(err, "cannot write " + path);
+  }
+  return f;
+#endif
+}
+
 bool WritePrivateFileAtomic(const std::string& path, const std::string& data, std::string* err) {
   const std::filesystem::path parent = FsPath(path).parent_path();
   if (!parent.empty() && !EnsureDirectory(parent.u8string(), err)) return false;

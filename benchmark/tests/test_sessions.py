@@ -58,6 +58,35 @@ def test_store_round_trip_and_private_files(tmp_path: Path) -> None:
     assert store.list() == []
 
 
+def test_store_seals_text_and_audio_and_reads_old_plain(tmp_path: Path) -> None:
+    """With the native library the transcript and its audio are sealed (docs/STORAGE.md);
+    a session saved plain by an older version still opens and is sealed on its next save."""
+    from sherpa_embed_asr.storage import is_sealed, seal_available
+
+    if not seal_available():
+        pytest.skip("native library with encryption not available")
+    audio = tmp_path / "a.wav"
+    with wave.open(str(audio), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes((np.arange(16000) % 200).astype("<i2").tobytes())
+    store = SessionStore(tmp_path / "sessions")
+    sid = store.create("file", "会議.wav", [_seg(0.0, 1.0, "機密の議題")], audio)
+    d = tmp_path / "sessions" / sid
+    assert is_sealed(d / "session.json") and is_sealed(d / "audio.wav")
+    assert "機密".encode("utf-8") not in (d / "session.json").read_bytes()
+    assert store.list()[0]["preview"] == "機密の議題"
+    play = store.open_audio(sid, tmp_path / "tmp" / "play.wav")
+    assert play.read_bytes() == audio.read_bytes()
+    # an older, plain session
+    (d / "session.json").write_text(json.dumps({"segments": [_seg(0.0, 1.0, "古い")], "audio": None}),
+                                    encoding="utf-8")
+    assert store.load(sid)["segments"][0]["text"] == "古い"
+    store.update(sid, [_seg(0.0, 1.0, "新しい")])
+    assert is_sealed(d / "session.json") and store.load(sid)["segments"][0]["text"] == "新しい"
+
+
 def _ready_host(tmp_path: Path, **kw) -> EngineHost:
     host = EngineHost(pipeline_factory=_Pipe, system_info=dict, sessions=SessionStore(tmp_path / "sessions"), **kw)
     host.load("CPU")
@@ -106,7 +135,7 @@ def test_finished_file_is_saved_and_opens_after_a_restart(tmp_path: Path) -> Non
         assert r["reopened"] and r["file"]["segments"][0]["text"] == "ああ、そうか"
         assert r["file"]["segments"][0]["raw_text"] == "あ" and r["file"]["segments"][0]["edited"]
         host.flush_sessions()
-        saved = json.loads((tmp_path / "sessions" / sid / "session.json").read_text(encoding="utf-8"))
+        saved = SessionStore(tmp_path / "sessions").load(sid)  # sealed on disk: through the store
         assert saved["segments"][0]["text"] == "ああ、そうか" and saved["edited"]
     finally:
         host.close()

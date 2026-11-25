@@ -346,6 +346,33 @@ internal static class NativeMethods
         byte[]? output,
         int outputLength);
 
+    /// <summary>Host files sealed the library's way (docs/STORAGE.md).</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_seal_available();
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_file_seal(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? userDir,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        byte[] data,
+        long length,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? passphrase,
+        byte[]? error,
+        int errorLength);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_file_unseal(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? userDir,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string? passphrase,
+        out IntPtr output,
+        out long length,
+        byte[]? error,
+        int errorLength);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void asr_buffer_free(IntPtr buffer);
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_voiceprint_profiles(
         AsrEngineHandle engine,

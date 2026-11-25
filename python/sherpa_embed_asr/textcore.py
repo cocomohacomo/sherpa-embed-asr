@@ -23,13 +23,13 @@ from typing import Any, Optional
 
 class TextCore:
     def __init__(self, root: Optional[Path | str] = None, options: str = "", library: Optional[Path | str] = None) -> None:
-        from .native_engine import find_library
+        from .native_abi import find_library, load_library
 
         root = Path(root).resolve() if root is not None else Path(__file__).resolve().parents[2]
         lib_path = Path(library) if library else find_library(root)
         if lib_path is None:
             raise RuntimeError("native library not found (build it, or set SHERPA_EMBED_ASR_LIB)")
-        lib = ctypes.CDLL(str(lib_path))
+        lib = load_library(lib_path)  # the shared handle (Windows: its DLL folders added first)
         if not hasattr(lib, "asr_text_create"):
             raise RuntimeError(f"{lib_path}: too old (no asr_text_create)")
         lib.asr_text_create.restype = ctypes.c_void_p

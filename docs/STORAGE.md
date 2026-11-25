@@ -50,6 +50,7 @@ magic[8] | key source u8 | cipher u8 (1 = AES-256-GCM) | 0 u16 | wrap_len u32 | 
 | 設定パック `SEASET01` | **声紋を含むときだけ**封印（この PC・この利用者）。含まなければ平文（持ち運べる） | パスフレーズ → どこでも開ける封印。`ASR_STORE_SEAL` → 声紋が無くても封印。`ASR_STORE_PLAIN` → 声紋があっても平文（ホストが自分で暗号化する場合） |
 | 保存セッション `SEASES01` | **常に封印**（書き起こし・声の特徴・音声を含む） | パスフレーズ → どこでも開ける。`ASR_STORE_PLAIN` → 平文 |
 | 声紋 DB `SEAVPE01` | `voiceprint_encrypt=1`（既定）で封印 | docs/VOICEPRINT_ENCRYPTION.md |
+| ホストのファイル `SEAFIL01`（`asr_file_seal`） | 常に封印（端末鍵またはパスフレーズ） | ベンチアプリの保存した文字起こし・その音声がこれを使う |
 
 以前は設定パックの声紋が**平文 OEDSTOR2**のまま入っていた（生体情報が本人権限だけで守られていた）。今は既定で封印。
 別の PC へ移すときはパスフレーズを付けて書き出す。読み手は平文・封印のどちらも自動で見分ける。
@@ -98,9 +99,34 @@ C#（`AsrEngine`）: `ExportSession` / `ImportSession` / `SaveSessionAudio` / `E
 オプション: `user_dir`（`storage.user_dir`、既定 `""`）、`session_audio`（`storage.session_audio`、既定 `false`。
 1 時間で約 115 MB のメモリ）。
 
+## ホストのファイル（`asr_file_seal` / `asr_file_unseal`）
+
+ホストが自分で持つデータ（保存した文字起こし、その音声など）を、ライブラリと同じ封印・同じ鍵で書く。
+
+```c
+ASR_API int asr_seal_available(void);
+ASR_API int asr_file_seal(const char* user_dir, const char* path, const void* data, int64_t n,
+                          const char* passphrase, char* err, int32_t err_len);
+ASR_API int asr_file_unseal(const char* user_dir, const char* path, const char* passphrase, void** out,
+                            int64_t* n, char* err, int32_t err_len);   /* *out は asr_buffer_free で解放 */
+```
+
+Python: `sherpa_embed_asr.storage.write_sealed(path, data, key_dir, passphrase)` / `read_maybe_sealed(...)`
+（封印されていない古いファイルはそのまま読む）。ネイティブライブラリか暗号化が無いときは、従来どおり本人だけが読める平文で書く。
+
+**ベンチアプリ**（`benchmark/.../sessions.py`）: `sessions/<id>/session.json` と `audio.wav` を封印して保存する
+（利用者フォルダの端末鍵）。以前の平文の保存はそのまま開け、次の保存で封印される。▶ の再生用には、開くときに
+アプリの一時フォルダ（本人だけ、終了時に削除）へ平文の WAV を作る。
+
+## その他の書き込み
+
+- 監査ログ（`audit_log`）: 確定の文字を含むので、本人だけが読める権限で開く（`OpenPrivateFile`、Windows はワイド文字のパス）。
+  開けなければ起動時の警告に出す。パスはそのまま（相対ならカレントフォルダ。診断用のため利用者フォルダには寄せない）。
+
 ## 試験
 
 - `tests/cpp/unit_tests.cpp`: 封印（パスフレーズ・端末鍵・誤り・改ざん・種類違い）、`byte_io` の不正長、セッション音声の区間と WAV、
   書き起こし・話者帳のバイト往復、利用者フォルダ。
+- `benchmark/tests/test_sessions.py`: ベンチの保存が封印され、一覧・開く・▶ が動き、古い平文も開けて次の保存で封印される。
 - `python/tests/test_storage.py`: 実モデルでセッションを半分まで書き起こして保存 → 別エンジンへ取込 → 書き起こしと話者が一致 →
   残りを流すと保存分の後ろに続く。設定パックの平文／パスフレーズ／端末鍵。

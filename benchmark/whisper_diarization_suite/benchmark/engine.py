@@ -1057,6 +1057,12 @@ class EngineHost:
             raise BusyError("文字起こしの保存は無効です（--no-user-settings）。")
         data = store.load(sid)
         segs = [_segment_from_saved(d) for d in data.get("segments") or []]
+        play = None
+        if data.get("audio_path"):
+            try:  # the saved audio is sealed: ▶ plays a plain copy in the private temporary folder
+                play = store.open_audio(sid, self._temp / "play-saved.wav")
+            except OSError as exc:
+                logging.getLogger(__name__).info("saved audio not opened: %s", exc)
         with self._lock:
             if self._file is not None and self._file.state == "running":
                 raise BusyError("ファイルを処理中です。終わってから開いてください。")
@@ -1071,7 +1077,7 @@ class EngineHost:
                 "meets_realtime_budget": True,
                 "stages": {},
                 "warnings": [f"保存した文字起こしを開きました（{_saved_label(data)}）。"
-                             + ("" if data.get("audio_path") else "音声は保存されていないため ▶ は使えません。")],
+                             + ("" if play else "音声は保存されていないため ▶ は使えません。")],
                 "stopped": False,
                 "num_speakers": 0,
                 "total_audio_seconds": float(data.get("audio_seconds") or 0.0),
@@ -1083,7 +1089,7 @@ class EngineHost:
             job = _FileJob(name=run["name"], state="done")
             self._set_reopened_rows(job, run, segs)
             self._file = job
-            self._playback["file"] = Path(data["audio_path"]) if data.get("audio_path") else None
+            self._playback["file"] = play
             self._session_ids["file"] = sid
         self._event("session_open", f"保存した文字起こしを開きました: {run['name']}", "benchmark")
         return {"ok": True, "id": sid}

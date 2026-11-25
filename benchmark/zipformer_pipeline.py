@@ -7,7 +7,6 @@ import os
 import sys
 import threading
 import time
-import wave
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
@@ -36,6 +35,26 @@ from whisper_diarization_suite.types import (
 )
 
 from partial_board import PartialBoard
+from sherpa_embed_asr.storage import make_private
+from pipeline_events import (  # noqa: F401  (re-exported: the app and tests import them from here)
+    FINAL_HOLD_SEC,
+    FeedClock,
+    _apply_live_relabel,
+    _relabeled,
+    _SpeakerNames,
+    _speaker_from_event,
+    _stage_sec,
+    apply_text_event,
+    segment_from_final_event,
+    stamp_final,
+    stamp_text,
+)
+from audio_files import (  # noqa: F401  (re-exported: the app and tests import them from here)
+    SUPPORTED_AUDIO_LABEL,
+    SUPPORTED_AUDIO_SUFFIXES,
+    load_audio_channels_16k,
+    load_audio_mono_16k,
+)
 
 
 def _map_device(device: str) -> str:
@@ -125,12 +144,8 @@ def voiceprint_store_for(root: Path) -> Path:
 
 def _owner_only(path: Any) -> None:
     """The voiceprint store holds biometric data: readable by its owner only (POSIX)."""
-    if os.name == "nt" or not path:
-        return
-    try:
-        os.chmod(str(path), 0o600)
-    except OSError:
-        pass
+    if path:
+        make_private(Path(path), 0o600)
 
 
 def default_voiceprint_store(root: Path) -> Path:
@@ -218,62 +233,6 @@ def describe_dictionary(path: Path | None, hotwords: str = "", error: str = "") 
     return info
 
 
-def _speaker_from_event(ev: dict) -> str | None:
-    raw = ev.get("speaker")
-    if raw is None:
-        raw = ev.get("spk_id")
-    if raw is None or raw == "":
-        return None
-    return str(raw)
-
-
-def _stage_sec(seconds: float) -> float:
-    """Suite UI rounds stage seconds to 3 decimals; keep a visible floor."""
-    value = float(seconds or 0.0)
-    if value <= 0.0:
-        return 0.0
-    return max(value, 0.001)
-
-
-def segment_from_final_event(ev: dict) -> TranscriptSegment:
-    """Map SimulateStreamingAsr ``final`` dict → suite TranscriptSegment."""
-    ranges_raw = ev.get("overlap_ranges") or ()
-    ranges: tuple[tuple[float, float], ...] = tuple(
-        (float(a), float(b)) for a, b in ranges_raw
-    )
-    t0 = float(ev.get("t0", 0))
-    t1 = float(ev.get("t1", 0))
-    speech_t0 = float(ev.get("speech_t0", t0) or t0)
-    speech_t1 = float(ev.get("speech_t1", t1) or t1)
-    engine_spk = _speaker_from_event(ev)
-    conf = ev.get("speaker_confidence")
-    return TranscriptSegment(
-        start=t0,
-        end=t1,
-        text=str(ev.get("text") or ""),
-        speaker=engine_spk,
-        overlapped=bool(ev.get("overlapped", False) or ranges),
-        overlap_ranges=ranges,
-        speaker_status=ev.get("speaker_status"),
-        speaker_confidence=(
-            None if conf is None or conf == "" else float(conf)
-        ),
-        speaker_name=ev.get("speaker_name"),
-        speaker_enrolled=bool(ev.get("speaker_enrolled", False)),
-        speech_t0=speech_t0,
-        speech_t1=speech_t1,
-        engine_speaker=engine_spk,
-        emitted_speaker=engine_spk,
-        unix_t0=None if ev.get("t0_unix") is None else float(ev["t0_unix"]),
-        language=str(ev.get("language") or ""),
-    )
-
-
-# Text processing on the C++ engine's text worker (docs/SEIBUNKA.md,
-# docs/LIGHT_CORRECTION.md, docs/CER_TARGET.md). seibunka follows the library
-# default (on), like the deletion guard; the others are opt-in. Env ASR_SEIBUNKA / ASR_CORRECTION /
-# ASR_SESSION_TERMS / ASR_DELETION_GUARD (1/0) override the defaults.
-# full spec by default, like the library (docs/LIGHT_CORRECTION.md)
 TEXT_OPTION_DEFAULTS = {"seibunka": True, "correction": True, "session_terms": True, "deletion_guard": True,
                         "other_languages": False, "speaker_ask": False}
 _TEXT_ENV = {"seibunka": "ASR_SEIBUNKA", "correction": "ASR_CORRECTION",
@@ -342,182 +301,6 @@ def native_text_options(opts: dict[str, Any]) -> str:
     if opts.get("speaker_ask"):
         parts.append("diarization_deferred=1")
     return ";".join(parts)
-
-
-def apply_text_event(ev: dict, by_unix: dict) -> bool:
-    """A ``normalized`` / ``correction`` event onto its final's segment (matched
-    by the final's unix start). True when a segment changed."""
-    kind = ev.get("type")
-    key = ev.get("t0_unix")
-    seg = by_unix.get(None if key is None else round(float(key), 3))
-    if seg is None:
-        return False
-    if kind == "correction":
-        if ev.get("applied"):
-            if seg.raw_text is None:
-                seg.raw_text = seg.text
-            seg.text = str(ev.get("text") or seg.text)
-            seg.corrected = True
-        elif not ev.get("options"):
-            # only the ASR's own doubt, no alternative: nothing for the user to pick
-            seg.doubt = str(ev.get("text") or "")
-        else:
-            seg.suggestions.append({"kind": "correction", "to": str(ev.get("text") or ""),
-                                    "prob": float(ev.get("prob") or 0.0)})
-        return True
-    if kind == "normalized":
-        if seg.raw_text is None:
-            seg.raw_text = seg.text
-        seg.text = str(ev.get("text") or "")
-        edits = ev.get("edits") or {}
-        # homophone choices still pending in this final (docs/HOMOPHONE.md); a
-        # later event for the same final (the user's pick, the re-estimate) replaces them
-        seg.choices = list(ev.get("choices") or edits.get("choices") or [])
-        for e in edits.get("suggestions", []) or []:
-            seg.suggestions.append({"kind": "seibunka", "from": e.get("from"), "to": e.get("to")})
-        return True
-    return False
-
-
-# How long a final waits for its 正文 before the ASR text is shown instead
-# (bench, final_postprocess=0). The 正文 comes 0.01 s after it (p90) today.
-FINAL_HOLD_SEC = float(os.environ.get("ASR_BENCH_FINAL_HOLD", "0.5") or 0.5)
-
-
-class FeedClock:
-    """When the audio up to each stream second was handed to the engine
-    (monotonic): the lag of a final = its arrival − when its speech end was fed."""
-
-    def __init__(self) -> None:
-        self._sec: list[float] = []
-        self._wall: list[float] = []
-
-    def clear(self) -> None:
-        self._sec.clear()
-        self._wall.clear()
-
-    def fed(self, stream_sec: float, wall: float) -> None:
-        if self._sec and stream_sec <= self._sec[-1]:
-            return
-        self._sec.append(stream_sec)
-        self._wall.append(wall)
-
-    def wall_at(self, stream_sec: float) -> float | None:
-        """The wall time the audio at ``stream_sec`` was fed (None before any)."""
-        import bisect
-
-        i = bisect.bisect_left(self._sec, stream_sec)
-        if i >= len(self._sec):
-            return self._wall[-1] if self._wall else None
-        return self._wall[i]
-
-
-def stamp_final(seg: TranscriptSegment, ev: dict, clock: FeedClock, now: float, text_follows: bool) -> None:
-    """The ASR stage of a final: its lag and whether a 正文 follows."""
-    fed = clock.wall_at(float(ev.get("speech_t1", seg.end) or seg.end))
-    seg.asr_lag = None if fed is None else round(max(0.0, now - fed), 3)
-    seg.stage = "asr" if text_follows else ""
-
-
-def stamp_text(ev: dict, by_unix: dict, arrived: dict, now: float) -> None:
-    """The 正文 of a final came: its lag after the ASR text."""
-    if ev.get("type") != "normalized":
-        return
-    key = ev.get("t0_unix")
-    key = None if key is None else round(float(key), 3)
-    seg = by_unix.get(key)
-    if seg is None:
-        return
-    seg.stage = "text"
-    t = arrived.pop(key, None)
-    if t is not None and seg.text_lag is None:
-        seg.text_lag = round(max(0.0, now - t), 3)
-
-
-class _SpeakerNames:
-    """Engine speaker id → display label.
-
-    Anonymous ``spk_N`` are compacted in order of first appearance.
-    Enrolled / user-named ids (Phase 20 voiceprints) are shown as typed.
-    """
-
-    def __init__(self) -> None:
-        self._map: dict[str, str] = {}
-        self._user: dict[str, str] = {}  # engine id -> name the user gave (rename)
-
-    def set_user(self, names: dict[str, str]) -> None:
-        """Names from the engine's relabel events (they list every named id)."""
-        self._user = {str(k): str(v) for k, v in (names or {}).items() if v}
-
-    def user_named(self, spk: str | None) -> bool:
-        return spk is not None and spk in self._user
-
-    def __call__(self, spk: str | None) -> str | None:
-        if spk is None:
-            return None
-        if spk in self._user:
-            return self._user[spk]
-        if not is_anonymous_speaker(spk):
-            self._map[spk] = spk
-            return spk
-        if spk not in self._map:
-            n = sum(1 for v in self._map.values() if is_anonymous_speaker(v))
-            self._map[spk] = f"spk_{n}"
-        return self._map[spk]
-
-
-def _apply_live_relabel(track: list, relabel: list[dict], names: "_SpeakerNames", by: str = "auto") -> bool:
-    """Rewrite shown segments with a re-labeling (in place): each entry of
-    ``track`` is (segment, engine id at emission, speech t0, speech t1).
-
-    Relabel rows map the id a piece was EMITTED with to its id now, so the
-    emitted id stays in the track (rewriting it made every later correction
-    of the same line miss: a line could only be relabeled once)."""
-    from sherpa_embed_asr.meeting_eval import apply_relabel
-
-    changed = False
-    for seg, raw, a, b in track:
-        if raw is None:
-            continue
-        engine_new = apply_relabel(a, b, raw, relabel)
-        new = names(engine_new)
-        if engine_new != seg.engine_speaker:
-            seg.engine_speaker = engine_new
-            changed = True
-        if new != seg.speaker:
-            seg.speaker = new
-            seg.speaker_rev += 1
-            seg.speaker_by = by
-            if names.user_named(engine_new):
-                seg.speaker_name = new  # a name the user gave: not a voiceprint identification
-            elif new and not is_anonymous_speaker(new):
-                seg.speaker_name = new
-                seg.speaker_enrolled = True
-                seg.speaker_status = "identified"
-            else:
-                seg.speaker_name = None
-            changed = True
-    return changed
-
-
-def _relabeled(finals: list[dict], segments: list[TranscriptSegment], relabel: list[dict]) -> list[TranscriptSegment]:
-    """Apply the session's final re-labeling (``speaker_relabel`` final) to
-    the file result: each final takes the corrected id of its speech span."""
-    if not relabel:
-        return segments
-    from sherpa_embed_asr.meeting_eval import apply_relabel
-
-    out = []
-    for ev, seg in zip(finals, segments):
-        spk = ev.get("spk_id") or ev.get("speaker")
-        if spk:
-            t0 = float(ev.get("speech_t0", seg.start))
-            t1 = float(ev.get("speech_t1", seg.end))
-            spk = apply_relabel(t0, t1, str(spk), relabel)
-        from dataclasses import replace as _replace
-
-        out.append(_replace(seg, speaker=spk or None, engine_speaker=spk or None))
-    return out
 
 
 def engine_kind(root: Path | None = None) -> str:
@@ -1926,174 +1709,3 @@ def zipformer_pipeline_factory(
         hotwords_score=hotwords_score,
         text_options=text_options,
     )
-
-
-_TARGET_SR = 16000
-# UI / dialogs. Decode: soundfile (libsndfile) → PyAV (bundled FFmpeg; AAC /
-# M4A / MP4 …) → ffmpeg on PATH → stdlib wave for 16-bit PCM WAV.
-SUPPORTED_AUDIO_LABEL = "WAV / FLAC / OGG / MP3 / M4A / AAC / AIFF / CAF"
-SUPPORTED_AUDIO_SUFFIXES = (
-    ".wav",
-    ".flac",
-    ".ogg",
-    ".oga",
-    ".opus",
-    ".mp3",
-    ".m4a",
-    ".mp4",
-    ".aac",
-    ".aiff",
-    ".aif",
-    ".caf",
-    ".w64",
-    ".rf64",
-)
-# libsndfile cannot read these containers / codecs: go straight to FFmpeg.
-_FFMPEG_FIRST = (".m4a", ".mp4", ".aac", ".m4b", ".mov", ".webm", ".3gp", ".wma")
-
-
-def load_audio_mono_16k(path: Path | str) -> tuple[np.ndarray, dict[str, Any]]:
-    """Load audio as float32 mono @ 16 kHz (resample / downmix as needed)."""
-    path = Path(path)
-    if not path.is_file():
-        raise FileNotFoundError(str(path))
-    suffix = path.suffix.lower()
-    readers = [_read_with_soundfile, _read_with_av, _read_with_ffmpeg_cli]
-    if suffix in _FFMPEG_FIRST:
-        readers = [_read_with_av, _read_with_ffmpeg_cli, _read_with_soundfile]
-    if suffix == ".wav":
-        readers.append(_read_wav_pcm)
-    errors: list[str] = []
-    for reader in readers:
-        try:
-            got = reader(path)
-            pcm, sr, channels, fmt = got[:4]
-            # FFmpeg readers resample themselves; they report the source rate.
-            source_rate = int(got[4]) if len(got) > 4 else int(sr)
-            break
-        except Exception as exc:  # noqa: BLE001 — try the next decoder
-            errors.append(f"{reader.__name__.removeprefix('_read_')}: {exc}")
-    else:
-        hint = ""
-        if suffix in _FFMPEG_FIRST:
-            hint = "（M4A / AAC は PyAV が必要です: pip install av）"
-        raise ValueError(
-            f"未対応または破損した音声です（{path.name} / {suffix or 'noext'}）。"
-            f"対応: {SUPPORTED_AUDIO_LABEL}{hint}。詳細: {' / '.join(errors)}"
-        )
-
-    if pcm.size == 0:
-        raise ValueError(f"無音または空のファイルです: {path.name}")
-    resampled = source_rate != _TARGET_SR
-    if int(sr) != _TARGET_SR:
-        pcm = _resample_mono(pcm, int(sr), _TARGET_SR)
-    pcm = np.ascontiguousarray(pcm, dtype=np.float32)
-    return pcm, {
-        "source_rate": source_rate,
-        "source_channels": int(channels),
-        "resampled": resampled,
-        "format": str(fmt or suffix.lstrip(".")).upper(),
-        "path": str(path),
-    }
-
-
-def load_audio_channels_16k(path: Path | str) -> tuple[np.ndarray, dict[str, Any]]:
-    """Every channel at 16 kHz: (frames, channels) float32 (multichannel input,
-    docs/MULTICHANNEL_PLAN.md). One channel, or a file soundfile cannot read:
-    load_audio_mono_16k's 1-D array."""
-    path = Path(path)
-    try:
-        import soundfile as sf
-
-        data, sr = sf.read(str(path), always_2d=True, dtype="float32")
-    except Exception:  # noqa: BLE001 — FFmpeg containers etc.: mono as before
-        return load_audio_mono_16k(path)
-    if data.ndim != 2 or data.shape[1] < 2:
-        return load_audio_mono_16k(path)
-    chans = [data[:, k] if int(sr) == _TARGET_SR else _resample_mono(data[:, k], int(sr), _TARGET_SR)
-             for k in range(data.shape[1])]
-    n = min(len(c) for c in chans)
-    pcm = np.ascontiguousarray(np.stack([c[:n] for c in chans], axis=1), dtype=np.float32)
-    if pcm.size == 0:
-        raise ValueError(f"無音または空のファイルです: {path.name}")
-    return pcm, {"source_rate": int(sr), "source_channels": int(data.shape[1]),
-                 "resampled": int(sr) != _TARGET_SR, "format": path.suffix.lstrip(".").upper(), "path": str(path)}
-
-
-def _read_with_soundfile(
-    path: Path,
-) -> tuple[np.ndarray, int, int, str]:
-    try:
-        import soundfile as sf
-    except ImportError as exc:
-        raise RuntimeError(
-            "soundfile が必要です: pip install soundfile"
-        ) from exc
-    data, sr = sf.read(str(path), always_2d=True, dtype="float32")
-    channels = int(data.shape[1]) if data.ndim == 2 else 1
-    if channels > 1:
-        mono = data.mean(axis=1)
-    else:
-        mono = data[:, 0]
-    info = sf.info(str(path))
-    fmt = getattr(info, "format", None) or path.suffix.lstrip(".")
-    return mono.astype(np.float32, copy=False), int(sr), channels, str(fmt)
-
-
-def _read_with_av(path: Path) -> tuple[np.ndarray, int, int, str, int]:
-    """Decode any FFmpeg-readable file (AAC / M4A …) to float32 mono 16 kHz."""
-    try:
-        import av  # type: ignore
-    except ImportError as exc:
-        raise RuntimeError("PyAV がありません（pip install av）") from exc
-    with av.open(str(path)) as container:
-        if not container.streams.audio:
-            raise ValueError("音声トラックがありません")
-        stream = container.streams.audio[0]
-        channels = int(stream.codec_context.channels or 1)
-        source_rate = int(stream.codec_context.sample_rate or _TARGET_SR)
-        fmt = str(stream.codec_context.name or path.suffix.lstrip(".")).upper()
-        resampler = av.AudioResampler(format="flt", layout="mono", rate=_TARGET_SR)
-        chunks: list[np.ndarray] = []
-        for frame in container.decode(stream):
-            for out in resampler.resample(frame):
-                chunks.append(out.to_ndarray().reshape(-1))
-        for out in resampler.resample(None):  # flush
-            chunks.append(out.to_ndarray().reshape(-1))
-    pcm = np.concatenate(chunks).astype(np.float32) if chunks else np.zeros(0, np.float32)
-    return pcm, _TARGET_SR, channels, fmt, source_rate
-
-
-def _read_with_ffmpeg_cli(path: Path) -> tuple[np.ndarray, int, int, str]:
-    """Last resort: ``ffmpeg`` on PATH → raw float32 mono 16 kHz."""
-    import shutil
-    import subprocess
-
-    exe = shutil.which("ffmpeg")
-    if exe is None:
-        raise RuntimeError("ffmpeg が見つかりません")
-    proc = subprocess.run(
-        [exe, "-nostdin", "-v", "error", "-i", str(path), "-vn", "-ac", "1",
-         "-ar", str(_TARGET_SR), "-f", "f32le", "-"],
-        capture_output=True, check=False, timeout=600,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip()[-300:])
-    return np.frombuffer(proc.stdout, dtype="<f4").copy(), _TARGET_SR, 1, path.suffix.lstrip(".").upper()
-
-
-def _read_wav_pcm(path: Path) -> tuple[np.ndarray, int, int, str]:
-    """Minimal stdlib fallback for 16-bit PCM WAV (sherpa_embed_asr.audio_io)."""
-    from sherpa_embed_asr.audio_io import read_wav
-
-    with wave.open(str(path), "rb") as wf:
-        channels = int(wf.getnchannels())
-    pcm, sr = read_wav(path)
-    return pcm, int(sr), channels, "WAV"
-
-
-def _resample_mono(pcm: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
-    """Polyphase (scipy) or linear resample (sherpa_embed_asr.audio_io)."""
-    from sherpa_embed_asr.audio_io import resample
-
-    return resample(pcm, src_sr, dst_sr)

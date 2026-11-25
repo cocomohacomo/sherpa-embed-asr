@@ -8,6 +8,7 @@
 #define SHERPA_EMBED_ASR_FILE_IO_HPP_
 
 #include <cstdint>
+#include <cstdio>
 #include <string>
 
 namespace sherpa_embed_asr {
@@ -18,6 +19,10 @@ int ReadFileBytes(const std::string& path, uint64_t max_bytes, std::string* out,
 /* <path>.tmp (owner-only), flushed, renamed over <path>; the folder is
  * created (owner-only) when missing. */
 bool WritePrivateFileAtomic(const std::string& path, const std::string& data, std::string* err);
+
+/* a new file for writing (truncated), owner-only, UTF-8 path (wide on
+ * Windows), the folder created when missing: logs that hold user content */
+std::FILE* OpenPrivateFile(const std::string& path, std::string* err);
 
 /* the folder (and its parents) exist; new ones are owner-only (0700) */
 bool EnsureDirectory(const std::string& dir, std::string* err);

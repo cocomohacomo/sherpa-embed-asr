@@ -446,6 +446,43 @@ public sealed class AsrEngine : IDisposable
         return System.Text.Encoding.UTF8.GetString(buf, 0, n);
     }
 
+    /// <summary>Write <paramref name="data"/> sealed (the device key of the user folder, or the
+    /// passphrase): a host's own file kept the library's way (docs/STORAGE.md).</summary>
+    public static void SealFile(string path, byte[] data, string? userDir = null, string? passphrase = null)
+    {
+        var err = new byte[512];
+        if (NativeMethods.asr_file_seal(userDir, path, data, data.LongLength, passphrase, err, err.Length) != 0)
+        {
+            throw new InvalidOperationException($"asr_file_seal failed: {Utf8(err)}");
+        }
+    }
+
+    /// <summary>The bytes of a file written by <see cref="SealFile"/>.</summary>
+    public static byte[] UnsealFile(string path, string? userDir = null, string? passphrase = null)
+    {
+        var err = new byte[512];
+        if (NativeMethods.asr_file_unseal(userDir, path, passphrase, out IntPtr buf, out long n, err, err.Length) != 0)
+        {
+            throw new InvalidOperationException($"asr_file_unseal failed: {Utf8(err)}");
+        }
+        try
+        {
+            var data = new byte[n];
+            System.Runtime.InteropServices.Marshal.Copy(buf, data, 0, checked((int)n));
+            return data;
+        }
+        finally
+        {
+            NativeMethods.asr_buffer_free(buf);
+        }
+    }
+
+    private static string Utf8(byte[] buf)
+    {
+        int n = Array.IndexOf(buf, (byte)0);
+        return System.Text.Encoding.UTF8.GetString(buf, 0, n < 0 ? buf.Length : n);
+    }
+
     private void Storage(Func<int> call, string what)
     {
         ThrowIfDisposed();
