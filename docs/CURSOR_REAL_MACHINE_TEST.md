@@ -10,6 +10,9 @@
   （[COVERAGE.md](COVERAGE.md) §12）。ケース `greedy` はこの設定で測る
 - 設定パック SEASET01（[SETTINGS_PACK.md](SETTINGS_PACK.md)）、配布パッケージ 3 種類（`-Flavor bench|python|lib`）
 - テキスト処理の 2 段化: 正文を先に出し、文脈補正はそのあとに行う（[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）
+- 11-25 の追加: 音声ファイルは C++ ライブラリが読む（M4A / AAC / WMA は Media Foundation。soundfile / PyAV は無い）、
+  保存の暗号化（設定パック・保存セッション・ベンチの保存）、エラーコード、MIT と同梱部品の表記。Windows 専用の部分は
+  [CURSOR_VERIFY.md](CURSOR_VERIFY.md) の W0〜W5 で確かめる（この文書の手順とは別に実行する）
 - 実機計測の ASR RTF を「最後の確定まで」に変更（テキスト処理の待ちは `flush_rtf` に分けた）
 - 声紋ストアの保存失敗に Windows / CNG のエラー番号を付けた（前回 2026-11-21 の SecureStore 失敗の調査用）
 

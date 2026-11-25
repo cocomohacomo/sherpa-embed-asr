@@ -1,6 +1,6 @@
 # 配布パッケージ作成の指示（Cursor エージェント用、Windows 実機）
 
-この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は `main` の **0.20.0**（2026-11-24 にマージ済み）。
+この文書を Cursor のエージェントに渡し、上から順に実行させる。対象は `main` の **0.20.0**（2026-11-24 にマージ、2026-11-25 に下の「11-25 の追加」をマージ）。
 
 0.18.0 からの変更（詳細は [DISTRIBUTION.md](DISTRIBUTION.md)「0.20.0 の変更」。0.19.0 の「LLM を既定で同梱」は取りやめた）:
 
@@ -24,6 +24,18 @@
 - テキスト処理の 2 段化: 確定の正文（NORMALIZED）を先に出し、文脈補正はそのあと。補正が採られた確定だけ、
   CORRECTION のあとに同じ確定の NORMALIZED がもう一度来る（[TEXT_WORKER.md](TEXT_WORKER.md) §1.4）
 - `licenses\Apache-2.0.txt` は常に入る（同梱の Zipformer・sherpa-onnx・CAM++ が Apache-2.0）
+
+**11-25 の追加**（詳細は [LIBRARY.md](LIBRARY.md)・[STORAGE.md](STORAGE.md)）:
+
+- **ライセンス**: 直下に `LICENSE`（MIT）。`licenses\` は全種類共通で `THIRD_PARTY_NOTICES.md`・`onnxruntime.LICENSE.txt`・
+  `sherpa-onnx.LICENSE.txt`・`oed.LICENSE.txt` が入る。GPL / LGPL の部品は無い（pykakasi・soundfile・PyAV を削除）
+- **音声ファイルは C++ ライブラリが読む**（`asr_audio_decode_file`）: WAV / FLAC / MP3 / Ogg Vorbis / AIFF / CAF は同梱のデコーダ、
+  **M4A / AAC / WMA は Windows の Media Foundation**。ベンチの Python から soundfile と av（PyAV）が無くなる
+- **公開面は C ABI だけ**: `include\sherpa_embed_asr\` には `asr_c_api.h` 1 つだけが入る。エラーコード（`asr_engine_last_error_code`）、
+  大きさ付きの構造体の呼び出し（`ASR_CONFIG_INIT` / `ASR_ENGINE_CREATE`）、C# の `AsrException` / `AudioFile` / `SealFile`
+- **保存の暗号化**: 声紋入りの設定パックは既定で暗号化（`SEASEC01`、この PC・この利用者の DPAPI）。保存セッション
+  （`export_session` / `import_session`）、ベンチの保存した文字起こしと音声も暗号化。パスフレーズを付けると別の PC でも開ける
+- pip のパッケージ名は `sherpa_embed_asr`（wheel は `sherpa_embed_asr-0.20.0-*.whl`）。ライブラリは `OED_PROFILES` / `OED_CALIBRATION` を読まない
 
 前回の確認（ブランチ `package-report-20261121-PC21T0075-0.19.0`、0.19.0）への対応:
 
@@ -144,6 +156,9 @@ foreach ($D in @("dist\sherpa-embed-asr", "dist\sherpa-embed-asr-python", "dist\
   Test-Path $D\bin\llama.dll, $D\models\llm, $D\models\lfm   # False x3（LLM は入らない）
   Get-ChildItem $D\bin -Name -Filter "ggml*.dll"               # 何も出ない
   Test-Path $D\licenses\Apache-2.0.txt                         # True
+  Test-Path $D\LICENSE, $D\licenses\THIRD_PARTY_NOTICES.md, $D\licenses\onnxruntime.LICENSE.txt, $D\licenses\sherpa-onnx.LICENSE.txt, $D\licenses\oed.LICENSE.txt   # True x5
+  Get-ChildItem $D\include\sherpa_embed_asr -Name               # asr_c_api.h だけ
+  (Get-Content $D\sherpa_embed_asr_manifest.json -Raw | ConvertFrom-Json).license   # MIT
   Test-Path $D\configs\openvino-cpu.config, $D\configs\asr_openvino_static.json   # False x2（OpenVINO は削除）
   Test-Path $D\licenses\llama_cpp_ggml.LICENSE.txt, $D\licenses\llm-jp-3-150m.NOTICE.txt   # False x2
   (Get-Item $D\models\seibunka\kana_kanji.tsv).Length          # 約 7.1〜7.3 MB
@@ -153,6 +168,9 @@ foreach ($D in @("dist\sherpa-embed-asr", "dist\sherpa-embed-asr-python", "dist\
 Get-ChildItem dist\sherpa-embed-asr-python\python -Name            # sherpa_embed_asr と sherpa_embed_asr-0.20.0-*.whl
 Test-Path dist\sherpa-embed-asr\csharp\SherpaEmbedAsr\AsrTextCore.cs
 & dist\sherpa-embed-asr\python\python.exe -c "import sherpa_onnx" 2>&1   # ModuleNotFoundError になること（wheel を同梱しない）
+& dist\sherpa-embed-asr\python\python.exe -c "import soundfile" 2>&1      # ModuleNotFoundError（LGPL の libsndfile は入れない）
+& dist\sherpa-embed-asr\python\python.exe -c "import av" 2>&1             # ModuleNotFoundError（PyAV / FFmpeg は入れない）
+Select-String -Path dist\sherpa-embed-asr\licenses\*.md, dist\sherpa-embed-asr\licenses\*.txt -Pattern "pykakasi|soundfile|PyAV" -List | Select-Object -ExpandProperty Path   # 何も出ない
 ```
 
 期待:
@@ -423,6 +441,9 @@ C:\tmp\sea_whl_venv\Scripts\python.exe -c "import sherpa_embed_asr as s; print(s
 期待: どちらも `bundle: OK` と final の行。python 版の smoke が `"ok": true`。wheel を入れた仮想環境で `0.20.0`
 （wheel の依存の取得に失敗したら、そのエラーを書く）。
 
+**音声ファイルと暗号化した保存（11-25 の追加）**: Windows でしか確かめられない部分（Media Foundation・DPAPI・CNG）。
+`docs\CURSOR_VERIFY.md` の W1〜W4 を python 版の展開先（`$Q`）で実行し、結果を報告の「4 展開後の動作」に書く。
+
 ### 5. ベンチアプリ（展開したフォルダから）
 
 ```powershell
@@ -530,8 +551,8 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
 |---|---|---|
 | 1 モデル | | int8 デコーダ / campplus_split / kana_kanji の有無 |
 | 2 作成 | | 3 種類（bench / python / lib）それぞれの zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、`optimized:` の行、engine smoke（bench / python の textcore と `load_sec`、lib の final）、bundle check（0.20.0）、子の PowerShell が要ったか、pip を手元の wheel で続けたか |
-| 3 中身 | | 3 種類とも: asr_optimize_model.exe、最適化版エンコーダ、llama.dll・ggml*.dll・models\llm・models\lfm・llm-jp / llama.cpp の表記が**無い**こと、Apache-2.0.txt があること、manifest の flavor。python / benchmark / scripts\smoke_engine.py の有無が種類どおりか。分割前 CAM++ / INT8 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、SETTINGS_PACK.md、AsrTextCore.cs、sherpa_onnx が import できないこと |
-| 4 展開後の動作 | | bundle check、final、llm-context/2、LLM-Context の数（final = llm_context、normalized・correction = 各 upd）、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択・節単位のフィラー除去）、数字（1.5cm・30分）、時刻軸（1 本目と 2 本目の t0 の差がすべて 20.0）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり。同じ確定の normalized が 2 回来たらその件数）、選択の持ち越し、（できれば）英語の振り分け、`correction_llm_retired`、ビームの pending（既定 False / greedy True）、設定パック（SEASET01・用語の読み戻し）、python 版・lib 版の展開（bundle・final・smoke・wheel の版） |
+| 3 中身 | | 3 種類とも: asr_optimize_model.exe、最適化版エンコーダ、llama.dll・ggml*.dll・models\llm・models\lfm・llm-jp / llama.cpp の表記が**無い**こと、Apache-2.0.txt があること、manifest の flavor。LICENSE と licenses\ の 4 つ（THIRD_PARTY_NOTICES・onnxruntime・sherpa-onnx・oed）、include は asr_c_api.h だけ、manifest の license が MIT、bench の Python で soundfile / av が import できないこと。python / benchmark / scripts\smoke_engine.py の有無が種類どおりか。分割前 CAM++ / INT8 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、SETTINGS_PACK.md、AsrTextCore.cs、sherpa_onnx が import できないこと |
+| 4 展開後の動作 | | bundle check、final、llm-context/2、LLM-Context の数（final = llm_context、normalized・correction = 各 upd）、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択・節単位のフィラー除去）、数字（1.5cm・30分）、時刻軸（1 本目と 2 本目の t0 の差がすべて 20.0）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり。同じ確定の normalized が 2 回来たらその件数）、選択の持ち越し、（できれば）英語の振り分け、`correction_llm_retired`、ビームの pending（既定 False / greedy True）、設定パック（SEASET01・用語の読み戻し）、python 版・lib 版の展開（bundle・final・smoke・wheel の版）、CURSOR_VERIFY の W1〜W4（M4A / WMA / WAV / MP3 の読み込み・DPAPI の封印・パスフレーズ・保存セッション・日本語パス） |
 | 5 ベンチ | | F〜S（0.20.0。H は値、M は欠けた区間の時刻と内容、P はその監査ログ）、A〜E（前回までの指摘。B は秒数）と 1〜18 の確認結果（選択肢が出たか・出なかったかも書く）。画面で見たか API で代えたか |
 
 気づいたこと:
