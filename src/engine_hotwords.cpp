@@ -4,6 +4,7 @@
  *        the user's edits of finals (docs/REALTIME_FEEDBACK.md).
  */
 #include "engine_impl.hpp"
+#include "error_code.hpp"
 #include "text_format.hpp"
 #include "llm_context.hpp"
 #include "sherpa_embed_asr/term_learner.hpp"
@@ -13,11 +14,11 @@ namespace sherpa_embed_asr {
 int32_t Engine::SetHotwords(const char* terms) {
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   (void)terms;
-  SetLastError("built without sherpa-onnx");
+  SetLastError("built without sherpa-onnx", ASR_ERR_UNSUPPORTED);
   return -1;
 #else
   if (!impl_->asr) {
-    SetLastError("engine not ready");
+    SetLastError("engine not ready", ASR_ERR_NOT_READY);
     return -1;
   }
   if (impl_->token_chars.empty()) impl_->token_chars = LoadTokenChars(impl_->asr_files.tokens);
@@ -92,11 +93,11 @@ int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn, st
   std::string before;
   const std::string after = text ? text : "";
   if (after.empty()) {
-    SetLastError("empty text");
+    SetLastError("empty text", ASR_ERR_INVALID_ARGUMENT);
     return -1;
   }
   if (!transcript_.EditText(ToSession(t0), ToSession(t1), after, &before)) {
-    SetLastError("no final at that time (the session transcript was cleared?)");
+    SetLastError("no final at that time (the session transcript was cleared?)", ASR_ERR_NOT_FOUND);
     return -1;
   }
   if (impl_->opt.llm_context) /* schema /2: the user's text for the final(s) */
@@ -165,7 +166,7 @@ std::string Engine::HomophoneEvidence() { return correction_ ? correction_->Homo
 
 int32_t Engine::AddHomophoneEvidence(const char* lines) {
   if (!correction_) {
-    SetLastError("the text stages are off");
+    SetLastError("the text stages are off", ASR_ERR_UNSUPPORTED);
     return -1;
   }
   return correction_->AddHomophoneEvidence(lines ? lines : "");
@@ -173,7 +174,7 @@ int32_t Engine::AddHomophoneEvidence(const char* lines) {
 
 int32_t Engine::ReplaceHomophoneEvidence(const char* lines) {
   if (!correction_) {
-    SetLastError("the text stages are off");
+    SetLastError("the text stages are off", ASR_ERR_UNSUPPORTED);
     return -1;
   }
   return correction_->ReplaceHomophoneEvidence(lines ? lines : "");
@@ -181,7 +182,7 @@ int32_t Engine::ReplaceHomophoneEvidence(const char* lines) {
 
 int32_t Engine::ChooseHomophone(int64_t choice_id, const char* text) {
   if (!correction_) {
-    SetLastError("the text stages are off");
+    SetLastError("the text stages are off", ASR_ERR_UNSUPPORTED);
     return -1;
   }
   correction_->Wait(); /* finals still in the text worker first: their points join the re-estimate */

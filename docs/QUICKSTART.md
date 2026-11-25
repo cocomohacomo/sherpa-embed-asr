@@ -158,7 +158,7 @@ File.WriteAllText("meeting.srt", asr.Export("srt"));
 ## Python から使う（参照実装）
 
 ```bash
-pip install python/sherpa_embed_asr_harness-*.whl
+pip install python/sherpa_embed_asr-*.whl
 ```
 
 ```python

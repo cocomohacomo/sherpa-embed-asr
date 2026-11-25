@@ -9,6 +9,7 @@
 
 #include "byte_io.hpp"
 #include "file_io.hpp"
+#include "error_code.hpp"
 #include "user_dir.hpp"
 
 namespace sherpa_embed_asr {
@@ -22,8 +23,9 @@ namespace {
 
 constexpr uint32_t kVersion = 1;
 
-bool Fail(std::string* err, const std::string& m) {
+bool Fail(std::string* err, const std::string& m, int32_t code = ASR_ERR_FORMAT) {
   if (err) *err = m;
+  NoteErrorCode(code);
   return false;
 }
 
@@ -54,15 +56,15 @@ const ArchiveEntry* FindEntry(const std::vector<ArchiveEntry>& entries, const ch
 
 bool EncodeArchive(const char magic[8], const std::vector<ArchiveEntry>& entries, std::string* out,
                    std::string* err) {
-  if (entries.size() > 0xffffffffu) return Fail(err, "too many entries");
+  if (entries.size() > 0xffffffffu) return Fail(err, "too many entries", ASR_ERR_INVALID_ARGUMENT);
   ByteWriter w;
   w.Raw(magic, 8);
   w.U32(kVersion);
   w.U32(static_cast<uint32_t>(entries.size()));
   std::unordered_set<std::string> seen;
   for (const auto& e : entries) {
-    if (!EntryNameOk(e.name)) return Fail(err, "bad entry name: " + e.name);
-    if (!seen.insert(e.name).second) return Fail(err, "duplicate entry: " + e.name);
+    if (!EntryNameOk(e.name)) return Fail(err, "bad entry name: " + e.name, ASR_ERR_INVALID_ARGUMENT);
+    if (!seen.insert(e.name).second) return Fail(err, "duplicate entry: " + e.name, ASR_ERR_INVALID_ARGUMENT);
     w.U16(static_cast<uint16_t>(e.name.size()));
     w.Raw(e.name.data(), e.name.size());
     w.Str(e.data);
@@ -73,7 +75,7 @@ bool EncodeArchive(const char magic[8], const std::vector<ArchiveEntry>& entries
 
 bool DecodeArchive(const char magic[8], const std::string& b, std::vector<ArchiveEntry>* entries,
                    std::string* err) {
-  if (!entries) return Fail(err, "entries required");
+  if (!entries) return Fail(err, "entries required", ASR_ERR_INVALID_ARGUMENT);
   if (b.size() < 16 || std::memcmp(b.data(), magic, 8) != 0) return Fail(err, "not a " + Kind(magic) + " file");
   ByteReader r(b, 8);
   if (r.U32() != kVersion) return Fail(err, "unsupported " + Kind(magic) + " version");
@@ -100,13 +102,14 @@ bool DecodeArchive(const char magic[8], const std::string& b, std::vector<Archiv
 
 bool WriteArchive(const std::string& path, const char magic[8], const std::vector<ArchiveEntry>& entries,
                   const SealKey* seal, std::string* err) {
-  if (path.empty()) return Fail(err, "path required");
+  if (path.empty()) return Fail(err, "path required", ASR_ERR_INVALID_ARGUMENT);
   std::string plain;
   if (!EncodeArchive(magic, entries, &plain, err)) return false;
   if (!seal) {
     /* owner-only even in plain form (names, speakers' voices) */
     const bool ok = WritePrivateFileAtomic(path, plain, err);
     WipeString(&plain);
+    if (!ok) NoteErrorCode(ASR_ERR_IO);
     return ok;
   }
   std::string sealed;
@@ -114,17 +117,22 @@ bool WriteArchive(const std::string& path, const char magic[8], const std::vecto
   WipeString(&plain);
   if (!ok) {
     if (err && !SealAvailable()) *err = "encryption is not available in this build (Windows CNG / OpenSSL); not saved";
-    return false;
+    return false; /* SealBytes noted the code */
   }
-  return WritePrivateFileAtomic(path, sealed, err);
+  if (WritePrivateFileAtomic(path, sealed, err)) return true;
+  NoteErrorCode(ASR_ERR_IO);
+  return false;
 }
 
 bool ReadArchive(const std::string& path, const char magic[8], const SealKey& key, uint64_t max_bytes,
                  std::vector<ArchiveEntry>* entries, bool* sealed, std::string* err) {
   std::string data;
   const int r = ReadFileBytes(path, max_bytes, &data, err);
-  if (r == 0) return Fail(err, "no such file: " + path);
-  if (r < 0) return false;
+  if (r == 0) return Fail(err, "no such file: " + path, ASR_ERR_NOT_FOUND);
+  if (r < 0) {
+    NoteErrorCode(err && err->find("too large") != std::string::npos ? ASR_ERR_FORMAT : ASR_ERR_IO);
+    return false;
+  }
   if (sealed) *sealed = false;
   if (!HasMagic(data, kSealedMagic)) return DecodeArchive(magic, data, entries, err);
   if (sealed) *sealed = true;

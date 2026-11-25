@@ -43,12 +43,18 @@
   制御文字を落とす実装（話者名・同音異義の JSON）もなくした
 - **TextCore（`asr_text_*`）**: オプションをエンジンと同じ解析・既定値で読む（以前は独自の解析で、空白を含む指定が効かなかった）。
   正文化・同音異義のパラメータはエンジンと同じ関数で作る（`src/text_params.hpp`）
-- **ライブラリの大きさ**（Linux）: 外に出す記号を C ABI（`asr_*` の 82 個）だけにし（Windows の DLL と同じ。
+- **ライブラリの大きさ**（Linux）: 外に出す記号を C ABI（`asr_*` の 86 個）だけにし（Windows の DLL と同じ。
   `cmake/sherpa_embed_asr.map`）、使わない節を落とし、配布物は記号表を外す（`cmake --install --strip`）。
   `libsherpa_embed_asr.so` 2.86 → 2.22 MB、動的再配置 2233 → 1334 件（読み込みが速い）。C++ の内部を呼ぶ開発用ツール
   （`asr_parity_tool` など）はエンジンのオブジェクトを直接リンクする
 - **設定パック SEASET01**（`asr_engine_export_settings` / `asr_engine_import_settings`、[SETTINGS_PACK.md](SETTINGS_PACK.md)）:
   辞書・ライブ用語・同音異義の選択・話者名・声紋・実行時オプションを 1 ファイルで保存・読み戻す
+- **ライブラリとして配布できる形に**（[LIBRARY.md](LIBRARY.md)）: MIT（`LICENSE`）と同梱部品の表記
+  （`licenses/THIRD_PARTY_NOTICES.md`、onnxruntime・sherpa-onnx を追加）。インストールするヘッダーは `asr_c_api.h` だけ
+  （内部の C++ ヘッダーは記号を出しておらずリンクできなかった）。エラーコード `AsrErrorCode`
+  （`asr_engine_last_error_code` / `asr_error_name`）、大きさ付きの構造体の呼び出し（`ASR_CONFIG_INIT` /
+  `ASR_ENGINE_CREATE`）、版のマクロ、`ASR_EVENT_HAS`。ライブラリは `OED_PROFILES` / `OED_CALIBRATION` を読まない。
+  pip の名前は `sherpa_embed_asr`、C# は NuGet パッケージ `SherpaEmbedAsr`（MIT）
 - **保存の一本化と書き起こし途中データ**（[STORAGE.md](STORAGE.md)）: 設定パック・保存セッション・声紋 DB が同じ容器・暗号化
   （AES-256-GCM、DPAPI / 端末鍵 / パスフレーズ）・書き込み（本人だけ、一時ファイル→置き換え）を使う。
   保存セッション `SEASES01`（`asr_engine_export_session` / `import_session`）で書き起こし・話者の声の特徴・音声（`session_audio`）・
@@ -161,14 +167,15 @@ dist/sherpa-embed-asr/
   asr-bench-web.cmd
   BENCH_README.md            エンドユーザー向け起動手順
   bin/                       native library + demos + asr_bundle_check / asr_optimize_model
-  include/sherpa_embed_asr/    C ABI headers
+  include/sherpa_embed_asr/    asr_c_api.h（C ABI。docs/LIBRARY.md）
   configs/                   asr_default.json（CPU・diarization OFF）+ OV opt-in configs
   models/                    default weights (no CC BY-NC suite samples)
   python/                    Windows: embeddable CPython + bench deps
                              Linux pack: harness wheel (optional)
   benchmark/                 suite UI + Zipformer factory + licenses
   testdata/fixtures/         short redistributable WAV (smoke / first run)
-  licenses/                  MIT / Silero / third-party notes
+  LICENSE                    MIT（sherpa-embed-asr）
+  licenses/                  THIRD_PARTY_NOTICES.md と各部品のライセンス
   docs/
   csharp/
   README.md
@@ -193,7 +200,7 @@ in the zip.
 - Do **not** redistribute suite `samples/` (**CC BY-NC**)
 - Diarization / speaker embedding ONNX ships with the default model set when
   packing with models. The ASR path is CPU ONNX Runtime.
-- See `benchmark/licenses/3dspeaker.NOTICE.txt` (3D-Speaker / Apache-2.0 family).
+- See `licenses/3dspeaker.NOTICE.txt` (3D-Speaker / Apache-2.0 family).
   Suite pyannote assets (CC BY 4.0) are not required for the default path.
 
 ## Models / eval audio

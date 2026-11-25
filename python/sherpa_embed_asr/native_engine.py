@@ -454,7 +454,13 @@ class NativeStreamingAsr:
         if err is not None:
             raise err
         if rc != 0:
-            raise RuntimeError(f"{what}: {_s(self._lib.asr_engine_last_error(self._handle))}")
+            from .errors import NativeError
+
+            code = -1
+            if self._handle is not None and hasattr(self._lib, "asr_engine_last_error_code"):
+                code = int(self._lib.asr_engine_last_error_code(self._handle))
+            name = _s(self._lib.asr_error_name(code)) if hasattr(self._lib, "asr_error_name") else "ASR_ERR_FAILED"
+            raise NativeError(f"{what}: {_s(self._lib.asr_engine_last_error(self._handle))}", code, name)
 
     def _apply_runtime_options(self) -> None:
         now = {k: getattr(self.config, k) for k in RUNTIME_KEYS}

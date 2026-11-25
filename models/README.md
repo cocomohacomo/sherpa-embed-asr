@@ -33,4 +33,4 @@ ASR_FETCH_EMBEDDING=1 ./scripts/fetch_models.sh
 Upstream ASR: https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models  
 Upstream embeddings: https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models  
 Without the embedding model, diarization falls back to a band-energy fingerprint.
-Notice: `benchmark/licenses/3dspeaker.NOTICE.txt`.
+Notice: `licenses/3dspeaker.NOTICE.txt`.

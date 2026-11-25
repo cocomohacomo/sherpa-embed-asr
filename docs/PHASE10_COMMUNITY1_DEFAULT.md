@@ -102,7 +102,7 @@ C:\py311\python.exe -m sherpa_embed_asr.der_eval --backend community1 `
 $env:ASR_DIARIZATION_BACKEND = 'community1'
 ```
 
-ライセンス: [benchmark/licenses/community1.NOTICE.txt](../benchmark/licenses/community1.NOTICE.txt)
+ライセンス: [licenses/community1.NOTICE.txt](../licenses/community1.NOTICE.txt)
 （CC BY 4.0）。ONNX は gitignore。
 
 ## 残課題

@@ -3,6 +3,7 @@
  * @brief Engine: VAD feed, partial decodes, early / turn / sentence commits, forced VAD cuts, flush and reset.
  */
 #include "engine_impl.hpp"
+#include "error_code.hpp"
 #include "text_format.hpp"
 
 namespace sherpa_embed_asr {
@@ -280,20 +281,20 @@ void Engine::MaybeSentenceCommit(ChannelState& ch, int64_t end) {
 
 bool Engine::PushPcm(const float* samples, int32_t num_samples) {
   if (!impl_ || !samples || num_samples <= 0) {
-    SetLastError("PushPcm: invalid state or empty input");
+    SetLastError("PushPcm: invalid state or empty input", ASR_ERR_INVALID_ARGUMENT);
     return false;
   }
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
-  SetLastError("Built without sherpa-onnx");
+  SetLastError("Built without sherpa-onnx", ASR_ERR_UNSUPPORTED);
   return false;
 #else
   if (!impl_->Ch(0).vad || !impl_->asr) {
-    SetLastError("Engine not initialized");
+    SetLastError("Engine not initialized", ASR_ERR_NOT_READY);
     return false;
   }
   if (async_ && WorkerFailed()) return false; /* python: raised from submit() */
   if (impl_->separate) {
-    SetLastError("PushPcm: the stream has several channels (push_pcm_channels); reset or flush first");
+    SetLastError("PushPcm: the stream has several channels (push_pcm_channels); reset or flush first", ASR_ERR_BUSY);
     return false;
   }
   if (!stream_open_) OpenStream(num_samples);

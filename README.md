@@ -137,3 +137,9 @@ Phase 10 結論: [docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DE
   ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
 - Phase 4–6: landed（C# low_mem。polish と OpenVINO は退役）
 - Further GitHub rename to product name `sherpa-embed-asr` (ops follow-up; repo is already `sherpa-embed-asr`)
+
+## License
+
+MIT (`LICENSE`). Bundled third-party components and models keep their own terms:
+`licenses/THIRD_PARTY_NOTICES.md`. Embedding the library: [docs/LIBRARY.md](docs/LIBRARY.md).
+

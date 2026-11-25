@@ -112,7 +112,8 @@ mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs" "$OUT/benchmar
 cp "$ROOT"/configs/*.json \
   "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" "$ROOT/configs/punct_ja_gru.bin" \
   "$ROOT/configs/seibunka_ngram.bin" "$ROOT/configs/seibunka_keep.tsv" "$ROOT/configs/seibunka_ranker.bin" "$OUT/configs/"
-cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
+cp -a "$ROOT/licenses/." "$OUT/licenses/"
+cp "$ROOT/LICENSE" "$OUT/LICENSE"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$ROOT/docs/QUICKSTART.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true

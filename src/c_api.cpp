@@ -3,6 +3,7 @@
  * @brief C ABI (asr_c_api.h): thin, exception-safe wrappers over Engine.
  */
 #include "sherpa_embed_asr/asr_c_api.h"
+#include "error_code.hpp"
 #include "text_format.hpp"
 #include "sherpa_embed_asr/campplus_trunk.hpp"
 #include <vector>
@@ -22,6 +23,7 @@
 #include "sherpa_embed_asr/install_root.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
 #include "user_dir.hpp"
+#include "error_code.hpp"
 #include "archive.hpp"
 #include "file_io.hpp"
 
@@ -54,19 +56,20 @@ int CopyOut(const std::string& text, char* out, int32_t out_len) {
  * process): run body, map an exception to on_error + last_error. */
 template <class R, class F>
 R Guarded(AsrEngine* engine, R on_error, F&& body) noexcept {
+  sherpa_embed_asr::ClearErrorCode(); /* a code noted by an earlier call never names this one's failure */
   try {
     return body();
   } catch (const std::exception& ex) {
     if (engine) {
       try {
-        engine->core.SetLastError(std::string("native exception: ") + ex.what());
+        engine->core.SetLastError(std::string("native exception: ") + ex.what(), ASR_ERR_INTERNAL);
       } catch (...) {
       }
     }
   } catch (...) {
     if (engine) {
       try {
-        engine->core.SetLastError("native exception");
+        engine->core.SetLastError("native exception", ASR_ERR_INTERNAL);
       } catch (...) {
       }
     }
@@ -78,7 +81,7 @@ R Guarded(AsrEngine* engine, R on_error, F&& body) noexcept {
  * finalization back-pressure) or re-enter the stream state. */
 bool RejectInCallback(AsrEngine* engine) {
   if (!engine->core.InCallback()) return false;
-  engine->core.SetLastError("not allowed from inside the event callback");
+  engine->core.SetLastError("not allowed from inside the event callback", ASR_ERR_BUSY);
   return true;
 }
 
@@ -88,7 +91,11 @@ namespace {
 /* the storage calls: engine + path, not from the event callback */
 template <typename F>
 int StorageCall(AsrEngine* engine, const char* path, F body) {
-  if (!engine || !path || !*path) return -1;
+  if (!engine) return -1;
+  if (!path || !*path) {
+    engine->core.SetLastError("path required", ASR_ERR_INVALID_ARGUMENT);
+    return -1;
+  }
   if (RejectInCallback(engine)) return -1;
   return Guarded(engine, -1, [&] { return body() ? 0 : -1; });
 }
@@ -242,6 +249,27 @@ ASR_API int asr_dictionary_apply(const char* dictionary_path, const char* text, 
   const std::string res = dict.Apply(text ? text : "");
   return CopyOut(res, out, out_len);
   });
+}
+
+ASR_API int32_t asr_config_init_sized(AsrConfig* config, int32_t struct_size) {
+  if (!config || struct_size <= 0) return -1;
+  AsrConfig full;
+  asr_config_init_defaults(&full);
+  const size_t n = std::min(static_cast<size_t>(struct_size), sizeof(AsrConfig));
+  std::memcpy(config, &full, n);
+  if (static_cast<size_t>(struct_size) > n) /* the host's newer fields: zero = default */
+    std::memset(reinterpret_cast<char*>(config) + n, 0, static_cast<size_t>(struct_size) - n);
+  return static_cast<int32_t>(sizeof(AsrConfig));
+}
+
+ASR_API AsrEngine* asr_engine_create_sized(const AsrConfig* config, int32_t struct_size, const char* options) {
+  if (!config) return asr_engine_create_ex(nullptr, options);
+  if (struct_size <= 0) return nullptr;
+  /* only the bytes the host has; the rest are this library's defaults */
+  AsrConfig full;
+  asr_config_init_defaults(&full);
+  std::memcpy(&full, config, std::min(static_cast<size_t>(struct_size), sizeof(AsrConfig)));
+  return asr_engine_create_ex(&full, options);
 }
 
 ASR_API AsrEngine* asr_engine_create(const AsrConfig* config) {
@@ -697,9 +725,11 @@ ASR_API int asr_file_seal(const char* user_dir, const char* path, const void* da
                           const char* passphrase, char* err, int32_t err_len) {
   using namespace sherpa_embed_asr;
   std::string e;
+  ClearErrorCode();
   try {
     if (!path || !*path || n < 0 || (n > 0 && !data)) {
       e = "asr_file_seal: path / data required";
+      NoteErrorCode(ASR_ERR_INVALID_ARGUMENT);
     } else {
       const std::string dir = user_dir ? user_dir : "";
       std::vector<ArchiveEntry> entries{{"data", std::string(static_cast<const char*>(data), static_cast<size_t>(n))}};
@@ -710,20 +740,23 @@ ASR_API int asr_file_seal(const char* user_dir, const char* path, const void* da
     }
   } catch (const std::exception& ex) {
     e = ex.what();
+    NoteErrorCode(ASR_ERR_INTERNAL);
   }
   CopyOut(e, err, err_len);
-  return -1;
+  return TakeErrorCode();
 }
 
 ASR_API int asr_file_unseal(const char* user_dir, const char* path, const char* passphrase, void** out,
                             int64_t* n, char* err, int32_t err_len) {
   using namespace sherpa_embed_asr;
   std::string e;
+  ClearErrorCode();
   if (out) *out = nullptr;
   if (n) *n = 0;
   try {
     if (!path || !*path || !out || !n) {
       e = "asr_file_unseal: path / out required";
+      NoteErrorCode(ASR_ERR_INVALID_ARGUMENT);
     } else {
       const std::string dir = user_dir ? user_dir : "";
       std::vector<ArchiveEntry> entries;
@@ -732,10 +765,12 @@ ASR_API int asr_file_unseal(const char* user_dir, const char* path, const char* 
         const ArchiveEntry* d = FindEntry(entries, "data");
         if (!d) {
           e = "asr_file_unseal: no data in " + std::string(path);
+          NoteErrorCode(ASR_ERR_FORMAT);
         } else {
           void* buf = std::malloc(d->data.empty() ? 1 : d->data.size());
           if (!buf) {
             e = "asr_file_unseal: out of memory";
+            NoteErrorCode(ASR_ERR_INTERNAL);
           } else {
             std::memcpy(buf, d->data.data(), d->data.size());
             *out = buf;
@@ -748,9 +783,33 @@ ASR_API int asr_file_unseal(const char* user_dir, const char* path, const char* 
     }
   } catch (const std::exception& ex) {
     e = ex.what();
+    NoteErrorCode(ASR_ERR_INTERNAL);
   }
   CopyOut(e, err, err_len);
-  return -1;
+  return TakeErrorCode();
+}
+
+ASR_API int32_t asr_engine_last_error_code(const AsrEngine* engine) {
+  return engine ? engine->core.LastErrorCode() : ASR_ERR_INVALID_ARGUMENT;
+}
+
+ASR_API const char* asr_error_name(int32_t code) {
+  switch (code) {
+    case ASR_OK: return "ASR_OK";
+    case ASR_ERR_FAILED: return "ASR_ERR_FAILED";
+    case ASR_ERR_INVALID_ARGUMENT: return "ASR_ERR_INVALID_ARGUMENT";
+    case ASR_ERR_NOT_READY: return "ASR_ERR_NOT_READY";
+    case ASR_ERR_BUSY: return "ASR_ERR_BUSY";
+    case ASR_ERR_NOT_FOUND: return "ASR_ERR_NOT_FOUND";
+    case ASR_ERR_IO: return "ASR_ERR_IO";
+    case ASR_ERR_FORMAT: return "ASR_ERR_FORMAT";
+    case ASR_ERR_UNSUPPORTED: return "ASR_ERR_UNSUPPORTED";
+    case ASR_ERR_CRYPTO_UNAVAILABLE: return "ASR_ERR_CRYPTO_UNAVAILABLE";
+    case ASR_ERR_PASSPHRASE_REQUIRED: return "ASR_ERR_PASSPHRASE_REQUIRED";
+    case ASR_ERR_ACCESS_DENIED: return "ASR_ERR_ACCESS_DENIED";
+    case ASR_ERR_INTERNAL: return "ASR_ERR_INTERNAL";
+    default: return "ASR_ERR_UNKNOWN";
+  }
 }
 
 ASR_API void asr_buffer_free(void* p) { std::free(p); }

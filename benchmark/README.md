@@ -92,7 +92,7 @@ C:\py311\python.exe -m pip install sounddevice
 
 ## ライセンス
 
-- Suite UI / packaging 由来コード: **MIT**（`licenses/SUITE_LICENSE_MIT.txt`）
+- Suite UI / packaging 由来コード: **MIT**（`LICENSE`）
 - Silero VAD: **MIT**
 - 3D-Speaker embedding（任意・opt-in）: `licenses/3dspeaker.NOTICE.txt`（Apache-2.0 系）
 - suite pyannote 系 ONNX は本製品に不要（使う場合のみ CC BY 4.0）

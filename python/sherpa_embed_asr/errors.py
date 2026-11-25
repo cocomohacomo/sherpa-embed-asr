@@ -37,6 +37,25 @@ class InferenceError(SherpaEmbedAsrError, RuntimeError):
     """Model loaded but inference failed."""
 
 
+class NativeError(SherpaEmbedAsrError, RuntimeError):
+    """A C ABI call failed: ``code`` is its AsrErrorCode (asr_c_api.h), ``code_name`` the
+    enum's name ("ASR_ERR_PASSPHRASE_REQUIRED" ...), ``str(exc)`` the library's text."""
+
+    def __init__(self, message: str, code: int = -1, code_name: str = "ASR_ERR_FAILED") -> None:
+        super().__init__(message)
+        self.code = int(code)
+        self.code_name = code_name
+
+
+class SealedFileError(SherpaEmbedAsrError, OSError):
+    """A sealed file could not be written or opened (storage.write_sealed / read_maybe_sealed)."""
+
+    def __init__(self, message: str, code: int = -1, code_name: str = "ASR_ERR_FAILED") -> None:
+        super().__init__(message)
+        self.code = int(code)
+        self.code_name = code_name
+
+
 class SessionStateError(SherpaEmbedAsrError, RuntimeError):
     """API misuse (e.g. starting a running session)."""
 

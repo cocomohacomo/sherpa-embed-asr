@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "byte_io.hpp"
+#include "error_code.hpp"
 #include "file_io.hpp"
 
 #if defined(_WIN32)
@@ -43,8 +44,9 @@ constexpr uint32_t kIterations = 600000;     /* PBKDF2-HMAC-SHA256 (OWASP 2023) 
 constexpr uint32_t kMaxIterations = 10000000; /* a hostile file cannot make open hang */
 constexpr uint64_t kMaxPlain = 4ull << 30;
 
-bool Fail(std::string* err, const std::string& m) {
+bool Fail(std::string* err, const std::string& m, int32_t code = ASR_ERR_FAILED) {
   if (err) *err = m;
+  NoteErrorCode(code);
   return false;
 }
 
@@ -145,17 +147,17 @@ bool WrapDevice(const char*, const SealKey& k, const unsigned char* dk, uint8_t*
 
 bool UnwrapDevice(const char*, const SealKey& k, uint8_t source, const std::string& wrapped, unsigned char* dk,
                   std::string* err) {
-  if (source != kKeyDpapi) return Fail(err, What(k) + " was encrypted with a key file (not on Windows)");
+  if (source != kKeyDpapi) return Fail(err, What(k) + " was encrypted with a key file (not on Windows)", ASR_ERR_ACCESS_DENIED);
   DATA_BLOB in{static_cast<DWORD>(wrapped.size()), (BYTE*)wrapped.data()};
   DATA_BLOB ent{static_cast<DWORD>(sizeof kEntropy - 1), (BYTE*)kEntropy};
   DATA_BLOB out{0, nullptr};
   if (!CryptUnprotectData(&in, nullptr, &ent, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out))
-    return Fail(err, "cannot open the " + What(k) + ": it belongs to another Windows user or PC");
+    return Fail(err, "cannot open the " + What(k) + ": it belongs to another Windows user or PC", ASR_ERR_ACCESS_DENIED);
   const bool ok = out.cbData == kKey;
   if (ok) std::memcpy(dk, out.pbData, kKey);
   SecureZeroMemory(out.pbData, out.cbData);
   LocalFree(out.pbData);
-  return ok ? true : Fail(err, What(k) + " key is damaged");
+  return ok ? true : Fail(err, What(k) + " key is damaged", ASR_ERR_FORMAT);
 }
 
 #elif SEA_SECURE_BACKEND == 2
@@ -207,11 +209,11 @@ bool Pbkdf2(const std::string& pass, const unsigned char* salt, uint32_t iters, 
 /* the 256-bit master key; created (0600, O_EXCL) when create */
 bool MasterKey(const SealKey& k, bool create, unsigned char* key, std::string* err) {
   const std::string& path = k.key_file;
-  if (path.empty()) return Fail(err, "no key file for the " + What(k));
+  if (path.empty()) return Fail(err, "no key file for the " + What(k), ASR_ERR_ACCESS_DENIED);
   struct stat st {};
   if (::stat(path.c_str(), &st) == 0) {
-    if ((st.st_mode & 077) != 0) return Fail(err, "key file " + path + " is readable by others (chmod 600)");
-    if (st.st_uid != ::geteuid()) return Fail(err, "key file " + path + " belongs to another user");
+    if ((st.st_mode & 077) != 0) return Fail(err, "key file " + path + " is readable by others (chmod 600)", ASR_ERR_ACCESS_DENIED);
+    if (st.st_uid != ::geteuid()) return Fail(err, "key file " + path + " belongs to another user", ASR_ERR_ACCESS_DENIED);
     const int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) return Fail(err, "cannot open " + path);
     size_t got = 0;
@@ -221,14 +223,14 @@ bool MasterKey(const SealKey& k, bool create, unsigned char* key, std::string* e
       got += static_cast<size_t>(r);
     }
     ::close(fd);
-    return got == kKey ? true : Fail(err, "key file " + path + " is damaged");
+    return got == kKey ? true : Fail(err, "key file " + path + " is damaged", ASR_ERR_FORMAT);
   }
-  if (!create) return Fail(err, "key file " + path + " is missing");
+  if (!create) return Fail(err, "key file " + path + " is missing", ASR_ERR_ACCESS_DENIED);
   const size_t slash = path.find_last_of('/');
   if (slash != std::string::npos && slash > 0 && !EnsureDirectory(path.substr(0, slash), err)) return false;
   if (!Random(key, kKey)) return Fail(err, "no random source");
   const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
-  if (fd < 0) return Fail(err, "cannot create " + path);
+  if (fd < 0) return Fail(err, "cannot create " + path, ASR_ERR_IO);
   const bool ok = ::write(fd, key, kKey) == static_cast<ssize_t>(kKey) && ::fsync(fd) == 0;
   ::close(fd);
   return ok ? true : Fail(err, "cannot write " + path);
@@ -251,8 +253,8 @@ bool WrapDevice(const char* magic, const SealKey& k, const unsigned char* dk, ui
 
 bool UnwrapDevice(const char* magic, const SealKey& k, uint8_t source, const std::string& wrapped,
                   unsigned char* dk, std::string* err) {
-  if (source != kKeyFile) return Fail(err, What(k) + " was encrypted with Windows DPAPI (open it on that PC)");
-  if (wrapped.size() != kNonce + kKey + kTag) return Fail(err, What(k) + " key is damaged");
+  if (source != kKeyFile) return Fail(err, What(k) + " was encrypted with Windows DPAPI (open it on that PC)", ASR_ERR_ACCESS_DENIED);
+  if (wrapped.size() != kNonce + kKey + kTag) return Fail(err, What(k) + " key is damaged", ASR_ERR_FORMAT);
   Secret mk(kKey);
   if (!MasterKey(k, false, mk.b.data(), err)) return false;
   const auto* w = reinterpret_cast<const unsigned char*>(wrapped.data());
@@ -261,7 +263,7 @@ bool UnwrapDevice(const char* magic, const SealKey& k, uint8_t source, const std
   unsigned char out[kKey + 16];
   if (!Gcm(false, mk.b.data(), w, std::string(magic, 8) + "-key", w + kNonce, kKey, out, tag)) {
     WipeBytes(out, sizeof out);
-    return Fail(err, "cannot open the " + What(k) + ": wrong key file or the file was altered");
+    return Fail(err, "cannot open the " + What(k) + ": wrong key file or the file was altered", ASR_ERR_ACCESS_DENIED);
   }
   std::memcpy(dk, out, kKey);
   WipeBytes(out, sizeof out);
@@ -288,7 +290,7 @@ bool SealBytes(const char magic[8], const std::string& plain, const SealKey& key
   (void)plain;
   (void)key;
   (void)sealed;
-  return Fail(err, "encryption is not available in this build (Windows CNG / OpenSSL)");
+  return Fail(err, "encryption is not available in this build (Windows CNG / OpenSSL)", ASR_ERR_CRYPTO_UNAVAILABLE);
 #else
   if (plain.size() > kMaxPlain) return Fail(err, What(key) + " too large");
   Secret dk(kKey);
@@ -334,32 +336,32 @@ bool SealBytes(const char magic[8], const std::string& plain, const SealKey& key
 
 bool OpenBytes(const char magic[8], const std::string& data, const SealKey& key, std::string* plain,
                std::string* err) {
-  if (!HasMagic(data, magic)) return Fail(err, "not an encrypted " + What(key));
+  if (!HasMagic(data, magic)) return Fail(err, "not an encrypted " + What(key), ASR_ERR_FORMAT);
 #if SEA_SECURE_BACKEND == 0
   (void)plain;
-  return Fail(err, "this build cannot decrypt the " + What(key) + " (no crypto backend)");
+  return Fail(err, "this build cannot decrypt the " + What(key) + " (no crypto backend)", ASR_ERR_CRYPTO_UNAVAILABLE);
 #else
   ByteReader r(data, 8);
   const uint8_t source = r.U8();
   const uint8_t cipher = r.U8();
   r.U16();
   const uint32_t wrap_len = r.U32();
-  if (!r.ok()) return Fail(err, What(key) + " is truncated");
-  if (cipher != kCipherAesGcm) return Fail(err, "unknown cipher in the " + What(key));
-  if (wrap_len > 4096) return Fail(err, What(key) + " is damaged");
+  if (!r.ok()) return Fail(err, What(key) + " is truncated", ASR_ERR_FORMAT);
+  if (cipher != kCipherAesGcm) return Fail(err, "unknown cipher in the " + What(key), ASR_ERR_FORMAT);
+  if (wrap_len > 4096) return Fail(err, What(key) + " is damaged", ASR_ERR_FORMAT);
   const std::string wrap = r.Bytes(wrap_len);
   const std::string nonce = r.Bytes(kNonce);
   const uint64_t n = r.U64();
-  if (!r.ok() || n > kMaxPlain || r.left() != n + kTag) return Fail(err, What(key) + " is truncated");
+  if (!r.ok() || n > kMaxPlain || r.left() != n + kTag) return Fail(err, What(key) + " is truncated", ASR_ERR_FORMAT);
   const size_t at = r.pos();
   const std::string aad = data.substr(0, at);
   Secret dk(kKey);
   if (source == kKeyPassphrase) {
-    if (key.passphrase.empty()) return Fail(err, "the " + What(key) + " needs its passphrase");
+    if (key.passphrase.empty()) return Fail(err, "the " + What(key) + " needs its passphrase", ASR_ERR_PASSPHRASE_REQUIRED);
     ByteReader wr(wrap);
     const std::string salt = wr.Bytes(kSalt);
     const uint32_t iters = wr.U32();
-    if (!wr.done() || iters == 0 || iters > kMaxIterations) return Fail(err, What(key) + " key is damaged");
+    if (!wr.done() || iters == 0 || iters > kMaxIterations) return Fail(err, What(key) + " key is damaged", ASR_ERR_FORMAT);
     if (!Pbkdf2(key.passphrase, reinterpret_cast<const unsigned char*>(salt.data()), iters, dk.b.data()))
       return Fail(err, "key derivation failed" + CngErr());
   } else if (!UnwrapDevice(magic, key, source, wrap, dk.b.data(), err)) {
@@ -373,7 +375,7 @@ bool OpenBytes(const char magic[8], const std::string& data, const SealKey& key,
            reinterpret_cast<unsigned char*>(&out[0]), tag)) {
     WipeString(&out);
     return Fail(err, source == kKeyPassphrase ? "cannot open the " + What(key) + ": wrong passphrase or the file was altered"
-                                              : "cannot open the " + What(key) + ": it was altered or damaged");
+                                              : "cannot open the " + What(key) + ": it was altered or damaged", ASR_ERR_ACCESS_DENIED);
   }
   out.resize(static_cast<size_t>(n));
   *plain = std::move(out);

@@ -87,15 +87,20 @@ int main(int argc, char** argv) {
     fprintf(stderr, "need a 16 kHz mono 16-bit PCM WAV: %s\n", argv[1]);
     return 1;
   }
-  fprintf(stderr, "sherpa-embed-asr %s\n", asr_version());
+  fprintf(stderr, "sherpa-embed-asr %s (header %s)\n", asr_version(), ASR_VERSION_STRING);
   AsrConfig cfg;
-  asr_config_init_defaults(&cfg);
+  ASR_CONFIG_INIT(&cfg); /* version-safe: passes sizeof(AsrConfig) of this header */
   cfg.enable_diarization = diar;
-  AsrEngine* eng = asr_engine_create_ex(&cfg, "emit_partials=0");
-  if (!eng) {
+  AsrEngine* eng = ASR_ENGINE_CREATE(&cfg, "emit_partials=0");
+  if (!eng || !asr_engine_is_ready(eng)) {
+    if (eng) {
+      fprintf(stderr, "engine init failed (%s): %s\n", asr_error_name(asr_engine_last_error_code(eng)),
+              asr_engine_last_error(eng));
+      asr_engine_destroy(eng);
+    }
     char missing[2048];
     asr_bundle_check(NULL, missing, (int32_t)sizeof(missing));
-    fprintf(stderr, "engine init failed; missing files:\n%s", missing);
+    fprintf(stderr, "missing files:\n%s", missing);
     return 1;
   }
   asr_engine_set_callback(eng, on_event, NULL);

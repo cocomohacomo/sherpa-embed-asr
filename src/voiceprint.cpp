@@ -28,11 +28,6 @@
 namespace sherpa_embed_asr {
 namespace {
 
-std::string Env(const char* key) {
-  const char* v = std::getenv(key);
-  return (v && *v) ? std::string(v) : std::string();
-}
-
 std::pair<int64_t, int64_t> Key(double t0, double t1) {
   return {std::llround(t0 * 1000.0), std::llround(t1 * 1000.0)};
 }
@@ -108,8 +103,9 @@ IdentifyingClusterer::IdentifyingClusterer(DiarizationOptions dia,
       impl_(std::make_unique<Impl>()),
       vp_(std::move(vp)) {
   impl_->store = oed::Store("campplus", "campplus");
-  if (vp_.store.empty()) vp_.store = Env("OED_PROFILES");
-  if (vp_.calibration.empty()) vp_.calibration = Env("OED_CALIBRATION");
+  /* The store and calibration come from the host only (options): the library
+   * does not read OED_PROFILES / OED_CALIBRATION, so a variable left on the
+   * user's machine cannot pick where biometric data is read or written. */
   impl_->cfg.policy = vp_.policy.empty() ? "strict" : vp_.policy;
   impl_->cfg.cluster = false;
   impl_->cfg.session_id = "session";

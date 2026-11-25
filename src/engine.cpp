@@ -6,6 +6,7 @@
  * Product path is CPU ONNX Runtime. Any other provider fails init.
  */
 #include "sherpa_embed_asr/engine.hpp"
+#include "error_code.hpp"
 #include "path_util.hpp"
 #include "sherpa_embed_asr/install_root.hpp"
 #include "sherpa_embed_asr/config.hpp"
@@ -210,7 +211,7 @@ bool Engine::LoadLanguages(std::string* warn) {
     if (L.lang.empty() || L.lang == impl_->opt.language) continue;
     L.files = FindTransducer(dir); /* the folder's own encoder / decoder / joiner, int8 first */
     if (!L.files.Missing().empty()) {
-      SetLastError("asr_languages: no " + L.files.Missing() + " of a transducer model in " + dir + " (" + L.lang + ")");
+      SetLastError("asr_languages: no " + L.files.Missing() + " of a transducer model in " + dir + " (" + L.lang + ")", ASR_ERR_NOT_FOUND);
       return false;
     }
     /* the post-processing set: Latin-script languages get sentence case and
@@ -332,8 +333,20 @@ double Engine::ToSession(double host_t) const {
 }
 
 void Engine::SetLastError(std::string message) {
+  const int32_t code = message.empty() ? ASR_OK : TakeErrorCode();
+  SetLastError(std::move(message), code);
+}
+
+void Engine::SetLastError(std::string message, int32_t code) {
+  ClearErrorCode();
   std::lock_guard<std::mutex> lock(error_mu_);
   last_error_ = std::move(message);
+  last_error_code_ = code;
+}
+
+int32_t Engine::LastErrorCode() const {
+  std::lock_guard<std::mutex> lock(error_mu_);
+  return last_error_code_;
 }
 
 const char* Engine::LastError() const {
@@ -453,12 +466,12 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
 
   if (!FileExists(impl_->vad_path)) {
     SetLastError("VAD model not found: " + impl_->vad_path +
-                  " (install root: " + (impl_->root.empty() ? std::string("cwd") : impl_->root) + ")");
+                  " (install root: " + (impl_->root.empty() ? std::string("cwd") : impl_->root) + ")", ASR_ERR_NOT_FOUND);
     return false;
   }
   if (const std::string missing = impl_->asr_files.Missing(); !missing.empty()) {
     SetLastError("ASR model files missing under " + impl_->model_dir + " (" + missing +
-                  "; run scripts/fetch_models.sh or scripts/windows/fetch_models.ps1)");
+                  "; run scripts/fetch_models.sh or scripts/windows/fetch_models.ps1)", ASR_ERR_NOT_FOUND);
     return false;
   }
   std::string warn = audit_warn;
@@ -512,9 +525,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     vp.closed_floor = impl_->opt.voiceprint_closed_floor;
     vp.closed_margin = impl_->opt.voiceprint_closed_margin;
     vp.closed_center = impl_->opt.voiceprint_closed_center;
-    const char* oed_prof = std::getenv("OED_PROFILES");
-    const bool have_files =
-        !vp.bundle.empty() || !vp.store.empty() || (oed_prof && *oed_prof);
+    const bool have_files = !vp.bundle.empty() || !vp.store.empty();
     if (VoiceprintBackendOn(vp.backend) && (have_files || vp.create_store)) {
       try {
         diarizer_ = std::make_unique<IdentifyingClusterer>(dopt, vp, &warn);
@@ -535,7 +546,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
 
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   SetLastError("Built without sherpa-onnx (SHERPA_EMBED_ASR_HAS_SHERPA=0). "
-                "Install sherpa-onnx C API and rebuild, or use the Python harness.");
+                "Install sherpa-onnx C API and rebuild, or use the Python harness.", ASR_ERR_UNSUPPORTED);
   return false;
 #else
   /* Startup: the speaker models and the text worker's tables load on their own
@@ -622,7 +633,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   /* OpenVINO is not a product provider. The AsrConfig fields stay so the
    * struct layout does not move; a non-cpu value fails init. */
   if (base != "cpu") {
-    SetLastError("provider must be cpu; OpenVINO is not on the product path (" + impl_->provider + ")");
+    SetLastError("provider must be cpu; OpenVINO is not on the product path (" + impl_->provider + ")", ASR_ERR_UNSUPPORTED);
     return false;
   }
   if (!try_create("cpu")) return false;
@@ -679,7 +690,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     std::string msg;
     if (!unknown.empty()) msg = "unknown options ignored: " + unknown;
     if (!warn.empty()) msg += (msg.empty() ? "" : " | ") + warn;
-    SetLastError(std::move(msg));
+    SetLastError(std::move(msg), ASR_OK); /* created: what is left are warnings */
     init_warnings_ = warn;
   }
   init_total_sec_ = since(init_t0);
@@ -810,7 +821,7 @@ bool Engine::SetRuntimeOptions(const char* options) {
     const std::string native = NativeOptionName(key);
     if (!native.empty()) key = native;
     if (!IsRuntimeOption(key) || item.find('=') == std::string::npos) {
-      SetLastError("set_options: '" + key + "' cannot change at run time");
+      SetLastError("set_options: '" + key + "' cannot change at run time", ASR_ERR_UNSUPPORTED);
       return false;
     }
   }

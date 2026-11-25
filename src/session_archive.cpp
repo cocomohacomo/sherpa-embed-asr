@@ -13,6 +13,7 @@
 #include <chrono>
 
 #include "archive.hpp"
+#include "error_code.hpp"
 #include "file_io.hpp"
 #include "engine_impl.hpp"
 #include "settings_pack.hpp"
@@ -47,11 +48,12 @@ double Engine::SessionAudioSeconds() const { return impl_ ? impl_->session_audio
 
 bool Engine::SaveSessionAudio(const std::string& path) {
   if (!impl_ || path.empty()) {
-    SetLastError("save_session_audio: path required");
+    SetLastError("save_session_audio: path required", ASR_ERR_INVALID_ARGUMENT);
     return false;
   }
   if (impl_->session_audio.Empty()) {
-    SetLastError(impl_->opt.session_audio ? "no session audio recorded yet" : "session_audio is off");
+    if (impl_->opt.session_audio) SetLastError("no session audio recorded yet", ASR_ERR_NOT_FOUND);
+    else SetLastError("session_audio is off", ASR_ERR_UNSUPPORTED);
     return false;
   }
   std::string err;
@@ -63,8 +65,12 @@ bool Engine::SaveSessionAudio(const std::string& path) {
 }
 
 bool Engine::ExportSession(const std::string& path_in, int32_t flags, const std::string& passphrase) {
-  if (!impl_ || !ready_ || path_in.empty()) {
-    SetLastError("export_session: engine not ready / path required");
+  if (!impl_ || !ready_) {
+    SetLastError("export_session: engine not ready", ASR_ERR_NOT_READY);
+    return false;
+  }
+  if (path_in.empty()) {
+    SetLastError("export_session: path required", ASR_ERR_INVALID_ARGUMENT);
     return false;
   }
   const std::string path = UserPath(path_in);
@@ -119,12 +125,14 @@ bool Engine::ExportSession(const std::string& path_in, int32_t flags, const std:
 }
 
 bool Engine::ImportSession(const std::string& path_in, int32_t flags, const std::string& passphrase) {
-  auto fail = [this](const std::string& m) {
-    SetLastError(m);
+  auto fail = [this](const std::string& m, int32_t code = 0) {
+    if (code) SetLastError(m, code);
+    else SetLastError(m); /* the code the failing layer noted */
     return false;
   };
-  if (!impl_ || !ready_ || path_in.empty()) return fail("import_session: engine not ready / path required");
-  if (stream_open_) return fail("import_session: a stream is open; flush or reset first");
+  if (!impl_ || !ready_) return fail("import_session: engine not ready", ASR_ERR_NOT_READY);
+  if (path_in.empty()) return fail("import_session: path required", ASR_ERR_INVALID_ARGUMENT);
+  if (stream_open_) return fail("import_session: a stream is open; flush or reset first", ASR_ERR_BUSY);
   flags &= kSessionAll;
   if (flags == 0) flags = kSessionAll;
   std::vector<ArchiveEntry> entries;
@@ -137,12 +145,12 @@ bool Engine::ImportSession(const std::string& path_in, int32_t flags, const std:
   const ArchiveEntry* man = FindEntry(entries, "manifest.json");
   json::JsonValue root;
   if (!man || !json::JsonReader(man->data).Parse(&root, &err) || root.kind != json::JsonValue::kObject)
-    return fail("saved session: no manifest");
+    return fail("saved session: no manifest", ASR_ERR_FORMAT);
   const json::JsonValue* schema = root.Get("schema");
-  if (!schema || schema->str != kSchema) return fail("saved session: unsupported schema");
+  if (!schema || schema->str != kSchema) return fail("saved session: unsupported schema", ASR_ERR_FORMAT);
   double end = 0.0;
   if (const json::JsonValue* e = root.Get("session_end_sec")) ParseWholeDouble(e->str, &end);
-  if (!(end >= 0.0) || end > 1e9) return fail("saved session: bad session_end_sec");
+  if (!(end >= 0.0) || end > 1e9) return fail("saved session: bad session_end_sec", ASR_ERR_FORMAT);
 
   const ArchiveEntry* tr = (flags & ASR_SESSION_TRANSCRIPT) ? FindEntry(entries, "transcript.bin") : nullptr;
   const ArchiveEntry* spk = (flags & ASR_SESSION_SPEAKERS) ? FindEntry(entries, "speakers.bin") : nullptr;
@@ -150,11 +158,11 @@ bool Engine::ImportSession(const std::string& path_in, int32_t flags, const std:
   std::string warn;
   if (tr) {
     TranscriptNative probe;
-    if (!probe.LoadBytes(tr->data, &err)) return fail(err);
+    if (!probe.LoadBytes(tr->data, &err)) return fail(err, ASR_ERR_FORMAT);
   }
   if (au) {
     SessionAudio probe(kSampleRate);
-    if (!probe.LoadBytes(au->data, &err)) return fail(err);
+    if (!probe.LoadBytes(au->data, &err)) return fail(err, ASR_ERR_FORMAT);
   }
   if (spk && !diarizer_) {
     warn = "speakers: diarization is off in this engine; not restored";
@@ -171,7 +179,7 @@ bool Engine::ImportSession(const std::string& path_in, int32_t flags, const std:
   /* ---- apply ---- */
   Drain();
   auto lock = WorkLock();
-  if (spk && !diarizer_->LoadState(spk->data, &err)) return fail(err); /* changes nothing on failure */
+  if (spk && !diarizer_->LoadState(spk->data, &err)) return fail(err, ASR_ERR_FORMAT); /* changes nothing on failure */
   if (!spk && diarizer_ && tr) diarizer_->Reset(); /* the transcript's speakers are not these */
   if (tr) {
     transcript_.LoadBytes(tr->data, &err);
@@ -193,7 +201,7 @@ bool Engine::ImportSession(const std::string& path_in, int32_t flags, const std:
   if ((flags & ASR_SESSION_SETTINGS) && !ApplySettings(this, entries, settings, true, &warn, &err)) return fail(err);
   for (auto& e : entries) WipeString(&e.data);
   PublishStats();
-  SetLastError(warn);
+  SetLastError(warn, ASR_OK); /* imported: what is left are warnings */
   return true;
 }
 

@@ -221,8 +221,13 @@ class Engine {
 
   /** Thread-safe: a per-thread copy, valid until this thread's next call. */
   const char* LastError() const;
-  /** Any thread (C ABI guard, worker failures, API calls). */
+  /** Any thread (C ABI guard, worker failures, API calls). The code is the
+   *  one the failing layer noted on this thread (error_code.hpp), else
+   *  ASR_ERR_FAILED; an empty message is success (ASR_OK). */
   void SetLastError(std::string message);
+  /** ... with this AsrErrorCode (ASR_OK for a warning after success). */
+  void SetLastError(std::string message, int32_t code);
+  int32_t LastErrorCode() const;
   /** True on the thread that is inside this engine's event callback. */
   bool InCallback() const;
   /** Init succeeded (models loaded); false keeps last_error. */
@@ -243,6 +248,7 @@ class Engine {
   std::unique_ptr<Impl> impl_;
   mutable std::mutex error_mu_;
   std::string last_error_;
+  int32_t last_error_code_ = 0; /* AsrErrorCode of last_error_ */
   bool ready_ = false;
   std::string init_warnings_;
   std::string imported_options_json_; /* last SEASET01 options.json (host recreate) */

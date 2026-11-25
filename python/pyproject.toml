@@ -3,10 +3,18 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sherpa-embed-asr-harness"
+name = "sherpa_embed_asr"
 version = "0.20.0"
 description = "sherpa-embed-asr for Python: Transcriber (files and streams, speakers) + the evaluation harness"
 readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "cocomohacomo"}]
+classifiers = [
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Natural Language :: Japanese",
+  "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
 requires-python = ">=3.10"
 dependencies = [
   "sherpa-onnx>=1.10.0,<3",

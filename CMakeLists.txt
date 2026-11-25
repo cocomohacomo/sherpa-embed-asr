@@ -1,5 +1,11 @@
 cmake_minimum_required(VERSION 3.16)
 project(sherpa_embed_asr VERSION 0.20.0 LANGUAGES CXX)
+# asr_c_api.h carries the version as macros (ASR_VERSION_*): they must say the same
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/include/sherpa_embed_asr/asr_c_api.h" _asr_header)
+string(REGEX MATCH "#define ASR_VERSION_STRING \"([0-9.]+)\"" _m "${_asr_header}")
+if(NOT CMAKE_MATCH_1 STREQUAL PROJECT_VERSION)
+  message(FATAL_ERROR "asr_c_api.h ASR_VERSION_STRING (${CMAKE_MATCH_1}) != project version ${PROJECT_VERSION}")
+endif()
 
 # Prefer g++ on mixed clang/g++ hosts (e.g. some cloud images).
 # Override with -DCMAKE_CXX_COMPILER=...
@@ -404,7 +410,9 @@ if(SHERPA_EMBED_ASR_HAS_SHERPA)
     endif()
   endif()
 endif()
-install(DIRECTORY include/sherpa_embed_asr DESTINATION include)
+# The public surface is the C ABI only: the C++ headers in include/ are the
+# engine's own (their symbols are not exported; docs/DISTRIBUTION.md).
+install(FILES include/sherpa_embed_asr/asr_c_api.h DESTINATION include/sherpa_embed_asr)
 # configs/ and models/ are staged by scripts/pack_distro.sh (bundle root).
 
 # Windows DX note: produce sherpa_embed_asr.dll + asr_c_api.h for C# P/Invoke.

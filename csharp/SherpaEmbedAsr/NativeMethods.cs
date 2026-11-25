@@ -114,6 +114,9 @@ internal static class NativeMethods
     public static extern IntPtr asr_engine_last_error(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_last_error_code(AsrEngineHandle engine);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern IntPtr asr_engine_provider_used(AsrEngineHandle engine);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]

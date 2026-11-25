@@ -9,5 +9,16 @@
     <LangVersion>latest</LangVersion>
     <Description>P/Invoke wrapper for sherpa_embed_asr.dll (Windows DX).</Description>
     <Version>0.20.0</Version>
+    <PackageId>SherpaEmbedAsr</PackageId>
+    <Authors>cocomohacomo</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageTags>asr;speech-recognition;japanese;diarization;offline</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IsPackable>true</IsPackable>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- the native library (sherpa_embed_asr.dll + its sherpa-onnx / onnxruntime DLLs) is
+         shipped by the distribution package, not inside this NuGet package -->
+    <None Include="README.md" Pack="true" PackagePath="\" Condition="Exists('README.md')" />
+  </ItemGroup>
 </Project>

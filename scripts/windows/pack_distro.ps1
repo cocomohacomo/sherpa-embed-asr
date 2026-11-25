@@ -110,7 +110,8 @@ Copy-Item "$Root\configs\*.json", "$Root\configs\punct_ja_cv.tsv", "$Root\config
 # CPU ONNX Runtime only: OpenVINO EP DLLs of a sherpa-onnx install are not packed
 Remove-Item -Force -ErrorAction SilentlyContinue @(
     "$Out\bin\openvino*.dll", "$Out\bin\onnxruntime_providers_openvino.dll", "$Out\bin\tbb*.dll")
-Copy-Item -Recurse "$Root\benchmark\licenses\*" "$Out\licenses\"
+Copy-Item -Recurse "$Root\licenses\*" "$Out\licenses\"
+Copy-Item "$Root\LICENSE" "$Out\LICENSE"
 Copy-Item -Recurse "$Root\csharp\SherpaEmbedAsr" "$Out\csharp\"
 Copy-Item "$Root\README.md", "$Root\docs\QUICKSTART.md" "$Out\"
 Get-ChildItem "$Root\docs\PHASE1[2-9]*.md" -ErrorAction SilentlyContinue | Copy-Item -Destination "$Out\docs\"

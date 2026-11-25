@@ -117,7 +117,7 @@ JVNV 150 発話と ReazonSpeech 100 発話を、それぞれ 1 セッション�
 | エンジン全体のメモリ（RSS、話者分離なし、実測） | 804 MB | **435 MB**（正文化なし 433 MB） |
 | LFM のライセンス条件（商用利用） | 正文化にもかかる | 文脈補正を使うときだけ |
 
-- `configs/` のファイルは CC BY-SA 4.0（`benchmark/licenses/seibunka_ngram.NOTICE.txt`）。
+- `configs/` のファイルは CC BY-SA 4.0（`licenses/seibunka_ngram.NOTICE.txt`）。
 - 配布スクリプトは、かな漢字表を常に集めて同梱する。LFM は llama.cpp を指定したときだけ同梱する。
 
 ## 再現

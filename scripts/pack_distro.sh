@@ -97,6 +97,17 @@ for f in "$OUT"/lib/*.so* "$OUT"/bin/*; do
     echo "unresolved libraries in $f:" >&2; ldd "$f" | grep "not found" >&2; exit 1
   fi
 done
+# The oldest Linux the package runs on is the build machine's glibc / libstdc++ (docs/LIBRARY.md):
+# measure it from the shipped binaries, record it in the manifest, warn past Ubuntu 22.04.
+MIN_GLIBC="$(for f in "$OUT"/lib/*.so* "$OUT"/bin/*; do [[ -f "$f" && ! -L "$f" ]] && objdump -T "$f" 2>/dev/null; done \
+  | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sed 's/GLIBC_//' | sort -V | tail -1)"
+MIN_GLIBCXX="$(for f in "$OUT"/lib/*.so* "$OUT"/bin/*; do [[ -f "$f" && ! -L "$f" ]] && objdump -T "$f" 2>/dev/null; done \
+  | grep -oE 'GLIBCXX_[0-9.]+[0-9]' | sed 's/GLIBCXX_//' | sort -V | tail -1)"
+echo "runs on: glibc >= ${MIN_GLIBC:-?}, libstdc++ GLIBCXX >= ${MIN_GLIBCXX:-?}"
+if [[ -n "$MIN_GLIBC" && "$(printf '%s\n2.35\n' "$MIN_GLIBC" | sort -V | tail -1)" != "2.35" ]]; then
+  echo "warning: needs glibc $MIN_GLIBC (Ubuntu 22.04 has 2.35): build release packages on Ubuntu 22.04 to run there" >&2
+fi
+export MIN_GLIBC MIN_GLIBCXX
 cp "$ROOT/docs/QUICKSTART.md" "$OUT/QUICKSTART.md"
 if [[ "$WITH_PYTHON" == 1 ]]; then
   mkdir -p "$OUT/python"
@@ -115,7 +126,8 @@ cp "$ROOT"/configs/*.json "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_j
 # CPU ONNX Runtime only: OpenVINO EP libraries of a sherpa-onnx install are not packed
 rm -f "$OUT"/lib/libopenvino* "$OUT"/lib/onnxruntime_providers_openvino* "$OUT"/bin/openvino*.dll \
   "$OUT"/bin/onnxruntime_providers_openvino.dll "$OUT"/bin/tbb*.dll
-cp -a "$ROOT/benchmark/licenses/." "$OUT/licenses/"
+cp -a "$ROOT/licenses/." "$OUT/licenses/"
+cp "$ROOT/LICENSE" "$OUT/LICENSE"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
@@ -250,6 +262,9 @@ for dirpath, _, names in os.walk(out):
                 h.update(block)
         files.append({"path": rel, "bytes": os.path.getsize(p), "sha256": h.hexdigest()})
 manifest = {"name": "sherpa-embed-asr", "version": version, "flavor": flavor, "models_included": with_models,
+            "license": "MIT",
+            "requires": {"glibc": os.environ.get("MIN_GLIBC") or None, "glibcxx": os.environ.get("MIN_GLIBCXX") or None,
+                         "libcrypto": "OpenSSL 3 (libcrypto.so.3)"},
             "files": sorted(files, key=lambda f: f["path"])}
 with open(os.path.join(out, "sherpa_embed_asr_manifest.json"), "w", encoding="utf-8") as fh:
     json.dump(manifest, fh, indent=1)

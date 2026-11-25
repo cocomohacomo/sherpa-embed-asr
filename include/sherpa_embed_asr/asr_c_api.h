@@ -10,6 +10,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The version of this header (asr_version() returns the library's). */
+#define ASR_VERSION_MAJOR 0
+#define ASR_VERSION_MINOR 20
+#define ASR_VERSION_PATCH 0
+#define ASR_VERSION_STRING "0.20.0"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -199,6 +205,30 @@ typedef void (*AsrEventCallback)(const AsrEvent* event, void* user_data);
 
 typedef struct AsrEngine AsrEngine;
 
+/* Why a call failed: asr_engine_last_error_code after a -1 return (the text
+ * stays in asr_engine_last_error). Engine calls keep returning -1 (= ASR_ERR_FAILED);
+ * calls without an engine (asr_file_seal / asr_file_unseal) return the code itself.
+ * New codes may be added; treat an unknown negative value as ASR_ERR_FAILED. */
+typedef enum AsrErrorCode {
+  ASR_OK = 0,
+  ASR_ERR_FAILED = -1,              /* any other failure (see the text) */
+  ASR_ERR_INVALID_ARGUMENT = -2,    /* NULL / empty / out-of-range argument */
+  ASR_ERR_NOT_READY = -3,           /* the engine has no models loaded */
+  ASR_ERR_BUSY = -4,                /* not now: inside the event callback, or a stream is open */
+  ASR_ERR_NOT_FOUND = -5,           /* the file (model, pack, session) is not there */
+  ASR_ERR_IO = -6,                  /* a file cannot be read or written */
+  ASR_ERR_FORMAT = -7,              /* not this kind of file, damaged, another version or speaker model */
+  ASR_ERR_UNSUPPORTED = -8,         /* the feature is off in this engine (diarization, voiceprints, text stages) */
+  ASR_ERR_CRYPTO_UNAVAILABLE = -9,  /* this build cannot encrypt / decrypt */
+  ASR_ERR_PASSPHRASE_REQUIRED = -10,/* the file is sealed with a passphrase and none was given */
+  ASR_ERR_ACCESS_DENIED = -11,      /* wrong passphrase, another user / machine, a missing key, or altered */
+  ASR_ERR_INTERNAL = -12            /* an unexpected error inside the library */
+} AsrErrorCode;
+/* ASR_OK when the last call succeeded or left only a warning. */
+ASR_API int32_t asr_engine_last_error_code(const AsrEngine* engine);
+/* "ASR_ERR_FORMAT" ... ("ASR_ERR_UNKNOWN" for other values); static storage. */
+ASR_API const char* asr_error_name(int32_t code);
+
 /** Fill config with product defaults (CPU provider, JA, RTF warn 1.2). */
 ASR_API void asr_config_init_defaults(AsrConfig* config);
 
@@ -242,6 +272,19 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
 ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config,
                                         const char* options);
 
+/* Version-safe forms (prefer these in C / C++ hosts): the host passes
+ * sizeof(AsrConfig) of the header it was compiled with, and the library reads
+ * and writes only that many bytes. Fields the host's header does not have take
+ * their defaults; fields only the host has are left zero. So a host built
+ * against an older or a newer asr_c_api.h works with this library.
+ * asr_config_init_sized returns this library's sizeof(AsrConfig), or -1.
+ * ASR_CONFIG_INIT / ASR_ENGINE_CREATE pass the size for you. */
+ASR_API int32_t asr_config_init_sized(AsrConfig* config, int32_t struct_size);
+ASR_API AsrEngine* asr_engine_create_sized(const AsrConfig* config, int32_t struct_size,
+                                           const char* options);
+#define ASR_CONFIG_INIT(cfg) asr_config_init_sized((cfg), (int32_t)sizeof(AsrConfig))
+#define ASR_ENGINE_CREATE(cfg, options) asr_engine_create_sized((cfg), (int32_t)sizeof(AsrConfig), (options))
+
 /* Effective settings as JSON (native option names; AsrConfig fields as
  * "struct:<field>"), after applying config=<json> and @p options exactly like
  * asr_engine_create_ex. Returns the full length (truncated to out_len - 1),
@@ -281,8 +324,13 @@ ASR_API int asr_engine_is_ready(const AsrEngine* engine);
  *  engine_ready METRICS event carries in raw_text (that event fires before a
  *  callback can be set). Same buffer rules as asr_engine_stats_json. */
 ASR_API int asr_engine_init_warnings(const AsrEngine* engine, char* out, int32_t out_len);
-/** sizeof(AsrEvent) of this library: bindings compare it with their mirror. */
+/** sizeof(AsrEvent) of this library: bindings compare it with their mirror.
+ *  Events only grow at the end: a host built against a newer header reads a
+ *  field only when ASR_EVENT_HAS(asr_event_struct_size(), field) (an older
+ *  library does not fill it). */
 ASR_API int32_t asr_event_struct_size(void);
+#define ASR_EVENT_HAS(event_size, field) \
+  ((size_t)(event_size) >= offsetof(AsrEvent, field) + sizeof(((AsrEvent*)0)->field))
 /** sizeof(AsrConfig) of this library (same use as asr_event_struct_size). */
 ASR_API int32_t asr_config_struct_size(void);
 
@@ -585,8 +633,8 @@ ASR_API int asr_user_dir(const char* user_dir, char* out, int32_t out_len);
 
 /* Any user file sealed the library's way (SEAFIL01 in SEASEC01): for hosts
  * that keep their own data (a saved transcript, its audio) next to the
- * library's. passphrase NULL / "" = the device key of user_dir. err (may be
- * NULL) gets the reason. asr_file_unseal also reads a plain SEAFIL01 file;
+ * library's. passphrase NULL / "" = the device key of user_dir. They return
+ * ASR_OK or an AsrErrorCode (< 0); err (may be NULL) gets the reason. asr_file_unseal also reads a plain SEAFIL01 file;
  * *out is freed with asr_buffer_free. asr_seal_available: 1 when this build
  * can encrypt (Windows CNG + DPAPI, or OpenSSL). */
 ASR_API int asr_seal_available(void);

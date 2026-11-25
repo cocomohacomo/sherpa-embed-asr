@@ -5,8 +5,22 @@
  *        speakers or the channels' (input_mode=separate, ChannelSpeakerBook).
  */
 #include "engine_impl.hpp"
+#include "error_code.hpp"
 
 namespace sherpa_embed_asr {
+
+namespace {
+/* a speaker / voiceprint call's failure: the feature is off, or the request */
+int32_t SpeakerErrCode(const std::string& why) {
+  if (why.find("not enabled") != std::string::npos || why.find("no voiceprint store") != std::string::npos)
+    return ASR_ERR_UNSUPPORTED;
+  if (why.find("no labeled piece") != std::string::npos || why.find("no piece") != std::string::npos ||
+      why.find("unknown speaker") != std::string::npos)
+    return ASR_ERR_NOT_FOUND;
+  return TakeErrorCode(); /* what a lower layer noted (storage), else ASR_ERR_FAILED */
+}
+}  // namespace
+
 
 bool Engine::ResetDiarization() {
   if (!impl_) return false;
@@ -59,7 +73,7 @@ bool Engine::VoiceprintAvailable() const {
 int32_t Engine::LabelSpeaker(double t0, double t1, const char* speaker_id,
                              const char* display_name) {
   if (!diarizer_) {
-    SetLastError("diarization off");
+    SetLastError("diarization off", ASR_ERR_UNSUPPORTED);
     return -1;
   }
   Drain();
@@ -70,7 +84,7 @@ int32_t Engine::LabelSpeaker(double t0, double t1, const char* speaker_id,
       ToSession(t0), ToSession(t1), speaker_id ? speaker_id : "",
       display_name ? display_name : "", &err);
   if (!err.empty() && segs.empty()) {
-    SetLastError(err);
+    SetLastError(err, SpeakerErrCode(err));
     return -1;
   }
   EmitRelabel(segs, false);
@@ -79,7 +93,7 @@ int32_t Engine::LabelSpeaker(double t0, double t1, const char* speaker_id,
 
 int32_t Engine::RejectSpeaker(double t0, double t1, const char* speaker_id) {
   if (!diarizer_) {
-    SetLastError("diarization off");
+    SetLastError("diarization off", ASR_ERR_UNSUPPORTED);
     return -1;
   }
   Drain();
@@ -88,7 +102,7 @@ int32_t Engine::RejectSpeaker(double t0, double t1, const char* speaker_id) {
   const auto segs =
       diarizer_->RejectSpeaker(ToSession(t0), ToSession(t1), speaker_id ? speaker_id : "", &err);
   if (!err.empty() && segs.empty()) {
-    SetLastError(err);
+    SetLastError(err, SpeakerErrCode(err));
     return -1;
   }
   EmitRelabel(segs, false);
@@ -97,7 +111,7 @@ int32_t Engine::RejectSpeaker(double t0, double t1, const char* speaker_id) {
 
 int32_t Engine::UnlabelSpeaker(double t0, double t1) {
   if (!diarizer_) {
-    SetLastError("diarization off");
+    SetLastError("diarization off", ASR_ERR_UNSUPPORTED);
     return -1;
   }
   Drain();
@@ -105,7 +119,7 @@ int32_t Engine::UnlabelSpeaker(double t0, double t1) {
   std::string err;
   const auto segs = diarizer_->UnlabelSpeaker(ToSession(t0), ToSession(t1), &err);
   if (!err.empty() && segs.empty()) {
-    SetLastError(err);
+    SetLastError(err, SpeakerErrCode(err));
     return -1;
   }
   EmitRelabel(segs, false);
@@ -114,11 +128,11 @@ int32_t Engine::UnlabelSpeaker(double t0, double t1) {
 
 int32_t Engine::MergeSpeakers(const char* from, const char* into) {
   if ((impl_->separate && !SpeakersByVoice()) || !impl_->channel_speakers.Empty()) {
-    SetLastError("the speakers are the input channels (input_mode=separate): rename them instead");
+    SetLastError("the speakers are the input channels (input_mode=separate): rename them instead", ASR_ERR_UNSUPPORTED);
     return -1;
   }
   if (!diarizer_) {
-    SetLastError("diarization off");
+    SetLastError("diarization off", ASR_ERR_UNSUPPORTED);
     return -1;
   }
   Drain();
@@ -126,7 +140,7 @@ int32_t Engine::MergeSpeakers(const char* from, const char* into) {
   std::string err;
   const auto segs = diarizer_->MergeSpeakers(from ? from : "", into ? into : "", &err);
   if (segs.empty()) {
-    SetLastError(err.empty() ? "nothing to merge" : err);
+    SetLastError(err.empty() ? "nothing to merge" : err, SpeakerErrCode(err));
     return -1;
   }
   EmitRelabel(segs, "user");
@@ -135,11 +149,11 @@ int32_t Engine::MergeSpeakers(const char* from, const char* into) {
 
 int32_t Engine::MoveSegment(double t0, double t1, const char* speaker_id, std::string* new_id) {
   if ((impl_->separate && !SpeakersByVoice()) || !impl_->channel_speakers.Empty()) {
-    SetLastError("the speakers are the input channels (input_mode=separate): rename them instead");
+    SetLastError("the speakers are the input channels (input_mode=separate): rename them instead", ASR_ERR_UNSUPPORTED);
     return -1;
   }
   if (!diarizer_) {
-    SetLastError("diarization off");
+    SetLastError("diarization off", ASR_ERR_UNSUPPORTED);
     return -1;
   }
   Drain();
@@ -148,7 +162,7 @@ int32_t Engine::MoveSegment(double t0, double t1, const char* speaker_id, std::s
   const auto segs =
       diarizer_->MoveSegment(ToSession(t0), ToSession(t1), speaker_id ? speaker_id : "", &err, new_id);
   if (segs.empty()) {
-    SetLastError(err.empty() ? "no piece at that time" : err);
+    SetLastError(err.empty() ? "no piece at that time" : err, SpeakerErrCode(err));
     return -1;
   }
   EmitRelabel(segs, "user");
@@ -178,13 +192,13 @@ int32_t Engine::RenameSpeaker(const char* speaker_id, const char* display_name) 
     }
   }
   if (!diarizer_) {
-    SetLastError("diarization off");
+    SetLastError("diarization off", ASR_ERR_UNSUPPORTED);
     return -1;
   }
   Drain();
   auto lock = WorkLock();
   if (!speaker_id || !*speaker_id) {
-    SetLastError("speaker_id required");
+    SetLastError("speaker_id required", ASR_ERR_INVALID_ARGUMENT);
     return -1;
   }
   diarizer_->RenameSpeaker(speaker_id, display_name ? display_name : "");
@@ -207,13 +221,13 @@ std::string Engine::VoiceprintSuggestJson(int32_t k) const {
 
 bool Engine::SaveVoiceprint(const std::string& path) {
   if (!diarizer_) {
-    SetLastError("diarization off");
+    SetLastError("diarization off", ASR_ERR_UNSUPPORTED);
     return false;
   }
   auto lock = WorkLock();
   std::string err;
   if (!diarizer_->SaveVoiceprint(UserPath(path), &err)) { /* relative: under the user folder */
-    SetLastError(err.empty() ? "voiceprint save failed" : err);
+    SetLastError(err.empty() ? "voiceprint save failed" : err, SpeakerErrCode(err));
     return false;
   }
   return true;
@@ -221,13 +235,13 @@ bool Engine::SaveVoiceprint(const std::string& path) {
 
 bool Engine::DeleteVoiceprint(const std::string& speaker_id) {
   if (!diarizer_) {
-    SetLastError("diarization off");
+    SetLastError("diarization off", ASR_ERR_UNSUPPORTED);
     return false;
   }
   auto lock = WorkLock();
   std::string err;
   if (!diarizer_->DeleteVoiceprint(speaker_id, &err)) {
-    SetLastError(err.empty() ? "voiceprint delete failed" : err);
+    SetLastError(err.empty() ? "voiceprint delete failed" : err, SpeakerErrCode(err));
     return false;
   }
   return true;
@@ -242,7 +256,7 @@ int32_t Engine::EnrollSpeaker(const float* samples, int32_t n,
                               const char* speaker_id,
                               const char* display_name) {
   if (!diarizer_) {
-    SetLastError("diarization off");
+    SetLastError("diarization off", ASR_ERR_UNSUPPORTED);
     return -1;
   }
   auto lock = WorkLock();
@@ -251,7 +265,7 @@ int32_t Engine::EnrollSpeaker(const float* samples, int32_t n,
       samples, n, speaker_id ? speaker_id : "",
       display_name ? display_name : "", &err);
   if (added < 0) {
-    SetLastError(err.empty() ? "enroll failed" : err);
+    SetLastError(err.empty() ? "enroll failed" : err, SpeakerErrCode(err));
     return -1;
   }
   return added;

@@ -291,6 +291,11 @@ def load_library(path: Path) -> ctypes.CDLL:
         lib.asr_engine_llm_session_json.restype = ctypes.c_int
         lib.asr_dictionary_apply.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int32]
         lib.asr_dictionary_apply.restype = ctypes.c_int
+        if hasattr(lib, "asr_engine_last_error_code"):  # AsrErrorCode (asr_c_api.h)
+            lib.asr_engine_last_error_code.argtypes = [ctypes.c_void_p]
+            lib.asr_engine_last_error_code.restype = ctypes.c_int32
+            lib.asr_error_name.argtypes = [ctypes.c_int32]
+            lib.asr_error_name.restype = ctypes.c_char_p
         if hasattr(lib, "asr_file_seal"):  # sealed host files (docs/STORAGE.md)
             lib.asr_seal_available.restype = ctypes.c_int
             lib.asr_file_seal.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_int64,

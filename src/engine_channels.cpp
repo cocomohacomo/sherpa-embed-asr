@@ -6,6 +6,7 @@
  *        transcribes it on its own (speaker = channel).
  */
 #include "engine_impl.hpp"
+#include "error_code.hpp"
 
 #include <complex>
 
@@ -207,18 +208,18 @@ bool Engine::SetupChannels(int32_t n_ch, bool xtc) {
 
 bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n) {
   if (!impl_ || !channels || n_ch <= 0 || n <= 0) {
-    SetLastError("PushChannels: invalid state or empty input");
+    SetLastError("PushChannels: invalid state or empty input", ASR_ERR_INVALID_ARGUMENT);
     return false;
   }
   for (int32_t k = 0; k < n_ch; ++k)
     if (!channels[k]) {
-      SetLastError("PushChannels: null channel");
+      SetLastError("PushChannels: null channel", ASR_ERR_INVALID_ARGUMENT);
       return false;
     }
   if (n_ch == 1) return PushPcm(channels[0], n);
   if (impl_->opt.input_mode == "auto" && impl_->auto_mode.empty()) {
     if (!impl_->auto_buf.empty() && static_cast<int32_t>(impl_->auto_buf.size()) != n_ch) {
-      SetLastError("PushChannels: the channel count changed; reset first");
+      SetLastError("PushChannels: the channel count changed; reset first", ASR_ERR_BUSY);
       return false;
     }
     impl_->auto_buf.resize(static_cast<size_t>(n_ch));
@@ -298,17 +299,17 @@ bool Engine::PushChannelsAs(int mode, const float* const* channels, int32_t n_ch
     return PushPcm(impl_->mix_buf.data(), n);
   }
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
-  SetLastError("Built without sherpa-onnx");
+  SetLastError("Built without sherpa-onnx", ASR_ERR_UNSUPPORTED);
   return false;
 #else
   if (!impl_->Ch(0).vad || !impl_->asr) {
-    SetLastError("Engine not initialized");
+    SetLastError("Engine not initialized", ASR_ERR_NOT_READY);
     return false;
   }
   if (async_ && WorkerFailed()) return false;
   if (!impl_->separate) {
     if (impl_->Ch(0).ring.End() > 0) { /* the worker may still finalize this stream's channel 0 */
-      SetLastError("PushChannels: the stream started with push_pcm; reset or flush first");
+      SetLastError("PushChannels: the stream started with push_pcm; reset or flush first", ASR_ERR_BUSY);
       return false;
     }
     if (!SetupChannels(n_ch, mode == 1 && impl_->opt.channel_xtc)) return false;
@@ -319,7 +320,7 @@ bool Engine::PushChannelsAs(int mode, const float* const* channels, int32_t n_ch
     }
   } else if (static_cast<int32_t>(impl_->gated.size()) != n_ch) {
     SetLastError("PushChannels: the channel count changed (" + std::to_string(impl_->gated.size()) + " -> " +
-                 std::to_string(n_ch) + "); reset first");
+                 std::to_string(n_ch) + "); reset first", ASR_ERR_BUSY);
     return false;
   }
   if (!stream_open_) OpenStream(n);

@@ -126,8 +126,15 @@ def write_sealed(path: Path, data: bytes, key_dir: str | os.PathLike | None = No
     buf = ctypes.create_string_buffer(bytes(data), len(data)) if data else None
     rc = lib.asr_file_seal(_b(key_dir) or b"", _b(Path(path)), buf, len(data), _b(passphrase), err, len(err))
     if rc != 0:
-        raise OSError(err.value.decode("utf-8", "replace") or f"cannot write {path}")
+        raise _sealed_error(lib, rc, err.value, f"cannot write {path}")
     return True
+
+
+def _sealed_error(lib, rc: int, text: bytes, fallback: str):
+    from .errors import SealedFileError
+
+    name = lib.asr_error_name(rc).decode("ascii") if hasattr(lib, "asr_error_name") else "ASR_ERR_FAILED"
+    return SealedFileError(text.decode("utf-8", "replace") or fallback, rc, name)
 
 
 def is_sealed(path: Path) -> bool:
@@ -151,9 +158,10 @@ def read_maybe_sealed(path: Path, key_dir: str | os.PathLike | None = None,
 
     out, n = ctypes.c_void_p(), ctypes.c_int64()
     err = ctypes.create_string_buffer(512)
-    if lib.asr_file_unseal(_b(key_dir) or b"", _b(path), _b(passphrase), ctypes.byref(out), ctypes.byref(n),
-                           err, len(err)) != 0:
-        raise OSError(err.value.decode("utf-8", "replace") or f"cannot open {path}")
+    rc = lib.asr_file_unseal(_b(key_dir) or b"", _b(path), _b(passphrase), ctypes.byref(out), ctypes.byref(n),
+                             err, len(err))
+    if rc != 0:
+        raise _sealed_error(lib, rc, err.value, f"cannot open {path}")
     try:
         return ctypes.string_at(out, n.value)
     finally:

@@ -17,15 +17,24 @@
 #include "sherpa_embed_asr/textpost.hpp"
 #include "llm_context.hpp"
 #include "text_format.hpp"
+#include "error_code.hpp"
 
 namespace sherpa_embed_asr {
 namespace {
 
 constexpr uint64_t kMaxPack = 512ull << 20; /* text + at most one voiceprint store (oed caps it at 256 MB) */
 
-bool Fail(std::string* err, const std::string& m) {
+bool Fail(std::string* err, const std::string& m, int32_t code = ASR_ERR_FAILED) {
   if (err) *err = m;
+  NoteErrorCode(code);
   return false;
+}
+
+/* a voiceprint call's failure: off in this engine, or the bytes */
+int32_t VoiceprintCode(const std::string& why) {
+  return why.find("not enabled") != std::string::npos || why.find("no voiceprint store") != std::string::npos
+             ? ASR_ERR_UNSUPPORTED
+             : ASR_ERR_FORMAT;
 }
 
 void AddWarn(std::string* warn, const std::string& m) {
@@ -131,7 +140,7 @@ bool CollectSettings(Engine* engine, int32_t flags, std::vector<ArchiveEntry>* e
       comps->push_back("voiceprints");
     } else if (!verr.empty() && verr.find("not enabled") == std::string::npos &&
                verr.find("no voiceprint store") == std::string::npos) {
-      return Fail(err, verr);
+      return Fail(err, verr, VoiceprintCode(verr));
     }
   }
 
@@ -150,20 +159,20 @@ bool ApplySettings(Engine* engine, const std::vector<ArchiveEntry>& entries, int
   if (dict) {
     TermDictionaryNative tmp;
     std::string derr;
-    if (!tmp.LoadFromString(dict->data, &derr, "json")) return Fail(err, "dictionary: " + derr);
+    if (!tmp.LoadFromString(dict->data, &derr, "json")) return Fail(err, "dictionary: " + derr, ASR_ERR_FORMAT);
   }
-  if (homo && !engine->TextStagesOn()) return Fail(err, "homophone: the text stages are off");
+  if (homo && !engine->TextStagesOn()) return Fail(err, "homophone: the text stages are off", ASR_ERR_UNSUPPORTED);
   if (vp) {
     std::string verr;
-    if (!engine->ProbeVoiceprintBytes(vp->data, &verr)) return Fail(err, "voiceprints: " + verr);
+    if (!engine->ProbeVoiceprintBytes(vp->data, &verr)) return Fail(err, "voiceprints: " + verr, VoiceprintCode(verr));
   }
   if (spk) {
     std::string serr;
-    if (!JsonArray(spk->data, &serr)) return Fail(err, "speakers.json: " + serr);
+    if (!JsonArray(spk->data, &serr)) return Fail(err, "speakers.json: " + serr, ASR_ERR_FORMAT);
   }
   if (opt) {
     std::string oerr;
-    if (!JsonObject(opt->data, &oerr)) return Fail(err, "options.json: " + oerr);
+    if (!JsonObject(opt->data, &oerr)) return Fail(err, "options.json: " + oerr, ASR_ERR_FORMAT);
   }
 
   if (!apply) return true;
@@ -199,8 +208,8 @@ bool ApplySettings(Engine* engine, const std::vector<ArchiveEntry>& entries, int
 
 bool ExportSettings(Engine* engine, const std::string& path, int32_t flags, const std::string& passphrase,
                     std::string* err) {
-  if (!engine || path.empty()) return Fail(err, "engine/path required");
-  if (!engine->Ready()) return Fail(err, "engine not ready");
+  if (!engine || path.empty()) return Fail(err, "engine/path required", ASR_ERR_INVALID_ARGUMENT);
+  if (!engine->Ready()) return Fail(err, "engine not ready", ASR_ERR_NOT_READY);
   const int32_t store = flags & (kStorePlain | kStoreSeal);
   flags &= kSettingsAll;
   if (flags == 0) flags = kSettingsAll;
@@ -225,8 +234,8 @@ bool ExportSettings(Engine* engine, const std::string& path, int32_t flags, cons
 
 bool ImportSettings(Engine* engine, const std::string& path, int32_t flags, const std::string& passphrase,
                     std::string* err) {
-  if (!engine || path.empty()) return Fail(err, "engine/path required");
-  if (!engine->Ready()) return Fail(err, "engine not ready");
+  if (!engine || path.empty()) return Fail(err, "engine/path required", ASR_ERR_INVALID_ARGUMENT);
+  if (!engine->Ready()) return Fail(err, "engine not ready", ASR_ERR_NOT_READY);
   flags &= kSettingsAll;
   if (flags == 0) flags = kSettingsAll;
   std::vector<ArchiveEntry> entries;
@@ -236,7 +245,7 @@ bool ImportSettings(Engine* engine, const std::string& path, int32_t flags, cons
   std::string warn;
   if (!ApplySettings(engine, entries, flags, false, &warn, err)) return false;
   if (!ApplySettings(engine, entries, flags, true, &warn, err)) return false;
-  engine->SetLastError(warn);
+  engine->SetLastError(warn, ASR_OK); /* imported: what is left are warnings */
   return true;
 }
 

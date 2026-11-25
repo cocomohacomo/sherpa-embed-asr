@@ -422,6 +422,9 @@ class ZipformerRealtimePipeline:
                     store = voiceprint_store_for(self._root)
                     cfg.voiceprint_store = str(store)
                     cfg.voiceprint_create_store = True
+                    # the C++ engine takes the calibration from its options only
+                    if not str(getattr(cfg, "voiceprint_calibration", "") or "").strip():
+                        cfg.voiceprint_calibration = os.environ.get("OED_CALIBRATION", "")
                     cfg.diarization_backend = (
                         "native"
                         if engine_kind(self._root) == "native"

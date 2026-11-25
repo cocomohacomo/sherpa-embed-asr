@@ -49,8 +49,9 @@ public sealed class AsrEngine : IDisposable
         if (NativeMethods.asr_engine_is_ready(_handle) == 0)
         {
             var error = LastError;
+            var code = LastErrorCode;
             _handle.Dispose();
-            throw new InvalidOperationException($"engine init failed: {error}");
+            throw new AsrException($"engine init failed: {error}", code);
         }
         InitWarnings = ReadInitWarnings();
         _nativeCallback = OnNativeEvent;
@@ -112,6 +113,11 @@ public sealed class AsrEngine : IDisposable
 
     public string LastError =>
         NativeMethods.PtrToUtf8(NativeMethods.asr_engine_last_error(_handle));
+
+    /// <summary>Why the last call failed (<see cref="AsrErrorCode.Ok"/> after success or a warning).</summary>
+    public AsrErrorCode LastErrorCode => (AsrErrorCode)NativeMethods.asr_engine_last_error_code(_handle);
+
+    private AsrException Failure(string call) => new($"{call} failed: {LastError}", LastErrorCode);
 
     public string ProviderUsed =>
         NativeMethods.PtrToUtf8(NativeMethods.asr_engine_provider_used(_handle));
@@ -185,7 +191,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_relabel(_handle);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_relabel failed: {LastError}");
+            throw Failure("asr_engine_relabel");
         }
         return n;
     }
@@ -198,7 +204,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_relabel_speakers(_handle, numSpeakers);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_relabel_speakers failed: {LastError}");
+            throw Failure("asr_engine_relabel_speakers");
         }
         return n;
     }
@@ -210,7 +216,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_label_speaker(_handle, t0, t1, speakerId, displayName);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_label_speaker failed: {LastError}");
+            throw Failure("asr_engine_label_speaker");
         }
         return n;
     }
@@ -222,7 +228,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_reject_speaker(_handle, t0, t1, speakerId);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_reject_speaker failed: {LastError}");
+            throw Failure("asr_engine_reject_speaker");
         }
         return n;
     }
@@ -234,7 +240,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_unlabel_speaker(_handle, t0, t1);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_unlabel_speaker failed: {LastError}");
+            throw Failure("asr_engine_unlabel_speaker");
         }
         return n;
     }
@@ -247,7 +253,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_merge_speakers(_handle, fromId, intoId);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_merge_speakers failed: {LastError}");
+            throw Failure("asr_engine_merge_speakers");
         }
         return n;
     }
@@ -261,7 +267,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_move_segment(_handle, t0, t1, speakerId, buf, buf.Length);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_move_segment failed: {LastError}");
+            throw Failure("asr_engine_move_segment");
         }
         var len = Array.IndexOf(buf, (byte)0);
         return Encoding.UTF8.GetString(buf, 0, len < 0 ? buf.Length : len);
@@ -274,7 +280,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_rename_speaker(_handle, speakerId, displayName ?? "");
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_rename_speaker failed: {LastError}");
+            throw Failure("asr_engine_rename_speaker");
         }
         return n;
     }
@@ -290,7 +296,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_set_hotwords(_handle, terms);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_set_hotwords failed: {LastError}");
+            throw Failure("asr_engine_set_hotwords");
         }
         return n;
     }
@@ -305,7 +311,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_edit_final(_handle, t0, t1, text, learnHotwords ? 1 : 0, buf, buf.Length);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_edit_final failed: {LastError}");
+            throw Failure("asr_engine_edit_final");
         }
         var len = Array.IndexOf(buf, (byte)0);
         return Encoding.UTF8.GetString(buf, 0, len < 0 ? buf.Length : len);
@@ -326,7 +332,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_choose_homophone(_handle, choiceId, text);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_choose_homophone failed: {LastError}");
+            throw Failure("asr_engine_choose_homophone");
         }
         return n;
     }
@@ -341,7 +347,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_add_homophone_evidence(_handle, lines);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_add_homophone_evidence failed: {LastError}");
+            throw Failure("asr_engine_add_homophone_evidence");
         }
         return n;
     }
@@ -352,7 +358,7 @@ public sealed class AsrEngine : IDisposable
         var n = read(_handle, null, 0);
         if (n < 0)
         {
-            throw new InvalidOperationException($"{name} failed: {LastError}");
+            throw Failure(name);
         }
         var buf = new byte[n + 1];
         read(_handle, buf, buf.Length);
@@ -371,7 +377,7 @@ public sealed class AsrEngine : IDisposable
             _handle, samples, samples.Length, speakerId, displayName);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_enroll_speaker failed: {LastError}");
+            throw Failure("asr_engine_enroll_speaker");
         }
         return n;
     }
@@ -383,7 +389,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_voiceprint_suggest(_handle, k, null, 0);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_voiceprint_suggest failed: {LastError}");
+            throw Failure("asr_engine_voiceprint_suggest");
         }
         var buf = new byte[n + 1];
         NativeMethods.asr_engine_voiceprint_suggest(_handle, k, buf, buf.Length);
@@ -396,7 +402,7 @@ public sealed class AsrEngine : IDisposable
         ThrowIfDisposed();
         if (NativeMethods.asr_engine_voiceprint_save(_handle, path) != 0)
         {
-            throw new InvalidOperationException($"asr_engine_voiceprint_save failed: {LastError}");
+            throw Failure("asr_engine_voiceprint_save");
         }
     }
 
@@ -406,7 +412,7 @@ public sealed class AsrEngine : IDisposable
         ThrowIfDisposed();
         if (NativeMethods.asr_engine_voiceprint_delete(_handle, speakerId) != 0)
         {
-            throw new InvalidOperationException($"asr_engine_voiceprint_delete failed: {LastError}");
+            throw Failure("asr_engine_voiceprint_delete");
         }
     }
 
@@ -451,9 +457,10 @@ public sealed class AsrEngine : IDisposable
     public static void SealFile(string path, byte[] data, string? userDir = null, string? passphrase = null)
     {
         var err = new byte[512];
-        if (NativeMethods.asr_file_seal(userDir, path, data, data.LongLength, passphrase, err, err.Length) != 0)
+        int rc = NativeMethods.asr_file_seal(userDir, path, data, data.LongLength, passphrase, err, err.Length);
+        if (rc != 0)
         {
-            throw new InvalidOperationException($"asr_file_seal failed: {Utf8(err)}");
+            throw new AsrException($"asr_file_seal failed: {Utf8(err)}", (AsrErrorCode)rc);
         }
     }
 
@@ -461,9 +468,10 @@ public sealed class AsrEngine : IDisposable
     public static byte[] UnsealFile(string path, string? userDir = null, string? passphrase = null)
     {
         var err = new byte[512];
-        if (NativeMethods.asr_file_unseal(userDir, path, passphrase, out IntPtr buf, out long n, err, err.Length) != 0)
+        int rc = NativeMethods.asr_file_unseal(userDir, path, passphrase, out IntPtr buf, out long n, err, err.Length);
+        if (rc != 0)
         {
-            throw new InvalidOperationException($"asr_file_unseal failed: {Utf8(err)}");
+            throw new AsrException($"asr_file_unseal failed: {Utf8(err)}", (AsrErrorCode)rc);
         }
         try
         {
@@ -488,7 +496,7 @@ public sealed class AsrEngine : IDisposable
         ThrowIfDisposed();
         if (call() != 0)
         {
-            throw new InvalidOperationException($"asr_engine_{what} failed: {LastError}");
+            throw Failure($"asr_engine_{what}");
         }
     }
 
@@ -499,7 +507,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_voiceprint_profiles(_handle, null, 0);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_voiceprint_profiles failed: {LastError}");
+            throw Failure("asr_engine_voiceprint_profiles");
         }
         var buf = new byte[n + 1];
         NativeMethods.asr_engine_voiceprint_profiles(_handle, buf, buf.Length);
@@ -540,7 +548,7 @@ public sealed class AsrEngine : IDisposable
         ThrowIfDisposed();
         if (NativeMethods.asr_engine_reset_diarization(_handle) != 0)
         {
-            throw new InvalidOperationException($"asr_engine_reset_diarization failed: {LastError}");
+            throw Failure("asr_engine_reset_diarization");
         }
     }
 
@@ -551,7 +559,7 @@ public sealed class AsrEngine : IDisposable
         ThrowIfDisposed();
         if (NativeMethods.asr_engine_drain(_handle) != 0)
         {
-            throw new InvalidOperationException($"asr_engine_drain failed: {LastError}");
+            throw Failure("asr_engine_drain");
         }
     }
 
@@ -580,7 +588,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_stats_json(_handle, null, 0);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_stats_json failed: {LastError}");
+            throw Failure("asr_engine_stats_json");
         }
         var buf = new byte[n + 64]; // counters may grow between the two calls
         var m = NativeMethods.asr_engine_stats_json(_handle, buf, buf.Length);
@@ -593,7 +601,7 @@ public sealed class AsrEngine : IDisposable
         var n = NativeMethods.asr_engine_llm_session_json(_handle, null, 0);
         if (n < 0)
         {
-            throw new InvalidOperationException($"asr_engine_llm_session_json failed: {LastError}");
+            throw Failure("asr_engine_llm_session_json");
         }
         var buf = new byte[n + 1];
         NativeMethods.asr_engine_llm_session_json(_handle, buf, buf.Length);

@@ -199,7 +199,7 @@ CC BY-NC 参照のみ（結果 JSON は `benchmark_out/`、WAV は同梱しな�
 |------|------|
 | Zipformer + Silero | MVP 必須（既存 fetch） |
 | `3dspeaker_*.onnx` | **opt-in**（`ASR_FETCH_EMBEDDING=1`）。未取得時は fingerprint |
-| 3D-Speaker embedding | Apache-2.0 系（`benchmark/licenses/3dspeaker.NOTICE.txt`） |
+| 3D-Speaker embedding | Apache-2.0 系（`licenses/3dspeaker.NOTICE.txt`） |
 | suite samples/ | **同梱しない**（CC BY-NC） |
 
 ## 回帰

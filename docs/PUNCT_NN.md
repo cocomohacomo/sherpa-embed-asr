@@ -91,7 +91,7 @@ Phase 18 の対数線形モデルは、境界の左右 1〜4 文字の特徴の�
 | `punct_nn_model`（JSON `punct_nn_model_path`） | `configs/punct_ja_gru.bin` | 混合する BiGRU。空にすると従来の対数線形だけ。ファイルが無いときも黙って従来どおり |
 | `punct_model` | `configs/punct_ja_conv.bin` | 従来どおり。`PUNCTGR1` のファイルを直接指定すると BiGRU 単独 |
 
-- ライセンス: CC BY-SA 4.0（学習データから継承。`benchmark/licenses/seibunka_ngram.NOTICE.txt`）。
+- ライセンス: CC BY-SA 4.0（学習データから継承。`licenses/seibunka_ngram.NOTICE.txt`）。
 - 検証:
   - `python/tests/test_punct_nn_seibunka_tiny.py`（Python ⇔ C++。単独と混合）。
   - `test_native_engine`（エンジン全体の Python ⇔ C++ 一致。混合が既定のまま通る）。
