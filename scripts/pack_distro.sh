@@ -39,6 +39,7 @@
 #   <out>/sherpa_embed_asr_manifest.json   version + sha256 of every file (install-root marker)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+python3 "$ROOT/scripts/check_licenses.py"
 OUT=""
 FLAVOR=bench
 WITH_MODELS=1
@@ -128,6 +129,7 @@ rm -f "$OUT"/lib/libopenvino* "$OUT"/lib/onnxruntime_providers_openvino* "$OUT"/
   "$OUT"/bin/onnxruntime_providers_openvino.dll "$OUT"/bin/tbb*.dll
 cp -a "$ROOT/licenses/." "$OUT/licenses/"
 cp "$ROOT/LICENSE" "$OUT/LICENSE"
+python3 "$ROOT/scripts/check_licenses.py" --package "$OUT"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
