@@ -51,6 +51,7 @@
    ライブラリのコード（MIT）や、利用者のアプリ・出力テキストにはこの条件は及ばない。
    CC BY-SA を避けたい場合は `punct_model=configs/punct_ja_cv.tsv`（CC0）に切り替え、正文化を無効にして
    `seibunka_*` を同梱しない構成にできる。
+   CC BY-SA を含まないテキストで学習し直す検討と結果は [PERMISSIVE_TEXT_MODELS.md](PERMISSIVE_TEXT_MODELS.md)（既定は変えていない）。
 5. **学習データについての注意**: ReazonSpeech コーパス自体は CDLA-Sharing-1.0 で「著作権法 30 条の 4 の
    目的に限る」条件付きだが、本ライブラリが配布するのはコーパスではなく Apache-2.0 で公開された学習済み
    モデルのみ。コーパスは同梱しない。

@@ -43,6 +43,9 @@ def main() -> int:
     ap.add_argument("--work", type=Path, default=REPO / ".cache/punct_src")
     ap.add_argument("--out", type=Path, default=REPO / "configs/seibunka_keep.tsv")
     ap.add_argument("--min-reading", type=int, default=3)
+    ap.add_argument("--ratio", type=float, default=1.0,
+                    help="keep when count(reading) >= ratio * count(spelling); below 1 keeps more kana "
+                    "(text that writes kanji more often than chat does)")
     ap.add_argument("--text", type=Path, default=None,
                     help="dialogue sentences, one per line, instead of the CC BY-SA corpora "
                     "(scripts/build_permissive_corpus.py dialog_text.txt)")
@@ -78,7 +81,7 @@ def main() -> int:
         for item in rest.split(","):
             if ":" in item:
                 spelling = item.rsplit(":", 1)[0]
-                if cr >= count(spelling):
+                if cr >= a.ratio * count(spelling):
                     keep.append(f"{reading}\t{spelling}\n")
     a.out.write_text("".join(keep), encoding="utf-8")
     print(f"{len(keep):,} pairs kept in kana -> {a.out} ({len(sents):,} dialogue sentences)")
