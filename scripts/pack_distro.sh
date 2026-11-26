@@ -126,6 +126,8 @@ cp "$ROOT"/configs/*.json "$ROOT/configs/punct_ja_cv.tsv" "$OUT/configs/"
 rm -f "$OUT"/lib/libopenvino* "$OUT"/lib/onnxruntime_providers_openvino* "$OUT"/bin/openvino*.dll \
   "$OUT"/bin/onnxruntime_providers_openvino.dll "$OUT"/bin/tbb*.dll
 cp -a "$ROOT/licenses/." "$OUT/licenses/"
+# This default package excludes CC BY-SA model weights and IPAdic/Mozc-derived data.
+rm -f "$OUT/licenses/punct_ja_conv.NOTICE.txt" "$OUT/licenses/seibunka_ngram.NOTICE.txt" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt"
 cp "$ROOT/LICENSE" "$OUT/LICENSE"
 python3 "$ROOT/scripts/check_licenses.py" --package "$OUT"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
@@ -179,17 +181,8 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   for f in campplus_trunk.onnx campplus_head.onnx; do
     if [[ -f "$M/campplus_split/$f" ]]; then mkdir -p "$OUT/models/campplus_split"; cp "$M/campplus_split/$f" "$OUT/models/campplus_split/"; fi
   done
-  # 正文化 (default on): Mozc-derived kana-kanji table (the n-gram is in configs/).
-  if [[ -f "$M/seibunka/kana_kanji.tsv" ]]; then
-    mkdir -p "$OUT/models/seibunka"
-    # only what the engine reads (10.5 → 7.1 MB), verified to load identically (docs/DOWNSIZING.md §6)
-    python3 "$ROOT/scripts/prune_kana_kanji.py" "$M/seibunka/kana_kanji.tsv" "$OUT/models/seibunka/kana_kanji.tsv"
-    "$BUILD/kana_kanji_check" "$M/seibunka/kana_kanji.tsv" "$OUT/models/seibunka/kana_kanji.tsv" "$ROOT/configs/seibunka_keep.tsv"
-    cp "$M/seibunka/NOTICE" "$OUT/models/seibunka/"
-    cp "$M/seibunka/NOTICE" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt"
-  else
-    echo "warning: kana-kanji table missing (python3 scripts/fetch_text_assets.py --only seibunka) — 正文化 off in the package" >&2
-  fi
+  # Restricted IPAdic/Mozc-derived normalization dictionary is intentionally not bundled.
+
 fi
 
 # Relocatable CPython + benchmark dependencies → runtime/ (asr-bench.sh prefers it).
