@@ -15,7 +15,7 @@
 | `models/silero_vad.int8.onnx` | 音声区間検出 | Silero VAD v4（Silero Team）。k2-fsa が 16 kHz 分岐のみ ONNX 化・INT8 量子化 | **MIT**（© 2020-present Silero Team） | ONNX メタデータ `license` / `comment`、上流 LICENSE | `silero_vad.LICENSE.txt` |
 | `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` | 重なり発話・相づち検出 | pyannote `segmentation-3.0`（CNRS）。k2-fsa が ONNX 化 | **MIT**（© 2022 CNRS） | HF モデルカード `license: mit`、モデル同梱 `LICENSE`、ONNX メタデータ | `pyannote_segmentation3.LICENSE.txt`、モデル同梱 `LICENSE` |
 | `models/campplus_split/campplus_{trunk,head}.onnx`（無い場合は `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`） | 話者埋め込み（話者分離・声紋） | 3D-Speaker CAM++ `iic/speech_campplus_sv_zh-cn_16k-common`（Alibaba / ModelScope）。k2-fsa が ONNX 化。trunk / head は本リポジトリの `scripts/split_campplus_trunk.py` で統計プーリング位置で 2 分割した**改変物** | **Apache-2.0** | 3D-Speaker リポジトリ LICENSE（Apache-2.0）、メンテナ回答（下記「3D-Speaker のモデル重み」）、ONNX メタデータの出典 URL | `3dspeaker.NOTICE.txt`、`Apache-2.0.txt` |
-| `configs/punct_ja_cv.tsv` | 句読点付与（既定） | Common Voice 8.0 日本語文から集計 | **CC0 1.0** | Common Voice の文は CC0 | `punct_ja_cv.NOTICE.txt` |
+| 句読点付与（既定） | ルール方式（コードのみ） | **MIT**（本ライブラリ） | 外部モデル・学習データを使用しない | — |
 
 ## 2. 任意機能・既定パッケージに含めないデータ
 
@@ -45,7 +45,7 @@
 4. **CC BY-SA 4.0**（任意の句読点・正文化モデル）: 既定パッケージには含めない。個別に再配布する場合はクレジット（学習元）、ライセンス名と URL、変更点を表示する
    （各 NOTICE に記載済み）。これらのファイルを改変して配布する場合も CC BY-SA 4.0 で提供する。
    ライブラリのコード（MIT）や、利用者のアプリ・出力テキストにはこの条件は及ばない。
-   CC BY-SA を避けたい場合は `punct_model=configs/punct_ja_cv.tsv`（CC0）に切り替え、既定パッケージでは `punct_ja_cv.tsv` を選び、正文化を無効にして `seibunka_*` を同梱しない。
+   CC BY-SA を避けたい場合は `punct_model=configs/punct_ja_cv.tsv`（CC0）に切り替え、既定パッケージではルール方式を選び、正文化を無効にして `seibunka_*` を同梱しない。
 5. **学習データについての注意**: ReazonSpeech コーパス自体は CDLA-Sharing-1.0 で「著作権法 30 条の 4 の
    目的に限る」条件付きだが、本ライブラリが配布するのはコーパスではなく Apache-2.0 で公開された学習済み
    モデルのみ。コーパスは同梱しない。
