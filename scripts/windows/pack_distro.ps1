@@ -144,24 +144,7 @@ if (-not $NoModels) {
         $src = Join-Path $M "campplus_split\$f"
         if (Test-Path $src) { Copy-Item $src "$Out\models\campplus_split\" }
     }
-    # 正文化 (default on): Mozc-derived kana-kanji table.
-    $tsv = Join-Path $M "seibunka\kana_kanji.tsv"
-    $hostPy = if ($env:ASR_PYTHON) { $env:ASR_PYTHON } else { "python" }
-    if (-not $NoFetch -and -not (Test-Path $tsv)) {
-        Invoke-Native { & $hostPy (Join-Path $Root "scripts\fetch_text_assets.py") --models $M --only seibunka } "fetch_text_assets.py"
-    }
-    if (Test-Path $tsv) {
-        New-Item -ItemType Directory -Force -Path "$Out\models\seibunka" | Out-Null
-        # only what the engine reads (10.5 -> 7.1 MB), verified to load identically (docs/DOWNSIZING.md §6)
-        $pruned = "$Out\models\seibunka\kana_kanji.tsv"
-        Invoke-Native { & $hostPy (Join-Path $Root "scripts\prune_kana_kanji.py") $tsv $pruned } "prune_kana_kanji.py"
-        Invoke-Native { & (Join-Path $Build "Release\kana_kanji_check.exe") $tsv $pruned "$Root\configs\seibunka_keep.tsv" } `
-            "kana_kanji_check (the pruned table must load identically)"
-        Copy-Item (Join-Path $M "seibunka\NOTICE") "$Out\models\seibunka\"
-        Copy-Item (Join-Path $M "seibunka\NOTICE") "$Out\licenses\mozc_dictionary_oss.NOTICE.txt"
-    } else {
-        Write-Warning "kana-kanji table missing: 正文化 off in the package"
-    }
+    # Restricted IPAdic/Mozc-derived normalization dictionary is intentionally not bundled.
 }
 
 $hostPy = if ($env:ASR_PYTHON) { $env:ASR_PYTHON } else { "python" }
