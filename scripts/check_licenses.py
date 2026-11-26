@@ -19,16 +19,14 @@ REQUIRED_LICENSES = (
     "silero_vad.LICENSE.txt",
     "pyannote_segmentation3.LICENSE.txt",
     "3dspeaker.NOTICE.txt",
-    "punct_ja_conv.NOTICE.txt",
     "punct_ja_cv.NOTICE.txt",
-    "seibunka_ngram.NOTICE.txt",
 )
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument("--package", type=Path, help="Also validate a staged distribution directory")
+    parser.add_argument("--package", type=Path, help="Also validate a staged permissive distribution directory")
     args = parser.parse_args()
     root = args.root.resolve()
     errors: list[str] = []
@@ -56,9 +54,36 @@ def main() -> int:
 
     if args.package:
         package = args.package.resolve()
-        for name in REQUIRED_LICENSES:
+        package_required = (
+            "sherpa-embed-asr.LICENSE.txt", "Apache-2.0.txt",
+            "sherpa-onnx.LICENSE.txt", "onnxruntime.LICENSE.txt",
+            "onnxruntime.ThirdPartyNotices.txt", "oed.LICENSE.txt",
+            "kaldi-native-fbank.LICENSE.txt", "audio-decoders.NOTICE.txt",
+            "silero_vad.LICENSE.txt", "pyannote_segmentation3.LICENSE.txt",
+            "3dspeaker.NOTICE.txt", "punct_ja_cv.NOTICE.txt",
+            "whisper-diarization-suite.NOTICE.txt",
+        )
+        for name in package_required:
             if not (package / "licenses" / name).is_file():
-                errors.append(f"staged package is missing licenses/{name}")
+                errors.append(f"staged permissive package is missing licenses/{name}")
+        forbidden_assets = (
+            "configs/punct_ja_conv.bin", "configs/punct_ja_gru.bin",
+            "configs/seibunka_ngram.bin", "configs/seibunka_keep.tsv",
+            "configs/seibunka_ranker.bin", "models/seibunka/kana_kanji.tsv",
+        )
+        for name in forbidden_assets:
+            if (package / name).exists():
+                errors.append(f"permissive package contains restricted asset: {name}")
+        config_path = package / "configs/asr_default.json"
+        if config_path.is_file():
+            import json
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            if config.get("punct_model_path") != "configs/punct_ja_cv.tsv":
+                errors.append("permissive package must select the CC0 punctuation model")
+            if config.get("seibunka", {}).get("enabled") is not False:
+                errors.append("permissive package must disable seibunka")
+        else:
+            errors.append("permissive package is missing configs/asr_default.json")
         if not (package / "LICENSE").is_file():
             errors.append("staged package is missing root LICENSE")
         if not (package / "licenses/THIRD_PARTY_NOTICES.md").is_file():
@@ -69,7 +94,7 @@ def main() -> int:
         for error in errors:
             print(f" - {error}", file=sys.stderr)
         return 1
-    print(f"LICENSE AUDIT: PASS ({len(REQUIRED_LICENSES)} license/notice files; optional kaldi-native-fbank v1.23.0 recorded)")
+    print(f"LICENSE AUDIT: PASS ({len(REQUIRED_LICENSES)} source license/notice files; permissive package profile enforced when staged)")
     return 0
 
 
