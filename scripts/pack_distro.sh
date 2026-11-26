@@ -10,8 +10,7 @@
 #   python  lib + the sherpa_embed_asr Python package (source and wheel) for a Python of one's own
 #   bench   python + the benchmark app and a relocatable CPython (runtime/) so ./asr-bench.sh starts
 #           the browser UI without a system Python (the default, the package of earlier versions)
-# Standalone: models (ASR, VAD, diarization) are collected
-# (scripts/fetch_models.sh / fetch_text_assets.py when missing) and bundled. Default packages use built-in rule punctuation and omit external punctuation and IPAdic-derived text assets.
+# Standalone: ASR, VAD and diarization models are collected by fetch_models.sh and bundled. Default packages use built-in rule punctuation and omit external punctuation and IPAdic-derived text assets.
 # No in-process LLM: an external LLM reads llm_context (docs/LLM_INTERFACE.md).
 # PACK_CMAKE_ARGS: extra cmake configure arguments.
 #
