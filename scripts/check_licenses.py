@@ -19,7 +19,6 @@ REQUIRED_LICENSES = (
     "silero_vad.LICENSE.txt",
     "pyannote_segmentation3.LICENSE.txt",
     "3dspeaker.NOTICE.txt",
-    "punct_ja_cv.NOTICE.txt",
 )
 
 
@@ -60,14 +59,14 @@ def main() -> int:
             "onnxruntime.ThirdPartyNotices.txt", "oed.LICENSE.txt",
             "kaldi-native-fbank.LICENSE.txt", "audio-decoders.NOTICE.txt",
             "silero_vad.LICENSE.txt", "pyannote_segmentation3.LICENSE.txt",
-            "3dspeaker.NOTICE.txt", "punct_ja_cv.NOTICE.txt",
+            "3dspeaker.NOTICE.txt",
             "whisper-diarization-suite.NOTICE.txt",
         )
         for name in package_required:
             if not (package / "licenses" / name).is_file():
                 errors.append(f"staged permissive package is missing licenses/{name}")
         forbidden_assets = (
-            "configs/punct_ja_conv.bin", "configs/punct_ja_gru.bin",
+            "configs/punct_ja_cv.tsv", "configs/punct_ja_conv.bin", "configs/punct_ja_gru.bin",
             "configs/seibunka_ngram.bin", "configs/seibunka_keep.tsv",
             "configs/seibunka_ranker.bin", "models/seibunka/kana_kanji.tsv",
         )
@@ -78,8 +77,8 @@ def main() -> int:
         if config_path.is_file():
             import json
             config = json.loads(config_path.read_text(encoding="utf-8"))
-            if config.get("punct_model_path") != "configs/punct_ja_cv.tsv":
-                errors.append("permissive package must select the CC0 punctuation model")
+            if config.get("punctuation") != "rule":
+                errors.append("permissive package must use built-in rule punctuation (no external model)")
             if config.get("seibunka", {}).get("enabled") is not False:
                 errors.append("permissive package must disable seibunka")
         else:
