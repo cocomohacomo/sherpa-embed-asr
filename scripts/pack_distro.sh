@@ -121,9 +121,7 @@ if [[ "$WITH_PYTHON" == 1 ]]; then
 fi
 
 mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs"
-cp "$ROOT"/configs/*.json "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" \
-  "$ROOT/configs/punct_ja_gru.bin" "$ROOT/configs/seibunka_ngram.bin" "$ROOT/configs/seibunka_keep.tsv" \
-  "$ROOT/configs/seibunka_ranker.bin" "$OUT/configs/"
+cp "$ROOT"/configs/*.json "$ROOT/configs/punct_ja_cv.tsv" "$OUT/configs/"
 # CPU ONNX Runtime only: OpenVINO EP libraries of a sherpa-onnx install are not packed
 rm -f "$OUT"/lib/libopenvino* "$OUT"/lib/onnxruntime_providers_openvino* "$OUT"/bin/openvino*.dll \
   "$OUT"/bin/onnxruntime_providers_openvino.dll "$OUT"/bin/tbb*.dll
@@ -163,8 +161,7 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   ASR="sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
   if [[ "$FETCH" == 1 ]]; then
     [[ -f "$M/$ASR/tokens.txt" && -f "$M/silero_vad.int8.onnx" ]] || "$ROOT/scripts/fetch_models.sh"
-    python3 "$ROOT/scripts/fetch_text_assets.py" --models "$M" --only seibunka
-  fi
+      fi
   SEG="sherpa-onnx-pyannote-segmentation-3-0"
   mkdir -p "$OUT/models/$ASR" "$OUT/models/$SEG"
   cp "$M/silero_vad.int8.onnx" "$OUT/models/"
@@ -234,7 +231,6 @@ if [[ "$WITH_MODELS" == 1 && "$WITH_PYTHON" == 1 ]]; then
   SMOKE_PY="python3"
   [[ -x "$OUT/runtime/python/bin/python3" ]] && SMOKE_PY="$OUT/runtime/python/bin/python3"
   EXPECT=()
-  [[ -f "$OUT/models/seibunka/kana_kanji.tsv" ]] && EXPECT=(--expect-seibunka --expect-textcore)
   # scripts/smoke_engine.py puts <out>/python first on sys.path: the packed package, not the checkout's
   PYTHONDONTWRITEBYTECODE=1 SHERPA_EMBED_ASR_LIB= "$SMOKE_PY" -I -B "$OUT/scripts/smoke_engine.py" \
     --root "$OUT" --engine native "${EXPECT[@]}" || { echo "smoke_engine failed on $OUT" >&2; exit 1; }
