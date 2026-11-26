@@ -1,16 +1,19 @@
 {
-  "_note": "Only overrides: every other setting is the product default in python/sherpa_embed_asr/config_schema.json (table: docs/CONFIG.md).",
+  "_note": "Permissive redistribution defaults. CC0 punctuation model only; CC BY-SA punctuation weights and IPAdic/Mozc-derived normalization dictionary are not required or loaded.",
   "provider_fallback": "cpu",
+  "punctuation": "model",
+  "punct_model_path": "configs/punct_ja_cv.tsv",
+  "punct_nn_model_path": "",
+  "seibunka": {
+    "enabled": false
+  },
   "diarization": {
     "speaker_gap_seconds": 1.0,
-    "note": "max_speakers=0 means unbounded; soft_cap is RSS guard only (do not copy suite hard N=3)"
+    "note": "max_speakers=0 means unbounded; soft_cap is RSS guard only"
   },
   "benchmark": {
     "compare_suite": "https://github.com/cocomohacomo/whisper-diarization-suite",
-    "cer_corpora": [
-      "jsut_basic5000",
-      "common_voice_ja"
-    ],
+    "cer_corpora": ["jsut_basic5000", "common_voice_ja"],
     "cer_gate": 0.1,
     "rtf_gate": 1.2,
     "cer_normalize": "suite_normalize_for_cer",
