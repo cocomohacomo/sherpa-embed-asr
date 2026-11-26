@@ -13,6 +13,7 @@ What every package flavor (`lib` / `python` / `bench`) redistributes, and under 
 | sherpa-onnx C API runtime (k2-fsa) | `lib/` / `bin/` | Apache-2.0 | `sherpa-onnx.LICENSE.txt` |
 | ONNX Runtime (Microsoft) | `lib/` / `bin/` | MIT (+ its third-party notices) | `onnxruntime.LICENSE.txt`, `onnxruntime.ThirdPartyNotices.txt` |
 | oed identification / store code (onnx-embed-diarization, vendored in `third_party/oed`) | compiled into the library | MIT | `oed.LICENSE.txt` |
+| kaldi-native-fbank v1.23.0 (optional CAM++ trunk feature; fetched by CMake and statically linked) | compiled into the library when `SHERPA_EMBED_ASR_WITH_TRUNK=ON` | Apache-2.0 | `kaldi-native-fbank.LICENSE.txt` |
 | OpenSSL 3 libcrypto | **not shipped** (Linux system library; Windows uses CNG / DPAPI) | Apache-2.0 | — |
 | Windows Media Foundation (M4A / AAC / WMA input) | **not shipped** (part of Windows) | — | — |
 | CPython (bench flavor) | `runtime/` | PSF License | `CPython_LICENSE.txt` (copied by the pack script) |
