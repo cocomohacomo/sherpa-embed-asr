@@ -3,13 +3,11 @@
 #   .\scripts\windows\pack_distro.ps1 [-Flavor bench|python|lib] [-SherpaOnnxRoot C:\sherpa-onnx] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
 #
 # Three packages (docs/DISTRIBUTION.md):
-#   lib     sherpa_embed_asr.dll + tools, headers, C# bindings, the C example, models, configs (no Python)
+#   lib     sherpa_embed_asr.dll + tools, headers, C# bindings, the C example, models, permissive configs (no Python)
 #   python  lib + the sherpa_embed_asr Python package (python\: source and wheel) for one's own Python
 #   bench   the benchmark app with an embedded CPython (python\), double-clickable (default; the
 #           package of earlier versions)
-# 正文化 and the context correction score with the character n-gram in configs\; 正文化 needs the
-# Mozc-derived kana-kanji table, which scripts\fetch_text_assets.py collects into models\ when missing
-# (-NoFetch skips that). No in-process LLM: an external LLM reads llm_context (docs/LLM_INTERFACE.md).
+# # Default packages use CC0 punctuation and disable the optional CC BY-SA / IPAdic-derived text assets. No in-process LLM: an external LLM reads llm_context (docs/LLM_INTERFACE.md).
 #
 # -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
 # + lib\ / bin\ *.dll). Default: $env:SHERPA_ONNX_ROOT, else the one the dev
