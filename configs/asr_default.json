@@ -1,8 +1,8 @@
 {
-  "_note": "Permissive redistribution defaults. CC0 punctuation model only; CC BY-SA punctuation weights and IPAdic/Mozc-derived normalization dictionary are not required or loaded.",
+  "_note": "Permissive redistribution defaults. built-in rule punctuation only; CC0 and CC BY-SA punctuation weights and IPAdic/Mozc-derived normalization dictionary are not required or loaded.",
   "provider_fallback": "cpu",
-  "punctuation": "model",
-  "punct_model_path": "configs/punct_ja_cv.tsv",
+  "punctuation": "rule",
+  "punct_model_path": "",
   "punct_nn_model_path": "",
   "seibunka": {
     "enabled": false
