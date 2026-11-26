@@ -26,8 +26,8 @@
 #   <out>/bin/        asr_bundle_check, asr_events_jsonl, asr_demo_file, asr_optimize_model
 #   <out>/include/    asr_c_api.h (+ internal headers)
 #   <out>/models/     only the files the default configuration loads
-#   <out>/configs/    product configs + punctuation models (punct_ja_conv.bin + punct_ja_gru.bin, CC0 alt
-#                     punct_ja_cv.tsv) + 正文化 n-gram / kana list (seibunka_ngram.bin, seibunka_keep.tsv)
+#   <out>/configs/    product configs + CC0 punctuation model (punct_ja_cv.tsv).
+#   Default redistribution profile excludes CC BY-SA punctuation weights and IPAdic/Mozc dictionary assets.
 #   <out>/csharp/     P/Invoke bindings
 #   <out>/lib/cmake/, lib/pkgconfig/   find_package(sherpa_embed_asr) / pkg-config
 #   <out>/examples/c/ minimal C consumer (WAV → SRT / JSON / text)
@@ -129,7 +129,6 @@ cp -a "$ROOT/licenses/." "$OUT/licenses/"
 # This default package excludes CC BY-SA model weights and IPAdic/Mozc-derived data.
 rm -f "$OUT/licenses/punct_ja_conv.NOTICE.txt" "$OUT/licenses/seibunka_ngram.NOTICE.txt" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt"
 cp "$ROOT/LICENSE" "$OUT/LICENSE"
-python3 "$ROOT/scripts/check_licenses.py" --package "$OUT"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
 cp "$ROOT"/docs/PHASE1[2-9]*.md "$OUT/docs/" 2>/dev/null || true
@@ -163,7 +162,7 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   ASR="sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
   if [[ "$FETCH" == 1 ]]; then
     [[ -f "$M/$ASR/tokens.txt" && -f "$M/silero_vad.int8.onnx" ]] || "$ROOT/scripts/fetch_models.sh"
-      fi
+  fi
   SEG="sherpa-onnx-pyannote-segmentation-3-0"
   mkdir -p "$OUT/models/$ASR" "$OUT/models/$SEG"
   cp "$M/silero_vad.int8.onnx" "$OUT/models/"
@@ -182,8 +181,8 @@ if [[ "$WITH_MODELS" == 1 ]]; then
     if [[ -f "$M/campplus_split/$f" ]]; then mkdir -p "$OUT/models/campplus_split"; cp "$M/campplus_split/$f" "$OUT/models/campplus_split/"; fi
   done
   # Restricted IPAdic/Mozc-derived normalization dictionary is intentionally not bundled.
-
 fi
+python3 "$ROOT/scripts/check_licenses.py" --package "$OUT"
 
 # Relocatable CPython + benchmark dependencies → runtime/ (asr-bench.sh prefers it).
 if [[ "$WITH_RUNTIME" == 1 ]]; then
