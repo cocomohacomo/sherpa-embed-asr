@@ -25,7 +25,7 @@
 #   <out>/bin/        asr_bundle_check, asr_events_jsonl, asr_demo_file, asr_optimize_model
 #   <out>/include/    asr_c_api.h (+ internal headers)
 #   <out>/models/     only the files the default configuration loads
-#   <out>/configs/    product configs + CC0 punctuation model (punct_ja_cv.tsv).
+#   <out>/configs/    product configs + built-in rule punctuation (no external punctuation model).
 #   Default redistribution profile excludes CC BY-SA punctuation weights and IPAdic/Mozc dictionary assets.
 #   <out>/csharp/     P/Invoke bindings
 #   <out>/lib/cmake/, lib/pkgconfig/   find_package(sherpa_embed_asr) / pkg-config
@@ -120,13 +120,13 @@ if [[ "$WITH_PYTHON" == 1 ]]; then
 fi
 
 mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs"
-cp "$ROOT"/configs/*.json "$ROOT/configs/punct_ja_cv.tsv" "$OUT/configs/"
+cp "$ROOT"/configs/*.json "$OUT/configs/"
 # CPU ONNX Runtime only: OpenVINO EP libraries of a sherpa-onnx install are not packed
 rm -f "$OUT"/lib/libopenvino* "$OUT"/lib/onnxruntime_providers_openvino* "$OUT"/bin/openvino*.dll \
   "$OUT"/bin/onnxruntime_providers_openvino.dll "$OUT"/bin/tbb*.dll
 cp -a "$ROOT/licenses/." "$OUT/licenses/"
 # This default package excludes CC BY-SA model weights and IPAdic/Mozc-derived data.
-rm -f "$OUT/licenses/punct_ja_conv.NOTICE.txt" "$OUT/licenses/seibunka_ngram.NOTICE.txt" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt"
+rm -f "$OUT/licenses/punct_ja_conv.NOTICE.txt" "$OUT/licenses/seibunka_ngram.NOTICE.txt" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt" "$OUT/licenses/punct_ja_cv.NOTICE.txt"
 cp "$ROOT/LICENSE" "$OUT/LICENSE"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
