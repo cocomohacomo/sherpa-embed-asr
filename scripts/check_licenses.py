@@ -14,6 +14,7 @@ REQUIRED_LICENSES = (
     "onnxruntime.ThirdPartyNotices.txt",
     "oed.LICENSE.txt",
     "kaldi-native-fbank.LICENSE.txt",
+    "whisper-diarization-suite.NOTICE.txt",
     "silero_vad.LICENSE.txt",
     "pyannote_segmentation3.LICENSE.txt",
     "3dspeaker.NOTICE.txt",
