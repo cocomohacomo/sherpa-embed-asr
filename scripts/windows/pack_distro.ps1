@@ -7,7 +7,7 @@
 #   python  lib + the sherpa_embed_asr Python package (python\: source and wheel) for one's own Python
 #   bench   the benchmark app with an embedded CPython (python\), double-clickable (default; the
 #           package of earlier versions)
-# # Default packages use CC0 punctuation and disable the optional CC BY-SA / IPAdic-derived text assets. No in-process LLM: an external LLM reads llm_context (docs/LLM_INTERFACE.md).
+# Default packages use built-in rule punctuation and omit CC BY-SA / IPAdic-derived text assets. No in-process LLM: an external LLM reads llm_context (docs/LLM_INTERFACE.md).
 #
 # -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
 # + lib\ / bin\ *.dll). Default: $env:SHERPA_ONNX_ROOT, else the one the dev
