@@ -16,5 +16,11 @@ Files
       ERes2NetV2, from iic/speech_eres2netv2_sv_zh-cn_16k-common. Unmodified.
       Used by configs/asr_diarization_accurate.json; fetch with ASR_FETCH_EMBEDDING=1 and ASR_EMB_URL.
 
+Attribution: derived from / based on 3D-Speaker by ModelScope, licensed under Apache-2.0.
+Scope of the license for the released models: the 3D-Speaker maintainers state that the
+GitHub code and the ModelScope open-source models are Apache-2.0, while the 3D-Speaker
+speech corpus is non-commercial (https://github.com/modelscope/3D-Speaker/issues/19,
+https://github.com/modelscope/3D-Speaker/issues/268). This project uses only the models.
+
 Without an embedding model, diarization falls back to a band-energy fingerprint.
 See docs/MODEL_LICENSES.md.
