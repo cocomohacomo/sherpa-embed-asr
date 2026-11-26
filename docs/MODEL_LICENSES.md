@@ -1,8 +1,7 @@
 # モデル・データファイルのライセンス
 
 本ライブラリ（コード）は MIT ですが、読み込むモデルとデータファイルはそれぞれ別のライセンスです。
-配布物に含める際の条件は下表のとおりです。ライセンス本文・表記は `licenses/` にあり、配布パッケージ
-（`scripts/pack_distro.sh`）は `licenses/` をそのまま同梱します。一覧（英語）は
+配布物に含める際の条件は下表のとおりです。ライセンス本文・表記は `licenses/` にあり、既定の配布パッケージは使用する部品の表記のみを同梱します。一覧（英語）は
 `licenses/THIRD_PARTY_NOTICES.md`。
 
 確認日: 2026-11-26（3D-Speaker の issue 回答も同日確認）。根拠の欄は、実際に確認した一次情報（モデルファイル内のメタデータ、配布元の
@@ -17,13 +16,12 @@
 | `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` | 重なり発話・相づち検出 | pyannote `segmentation-3.0`（CNRS）。k2-fsa が ONNX 化 | **MIT**（© 2022 CNRS） | HF モデルカード `license: mit`、モデル同梱 `LICENSE`、ONNX メタデータ | `pyannote_segmentation3.LICENSE.txt`、モデル同梱 `LICENSE` |
 | `models/campplus_split/campplus_{trunk,head}.onnx`（無い場合は `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`） | 話者埋め込み（話者分離・声紋） | 3D-Speaker CAM++ `iic/speech_campplus_sv_zh-cn_16k-common`（Alibaba / ModelScope）。k2-fsa が ONNX 化。trunk / head は本リポジトリの `scripts/split_campplus_trunk.py` で統計プーリング位置で 2 分割した**改変物** | **Apache-2.0** | 3D-Speaker リポジトリ LICENSE（Apache-2.0）、メンテナ回答（下記「3D-Speaker のモデル重み」）、ONNX メタデータの出典 URL | `3dspeaker.NOTICE.txt`、`Apache-2.0.txt` |
 | `configs/punct_ja_cv.tsv` | 句読点付与（既定） | Common Voice 8.0 日本語文から集計 | **CC0 1.0** | Common Voice の文は CC0 | `punct_ja_cv.NOTICE.txt` |
-| `configs/punct_ja_conv.bin`, `configs/punct_ja_gru.bin`, `configs/seibunka_ngram.bin`, `configs/seibunka_keep.tsv`, `configs/seibunka_ranker.bin` | 任意機能（既定パッケージには非同梱） | 本リポジトリで学習。nu-dialogue / 日本語 Wikipedia | **CC BY-SA 4.0** | 学習元ライセンス | `punct_ja_conv.NOTICE.txt`、`seibunka_ngram.NOTICE.txt` |
 
 ## 2. 任意機能・既定パッケージに含めないデータ
 
 | ファイル | 使う設定 | ライセンス | 備考 |
 |---|---|---|---|
-| `models/seibunka/kana_kanji.tsv` | 正文化（任意機能。既定パッケージには非同梱） | **IPAdic ライセンス** + 沖縄辞書は**パブリックドメイン** | Mozc `dictionary_oss/README.txt`。既定パッケージには同梱しない |\n| `models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx` | `configs/asr_diarization_accurate.json` | **Apache-2.0**（3D-Speaker） | `ASR_FETCH_EMBEDDING=1` と `ASR_EMB_URL` で取得。根拠は CAM++ と同じ |
+| `models/seibunka/kana_kanji.tsv` | 正文化（任意機能。既定パッケージには非同梱） | **IPAdic ライセンス** + 沖縄辞書は**パブリックドメイン** | Mozc `dictionary_oss/README.txt`。既定パッケージには同梱しない |\n| `configs/punct_ja_conv.bin`, `configs/punct_ja_gru.bin`, `configs/seibunka_ngram.bin`, `configs/seibunka_keep.tsv`, `configs/seibunka_ranker.bin` | 任意の句読点・正文化機能 | **CC BY-SA 4.0** | 既定パッケージには同梱しない。個別配布時は各 NOTICE を同梱 | `models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx` | `configs/asr_diarization_accurate.json` | **Apache-2.0**（3D-Speaker） | `ASR_FETCH_EMBEDDING=1` と `ASR_EMB_URL` で取得。根拠は CAM++ と同じ |
 | `models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.int8.onnx` | `embedding_model` で指定 | **Apache-2.0** | `scripts/quantize_campplus_int8.py` で作る改変物（INT8 量子化） |
 | Zipformer の fp32 encoder / joiner | `configs/asr_int8_fp32.json` など | **Apache-2.0** | 上の ReazonSpeech と同じモデル |
 
