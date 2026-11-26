@@ -124,7 +124,7 @@ const std::vector<std::string>& BundleRequiredFiles() {
       /* speaker embedding: the split CAM++ (product default) or the whole model */
       "models/campplus_split/campplus_trunk.onnx|models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
       "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
-      "configs/punct_ja_conv.bin",
+      "configs/punct_ja_conv.bin|configs/punct_ja_cv.tsv",
   };
   return k;
 }
