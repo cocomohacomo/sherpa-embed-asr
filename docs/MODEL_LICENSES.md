@@ -21,7 +21,10 @@
 
 | ファイル | 使う設定 | ライセンス | 備考 |
 |---|---|---|---|
-| `models/seibunka/kana_kanji.tsv` | 正文化（任意機能。既定パッケージには非同梱） | **IPAdic ライセンス** + 沖縄辞書は**パブリックドメイン** | Mozc `dictionary_oss/README.txt`。既定パッケージには同梱しない |\n| `configs/punct_ja_conv.bin`, `configs/punct_ja_gru.bin`, `configs/seibunka_ngram.bin`, `configs/seibunka_keep.tsv`, `configs/seibunka_ranker.bin` | 任意の句読点・正文化機能 | **CC BY-SA 4.0** | 既定パッケージには同梱しない。個別配布時は各 NOTICE を同梱 | `models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx` | `configs/asr_diarization_accurate.json` | **Apache-2.0**（3D-Speaker） | `ASR_FETCH_EMBEDDING=1` と `ASR_EMB_URL` で取得。根拠は CAM++ と同じ |
+| `models/seibunka/kana_kanji.tsv` | 正文化（任意機能。既定パッケージには非同梱） | **IPAdic ライセンス** + 沖縄辞書は**パブリックドメイン** | Mozc `dictionary_oss/README.txt`。既定パッケージには同梱しない |
+| `configs/punct_ja_cv.tsv` | 句読点付与（任意のCC0代替。既定パッケージには非同梱） | **CC0 1.0** | Common Voice 8.0 日本語文から集計 |
+| `configs/punct_ja_conv.bin`, `configs/punct_ja_gru.bin`, `configs/seibunka_ngram.bin`, `configs/seibunka_keep.tsv`, `configs/seibunka_ranker.bin` | 任意の句読点・正文化機能 | **CC BY-SA 4.0** | 既定パッケージには同梱しない。個別配布時は各 NOTICE を同梱 |
+| `models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx` | `configs/asr_diarization_accurate.json` | **Apache-2.0**（3D-Speaker） | `ASR_FETCH_EMBEDDING=1` と `ASR_EMB_URL` で取得。根拠は CAM++ と同じ |
 | `models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.int8.onnx` | `embedding_model` で指定 | **Apache-2.0** | `scripts/quantize_campplus_int8.py` で作る改変物（INT8 量子化） |
 | Zipformer の fp32 encoder / joiner | `configs/asr_int8_fp32.json` など | **Apache-2.0** | 上の ReazonSpeech と同じモデル |
 
@@ -45,7 +48,7 @@
 4. **CC BY-SA 4.0**（任意の句読点・正文化モデル）: 既定パッケージには含めない。個別に再配布する場合はクレジット（学習元）、ライセンス名と URL、変更点を表示する
    （各 NOTICE に記載済み）。これらのファイルを改変して配布する場合も CC BY-SA 4.0 で提供する。
    ライブラリのコード（MIT）や、利用者のアプリ・出力テキストにはこの条件は及ばない。
-   CC BY-SA を避けたい場合は `punct_model=configs/punct_ja_cv.tsv`（CC0）に切り替え、既定パッケージではルール方式を選び、正文化を無効にして `seibunka_*` を同梱しない。
+   既定パッケージでは外部句読点モデルを使わずルール方式を選び、正文化を無効にして `seibunka_*` を同梱しない。
 5. **学習データについての注意**: ReazonSpeech コーパス自体は CDLA-Sharing-1.0 で「著作権法 30 条の 4 の
    目的に限る」条件付きだが、本ライブラリが配布するのはコーパスではなく Apache-2.0 で公開された学習済み
    モデルのみ。コーパスは同梱しない。
