@@ -50,6 +50,7 @@ function Invoke-Native([scriptblock]$Block, [string]$What) {
     if ($LASTEXITCODE -ne 0) { throw "$What failed (exit $LASTEXITCODE)" }
 }
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+Invoke-Native { & python (Join-Path $Root "scripts\check_licenses.py") } "license audit"
 if ($WithLlm -or $WithLfm) { throw "-WithLlm / -WithLfm: the in-process LLM is retired (docs/LLM_INTERFACE.md: llm_context)" }
 $Name = switch ($Flavor) { "lib" { "sherpa-embed-asr-lib" } "python" { "sherpa-embed-asr-python" } default { "sherpa-embed-asr" } }
 if (-not $Out) { $Out = Join-Path $Root "dist\$Name" }
