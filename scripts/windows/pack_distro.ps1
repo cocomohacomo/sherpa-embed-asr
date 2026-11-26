@@ -106,12 +106,12 @@ foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "ms
 }
 
 New-Item -ItemType Directory -Force -Path @("$Out\configs", "$Out\licenses", "$Out\csharp", "$Out\docs") | Out-Null
-Copy-Item "$Root\configs\*.json", "$Root\configs\punct_ja_cv.tsv" "$Out\configs\"
+Copy-Item "$Root\configs\*.json" "$Out\configs\"
 # CPU ONNX Runtime only: OpenVINO EP DLLs of a sherpa-onnx install are not packed
 Remove-Item -Force -ErrorAction SilentlyContinue @(
     "$Out\bin\openvino*.dll", "$Out\bin\onnxruntime_providers_openvino.dll", "$Out\bin\tbb*.dll")
 Copy-Item -Recurse "$Root\licenses\*" "$Out\licenses\"
-Remove-Item -Force -ErrorAction SilentlyContinue @("$Out\licenses\punct_ja_conv.NOTICE.txt", "$Out\licenses\seibunka_ngram.NOTICE.txt", "$Out\licenses\mozc_dictionary_oss.NOTICE.txt")
+Remove-Item -Force -ErrorAction SilentlyContinue @("$Out\licenses\punct_ja_conv.NOTICE.txt", "$Out\licenses\seibunka_ngram.NOTICE.txt", "$Out\licenses\mozc_dictionary_oss.NOTICE.txt", "$Out\licenses\punct_ja_cv.NOTICE.txt")
 Copy-Item "$Root\LICENSE" "$Out\LICENSE"
 Copy-Item -Recurse "$Root\csharp\SherpaEmbedAsr" "$Out\csharp\"
 Copy-Item "$Root\README.md", "$Root\docs\QUICKSTART.md" "$Out\"
