@@ -1,23 +1,20 @@
-3D-Speaker speaker embedding (optional)
+3D-Speaker speaker embedding models (Alibaba / ModelScope)
+License: Apache License 2.0 (licenses/Apache-2.0.txt)
+Project: https://github.com/modelscope/3D-Speaker ("3D-Speaker is released under the Apache License 2.0")
+ONNX export: k2-fsa sherpa-onnx, release "speaker-recongition-models"
 
-Default since Phase 14 (opt-in fetch, not vendored):
-  models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx   (CAM++)
-Previous default (still selectable via config "embedding_model"):
-  models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx
+Files
+  models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx
+      CAM++, from iic/speech_campplus_sv_zh-cn_16k-common
+      (https://www.modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common). Unmodified.
+  models/campplus_split/campplus_trunk.onnx, campplus_head.onnx   (shipped by default)
+      MODIFIED by sherpa-embed-asr: the CAM++ graph above split at the statistics-pooling
+      input into two graphs (scripts/split_campplus_trunk.py). Weights unchanged.
+  models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.int8.onnx   (optional, not shipped)
+      MODIFIED by sherpa-embed-asr: INT8 dynamic quantization (scripts/quantize_campplus_int8.py).
+  models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx   (optional, not shipped)
+      ERes2NetV2, from iic/speech_eres2netv2_sv_zh-cn_16k-common. Unmodified.
+      Used by configs/asr_diarization_accurate.json; fetch with ASR_FETCH_EMBEDDING=1 and ASR_EMB_URL.
 
-Upstream release (sherpa-onnx packaging):
-  https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models
-
-Model family:
-  3D-Speaker (ModelScope / Alibaba) — typically Apache License 2.0.
-  Confirm the specific checkpoint notice when redistributing weights.
-
-Product policy (Phase 7):
-  - Embedding ONNX is opt-in: set ASR_FETCH_EMBEDDING=1 when running
-    scripts/fetch_models.sh or scripts/windows/fetch_models.ps1
-  - Without the ONNX, online diarization still runs using a lightweight
-    band-energy fingerprint (lower quality; fine for wiring tests)
-  - ASR-only MVP does not require this file
-
-Do not confuse with suite pyannote community-1 assets (CC BY 4.0), which
-are also not required for sherpa-embed-asr Zipformer MVP.
+Without an embedding model, diarization falls back to a band-energy fingerprint.
+See docs/MODEL_LICENSES.md.

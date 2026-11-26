@@ -1,7 +1,8 @@
 # ライブラリとして組み込む（配布・互換性の約束）
 
 sherpa-embed-asr を製品に組み込む人向けの約束ごと。ライセンスは **MIT**（`LICENSE`）。同梱する部品の表記は
-`licenses/THIRD_PARTY_NOTICES.md`。
+`licenses/THIRD_PARTY_NOTICES.md`。モデル・データファイルのライセンスと再配布時の条件は
+[MODEL_LICENSES.md](MODEL_LICENSES.md)。
 
 ## 公開している面
 

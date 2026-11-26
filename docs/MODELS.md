@@ -2,6 +2,7 @@
 
 エンジンが読むモデルと、その差し替え方。ASR モデルの扱いは `src/asr_model.{hpp,cpp}` の 1 か所にまとまっている
 （ファイルの探し方・認識器の作り方・1 回のデコード）。主モデル・聞き直し用・ほかの言語（`asr_languages`）は同じ関数を使う。
+各モデルのライセンスと、差し替えたモデルを配布するときに確認すること: [MODEL_LICENSES.md](MODEL_LICENSES.md)。
 
 ## ASR（sherpa-onnx のオフライン transducer = Zipformer）
 

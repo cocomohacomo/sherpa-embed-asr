@@ -141,5 +141,6 @@ Phase 10 結論: [docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DE
 ## License
 
 MIT (`LICENSE`). Bundled third-party components and models keep their own terms:
-`licenses/THIRD_PARTY_NOTICES.md`. Embedding the library: [docs/LIBRARY.md](docs/LIBRARY.md).
+`licenses/THIRD_PARTY_NOTICES.md`; model and data licenses and redistribution conditions:
+[docs/MODEL_LICENSES.md](docs/MODEL_LICENSES.md). Embedding the library: [docs/LIBRARY.md](docs/LIBRARY.md).
 
