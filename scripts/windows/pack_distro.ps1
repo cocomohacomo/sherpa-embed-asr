@@ -170,6 +170,8 @@ if ($Flavor -eq "python") {
     if (Test-Path "$Root\python\build") { Remove-Item -Recurse -Force "$Root\python\build" }
 }
 
+Invoke-Native { & $hostPy (Join-Path $Root "scripts\check_licenses.py") --package $Out } "staged permissive package license audit"
+
 # Encoder optimized once by the shipped onnxruntime (same outputs, engine start
 # about 30 % shorter: docs/DOWNSIZING.md section 5). Replaces the original; on any
 # failure the original stays. The smoke below loads what is shipped.
