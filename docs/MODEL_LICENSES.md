@@ -8,7 +8,7 @@
 確認日: 2026-11-26（3D-Speaker の issue 回答も同日確認）。根拠の欄は、実際に確認した一次情報（モデルファイル内のメタデータ、配布元の
 モデルカード、LICENSE ファイル）です。
 
-## 1. 既定で読み込み、配布パッケージに入るもの
+## 1. 既定パッケージに含まれるモデル・データ
 
 | ファイル | 用途 | 元のモデル / 配布元 | ライセンス | 根拠 | 同梱する表記 |
 |---|---|---|---|---|---|
@@ -17,11 +17,11 @@
 | `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` | 重なり発話・相づち検出 | pyannote `segmentation-3.0`（CNRS）。k2-fsa が ONNX 化 | **MIT**（© 2022 CNRS） | HF モデルカード `license: mit`、モデル同梱 `LICENSE`、ONNX メタデータ | `pyannote_segmentation3.LICENSE.txt`、モデル同梱 `LICENSE` |
 | `models/campplus_split/campplus_{trunk,head}.onnx`（無い場合は `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`） | 話者埋め込み（話者分離・声紋） | 3D-Speaker CAM++ `iic/speech_campplus_sv_zh-cn_16k-common`（Alibaba / ModelScope）。k2-fsa が ONNX 化。trunk / head は本リポジトリの `scripts/split_campplus_trunk.py` で統計プーリング位置で 2 分割した**改変物** | **Apache-2.0** | 3D-Speaker リポジトリ LICENSE（Apache-2.0）、メンテナ回答（下記「3D-Speaker のモデル重み」）、ONNX メタデータの出典 URL | `3dspeaker.NOTICE.txt`、`Apache-2.0.txt` |
 | `models/seibunka/kana_kanji.tsv` | 正文化（かな→漢字候補） | Google Mozc の OSS 辞書（`src/data/dictionary_oss`）。語彙は IPAdic 2.7.0 + 沖縄辞書。本リポジトリで読み・表記の表に変換し、配布時に `prune_kana_kanji.py` で縮小 | **IPAdic ライセンス**（NAIST。著作権表示と無保証条項を残せば利用・改変・再配布可）+ 沖縄辞書は**パブリックドメイン** | Mozc `dictionary_oss/README.txt` | `mozc_dictionary_oss.NOTICE.txt`（= `models/seibunka/NOTICE`、pack が複製） |
-| `configs/punct_ja_conv.bin`, `configs/punct_ja_gru.bin` | 句読点付与 | 本リポジトリで学習。学習テキスト: RealPersonaChat / JMultiWOZ / Multi-Relational Multi-Party Chat（名大 nu-dialogue、CC BY-SA 4.0）、日本語 Wikipedia（CC BY-SA 4.0）、Common Voice 文（CC0） | **CC BY-SA 4.0** | 学習元のライセンス（継承） | `punct_ja_conv.NOTICE.txt`、`seibunka_ngram.NOTICE.txt` |
-| `configs/seibunka_ngram.bin`, `configs/seibunka_keep.tsv`, `configs/seibunka_ranker.bin` | 正文化のスコア・候補順位付け | 本リポジトリで学習（上と同じ CC BY-SA 4.0 の対話・Wikipedia テキスト） | **CC BY-SA 4.0** | 同上 | `seibunka_ngram.NOTICE.txt` |
+| `configs/punct_ja_cv.tsv` | 句読点付与（既定） | Common Voice 8.0 日本語文から集計 | **CC0 1.0** | Common Voice の文は CC0 | `punct_ja_cv.NOTICE.txt` |
+| `configs/punct_ja_conv.bin`, `configs/punct_ja_gru.bin`, `configs/seibunka_ngram.bin`, `configs/seibunka_keep.tsv`, `configs/seibunka_ranker.bin` | 任意機能（既定パッケージには非同梱） | 本リポジトリで学習。nu-dialogue / 日本語 Wikipedia | **CC BY-SA 4.0** | 学習元ライセンス | `punct_ja_conv.NOTICE.txt`、`seibunka_ngram.NOTICE.txt` |
 | `configs/punct_ja_cv.tsv` | 句読点付与（CC0 だけで済ませたい場合の代替） | Common Voice 8.0 日本語文から集計 | **CC0 1.0** | Common Voice の文は CC0 | `punct_ja_cv.NOTICE.txt` |
 
-## 2. 設定で選んだときだけ使うもの（既定の配布物には入らない）
+## 2. 任意機能・既定パッケージに含めないデータ
 
 | ファイル | 使う設定 | ライセンス | 備考 |
 |---|---|---|---|
@@ -49,8 +49,7 @@
 4. **CC BY-SA 4.0**（句読点・正文化モデル）: クレジット（学習元）、ライセンス名と URL、変更点を表示する
    （各 NOTICE に記載済み）。これらのファイルを改変して配布する場合も CC BY-SA 4.0 で提供する。
    ライブラリのコード（MIT）や、利用者のアプリ・出力テキストにはこの条件は及ばない。
-   CC BY-SA を避けたい場合は `punct_model=configs/punct_ja_cv.tsv`（CC0）に切り替え、正文化を無効にして
-   `seibunka_*` を同梱しない構成にできる。
+   CC BY-SA を避けたい場合は `punct_model=configs/punct_ja_cv.tsv`（CC0）に切り替え、既定パッケージでは `punct_ja_cv.tsv` を選び、正文化を無効にして `seibunka_*` を同梱しない。
 5. **学習データについての注意**: ReazonSpeech コーパス自体は CDLA-Sharing-1.0 で「著作権法 30 条の 4 の
    目的に限る」条件付きだが、本ライブラリが配布するのはコーパスではなく Apache-2.0 で公開された学習済み
    モデルのみ。コーパスは同梱しない。
