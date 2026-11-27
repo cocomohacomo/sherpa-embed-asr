@@ -70,9 +70,19 @@ int32_t Engine::SetHotwords(const char* terms) {
     }
   }
   if (build) {
-    /* asr_beam_search=0: greedy search ignores hotwords and sherpa-onnx cannot
-     * switch a made recognizer: make a beam-search one in the background and
-     * swap it in; finals keep decoding meanwhile */
+    /* Greedy recognizers ignore hotwords. Rebuild as beam search, then swap.
+     * WASM is single-threaded here, so rebuild inline instead of creating a
+     * native thread; desktop keeps the background rebuild behavior. */
+#if defined(__EMSCRIPTEN__)
+    const SherpaOnnxOfflineRecognizer* r = impl_->CreateAsr(impl_->asr_provider, true);
+    std::lock_guard<std::mutex> lock(impl_->asr_mu);
+    if (r) {
+      impl_->asr = std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
+          r, [](const SherpaOnnxOfflineRecognizer* p) { SherpaOnnxDestroyOfflineRecognizer(p); });
+      impl_->asr_beam = true;
+    }
+    impl_->asr_building = false;
+#else
     if (impl_->asr_builder.joinable()) impl_->asr_builder.join();
     impl_->asr_builder = std::thread([this] {
       const SherpaOnnxOfflineRecognizer* r = impl_->CreateAsr(impl_->asr_provider, true);
@@ -84,6 +94,7 @@ int32_t Engine::SetHotwords(const char* terms) {
       }
       impl_->asr_building = false;
     });
+#endif
   }
   return static_cast<int32_t>(ok.size());
 #endif
