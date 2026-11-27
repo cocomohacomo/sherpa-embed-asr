@@ -549,12 +549,34 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
                 "Install sherpa-onnx C API and rebuild, or use the Python harness.", ASR_ERR_UNSUPPORTED);
   return false;
 #else
-  /* Startup: the speaker models and the text worker's tables load on their own
-   * threads while the recognizer is created (each is mostly single-threaded
-   * session / table setup). Joined before any return. */
+  /* Native desktop builds parallelize startup. Browser WASM builds without
+   * pthread support must not construct std::thread: Emscripten may throw
+   * std::system_error(resource unavailable), aborting ASR initialization.
+   * Run optional model/table initialization inline in WASM instead. */
   std::string dia_warn, text_why;
   bool text_ok = false;
   const bool want_text = impl_->opt.correction_suggest || impl_->opt.seibunka;
+#if defined(__EMSCRIPTEN__)
+  if (diarizer_) {
+    const auto t0 = std::chrono::steady_clock::now();
+    try {
+      diarizer_->LoadModels(&dia_warn);
+    } catch (const std::exception& e) {
+      dia_warn += std::string("diarization_models_failed: ") + e.what() + "; ";
+    }
+    init_dia_sec_ = since(t0);
+  }
+  if (want_text) {
+    const auto t0 = std::chrono::steady_clock::now();
+    try {
+      text_ok = InitCorrection(&text_why);
+    } catch (const std::exception& e) {
+      text_ok = false;
+      text_why = e.what();
+    }
+    init_text_sec_ = since(t0);
+  }
+#else
   std::thread dia_thread, text_thread;
   if (diarizer_) {
     dia_thread = std::thread([this, &dia_warn, since] {
@@ -587,6 +609,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       if (b->joinable()) b->join();
     }
   } joiner{&dia_thread, &text_thread};
+#endif
   auto try_create = [&](const std::string& provider) -> bool {
     SherpaOnnxVadModelConfig vad_config;
     memset(&vad_config, 0, sizeof(vad_config));
