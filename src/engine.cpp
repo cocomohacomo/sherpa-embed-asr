@@ -673,8 +673,10 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   }
   if (!LoadLanguages(&warn)) return false;
   init_asr_sec_ = since(asr_t0);
+#if !defined(__EMSCRIPTEN__)
   if (dia_thread.joinable()) dia_thread.join();
   if (text_thread.joinable()) text_thread.join();
+#endif
   warn += dia_warn;
   if (want_text) {
     /* before the warnings are published: correction_unavailable is one.
