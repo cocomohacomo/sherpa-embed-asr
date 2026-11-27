@@ -421,8 +421,13 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
   std::exception_ptr asr_err;
   std::thread asr_thread;
   /* With the ASR pool the decode is already running (pre). */
+#if defined(__EMSCRIPTEN__)
+  /* No pthreads in this browser build; keep segment ASR on the calling thread. */
+  const bool want_parallel = false;
+#else
   const bool want_parallel =
       !pre && dia && impl_->opt.segment_decode && impl_->opt.diar_asr_parallel;
+#endif
   if (want_parallel) {
     asr_thread = std::thread([this, &audio, n, &whole, &asr_err, cut_start, before] {
       try {
