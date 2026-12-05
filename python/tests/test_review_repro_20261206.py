@@ -15,9 +15,9 @@ from unittest import mock
 
 import numpy as np
 
-from sherpa_embed_asr.audio_io import read_wav
-from sherpa_embed_asr.api import to_float32
 from sherpa_embed_asr import native_abi
+from sherpa_embed_asr.api import to_float32
+from sherpa_embed_asr.audio_io import read_wav
 
 
 class InputBoundaryReproductionTests(unittest.TestCase):
@@ -56,24 +56,28 @@ class WindowsDllSearchLifetimeReproductionTests(unittest.TestCase):
         class DirectoryHandle:
             pass
 
+        refs: list[weakref.ReferenceType] = []
+
+        def add_directory(_path: str) -> DirectoryHandle:
+            handle = DirectoryHandle()
+            refs.append(weakref.ref(handle))
+            return handle
+
         with tempfile.TemporaryDirectory() as tmp:
             dll = Path(tmp) / "sherpa_embed_asr.dll"
-            handle = DirectoryHandle()
-            handle_ref = weakref.ref(handle)
             with (
                 mock.patch.object(native_abi, "WINDOWS", True),
                 mock.patch.object(native_abi, "dll_dirs", return_value=[Path(tmp)]),
-                mock.patch.object(native_abi.os, "add_dll_directory", return_value=handle),
+                mock.patch.object(native_abi.os, "add_dll_directory", side_effect=add_directory),
                 mock.patch.object(native_abi.ctypes, "CDLL", side_effect=OSError("simulated dependency failure")),
                 mock.patch.object(native_abi, "_vc_runtime_present", return_value=True),
             ):
-                del handle
                 with self.assertRaises(Exception):
                     native_abi.load_library(dll)
-            # Current implementation drops the return value immediately. The
-            # handle is finalized, so the added search directory is no longer
-            # guaranteed to remain active for subsequent dependent-DLL loads.
-            self.assertIsNone(handle_ref())
+                # CPython finalizes the unreferenced handle before load_library
+                # returns; Windows therefore cannot rely on this search path.
+                self.assertEqual(len(refs), 1)
+                self.assertIsNone(refs[0]())
 
 
 if __name__ == "__main__":
