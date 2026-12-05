@@ -120,6 +120,8 @@ ARCHIVE_HARNESS = r"""
 #include <vector>
 #include "archive.hpp"
 #include "error_code.hpp"
+#include "json_lite.hpp"
+#include "text_format.hpp"
 
 namespace sherpa_embed_asr {
 void NoteErrorCode(int32_t) {}
@@ -158,9 +160,8 @@ int main() {
   if (!reject(std::string("SEASES01",8))) return 3;                         // short fixed header
   if (!reject(Header(0xffffffffu))) return 4;                              // hostile entry count
   if (!reject(Header(1) + std::string("\x05\x00x",3))) return 5;       // truncated name
-  if (!reject(Header(1) + std::string("\x01\x00x",3) + std::string(8,'\0'))) return 6; // short data
-  if (!reject(Header(1) + std::string("\x01\x00x",3) + std::string(8,'\0') +
-                Header(0).substr(16))) return 7;                           // empty payload is valid; overwritten below
+  std::string short_data=Header(1); U16(short_data,1); short_data += "x"; U64(short_data,10); short_data += "ab";
+  if (!reject(short_data)) return 6;                                       // truncated payload
   // duplicate names
   std::string dup=Header(2);
   for(int i=0;i<2;++i){ U16(dup,1); dup += "x"; U64(dup,0); }
@@ -171,9 +172,22 @@ int main() {
   // trailing garbage
   if (!reject(encoded + "x")) return 10;
 
+  // ImportSession ignores ParseWholeDouble's return value for this field.
+  auto manifest_end_accepted = [](const std::string& text) {
+    json::JsonValue root; std::string why;
+    if (!json::JsonReader(text).Parse(&root, &why) || root.kind != json::JsonValue::kObject) return false;
+    const json::JsonValue* e = root.Get("session_end_sec");
+    double end = 0.0;
+    if (e) ParseWholeDouble(e->str, &end); // exact current validation flow
+    return end >= 0.0 && end <= 1e9;
+  };
+  const std::string prefix="{\"schema\":\"sherpa-embed-asr.session/1\"";
+  if (!manifest_end_accepted(prefix + ",\"session_end_sec\":\"not-a-number\"}")) return 11;
+  if (!manifest_end_accepted(prefix + "}")) return 12;
+
   // A huge declared payload length is rejected without allocating it.
   std::string huge=Header(1); U16(huge,1); huge += "x"; U64(huge,0xffffffffffffffffull);
-  if (!reject(huge)) return 11;
+  if (!reject(huge)) return 13;
   std::cout << "session archive corruption tests passed\n";
   return 0;
 }
@@ -222,6 +236,16 @@ class VoiceprintMigrationFaultInjectionTests(unittest.TestCase):
         self.assertFalse(a.is_alive() or b.is_alive())
         self.assertEqual(observed["after_migration"], {"legacy": "old"})
         self.assertNotIn("new", disk["profiles"])
+
+    def test_source_keeps_legacy_load_before_lock_and_save_without_refresh(self) -> None:
+        source = (ROOT / "src/voiceprint_db.cpp").read_text(encoding="utf-8")
+        open_body = source.split("void VoiceprintDb::Open", 1)[1].split("std::string VoiceprintDb::WriteRefusal", 1)[0]
+        load_pos = open_body.index("LoadSecureStore(path_, opt_, &loaded, &err)")
+        lock_pos = open_body.index("FileLock lock;")
+        save_pos = open_body.index("SaveSecureStore(path_, opt_, store_, &serr)")
+        self.assertLess(load_pos, lock_pos)
+        self.assertLess(lock_pos, save_pos)
+        self.assertNotIn("Refresh(", open_body)
 
     def test_migration_write_failure_is_warning_not_locked_state(self) -> None:
         # Open() sets locked_=false before loading. If legacy re-encryption
