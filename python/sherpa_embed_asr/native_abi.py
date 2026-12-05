@@ -149,7 +149,7 @@ _LIB_LOCK = threading.Lock()
 _LIBS: dict[str, ctypes.CDLL] = {}
 # os.add_dll_directory returns a handle whose lifetime controls the Windows
 # DLL search path. Retain each handle for as long as this module is loaded.
-_DLL_DIR_HANDLES: dict[str, list[object]] = {}
+_DLL_DIR_HANDLES: dict[str, dict[str, object]] = {}
 
 
 def load_library(path: Path) -> ctypes.CDLL:
@@ -158,21 +158,13 @@ def load_library(path: Path) -> ctypes.CDLL:
         if key in _LIBS:
             return _LIBS[key]
         if WINDOWS:
-            handles = _DLL_DIR_HANDLES.setdefault(key, [])
-            registered = {getattr(h, "_sea_path", None) for h in handles}
+            handles = _DLL_DIR_HANDLES.setdefault(key, {})
             for d in dll_dirs(Path(path)):
                 directory = str(d)
-                if directory in registered:
-                    continue
-                handle = os.add_dll_directory(directory)
-                # Keep the handle alive: dropping it removes the directory
-                # from the process DLL search path, even while loading.
-                try:
-                    setattr(handle, "_sea_path", directory)
-                except (AttributeError, TypeError):
-                    pass
-                handles.append(handle)
-                registered.add(directory)
+                if directory not in handles:
+                    # Keep the handle alive: dropping it removes the directory
+                    # from the process DLL search path, even while loading.
+                    handles[directory] = os.add_dll_directory(directory)
         try:
             lib = ctypes.CDLL(key)
         except OSError as exc:
