@@ -31,6 +31,8 @@ def test_clean_package_passes(tmp_path: Path) -> None:
     _touch(tmp_path, "runtime/python/lib/libpython3.11.so.1.0", b"\x7fELF Python 3.11.15")
     _touch(tmp_path, "runtime/python/lib/python3.11/lib-dynload/_ssl.cpython-311-x86_64-linux-gnu.so")
     _touch(tmp_path, "python/Lib/site-packages/sounddevice.py")
+    _touch(tmp_path, "python/Lib/site-packages/numpy/_core/_multiarray_umath.cp311-win_amd64.pyd",
+           b"MZ ... lapack_lite")
     _touch(tmp_path, "python/python.exe")
     _runtime_licenses(tmp_path)
     assert check.find_problems(tmp_path) == []
@@ -48,11 +50,13 @@ def test_flags_copyleft_and_restricted_pieces(tmp_path: Path) -> None:
     _touch(tmp_path, "runtime/python/lib/libpython3.11.so.1.0", b"\x7fELF Berkeley DB 6.0.19: (May 31, 2013)")
     _touch(tmp_path, "runtime/python/lib/python3.11/site-packages/numpy.libs/libquadmath-96973f99.so.0.0.0")
     _touch(tmp_path, "runtime/python/lib/python3.11/site-packages/numpy.libs/libgfortran-040039e1.so.5.0.0")
+    _touch(tmp_path, "python/Lib/site-packages/numpy.libs/libscipy_openblas64_-13e2df51.dll",
+           b"MZ ... ../../../gcc-10.3.0/libgfortran/runtime/error.c ...")
     _touch(tmp_path, "benchmark/samples/dialogue01.wav")
     problems = check.find_problems(tmp_path)
     text = "\n".join(problems)
     for needle in ("espeak-ng", "models/lfm", "libgomp", "x264", "libsndfile", "ASIO",
-                   "Berkeley DB", "linked into libpython", "libquadmath", "libgfortran", "CC BY-NC",
+                   "Berkeley DB", "linked into libpython", "libquadmath", "libgfortran", "libgfortran runtime", "CC BY-NC",
                    "python-runtime/README.txt", "CPython_LICENSE.txt"):
         assert needle in text, needle
     # a flagged folder is reported once, not with every file in it

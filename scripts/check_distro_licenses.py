@@ -18,8 +18,8 @@ or restricted pieces that upstream binaries pull in by default:
 * PortAudio ASIO builds (Steinberg ASIO SDK) in the sounddevice wheel.
 * Berkeley DB (Sleepycat / AGPL) in python-build-standalone's _dbm module (older releases
   link it into libpython itself).
-* libquadmath (LGPL-2.1) and libgfortran (GPL-3.0 + runtime exception) that numpy's Linux
-  wheels bundle with OpenBLAS.
+* libquadmath (LGPL-2.1) and libgfortran (GPL-3.0 + runtime exception) that numpy's wheels
+  bundle with OpenBLAS (Linux: as files; Windows: linked into the OpenBLAS DLL).
 * CC BY-NC samples from the suite tree.
 
 Standard library only.
@@ -60,6 +60,10 @@ FORBIDDEN_PATHS: tuple[tuple[str, str], ...] = (
 # "espeak-ng is no longer used" does not match these).
 TTS_MARKERS = (b"eSpeak NG", b"espeak_ng_", b"phonemize_eSpeak")
 SHERPA_LIBS = ("sherpa-onnx-c-api.dll", "libsherpa-onnx-c-api.so", "libsherpa-onnx-c-api.dylib")
+# The GCC Fortran runtime linked into a bundled binary (numpy's win_amd64 OpenBLAS DLL keeps
+# the source paths of libgfortran, e.g. ".../gcc-10.3.0/libgfortran/runtime/error.c").
+GFORTRAN_MARKERS = (b"/libgfortran/", b"\\libgfortran\\")
+BINARY_SUFFIXES = (".dll", ".pyd", ".so", ".dylib")
 # python-build-standalone up to 2024 linked _dbm (Berkeley DB 6) into libpython itself.
 LIBPYTHON = ("libpython3*.so*", "libpython3*.dylib")
 BDB_MARKER = b"Berkeley DB "
@@ -86,6 +90,12 @@ def find_problems(root: Path) -> list[str]:
                 problems.append(
                     f"{rel}: sherpa-onnx built with TTS (espeak-ng, GPL-3.0; markers {hits}). "
                     "Use the sherpa-onnx '-no-tts' release or -DSHERPA_ONNX_ENABLE_TTS=OFF")
+        if (path.is_file() and not path.is_symlink() and "site-packages/" in low
+                and (low.endswith(BINARY_SUFFIXES) or ".so." in path.name)):
+            data = path.read_bytes()
+            if any(m in data for m in GFORTRAN_MARKERS):
+                problems.append(f"{rel}: contains the libgfortran runtime (GPL-3.0 + exception): "
+                                "build numpy without BLAS")
         if path.is_file() and not path.is_symlink() and any(fnmatch.fnmatch(path.name, g) for g in LIBPYTHON):
             if BDB_MARKER in path.read_bytes():
                 problems.append(f"{rel}: Berkeley DB (Sleepycat / AGPL) linked into libpython: "

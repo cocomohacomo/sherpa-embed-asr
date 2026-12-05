@@ -121,7 +121,27 @@ function Invoke-Pip([string[]]$PipArgs) {
     return ($LASTEXITCODE -eq 0)
 }
 $deps = @("download", "-d", $wheelhouse, "--only-binary=:all:", "--python-version", "311", "--platform", "win_amd64",
-          "numpy>=1.24,<2.3", "sounddevice>=0.4", "cffi", "pycparser", "typing_extensions")  # audio files: the C++ library (no LGPL decoder)
+          "sounddevice>=0.4", "cffi", "pycparser", "typing_extensions")  # audio files: the C++ library (no LGPL decoder)
+# numpy without BLAS: the win_amd64 wheels carry OpenBLAS with the libgfortran runtime
+# (GPL-3.0 + exception) linked in. The bench does no heavy linear algebra, so numpy's own
+# lapack_lite (BSD) is enough. Built once from source by the host Python (3.11, as the
+# embed) with the MSVC this pack already builds with; kept for later and offline packs.
+$noblas = Join-Path $cache "wheelhouse-numpy-noblas"
+New-Item -ItemType Directory -Force -Path $noblas | Out-Null
+Remove-Item (Join-Path $wheelhouse "numpy-*.whl") -ErrorAction SilentlyContinue  # the binary wheel of earlier packs
+if (-not (Get-ChildItem $noblas -Filter "numpy-*-cp311-*win_amd64.whl" -ErrorAction SilentlyContinue)) {
+    $hostVer = (& $hostPy -c "import sys; print('%d.%d' % sys.version_info[:2])" | Out-String).Trim()
+    if ($hostVer -ne "3.11") {
+        throw "numpy is built without BLAS by the host Python, which must be 3.11 like the embed (C:\py311\python.exe or ASR_PYTHON); got $hostVer"
+    }
+    Write-Host "Building numpy without BLAS (once; a few minutes) → $noblas"
+    $np = @("wheel", "--no-deps", "--no-binary", "numpy", "-w", $noblas,
+            "-Csetup-args=-Dallow-noblas=true", "-Csetup-args=-Dblas=none", "-Csetup-args=-Dlapack=none",
+            "numpy>=1.24,<2.3")
+    if (-not (Invoke-Pip $np)) {
+        throw "numpy build without BLAS failed (needs network for its build tools and the Visual Studio C++ tools)"
+    }
+}
 $harness = @("wheel", "--no-deps", "-q", (Join-Path $Root "python"), "-w", $wheelhouse)
 # the harness wheel is built fresh: an older version left here would be unpacked too
 Remove-Item (Join-Path $wheelhouse "sherpa_embed_asr-*.whl") -ErrorAction SilentlyContinue
@@ -160,7 +180,7 @@ Set-Content -Path $pth.FullName -Value ($pthLines -join "`r`n") -Encoding ASCII
 
 Write-Host "Unpacking wheels into embed site-packages"
 # Windows Expand-Archive only accepts .zip; wheels are zip-compatible.
-Get-ChildItem $wheelhouse -Filter "*.whl" | ForEach-Object {
+Get-ChildItem @($wheelhouse, $noblas) -Filter "*.whl" | ForEach-Object {
     $tmpZip = Join-Path $env:TEMP ("asr-whl-" + $_.BaseName + ".zip")
     Copy-Item $_.FullName $tmpZip -Force
     Expand-Archive -Path $tmpZip -DestinationPath $site -Force

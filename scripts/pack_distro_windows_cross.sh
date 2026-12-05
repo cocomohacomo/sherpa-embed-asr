@@ -106,6 +106,7 @@ fi
 cat > "$OUT/bin/README_VC_REDIST.txt" <<'EOF'
 onnxruntime.dll needs the Microsoft Visual C++ 2015–2022 Redistributable (x64).
 Install from https://aka.ms/vs/17/release/vc_redist.x64.exe if missing.
+The benchmark launchers check for it and offer to open that installer.
 When packing on Windows with scripts/windows/pack_distro.ps1, those DLLs are
 copied next to this folder automatically.
 EOF

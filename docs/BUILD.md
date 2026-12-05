@@ -194,3 +194,8 @@ Windows: `scripts/windows/pack_distro.ps1 [-Flavor bench|python|lib]`（bench �
 sherpa-onnx は TTS なしの版を使う（1.x の標準版は espeak-ng（GPL-3.0）を静的に含む。クロスは `-no-tts` のアーカイブを取得する。
 `pack_distro.ps1` の `-SherpaOnnxRoot` も `-no-tts` 版か `-DSHERPA_ONNX_ENABLE_TTS=OFF` のビルド）。VC++ ランタイムの DLL は
 Visual Studio の `VC\Redist\MSVC` から入れる（`scripts/windows/vc_redist.ps1`。System32 のものは再配布できない）。
+入れられないパッケージ（Linux からのクロスなど）では、起動用 `.cmd` が VC++ ランタイムの有無を調べ、無ければ Microsoft の
+インストーラ（`https://aka.ms/vs/17/release/vc_redist.x64.exe`）へ案内する。Python パッケージもライブラリを読めないときにそれを示す。
+Windows の bench 版の numpy も BLAS なしでソースからビルドする（win_amd64 の wheel の OpenBLAS DLL は libgfortran のランタイムを
+含むため）。ホストの Python 3.11（`C:\py311` か `ASR_PYTHON`）と Visual Studio の C++ ツールで 1 回だけビルドし、
+`.cache\python-embed\wheelhouse-numpy-noblas` に置いて次回とオフラインのパックで使い回す。

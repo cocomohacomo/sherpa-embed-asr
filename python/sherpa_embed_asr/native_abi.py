@@ -78,6 +78,18 @@ def find_library(root: Optional[Path | str] = None) -> Optional[Path]:
     return None
 
 
+_VC_RUNTIME = ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")
+
+
+def _vc_runtime_present(path: Path) -> bool:
+    """The VC++ runtime onnxruntime.dll links against: next to the library or installed."""
+    system32 = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    for d in [Path(path).parent, system32]:
+        if all((d / name).is_file() for name in _VC_RUNTIME):
+            return True
+    return False
+
+
 def dll_dirs(path: Path) -> list[Path]:
     """Folders the library's sherpa-onnx / onnxruntime DLLs are looked up in.
 
@@ -151,9 +163,13 @@ def load_library(path: Path) -> ctypes.CDLL:
             from .errors import ModelNotReadyError
 
             dirs = ", ".join(str(d) for d in dll_dirs(Path(path))) or "-"
+            hint = ""
+            if WINDOWS and not _vc_runtime_present(Path(path)):
+                hint = (" The Microsoft Visual C++ Redistributable (x64) that onnxruntime.dll needs is missing:"
+                        " install it from https://aka.ms/vs/17/release/vc_redist.x64.exe")
             raise ModelNotReadyError(
                 f"{key}: cannot load ({exc}). Its sherpa-onnx / onnxruntime DLLs are looked up in: {dirs} "
-                "(set SHERPA_ONNX_ROOT or SHERPA_EMBED_ASR_DLL_DIRS)"
+                f"(set SHERPA_ONNX_ROOT or SHERPA_EMBED_ASR_DLL_DIRS).{hint}"
             ) from exc
         lib.asr_config_init_defaults.argtypes = [ctypes.POINTER(_AsrConfig)]
         lib.asr_engine_create_ex.restype = ctypes.c_void_p

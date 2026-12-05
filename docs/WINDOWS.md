@@ -32,7 +32,7 @@ On a Linux host with MinGW-w64:
 # → dist/sherpa-embed-asr-0.13.0-phase19-windows-x64.zip
 ```
 
-Unpack on the PC, then run `bin\asr_bundle_check.exe`. Requires **VC++ 2015–2022 x64** redistributable (`https://aka.ms/vs/17/release/vc_redist.x64.exe`) for `onnxruntime.dll`. Native `pack_distro.ps1` embeds those CRT DLLs when packing on Windows with Visual Studio (C++ workload) installed: they are copied from its `VC\Redist\MSVC` folder, the only copies its license lets us redistribute (`scripts/windows/vc_redist.ps1`); without Visual Studio they are left out with a warning.
+Unpack on the PC, then run `bin\asr_bundle_check.exe`. Requires **VC++ 2015–2022 x64** redistributable (`https://aka.ms/vs/17/release/vc_redist.x64.exe`) for `onnxruntime.dll`. Native `pack_distro.ps1` embeds those CRT DLLs when packing on Windows with Visual Studio (C++ workload) installed: they are copied from its `VC\Redist\MSVC` folder, the only copies its license lets us redistribute (`scripts/windows/vc_redist.ps1`); without Visual Studio they are left out with a warning. The bench launchers check for the runtime (in `bin\` or installed) and, when it is missing, offer to open Microsoft's installer instead of failing on a DLL error.
 
 ## Same-machine vs whisper-diarization-suite
 
