@@ -71,3 +71,8 @@ third_party/wine-vc/
 third_party/*.nupkg
 third_party/nuget-tmp/
 
+# CAM++ distillation runs (docs/DIAR_DISTILL.md); on Colab `runs` is a symlink to Drive
+/runs
+*.pt
+# Claude Code per-machine notes (colab/setup_colab.sh writes one)
+CLAUDE.local.md
