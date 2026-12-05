@@ -212,27 +212,25 @@ class SessionArchiveFaultInjectionTests(unittest.TestCase):
 
 
 class VoiceprintMigrationFaultInjectionTests(unittest.TestCase):
-    def test_legacy_migration_can_overwrite_concurrent_commit(self) -> None:
-        # Deterministic schedule matching VoiceprintDb::Open:
-        # 1) Open loads legacy plaintext BEFORE acquiring FileLock.
-        # 2) another holder commits while migration is paused.
-        # 3) migration acquires lock and saves its stale in-memory snapshot.
+    def test_legacy_migration_reloads_concurrent_commit_under_lock(self) -> None:
+        # Deterministic schedule matching the corrected Open() ordering:
+        # the initial format probe may be stale, but migration reloads under FileLock.
         disk = {"profiles": {"legacy": "old"}}
         loaded = threading.Event()
         writer_done = threading.Event()
         observed: dict[str, dict[str, str]] = {}
 
         def migration_open() -> None:
-            stale_snapshot = dict(disk["profiles"])  # LoadSecureStore before FileLock
+            _initial_probe = dict(disk["profiles"])
             loaded.set()
             writer_done.wait(timeout=5)
-            # Open() acquires FileLock here, but does not reload inside it.
-            disk["profiles"] = stale_snapshot           # SaveSecureStore stale store
+            # This read models LoadSecureStore while the migration lock is held.
+            current_snapshot = dict(disk["profiles"])
+            disk["profiles"] = current_snapshot
             observed["after_migration"] = dict(disk["profiles"])
 
         def concurrent_writer() -> None:
             loaded.wait(timeout=5)
-            # Commit() refreshes inside its lock and writes a newer profile.
             disk["profiles"] = {"legacy": "old", "new": "concurrent"}
             writer_done.set()
 
@@ -240,19 +238,19 @@ class VoiceprintMigrationFaultInjectionTests(unittest.TestCase):
         b = threading.Thread(target=concurrent_writer)
         a.start(); b.start(); a.join(timeout=5); b.join(timeout=5)
         self.assertFalse(a.is_alive() or b.is_alive())
-        self.assertEqual(observed["after_migration"], {"legacy": "old"})
-        self.assertNotIn("new", disk["profiles"])
+        self.assertEqual(observed["after_migration"], {"legacy": "old", "new": "concurrent"})
+        self.assertIn("new", disk["profiles"])
 
-    def test_source_keeps_legacy_load_before_lock_and_save_without_refresh(self) -> None:
+    def test_source_reloads_legacy_store_after_lock_before_migration_save(self) -> None:
         source = (ROOT / "src/voiceprint_db.cpp").read_text(encoding="utf-8")
         open_body = source.split("void VoiceprintDb::Open", 1)[1].split("std::string VoiceprintDb::WriteRefusal", 1)[0]
         load_pos = open_body.index("LoadSecureStore(path_, opt_, &loaded, &err)")
         lock_pos = open_body.index("FileLock lock;")
+        reload_pos = open_body.index("LoadSecureStore(path_, opt_, &current, &reload_err)")
         save_pos = open_body.index("SaveSecureStore(path_, opt_, store_, &serr)")
         self.assertLess(load_pos, lock_pos)
-        self.assertLess(lock_pos, save_pos)
-        self.assertNotIn("Refresh(", open_body)
-
+        self.assertLess(lock_pos, reload_pos)
+        self.assertLess(reload_pos, save_pos)
     def test_failed_legacy_reencrypt_only_sets_warning(self) -> None:
         source = (ROOT / "src/voiceprint_db.cpp").read_text(encoding="utf-8")
         open_body = source.split("void VoiceprintDb::Open", 1)[1].split("std::string VoiceprintDb::WriteRefusal", 1)[0]
@@ -262,7 +260,7 @@ class VoiceprintMigrationFaultInjectionTests(unittest.TestCase):
 
 
 class SessionRestoreManifestFaultInjectionTests(unittest.TestCase):
-    def test_import_session_ignores_numeric_parse_failure(self) -> None:
+    def test_import_session_rejects_invalid_timestamp(self) -> None:
         source = (ROOT / "src/session_archive.cpp").read_text(encoding="utf-8")
         self.assertIn("end_value->kind != json::JsonValue::kNumber", source)
         self.assertIn("!ParseWholeDouble(end_value->str, &end)", source)
