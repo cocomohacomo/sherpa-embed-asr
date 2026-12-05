@@ -16,17 +16,19 @@ from sherpa_embed_asr.audio_io import read_wav
 
 class InputBoundaryReproductionTests(unittest.TestCase):
     def test_truncated_wav_frame_is_rejected(self) -> None:
-        # Header declares two mono int16 frames (4 bytes), file contains 3.
-        payload = (
-            b"RIFF" + struct.pack("<I", 40) + b"WAVE"
-            + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16)
-            + b"data" + struct.pack("<I", 4) + b"\x01\x00\x02"
-        )
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "truncated.wav"
-            path.write_bytes(payload)
-            with self.assertRaisesRegex(ValueError, "truncated PCM frame"):
-                read_wav(path)
+        # Header declares two mono int16 frames (4 bytes); test both a partial
+        # frame and a missing complete frame.
+        for body in (b"\\x01\\x00\\x02", b"\\x01\\x00"):
+            payload = (
+                b"RIFF" + struct.pack("<I", 40) + b"WAVE"
+                + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16)
+                + b"data" + struct.pack("<I", 4) + body
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "truncated.wav"
+                path.write_bytes(payload)
+                with self.assertRaisesRegex(ValueError, "truncated PCM frame"):
+                    read_wav(path)
 
     def test_odd_byte_pcm_input_is_rejected_instead_of_realigned(self) -> None:
         raw = bytes((1, 0))
