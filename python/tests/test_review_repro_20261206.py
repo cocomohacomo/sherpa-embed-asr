@@ -1,9 +1,4 @@
-"""Characterization tests for defects identified by the 2026-12-06 review.
-
-These tests intentionally assert the currently observed failure modes. They are
-not desired-behavior tests and must be inverted when the implementation is
-fixed. No production source is modified by this file.
-"""
+"""Regression tests for input-boundary and Windows DLL-loader review findings."""
 from __future__ import annotations
 
 import struct
@@ -34,17 +29,13 @@ class InputBoundaryReproductionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "truncated PCM frame"):
                 read_wav(path)
 
-    def test_odd_byte_chunk_boundary_changes_int16_sample(self) -> None:
-        raw = b"\x01\x00\x02"
-        one_shot = to_float32(raw)
-        chunked = np.concatenate((to_float32(raw[:1]), to_float32(raw[1:])))
-        # One-shot conversion retains int16(1); chunk-local conversion loses
-        # byte 0x01 and interprets 0x02 0x00 as int16(512).
-        self.assertEqual(one_shot.size, 1)
-        self.assertEqual(chunked.size, 1)
-        self.assertAlmostEqual(float(one_shot[0]), 1.0 / 32768.0)
-        self.assertAlmostEqual(float(chunked[0]), 512.0 / 32768.0)
-        self.assertFalse(np.array_equal(one_shot, chunked))
+    def test_odd_byte_pcm_input_is_rejected_instead_of_realigned(self) -> None:
+        raw = bytes((1, 0, 2))
+        self.assertAlmostEqual(float(to_float32(raw)[0]), 1.0 / 32768.0)
+        with self.assertRaisesRegex(ValueError, "whole int16 samples"):
+            to_float32(raw[:1])
+        with self.assertRaisesRegex(ValueError, "whole int16 samples"):
+            to_float32(raw[1:])
 
 
 class WindowsDllSearchLifetimeReproductionTests(unittest.TestCase):
