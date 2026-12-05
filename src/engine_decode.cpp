@@ -58,6 +58,7 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
                                cut_start && !partial ? impl_->opt.asr_cut_lead_sec : 0.0);
   const double tail = std::max(0.0, impl_->opt.asr_tail_pad_sec);
   double gap = 0.0, first = 0.0, mean_lp = 0.0;
+#if SHERPA_EMBED_ASR_HAS_SHERPA
   /* partials follow the language of the last final: an English speaker's
    * partials are not shown as garbled Japanese while they talk */
   const int sticky = partial ? last_lang_idx_.load() : -1;
@@ -66,6 +67,7 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
     if (lang) *lang = L.lang;
     return RunAsrOnce(audio, n, lead, 0.0, wall_sec, char_times, tokens, &gap, &first, &mean_lp, L.rec.get());
   }
+#endif
   /* two speakers in one final: the decoder follows one voice and drops the
    * other's phrase; each speaker's piece is decoded on its own (COVERAGE.md) */
   const double split_sec = impl_->opt.asr_speaker_split_sec;
@@ -271,6 +273,7 @@ void Engine::RouteLanguage(const float* audio, int32_t n, double main_lp, std::s
   if (main_lp >= impl_->opt.language_route_logprob ||
       n < static_cast<int32_t>(impl_->opt.language_route_min_sec * kSampleRate))
     return;
+#if SHERPA_EMBED_ASR_HAS_SHERPA
   const double lead = std::max(0.0, impl_->opt.asr_lead_pad_sec);
   double best = main_lp + impl_->opt.language_route_margin;
   for (const auto& L : impl_->langs) {
@@ -290,6 +293,7 @@ void Engine::RouteLanguage(const float* audio, int32_t n, double main_lp, std::s
       if (lang) *lang = L.lang;
     }
   }
+#endif
 }
 
 void Engine::RestoreDroppedHead(const float* audio, int32_t n, double first_token, int depth, std::string* text,
