@@ -3,7 +3,7 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 台帳基準 HEAD: `19d377a0259e6bc6cdcb7c5e34a9366bd5f3edf3`
+- 台帳基準 HEAD: `3e7617de62782f901cd5dc4d397e3420e4dce3c8`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
 
@@ -67,7 +67,7 @@ verification-stage4-6 run #19 の job は `fault-injection`。成功したステ
 | Stage | 領域 | 現在状態 | 根拠・残作業 |
 |---|---|---|---|
 | 0 | Build / ABI / 配布境界 | PARTIAL | core object build 成功。配布物・ABI・各構成の全マトリクスは未完 |
-| 1 | 入力境界 / 音声デコード | NOT RUN | WAV/形式境界、DLL loader、異常入力の独立再現を現行 HEAD で再確認 |
+| 1 | 入力境界 / 音声デコード | PARTIAL | WAV partial frame拒否、raw int16 odd-byte拒否、Windows DLL directory handle保持を実装。最新 smoke CIで回帰テスト実行中 |
 | 2 | Resampler / 時間軸 | NOT RUN | 分割入力同値性、遅延補正、境界時刻の再実行が必要 |
 | 3 | Transcriber / Python API lifecycle | NOT RUN | 初期化・例外・close・再利用・解放の全経路を現行 HEAD で再確認 |
 | 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #19 の Stage 4/5 fault injection ステップ成功。全機能の保証ではない |
@@ -190,7 +190,7 @@ verification-stage4-6 run #19 の job は `fault-injection`。成功したステ
 
 ## 5. 実行履歴
 
-### 2026-12-05 / GitHub Actions / HEAD ba20050
+### 2026-12-06 / Stage 1 input-boundary refactor / commits `c3c14da`–`3e7617d`\n\n| 項目 | 結果 | 内容 |\n|---|---|---|\n| WAV partial frame | IMPLEMENTED (CI待ち) | frame byte alignmentを検証し、切断末尾を黙って切り捨てずValueError |\n| raw int16 odd-byte | IMPLEMENTED (CI待ち) | `to_float32(bytes)`で奇数byte長を拒否し、次chunkとの誤った再アラインを防止 |\n| Windows DLL search lifetime | IMPLEMENTED (CI待ち) | `os.add_dll_directory()`のhandleをlibrary path単位で保持 |\n| regression tests | IMPLEMENTED (CI待ち) | `test_review_repro_20261206.py`を期待動作テストへ反転 |\n\n最新 smoke CI: [#?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47582666280) は実行中。PASS判定は完了後に記録する。\n\n### 2026-12-05 / GitHub Actions / HEAD ba20050
 
 | 項目 | 結果 | 証跡 |
 |---|---|---|
