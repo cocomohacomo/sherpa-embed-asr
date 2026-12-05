@@ -36,9 +36,12 @@ def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
         raw = wf.readframes(wf.getnframes())
     if sw not in (1, 2, 3, 4):
         raise ValueError(f"{path}: unsupported {sw * 8}-bit PCM")
-    # A truncated last frame would make frombuffer / reshape fail.
-    usable = len(raw) - len(raw) % (sw * ch)
-    raw = raw[:usable]
+    frame_bytes = sw * ch
+    if len(raw) % frame_bytes:
+        raise ValueError(
+            f"{path}: truncated PCM frame ({len(raw)} data bytes; "
+            f"frame size is {frame_bytes} bytes)"
+        )
     if sw == 1:  # unsigned 8-bit
         pcm = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
     elif sw == 2:
