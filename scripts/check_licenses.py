@@ -51,6 +51,16 @@ def main() -> int:
     if "Apache-2.0" not in model_licenses or "CC BY-SA 4.0" not in model_licenses:
         errors.append("model license inventory is missing expected model/data license classes")
 
+    # The Linux bench runtime (python-build-standalone) and its license texts move together.
+    pbs_readme = require(root / "scripts/licenses/python-build-standalone/README.txt",
+                         "python-build-standalone license set")
+    pack_sh = require(root / "scripts/pack_distro.sh", "Linux pack script")
+    import re
+    pinned = re.search(r"releases/download/(\d+)/cpython-([0-9.]+)\+", pack_sh)
+    if pinned and pbs_readme and f"cpython-{pinned.group(2)}+{pinned.group(1)}" not in pbs_readme:
+        errors.append(f"scripts/licenses/python-build-standalone/ is not for the runtime pack_distro.sh pins "
+                      f"(cpython-{pinned.group(2)}+{pinned.group(1)})")
+
     if args.package:
         package = args.package.resolve()
         package_required = (

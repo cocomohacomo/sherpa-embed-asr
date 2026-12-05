@@ -14,12 +14,14 @@ Default `lib` / `python` / `bench` packages use the permissive asset profile: bu
 | ONNX Runtime (Microsoft) | `lib/` / `bin/` | MIT (+ its third-party notices) | `onnxruntime.LICENSE.txt`, `onnxruntime.ThirdPartyNotices.txt` |
 | oed identification / store code (onnx-embed-diarization, vendored in `third_party/oed`) | compiled into the library | MIT | `oed.LICENSE.txt` |
 | kaldi-native-fbank v1.23.0 (optional CAM++ trunk feature; fetched by CMake and statically linked) | compiled into the library when `SHERPA_EMBED_ASR_WITH_TRUNK=ON` | Apache-2.0 | `kaldi-native-fbank.LICENSE.txt` |
-| OpenSSL 3 libcrypto | **not shipped** (Linux system library; Windows uses CNG / DPAPI) | Apache-2.0 | — |
+| OpenSSL 3 libcrypto (used by the library) | **not shipped** (Linux system library; Windows uses CNG / DPAPI) | Apache-2.0 | — |
 | Windows Media Foundation (M4A / AAC / WMA input) | **not shipped** (part of Windows) | — | — |
-| CPython (bench flavor) | `runtime/` | PSF License | `CPython_LICENSE.txt` (copied by the pack script) |
+| CPython (bench flavor) | Linux `runtime/python/` (python-build-standalone), Windows `python\` (python.org embeddable) | PSF License | `CPython_LICENSE.txt` (copied by the pack script; on Windows it also covers the libraries of that build) |
+| Libraries inside the Linux CPython build: OpenSSL 3, SQLite, Tcl/Tk/Tix, libX11/libXau/libxcb, ncurses, libedit, libffi, liblzma, bzip2, zlib, expat, mpdecimal, libuuid (bench flavor) | `runtime/python/` | notice-only (Apache-2.0 / MIT / BSD / public domain ...) | `python-runtime/LICENSE.*.txt` (from `scripts/licenses/python-build-standalone/`). Berkeley DB (`_dbm`) is removed from the runtime |
+| Microsoft VC++ runtime (`vcruntime140*.dll`, `msvcp140*.dll`, Windows) | `bin\`, `python\` | Visual Studio Distributable Code | copied only from Visual Studio's `VC\Redist\MSVC` folder (`scripts/windows/vc_redist.ps1`); without it, users install the VC++ Redistributable (x64) |
 | dr_wav / dr_flac / dr_mp3 (dr_libs), stb_vorbis (vendored in `third_party/audio_decoders`) | compiled into the library | MIT No Attribution (MIT-0) / MIT | `audio-decoders.NOTICE.txt`; source revisions and hashes: `third_party/audio_decoders/README.md` |
 | benchmark UI adapted from `cocomohacomo/whisper-diarization-suite` | `benchmark/` (bench flavor) | MIT | `whisper-diarization-suite.NOTICE.txt` |
-| numpy, sounddevice (+ PortAudio) (bench flavor) | `runtime/` site-packages | BSD-3 / MIT (MIT) | each package's `*.dist-info/` (shipped with it) |
+| numpy, sounddevice (+ PortAudio) (bench flavor) | `runtime/` site-packages | BSD-3 / MIT (MIT) | each package's `*.dist-info/` (shipped with it). Linux numpy is built without BLAS (the manylinux wheel's libgfortran / libquadmath are not shipped); PortAudio's ASIO builds are removed from the Windows runtime |
 
 ## Models and data
 
@@ -47,3 +49,11 @@ Details, sources and what to keep when redistributing: `docs/MODEL_LICENSES.md`.
 - Research-only models under `models/` (Whisper, SenseVoice, DPDFNet / GTCRN): not loaded by the library, not packed.
 - Evaluation audio and corpora (`.cache/`, `testdata/` other than the repository's own fixtures).
 - No API keys, tokens or telemetry: the benchmark app's browser UI is local-only (`127.0.0.1`).
+
+## Checking a packed folder
+
+`scripts/check_licenses.py` checks that the notices above are present; `scripts/check_distro_licenses.py <folder>`
+(run by every pack script) checks what is actually in the packed folder and fails on copyleft or restricted
+pieces upstream binaries bring in by default: espeak-ng in sherpa-onnx 1.x TTS builds (use the `-no-tts`
+archives), Berkeley DB, libgfortran / libquadmath, PyAV / FFmpeg, libsndfile, PortAudio ASIO, llama.cpp / ggml /
+LFM, CC BY-NC samples.

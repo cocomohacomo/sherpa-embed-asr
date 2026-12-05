@@ -12,6 +12,10 @@
 # -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
 # + lib\ / bin\ *.dll). Default: $env:SHERPA_ONNX_ROOT, else the one the dev
 # build was configured with (build\CMakeCache.txt).
+# Use a build without TTS: sherpa-onnx 1.x default releases statically link espeak-ng
+# (GPL-3.0). The official "-no-tts" archive (sherpa-onnx-v<ver>-win-x64-shared-no-tts) or a
+# build with -DSHERPA_ONNX_ENABLE_TTS=OFF is fine; scripts\check_distro_licenses.py rejects
+# the packed folder otherwise.
 #
 # The packed bench app uses the C++ engine (ASR_ENGINE=auto finds
 # bin\sherpa_embed_asr.dll); benchmark\smoke_engine.py checks it on the packed
@@ -37,6 +41,7 @@ param(
     [switch]$Offline
 )
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot\vc_redist.ps1"
 # Native tools (cmake, python, the packed exes) write warnings to stderr. With
 # "Stop", Windows PowerShell 5.1 turns those lines into terminating errors once
 # the output is redirected (2>&1 | Tee-Object, docs/CURSOR_PACKAGE.md): run them
@@ -99,11 +104,9 @@ foreach ($dll in @("sherpa-onnx-c-api.dll", "onnxruntime.dll", "onnxruntime_prov
 Remove-Item -Force -ErrorAction SilentlyContinue @(
     "$Out\bin\*.lib", "$Out\bin\*.exp", "$Out\bin\*.a", "$Out\bin\*.def")
 
-# VC++ runtime next to the DLLs (embed hosts may not have the redistributable).
-foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll")) {
-    $src = Join-Path $env:SystemRoot "System32\$dll"
-    if (Test-Path $src) { Copy-Item $src "$Out\bin\" }
-}
+# VC++ runtime next to the DLLs (embed hosts may not have the redistributable), from the
+# Visual Studio redist folder: only those files are redistributable (not System32's copies).
+Copy-VcRuntime -Dest "$Out\bin" | Out-Null
 
 New-Item -ItemType Directory -Force -Path @("$Out\configs", "$Out\licenses", "$Out\csharp", "$Out\docs") | Out-Null
 Copy-Item "$Root\configs\*.json" "$Out\configs\"
@@ -213,6 +216,10 @@ if ($Flavor -eq "lib") {
 [Console]::OutputEncoding = $prevEnc
 Write-Host "engine smoke ($Flavor): $smoke"
 if ($smokeRc -ne 0) { throw "engine smoke failed on the packed folder (exit $smokeRc): $smoke" }
+
+# What is actually in the folder: notice-only components only (no GPL / LGPL / ASIO /
+# espeak-ng / LFM); check_licenses.py above checks that the notices are there.
+Invoke-Native { & $hostPy -I -B (Join-Path $Root "scripts\check_distro_licenses.py") $Out } "license check of the packed folder"
 
 # Manifest = install-root marker + integrity list.
 $pv = (Select-String -Path "$Root\CMakeLists.txt" -Pattern 'project\(sherpa_embed_asr VERSION ([0-9.]+)').Matches[0].Groups[1].Value

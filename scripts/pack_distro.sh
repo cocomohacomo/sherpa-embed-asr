@@ -43,7 +43,10 @@ FLAVOR=bench
 WITH_MODELS=1
 WITH_RUNTIME=1
 FETCH=1
-PY_STANDALONE_URL="${ASR_PY_STANDALONE_URL:-https://github.com/astral-sh/python-build-standalone/releases/download/20241016/cpython-3.11.10+20241016-$(uname -m)-unknown-linux-gnu-install_only_stripped.tar.gz}"
+# 20260610: _dbm (Berkeley DB) is its own module there and is removed below; older releases
+# link Berkeley DB into libpython. Licenses of this runtime: scripts/licenses/python-build-standalone/
+# (README.txt); bump both together.
+PY_STANDALONE_URL="${ASR_PY_STANDALONE_URL:-https://github.com/astral-sh/python-build-standalone/releases/download/20260610/cpython-3.11.15+20260610-$(uname -m)-unknown-linux-gnu-install_only_stripped.tar.gz}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --no-models) WITH_MODELS=0 ;;
@@ -195,12 +198,23 @@ if [[ "$WITH_RUNTIME" == 1 ]]; then
   mkdir -p "$OUT/runtime"
   tar -C "$OUT/runtime" -xzf "$TGZ"       # → runtime/python/{bin,lib}
   RPY="$OUT/runtime/python/bin/python3"
+  # numpy from source without BLAS: the manylinux wheels bundle OpenBLAS with libgfortran
+  # (GPL-3.0 + exception) and libquadmath (LGPL-2.1). The bench does no heavy linear algebra
+  # (the C++ engine does the work), so numpy's own lapack_lite (BSD) is enough. Needs a C/C++
+  # compiler (a few minutes; the built wheel is cached by pip).
   "$RPY" -m pip install -q --no-warn-script-location --disable-pip-version-check \
+    --no-binary numpy -Csetup-args=-Dallow-noblas=true -Csetup-args=-Dblas=none -Csetup-args=-Dlapack=none \
     -r "$ROOT/benchmark/requirements-dist.txt"
   rm -rf "$OUT/runtime/python/share" "$OUT/runtime/python/include"
+  # Berkeley DB (Sleepycat / AGPL) lives only in the _dbm module; the bench never uses dbm.
+  rm -f "$OUT"/runtime/python/lib/python3.*/lib-dynload/_dbm.*
   find "$OUT/runtime" -name '__pycache__' -type d -prune -exec rm -rf {} +
   find "$OUT/runtime/python/lib" -maxdepth 2 -type d -name test -path '*/python3.*/test' -prune -exec rm -rf {} +
   cp "$OUT/runtime/python/lib/python3."*/LICENSE.txt "$OUT/licenses/CPython_LICENSE.txt" 2>/dev/null || true
+  # CPython's LICENSE.txt covers CPython only: the libraries linked into this build (OpenSSL,
+  # SQLite, Tcl/Tk, libX11 ...) come from the matching full archive's licenses/ folder.
+  mkdir -p "$OUT/licenses/python-runtime"
+  cp "$ROOT"/scripts/licenses/python-build-standalone/* "$OUT/licenses/python-runtime/"
 fi
 
 # Encoder optimized once by the shipped onnxruntime (same outputs, engine start
@@ -231,6 +245,10 @@ elif [[ "$WITH_MODELS" == 1 ]]; then
   grep -q '"type":"final"' <<<"$SMOKE_OUT" || { echo "no final from asr_events_jsonl on $OUT" >&2; exit 1; }
   echo "engine smoke (lib): $(grep -c '"type":"final"' <<<"$SMOKE_OUT") final(s)"
 fi
+
+# What is actually in the folder: notice-only components only (no GPL / LGPL / AGPL / Sleepycat /
+# LFM / espeak-ng); scripts/check_licenses.py above checks that the notices are there.
+python3 -I "$ROOT/scripts/check_distro_licenses.py" "$OUT"
 
 # Manifest = install-root marker + integrity list.
 PV="$(sed -n 's/^project(sherpa_embed_asr VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"

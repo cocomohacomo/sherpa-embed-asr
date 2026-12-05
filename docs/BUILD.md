@@ -172,6 +172,10 @@ SHERPA_ONNX_ROOT=<sherpa-onnx> ./scripts/pack_distro.sh [--flavor bench|python|l
   `scripts/fetch_models.sh` / `scripts/fetch_text_assets.py` で取得する。LLM は入らない（外部 LLM は `llm_context`）。
 - **`runtime/python/`** に再配置可能な CPython 3.11（python-build-standalone）とベンチマークの依存を入れる。
   展開して `./asr-bench.sh` でブラウザ版が起動する（システムの Python は不要）。`asr-bench-console.sh` はコンソール版。
+  numpy は BLAS なしでソースからビルドする（manylinux の wheel が同梱する libgfortran / libquadmath を避けるため。
+  C/C++ コンパイラが要り数分かかる）。Berkeley DB を含む `_dbm` は削除し、ランタイムのライセンス文
+  （`scripts/licenses/python-build-standalone/`）を `licenses/python-runtime/` に入れる。ランタイムの版を上げるときは両方を一緒に替える
+  （`check_licenses.py` が食い違いを止める）。
 - 同梱の認識モデルのエンコーダは、同梱する onnxruntime で 1 回だけ最適化したものに置き換える（`bin/asr_optimize_model`。
   出力は同じでエンジンの起動が約 3 割短い。docs/DOWNSIZING.md §5）。失敗したら元のまま（警告）。
 - 最後に、配布物が C++ エンジンで認識することを確かめる: `bench` / `python` は `scripts/smoke_engine.py --expect-seibunka`
@@ -179,9 +183,14 @@ SHERPA_ONNX_ROOT=<sherpa-onnx> ./scripts/pack_distro.sh [--flavor bench|python|l
 - 検査: OpenSSL のヘッダが無いと止まる（声紋 DB を暗号化して保存できないため。`PACK_ALLOW_NO_CRYPTO=1` で警告にする）。
   `lib/` と `bin/` のすべてで共有ライブラリが解決できること（`ldd` に not found が無いこと）を確かめる。
   実行時に OS から使うのは glibc / libstdc++ と OpenSSL 3 の `libcrypto.so.3`（Ubuntu 22.04 以降・Debian 12 以降・RHEL 9 以降に標準）。
+  最後に `scripts/check_distro_licenses.py` が配布物の中身を調べ、通知だけで再配布できない部品（espeak-ng・Berkeley DB・
+  libgfortran / libquadmath・FFmpeg・libsndfile・PortAudio ASIO・llama.cpp / LFM・CC BY-NC のサンプル）があれば止める。
 - オプション: `--flavor bench|python|lib`、`--no-models`、`--no-runtime`（bench でシステムの python3 を使う）、`--no-fetch`（取得しない）、`--out DIR`。
   オフラインのビルドは `PACK_CMAKE_ARGS="-DFETCHCONTENT_SOURCE_DIR_KISSFFT=… -DFETCHCONTENT_SOURCE_DIR_KALDI_NATIVE_FBANK=… -DFETCHCONTENT_SOURCE_DIR_EIGEN=…"`。
 
 Windows: `scripts/windows/pack_distro.ps1 [-Flavor bench|python|lib]`（bench は埋め込み CPython ＋ `.cmd` ランチャー。
 同じモデル一式、エンコーダの事前最適化。zip の名前は Linux と同じ規則）。Linux からのクロス（`scripts/pack_distro_windows_cross.sh`）は
 埋め込み CPython とエンコーダの事前最適化を含まない（Windows の実行ファイルを動かせないため）。
+sherpa-onnx は TTS なしの版を使う（1.x の標準版は espeak-ng（GPL-3.0）を静的に含む。クロスは `-no-tts` のアーカイブを取得する。
+`pack_distro.ps1` の `-SherpaOnnxRoot` も `-no-tts` 版か `-DSHERPA_ONNX_ENABLE_TTS=OFF` のビルド）。VC++ ランタイムの DLL は
+Visual Studio の `VC\Redist\MSVC` から入れる（`scripts/windows/vc_redist.ps1`。System32 のものは再配布できない）。

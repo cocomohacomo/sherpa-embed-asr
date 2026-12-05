@@ -33,9 +33,11 @@ need zip
 
 TP="$ROOT/third_party"
 mkdir -p "$TP"
-ARCHIVE="sherpa-onnx-v${SHERPA_VER}-win-x64-shared.tar.bz2"
+# "-no-tts": the default 1.x release statically links espeak-ng (GPL-3.0) for TTS, which this
+# library never uses (scripts/check_distro_licenses.py rejects it).
+ARCHIVE="sherpa-onnx-v${SHERPA_VER}-win-x64-shared-no-tts.tar.bz2"
 URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VER}/${ARCHIVE}"
-SROOT="$TP/sherpa-onnx-v${SHERPA_VER}-win-x64-shared"
+SROOT="$TP/sherpa-onnx-v${SHERPA_VER}-win-x64-shared-no-tts"
 
 if [[ ! -f "$SROOT/include/sherpa-onnx/c-api/c-api.h" ]]; then
   if [[ ! -f "$TP/$ARCHIVE" ]]; then
@@ -96,8 +98,8 @@ if [[ -f "$wp" ]]; then
   cp -f "$wp" "$OUT/bin/"
 fi
 
-# VC++ runtime: pack_distro.ps1 copies vcruntime140/msvcp140 from System32 when
-# packing on Windows. Cross-packing cannot legally/ reliably extract those from
+# VC++ runtime: pack_distro.ps1 copies vcruntime140/msvcp140 from the Visual Studio
+# redist folder when packing on Windows. Cross-packing cannot legally/ reliably extract those from
 # the Burn bootstrapper here — require the PC to have
 # "Microsoft Visual C++ 2015–2022 Redistributable (x64)" installed (onnxruntime
 # already depends on it). Native Windows packs still embed the DLLs.
@@ -189,6 +191,9 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   # pack on Windows with scripts/windows/pack_distro.ps1 for the shorter engine start.
   echo "note: encoder not pre-optimized in a cross pack (docs/DOWNSIZING.md §5)" >&2
 fi
+
+# What is actually in the folder: notice-only components only (no GPL / LGPL / espeak-ng).
+python3 -I "$ROOT/scripts/check_distro_licenses.py" "$OUT"
 
 PV="$(sed -n 's/^project(sherpa_embed_asr VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")"
 SUF="$(sed -n 's/.*SHERPA_EMBED_ASR_VERSION_STRING="${PROJECT_VERSION}\(-[a-z0-9]*\)".*/\1/p' "$ROOT/CMakeLists.txt")"
