@@ -148,9 +148,11 @@ bool Engine::ImportSession(const std::string& path_in, int32_t flags, const std:
     return fail("saved session: no manifest", ASR_ERR_FORMAT);
   const json::JsonValue* schema = root.Get("schema");
   if (!schema || schema->str != kSchema) return fail("saved session: unsupported schema", ASR_ERR_FORMAT);
+  const json::JsonValue* end_value = root.Get("session_end_sec");
   double end = 0.0;
-  if (const json::JsonValue* e = root.Get("session_end_sec")) ParseWholeDouble(e->str, &end);
-  if (!(end >= 0.0) || end > 1e9) return fail("saved session: bad session_end_sec", ASR_ERR_FORMAT);
+  if (!end_value || end_value->kind != json::JsonValue::kNumber ||
+      !ParseWholeDouble(end_value->str, &end) || !(end >= 0.0) || end > 1e9)
+    return fail("saved session: bad session_end_sec", ASR_ERR_FORMAT);
 
   const ArchiveEntry* tr = (flags & ASR_SESSION_TRANSCRIPT) ? FindEntry(entries, "transcript.bin") : nullptr;
   const ArchiveEntry* spk = (flags & ASR_SESSION_SPEAKERS) ? FindEntry(entries, "speakers.bin") : nullptr;
