@@ -18,28 +18,33 @@ class ResamplerBoundaryReproductionTests(unittest.TestCase):
         pcm = rng.normal(0.0, 0.2, 4800).astype(np.float32)
 
         whole = Resampler(48000)
-        expected = whole(pcm)
+        expected = np.concatenate((whole(pcm), whole.flush()))
 
         chunked = Resampler(48000)
         sizes = (1, 2, 17, 100, 333, 4347)
-        actual = np.concatenate([
+        pieces = [
             chunked(pcm[offset:offset + size])
             for offset, size in zip(np.cumsum((0,) + sizes[:-1]), sizes)
-        ])
+        ]
+        pieces.append(chunked.flush())
+        actual = np.concatenate(pieces)
 
         self.assertEqual(actual.shape, expected.shape)
+        self.assertEqual(actual.size, 1600)
         np.testing.assert_array_equal(actual, expected)
 
-    def test_linear_phase_filter_group_delay_is_not_compensated(self) -> None:
+    def test_linear_phase_filter_group_delay_is_compensated_and_flushed(self) -> None:
         pcm = np.zeros(4800, dtype=np.float32)
         pcm[0] = 1.0
 
-        output = Resampler(48000)(pcm)
+        resampler = Resampler(48000)
+        output = np.concatenate((resampler(pcm), resampler.flush()))
 
-        # For 48k -> 16k the current 55-tap FIR has 27 input-sample
-        # group delay, visible as a 9-output-sample impulse peak.
-        # This records the current latency; it is not a desired contract.
-        self.assertEqual(int(np.argmax(np.abs(output))), 9)
+        # The FIR's 27 input-sample group delay is removed from the output
+        # timeline; the impulse peak is aligned to sample zero.
+        self.assertEqual(output.size, 1600)
+        self.assertEqual(int(np.argmax(np.abs(output))), 0)
+        self.assertEqual(resampler.flush().size, 0)
 
 
 class TranscriptUpdateReproductionTests(unittest.TestCase):
