@@ -23,7 +23,17 @@ int main() {
     auto child = [&](const char* id, int go_read) -> pid_t {
       const pid_t pid = fork();
       if (pid != 0) return pid;
-      close(ready[0]); close(go_a[1]); close(go_b[1]);
+      /* Keep the ready writer and this child's release reader open. The
+       * parent closes its unused ends only after both children are forked. */
+      close(ready[0]);
+      close(go_a[1]);
+      close(go_b[1]);
+      if (go_read == go_a[0]) {
+        close(go_b[0]);
+      } else {
+        close(go_a[0]);
+      }
+
       VoiceprintDb db;
       SecureStoreOptions opt; opt.encrypt = false;
       db.Open(path, opt, nullptr);
@@ -41,10 +51,15 @@ int main() {
       _exit(0);
     };
 
-    close(ready[1]); close(go_a[0]); close(go_b[0]);
     const pid_t a = child("writer-a", go_a[0]);
     const pid_t b = child("writer-b", go_b[0]);
     if (a < 0 || b < 0) return 3;
+
+    /* Parent owns only the ready reader and release writers after fork. */
+    close(ready[1]);
+    close(go_a[0]);
+    close(go_b[0]);
+
     char signals[2];
     if (read(ready[0], &signals[0], 1) != 1 || read(ready[0], &signals[1], 1) != 1) return 4;
     const char release = 'G';
