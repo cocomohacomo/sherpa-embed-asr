@@ -3,7 +3,7 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 台帳基準 HEAD: `3e7617de62782f901cd5dc4d397e3420e4dce3c8`
+- 台帳基準 HEAD: `406476b0284cb20cded4bbd227b85c1c62374143`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
 
@@ -67,9 +67,9 @@ verification-stage4-6 run #19 の job は `fault-injection`。成功したステ
 | Stage | 領域 | 現在状態 | 根拠・残作業 |
 |---|---|---|---|
 | 0 | Build / ABI / 配布境界 | PARTIAL | core object build 成功。配布物・ABI・各構成の全マトリクスは未完 |
-| 1 | 入力境界 / 音声デコード | PARTIAL | WAV partial frame拒否、raw int16 odd-byte拒否、Windows DLL directory handle保持を実装。最新 smoke CIで回帰テスト実行中 |
-| 2 | Resampler / 時間軸 | NOT RUN | 分割入力同値性、遅延補正、境界時刻の再実行が必要 |
-| 3 | Transcriber / Python API lifecycle | NOT RUN | 初期化・例外・close・再利用・解放の全経路を現行 HEAD で再確認 |
+| 1 | 入力境界 / 音声デコード | PARTIAL | WAV partial frame拒否、raw int16 odd-byte拒否、Windows DLL directory handle保持を実装。Transcriber.feedでは奇数byte fragmentを次chunkへcarry。回帰CI実行中 |
+| 2 | Resampler / 時間軸 | PARTIAL | streaming FIRのgroup delay補正とflush tailを実装。one-shot load_audioとTranscriber.finishへflush接続。TranscriptStoreのnormalized/applied correction反映も実装。回帰CI実行中 |
+| 3 | Transcriber / Python API lifecycle | PARTIAL | sample rate検証をstream開始前へ移動、finish失敗時はengine close、close後再利用拒否、fragmented PCM carryと不完全末尾拒否を実装。回帰CI実行中 |
 | 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #19 の Stage 4/5 fault injection ステップ成功。全機能の保証ではない |
 | 5 | ASR decode / finalization queue / sanitizer・競合 | PARTIAL | 同上の fault injection は成功。ASan/TSan の最新 HEAD 証跡と全スレッド条件を個別に確認 |
 | 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | native multi-process test は commit `19d377a` のCIで20/20成功。2 writer lost-updateシナリオは確認済み。migration/encryption/lock timeout等は未完 |
