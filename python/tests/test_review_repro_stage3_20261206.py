@@ -1,8 +1,4 @@
-"""Stage-3 lifecycle characterization tests for the 2026-12-06 review.
-
-These tests instantiate Transcriber without loading a native engine and inject
-a small fake engine. They assert current wrapper state transitions only.
-"""
+"""Stage-3 lifecycle regression tests using an injected model-free fake engine."""
 from __future__ import annotations
 
 import threading
@@ -21,6 +17,7 @@ class FakeEngine:
         self.fail_flush = fail_flush
         self.pushed: list[np.ndarray] = []
         self._lib = SimpleNamespace(asr_engine_stats_json=object())
+        self.diarizer = None
 
     def push_pcm(self, pcm: np.ndarray) -> None:
         self.pushed.append(np.asarray(pcm).copy())
@@ -31,6 +28,21 @@ class FakeEngine:
     def flush(self) -> None:
         if self.fail_flush:
             raise RuntimeError("injected flush failure")
+
+    def wait_text(self, _timeout: float) -> None:
+        pass
+
+    def drain(self) -> None:
+        pass
+
+    def export(self, _fmt: str) -> str:
+        return '{"segments":[],"speakers":[]}'
+
+    def reset(self) -> None:
+        pass
+
+    def clear_transcript(self) -> None:
+        pass
 
     def close(self) -> None:
         self._handle = None
@@ -102,6 +114,16 @@ class TranscriberLifecycleReproductionTests(unittest.TestCase):
         self.assertAlmostEqual(float(asr.engine.pushed[1][0]), 2.0 / 32768.0)
         asr.close()
 
+    def test_finish_pushes_resampler_tail_before_native_flush(self) -> None:
+        asr = make_transcriber()
+        asr.feed(np.ones(30, dtype=np.float32), sample_rate=48000)
+        before = sum(chunk.size for chunk in asr.engine.pushed)
+        self.assertEqual(before, 1)
+        transcript = asr.finish()
+        total = sum(chunk.size for chunk in asr.engine.pushed)
+        self.assertEqual(total, 10)
+        self.assertAlmostEqual(transcript.duration, 10 / 16000, places=6)
+        self.assertFalse(asr._active)
     def test_empty_stream_can_change_rate_before_first_sample(self) -> None:
         asr = make_transcriber()
         asr.feed(np.zeros(0, dtype=np.float32), sample_rate=16000)
