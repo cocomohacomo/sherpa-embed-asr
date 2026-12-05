@@ -164,7 +164,9 @@ def to_float32(samples: AudioLike) -> np.ndarray:
     little-endian int16 ``bytes``; 2-D (frames, channels) is averaged."""
     if isinstance(samples, (bytes, bytearray, memoryview)):
         raw = bytes(samples)
-        x = np.frombuffer(raw[: len(raw) - len(raw) % 2], dtype="<i2")
+        if len(raw) % 2:
+            raise ValueError("raw PCM bytes must contain whole int16 samples")
+        x = np.frombuffer(raw, dtype="<i2")
     else:
         x = np.asarray(samples)
     if x.ndim == 2:
