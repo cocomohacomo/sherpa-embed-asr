@@ -255,7 +255,7 @@ class VoiceprintMigrationFaultInjectionTests(unittest.TestCase):
 class SessionRestoreManifestFaultInjectionTests(unittest.TestCase):
     def test_import_session_ignores_numeric_parse_failure(self) -> None:
         source = (ROOT / "src/session_archive.cpp").read_text(encoding="utf-8")
-        self.assertIn("if (const json::JsonValue* e = root.Get(\\"session_end_sec\\")) ParseWholeDouble(e->str, &end);", source)
+        self.assertIn('if (const json::JsonValue* e = root.Get("session_end_sec")) ParseWholeDouble(e->str, &end);', source)
         self.assertIn("if (!(end >= 0.0) || end > 1e9)", source)
 
 
