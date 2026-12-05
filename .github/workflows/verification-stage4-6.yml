@@ -32,7 +32,7 @@ jobs:
       - name: Build native library for VoiceprintDb integration
         run: |
           cmake -S . -B build -DSHERPA_EMBED_ASR_BUILD_APPS=OFF -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --parallel 2
+          cmake --build build --target sherpa_embed_asr_core --parallel 4
       - name: Build native multi-process VoiceprintDb test
         run: >-
           g++ -std=c++17 -O2 -pthread
