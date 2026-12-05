@@ -34,11 +34,11 @@ jobs:
           cmake -S . -B build -DSHERPA_EMBED_ASR_BUILD_APPS=OFF -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel 2
       - name: Build native multi-process VoiceprintDb test
-        run: |
+        run: >-
           g++ -std=c++17 -O2 -pthread
-            -I include -I src -I third_party/oed/include
-            benchmark/tests/voiceprint_multiprocess.cpp
-            $(find build/CMakeFiles/sherpa_embed_asr_core.dir -name '*.o' -print)
-            -lcrypto -o /tmp/voiceprint_multiprocess
+          -I include -I src -I third_party/oed/include
+          benchmark/tests/voiceprint_multiprocess.cpp
+          $(find build/CMakeFiles/sherpa_embed_asr_core.dir -name '*.o' -print)
+          -lcrypto -o /tmp/voiceprint_multiprocess
       - name: Run native multi-process VoiceprintDb test
         run: /tmp/voiceprint_multiprocess
