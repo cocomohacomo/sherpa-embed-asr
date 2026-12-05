@@ -201,7 +201,12 @@ def load_audio(source: Source, sample_rate: Optional[int] = None) -> np.ndarray:
         pcm, sr = read_audio(source)
     else:
         pcm, sr = to_float32(source), int(sample_rate or SAMPLE_RATE)
-    return Resampler(sr)(pcm) if sr != SAMPLE_RATE else pcm
+    if sr == SAMPLE_RATE:
+        return pcm
+    resampler = Resampler(sr)
+    head = resampler(pcm)
+    tail = resampler.flush()
+    return np.concatenate((head, tail))
 
 
 # ----------------------------------------------------------------------
