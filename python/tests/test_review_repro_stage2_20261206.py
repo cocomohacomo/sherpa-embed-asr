@@ -1,0 +1,66 @@
+"""Stage-2 characterization tests for streaming resampling and transcript updates.
+
+These tests document current behavior only. They do not modify production code.
+"""
+from __future__ import annotations
+
+import unittest
+
+import numpy as np
+
+from sherpa_embed_asr.audio_io import Resampler
+from sherpa_embed_asr.transcript import TranscriptStore
+
+
+class ResamplerBoundaryReproductionTests(unittest.TestCase):
+    def test_irregular_chunk_partition_is_sample_identical(self) -> None:
+        rng = np.random.default_rng(20261206)
+        pcm = rng.normal(0.0, 0.2, 4800).astype(np.float32)
+
+        whole = Resampler(48000)
+        expected = whole(pcm)
+
+        chunked = Resampler(48000)
+        sizes = (1, 2, 17, 100, 333, 4347)
+        actual = np.concatenate([
+            chunked(pcm[offset:offset + size])
+            for offset, size in zip(
+                np.cumsum((0,) + sizes[:-1]), sizes, strict=True
+            )
+        ])
+
+        self.assertEqual(actual.shape, expected.shape)
+        np.testing.assert_array_equal(actual, expected)
+
+    def test_linear_phase_filter_group_delay_is_not_compensated(self) -> None:
+        pcm = np.zeros(4800, dtype=np.float32)
+        pcm[0] = 1.0
+
+        output = Resampler(48000)(pcm)
+
+        # For 48k -> 16k the current 55-tap FIR has 27 input-sample
+        # group delay, visible as a 9-output-sample impulse peak.
+        # This records the current latency; it is not a desired contract.
+        self.assertEqual(int(np.argmax(np.abs(output))), 9)
+
+
+class TranscriptUpdateReproductionTests(unittest.TestCase):
+    def test_normalized_event_does_not_replace_existing_final_text(self) -> None:
+        store = TranscriptStore()
+        store.add_event({
+            "type": "final", "speech_t0": 1.0, "speech_t1": 2.0,
+            "text": "raw text", "spk_id": "spk_0",
+        })
+        store.add_event({
+            "type": "normalized", "t0_unix": 1.0, "t1_unix": 2.0,
+            "text": "normalized text",
+        })
+
+        # Current TranscriptStore only consumes final and speaker_relabel.
+        # Its export therefore remains stale after a normalized event.
+        self.assertIn('"text":"raw text"', store.to_json())
+        self.assertNotIn('"text":"normalized text"', store.to_json())
+
+
+if __name__ == "__main__":
+    unittest.main()
