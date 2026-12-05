@@ -62,6 +62,7 @@ int main() {
   for (int round = 0; round < 300; ++round) {
     FinalizeQueue q;
     std::atomic<bool> entered{false}, release{false}, submit_started{false};
+    std::atomic<bool> second_accepted{false}, second_rejected{false};
     std::atomic<int> processed{0};
     q.Configure(0, 1, [](PreDecode&) {}, [&](FinalJob&) {
       if (processed.fetch_add(1) == 0) {
@@ -76,7 +77,12 @@ int main() {
     std::thread submitter([&] {
       submit_started.store(true, std::memory_order_release);
       FinalJob second; second.audio = std::make_shared<const std::vector<float>>(2, 0.2f);
-      q.Submit(std::move(second), false);
+      try {
+        q.Submit(std::move(second), false);
+        second_accepted.store(true, std::memory_order_release);
+      } catch (const std::runtime_error&) {
+        second_rejected.store(true, std::memory_order_release);
+      }
     });
     while (!submit_started.load(std::memory_order_acquire)) std::this_thread::yield();
     std::this_thread::sleep_for(100us);
@@ -87,7 +93,10 @@ int main() {
     submitter.join();
     stopper.join();
 
-    if (q.PendingSamples() != 0 || processed.load() != 2) ++orphaned;
+    const bool accepted = second_accepted.load(std::memory_order_acquire);
+    const bool rejected = second_rejected.load(std::memory_order_acquire);
+    if (q.PendingSamples() != 0 || accepted == rejected ||
+        (accepted && processed.load() != 2) || (rejected && processed.load() != 1)) ++orphaned;
     // A normal post-Stop submit must restart the queue and complete.
     FinalJob third; third.audio = std::make_shared<const std::vector<float>>(3, 0.3f);
     q.Submit(std::move(third), false);
