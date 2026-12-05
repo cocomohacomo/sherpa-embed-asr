@@ -56,31 +56,38 @@ def make_transcriber(*, fail_flush: bool = False) -> Transcriber:
 
 
 class TranscriberLifecycleReproductionTests(unittest.TestCase):
-    def test_invalid_sample_rate_leaves_stream_active(self) -> None:
+    def test_invalid_sample_rate_does_not_start_stream(self) -> None:
         asr = make_transcriber()
         with self.assertRaises(ValueError):
             asr.feed(np.array([0.1], dtype=np.float32), sample_rate=-1)
-        self.assertTrue(asr._active)
+        self.assertFalse(asr._active)
         self.assertIsNone(asr._resampler)
 
-    def test_zero_sample_rate_is_silently_treated_as_default(self) -> None:
+    def test_zero_sample_rate_is_rejected(self) -> None:
         asr = make_transcriber()
-        asr.feed(np.array([0.1], dtype=np.float32), sample_rate=0)
-        self.assertEqual(asr._resampler.src_rate, 16000)
-        self.assertEqual(len(asr.engine.pushed), 1)
+        with self.assertRaises(ValueError):
+            asr.feed(np.array([0.1], dtype=np.float32), sample_rate=0)
+        self.assertFalse(asr._active)
+        self.assertEqual(asr.engine.pushed, [])
 
-    def test_finish_failure_leaves_stream_active(self) -> None:
+    def test_finish_failure_closes_engine_and_clears_stream(self) -> None:
         asr = make_transcriber(fail_flush=True)
+        asr._begin()
         with self.assertRaisesRegex(RuntimeError, "injected flush failure"):
             asr.finish()
-        self.assertTrue(asr._active)
+        self.assertFalse(asr._active)
+        self.assertTrue(asr.closed)
 
-    def test_close_does_not_clear_wrapper_active_state(self) -> None:
+    def test_close_clears_stream_and_rejects_reuse(self) -> None:
         asr = make_transcriber()
         asr._begin()
         asr.close()
         self.assertIsNone(asr.engine._handle)
-        self.assertTrue(asr._active)
+        self.assertFalse(asr._active)
+        with self.assertRaisesRegex(RuntimeError, "transcriber is closed"):
+            asr.feed(np.array([0.1], dtype=np.float32))
+        with self.assertRaisesRegex(RuntimeError, "transcriber is closed"):
+            asr.finish()
 
 
 if __name__ == "__main__":
