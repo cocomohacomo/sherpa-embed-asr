@@ -33,6 +33,30 @@ std::FILE* OpenPrivateFile(const std::string& path, std::string* err);
 /* the folder (and its parents) exist; new ones are owner-only (0700) */
 bool EnsureDirectory(const std::string& dir, std::string* err);
 
+/* An exclusive lock between processes (and between holders in one process)
+ * on <path>.lock, held while the object lives: a read-change-write of a
+ * shared file is not interleaved with another one. The OS drops it when the
+ * holder dies, so a crash leaves no stale lock; the small .lock file stays.
+ * Acquire waits up to timeout_ms, then false + *err ("busy"). */
+class FileLock {
+ public:
+  FileLock() = default;
+  FileLock(const FileLock&) = delete;
+  FileLock& operator=(const FileLock&) = delete;
+  ~FileLock() { Release(); }
+  bool Acquire(const std::string& path, int timeout_ms, std::string* err);
+  void Release();
+  bool Held() const { return held_; }
+
+ private:
+  bool held_ = false;
+#if defined(_WIN32)
+  void* handle_ = nullptr;
+#else
+  int fd_ = -1;
+#endif
+};
+
 /* overwrite with zeros (OS cleanse where there is one) */
 void WipeBytes(void* p, size_t n);
 inline void WipeString(std::string* s) {

@@ -61,6 +61,10 @@ int32_t CodeFor(const std::string& why) {
     ClearErrorCode();
     return ASR_ERR_ACCESS_DENIED;
   }
+  if (why.rfind("busy:", 0) == 0) { /* another program held the store's lock past the wait */
+    ClearErrorCode();
+    return ASR_ERR_BUSY;
+  }
   return TakeErrorCode();
 }
 
@@ -94,11 +98,11 @@ bool Embedder(AsrVoiceprintDb* d) {
   return d->embedder != nullptr;
 }
 
-/* one person's change: read another holder's change first, then write */
+/* one person's change: under the store's file lock, read another holder's
+ * change first, then write (VoiceprintDb::Commit) */
 int Change(AsrVoiceprintDb* d, const std::function<bool(oed::Store&, std::string*)>& fn) {
   std::string err;
-  d->db.Refresh(&err);
-  if (!d->db.Commit(fn, &err)) return Fail(d, err.empty() ? "voiceprint store write failed" : err, CodeFor(err));
+  if (!d->db.Commit(fn, &err, true)) return Fail(d, err.empty() ? "voiceprint store write failed" : err, CodeFor(err));
   return ASR_OK;
 }
 

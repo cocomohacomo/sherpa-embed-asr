@@ -57,7 +57,7 @@ class VoiceprintDb {
   void SetLocked(bool locked, const std::string& why);
 
   /* Write to Path() (dest "" ) or to another file. Refuses to overwrite a
-   * locked Path(). */
+   * locked Path(). Path() is written holding <store>.lock. */
   bool Save(const std::string& dest, std::string* err);
 
   /* Read the file again when another holder changed it since this one last
@@ -66,8 +66,17 @@ class VoiceprintDb {
   bool Refresh(std::string* err);
 
   /* Apply change to the store and write it (when there is a file). On a
-   * failed change or write the store is restored. No file: in memory only. */
-  bool Commit(const std::function<bool(oed::Store&, std::string*)>& change, std::string* err);
+   * failed change or write the store is restored. No file: in memory only.
+   * With a file the whole read-change-write holds <store>.lock (FileLock),
+   * and refresh_first reads another holder's newer file inside it first, so
+   * two programs that change the store at once both keep their change
+   * (*refreshed: the store was replaced from the file). A holder with
+   * changes of its own not yet on disk passes refresh_first = false. */
+  bool Commit(const std::function<bool(oed::Store&, std::string*)>& change, std::string* err,
+              bool refresh_first = true, bool* refreshed = nullptr);
+
+  /* how long a write waits for another program's write (ms) */
+  void SetLockTimeout(int ms) { lock_timeout_ms_ = ms; }
 
   /* [{"id","name","samples","seconds","status"}] — active samples only */
   std::string ProfilesJson() const;
@@ -78,6 +87,7 @@ class VoiceprintDb {
 
  private:
   std::string Stamp() const;
+  bool SaveUnlocked(const std::string& dest, std::string* err);
 
   oed::Store store_;
   std::string model_key_, model_id_;
@@ -85,6 +95,7 @@ class VoiceprintDb {
   SecureStoreOptions opt_;
   bool locked_ = false;
   std::string lock_error_;
+  int lock_timeout_ms_ = 10000;
   std::string stamp_; /* "" = no file at the last load / save */
 };
 

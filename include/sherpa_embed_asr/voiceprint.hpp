@@ -12,12 +12,17 @@
 #include "sherpa_embed_asr/diarization.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace oed {
+class Store;
+}
 
 namespace sherpa_embed_asr {
 
@@ -135,6 +140,8 @@ class IdentifyingClusterer : public OnlineSpeakerClusterer {
   /* read the store file again when another holder changed it (and nothing
    * of this session is pending); true when it was read */
   bool SyncStore();
+  /* a change written to the store file under its lock (VoiceprintDb::Commit) */
+  bool CommitShared(const std::function<bool(oed::Store&, std::string*)>& change, std::string* err);
   /* write the store after a label / reject / unlabel (when there is a file) */
   void PersistLabels();
   void Remember(double t0, double t1, const std::string& spk,

@@ -690,6 +690,22 @@ bool IdentifyingClusterer::SyncStore() {
   return true;
 }
 
+bool IdentifyingClusterer::CommitShared(const std::function<bool(oed::Store&, std::string*)>& change,
+                                        std::string* err) {
+  /* nothing of ours pending: take another program's newer file inside the
+   * store's lock as the base (pending labels keep the old rule: written over) */
+  const bool clean = impl_->store().Revision() == impl_->saved_rev;
+  const std::set<std::string> before = EnrolledIds();
+  bool refreshed = false;
+  const bool ok = impl_->db.Commit(change, err, clean, &refreshed);
+  if (ok || refreshed) impl_->saved_rev = impl_->store().Revision();
+  if (refreshed) { /* as SyncStore: the prototypes follow the store as read */
+    ForgetSeeded(before);
+    SeedEnrolled();
+  }
+  return ok;
+}
+
 bool IdentifyingClusterer::ReloadVoiceprint(std::string* err) {
   if (!impl_) {
     if (err) *err = "no voiceprint store";
@@ -806,10 +822,8 @@ bool IdentifyingClusterer::DeleteVoiceprint(const std::string& speaker_id, std::
   }
   if (vp_.store.empty() || impl_->db.Locked()) {
     impl_->store().Delete(speaker_id); /* nothing on disk (or a file we may not touch) */
-  } else if (!impl_->db.Commit([&](oed::Store& st, std::string*) { return st.Delete(speaker_id); }, err)) {
+  } else if (!CommitShared([&](oed::Store& st, std::string*) { return st.Delete(speaker_id); }, err)) {
     return false; /* not written: still enrolled */
-  } else {
-    impl_->saved_rev = impl_->store().Revision();
   }
   ForgetSeeded({speaker_id});
   if (impl_->db.Locked() && !vp_.store.empty()) {
@@ -841,10 +855,8 @@ int32_t IdentifyingClusterer::EnrollSpeaker(const float* samples, int32_t n,
   };
   if (vp_.store.empty() || impl_->db.Locked()) {
     add(impl_->store(), nullptr); /* this session only (no file, or one we may not touch) */
-  } else if (!impl_->db.Commit(add, err)) {
+  } else if (!CommitShared(add, err)) {
     return -1; /* not written: not enrolled */
-  } else {
-    impl_->saved_rev = impl_->store().Revision();
   }
   SeedEnrolled();
   return static_cast<int32_t>(wins.size());

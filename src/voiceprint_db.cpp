@@ -87,7 +87,8 @@ void VoiceprintDb::Open(const std::string& path, const SecureStoreOptions& opt, 
       if (note) note->loaded = true;
       if (opt_.encrypt) {
         std::string serr;
-        if (!SaveSecureStore(path_, opt_, store_, &serr)) {
+        FileLock lock;
+        if (!lock.Acquire(path_, lock_timeout_ms_, &serr) || !SaveSecureStore(path_, opt_, store_, &serr)) {
           if (note) note->warning = "could not encrypt the existing store: " + serr;
         } else if (note) {
           note->encrypted_plain = true;
@@ -120,6 +121,13 @@ void VoiceprintDb::SetLocked(bool locked, const std::string& why) {
 }
 
 bool VoiceprintDb::Save(const std::string& dest_in, std::string* err) {
+  const std::string dest = dest_in.empty() ? path_ : dest_in;
+  FileLock lock;
+  if (!dest.empty() && dest == path_ && !lock.Acquire(path_, lock_timeout_ms_, err)) return false;
+  return SaveUnlocked(dest, err);
+}
+
+bool VoiceprintDb::SaveUnlocked(const std::string& dest_in, std::string* err) {
   const std::string dest = dest_in.empty() ? path_ : dest_in;
   if (dest.empty()) {
     if (err) *err = "no voiceprint store path";
@@ -163,10 +171,23 @@ bool VoiceprintDb::Refresh(std::string* err) {
   return true;
 }
 
-bool VoiceprintDb::Commit(const std::function<bool(oed::Store&, std::string*)>& change, std::string* err) {
-  if (!path_.empty() && locked_) {
-    if (err) *err = WriteRefusal();
-    return false;
+bool VoiceprintDb::Commit(const std::function<bool(oed::Store&, std::string*)>& change, std::string* err,
+                          bool refresh_first, bool* refreshed) {
+  if (refreshed) *refreshed = false;
+  FileLock lock;
+  if (!path_.empty()) {
+    if (!lock.Acquire(path_, lock_timeout_ms_, err)) return false;
+    /* another program's write that landed since this holder last looked:
+     * read inside the lock, so it is the base of this change, not lost */
+    if (refresh_first) {
+      std::string rerr;
+      const bool r = Refresh(&rerr);
+      if (refreshed) *refreshed = r;
+    }
+    if (locked_) {
+      if (err) *err = WriteRefusal();
+      return false;
+    }
   }
   oed::Store before = store_;
   if (!change(store_, err)) {
@@ -174,7 +195,7 @@ bool VoiceprintDb::Commit(const std::function<bool(oed::Store&, std::string*)>& 
     return false;
   }
   if (path_.empty()) return true;
-  if (Save("", err)) return true;
+  if (SaveUnlocked("", err)) return true;
   store_ = std::move(before);
   return false;
 }

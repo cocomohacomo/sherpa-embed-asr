@@ -9,7 +9,9 @@
 #include <cerrno>
 #include <cstdio>
 #include <filesystem>
+#include <chrono>
 #include <system_error>
+#include <thread>
 
 #include "path_util.hpp"
 
@@ -20,6 +22,7 @@
 #include <windows.h>
 #else
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -219,6 +222,64 @@ bool WritePrivateFileAtomic(const std::string& path, const std::string& data, st
   }
   return true;
 #endif
+}
+
+bool FileLock::Acquire(const std::string& path, int timeout_ms, std::string* err) {
+  Release();
+  const std::string lock_path = path + ".lock";
+  const std::filesystem::path parent = FsPath(lock_path).parent_path();
+  if (!parent.empty() && !EnsureDirectory(parent.u8string(), err)) return false;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(0, timeout_ms));
+#if defined(_WIN32)
+  HANDLE h = CreateFileW(FsPath(lock_path).wstring().c_str(), GENERIC_READ | GENERIC_WRITE,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                         FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h == INVALID_HANDLE_VALUE) return Fail(err, "cannot open " + lock_path + WinErr());
+  for (;;) {
+    OVERLAPPED ov{};
+    if (LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) break;
+    if (GetLastError() != ERROR_LOCK_VIOLATION || std::chrono::steady_clock::now() >= deadline) {
+      CloseHandle(h);
+      return Fail(err, "busy: " + path + " is being written by another program (lock " + lock_path + ")");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  handle_ = h;
+#else
+  const int fd = ::open(lock_path.c_str(), O_RDWR | O_CREAT
+#ifdef O_CLOEXEC
+                                               | O_CLOEXEC
+#endif
+                        , 0600);
+  if (fd < 0) return Fail(err, "cannot open " + lock_path);
+  for (;;) {
+    if (::flock(fd, LOCK_EX | LOCK_NB) == 0) break;
+    if ((errno != EWOULDBLOCK && errno != EINTR) || std::chrono::steady_clock::now() >= deadline) {
+      ::close(fd);
+      return Fail(err, "busy: " + path + " is being written by another program (lock " + lock_path + ")");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  fd_ = fd;
+#endif
+  held_ = true;
+  return true;
+}
+
+void FileLock::Release() {
+  if (!held_) return;
+#if defined(_WIN32)
+  HANDLE h = static_cast<HANDLE>(handle_);
+  OVERLAPPED ov{};
+  UnlockFileEx(h, 0, 1, 0, &ov);
+  CloseHandle(h);
+  handle_ = nullptr;
+#else
+  ::flock(fd_, LOCK_UN);
+  ::close(fd_);
+  fd_ = -1;
+#endif
+  held_ = false;
 }
 
 }  // namespace sherpa_embed_asr

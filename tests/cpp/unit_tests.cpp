@@ -25,6 +25,7 @@
 #include "aux_iva.hpp"
 #include "fft.hpp"
 #include "secure_store.hpp"
+#include "voiceprint_db.hpp"
 #include "oed/store.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
 #include "sherpa_embed_asr/term_learner.hpp"
@@ -1064,7 +1065,59 @@ static void TestSampleBuffer() {
   std::free(p);
 }
 
+/* two programs (here: two holders on two threads, each with its own lock
+ * handle) enrolling into one store at once: nobody's enrolment is lost */
+static void TestVoiceprintDbConcurrentCommit() {
+  namespace fs = std::filesystem;
+  const fs::path dir = "vp-lock-unit-test";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir);
+  const std::string path = (dir / "voiceprints.oed").string();
+  SecureStoreOptions opt;
+  opt.encrypt = false; /* the lock is what is tested; plain keeps it fast */
+  constexpr int kEach = 25;
+  std::atomic<int> failures{0};
+  auto holder = [&](char tag) {
+    VoiceprintDb db;
+    db.Open(path, opt, nullptr);
+    for (int i = 0; i < kEach; ++i) {
+      std::vector<double> emb(192, 0.0);
+      emb[static_cast<size_t>(i % 192)] = 1.0;
+      const std::string id = std::string(1, tag) + std::to_string(i);
+      std::string err;
+      const bool ok = db.Commit(
+          [&](oed::Store& st, std::string*) {
+            st.AddUserSample(id, emb, 2.0, "enroll", 1.0, "default", id, "unit");
+            return true;
+          },
+          &err);
+      if (!ok) failures.fetch_add(1);
+    }
+  };
+  std::thread t1(holder, 'a'), t2(holder, 'b');
+  t1.join();
+  t2.join();
+  CHECK(failures.load() == 0);
+  VoiceprintDb check;
+  check.Open(path, opt, nullptr);
+  CHECK(check.Store().Profiles().size() == 2 * kEach);
+  /* a write waits for the lock and gives up as "busy" past the timeout */
+  {
+    FileLock held;
+    std::string err;
+    CHECK(held.Acquire(path, 1000, &err));
+    VoiceprintDb other;
+    other.Open(path, opt, nullptr);
+    other.SetLockTimeout(100);
+    CHECK(!other.Commit([](oed::Store&, std::string*) { return true; }, &err));
+    CHECK(err.rfind("busy:", 0) == 0);
+  }
+  fs::remove_all(dir, ec);
+}
+
 int main() {
+  TestVoiceprintDbConcurrentCommit();
   TestSampleBuffer();
   TestAtomicWriteConcurrent();
   TestSessionAudioLongAppend();
