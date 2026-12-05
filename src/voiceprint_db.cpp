@@ -88,10 +88,35 @@ void VoiceprintDb::Open(const std::string& path, const SecureStoreOptions& opt, 
       if (opt_.encrypt) {
         std::string serr;
         FileLock lock;
-        if (!lock.Acquire(path_, lock_timeout_ms_, &serr) || !SaveSecureStore(path_, opt_, store_, &serr)) {
+        if (!lock.Acquire(path_, lock_timeout_ms_, &serr)) {
           if (note) note->warning = "could not encrypt the existing store: " + serr;
-        } else if (note) {
-          note->encrypted_plain = true;
+        } else {
+          /* Reload under the inter-process lock: another holder may have
+           * committed after the initial format probe above. Never migrate
+           * that stale snapshot over a newer profile set. */
+          oed::Store current;
+          std::string reload_err;
+          switch (LoadSecureStore(path_, opt_, &current, &reload_err)) {
+            case StoreLoad::kLoadedPlain:
+              store_ = std::move(current);
+              if (!SaveSecureStore(path_, opt_, store_, &serr)) {
+                if (note) note->warning = "could not encrypt the existing store: " + serr;
+              } else if (note) {
+                note->encrypted_plain = true;
+              }
+              break;
+            case StoreLoad::kLoaded:
+              store_ = std::move(current); /* a concurrent holder already migrated it */
+              break;
+            case StoreLoad::kMissing:
+              store_ = oed::Store(model_key_, model_id_);
+              break;
+            case StoreLoad::kFailed:
+              locked_ = true;
+              lock_error_ = reload_err;
+              if (note) note->warning = reload_err + " (left as it is; not overwritten)";
+              break;
+          }
         }
       }
       break;
