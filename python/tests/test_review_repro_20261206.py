@@ -21,7 +21,7 @@ from sherpa_embed_asr.audio_io import read_wav
 
 
 class InputBoundaryReproductionTests(unittest.TestCase):
-    def test_truncated_wav_frame_is_silently_trimmed(self) -> None:
+    def test_truncated_wav_frame_is_rejected(self) -> None:
         # Header declares two mono int16 frames (4 bytes), file contains 3.
         payload = (
             b"RIFF" + struct.pack("<I", 40) + b"WAVE"
@@ -31,12 +31,8 @@ class InputBoundaryReproductionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "truncated.wav"
             path.write_bytes(payload)
-            pcm, rate = read_wav(path)
-        self.assertEqual(rate, 16000)
-        # Current behavior: the trailing byte is discarded and the file is
-        # returned as a valid one-frame waveform instead of a decode error.
-        self.assertEqual(pcm.size, 1)
-        self.assertAlmostEqual(float(pcm[0]), 1.0 / 32768.0)
+            with self.assertRaisesRegex(ValueError, "truncated PCM frame"):
+                read_wav(path)
 
     def test_odd_byte_chunk_boundary_changes_int16_sample(self) -> None:
         raw = b"\x01\x00\x02"
@@ -52,7 +48,7 @@ class InputBoundaryReproductionTests(unittest.TestCase):
 
 
 class WindowsDllSearchLifetimeReproductionTests(unittest.TestCase):
-    def test_add_dll_directory_handle_is_not_retained(self) -> None:
+    def test_add_dll_directory_handle_is_retained(self) -> None:
         class DirectoryHandle:
             pass
 
@@ -71,13 +67,14 @@ class WindowsDllSearchLifetimeReproductionTests(unittest.TestCase):
                 mock.patch.object(native_abi.os, "add_dll_directory", side_effect=add_directory, create=True),
                 mock.patch.object(native_abi.ctypes, "CDLL", side_effect=OSError("simulated dependency failure")),
                 mock.patch.object(native_abi, "_vc_runtime_present", return_value=True),
+                mock.patch.object(native_abi, "_DLL_DIR_HANDLES", {}),
             ):
                 with self.assertRaises(Exception):
                     native_abi.load_library(dll)
-                # CPython finalizes the unreferenced handle before load_library
-                # returns; Windows therefore cannot rely on this search path.
+                # The module retains the handle so Windows keeps this search
+                # directory active for later dependent-DLL loads.
                 self.assertEqual(len(refs), 1)
-                self.assertIsNone(refs[0]())
+                self.assertIsNotNone(refs[0]())
 
 
 if __name__ == "__main__":
