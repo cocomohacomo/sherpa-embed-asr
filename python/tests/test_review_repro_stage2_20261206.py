@@ -43,7 +43,7 @@ class ResamplerBoundaryReproductionTests(unittest.TestCase):
 
 
 class TranscriptUpdateReproductionTests(unittest.TestCase):
-    def test_normalized_event_does_not_replace_existing_final_text(self) -> None:
+    def test_normalized_event_replaces_existing_final_text(self) -> None:
         store = TranscriptStore()
         store.add_event({
             "type": "final", "speech_t0": 1.0, "speech_t1": 2.0,
@@ -53,11 +53,20 @@ class TranscriptUpdateReproductionTests(unittest.TestCase):
             "type": "normalized", "t0_unix": 1.0, "t1_unix": 2.0,
             "text": "normalized text",
         })
+        self.assertIn('"text":"normalized text"', store.to_json())
+        self.assertNotIn('"text":"raw text"', store.to_json())
 
-        # Current TranscriptStore only consumes final and speaker_relabel.
-        # Its export therefore remains stale after a normalized event.
+    def test_unapplied_correction_does_not_replace_final_text(self) -> None:
+        store = TranscriptStore()
+        store.add_event({
+            "type": "final", "speech_t0": 1.0, "speech_t1": 2.0,
+            "text": "raw text",
+        })
+        store.add_event({
+            "type": "correction", "t0_unix": 1.0, "t1_unix": 2.0,
+            "text": "suggested text", "applied": False,
+        })
         self.assertIn('"text":"raw text"', store.to_json())
-        self.assertNotIn('"text":"normalized text"', store.to_json())
 
 
 if __name__ == "__main__":
