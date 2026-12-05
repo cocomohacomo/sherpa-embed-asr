@@ -124,7 +124,7 @@ int main(int argc, char** argv) {
             << "\nqueue_dwell_max_ns=" << max_dwell
             << "\nmax_inflight_samples=" << max_inflight_samples.load()
             << "\nmax_inflight_jobs_est=" << max_inflight_samples.load()/samples_per_job
-            << "\nmutex_wait_ns=not_separately_instrumented"
+            << "\nsubmit_mutex_wait_total_ns="
             << "\nduplicate_inference=not_measured_by_queue_harness\n";
   return 0;
 }
