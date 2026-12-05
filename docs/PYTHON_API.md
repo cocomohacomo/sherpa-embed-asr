@@ -77,9 +77,9 @@ with Transcriber(diarization=True) as asr:
 - **Iterator style**: `for ev in asr.stream(chunks, sample_rate=16000): ...`. The last event has `kind == "end"` and carries the `Transcript` in `ev.transcript`.
 - **Input formats**:
   - Arrays: int16, int32, uint8 or float.
-  - Raw little-endian int16 `bytes` (for example from PyAudio).
+  - Raw little-endian int16 `bytes` (for example from PyAudio). `Transcriber.feed()` carries an incomplete trailing byte across calls; `finish()` rejects a stream that ends with half an int16 sample. One-shot conversion rejects odd-length byte buffers.
   - Multi-channel 2-D arrays, either `(frames, channels)` or `(channels, frames)`: the channels are averaged.
-  - Resampling to 16 kHz is stateful. Chunk boundaries give no seams, and any chunking produces the same samples. An anti-alias low-pass filter is included.
+  - Resampling to 16 kHz is stateful. Chunk boundaries give no seams, and any chunking produces the same samples. An anti-alias low-pass filter is included. `Transcriber.finish()` flushes the filter tail automatically. Direct users of the public `Resampler` must append `resampler.flush()` to the output of the final chunk to recover the complete time interval; after flush, the resampler cannot accept more input.
 - **Times**: `finish()` and `transcribe()` start a new stream, so times start from 0 for each stream.
 
 ### Event types
