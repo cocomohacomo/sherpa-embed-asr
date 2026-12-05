@@ -307,7 +307,17 @@ class Transcriber:
         self.close()
 
     def close(self) -> None:
-        """Release the engine (models). Safe to call twice."""
+        """Release the engine (models) and discard any incomplete stream state.
+
+        Safe to call twice. A closed Transcriber cannot be reused.
+        """
+        with self._lock:
+            self._active = False
+            self._resampler = None
+            self._samples = 0
+            self._queue.clear()
+            self._finals.clear()
+            self._final_text.clear()
         self.engine.close()
 
     @property
@@ -323,6 +333,8 @@ class Transcriber:
         """A whole file or array → :class:`Transcript`. Events still go to
         ``on_event`` (not to :meth:`poll`; no partials). Each call is a new stream:
         times start at 0 and speakers are found afresh."""
+        if self.closed:
+            raise RuntimeError("transcriber is closed")
         if self._active:
             raise RuntimeError("a stream is in progress: call finish() first")
         pcm = load_audio(source, sample_rate)
@@ -344,12 +356,16 @@ class Transcriber:
         """Push audio (any chunk size); returns the events produced so far
         (the same events also go to ``on_event``). The rate may not change
         within a stream."""
-        rate = int(sample_rate or SAMPLE_RATE)
+        if self.closed:
+            raise RuntimeError("transcriber is closed")
+        rate = SAMPLE_RATE if sample_rate is None else int(sample_rate)
+        if rate <= 0:
+            raise ValueError(f"invalid sample_rate {sample_rate!r}; expected a positive integer")
+        if self._active and self._resampler is not None and self._samples and self._resampler.src_rate != rate:
+            raise ValueError(f"sample_rate changed within a stream ({self._resampler.src_rate} -> {rate})")
         if not self._active:
             self._begin()
-        if self._resampler is None or self._resampler.src_rate != rate:
-            if self._resampler is not None and self._samples:
-                raise ValueError(f"sample_rate changed within a stream ({self._resampler.src_rate} -> {rate})")
+        if self._resampler is None:
             self._resampler = Resampler(rate)
         pcm = to_float32(samples)
         if pcm.size:
@@ -365,24 +381,44 @@ class Transcriber:
         return out
 
     def finish(self, timeout: float = 60.0) -> Transcript:
-        """End the stream: decode what is left, wait for the text stage
-        (up to ``timeout`` s) and return the stream's transcript. The next
-        :meth:`feed` starts a new stream (times from 0, new speakers)."""
+        """End the stream and return its transcript.
+
+        A native finalization failure makes the engine unusable: close it and
+        clear wrapper state rather than leaving a half-finished stream active.
+        """
+        if self.closed:
+            raise RuntimeError("transcriber is closed")
         if not self._active:
             self._begin()
         eng = self.engine
-        eng.flush()
-        eng.wait_text(timeout)
-        eng.drain()
-        doc = json.loads(eng.export("json"))
-        transcript = self._transcript(doc)
-        eng.reset()
-        if self.diarization:
-            eng.reset_diarization()
-        else:
-            eng.clear_transcript()
-        self._active = False
-        return transcript
+        try:
+            eng.flush()
+            eng.wait_text(timeout)
+            eng.drain()
+            doc = json.loads(eng.export("json"))
+            transcript = self._transcript(doc)
+            eng.reset()
+            if self.diarization:
+                eng.reset_diarization()
+            else:
+                eng.clear_transcript()
+            self._active = False
+            self._resampler = None
+            self._samples = 0
+            return transcript
+        except BaseException:
+            try:
+                eng.close()
+            except BaseException:
+                pass
+            with self._lock:
+                self._active = False
+                self._resampler = None
+                self._samples = 0
+                self._queue.clear()
+                self._finals.clear()
+                self._final_text.clear()
+            raise
 
     def stream(self, chunks: Iterable[AudioLike], sample_rate: Optional[int] = None) -> Iterator[Event]:
         """Iterate over the events of a stream of chunks; the last event is
@@ -408,6 +444,8 @@ class Transcriber:
 
     # -- internals --------------------------------------------------------
     def _begin(self) -> None:
+        if self.closed:
+            raise RuntimeError("transcriber is closed")
         with self._lock:
             self._finals.clear()
             self._final_text.clear()
