@@ -15,8 +15,9 @@ int32_t SpeakerErrCode(const std::string& why) {
   if (why.find("not enabled") != std::string::npos || why.find("no voiceprint store") != std::string::npos)
     return ASR_ERR_UNSUPPORTED;
   if (why.find("no labeled piece") != std::string::npos || why.find("no piece") != std::string::npos ||
-      why.find("unknown speaker") != std::string::npos)
+      why.find("unknown speaker") != std::string::npos || why.find("no enrolled speaker") != std::string::npos)
     return ASR_ERR_NOT_FOUND;
+  if (why.find("could not be opened") != std::string::npos) return ASR_ERR_ACCESS_DENIED; /* locked store */
   return TakeErrorCode(); /* what a lower layer noted (storage), else ASR_ERR_FAILED */
 }
 }  // namespace
@@ -242,6 +243,20 @@ bool Engine::DeleteVoiceprint(const std::string& speaker_id) {
   std::string err;
   if (!diarizer_->DeleteVoiceprint(speaker_id, &err)) {
     SetLastError(err.empty() ? "voiceprint delete failed" : err, SpeakerErrCode(err));
+    return false;
+  }
+  return true;
+}
+
+bool Engine::ReloadVoiceprint() {
+  if (!diarizer_) {
+    SetLastError("diarization off", ASR_ERR_UNSUPPORTED);
+    return false;
+  }
+  auto lock = WorkLock();
+  std::string err;
+  if (!diarizer_->ReloadVoiceprint(&err)) {
+    SetLastError(err.empty() ? "voiceprint reload failed" : err, SpeakerErrCode(err));
     return false;
   }
   return true;

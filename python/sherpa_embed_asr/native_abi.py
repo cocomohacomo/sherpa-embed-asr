@@ -235,6 +235,9 @@ def load_library(path: Path) -> ctypes.CDLL:
         if hasattr(lib, "asr_engine_voiceprint_delete"):
             lib.asr_engine_voiceprint_delete.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
             lib.asr_engine_voiceprint_delete.restype = ctypes.c_int
+        if hasattr(lib, "asr_engine_voiceprint_reload"):
+            lib.asr_engine_voiceprint_reload.argtypes = [ctypes.c_void_p]
+            lib.asr_engine_voiceprint_reload.restype = ctypes.c_int
         for name in ("asr_engine_export_settings", "asr_engine_import_settings"):
             if hasattr(lib, name):  # SEASET01 settings pack (docs/SETTINGS_PACK.md)
                 getattr(lib, name).argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]

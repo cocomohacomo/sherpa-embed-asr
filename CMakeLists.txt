@@ -105,6 +105,8 @@ add_library(sherpa_embed_asr_core OBJECT
   src/diarization_segment.cpp
   src/campplus_trunk.cpp
   src/voiceprint.cpp
+  src/voiceprint_db.cpp
+  src/voiceprint_db_api.cpp
   src/voiceprint_bundle.cpp
   src/secure_store.cpp
   src/secure_blob.cpp

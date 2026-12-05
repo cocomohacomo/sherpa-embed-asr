@@ -41,6 +41,8 @@ C++ エンジンが**常に暗号化して**書き、読むときに改ざんを
 
 - C API: `asr_engine_voiceprint_delete(engine, speaker_id)`。その話者の全サンプルを DB から消し、**すぐにファイルを書き直す**（暗号化して）。
   Python `NativeStreamingAsr.delete_voiceprint(id)`、C# `AsrEngine.DeleteVoiceprint(id)`。
+- エンジン無し: `asr_voiceprint_db_delete(db, id)`（1 サンプルだけなら `asr_voiceprint_db_remove_sample`）。
+  登録・名前の変更も 1 人ずつその場で書く（[VOICEPRINT_DB.md](VOICEPRINT_DB.md)）。
 - ベンチアプリ: 「声紋」タブの登録一覧で、話者ごとの「抹消」ボタン（確認のあと消す）。
 - 今の会議で既にその名前が付いた発話は名前を保つ。次の識別からは使われない。
 - 暗号化した DB を書き直すので、消した特徴量は新しいファイルには残らない（鍵も保存ごとに新しい）。

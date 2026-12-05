@@ -695,6 +695,12 @@ ASR_API int asr_engine_voiceprint_delete(AsrEngine* engine, const char* speaker_
   return Guarded(engine, -1, [&] { return engine->core.DeleteVoiceprint(speaker_id) ? 0 : -1; });
 }
 
+ASR_API int asr_engine_voiceprint_reload(AsrEngine* engine) {
+  if (!engine) return -1;
+  if (RejectInCallback(engine)) return -1;
+  return Guarded(engine, -1, [&] { return engine->core.ReloadVoiceprint() ? 0 : -1; });
+}
+
 ASR_API int asr_engine_voiceprint_profiles(const AsrEngine* engine, char* out,
                                            int32_t out_len) {
   if (!engine) return -1;

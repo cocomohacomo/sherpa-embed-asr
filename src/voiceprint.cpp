@@ -11,6 +11,7 @@
 #include "oed/store.hpp"
 #include "byte_io.hpp"
 #include "secure_store.hpp"
+#include "voiceprint_db.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -78,13 +79,14 @@ std::vector<double> ToDouble(const std::vector<float>& v) {
 }  // namespace
 
 struct IdentifyingClusterer::Impl {
-  oed::Store store;
+  /* the store, its file, the lock (a file that could not be opened is never
+   * overwritten) and the stamp that tells another holder's change */
+  VoiceprintDb db;
   oed::LabelingConfig cfg;
   std::unique_ptr<oed::LabelingSession> session;
-  /* the store file exists but could not be opened (another user / key,
-   * altered): never overwrite it with what this session has */
-  bool store_locked = false;
-  std::string store_error;
+  /* store revision at the last load / save: the labels since then are not on disk */
+  uint64_t saved_rev = 0;
+  oed::Store& store() { return db.Store(); }
 };
 
 namespace {
@@ -102,7 +104,6 @@ IdentifyingClusterer::IdentifyingClusterer(DiarizationOptions dia,
     : OnlineSpeakerClusterer(std::move(dia)),
       impl_(std::make_unique<Impl>()),
       vp_(std::move(vp)) {
-  impl_->store = oed::Store("campplus", "campplus");
   /* The store and calibration come from the host only (options): the library
    * does not read OED_PROFILES / OED_CALIBRATION, so a variable left on the
    * user's machine cannot pick where biometric data is read or written. */
@@ -117,13 +118,13 @@ IdentifyingClusterer::IdentifyingClusterer(DiarizationOptions dia,
       for (int i = 0; i < 4; ++i) impl_->cfg.calibrator.beta[i] = b.beta[i];
       impl_->cfg.prior_unknown = b.prior_unknown;
       if (!b.model_id.empty())
-        impl_->store = oed::Store("campplus", b.model_id);
+        impl_->db = VoiceprintDb("campplus", b.model_id);
       for (const auto& s : b.speakers) {
         /* Bundle quality is either speech seconds or a 0–1 score. */
         const double dur = s.quality >= 0.5f
                                ? static_cast<double>(s.quality)
                                : (s.quality >= 0.3f ? 6.0 : 0.5);
-        impl_->store.AddUserSample(s.id, ToDouble(s.centroid), dur, "bundle",
+        impl_->store().AddUserSample(s.id, ToDouble(s.centroid), dur, "bundle",
                                    1.0, "enroll", s.name, "");
       }
     } else if (warn) {
@@ -131,31 +132,15 @@ IdentifyingClusterer::IdentifyingClusterer(DiarizationOptions dia,
     }
   }
 
-  if (!vp_.store.empty()) {
-    std::string err;
-    oed::Store loaded;
-    switch (LoadSecureStore(vp_.store, SecureOpts(vp_), &loaded, &err)) {
-      case StoreLoad::kMissing:
-        break;
-      case StoreLoad::kLoaded:
-        impl_->store = std::move(loaded);
-        break;
-      case StoreLoad::kLoadedPlain: /* an older unencrypted store: encrypt it in place */
-        impl_->store = std::move(loaded);
-        if (vp_.encrypt) {
-          std::string serr;
-          if (!SaveSecureStore(vp_.store, SecureOpts(vp_), impl_->store, &serr) && warn)
-            *warn += "voiceprint_store: could not encrypt the existing store: " + serr + "; ";
-          else if (warn)
-            *warn += "voiceprint_store: encrypted the existing unencrypted store; ";
-        }
-        break;
-      case StoreLoad::kFailed:
-        impl_->store_locked = true;
-        impl_->store_error = err;
-        if (warn) *warn += "voiceprint_store: " + err + " (left as it is; not overwritten); ";
-        break;
-    }
+  {
+    VoiceprintOpenNote note;
+    impl_->db.Open(vp_.store, SecureOpts(vp_), &note);
+    if (warn && !note.warning.empty()) *warn += "voiceprint_store: " + note.warning + "; ";
+    if (warn && note.encrypted_plain) *warn += "voiceprint_store: encrypted the existing unencrypted store; ";
+    /* bundle speakers with no store file yet are not on disk: pending until
+     * the first write (another holder's new file does not replace them) */
+    const bool bundle_only = !note.loaded && !impl_->store().Profiles().empty();
+    impl_->saved_rev = bundle_only ? ~uint64_t{0} : impl_->store().Revision();
   }
 
   if (!vp_.calibration.empty()) {
@@ -167,7 +152,7 @@ IdentifyingClusterer::IdentifyingClusterer(DiarizationOptions dia,
   }
 
   impl_->session =
-      std::make_unique<oed::LabelingSession>(&impl_->store, impl_->cfg);
+      std::make_unique<oed::LabelingSession>(&impl_->store(), impl_->cfg);
   SeedEnrolled();
 }
 
@@ -180,7 +165,8 @@ void IdentifyingClusterer::Reset() {
   last_promote_ = -1e9;
   if (impl_) {
     impl_->session =
-        std::make_unique<oed::LabelingSession>(&impl_->store, impl_->cfg);
+        std::make_unique<oed::LabelingSession>(&impl_->store(), impl_->cfg);
+    SyncStore(); /* a new session sees what another holder enrolled or deleted */
   }
   SeedEnrolled();
 }
@@ -196,7 +182,7 @@ int32_t IdentifyingClusterer::SpeakerCount() const {
 std::set<std::string> IdentifyingClusterer::EnrolledIds() const {
   std::set<std::string> ids;
   if (!impl_) return ids;
-  for (const auto& p : impl_->store.Profiles()) ids.insert(p.id);
+  for (const auto& p : impl_->store().Profiles()) ids.insert(p.id);
   return ids;
 }
 
@@ -212,17 +198,17 @@ void IdentifyingClusterer::SeedEnrolled() {
       prototypes_.end());
   std::set<std::string> have;
   for (const auto& p : prototypes_) have.insert(p.spk_id);
-  for (const auto& prof : impl_->store.Profiles()) {
-    if (!prof.active || !impl_->store.HasActive(prof) || have.count(prof.id))
+  for (const auto& prof : impl_->store().Profiles()) {
+    if (!prof.active || !impl_->store().HasActive(prof) || have.count(prof.id))
       continue;
-    const std::vector<double> c = impl_->store.Centroid(prof);
+    const std::vector<double> c = impl_->store().Centroid(prof);
     if (c.empty()) continue;
     Prototype p;
     p.spk_id = prof.id;
     p.centroid = ToFloat(c);
     L2Normalize(&p.centroid);
     p.weight = static_cast<float>(
-        std::min(impl_->store.ActiveSpeech(prof),
+        std::min(impl_->store().ActiveSpeech(prof),
                  static_cast<double>(std::max(1, opt_.speaker_memory))));
     p.last_end = -1e9;
     p.touch = 0;
@@ -291,7 +277,7 @@ std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
     info.status = d.status;
     info.assignment = assignment.empty() ? "voiceprint" : assignment;
     info.confidence = d.confidence;
-    if (const oed::Profile* p = impl_->store.Find(d.speaker))
+    if (const oed::Profile* p = impl_->store().Find(d.speaker))
       info.name = p->name;
     {
       std::string js = "[";
@@ -300,7 +286,7 @@ std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
         if (i) js += ",";
         js += "{\"speaker\":\"" + JsonEscape(c.speaker) + "\",\"llr\":" +
               JsonNum(c.llr) + ",\"posterior\":" + JsonNum(c.posterior);
-        if (const oed::Profile* p = impl_->store.Find(c.speaker))
+        if (const oed::Profile* p = impl_->store().Find(c.speaker))
           js += ",\"name\":\"" + JsonEscape(p->name) + "\"";
         js += "}";
       }
@@ -362,7 +348,7 @@ std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
       info.status = "closed_set";
       info.assignment = "voiceprint";
       info.confidence = c1;
-      if (const oed::Profile* p = impl_->store.Find(id)) info.name = p->name;
+      if (const oed::Profile* p = impl_->store().Find(id)) info.name = p->name;
       Remember(t0, t1, id, info);
       return id;
     }
@@ -476,7 +462,7 @@ std::vector<RelabelSegment> IdentifyingClusterer::Promote(double t_now) {
     info.status = "identified";
     info.assignment = "promotion";
     info.confidence = d.confidence;
-    if (const oed::Profile* pr = impl_->store.Find(target)) info.name = pr->name;
+    if (const oed::Profile* pr = impl_->store().Find(target)) info.name = pr->name;
     for (auto& h : history_) {
       if (h.current != from_id && h.spk != from_id) continue;
       if (book_.Pinned(Key(h.t0, h.t1), SpeakerBook::Source::kUser)) continue; /* the user's call stands */
@@ -598,7 +584,7 @@ std::vector<RelabelSegment> IdentifyingClusterer::ToRows() {
     js += "]";
     info.candidates_json = std::move(js);
     if (seg.decision.status == "identified") {
-      if (const oed::Profile* p = impl_->store.Find(neu)) info.name = p->name;
+      if (const oed::Profile* p = impl_->store().Find(neu)) info.name = p->name;
     }
     Remember(seg.t0, seg.t1, neu, info);
     if (hist && neu != emitted)
@@ -613,12 +599,14 @@ std::vector<RelabelSegment> IdentifyingClusterer::LabelSpeaker(
     const std::string& display_name, std::string* err) {
   const int sid = FindSegment(t0, t1, err);
   if (sid < 0) return {};
+  SyncStore();
   try {
     impl_->session->Label(sid, speaker_id, display_name, "");
   } catch (const std::exception& exc) {
     if (err) *err = exc.what();
     return {};
   }
+  PersistLabels();
   return ToRows();
 }
 
@@ -626,12 +614,14 @@ std::vector<RelabelSegment> IdentifyingClusterer::RejectSpeaker(
     double t0, double t1, const std::string& speaker_id, std::string* err) {
   const int sid = FindSegment(t0, t1, err);
   if (sid < 0) return {};
+  SyncStore();
   try {
     impl_->session->Reject(sid, speaker_id);
   } catch (const std::exception& exc) {
     if (err) *err = exc.what();
     return {};
   }
+  PersistLabels();
   return ToRows();
 }
 
@@ -639,12 +629,14 @@ std::vector<RelabelSegment> IdentifyingClusterer::UnlabelSpeaker(
     double t0, double t1, std::string* err) {
   const int sid = FindSegment(t0, t1, err);
   if (sid < 0) return {};
+  SyncStore();
   try {
     impl_->session->Unlabel(sid);
   } catch (const std::exception& exc) {
     if (err) *err = exc.what();
     return {};
   }
+  PersistLabels();
   return ToRows();
 }
 
@@ -674,6 +666,51 @@ std::string IdentifyingClusterer::SuggestJson(int32_t k) const {
   return js;
 }
 
+void IdentifyingClusterer::ForgetSeeded(const std::set<std::string>& ids) {
+  /* a seeded prototype carries the store's centroid: drop it unless this
+   * session already used the speaker (those pieces keep their name) */
+  prototypes_.erase(std::remove_if(prototypes_.begin(), prototypes_.end(),
+                                   [&](const Prototype& p) {
+                                     return ids.count(p.spk_id) && !enrolled_uses_.count(p.spk_id);
+                                   }),
+                    prototypes_.end());
+}
+
+bool IdentifyingClusterer::SyncStore() {
+  if (!impl_) return false;
+  /* labels not yet on disk (no file, or the last write failed): keep them;
+   * the next save writes over the other holder's change (as before) */
+  if (impl_->store().Revision() != impl_->saved_rev) return false;
+  const std::set<std::string> before = EnrolledIds();
+  std::string err;
+  if (!impl_->db.Refresh(&err)) return false;
+  impl_->saved_rev = impl_->store().Revision();
+  ForgetSeeded(before); /* re-seeded below from the store as it is now */
+  SeedEnrolled();
+  return true;
+}
+
+bool IdentifyingClusterer::ReloadVoiceprint(std::string* err) {
+  if (!impl_) {
+    if (err) *err = "no voiceprint store";
+    return false;
+  }
+  SyncStore();
+  if (impl_->db.Locked()) {
+    if (err) *err = impl_->db.WriteRefusal();
+    return false;
+  }
+  return true;
+}
+
+void IdentifyingClusterer::PersistLabels() {
+  /* a user's label is a registration: written at once when there is a file
+   * (a failed write stays pending and goes with the next save) */
+  if (!impl_ || vp_.store.empty() || impl_->db.Locked()) return;
+  std::string err;
+  if (impl_->db.Save("", &err)) impl_->saved_rev = impl_->store().Revision();
+}
+
 bool IdentifyingClusterer::SaveVoiceprint(const std::string& path,
                                           std::string* err) {
   if (!impl_) {
@@ -685,11 +722,10 @@ bool IdentifyingClusterer::SaveVoiceprint(const std::string& path,
     if (err) *err = "no voiceprint store path";
     return false;
   }
-  if (impl_->store_locked && dest == vp_.store) {
-    if (err) *err = "the voiceprint store could not be opened (" + impl_->store_error + "); not overwriting it";
-    return false;
-  }
-  return SaveSecureStore(dest, SecureOpts(vp_), impl_->store, err);
+  if (dest == vp_.store) SyncStore(); /* nothing of ours pending: take the file's newer state */
+  if (!impl_->db.Save(dest == vp_.store ? std::string() : dest, err)) return false;
+  if (dest == vp_.store) impl_->saved_rev = impl_->store().Revision();
+  return true;
 }
 
 std::string IdentifyingClusterer::ExportVoiceprintBytes(std::string* err) const {
@@ -697,15 +733,15 @@ std::string IdentifyingClusterer::ExportVoiceprintBytes(std::string* err) const 
     if (err) *err = "no voiceprint store";
     return {};
   }
-  if (impl_->store_locked) {
+  if (impl_->db.Locked()) {
     /* the store on disk could not be opened: what is in memory is not it.
      * Exporting that (empty) list would erase the voiceprints wherever the
      * pack is imported. */
-    if (err) *err = "the voiceprint store could not be opened (" + impl_->store_error + "); not exported";
+    if (err) *err = "the voiceprint store could not be opened (" + impl_->db.LockError() + "); not exported";
     return {};
   }
-  if (impl_->store.Profiles().empty()) return {}; /* nothing enrolled: no entry */
-  return impl_->store.SaveBytes();
+  if (impl_->store().Profiles().empty()) return {}; /* nothing enrolled: no entry */
+  return impl_->store().SaveBytes();
 }
 
 bool IdentifyingClusterer::ProbeVoiceprintBytes(const std::string& bytes, std::string* err) const {
@@ -718,10 +754,10 @@ bool IdentifyingClusterer::ImportVoiceprintBytes(const std::string& bytes, std::
     if (err) *err = "no voiceprint store";
     return false;
   }
-  if (impl_->store_locked && !vp_.store.empty()) {
+  if (impl_->db.Locked() && !vp_.store.empty()) {
     /* the same rule as SaveVoiceprint: a store this engine cannot open (another
      * user's or PC's, or altered) is never overwritten */
-    if (err) *err = "the voiceprint store could not be opened (" + impl_->store_error + "); not overwriting it";
+    if (err) *err = impl_->db.WriteRefusal();
     return false;
   }
   oed::Store loaded;
@@ -731,33 +767,29 @@ bool IdentifyingClusterer::ImportVoiceprintBytes(const std::string& bytes, std::
     for (const auto& profile : store.Profiles()) ids.insert(profile.id);
     return ids;
   };
+  const std::set<std::string> old_ids = ids_of(impl_->store());
+  const std::set<std::string> new_ids = ids_of(loaded);
+  const bool was_locked = impl_->db.Locked();
+  const std::string lock_error = impl_->db.LockError();
+  oed::Store previous = impl_->store();
+  impl_->db.Replace(std::move(loaded));
   /* Drop prototypes that belonged to a store we are leaving, unless this
    * session already used them (those pieces keep their name). */
-  auto drop = [&](const std::set<std::string>& ids) {
-    prototypes_.erase(std::remove_if(prototypes_.begin(), prototypes_.end(),
-                                     [&](const Prototype& p) {
-                                       return ids.count(p.spk_id) && !enrolled_uses_.count(p.spk_id);
-                                     }),
-                      prototypes_.end());
-  };
-  const std::set<std::string> old_ids = ids_of(impl_->store);
-  const std::set<std::string> new_ids = ids_of(loaded);
-  const bool was_locked = impl_->store_locked;
-  oed::Store previous = std::move(impl_->store);
-  impl_->store = std::move(loaded);
-  impl_->store_locked = false;
   std::set<std::string> gone;
   std::set_difference(old_ids.begin(), old_ids.end(), new_ids.begin(), new_ids.end(),
                       std::inserter(gone, gone.end()));
-  drop(gone);
+  ForgetSeeded(gone);
   SeedEnrolled();
-  if (vp_.store.empty() || SaveSecureStore(vp_.store, SecureOpts(vp_), impl_->store, err)) return true;
-  impl_->store = std::move(previous);
-  impl_->store_locked = was_locked;
+  if (vp_.store.empty() || impl_->db.Save("", err)) {
+    impl_->saved_rev = impl_->store().Revision();
+    return true;
+  }
+  impl_->db.Replace(std::move(previous));
+  impl_->db.SetLocked(was_locked, lock_error);
   std::set<std::string> added;
   std::set_difference(new_ids.begin(), new_ids.end(), old_ids.begin(), old_ids.end(),
                       std::inserter(added, added.end()));
-  drop(added);
+  ForgetSeeded(added);
   SeedEnrolled();
   return false;
 }
@@ -767,19 +799,25 @@ bool IdentifyingClusterer::DeleteVoiceprint(const std::string& speaker_id, std::
     if (err) *err = "no voiceprint store";
     return false;
   }
-  if (!impl_->store.Delete(speaker_id)) {
+  SyncStore(); /* another holder's change is not undone by this write */
+  if (!impl_->store().Find(speaker_id)) {
     if (err) *err = "no enrolled speaker " + speaker_id;
     return false;
   }
-  /* the seeded prototype carried its centroid: drop it unless this session
-   * already used the speaker (those pieces keep their name) */
-  prototypes_.erase(std::remove_if(prototypes_.begin(), prototypes_.end(),
-                                   [&](const Prototype& p) {
-                                     return p.spk_id == speaker_id && !enrolled_uses_.count(speaker_id);
-                                   }),
-                    prototypes_.end());
-  if (vp_.store.empty()) return true; /* nothing on disk */
-  return SaveVoiceprint("", err);     /* erase it from the file now */
+  if (vp_.store.empty() || impl_->db.Locked()) {
+    impl_->store().Delete(speaker_id); /* nothing on disk (or a file we may not touch) */
+  } else if (!impl_->db.Commit([&](oed::Store& st, std::string*) { return st.Delete(speaker_id); }, err)) {
+    return false; /* not written: still enrolled */
+  } else {
+    impl_->saved_rev = impl_->store().Revision();
+  }
+  ForgetSeeded({speaker_id});
+  if (impl_->db.Locked() && !vp_.store.empty()) {
+    /* as before: removed from this session, the file is left as it is */
+    if (err) *err = impl_->db.WriteRefusal();
+    return false;
+  }
+  return true;
 }
 
 int32_t IdentifyingClusterer::EnrollSpeaker(const float* samples, int32_t n,
@@ -791,81 +829,29 @@ int32_t IdentifyingClusterer::EnrollSpeaker(const float* samples, int32_t n,
     return -1;
   }
   const int32_t sr = opt_.sample_rate > 0 ? opt_.sample_rate : 16000;
-  const int32_t hop = std::max(1, sr / 100); /* 10 ms */
-  const int32_t n_frames = n / hop;
-  if (n_frames <= 0) {
-    if (err) *err = "speech too short to enroll";
-    return -1;
-  }
-  std::vector<float> rms(static_cast<size_t>(n_frames));
-  float peak = 0.f;
-  for (int32_t f = 0; f < n_frames; ++f) {
-    double acc = 0.0;
-    const float* p = samples + static_cast<int64_t>(f) * hop;
-    for (int32_t i = 0; i < hop; ++i)
-      acc += static_cast<double>(p[i]) * p[i];
-    const float v = static_cast<float>(std::sqrt(acc / hop));
-    rms[static_cast<size_t>(f)] = v;
-    if (v > peak) peak = v;
-  }
-  const float thr = peak * std::pow(10.f, -30.f / 20.f);
-  std::vector<float> speech;
-  speech.reserve(static_cast<size_t>(n));
-  for (int32_t f = 0; f < n_frames; ++f) {
-    if (rms[static_cast<size_t>(f)] < thr) continue;
-    const float* p = samples + static_cast<int64_t>(f) * hop;
-    speech.insert(speech.end(), p, p + hop);
-  }
-  const int32_t min_win = std::max(sr / 2, 1); /* 0.5 s */
-  const int32_t win = sr * 3;                  /* 3 s */
-  if (static_cast<int32_t>(speech.size()) < min_win) {
-    if (err) *err = "speech too short to enroll";
-    return -1;
-  }
-  int32_t added = 0;
-  int32_t off = 0;
-  const int32_t total = static_cast<int32_t>(speech.size());
-  while (off + min_win <= total) {
-    int32_t take = std::min(win, total - off);
-    const int32_t rest = total - off - take;
-    if (rest > 0 && rest < min_win) take += rest;
-    const std::vector<float> emb = Embed(speech.data() + off, take);
-    off += take;
-    if (emb.empty() || !AnyNonZero(emb)) continue;
-    const double dur = static_cast<double>(take) / static_cast<double>(sr);
-    impl_->store.AddUserSample(speaker_id, ToDouble(emb), dur, "enroll", 1.0,
-                               "default", display_name, "bench-enroll");
-    ++added;
-  }
-  if (added <= 0) {
-    if (err) *err = "no usable embeddings";
-    return -1;
+  const std::vector<EnrollWindow> wins =
+      EnrollWindows(samples, n, sr, [this](const float* p, int32_t k) { return Embed(p, k); }, err);
+  if (wins.empty()) return -1;
+  SyncStore();
+  auto add = [&](oed::Store& st, std::string*) {
+    for (const auto& w : wins)
+      st.AddUserSample(speaker_id, ToDouble(w.emb), w.seconds, "enroll", 1.0, "default", display_name,
+                       "bench-enroll");
+    return true;
+  };
+  if (vp_.store.empty() || impl_->db.Locked()) {
+    add(impl_->store(), nullptr); /* this session only (no file, or one we may not touch) */
+  } else if (!impl_->db.Commit(add, err)) {
+    return -1; /* not written: not enrolled */
+  } else {
+    impl_->saved_rev = impl_->store().Revision();
   }
   SeedEnrolled();
-  return added;
+  return static_cast<int32_t>(wins.size());
 }
 
 std::string IdentifyingClusterer::ProfilesJson() const {
-  if (!impl_) return "[]";
-  std::string js = "[";
-  bool first = true;
-  for (const auto& p : impl_->store.Profiles()) {
-    int samples = 0;
-    double sec = 0.0;
-    for (const auto& s : p.samples) {
-      if (s.state != oed::SampleState::kActive) continue;
-      ++samples;
-      sec += static_cast<double>(s.duration) * static_cast<double>(s.weight);
-    }
-    if (!first) js += ",";
-    first = false;
-    js += "{\"id\":\"" + JsonEscape(p.id) + "\",\"name\":\"" + JsonEscape(p.name) +
-          "\",\"samples\":" + std::to_string(samples) +
-          ",\"seconds\":" + JsonNum(sec) + ",\"status\":\"" +
-          (p.active ? "active" : "inactive") + "\"}";
-  }
-  js += "]";
-  return js;
+  return impl_ ? impl_->db.ProfilesJson() : "[]";
 }
 
 }  // namespace sherpa_embed_asr
@@ -938,7 +924,7 @@ bool IdentifyingClusterer::LoadExtra(const std::string& extra, bool apply, std::
   infos_ = std::move(infos);
   last_promote_ = last_promote;
   if (impl_) {
-    impl_->session = std::make_unique<oed::LabelingSession>(&impl_->store, impl_->cfg);
+    impl_->session = std::make_unique<oed::LabelingSession>(&impl_->store(), impl_->cfg);
     try {
       for (const auto& h : history_)
         if (!h.emb.empty()) impl_->session->Observe(ToFloat(h.emb), h.t0, h.t1);

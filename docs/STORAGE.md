@@ -49,7 +49,7 @@ magic[8] | key source u8 | cipher u8 (1 = AES-256-GCM) | 0 u16 | wrap_len u32 | 
 |---|---|---|
 | 設定パック `SEASET01` | **声紋を含むときだけ**封印（この PC・この利用者）。含まなければ平文（持ち運べる） | パスフレーズ → どこでも開ける封印。`ASR_STORE_SEAL` → 声紋が無くても封印。`ASR_STORE_PLAIN` → 声紋があっても平文（ホストが自分で暗号化する場合） |
 | 保存セッション `SEASES01` | **常に封印**（書き起こし・声の特徴・音声を含む） | パスフレーズ → どこでも開ける。`ASR_STORE_PLAIN` → 平文 |
-| 声紋 DB `SEAVPE01` | `voiceprint_encrypt=1`（既定）で封印 | docs/VOICEPRINT_ENCRYPTION.md |
+| 声紋 DB `SEAVPE01` | `voiceprint_encrypt=1`（既定）で封印 | docs/VOICEPRINT_ENCRYPTION.md。エンジン無しで 1 人ずつ登録・削除するのは docs/VOICEPRINT_DB.md |
 | ホストのファイル `SEAFIL01`（`asr_file_seal`） | 常に封印（端末鍵またはパスフレーズ） | ベンチアプリの保存した文字起こし・その音声がこれを使う |
 
 以前は設定パックの声紋が**平文 OEDSTOR2**のまま入っていた（生体情報が本人権限だけで守られていた）。今は既定で封印。

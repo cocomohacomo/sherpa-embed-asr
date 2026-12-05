@@ -31,6 +31,7 @@ from .live import LiveTranscriber
 from .recorder import AudioRecorder
 from .session import PushResult, SessionStatus, StreamingSession
 from .textpost import TermDictionary, punctuate_rule
+from .voiceprint_db import VoiceprintDb
 from .transcript import TranscriptStore
 
 __version__ = "0.20.0"  # = the library (CMakeLists.txt, pyproject.toml)
@@ -77,5 +78,6 @@ __all__ = [
     "punctuate_rule",
     "PushResult",
     "SessionStatus",
+    "VoiceprintDb",
     "__version__",
 ]

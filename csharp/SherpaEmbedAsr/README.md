@@ -28,6 +28,8 @@ the Release output dir on `PATH`.
 | `asr_config_init_low_mem` | `AsrEngineOptions.CreateLowMem()` |
 | `asr_polish_request` | `RequestPolish`（0.20.0 で退役: 常に失敗。外部 LLM は `llm_context`） |
 | `asr_engine_export_settings` / `asr_engine_import_settings` | `ExportSettings` / `ImportSettings`（設定パック SEASET01） |
+| `asr_engine_enroll_speaker` / `voiceprint_delete` / `voiceprint_reload` | `EnrollSpeaker` / `DeleteVoiceprint` / `ReloadVoiceprints` |
+| `asr_voiceprint_db_*`（エンジン無しの声紋 DB） | `VoiceprintDb`（`List` / `Get` / `Enroll` / `EnrollFile` / `Delete` / `RemoveSample` / `Rename` / `SetActive`。docs/VOICEPRINT_DB.md） |
 
 The provider is `cpu` (the only product provider; OpenVINO is not on the product path).
 Use `--low-mem` / `CreateLowMem()` on ~3.8 GB laptops (`num_threads_asr=1`).

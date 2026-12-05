@@ -295,6 +295,56 @@ internal static class NativeMethods
         AsrEngineHandle engine,
         [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId);
 
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_engine_voiceprint_reload(AsrEngineHandle engine);
+
+    // voiceprint store alone (docs/VOICEPRINT_DB.md)
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr asr_voiceprint_db_open([MarshalAs(UnmanagedType.LPUTF8Str)] string? options);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void asr_voiceprint_db_close(IntPtr db);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr asr_voiceprint_db_last_error(IntPtr db);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_voiceprint_db_status(IntPtr db);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_voiceprint_db_path(IntPtr db, byte[]? out_, int outLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_voiceprint_db_reload(IntPtr db);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_voiceprint_db_list(IntPtr db, byte[]? out_, int outLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_voiceprint_db_get(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId, byte[]? out_, int outLen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_voiceprint_db_enroll(IntPtr db, float[] samples, long numSamples, int sampleRate,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId, [MarshalAs(UnmanagedType.LPUTF8Str)] string? displayName);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_voiceprint_db_enroll_file(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId, [MarshalAs(UnmanagedType.LPUTF8Str)] string? displayName);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_voiceprint_db_delete(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_voiceprint_db_remove_sample(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string sampleId);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_voiceprint_db_rename(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId,
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string displayName);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_voiceprint_db_set_active(IntPtr db, [MarshalAs(UnmanagedType.LPUTF8Str)] string speakerId, int active);
+
     /// <summary>SEASET01 settings pack (docs/SETTINGS_PACK.md); flags 0 = all.</summary>
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_export_settings(

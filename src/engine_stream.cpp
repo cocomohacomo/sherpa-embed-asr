@@ -575,6 +575,10 @@ bool Engine::Reset() {
   Drain(); /* python reset: drain, or replace a failed back-end */
   queue_.ClearError();
   auto lock = WorkLock();
+  if (diarizer_) { /* the next stream sees what was enrolled / deleted meanwhile (asr_voiceprint_db_*) */
+    std::string verr;
+    diarizer_->ReloadVoiceprint(&verr);
+  }
   /* the next stream starts after this one on the session axis (A3) */
   if (stream_open_) {
     session_end_ = std::max(session_end_, time_offset_ + static_cast<double>(impl_->Ch(0).vad_fed) / kSampleRate);

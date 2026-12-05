@@ -1,0 +1,110 @@
+/**
+ * @file voiceprint_db.hpp
+ * @brief The voiceprint store on disk (docs/VOICEPRINT_DB.md). Internal.
+ *
+ * One class for every holder of the store: the engine's IdentifyingClusterer
+ * and the stand-alone handle of the C ABI (asr_voiceprint_db_*). It keeps
+ *   - the store (oed::Store, OEDSTOR2) and the file it came from,
+ *   - the encryption options (secure_store.hpp),
+ *   - "locked": the file exists but could not be opened (another user / key,
+ *     altered). A locked file is never overwritten.
+ *   - the file's stamp at the last load / save, so a change written by another
+ *     holder (another handle, the engine, another process) is read back before
+ *     this one writes: one person's edit never erases another's.
+ * Each change to a person is written at once (Commit): on a failed write the
+ * store goes back to what it was.
+ */
+#ifndef SHERPA_EMBED_ASR_VOICEPRINT_DB_HPP_
+#define SHERPA_EMBED_ASR_VOICEPRINT_DB_HPP_
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "oed/store.hpp"
+#include "secure_store.hpp"
+
+namespace sherpa_embed_asr {
+
+/* What happened on Open / Refresh (for warnings). */
+struct VoiceprintOpenNote {
+  bool loaded = false;          /* the file was there and read */
+  bool encrypted_plain = false; /* an older plaintext store was re-saved encrypted */
+  std::string warning;          /* set when something went wrong (locked, re-save failed) */
+};
+
+class VoiceprintDb {
+ public:
+  explicit VoiceprintDb(std::string model_key = "campplus", std::string model_id = "campplus");
+
+  /* Read the store at path ("" = in memory only). A missing file is an
+   * empty store (written on the first change). A store that cannot be opened
+   * leaves this one empty and locked. */
+  void Open(const std::string& path, const SecureStoreOptions& opt, VoiceprintOpenNote* note);
+
+  const std::string& Path() const { return path_; }
+  bool Locked() const { return locked_; }
+  const std::string& LockError() const { return lock_error_; }
+  /* the reason a write is refused ("" = writable) */
+  std::string WriteRefusal() const;
+
+  oed::Store& Store() { return store_; }
+  const oed::Store& Store() const { return store_; }
+
+  /* Replace the whole store (settings pack import) and unlock. */
+  void Replace(oed::Store store);
+  void SetLocked(bool locked, const std::string& why);
+
+  /* Write to Path() (dest "" ) or to another file. Refuses to overwrite a
+   * locked Path(). */
+  bool Save(const std::string& dest, std::string* err);
+
+  /* Read the file again when another holder changed it since this one last
+   * read or wrote it. Returns true when the store was replaced. A file that
+   * can no longer be opened locks this holder (it keeps what it had). */
+  bool Refresh(std::string* err);
+
+  /* Apply change to the store and write it (when there is a file). On a
+   * failed change or write the store is restored. No file: in memory only. */
+  bool Commit(const std::function<bool(oed::Store&, std::string*)>& change, std::string* err);
+
+  /* [{"id","name","samples","seconds","status"}] — active samples only */
+  std::string ProfilesJson() const;
+  /* one person with every sample, or "" when there is none:
+   * {"id","name","active","status","samples","seconds","sample_list":[
+   *   {"id","source","condition","seconds","weight","state"}]} */
+  std::string ProfileJson(const std::string& id) const;
+
+ private:
+  std::string Stamp() const;
+
+  oed::Store store_;
+  std::string model_key_, model_id_;
+  std::string path_;
+  SecureStoreOptions opt_;
+  bool locked_ = false;
+  std::string lock_error_;
+  std::string stamp_; /* "" = no file at the last load / save */
+};
+
+/* One enrollment window: an embedding and its speech seconds. */
+struct EnrollWindow {
+  std::vector<float> emb;
+  double seconds = 0.0;
+};
+
+/* Pre-enrollment audio → embeddings: frames 30 dB under the peak are dropped
+ * (10 ms frames), the rest is cut into 3 s windows (the last one takes a
+ * remainder under 0.5 s; at least 0.5 s of speech). Windows whose embedding
+ * is empty or all zero are skipped. Empty + *err when nothing is usable. */
+std::vector<EnrollWindow> EnrollWindows(const float* samples, int32_t n, int32_t sample_rate,
+                                        const std::function<std::vector<float>(const float*, int32_t)>& embed,
+                                        std::string* err);
+
+/* Mono float PCM from src_rate to dst_rate (linear interpolation). */
+std::vector<float> ResampleLinear(const float* samples, int64_t n, int32_t src_rate, int32_t dst_rate);
+
+}  // namespace sherpa_embed_asr
+
+#endif /* SHERPA_EMBED_ASR_VOICEPRINT_DB_HPP_ */
