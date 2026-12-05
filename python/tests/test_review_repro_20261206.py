@@ -8,7 +8,6 @@ import weakref
 from pathlib import Path
 from unittest import mock
 
-import numpy as np
 
 from sherpa_embed_asr import native_abi
 from sherpa_embed_asr.api import to_float32
