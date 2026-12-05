@@ -109,11 +109,11 @@ The source inspection verifies that failure to acquire the migration lock or re-
 
 The new test file is included in the normal `python -m unittest discover -s python/tests -v` command in both smoke and nightly workflows.
 
-At the time of this report:
-- Smoke #584 failed before Python unittest discovery because `src/engine_decode.cpp` references missing `LangModel::rec` members at four locations.
-- Smoke #585 and #586 were still running / not yet confirmed at the last status check.
-- Nightly #173 had the models job in progress; TSan and ASan were cancelled.
-- Nightly #174 was pending.
+Latest CI status checked after the report/test commits:
+- Smoke #584, #585 and #586: failed at the no-sherpa ABI-shell build before Python unittest discovery. The log confirms the same four `LangModel::rec` missing-member errors in `src/engine_decode.cpp`.
+- Smoke #587, #588 and #589: in progress at the latest status check; no completed unittest result was available. #589 corresponds to the report commit.
+- Nightly #173, #174, #175 and #176: cancelled during the run (ASan/TSan/models were cancelled or did not finish).
+- Nightly #177: in progress; models, ASan and TSan jobs had started, but no unittest completion was available.
 
 Therefore the C++ harnesses and Python source-guided tests are committed but **not yet CI-PASS**. Do not treat an upstream build failure as a test failure for these cases. Once a build reaches unittest discovery, individual test output must be inspected; compiler errors in the standalone harness itself must be fixed before interpreting its behavior.
 
