@@ -8,6 +8,7 @@ from __future__ import annotations
 import threading
 import unittest
 from collections import deque
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -19,12 +20,13 @@ class FakeEngine:
         self._handle = object()
         self.fail_flush = fail_flush
         self.pushed: list[np.ndarray] = []
+        self._lib = SimpleNamespace(asr_engine_stats_json=object())
 
     def push_pcm(self, pcm: np.ndarray) -> None:
         self.pushed.append(np.asarray(pcm).copy())
 
-    def stats(self) -> dict:
-        return {"stream_offset_sec": 0.0}
+    def _read_text(self, _function) -> str:
+        return '{"stream_offset_sec":0.0}'
 
     def flush(self) -> None:
         if self.fail_flush:
