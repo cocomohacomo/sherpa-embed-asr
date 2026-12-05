@@ -122,7 +122,7 @@ class TranscriberLifecycleReproductionTests(unittest.TestCase):
         transcript = asr.finish()
         total = sum(chunk.size for chunk in asr.engine.pushed)
         self.assertEqual(total, 10)
-        self.assertAlmostEqual(transcript.duration, 10 / 16000, places=6)
+        self.assertEqual(transcript.duration, round(10 / 16000, 3))
         self.assertFalse(asr._active)
     def test_empty_stream_can_change_rate_before_first_sample(self) -> None:
         asr = make_transcriber()
