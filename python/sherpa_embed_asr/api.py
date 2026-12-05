@@ -200,7 +200,18 @@ def load_audio(source: Source, sample_rate: Optional[int] = None) -> np.ndarray:
 
         pcm, sr = read_audio(source)
     else:
-        pcm, sr = to_float32(source), int(sample_rate or SAMPLE_RATE)
+        pcm = to_float32(source)
+        if sample_rate is None:
+            sr = SAMPLE_RATE
+        else:
+            if isinstance(sample_rate, bool):
+                raise ValueError(f"invalid sample_rate {sample_rate!r}; expected a positive integer")
+            try:
+                sr = int(sample_rate)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"invalid sample_rate {sample_rate!r}; expected a positive integer") from exc
+            if sr != sample_rate or sr <= 0:
+                raise ValueError(f"invalid sample_rate {sample_rate!r}; expected a positive integer")
     if sr == SAMPLE_RATE:
         return pcm
     resampler = Resampler(sr)
@@ -378,7 +389,9 @@ class Transcriber:
                 raise ValueError(f"invalid sample_rate {sample_rate!r}; expected a positive integer") from exc
             if rate != sample_rate or rate <= 0:
                 raise ValueError(f"invalid sample_rate {sample_rate!r}; expected a positive integer")
-        if self._active and self._resampler is not None and self._samples and self._resampler.src_rate != rate:
+        if (self._active and self._resampler is not None
+                and (self._samples or self._pcm_byte_remainder)
+                and self._resampler.src_rate != rate):
             raise ValueError(f"sample_rate changed within a stream ({self._resampler.src_rate} -> {rate})")
         if not self._active:
             self._begin()
