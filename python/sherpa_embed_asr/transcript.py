@@ -97,6 +97,25 @@ class TranscriptStore:
                     backchannel=bool(ev.get("backchannel")),
                 )
             )
+        elif t in ("normalized", "correction"):
+            # Normalization/correction events arrive after the final event.
+            # Replace the matching segment text while retaining its original
+            # timing, speaker assignment and character timestamps.
+            if t == "correction" and not ev.get("applied"):
+                return
+            text = (ev.get("text") or "").strip()
+            if not text:
+                return
+            t0 = float(ev.get("speech_t0", ev.get("t0_unix", ev.get("t0", 0.0))))
+            t1 = float(ev.get("speech_t1", ev.get("t1_unix", ev.get("t1", 0.0))))
+            best = None
+            best_overlap = 0.0
+            for seg in self.segments:
+                overlap = min(seg.end, t1) - max(seg.start, t0)
+                if overlap > best_overlap:
+                    best, best_overlap = seg, overlap
+            if best is not None:
+                best.text = text
         elif t == "speaker_relabel":
             self.relabel = list(ev.get("segments") or [])
 
