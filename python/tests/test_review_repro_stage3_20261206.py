@@ -1,0 +1,85 @@
+"""Stage-3 lifecycle characterization tests for the 2026-12-06 review.
+
+These tests instantiate Transcriber without loading a native engine and inject
+a small fake engine. They assert current wrapper state transitions only.
+"""
+from __future__ import annotations
+
+import threading
+import unittest
+from collections import deque
+
+import numpy as np
+
+from sherpa_embed_asr.api import Transcriber
+
+
+class FakeEngine:
+    def __init__(self, *, fail_flush: bool = False) -> None:
+        self._handle = object()
+        self.fail_flush = fail_flush
+        self.pushed: list[np.ndarray] = []
+
+    def push_pcm(self, pcm: np.ndarray) -> None:
+        self.pushed.append(np.asarray(pcm).copy())
+
+    def stats(self) -> dict:
+        return {"stream_offset_sec": 0.0}
+
+    def flush(self) -> None:
+        if self.fail_flush:
+            raise RuntimeError("injected flush failure")
+
+    def close(self) -> None:
+        self._handle = None
+
+
+def make_transcriber(*, fail_flush: bool = False) -> Transcriber:
+    # Bypass __init__: these tests target the Python wrapper state machine,
+    # not model discovery, native library loading, or ASR inference.
+    asr = Transcriber.__new__(Transcriber)
+    asr.engine = FakeEngine(fail_flush=fail_flush)
+    asr._lock = threading.RLock()
+    asr._queue = deque()
+    asr._finals = {}
+    asr._final_text = []
+    asr._resampler = None
+    asr._active = False
+    asr._queueing = True
+    asr._base = 0.0
+    asr._samples = 0
+    asr.on_event = None
+    asr.raw_events = False
+    return asr
+
+
+class TranscriberLifecycleReproductionTests(unittest.TestCase):
+    def test_invalid_sample_rate_leaves_stream_active(self) -> None:
+        asr = make_transcriber()
+        with self.assertRaises(ValueError):
+            asr.feed(np.array([0.1], dtype=np.float32), sample_rate=-1)
+        self.assertTrue(asr._active)
+        self.assertIsNone(asr._resampler)
+
+    def test_zero_sample_rate_is_silently_treated_as_default(self) -> None:
+        asr = make_transcriber()
+        asr.feed(np.array([0.1], dtype=np.float32), sample_rate=0)
+        self.assertEqual(asr._resampler.src_rate, 16000)
+        self.assertEqual(len(asr.engine.pushed), 1)
+
+    def test_finish_failure_leaves_stream_active(self) -> None:
+        asr = make_transcriber(fail_flush=True)
+        with self.assertRaisesRegex(RuntimeError, "injected flush failure"):
+            asr.finish()
+        self.assertTrue(asr._active)
+
+    def test_close_does_not_clear_wrapper_active_state(self) -> None:
+        asr = make_transcriber()
+        asr._begin()
+        asr.close()
+        self.assertIsNone(asr.engine._handle)
+        self.assertTrue(asr._active)
+
+
+if __name__ == "__main__":
+    unittest.main()
