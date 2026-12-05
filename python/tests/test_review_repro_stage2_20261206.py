@@ -24,9 +24,7 @@ class ResamplerBoundaryReproductionTests(unittest.TestCase):
         sizes = (1, 2, 17, 100, 333, 4347)
         actual = np.concatenate([
             chunked(pcm[offset:offset + size])
-            for offset, size in zip(
-                np.cumsum((0,) + sizes[:-1]), sizes, strict=True
-            )
+            for offset, size in zip(np.cumsum((0,) + sizes[:-1]), sizes)
         ])
 
         self.assertEqual(actual.shape, expected.shape)
