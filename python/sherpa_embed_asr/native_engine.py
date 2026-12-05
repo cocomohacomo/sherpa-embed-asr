@@ -164,6 +164,9 @@ class _NativeVoiceprintDiarizer(_NativeDiarizer):
     def delete_profile(self, speaker_id: str) -> None:
         self._owner.delete_voiceprint(speaker_id)
 
+    def reload_store(self) -> None:
+        self._owner.reload_voiceprints()
+
     def enroll(
         self,
         store: Any,
@@ -836,6 +839,16 @@ class NativeStreamingAsr:
             raise RuntimeError("asr_engine_voiceprint_delete: the native library is too old")
         self._check(self._lib.asr_engine_voiceprint_delete(self._handle, str(speaker_id).encode("utf-8")),
                     "voiceprint_delete")
+
+    def reload_voiceprints(self) -> None:
+        """Read ``voiceprint_store`` again (changed through :class:`VoiceprintDb`
+        or another process; reset / reset_diarization also do this)."""
+        if self._handle is None:
+            raise RuntimeError("engine is closed")
+        if getattr(self._lib, "asr_engine_voiceprint_reload", None) is None:
+            raise RuntimeError("asr_engine_voiceprint_reload: the native library is too old")
+        with self._lock:
+            self._check(self._lib.asr_engine_voiceprint_reload(self._handle), "voiceprint_reload")
 
     # ---- storage (docs/STORAGE.md) -------------------------------------
     # A relative path is under the user data folder (option user_dir, env

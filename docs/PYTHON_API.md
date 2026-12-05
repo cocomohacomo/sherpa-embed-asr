@@ -119,6 +119,9 @@ Other methods:
 - `stats()`: engine counters, including `input_repaired` (see below).
 - `engine`: the underlying `NativeStreamingAsr`, for voiceprints, homophone choices, user edits and so on.
 
+Voiceprints without an engine: `sherpa_embed_asr.VoiceprintDb` (enroll / rename / delete one person,
+each written at once, encrypted, in the user folder; docs/VOICEPRINT_DB.md).
+
 ## Errors and robustness
 
 - If the models or the library are missing, `ModelNotReadyError` is raised with the cause.

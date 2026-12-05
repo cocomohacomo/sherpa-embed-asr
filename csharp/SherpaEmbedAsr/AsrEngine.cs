@@ -406,6 +406,17 @@ public sealed class AsrEngine : IDisposable
         }
     }
 
+    /// <summary>Read voiceprint_store again (changed through <see cref="VoiceprintDb"/> or another
+    /// process). Reset / ResetDiarization do this as well.</summary>
+    public void ReloadVoiceprints()
+    {
+        ThrowIfDisposed();
+        if (NativeMethods.asr_engine_voiceprint_reload(_handle) != 0)
+        {
+            throw Failure("asr_engine_voiceprint_reload");
+        }
+    }
+
     /// <summary>Erase one enrolled speaker from the (encrypted) voiceprint store at once.</summary>
     public void DeleteVoiceprint(string speakerId)
     {

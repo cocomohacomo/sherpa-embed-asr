@@ -66,6 +66,7 @@ asr_engine_unlabel_speaker
 asr_engine_voiceprint_available
 asr_engine_voiceprint_delete
 asr_engine_voiceprint_profiles
+asr_engine_voiceprint_reload
 asr_engine_voiceprint_save
 asr_engine_voiceprint_suggest
 asr_error_name
@@ -88,3 +89,17 @@ asr_text_pending
 asr_text_reset
 asr_user_dir
 asr_version
+asr_voiceprint_db_close
+asr_voiceprint_db_delete
+asr_voiceprint_db_enroll
+asr_voiceprint_db_enroll_file
+asr_voiceprint_db_get
+asr_voiceprint_db_last_error
+asr_voiceprint_db_list
+asr_voiceprint_db_open
+asr_voiceprint_db_path
+asr_voiceprint_db_reload
+asr_voiceprint_db_remove_sample
+asr_voiceprint_db_rename
+asr_voiceprint_db_set_active
+asr_voiceprint_db_status

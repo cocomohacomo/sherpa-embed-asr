@@ -540,25 +540,90 @@ ASR_API int asr_engine_edit_final(AsrEngine* engine, double t0, double t1, const
 ASR_API int asr_engine_voiceprint_suggest(AsrEngine* engine, int32_t k,
                                           char* out, int32_t out_len);
 /** Persist the voiceprint store, encrypted (docs/VOICEPRINT_ENCRYPTION.md).
- *  path NULL/"" uses voiceprint_store / OED_PROFILES. */
+ *  path NULL/"" uses voiceprint_store. With voiceprint_store set, enroll,
+ *  delete and a user's label / reject / unlabel are already written at once;
+ *  this is for a copy elsewhere, or a retry after a failed write. */
 ASR_API int asr_engine_voiceprint_save(AsrEngine* engine, const char* path);
 /** Erase one enrolled speaker (all its samples) from the store and rewrite
  *  the store file at once. Pieces this session already named keep the name.
  *  0, or -1 (last_error: unknown id, diarization off, store not writable). */
 ASR_API int asr_engine_voiceprint_delete(AsrEngine* engine, const char* speaker_id);
+/** Read voiceprint_store again now (changed through asr_voiceprint_db_* or
+ *  another process). The engine also does this by itself on
+ *  asr_engine_reset / asr_engine_reset_diarization and before each of its
+ *  own changes to the store. 0, or -1 (last_error:
+ *  diarization / voiceprints off, the store cannot be opened). */
+ASR_API int asr_engine_voiceprint_reload(AsrEngine* engine);
 /** JSON array of {id,name,samples,seconds,status}. */
 ASR_API int asr_engine_voiceprint_profiles(const AsrEngine* engine, char* out,
                                            int32_t out_len);
 /**
  * Pre-enroll from mono PCM (engine sample rate, typically 16 kHz).
- * Energy-trims and cuts 2–6 s windows into the OEDSTOR2 store.
- * Returns the number of samples added, or -1 (last_error).
- * display_name may be NULL.
+ * Energy-trims and cuts 3 s windows into the OEDSTOR2 store; with
+ * voiceprint_store set the store file is written at once (nothing is
+ * enrolled when that write fails). Returns the number of samples added, or
+ * -1 (last_error). display_name may be NULL.
  */
 ASR_API int asr_engine_enroll_speaker(AsrEngine* engine, const float* samples,
                                       int32_t num_samples,
                                       const char* speaker_id,
                                       const char* display_name);
+
+/*
+ * The voiceprint store alone, without an engine (docs/VOICEPRINT_DB.md): the
+ * library keeps the voiceprints, the host only names people. One person at a
+ * time is enrolled, renamed, switched off or deleted; each change is written
+ * at once, encrypted (docs/VOICEPRINT_ENCRYPTION.md), and a change another
+ * holder made (another handle, an engine, another process) is read back
+ * before it, so it is not undone. An engine with the same voiceprint_store
+ * sees the change on its next asr_engine_reset / _reset_diarization or
+ * asr_engine_voiceprint_reload.
+ *
+ * options: the engine's names, "k=v;k=v" (NULL = defaults):
+ *   voiceprint_store    the file; relative = under the user folder
+ *                       (asr_user_dir). Default "voiceprints.oed".
+ *   user_dir, voiceprint_encrypt, voiceprint_key_file  as the engine
+ *   root, embedding_model, embed_backend, trunk_model, head_model
+ *                       the speaker model for enroll (the engine's; loaded
+ *                       on the first enroll). Use the engine's model: a store
+ *                       enrolled with another model does not match.
+ * open returns NULL only when out of memory. A store file that exists but
+ * cannot be opened (another user / PC, a missing key, altered) is shown empty
+ * and is never overwritten: asr_voiceprint_db_status says
+ * ASR_ERR_ACCESS_DENIED and every change is refused.
+ *
+ * Return values: ASR_OK / a count / a JSON length (>= 0), or an AsrErrorCode
+ * (< 0) with the reason in asr_voiceprint_db_last_error. JSON results use the
+ * buffer rules of asr_engine_stats_json.
+ *  list:   [{"id","name","samples","seconds","status":"active"|"inactive"}]
+ *  get:    {"id","name","samples","seconds","status","active",
+ *           "sample_list":[{"id","source","condition","seconds","weight",
+ *                           "state":"active"|"pending"|"excluded"|"negative"}]}
+ *          ASR_ERR_NOT_FOUND when there is no such person
+ *  enroll: mono float PCM at sample_rate (resampled to 16 kHz); adds to the
+ *          person (created on first use). Returns the samples added.
+ *          ASR_ERR_NOT_READY: the speaker model is not there.
+ *  enroll_file: an audio file (asr_audio_decode_file formats), mixed to mono
+ *  delete: the person and every sample. remove_sample: one sample (the last
+ *          one takes the person with it). rename / set_active: the person.
+ */
+typedef struct AsrVoiceprintDb AsrVoiceprintDb;
+ASR_API AsrVoiceprintDb* asr_voiceprint_db_open(const char* options);
+ASR_API void asr_voiceprint_db_close(AsrVoiceprintDb* db);
+ASR_API const char* asr_voiceprint_db_last_error(const AsrVoiceprintDb* db);
+ASR_API int asr_voiceprint_db_status(AsrVoiceprintDb* db);
+ASR_API int asr_voiceprint_db_path(const AsrVoiceprintDb* db, char* out, int32_t out_len);
+ASR_API int asr_voiceprint_db_reload(AsrVoiceprintDb* db);
+ASR_API int asr_voiceprint_db_list(AsrVoiceprintDb* db, char* out, int32_t out_len);
+ASR_API int asr_voiceprint_db_get(AsrVoiceprintDb* db, const char* speaker_id, char* out, int32_t out_len);
+ASR_API int asr_voiceprint_db_enroll(AsrVoiceprintDb* db, const float* samples, int64_t num_samples,
+                                     int32_t sample_rate, const char* speaker_id, const char* display_name);
+ASR_API int asr_voiceprint_db_enroll_file(AsrVoiceprintDb* db, const char* path, const char* speaker_id,
+                                          const char* display_name);
+ASR_API int asr_voiceprint_db_delete(AsrVoiceprintDb* db, const char* speaker_id);
+ASR_API int asr_voiceprint_db_remove_sample(AsrVoiceprintDb* db, const char* speaker_id, const char* sample_id);
+ASR_API int asr_voiceprint_db_rename(AsrVoiceprintDb* db, const char* speaker_id, const char* display_name);
+ASR_API int asr_voiceprint_db_set_active(AsrVoiceprintDb* db, const char* speaker_id, int32_t active);
 
 /*
  * Same-reading spellings the 正文化 stage was not sure of (docs/HOMOPHONE.md).

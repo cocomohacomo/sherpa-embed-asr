@@ -14,3 +14,6 @@ vendored; sherpa-embed-asr exposes asr_engine_label_speaker and friends.
 Local change (sherpa-embed-asr): Store::LoadBytes / SaveBytes (the same
 OEDSTOR2 bytes in memory) so src/secure_store.cpp can keep the store
 encrypted on disk. The format and the formulae are unchanged.
+Local change (sherpa-embed-asr): Store::Read continues the sample id counter
+after the loaded ids (a sample added after a load got "c1" again, the id of a
+loaded sample, and RemoveSample removed both). The format is unchanged.

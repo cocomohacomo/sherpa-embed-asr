@@ -101,6 +101,9 @@ sherpa-onnx の C API と onnxruntime は配布物の `lib/`（Windows は `bin/
 `OED_PROFILES` / `OED_CALIBRATION` を読んでいたが、利用者の PC に残った変数で生体情報の読み書き先が変わらないよう
 0.20.0 でやめた（ホストが使いたければ自分で読んでオプションに渡す。ベンチアプリはそうしている）。
 
+声紋の登録・削除はエンジン無しの `asr_voiceprint_db_*`（Python `VoiceprintDb`、C# `VoiceprintDb`）で 1 人ずつ行える。
+声紋はライブラリが利用者フォルダに暗号化して持ち、アプリはファイルを扱わない（[VOICEPRINT_DB.md](VOICEPRINT_DB.md)）。
+
 ## ライブラリがすること・しないこと
 
 - 標準出力・標準エラーには書かない（監査ログは `audit_log` を指定したときだけ、本人だけが読める権限で）。

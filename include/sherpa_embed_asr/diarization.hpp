@@ -322,6 +322,12 @@ class OnlineSpeakerClusterer {
     return false;
   }
   virtual std::string ProfilesJson() const { return "[]"; }
+  /** Read the store file again when another holder (asr_voiceprint_db_*,
+   *  another engine or process) changed it. */
+  virtual bool ReloadVoiceprint(std::string* err) {
+    if (err) *err = "voiceprint not enabled";
+    return false;
+  }
   /** Pre-enroll from PCM (energy-trimmed 2–6 s windows). Returns the
    *  number of store samples, or -1. */
   virtual int32_t EnrollSpeaker(const float* /*samples*/, int32_t /*n*/,

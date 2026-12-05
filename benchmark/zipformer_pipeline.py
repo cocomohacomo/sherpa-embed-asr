@@ -1160,6 +1160,33 @@ class ZipformerRealtimePipeline:
         engine = self.streaming_engine
         return None if engine is None else getattr(engine, "diarizer", None)
 
+    def _library_voiceprints(self) -> Any:
+        """The store through the library itself (asr_voiceprint_db_*,
+        docs/VOICEPRINT_DB.md): list / enroll / delete one person while
+        voiceprint identification is off. The C++ engine only (the Python
+        reference engine keeps its own plain file). None when unavailable."""
+        if self.engine_kind != "native":
+            return None
+        try:
+            from sherpa_embed_asr.pipeline import AsrHarnessConfig
+            from sherpa_embed_asr.voiceprint_db import VoiceprintDb
+
+            store = voiceprint_store_for(self._root)
+            store.parent.mkdir(parents=True, exist_ok=True)
+            opts: dict[str, Any] = {}
+            try:  # the speaker model the engine would use (configs/asr_diarization*.json)
+                cfg_path = resolve_harness_config_path(self._root, enable_diarization=True,
+                                                       der_profile=self.der_profile)
+                if cfg_path.is_file():
+                    emb = str(getattr(AsrHarnessConfig.from_json(cfg_path), "embedding_model", "") or "")
+                    if emb:
+                        opts["embedding_model"] = emb
+            except Exception:  # noqa: BLE001 — the library default then
+                pass
+            return VoiceprintDb(store, opts, root=self._root)
+        except Exception:  # noqa: BLE001 — the panel stays up
+            return None
+
     def voiceprint_state(
         self, *, read_engine: bool = True, suggest: bool = True
     ) -> dict[str, Any]:
@@ -1179,6 +1206,16 @@ class ZipformerRealtimePipeline:
             voiceprint_store_for(self._root)
         )
         warning = None if avail["ok"] else avail["reason"]
+        if not identifying and read_engine:
+            db = self._library_voiceprints()  # identification off: the library's store
+            if db is not None:
+                try:
+                    profiles = [dict(r) for r in db.list()]
+                    store_path = db.path
+                except Exception as exc:  # noqa: BLE001 — UI still works
+                    warning = str(exc)
+                finally:
+                    db.close()
         if identifying and read_engine:
             store = getattr(dia, "store", None)
             if store is not None:
@@ -1543,10 +1580,23 @@ class ZipformerRealtimePipeline:
             raise RuntimeError("登録する音声が空です。")
         dia = self._diarizer()
         if dia is None or not hasattr(dia, "reject_segment"):
-            raise RuntimeError(
-                "声紋識別が有効ではありません。"
-                "ヘッダーの「声紋識別」を ON にしてください。"
-            )
+            db = self._library_voiceprints()  # identification off: enroll into the library's store
+            if db is None:
+                raise RuntimeError(
+                    "声紋識別が有効ではありません。"
+                    "ヘッダーの「声紋識別」を ON にしてください。"
+                )
+            try:
+                n = db.enroll(sid, samples, int(sample_rate or 16000), name)
+                saved = db.path
+            except Exception as exc:  # noqa: BLE001 — shown to the user
+                raise RuntimeError(f"声紋を登録できませんでした（{sid}）: {exc}") from exc
+            finally:
+                db.close()
+            state = self.voiceprint_state()
+            state.update(ok=True, enrolled=sid, samples=n,
+                         seconds=round(float(samples.size) / float(sample_rate or 16000), 1), saved=saved)
+            return state
         engine = self.streaming_engine
         native = getattr(engine, "enroll_speaker", None)
         result: dict[str, Any]
@@ -1605,7 +1655,16 @@ class ZipformerRealtimePipeline:
             raise RuntimeError("消す話者を選んでください。")
         dia = self._diarizer()
         delete = getattr(dia, "delete_profile", None)
-        if callable(delete):
+        identifying = dia is not None and hasattr(dia, "reject_segment")
+        db = None if identifying else self._library_voiceprints()
+        if db is not None:  # identification off: the library's store
+            try:
+                db.delete(sid)
+            except Exception as exc:  # noqa: BLE001 — shown to the user
+                raise RuntimeError(f"声紋を消せませんでした（{sid}）: {exc}") from exc
+            finally:
+                db.close()
+        elif callable(delete):
             try:
                 delete(sid)
             except RuntimeError as exc:

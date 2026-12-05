@@ -863,6 +863,23 @@ static void TestSecureStore() {
   fs::remove_all(dir);
 }
 
+static void TestStoreSampleIdsAfterLoad() {
+  /* a sample added after a load never takes a loaded sample's id: removing
+   * one sample (unlabel, asr_voiceprint_db_remove_sample) removes only it */
+  oed::Store st("campplus", "campplus");
+  std::vector<double> emb(8, 0.0);
+  emb[1] = 1.0;
+  const std::string a = st.AddUserSample("p", emb, 3.0, "enroll", 1.0, "default", "P", "");
+  const std::string b = st.AddUserSample("p", emb, 3.0, "enroll", 1.0, "default", "P", "");
+  oed::Store back;
+  std::string err;
+  CHECK(back.LoadBytes(st.SaveBytes(), &err));
+  const std::string c = back.AddUserSample("p", emb, 3.0, "user", 1.0, "s", "P", "");
+  CHECK(c != a && c != b);
+  back.RemoveSample("p", c);
+  CHECK(back.Find("p") && back.Find("p")->samples.size() == 2);
+}
+
 static void TestAuxIva() {
   /* two sources, two microphones: s1 arrives 2 samples later at mic 2, s2 2
    * samples earlier (about 4 cm). After adaptation each output carries one
@@ -992,6 +1009,7 @@ int main() {
   TestRealFft();
   TestAuxIva();
   TestSecureStore();
+  TestStoreSampleIdsAfterLoad();
   TestSealedArchive();
   TestUserDir();
   TestReadModelFile();

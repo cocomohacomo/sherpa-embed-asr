@@ -109,6 +109,7 @@ class IdentifyingClusterer : public OnlineSpeakerClusterer {
                         const std::string& speaker_id,
                         const std::string& display_name,
                         std::string* err) override;
+  bool ReloadVoiceprint(std::string* err) override;
 
  protected:
   std::string AssignEmbedding(const std::vector<float>& emb, double t0,
@@ -129,6 +130,13 @@ class IdentifyingClusterer : public OnlineSpeakerClusterer {
 
   void SeedEnrolled();
   std::set<std::string> EnrolledIds() const;
+  /* drop the seeded (unused) prototypes of these speakers */
+  void ForgetSeeded(const std::set<std::string>& ids);
+  /* read the store file again when another holder changed it (and nothing
+   * of this session is pending); true when it was read */
+  bool SyncStore();
+  /* write the store after a label / reject / unlabel (when there is a file) */
+  void PersistLabels();
   void Remember(double t0, double t1, const std::string& spk,
                 SpeakerIdentity info);
   std::vector<RelabelSegment> Pin(std::vector<RelabelSegment> segs) const;

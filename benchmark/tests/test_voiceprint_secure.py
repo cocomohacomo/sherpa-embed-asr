@@ -77,3 +77,36 @@ def test_store_is_encrypted_reopens_and_one_speaker_can_be_erased(tmp_path: Path
     finally:
         p.close()
     assert saved.read_bytes() == bytes(bad)
+
+
+@pytest.mark.skipif(not (_WAVS / "1.wav").is_file(), reason="model missing")
+def test_identification_off_enrolls_into_the_library_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Voiceprint identification off: the panel still lists, enrolls and erases one
+    person, through the library's store (asr_voiceprint_db_*), and an engine
+    started with identification on afterwards sees them."""
+    from zipformer_pipeline import ZipformerRealtimePipeline, engine_kind
+
+    if engine_kind(_ROOT) != "native":
+        pytest.skip("native engine required")
+    monkeypatch.setenv("SHERPA_EMBED_ASR_USER_DIR", str(tmp_path))
+    monkeypatch.delenv("OED_PROFILES", raising=False)
+    a, _ = read_audio(_WAVS / "1.wav")
+    b, _ = read_audio(_WAVS / "5.wav")
+    p = ZipformerRealtimePipeline(device="CPU", root=_ROOT, enable_diarization=True, enable_voiceprint=False)
+    p.start_warmup().result(timeout=180)
+    try:
+        r = p.enroll_speaker(np.tile(a, 3), "yamada", "山田")
+        assert r["ok"] and r["samples"] > 0
+        p.enroll_speaker(np.tile(b, 3), "sato", "佐藤")
+        assert {x["id"] for x in p.voiceprint_state()["profiles"]} == {"yamada", "sato"}
+        r = p.delete_voiceprint("sato")
+        assert {x["id"] for x in r["profiles"]} == {"yamada"}
+    finally:
+        p.close()
+    disk = (tmp_path / "voiceprints.oed").read_bytes()
+    assert disk[:8] == b"SEAVPE01" and "山田".encode() not in disk
+    p = _pipe()  # identification on: the same store
+    try:
+        assert {x["id"]: x["name"] for x in p.voiceprint_state()["profiles"]} == {"yamada": "山田"}
+    finally:
+        p.close()

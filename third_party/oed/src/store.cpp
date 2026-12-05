@@ -73,6 +73,20 @@ bool Store::Read(std::istream& f, std::string* err) {
     }
     profiles_.push_back(std::move(p));
   }
+  /* sherpa-embed-asr: new sample ids continue after the loaded ones ("c<n>"),
+   * so a sample added after a load never reuses an id (RemoveSample by id) */
+  next_sample_ = 0;
+  for (const Profile& p : profiles_)
+    for (const Sample& s : p.samples) {
+      if (s.id.size() < 2 || s.id[0] != 'c' || s.id.size() > 20) continue;
+      uint64_t v = 0;
+      bool digits = true;
+      for (size_t k = 1; k < s.id.size() && digits; ++k) {
+        if (s.id[k] < '0' || s.id[k] > '9') digits = false;
+        else v = v * 10 + static_cast<uint64_t>(s.id[k] - '0');
+      }
+      if (digits && v > next_sample_) next_sample_ = v;
+    }
   ++rev_;
   return true;
 }
