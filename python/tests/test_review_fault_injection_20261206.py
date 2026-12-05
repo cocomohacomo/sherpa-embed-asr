@@ -47,6 +47,7 @@ QUEUE_HARNESS = r"""
 #include <chrono>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 #include "sherpa_embed_asr/finalize_queue.hpp"
@@ -120,12 +121,8 @@ ARCHIVE_HARNESS = r"""
 #include <vector>
 #include "archive.hpp"
 #include "error_code.hpp"
-#include "json_lite.hpp"
+#include "sherpa_embed_asr/json_lite.hpp"
 #include "text_format.hpp"
-
-namespace sherpa_embed_asr {
-void NoteErrorCode(int32_t) {}
-}
 
 using namespace sherpa_embed_asr;
 
@@ -247,13 +244,19 @@ class VoiceprintMigrationFaultInjectionTests(unittest.TestCase):
         self.assertLess(lock_pos, save_pos)
         self.assertNotIn("Refresh(", open_body)
 
-    def test_migration_write_failure_is_warning_not_locked_state(self) -> None:
-        # Open() sets locked_=false before loading. If legacy re-encryption
-        # fails, it only fills note->warning; it does not set locked_.
-        locked = False
-        warning = "injected atomic replace failure"
-        self.assertFalse(locked)
-        self.assertIn("failure", warning)
+    def test_failed_legacy_reencrypt_only_sets_warning(self) -> None:
+        source = (ROOT / "src/voiceprint_db.cpp").read_text(encoding="utf-8")
+        open_body = source.split("void VoiceprintDb::Open", 1)[1].split("std::string VoiceprintDb::WriteRefusal", 1)[0]
+        failure_branch = open_body.split("if (!lock.Acquire", 1)[1].split("break;", 1)[0]
+        self.assertIn('note->warning = "could not encrypt the existing store: " + serr', failure_branch)
+        self.assertNotIn("locked_ = true", failure_branch)
+
+
+class SessionRestoreManifestFaultInjectionTests(unittest.TestCase):
+    def test_import_session_ignores_numeric_parse_failure(self) -> None:
+        source = (ROOT / "src/session_archive.cpp").read_text(encoding="utf-8")
+        self.assertIn("if (const json::JsonValue* e = root.Get(\\"session_end_sec\\")) ParseWholeDouble(e->str, &end);", source)
+        self.assertIn("if (!(end >= 0.0) || end > 1e9)", source)
 
 
 if __name__ == "__main__":
