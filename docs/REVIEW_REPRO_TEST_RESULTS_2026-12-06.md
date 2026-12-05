@@ -4,6 +4,7 @@
 対象コード基準: `d8b7d530d1bb1bcaa707835d55c139cdad71be5d`  
 テスト追加: `eacaee4a1d6b59fa81ca85218bc5e22e2f258893`  
 テスト修正: `5b852663c0eee04fb5eb180ce8d3cd150390b391`  
+CI portability fix: `8a644018408589861e3f3e061a6d251082a93734`  
 制約: 本体コード、既存テスト、ビルド設定、モデル、配布物は変更していない。追加したのはレビュー指摘のcharacterization testのみ。
 
 ## 1. 検証方針と制限
