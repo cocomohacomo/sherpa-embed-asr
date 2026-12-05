@@ -27,7 +27,7 @@ jobs:
           python -m py_compile python/sherpa_embed_asr/*.py python/sherpa_embed_asr/pipeline/*.py python/sherpa_embed_asr/diarization/*.py python/sherpa_embed_asr/diagnostics/*.py scripts/*.py benchmark/*.py benchmark/app/*.py
       - name: CER + diarization unit tests
         run: |
-          python -m pip install -q numpy
+          python -m pip install -q numpy scipy pyarrow
           PYTHONPATH=python python -m unittest discover -s python/tests -v
       - name: Offline text CER (suite normalizer)
         run: |
