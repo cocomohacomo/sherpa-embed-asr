@@ -402,6 +402,10 @@ class Transcriber:
             self._begin()
         eng = self.engine
         try:
+            if self._resampler is not None:
+                tail = self._resampler.flush()
+                if tail.size:
+                    self._push(tail)
             eng.flush()
             eng.wait_text(timeout)
             eng.drain()
