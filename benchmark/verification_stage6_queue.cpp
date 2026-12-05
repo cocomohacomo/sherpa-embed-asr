@@ -126,5 +126,7 @@ int main(int argc, char** argv) {
             << "\nmax_inflight_jobs_est=" << max_inflight_samples.load()/samples_per_job
             << "\nsubmit_mutex_wait_total_ns="
             << "\nduplicate_inference=not_measured_by_queue_harness\n";
+  std::cout << "submit_mutex_wait_total_ns=" << g_queue_submit_mutex_wait_ns.load() << "\n";
+  std::cout << "submit_capacity_wait_total_ns=" << g_queue_submit_capacity_wait_ns.load() << "\n";
   return 0;
 }
