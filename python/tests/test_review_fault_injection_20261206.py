@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def compile_and_run(source: str, extra_sources: list[str]) -> str:
+def compile_and_run(source: str, extra_sources: list[str], extra_flags: list[str] = []) -> str:
     compiler = shutil.which("g++") or shutil.which("clang++")
     if not compiler:
         raise unittest.SkipTest("a C++17 compiler is required for native fault injection")
@@ -27,7 +27,7 @@ def compile_and_run(source: str, extra_sources: list[str]) -> str:
         exe = td_path / "fault_test"
         cpp.write_text(source, encoding="utf-8")
         cmd = [
-            compiler, "-std=c++17", "-O1", "-pthread",
+            compiler, "-std=c++17", "-O1", "-pthread", *extra_flags,
             "-ffunction-sections", "-fdata-sections",
             "-I", str(ROOT / "include"), "-I", str(ROOT / "src"),
             str(cpp), *[str(ROOT / p) for p in extra_sources],
@@ -200,6 +200,17 @@ int main() {
   return 0;
 }
 """
+
+class SanitizerFaultInjectionTests(unittest.TestCase):
+    def test_queue_stop_submit_under_tsan(self) -> None:
+        out = compile_and_run(QUEUE_HARNESS, ["src/finalize_queue.cpp"],
+                              ["-fsanitize=thread", "-fno-omit-frame-pointer", "-g"])
+        self.assertIn("queue fault injection passed", out)
+
+    def test_session_archive_under_asan_ubsan(self) -> None:
+        out = compile_and_run(ARCHIVE_HARNESS, ["src/archive.cpp", "src/textpost.cpp"],
+                              ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-g"])
+        self.assertIn("session archive corruption tests passed", out)
 
 class FinalizationQueueFaultInjectionTests(unittest.TestCase):
     def test_stop_submit_race_and_worker_exception(self) -> None:
