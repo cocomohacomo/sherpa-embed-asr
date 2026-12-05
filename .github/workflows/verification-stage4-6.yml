@@ -21,3 +21,11 @@ jobs:
         env:
           PYTHONPATH: python
         run: python -m unittest -v python.tests.test_review_fault_injection_20261206
+      - name: Build Stage 6 queue benchmark
+        run: >-
+          g++ -std=c++17 -O2 -pthread -I include
+          benchmark/verification_stage6_queue.cpp src/finalize_queue.cpp
+          -Wl,--wrap=memcpy -Wl,--wrap=memmove
+          -o /tmp/verification_stage6_queue
+      - name: Measure Stage 6 queue costs
+        run: /tmp/verification_stage6_queue 4000 4 64
