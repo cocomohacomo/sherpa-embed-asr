@@ -264,9 +264,10 @@ class Resampler:
         # __call__ rejects post-flush input, so process the padding before
         # setting the terminal flag.
         self._flushed = False
-        tail = self(np.zeros(self._delay, dtype=np.float32))
-        self._flushed = True
-        return tail
+        try:
+            return self(np.zeros(self._delay, dtype=np.float32))
+        finally:
+            self._flushed = True
 
 
 def read_wav_mono(path: str | Path, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
