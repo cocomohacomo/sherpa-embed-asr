@@ -395,7 +395,7 @@ class Transcriber:
             raise ValueError(f"sample_rate changed within a stream ({self._resampler.src_rate} -> {rate})")
         if not self._active:
             self._begin()
-        if self._resampler is None:
+        if self._resampler is None or self._resampler.src_rate != rate:
             self._resampler = Resampler(rate)
         if isinstance(samples, (bytes, bytearray, memoryview)):
             raw = self._pcm_byte_remainder + bytes(samples)
