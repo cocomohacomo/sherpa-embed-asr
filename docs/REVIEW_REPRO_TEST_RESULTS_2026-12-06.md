@@ -93,3 +93,52 @@ GitHub上での実行結果が確定する前に成功扱いしない。現時�
 - モデル・fixture・配布物
 
 本コミットはレビュー検証用テストと報告書のみであり、実装修正は含まない。
+
+
+## 6. Stage 2: Resampler / TranscriptStore の追加再現
+
+追加テスト: `python/tests/test_review_repro_stage2_20261206.py`
+
+### R-04 [P2 / 境界特性] Resamplerの不規則chunk分割 parity
+
+`test_irregular_chunk_partition_is_sample_identical`
+
+- 48kHzの決定的な疑似PCMを、一括入力と 1 / 2 / 17 / 100 / 333 / 4347 samples の分割入力で比較する。
+- 現行Resamplerがチャンク境界に依存せず同一サンプル列を返す契約を確認する。
+- この項目は不具合再現ではなく、今後の修正で守るべき現行の良好な性質をcharacterizeするテスト。
+
+### R-05 [P2 / レイテンシ特性] FIR群遅延を補償していない
+
+`test_linear_phase_filter_group_delay_is_not_compensated`
+
+- 48kHz入力の先頭に単位インパルスを置き、16kHz出力のピーク位置を測定する。
+- 現行55-tap FIRではピークが出力9サンプル目に現れる。これは27入力サンプルの線形位相FIR群遅延に相当する。
+- これは実装上の観測値であり、期待仕様として固定するものではない。遅延補償を行うか、APIがこの遅延を許容するかは音声時刻・ストリーミング契約を含めて決定が必要。
+
+### R-06 [P2 / データ整合性] TranscriptStoreがnormalized eventを反映しない
+
+`test_normalized_event_does_not_replace_existing_final_text`
+
+- finalイベントで `raw text` を追加した後、同じ時刻範囲のnormalizedイベントで `normalized text` を送る。
+- 現行 `TranscriptStore.add_event` は `final` と `speaker_relabel` 以外を無視するため、JSON exportが古い本文のままであることを検証する。
+- Native event streamの全イベントをTranscriptStoreへ投入する利用形態では、本文とexportの不一致につながる。Storeがfinal-only collectorという仕様なら、その制約をAPI docsへ明記する必要がある。
+
+### Stage 2 判定上の注意
+
+この段階のテストは追加しただけで、GitHub Actionsの完了結果をまだ確認していない。R-04/R-05/R-06のPASSを実行済みとして扱わない。R-05は遅延の観測値、R-04は正常性維持、R-06は現在の更新欠落をそれぞれ区別して評価する。
+
+## 7. 変更範囲監査 (Stage 2)
+
+追加・更新:
+- `python/tests/test_review_repro_stage2_20261206.py`
+- 本報告書
+
+変更していないもの:
+- `src/**`
+- `include/**`
+- `python/sherpa_embed_asr/**`
+- 既存テスト
+- `CMakeLists.txt` / GitHub Actions workflow / package metadata
+- モデル・fixture・配布物
+
+Stage 2も検証コードと報告書だけを追加し、本体コードの編集は行っていない。
