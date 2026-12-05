@@ -254,6 +254,7 @@ class Transcriber:
         self._queueing = True  # off inside transcribe(): its events go to on_event only
         self._base = 0.0  # session time of this stream's start
         self._samples = 0  # 16 kHz samples in this stream
+        self._closed = False
         self.engine = NativeStreamingAsr(cfg, on_event=self._on_raw, root=self.root, library=library,
                                          native_options=native)
         self.engine.init()
@@ -318,11 +319,12 @@ class Transcriber:
             self._queue.clear()
             self._finals.clear()
             self._final_text.clear()
+        self._closed = True
         self.engine.close()
 
     @property
     def closed(self) -> bool:
-        return self.engine._handle is None  # noqa: SLF001
+        return bool(getattr(self, "_closed", False) or self.engine._handle is None)  # noqa: SLF001
 
     @property
     def diarization(self) -> bool:
@@ -358,9 +360,17 @@ class Transcriber:
         within a stream."""
         if self.closed:
             raise RuntimeError("transcriber is closed")
-        rate = SAMPLE_RATE if sample_rate is None else int(sample_rate)
-        if rate <= 0:
-            raise ValueError(f"invalid sample_rate {sample_rate!r}; expected a positive integer")
+        if sample_rate is None:
+            rate = SAMPLE_RATE
+        else:
+            if isinstance(sample_rate, bool):
+                raise ValueError(f"invalid sample_rate {sample_rate!r}; expected a positive integer")
+            try:
+                rate = int(sample_rate)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"invalid sample_rate {sample_rate!r}; expected a positive integer") from exc
+            if rate != sample_rate or rate <= 0:
+                raise ValueError(f"invalid sample_rate {sample_rate!r}; expected a positive integer")
         if self._active and self._resampler is not None and self._samples and self._resampler.src_rate != rate:
             raise ValueError(f"sample_rate changed within a stream ({self._resampler.src_rate} -> {rate})")
         if not self._active:
