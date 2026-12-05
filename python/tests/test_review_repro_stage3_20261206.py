@@ -102,6 +102,13 @@ class TranscriberLifecycleReproductionTests(unittest.TestCase):
         self.assertAlmostEqual(float(asr.engine.pushed[1][0]), 2.0 / 32768.0)
         asr.close()
 
+    def test_sample_rate_change_is_rejected_with_pending_byte(self) -> None:
+        asr = make_transcriber()
+        asr.feed(bytes((1,)), sample_rate=16000)
+        with self.assertRaisesRegex(ValueError, "sample_rate changed within a stream"):
+            asr.feed(bytes((0,)), sample_rate=48000)
+        self.assertEqual(asr._pcm_byte_remainder, bytes((1,)))
+        asr.close()
     def test_incomplete_byte_at_finish_is_rejected_and_closes(self) -> None:
         asr = make_transcriber()
         asr.feed(bytes((1,)), sample_rate=16000)
