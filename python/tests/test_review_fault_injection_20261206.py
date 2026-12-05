@@ -209,7 +209,7 @@ class FinalizationQueueFaultInjectionTests(unittest.TestCase):
 
 class SessionArchiveFaultInjectionTests(unittest.TestCase):
     def test_actual_archive_decoder_rejects_corrupt_lengths_and_names(self) -> None:
-        out = compile_and_run(ARCHIVE_HARNESS, ["src/archive.cpp"])
+        out = compile_and_run(ARCHIVE_HARNESS, ["src/archive.cpp", "src/textpost.cpp"])
         self.assertIn("session archive corruption tests passed", out)
 
 
