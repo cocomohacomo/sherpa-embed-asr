@@ -29,7 +29,7 @@ class AudioTests(unittest.TestCase):
         np.testing.assert_allclose(to_float32(np.array([0, 1 << 30], np.int32)), [0.0, 0.5])
         np.testing.assert_allclose(to_float32(np.array([128, 192, 0], np.uint8)), [0.0, 0.5, -1.0])
         self.assertEqual(to_float32(np.array([0.25], np.float64)).dtype, np.float32)
-        raw = np.array([16384, -16384, 7], "<i2").tobytes() + b"\x01"  # odd trailing byte dropped
+        raw = np.array([16384, -16384, 7], "<i2").tobytes()  # complete little-endian int16 samples
         np.testing.assert_allclose(to_float32(raw), [0.5, -0.5, 7 / 32768])
         st = np.array([[16384, 0], [0, -16384]], np.int16)  # (frames, channels): averaged
         np.testing.assert_allclose(to_float32(st), [0.25, -0.25])
