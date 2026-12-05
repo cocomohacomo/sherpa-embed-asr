@@ -484,6 +484,7 @@ class Transcriber:
             self._finals.clear()
             self._final_text.clear()
         self._samples = 0
+        self._pcm_byte_remainder = b""
         self._resampler = None
         self._base = 0.0
         self._active = True
