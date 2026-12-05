@@ -31,16 +31,22 @@ def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
     path = Path(path)
     with wave.open(str(path), "rb") as wf:
         sr = wf.getframerate()
-        ch = max(1, wf.getnchannels())
+        ch = wf.getnchannels()
         sw = wf.getsampwidth()
-        raw = wf.readframes(wf.getnframes())
+        frames = wf.getnframes()
+        raw = wf.readframes(frames)
+    if sr <= 0:
+        raise ValueError(f"{path}: invalid sample rate {sr}")
+    if ch <= 0:
+        raise ValueError(f"{path}: invalid channel count {ch}")
     if sw not in (1, 2, 3, 4):
         raise ValueError(f"{path}: unsupported {sw * 8}-bit PCM")
     frame_bytes = sw * ch
-    if len(raw) % frame_bytes:
+    expected_bytes = frames * frame_bytes
+    if len(raw) != expected_bytes or len(raw) % frame_bytes:
         raise ValueError(
-            f"{path}: truncated PCM frame ({len(raw)} data bytes; "
-            f"frame size is {frame_bytes} bytes)"
+            f"{path}: truncated PCM frame data ({len(raw)} bytes; "
+            f"expected {expected_bytes} bytes for {frames} frames)"
         )
     if sw == 1:  # unsigned 8-bit
         pcm = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
