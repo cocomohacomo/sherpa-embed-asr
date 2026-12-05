@@ -18,6 +18,8 @@ using Clock = std::chrono::steady_clock;
 
 static std::atomic<uint64_t> g_alloc_calls{0}, g_alloc_bytes{0};
 static std::atomic<uint64_t> g_copy_calls{0}, g_copy_bytes{0};
+std::atomic<uint64_t> g_queue_submit_mutex_wait_ns{0};
+std::atomic<uint64_t> g_queue_submit_capacity_wait_ns{0};
 extern "C" void* __real_memcpy(void*, const void*, size_t);
 extern "C" void* __real_memmove(void*, const void*, size_t);
 extern "C" void* __wrap_memcpy(void* d, const void* s, size_t n) {
@@ -74,6 +76,7 @@ int main(int argc, char** argv) {
   });
 
   g_alloc_calls=0; g_alloc_bytes=0; g_copy_calls=0; g_copy_bytes=0;
+  g_queue_submit_mutex_wait_ns=0; g_queue_submit_capacity_wait_ns=0;
   std::atomic<int> next{0};
   std::atomic<int64_t> submit_ns{0}, dwell_ns{0};
   std::atomic<int64_t> max_inflight_samples{0};
