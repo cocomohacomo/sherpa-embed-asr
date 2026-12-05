@@ -29,3 +29,16 @@ jobs:
           -o /tmp/verification_stage6_queue
       - name: Measure Stage 6 queue costs
         run: /tmp/verification_stage6_queue 4000 4 64
+      - name: Build native library for VoiceprintDb integration
+        run: |
+          cmake -S . -B build -DSHERPA_EMBED_ASR_BUILD_APPS=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2
+      - name: Build native multi-process VoiceprintDb test
+        run: >-
+          g++ -std=c++17 -O2 -pthread
+          -I include -I src -I third_party/oed/include
+          benchmark/tests/voiceprint_multiprocess.cpp
+          -L build -lsherpa_embed_asr -Wl,-rpath,$PWD/build
+          -o /tmp/voiceprint_multiprocess
+      - name: Run native multi-process VoiceprintDb test
+        run: /tmp/voiceprint_multiprocess
