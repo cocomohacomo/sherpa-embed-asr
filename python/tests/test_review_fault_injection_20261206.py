@@ -190,6 +190,8 @@ int main() {
   const std::string prefix="{\"schema\":\"sherpa-embed-asr.session/1\"";
   if (manifest_end_accepted(prefix + ",\"session_end_sec\":\"not-a-number\"}")) return 11;
   if (manifest_end_accepted(prefix + "}")) return 12;
+  if (manifest_end_accepted(prefix + ",\"session_end_sec\":-1}")) return 14;
+  if (!manifest_end_accepted(prefix + ",\"session_end_sec\":1.25}")) return 15;
 
   // A huge declared payload length is rejected without allocating it.
   std::string huge=Header(1); U16(huge,1); huge += "x"; U64(huge,0xffffffffffffffffull);
@@ -254,7 +256,7 @@ class VoiceprintMigrationFaultInjectionTests(unittest.TestCase):
     def test_failed_legacy_reencrypt_only_sets_warning(self) -> None:
         source = (ROOT / "src/voiceprint_db.cpp").read_text(encoding="utf-8")
         open_body = source.split("void VoiceprintDb::Open", 1)[1].split("std::string VoiceprintDb::WriteRefusal", 1)[0]
-        failure_branch = open_body.split("if (!lock.Acquire", 1)[1].split("break;", 1)[0]
+        failure_branch = open_body.split("if (!lock.Acquire", 1)[1].split("} else {", 1)[0]
         self.assertIn('note->warning = "could not encrypt the existing store: " + serr', failure_branch)
         self.assertNotIn("locked_ = true", failure_branch)
 
