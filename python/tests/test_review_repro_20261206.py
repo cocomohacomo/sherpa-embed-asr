@@ -32,7 +32,7 @@ class InputBoundaryReproductionTests(unittest.TestCase):
 
     def test_one_shot_audio_rejects_zero_sample_rate(self) -> None:
         with self.assertRaisesRegex(ValueError, "invalid sample_rate"):
-            load_audio(np.array([0.0], dtype=np.float32), sample_rate=0)
+            load_audio([0.0], sample_rate=0)
     def test_odd_byte_pcm_input_is_rejected_instead_of_realigned(self) -> None:
         raw = bytes((1, 0))
         self.assertAlmostEqual(float(to_float32(raw)[0]), 1.0 / 32768.0)
