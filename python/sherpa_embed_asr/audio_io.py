@@ -29,6 +29,18 @@ def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
     here (the ``wave`` module cannot); :func:`read_audio` reads them through
     the native library."""
     path = Path(path)
+    file_size = path.stat().st_size
+    if file_size < 12:
+        raise ValueError(f"{path}: truncated WAV header")
+    with path.open("rb") as header_file:
+        riff_header = header_file.read(12)
+    if riff_header[:4] == b"RIFF" and riff_header[8:12] == b"WAVE":
+        declared_file_size = 8 + struct.unpack("<I", riff_header[4:8])[0]
+        if declared_file_size > file_size:
+            raise ValueError(
+                f"{path}: truncated PCM frame data (RIFF declares "
+                f"{declared_file_size} bytes; file has {file_size})"
+            )
     with wave.open(str(path), "rb") as wf:
         sr = wf.getframerate()
         ch = wf.getnchannels()
