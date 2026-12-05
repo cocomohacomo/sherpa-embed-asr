@@ -99,7 +99,7 @@ class TranscriberLifecycleReproductionTests(unittest.TestCase):
         self.assertAlmostEqual(float(asr.engine.pushed[0][0]), 1.0 / 32768.0)
         asr.feed(bytes((0,)), sample_rate=16000)
         self.assertEqual(len(asr.engine.pushed), 2)
-        self.assertAlmostEqual(float(asr.engine.pushed[1][0]), 512.0 / 32768.0)
+        self.assertAlmostEqual(float(asr.engine.pushed[1][0]), 2.0 / 32768.0)
         asr.close()
 
     def test_incomplete_byte_at_finish_is_rejected_and_closes(self) -> None:
