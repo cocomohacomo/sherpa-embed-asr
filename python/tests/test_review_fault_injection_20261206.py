@@ -178,18 +178,18 @@ int main() {
   // trailing garbage
   if (!reject(encoded + "x")) return 10;
 
-  // ImportSession ignores ParseWholeDouble's return value for this field.
+  // Mirror the strict ImportSession timestamp validation.
   auto manifest_end_accepted = [](const std::string& text) {
     json::JsonValue root; std::string why;
     if (!json::JsonReader(text).Parse(&root, &why) || root.kind != json::JsonValue::kObject) return false;
     const json::JsonValue* e = root.Get("session_end_sec");
     double end = 0.0;
-    if (e) ParseWholeDouble(e->str, &end); // exact current validation flow
-    return end >= 0.0 && end <= 1e9;
+    return e && e->kind == json::JsonValue::kNumber && ParseWholeDouble(e->str, &end) &&
+           end >= 0.0 && end <= 1e9;
   };
   const std::string prefix="{\"schema\":\"sherpa-embed-asr.session/1\"";
-  if (!manifest_end_accepted(prefix + ",\"session_end_sec\":\"not-a-number\"}")) return 11;
-  if (!manifest_end_accepted(prefix + "}")) return 12;
+  if (manifest_end_accepted(prefix + ",\"session_end_sec\":\"not-a-number\"}")) return 11;
+  if (manifest_end_accepted(prefix + "}")) return 12;
 
   // A huge declared payload length is rejected without allocating it.
   std::string huge=Header(1); U16(huge,1); huge += "x"; U64(huge,0xffffffffffffffffull);
@@ -264,8 +264,9 @@ class VoiceprintMigrationFaultInjectionTests(unittest.TestCase):
 class SessionRestoreManifestFaultInjectionTests(unittest.TestCase):
     def test_import_session_ignores_numeric_parse_failure(self) -> None:
         source = (ROOT / "src/session_archive.cpp").read_text(encoding="utf-8")
-        self.assertIn('if (const json::JsonValue* e = root.Get("session_end_sec")) ParseWholeDouble(e->str, &end);', source)
-        self.assertIn("if (!(end >= 0.0) || end > 1e9)", source)
+        self.assertIn("end_value->kind != json::JsonValue::kNumber", source)
+        self.assertIn("!ParseWholeDouble(end_value->str, &end)", source)
+
 
 
 if __name__ == "__main__":
