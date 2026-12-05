@@ -29,7 +29,7 @@ class InputBoundaryReproductionTests(unittest.TestCase):
                 read_wav(path)
 
     def test_odd_byte_pcm_input_is_rejected_instead_of_realigned(self) -> None:
-        raw = bytes((1, 0, 2))
+        raw = bytes((1, 0))
         self.assertAlmostEqual(float(to_float32(raw)[0]), 1.0 / 32768.0)
         with self.assertRaisesRegex(ValueError, "whole int16 samples"):
             to_float32(raw[:1])
