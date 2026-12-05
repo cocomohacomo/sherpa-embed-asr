@@ -10,14 +10,81 @@
 #ifndef SHERPA_EMBED_ASR_AUDIO_DECODE_HPP_
 #define SHERPA_EMBED_ASR_AUDIO_DECODE_HPP_
 
+#include <cstddef>
 #include <cstdint>
+#include <algorithm>
+#include <cstdlib>
+#include <new>
 #include <string>
-#include <vector>
+#include <utility>
 
 namespace sherpa_embed_asr {
 
+/* Growable float array in malloc memory, so the C API can hand it to the
+ * host as is (asr_buffer_free) instead of copying it: a decoded file is
+ * held once, not twice. Move-only. */
+class SampleBuffer {
+ public:
+  SampleBuffer() = default;
+  SampleBuffer(const SampleBuffer&) = delete;
+  SampleBuffer& operator=(const SampleBuffer&) = delete;
+  SampleBuffer(SampleBuffer&& o) noexcept { Swap(o); }
+  SampleBuffer& operator=(SampleBuffer&& o) noexcept {
+    SampleBuffer t(std::move(o));
+    Swap(t);
+    return *this;
+  }
+  ~SampleBuffer() { std::free(p_); }
+
+  size_t size() const { return n_; }
+  bool empty() const { return n_ == 0; }
+  const float* data() const { return p_; }
+  float* data() { return p_; }
+  float operator[](size_t i) const { return p_[i]; }
+  float& operator[](size_t i) { return p_[i]; }
+
+  /* room for n floats in all (no shrink); throws std::bad_alloc */
+  void reserve(size_t n) {
+    if (n <= cap_) return;
+    void* q = std::realloc(p_, n * sizeof(float));
+    if (!q) throw std::bad_alloc();
+    p_ = static_cast<float*>(q);
+    cap_ = n;
+  }
+  void resize(size_t n) {
+    reserve(n);
+    for (size_t i = n_; i < n; ++i) p_[i] = 0.f;
+    n_ = n;
+  }
+  void append(const float* x, size_t k) {
+    if (n_ + k > cap_) reserve(std::max(n_ + k, cap_ + cap_ / 2 + 4096));
+    for (size_t i = 0; i < k; ++i) p_[n_ + i] = x[i];
+    n_ += k;
+  }
+  /* to the caller, who frees it with std::free (nullptr when empty) */
+  float* release() {
+    if (n_ && cap_ > n_) {
+      /* give back the growth slack (a shrinking realloc stays in place or moves once) */
+      if (void* q = std::realloc(p_, n_ * sizeof(float))) p_ = static_cast<float*>(q);
+    }
+    float* r = p_;
+    p_ = nullptr;
+    n_ = cap_ = 0;
+    return r;
+  }
+
+ private:
+  void Swap(SampleBuffer& o) noexcept {
+    std::swap(p_, o.p_);
+    std::swap(n_, o.n_);
+    std::swap(cap_, o.cap_);
+  }
+  float* p_ = nullptr;
+  size_t n_ = 0, cap_ = 0;
+};
+
 struct DecodedAudio {
-  std::vector<float> samples; /* interleaved frames, [-1, 1] */
+  SampleBuffer samples; /* interleaved frames, [-1, 1] */
   int32_t channels = 0;
   int32_t sample_rate = 0;
   std::string format; /* WAV W64 RF64 AIFF FLAC MP3 OGG CAF AAC WMA ... */

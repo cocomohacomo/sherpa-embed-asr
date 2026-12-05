@@ -8,12 +8,12 @@
 
 namespace sherpa_embed_asr {
 
-void Engine::DecodePartial(ChannelState& ch, const std::vector<float>& pcm, double t0, double t1, int64_t origin) {
-  if (pcm.empty()) return;
+void Engine::DecodePartial(ChannelState& ch, const float* pcm, size_t n, double t0, double t1, int64_t origin) {
+  if (!pcm || n == 0) return;
   double wall = 0.0;
   std::vector<float> times;
   std::string lang;
-  const std::string text = RunAsr(pcm.data(), static_cast<int32_t>(pcm.size()), &wall, &times, nullptr, true, &lang);
+  const std::string text = RunAsr(pcm, static_cast<int32_t>(n), &wall, &times, nullptr, true, &lang);
   /* tokens for sentence commit (python _run_asr_tokens / _set_partial_tokens) */
   std::u32string chars = PlainChars(text);
   if (lang.empty() && !times.empty() && chars.size() == times.size()) {
@@ -24,7 +24,7 @@ void Engine::DecodePartial(ChannelState& ch, const std::vector<float>& pcm, doub
     ch.partial_origin = -1;
   }
   ch.partial_cost = wall;
-  const double audio_sec = static_cast<double>(pcm.size()) / kSampleRate;
+  const double audio_sec = static_cast<double>(n) / kSampleRate;
   /* another language's partial: its post-processing set (docs/MULTILINGUAL.md) */
   const std::string eff_lang = lang.empty() ? impl_->opt.language : lang;
   const std::string shown = eff_lang != "ja" ? PostprocessLang(text, eff_lang)
@@ -360,8 +360,17 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
       SherpaOnnxVoiceActivityDetectorAcceptWaveform(ch.vad, ch.vad_pending.data() + vad_used, kVadWindow);
       vad_used += kVadWindow;
     } else {
-      const std::vector<float> win = ch.ring.Slice(ch.vad_fed, ch.vad_fed + kVadWindow);
-      SherpaOnnxVoiceActivityDetectorAcceptWaveform(ch.vad, win.data(), kVadWindow);
+      size_t got = 0;
+      const float* win = ch.ring.View(ch.vad_fed, ch.vad_fed + kVadWindow, &got);
+      if (got == static_cast<size_t>(kVadWindow)) {
+        SherpaOnnxVoiceActivityDetectorAcceptWaveform(ch.vad, win, kVadWindow);
+      } else {
+        /* not all held (cannot happen while the ring keeps seconds): the VAD
+         * always reads a whole window */
+        std::vector<float> pad(static_cast<size_t>(kVadWindow), 0.f);
+        if (got) std::copy(win, win + got, pad.begin());
+        SherpaOnnxVoiceActivityDetectorAcceptWaveform(ch.vad, pad.data(), kVadWindow);
+      }
     }
     const bool detected = SherpaOnnxVoiceActivityDetectorDetected(ch.vad) != 0;
     if (!ch.speech_started && detected) {
@@ -398,8 +407,9 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
     /* python submit_partial: partials are disposable, skipped while finals wait */
     if (due && async_ && PendingSeconds() > 0.0) due = false;
     if (due) {
-      DecodePartial(ch, ch.ring.Slice(ch.buffer_start, end), ch.partial_t0, end / sr,
-                    ch.buffer_start);
+      size_t n = 0;
+      const float* pcm = ch.ring.View(ch.buffer_start, end, &n); /* no copy: decoded before the next push */
+      DecodePartial(ch, pcm, n, ch.partial_t0, end / sr, ch.buffer_start);
       ch.partial_clock = std::chrono::steady_clock::now(); /* after the decode */
       ch.last_partial_sample = end;
       ch.last_partial_start = ch.buffer_start;

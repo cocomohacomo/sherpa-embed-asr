@@ -822,18 +822,15 @@ ASR_API const char* asr_error_name(int32_t code) {
 ASR_API void asr_buffer_free(void* p) { std::free(p); }
 
 namespace {
-int DecodeOut(bool ok, const sherpa_embed_asr::DecodedAudio& d, const std::string& e, float** samples, int64_t* frames,
+int DecodeOut(bool ok, sherpa_embed_asr::DecodedAudio& d, const std::string& e, float** samples, int64_t* frames,
               int32_t* channels, int32_t* sample_rate, char* format, int32_t format_len, char* err, int32_t err_len) {
   using namespace sherpa_embed_asr;
   if (ok) {
-    void* buf = std::malloc(d.samples.empty() ? 1 : d.samples.size() * sizeof(float));
-    if (!buf) {
-      CopyOut("out of memory", err, err_len);
-      return ASR_ERR_INTERNAL;
-    }
-    if (!d.samples.empty()) std::memcpy(buf, d.samples.data(), d.samples.size() * sizeof(float));
-    *samples = static_cast<float*>(buf);
+    /* the decoded buffer itself goes to the host (no second copy); a
+     * non-null pointer even for no samples, as before */
+    if (d.samples.empty()) d.samples.reserve(1);
     *frames = d.channels > 0 ? static_cast<int64_t>(d.samples.size() / static_cast<size_t>(d.channels)) : 0;
+    *samples = d.samples.release();
     *channels = d.channels;
     *sample_rate = d.sample_rate;
     CopyOut(d.format, format, format_len);

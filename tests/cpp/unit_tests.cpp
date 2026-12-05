@@ -40,6 +40,7 @@
 #include "archive.hpp"
 #include "byte_io.hpp"
 #include "session_audio.hpp"
+#include "audio_decode.hpp"
 #include "user_dir.hpp"
 #include "file_io.hpp"
 #include "sherpa_embed_asr/speaker_book.hpp"
@@ -1044,7 +1045,27 @@ static void TestSessionAudioLongAppend() {
   CHECK(sec < 5.0); /* ~0.05 s; the per-push exact reserve took ~18 s */
 }
 
+/* the decoder's sample buffer: grows, keeps values, hands its memory over */
+static void TestSampleBuffer() {
+  SampleBuffer b;
+  CHECK(b.empty() && b.data() == nullptr);
+  std::vector<float> x(10000);
+  for (size_t i = 0; i < x.size(); ++i) x[i] = static_cast<float>(i);
+  for (int k = 0; k < 50; ++k) b.append(x.data(), x.size());
+  CHECK(b.size() == 500000);
+  CHECK(b[123456] == static_cast<float>(123456 % 10000));
+  SampleBuffer moved(std::move(b));
+  CHECK(b.empty() && moved.size() == 500000);
+  moved.resize(500002);
+  CHECK(moved[500001] == 0.f);
+  float* p = moved.release();
+  CHECK(p != nullptr && moved.empty() && moved.data() == nullptr);
+  CHECK(p[499999] == 9999.f);
+  std::free(p);
+}
+
 int main() {
+  TestSampleBuffer();
   TestAtomicWriteConcurrent();
   TestSessionAudioLongAppend();
   TestTextFormat();

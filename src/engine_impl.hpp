@@ -106,11 +106,17 @@ class PcmRingNative {
     }
   }
   std::vector<float> Slice(int64_t a, int64_t b) const {
+    size_t n = 0;
+    const float* p = View(a, b, &n);
+    return p ? std::vector<float>(p, p + n) : std::vector<float>();
+  }
+  /* [a, b) clipped to what the ring holds, as Slice, without a copy: valid
+   * until the next Append / Clear (nullptr, *n = 0 when nothing is held) */
+  const float* View(int64_t a, int64_t b, size_t* n) const {
     const int64_t lo = std::max(a, start_) - start_;
     const int64_t hi = std::min(b, End()) - start_;
-    if (hi <= lo) return {};
-    return std::vector<float>(buf_.begin() + static_cast<std::ptrdiff_t>(lo),
-                              buf_.begin() + static_cast<std::ptrdiff_t>(hi));
+    *n = hi > lo ? static_cast<size_t>(hi - lo) : 0;
+    return *n ? buf_.data() + lo : nullptr;
   }
 
  private:

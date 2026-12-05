@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <vector>
 
 #include "dr_flac.h"
 #include "dr_mp3.h"
@@ -88,6 +89,15 @@ bool Grow(DecodedAudio* out, size_t frames) {
   return out->samples.size() + frames * static_cast<size_t>(out->channels) <= kMaxSamples;
 }
 
+/* WAV: the stated length up front, so the samples are not grown (and the
+ * slack of growth kept). A header may lie: it is only a hint, capped by what
+ * the file's bytes can hold (ADPCM, the densest, ~4 bits a sample). */
+void ReserveFrames(DecodedAudio* out, uint64_t frames, size_t file_bytes) {
+  if (out->channels <= 0 || frames == 0 || frames > kMaxSamples) return;
+  const uint64_t n = frames * static_cast<uint64_t>(out->channels);
+  if (n <= kMaxSamples && n <= 4ull * file_bytes) out->samples.reserve(static_cast<size_t>(n));
+}
+
 bool Finish(DecodedAudio* out, std::string* err) {
   if (out->channels <= 0 || out->sample_rate <= 0) return Fail(err, "audio: no channels / sample rate", ASR_ERR_FORMAT);
   return true;
@@ -106,11 +116,12 @@ bool DecodeWav(const void* d, size_t n, DecodedAudio* out, std::string* err) {
   }
   std::vector<float> buf(kChunk * std::max<uint32_t>(1, w.channels));
   bool ok = out->channels > 0;
+  ReserveFrames(out, w.totalPCMFrameCount, n);
   while (ok) {
     const drwav_uint64 got = drwav_read_pcm_frames_f32(&w, kChunk, buf.data());
     if (got == 0) break;
     if (!Grow(out, got)) ok = false;
-    else out->samples.insert(out->samples.end(), buf.begin(), buf.begin() + got * w.channels);
+    else out->samples.append(buf.data(), static_cast<size_t>(got) * w.channels);
   }
   drwav_uninit(&w);
   return ok ? Finish(out, err) : Fail(err, "audio too long", ASR_ERR_FORMAT);
@@ -128,7 +139,7 @@ bool DecodeFlac(const void* d, size_t n, DecodedAudio* out, std::string* err) {
     const drflac_uint64 got = drflac_read_pcm_frames_f32(f, kChunk, buf.data());
     if (got == 0) break;
     if (!Grow(out, got)) { ok = false; break; }
-    out->samples.insert(out->samples.end(), buf.begin(), buf.begin() + got * f->channels);
+    out->samples.append(buf.data(), static_cast<size_t>(got) * f->channels);
   }
   drflac_close(f);
   return ok ? Finish(out, err) : Fail(err, "audio too long", ASR_ERR_FORMAT);
@@ -146,7 +157,7 @@ bool DecodeMp3(const void* d, size_t n, DecodedAudio* out, std::string* err) {
     const drmp3_uint64 got = drmp3_read_pcm_frames_f32(&m, kChunk, buf.data());
     if (got == 0) break;
     if (!Grow(out, got)) { ok = false; break; }
-    out->samples.insert(out->samples.end(), buf.begin(), buf.begin() + got * m.channels);
+    out->samples.append(buf.data(), static_cast<size_t>(got) * m.channels);
   }
   drmp3_uninit(&m);
   if (ok && out->samples.empty()) return Fail(err, "no MP3 frames", ASR_ERR_FORMAT);
@@ -168,7 +179,7 @@ bool DecodeOgg(const void* d, size_t n, DecodedAudio* out, std::string* err) {
     const int got = stb_vorbis_get_samples_float_interleaved(v, info.channels, buf.data(), static_cast<int>(buf.size()));
     if (got <= 0) break;
     if (!Grow(out, static_cast<size_t>(got))) ok = false;
-    else out->samples.insert(out->samples.end(), buf.begin(), buf.begin() + static_cast<size_t>(got) * info.channels);
+    else out->samples.append(buf.data(), static_cast<size_t>(got) * info.channels);
   }
   stb_vorbis_close(v);
   return ok ? Finish(out, err) : Fail(err, "audio too long", ASR_ERR_FORMAT);
@@ -338,7 +349,7 @@ bool DecodeWithMediaFoundation(const std::string& path, DecodedAudio* out, std::
             why = "audio too long";
           } else {
             const float* f = reinterpret_cast<const float*>(data);
-            out->samples.insert(out->samples.end(), f, f + n);
+            out->samples.append(f, n);
           }
           buf->Unlock();
         }

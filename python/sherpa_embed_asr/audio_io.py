@@ -105,12 +105,29 @@ def decode_audio(source: "str | Path | bytes") -> tuple[np.ndarray, int, str]:
         if rc == -5:  # ASR_ERR_NOT_FOUND
             raise FileNotFoundError(text)
         raise AudioDecodeError(text, rc, lib.asr_error_name(rc).decode("ascii"))
-    try:
-        n = int(frames.value) * int(ch.value)
-        data = np.ctypeslib.as_array(out, shape=(n,)).copy() if n else np.zeros(0, np.float32)
-    finally:
-        lib.asr_buffer_free(out)
+    data = _owned_samples(lib, out, int(frames.value) * int(ch.value))
     return data.reshape(-1, max(1, int(ch.value))), int(sr.value), fmt.value.decode("ascii")
+
+
+def _owned_samples(lib, out, n: int) -> np.ndarray:
+    """The library's sample buffer as a float32 array without a copy: the
+    buffer is freed (asr_buffer_free) when the last array viewing it goes."""
+    import ctypes
+    import weakref
+
+    addr = ctypes.cast(out, ctypes.c_void_p).value
+    if not addr:
+        return np.zeros(0, np.float32)
+    if n <= 0:
+        lib.asr_buffer_free(out)
+        return np.zeros(0, np.float32)
+    try:
+        holder = (ctypes.c_float * n).from_address(addr)
+        weakref.finalize(holder, lib.asr_buffer_free, ctypes.c_void_p(addr))
+    except BaseException:
+        lib.asr_buffer_free(out)
+        raise
+    return np.frombuffer(holder, dtype=np.float32)
 
 
 def read_audio(path: str | Path) -> tuple[np.ndarray, int]:

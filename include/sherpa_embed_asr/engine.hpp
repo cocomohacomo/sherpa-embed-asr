@@ -346,7 +346,7 @@ class Engine {
   int64_t LlmIdAt(double t0_unix);
   std::vector<int64_t> LlmIdsIn(double s0, double s1);
   TranscriptNative transcript_;
-  void DecodePartial(ChannelState& ch, const std::vector<float>& pcm, double t0, double t1, int64_t origin);
+  void DecodePartial(ChannelState& ch, const float* pcm, size_t n, double t0, double t1, int64_t origin);
   void MaybeSentenceCommit(ChannelState& ch, int64_t end);
   void MaybeTurnCommit(ChannelState& ch, int64_t end);
   int64_t TakePreroll(ChannelState& ch, int64_t start);
