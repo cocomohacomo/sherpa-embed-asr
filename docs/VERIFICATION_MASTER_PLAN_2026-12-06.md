@@ -42,25 +42,25 @@
 
 ### 3.1 最新 CI
 
-対象 SHA: `19d377a0259e6bc6cdcb7c5e34a9366bd5f3edf3` (直近確定CIは前コミット `6bf8cadd`)
+検証対象コード HEAD: `b3054aa45615a213545028e0aad9c0461b75f5bd`
 
 | Workflow | Run | 結果 | 確認事項 |
 |---|---:|---|---|
-| verification-stage4-6 | [#19](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47579148937) | **FAIL (テストハーネス不備)** | Voiceprint native test はビルド成功。実行時 exit 4 の原因は DB 競合ではなく、fork 前に親が子用 pipe FD を閉じていたことと判明。修正 commit `19d377a` のCI待ち |
-| smoke | [#625](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47579148992) | **FAIL** | 同一 HEAD の smoke workflow。詳細は別途ログ確認 |
+| verification-stage4-6 | [#49](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47583833450) | **PASS** | Stage 4/5 fault injection、queue benchmark build/measure、native core build、VoiceprintDb multi-process build/run成功。20/20 |
+| smoke | [#655](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47583833504) | **FAIL (2 test issues)** | CMake build、C++ tests、no-Sherpa contract、Python syntaxはPASS。Python 393 tests中、2件失敗。修正をcommit `b3054aa`までに反映し、run #658で再検証中 |
+| verification-stage4-6 | [#52](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47584165091) | IN PROGRESS | `b3054aa`の再実行 |
+| smoke | [#658](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47584165034) | IN PROGRESS | `b3054aa`の再実行 |
 
-verification-stage4-6 run #19 の job は `fault-injection`。成功したステップ:
-- Install verification dependencies
-- Run Stage 4 and Stage 5 fault injection
-- Build Stage 6 queue benchmark
-- Measure Stage 6 queue costs
-- Build native library for VoiceprintDb integration
-- Build native multi-process VoiceprintDb test
+run #49 の fault-injection job は全ステップ成功:
+- Stage 4/5 fault injection: PASS (8 tests)
+- Stage 6 queue benchmark build/measure: PASS
+- native core build: PASS
+- VoiceprintDb multi-process test build: PASS
+- VoiceprintDb two-writer lost-update test: PASS (20/20)
 
-失敗したステップ:
-- Run native multi-process VoiceprintDb test: **exit code 4**
-
-したがって Stage 4/5 の当該 CI テストと Stage 6 queue benchmark の実行ステップは PASS と記録するが、Stage 6 全体は FAIL。Voiceprint のプロセス間競合保証は未達であり、統合ゲートは閉じたままとする。
+run #655 のPython test失敗は以下の2件:
+- `test_to_float32_formats`: 旧fixtureが奇数byteの末尾を黙って破棄する仕様に依存。fixtureを完全なint16 sampleへ修正。
+- `test_odd_byte_chunks_are_carried_across_feed_calls`: carry後のlittle-endian sample期待値が誤り。正しい値 `2 / 32768` に修正。
 
 ### 3.2 ステージ別サマリー
 
@@ -70,12 +70,12 @@ verification-stage4-6 run #19 の job は `fault-injection`。成功したステ
 | 1 | 入力境界 / 音声デコード | PARTIAL | WAV partial frame拒否、raw int16 odd-byte拒否、Windows DLL directory handle保持を実装。Transcriber.feedでは奇数byte fragmentを次chunkへcarry。回帰CI実行中 |
 | 2 | Resampler / 時間軸 | PARTIAL | streaming FIRのgroup delay補正とflush tailを実装。one-shot load_audioとTranscriber.finishへflush接続。TranscriptStoreのnormalized/applied correction反映も実装。回帰CI実行中 |
 | 3 | Transcriber / Python API lifecycle | PARTIAL | sample rate検証をstream開始前へ移動、finish失敗時はengine close、close後再利用拒否、fragmented PCM carryと不完全末尾拒否を実装。回帰CI実行中 |
-| 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #19 の Stage 4/5 fault injection ステップ成功。全機能の保証ではない |
-| 5 | ASR decode / finalization queue / sanitizer・競合 | PARTIAL | 同上の fault injection は成功。ASan/TSan の最新 HEAD 証跡と全スレッド条件を個別に確認 |
-| 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | native multi-process test は commit `19d377a` のCIで20/20成功。2 writer lost-updateシナリオは確認済み。migration/encryption/lock timeout等は未完 |
+| 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #49のStage 4/5 fault injection 8 tests成功。全機能の保証ではない |
+| 5 | ASR decode / finalization queue / sanitizer・競合 | PASS (CI 対象範囲) | run #49のStage 4/5 fault injection 8 tests成功。全thread/process条件・長時間soakは未完 |
+| 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | run #49でnative multi-process test 20/20成功。2 writer lost-updateシナリオ確認済み。migration/encryption/lock timeout等は未完 |
 | 7 | Text processing / transcript / export | NOT RUN | 正規化・チャンク境界・時刻・話者・出力整合性の統合テストが必要 |
 | 8 | Session archive / persistence / restore | PARTIAL | Stage 4/5 fault injection 内の一部 archive/session 検査は成功。復元原子性・長期互換性は未完 |
-| 9 | Evaluation / diagnostics / performance gates | PARTIAL | queue benchmark build/measure ステップ成功。ASR全体RTF、重複推論、実機性能は未完 |
+| 9 | Evaluation / diagnostics / performance gates | PARTIAL | run #49でqueue benchmark測定済み。ASR全体RTF、重複推論、実機性能は未完 |
 
 ## 4. 段階別検証チェックリスト
 
