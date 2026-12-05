@@ -94,9 +94,12 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
   bool center = opt_.relabel_center;
   for (const auto& h : history_)
     if (h.emb.size() != dim0) center = false;
-  std::vector<std::vector<double>> vec;
-  vec.reserve(history_.size());
+  /* centred: new vectors; else the recorded embeddings themselves (not a
+   * copy of the whole history) */
+  std::vector<std::vector<double>> centred;
+  std::vector<const std::vector<double>*> vec_of(history_.size());
   if (center) {
+    centred.reserve(history_.size());
     std::vector<double> mu(dim0, 0.0);
     double wsum = 0.0;
     for (const auto& h : history_) {
@@ -115,11 +118,13 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
       }
       nn = std::sqrt(nn) + 1e-12;
       for (double& x : v) x /= nn;
-      vec.push_back(std::move(v));
+      centred.push_back(std::move(v));
     }
+    for (size_t i = 0; i < history_.size(); ++i) vec_of[i] = &centred[i];
   } else {
-    for (const auto& h : history_) vec.push_back(h.emb);
+    for (size_t i = 0; i < history_.size(); ++i) vec_of[i] = &history_[i].emb;
   }
+  auto vec = [&](size_t i) -> const std::vector<double>& { return *vec_of[i]; };
   /* a micro-cluster set: each long piece's micro cluster, the members, and
    * the sums the average linkage works on (python: M @ M.T) — centred
    * vectors when centring, else the raw (unit) embeddings */
@@ -139,7 +144,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
     ms.M.assign(mm, std::vector<double>(dim0, 0.0));
     for (size_t g = 0; g < mm; ++g)
       for (size_t i : ms.groups[g])
-        for (size_t d = 0; d < dim0; ++d) ms.M[g][d] += center ? vec[i][d] : history_[i].emb[d];
+        for (size_t d = 0; d < dim0; ++d) ms.M[g][d] += center ? vec(i)[d] : history_[i].emb[d];
     return ms;
   };
   /* the micro clusters as Record makes them, at another threshold (same
@@ -267,7 +272,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
     std::vector<std::vector<double>> cent(n_cl, std::vector<double>(dim, 0.0));
     for (size_t g = 0; g < m; ++g)
       for (size_t i : groups[g])
-        for (size_t d = 0; d < dim; ++d) cent[static_cast<size_t>(cluster_of[g])][d] += vec[i][d];
+        for (size_t d = 0; d < dim; ++d) cent[static_cast<size_t>(cluster_of[g])][d] += vec(i)[d];
     for (auto& c : cent) {
       double nn = 0.0;
       for (double x : c) nn += x * x;
@@ -314,7 +319,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
         int32_t bi = 0;
         double bv = -1e300;
         for (size_t c = 0; c < n_cl; ++c) {
-          const double v = vec[i].size() == dim ? dot(cent[c], vec[i]) : -1e300;
+          const double v = vec(i).size() == dim ? dot(cent[c], vec(i)) : -1e300;
           if (v > bv) {
             bv = v;
             bi = static_cast<int32_t>(c);

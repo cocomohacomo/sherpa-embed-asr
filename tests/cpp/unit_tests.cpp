@@ -317,7 +317,7 @@ static void TestTranscriptAndBookBytes() {
   s.normalized = "今日は";
   s.has_normalized = true;
   s.speaker_live = "spk_1";
-  s.chars = {{"こ", 1.1}, {"ん", 1.2}};
+  s.chars = {{U'こ', 1.1}, {U'ん', 1.2}};
   s.backchannel = true;
   t.AddFinal(s);
   t.SetRelabel({{1.0, 2.5, "spk_1", "spk_2"}});

@@ -18,6 +18,13 @@
 
 namespace sherpa_embed_asr {
 
+/* one character of a final and its absolute time: a code point, not a
+ * UTF-8 string (16 bytes a character instead of ~40) */
+struct TranscriptChar {
+  char32_t c = 0;
+  double t = 0.0;
+};
+
 struct TranscriptSegmentNative {
   double start = 0.0;
   double end = 0.0;
@@ -25,7 +32,7 @@ struct TranscriptSegmentNative {
   std::string normalized; /* 正文化 (docs/SEIBUNKA.md) */
   bool has_normalized = false; /* arrived; an empty 正文 (only an interjection) hides the segment */
   std::string speaker_live;
-  std::vector<std::pair<std::string, double>> chars; /* UTF-8 char, abs time */
+  std::vector<TranscriptChar> chars; /* char, abs time */
   bool overlapped = false;
   bool backchannel = false;
 };

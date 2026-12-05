@@ -60,6 +60,12 @@ CLOSE_TIMEOUT_SECONDS = 30.0
 _CLOSE_WHILE_LOADING_SECONDS = 2.0
 # 警告の表示に残す件数。
 MAX_EVENTS = 200
+# 長時間・長期の起動でもメモリが増え続けないように:
+# ライブの状況記録は点数を上限で抑え（超えたら隣どうしを最大値でまとめて解像度を半分に）、
+# 実行履歴の本文（発話・まとめ・全文・状況記録）は最近の分だけ持つ（古い分は数値の要約だけ残す）。
+MAX_TIMELINE_POINTS = 3600
+MAX_FULL_RUNS = 20
+_RUN_BULK_KEYS = ("segments", "turns", "text", "timeline")
 # リアルタイムの判定: 遅れがこれを超えたら「追いついていない」。
 LAG_LIMIT_SECONDS = 30.0
 # 事前の声紋登録（マイク）の推奨秒数。
@@ -919,7 +925,7 @@ class EngineHost:
         except Exception as exc:  # noqa: BLE001 - 失敗も画面とレポートに出す
             with self._lock:
                 job.state, job.error = "failed", f"{type(exc).__name__}: {exc}"
-                self._runs.append(
+                self._add_run(
                     {"kind": "file", "name": job.name, "started_at": started_at, "error": job.error}
                 )
             return
@@ -955,7 +961,7 @@ class EngineHost:
             }
             _attach_identification(job.run, result.segments)
             job.run["latency"] = latency_summary(result.segments)
-            self._runs.append(job.run)
+            self._add_run(job.run)
             audio = self._playback.get("file")
         self._session_new("file", job.name, job, audio)
 
@@ -1735,13 +1741,14 @@ class EngineHost:
             live.max_shedding = max(live.max_shedding, shedding)
             if status.asr_device not in live.devices:
                 live.devices.append(status.asr_device)
-            live.timeline.append(
+            _append_timeline(
+                live.timeline,
                 {
                     "t": round(time.monotonic() - live.started, 1),
                     "lag": round(lag, 2),
                     "backlog": round(status.backlog_seconds, 2),
                     "shedding": shedding,
-                }
+                },
             )
 
     def pause_live(self) -> None:
@@ -1804,7 +1811,7 @@ class EngineHost:
                 max_shedding=live.max_shedding,
                 dropped_seconds=dropped,
             )
-            self._runs.append(
+            self._add_run(
                 {
                     "kind": "live",
                     "started_at": live.started_at,
@@ -2010,6 +2017,15 @@ class EngineHost:
                     segments = [TranscriptSegment.from_dict(item) for item in run["segments"]]
                     run["turns"] = _turn_dicts(merge_speaker_turns(segments, options))
             return asdict(options)
+
+    def _add_run(self, run: dict[str, Any]) -> None:
+        """実行履歴に足す（ロック内）。MAX_FULL_RUNS より古い分は本文を外して要約だけにする。"""
+        self._runs.append(run)
+        for old in self._runs[:-MAX_FULL_RUNS]:
+            if any(key in old for key in _RUN_BULK_KEYS):
+                for key in _RUN_BULK_KEYS:
+                    old.pop(key, None)
+                old["trimmed"] = True
 
     def touch(self) -> None:
         self._last_seen = time.monotonic()
@@ -2384,6 +2400,21 @@ def _turn_options(current: TurnOptions, values: Mapping[str, Any]) -> TurnOption
             raise ValueError(f"{name} は true / false で指定してください。")
         changes[name] = values[name]
     return replace(current, **changes)
+
+
+def _append_timeline(timeline: list[dict[str, float]], point: dict[str, float]) -> None:
+    """状況記録に 1 点足す。MAX_TIMELINE_POINTS を超えたら隣どうしをまとめる
+    （時刻は前の点、遅れ・滞留・間引き段階は大きい方: 山は消さない）。"""
+    timeline.append(point)
+    if len(timeline) <= MAX_TIMELINE_POINTS:
+        return
+    merged = []
+    for i in range(0, len(timeline) - 1, 2):
+        a, b = timeline[i], timeline[i + 1]
+        merged.append({"t": a["t"], **{k: max(a[k], b[k]) for k in ("lag", "backlog", "shedding")}})
+    if len(timeline) % 2:
+        merged.append(timeline[-1])
+    timeline[:] = merged
 
 
 def _run_summary(run: dict[str, Any]) -> dict[str, Any]:

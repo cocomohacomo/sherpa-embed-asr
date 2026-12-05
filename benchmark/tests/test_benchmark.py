@@ -1031,3 +1031,37 @@ def test_close_right_after_stop_waits_for_the_finish() -> None:
     runs = host.report(include_text=True)["runs"]
     assert runs[-1]["kind"] == "live" and runs[-1]["error"] is None
     assert runs[-1]["segments"]
+
+
+def test_live_timeline_is_bounded_and_keeps_peaks() -> None:
+    from whisper_diarization_suite.benchmark import engine as bench_engine
+
+    timeline: list[dict[str, float]] = []
+    total = bench_engine.MAX_TIMELINE_POINTS * 3 + 7
+    for i in range(total):
+        spike = 9.0 if i == total // 2 else 0.1
+        bench_engine._append_timeline(timeline, {"t": float(i), "lag": spike, "backlog": spike, "shedding": 0})
+    assert len(timeline) <= bench_engine.MAX_TIMELINE_POINTS
+    assert max(p["lag"] for p in timeline) == 9.0  # 山はまとめても残る
+    assert timeline[0]["t"] == 0.0
+    assert [p["t"] for p in timeline] == sorted(p["t"] for p in timeline)
+
+
+def test_old_runs_keep_only_their_summary() -> None:
+    from whisper_diarization_suite.benchmark import engine as bench_engine
+
+    host = _host()
+    try:
+        with host._lock:
+            for i in range(bench_engine.MAX_FULL_RUNS + 3):
+                host._add_run({"kind": "file", "name": f"f{i}", "segments": [{"text": "x"}], "turns": [],
+                               "text": "x", "compute_rtf": 0.1})
+            runs = list(host._runs)
+        assert len(runs) == bench_engine.MAX_FULL_RUNS + 3  # 一覧からは消えない
+        for run in runs[:3]:
+            assert run["trimmed"] is True and "segments" not in run and "text" not in run
+            assert run["compute_rtf"] == 0.1
+        for run in runs[3:]:
+            assert "segments" in run and "trimmed" not in run
+    finally:
+        host.close()

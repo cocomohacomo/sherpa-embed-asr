@@ -5,6 +5,7 @@
 #include "sherpa_embed_asr/transcript.hpp"
 #include "byte_io.hpp"
 #include "text_format.hpp"
+#include "sherpa_embed_asr/textpost.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -150,7 +151,7 @@ std::string TranscriptNative::Json() const {
     std::string chars;
     for (size_t k = 0; k < s.chars.size(); ++k) {
       if (k) chars += ",";
-      chars += "{\"c\":" + JsonQuote(s.chars[k].first) + ",\"t\":" + F3(s.chars[k].second) + "}";
+      chars += "{\"c\":" + JsonQuote(U32ToUtf8(std::u32string(1, s.chars[k].c))) + ",\"t\":" + F3(s.chars[k].t) + "}";
     }
     if (i) segs += ",\n";
     segs += "{\"start\":" + F3(s.start) + ",\"end\":" + F3(s.end) + ",\"speaker\":" + JsonQuote(spk) +
@@ -236,8 +237,8 @@ std::string TranscriptNative::SaveBytes() const {
     w.U8(static_cast<uint8_t>((s.has_normalized ? 1 : 0) | (s.overlapped ? 2 : 0) | (s.backchannel ? 4 : 0)));
     w.U64(s.chars.size());
     for (const auto& c : s.chars) {
-      w.Str(c.first);
-      w.F64(c.second);
+      w.Str(U32ToUtf8(std::u32string(1, c.c))); /* the file keeps UTF-8 strings */
+      w.F64(c.t);
     }
   }
   w.U64(relabel_.size());
@@ -269,10 +270,14 @@ bool TranscriptNative::LoadBytes(const std::string& bytes, std::string* err) {
     s.backchannel = f & 4;
     const uint64_t nc = r.Count(16);
     s.chars.reserve(static_cast<size_t>(nc));
+    bool one_each = true;
     for (uint64_t i = 0; i < nc && r.ok(); ++i) {
-      std::string ch = r.Str();
-      s.chars.emplace_back(std::move(ch), r.F64());
+      const std::u32string ch = Utf8ToU32(r.Str());
+      const double t = r.F64();
+      if (ch.size() != 1) one_each = false;
+      s.chars.push_back({ch.empty() ? char32_t(0) : ch[0], t});
     }
+    if (!one_each) s.chars.clear(); /* not one character each: no positions (as ReplaceText) */
   }
   std::vector<RelabelSegment> rel(static_cast<size_t>(r.Count(32)));
   for (auto& x : rel) {

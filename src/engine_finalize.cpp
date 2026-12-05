@@ -209,7 +209,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
       abs_times.reserve(times.size());
       for (size_t i = 0; i < times.size(); ++i) {
         abs_times.push_back(t0 + static_cast<double>(times[i]));
-        tseg.chars.emplace_back(U32ToUtf8(plain.substr(i, 1)), job_.offset + abs_times.back());
+        tseg.chars.push_back({plain[i], job_.offset + abs_times.back()});
       }
     }
   }
