@@ -90,12 +90,12 @@ def find_problems(root: Path) -> list[str]:
                 problems.append(
                     f"{rel}: sherpa-onnx built with TTS (espeak-ng, GPL-3.0; markers {hits}). "
                     "Use the sherpa-onnx '-no-tts' release or -DSHERPA_ONNX_ENABLE_TTS=OFF")
-        if (path.is_file() and not path.is_symlink() and "site-packages/" in low
+        if (path.is_file() and not path.is_symlink()
                 and (low.endswith(BINARY_SUFFIXES) or ".so." in path.name)):
             data = path.read_bytes()
             if any(m in data for m in GFORTRAN_MARKERS):
-                problems.append(f"{rel}: contains the libgfortran runtime (GPL-3.0 + exception): "
-                                "build numpy without BLAS")
+                problems.append(f"{rel}: contains the libgfortran runtime (GPL-3.0 + exception); "
+                                "for numpy: build it without BLAS")
         if path.is_file() and not path.is_symlink() and any(fnmatch.fnmatch(path.name, g) for g in LIBPYTHON):
             if BDB_MARKER in path.read_bytes():
                 problems.append(f"{rel}: Berkeley DB (Sleepycat / AGPL) linked into libpython: "

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -55,7 +56,6 @@ def main() -> int:
     pbs_readme = require(root / "scripts/licenses/python-build-standalone/README.txt",
                          "python-build-standalone license set")
     pack_sh = require(root / "scripts/pack_distro.sh", "Linux pack script")
-    import re
     pinned = re.search(r"releases/download/(\d+)/cpython-([0-9.]+)\+", pack_sh)
     if pinned and pbs_readme and f"cpython-{pinned.group(2)}+{pinned.group(1)}" not in pbs_readme:
         errors.append(f"scripts/licenses/python-build-standalone/ is not for the runtime pack_distro.sh pins "

@@ -196,6 +196,12 @@ if [[ "$WITH_RUNTIME" == 1 ]]; then
     mv -f "$TGZ.part" "$TGZ"
   fi
   mkdir -p "$OUT/runtime"
+  # The license texts shipped below are for one runtime build: refuse another (ASR_PY_STANDALONE_URL).
+  PY_BUILD="$(basename "$PY_STANDALONE_URL" | sed -E 's/^(cpython-[0-9.]+\+[0-9]+)-.*/\1/')"
+  grep -qF "$PY_BUILD" "$ROOT/scripts/licenses/python-build-standalone/README.txt" || {
+    echo "python runtime $PY_BUILD has no license set: update scripts/licenses/python-build-standalone/ with it" >&2
+    exit 1
+  }
   tar -C "$OUT/runtime" -xzf "$TGZ"       # → runtime/python/{bin,lib}
   RPY="$OUT/runtime/python/bin/python3"
   # numpy from source without BLAS: the manylinux wheels bundle OpenBLAS with libgfortran

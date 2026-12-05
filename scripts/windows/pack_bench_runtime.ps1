@@ -139,7 +139,8 @@ if (-not (Get-ChildItem $noblas -Filter "numpy-*-cp311-*win_amd64.whl" -ErrorAct
             "-Csetup-args=-Dallow-noblas=true", "-Csetup-args=-Dblas=none", "-Csetup-args=-Dlapack=none",
             "numpy>=1.24,<2.3")
     if (-not (Invoke-Pip $np)) {
-        throw "numpy build without BLAS failed (needs network for its build tools and the Visual Studio C++ tools)"
+        throw ("numpy build without BLAS failed: it needs the network (numpy source and build tools; with -Offline, " +
+               "pack once online so the wheel is kept in $noblas) and the Visual Studio C++ tools")
     }
 }
 $harness = @("wheel", "--no-deps", "-q", (Join-Path $Root "python"), "-w", $wheelhouse)
