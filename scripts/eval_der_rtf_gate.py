@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -59,7 +60,10 @@ def _one(wav: Path, rttm: Path, args: argparse.Namespace) -> dict:
         n = _rttm_speaker_count(rttm)
         if n > 0:
             cmd.extend(["--set", f"diarization_expected_speakers={n}"])
-    proc = subprocess.run(cmd, cwd=str(REPO), check=False)
+    # the checkout's package (as phase9_ja_meeting_der.py): no install needed
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(REPO / "python") + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    proc = subprocess.run(cmd, cwd=str(REPO), env=env, check=False)
     data = json.loads(out_json.read_text(encoding="utf-8")) if out_json.is_file() else {}
     fair = data.get("score_fair_final") or data.get("score_fair") or {}
     collar = data.get("score_final_collar") or data.get("score_final") or {}
