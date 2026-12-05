@@ -68,7 +68,7 @@ class WindowsDllSearchLifetimeReproductionTests(unittest.TestCase):
             with (
                 mock.patch.object(native_abi, "WINDOWS", True),
                 mock.patch.object(native_abi, "dll_dirs", return_value=[Path(tmp)]),
-                mock.patch.object(native_abi.os, "add_dll_directory", side_effect=add_directory),
+                mock.patch.object(native_abi.os, "add_dll_directory", side_effect=add_directory, create=True),
                 mock.patch.object(native_abi.ctypes, "CDLL", side_effect=OSError("simulated dependency failure")),
                 mock.patch.object(native_abi, "_vc_runtime_present", return_value=True),
             ):
