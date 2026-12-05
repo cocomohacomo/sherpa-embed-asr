@@ -1,5 +1,6 @@
 // Queue-level allocation/copy/backpressure benchmark for Stage 6.
 // Build with -Wl,--wrap=memcpy -Wl,--wrap=memmove to count C library copies.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
