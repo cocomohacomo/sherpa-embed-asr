@@ -142,3 +142,78 @@ GitHub上での実行結果が確定する前に成功扱いしない。現時�
 - モデル・fixture・配布物
 
 Stage 2も検証コードと報告書だけを追加し、本体コードの編集は行っていない。
+
+
+## 8. Stage 3: Transcriber lifecycle / 入力境界の追加検証
+
+追加テスト: `python/tests/test_review_repro_stage3_20261206.py`
+
+この段階ではnative engineをロードせず、`Transcriber.__new__`とfake engineでPython wrapperの状態遷移を切り出す。モデル推論やC++ workerの挙動を検証するものではない。
+
+### R-07 [P2] 不正sample rateでfeed開始後に例外が発生し、active状態が残る
+- `feed(..., sample_rate=-1)` は `_begin()` の後に `Resampler(-1)` を構築するため、ValueError後も `_active=True` となる。
+- Python上の独立再現で確認。native engineへのPCM投入前にwrapper stateだけが開始済みになる。
+- 判定: 再現。入力validationをstream開始前へ移すか、例外時にrollbackする契約が必要。
+
+### R-08 [P2] sample_rate=0が未指定扱いで16kHzとして受理される
+- `int(sample_rate or SAMPLE_RATE)` のため、0は既定値へ置換される。
+- Python上の独立再現で、0指定でも16kHz resamplerが選択されることを確認。
+- 判定: 再現。Noneのみ既定扱いとし、0/負数は拒否するのが明確。
+
+### R-09 [P2] finish中のflush例外後にactive状態が残る
+- fake engineのflushを例外化すると、finishは後続resetまで到達せず `_active=True` のまま終了する。
+- Python上のfault-injection harnessで確認。
+- 判定: 再現。FAILED/ABORTED状態または明示的rollbackが必要。native側にpartial stateが残る可能性は別途integration testが必要。
+
+### R-10 [P2] close後もwrapperのactive状態が残る
+- `close()` はengine.closeのみを呼び、`_active`、resampler、event queueをterminal stateへ移行しない。
+- fake engineでclose後も `_active=True` であることを確認。
+- 判定: 再現。closed property自体はengine handleを参照するが、wrapperの内部状態は矛盾したまま残る。
+
+## 9. 独立実行による再確認結果 (2026-12-06)
+
+注意: ここでいう独立実行は、GitHubから取得した現行ソースの該当処理をPython上で切り出したbehavior-level harnessである。リポジトリ全体をcheckoutした状態での `unittest discover` 実行ではない。CIのPASSとは区別する。
+
+| ID | 独立再現結果 | 観測 |
+|---|---|---|
+| R-01 | 再現 | 3-byte WAV payloadから1 sampleを返し、欠損byteを通知しない |
+| R-02 | 再現 | 一括値は1/32768、奇数byte分割値は512/32768となり不一致 |
+| R-03 | 再現 | DLL directory handleのweak referenceが呼び出し直後に消滅 |
+| R-04 | 限定PASS | 指定partition 1/2/17/100/333/4347では1600 samplesがbitwise一致 |
+| R-04追加stress | 数値差あり | 44.1kHz・20種類のランダムpartitionでshapeは一致。bitwise equalityは不成立だが最大絶対差は1.49e-8 |
+| R-05 | 再現 | 48kHz→16kHzのimpulse peakはoutput index 9 |
+| R-06 | 再現 | final後のnormalized eventはStoreに反映されず、JSONはraw textのまま |
+| R-07 | 再現 | sample_rate=-1で例外後もactive=True |
+| R-08 | 再現 | sample_rate=0が16kHzとして受理される |
+| R-09 | 再現 | injected flush failure後もactive=True |
+| R-10 | 再現 | close後にengine handleはNoneだがactive=True |
+
+### R-04の判定修正
+
+既存R-04テストの固定partitionは完全一致する。一方、より広い20 partition stressでは出力shapeは同一でも最大1.49e-8のfloat差が出た。これは直ちに音声品質上の問題を示す値ではないが、「任意partitionでbitwise identical」という強い主張は成立しない。将来の契約テストでは、出力長の一致と許容誤差（例: atol 2e-8）を分けて判定する必要がある。既存テストファイルは変更していない。
+
+### R-06の契約上の注意
+
+`TranscriptStore`のdocstringは「every engine event」を受け取ると説明する一方、実装はfinalとspeaker_relabelのみを処理する。Python APIはnormalized/correctionをupdate/suggestion eventとして公開する。したがって「Storeはraw final専用」という設計ならAPI説明が不足し、「全イベントを受けて最新本文をexportする」設計なら実装が不足している。データ不整合のリスクは確認できたが、どちらを正式契約とするかは仕様決定が必要。
+
+## 10. CI実行可否
+
+- Smoke #581 (HEAD `8018d764`): `cmake-abi-shell` が `src/engine_decode.cpp` の `LangModel::rec` 不在4箇所でコンパイル失敗。Python unittest discoveryのstepへ到達していない。
+- Nightly #169: ASan/TSanはrunner shutdown/cancellationで中断。モデルjobは確認時点で実行中。これらはテストPASS/FAILの証拠に数えない。
+- したがって、追加したStage 3を含むrepository unittest suiteのCI判定はBLOCKED。独立harnessでのbehavior再現と、CI上のunittest PASSは明確に区別する。
+
+## 11. 変更範囲監査 (Stage 3)
+
+追加・更新:
+- `python/tests/test_review_repro_stage3_20261206.py`
+- 本結果報告書
+
+変更していないもの:
+- `src/**`
+- `include/**`
+- `python/sherpa_embed_asr/**`
+- 既存のレビュー以外のテスト
+- `CMakeLists.txt` / GitHub Actions workflow / package metadata
+- モデル・fixture・配布物
+
+Stage 3も新規の独立characterization testと検証報告のみであり、本体コードは変更していない。
