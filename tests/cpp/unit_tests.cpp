@@ -1003,7 +1003,50 @@ static void TestFindTransducer() {
   fs::remove_all(d);
 }
 
+/* two writers of one file: each atomic write lands whole (one of the two
+ * contents), and no temporary file is left behind */
+static void TestAtomicWriteConcurrent() {
+  const std::filesystem::path dir = "atomic-write-unit-test";
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  const std::string path = (dir / "store.bin").string();
+  const std::string a(200000, 'a'), b(300000, 'b');
+  std::atomic<int> failures{0};
+  auto writer = [&](const std::string* data) {
+    for (int i = 0; i < 50; ++i) {
+      std::string err;
+      if (!WritePrivateFileAtomic(path, *data, &err)) failures.fetch_add(1);
+    }
+  };
+  std::thread t1(writer, &a), t2(writer, &b);
+  t1.join();
+  t2.join();
+  CHECK(failures.load() == 0);
+  const std::string got = Slurp(path);
+  CHECK(got == a || got == b);
+  int files = 0;
+  for (const auto& e : std::filesystem::directory_iterator(dir)) {
+    (void)e;
+    ++files;
+  }
+  CHECK(files == 1);
+  std::filesystem::remove_all(dir, ec);
+}
+
+/* a long session pushed in small pieces: linear, not one reallocation per push */
+static void TestSessionAudioLongAppend() {
+  SessionAudio rec(16000);
+  std::vector<float> chunk(1600, 0.25f);
+  const auto t0 = std::chrono::steady_clock::now();
+  for (int i = 0; i < 6000; ++i) rec.Append(chunk.data(), static_cast<int32_t>(chunk.size()));
+  const double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  CHECK(std::fabs(rec.Seconds() - 600.0) < 1e-6);
+  CHECK(sec < 5.0); /* ~0.05 s; the per-push exact reserve took ~18 s */
+}
+
 int main() {
+  TestAtomicWriteConcurrent();
+  TestSessionAudioLongAppend();
   TestTextFormat();
   TestFindTransducer();
   TestRealFft();

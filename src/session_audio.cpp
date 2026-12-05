@@ -40,7 +40,8 @@ void SessionAudio::Append(const float* x, int32_t n) {
   std::lock_guard<std::mutex> lock(mu_);
   if (spans_.empty()) spans_.push_back({0, {}});
   Span& s = spans_.back();
-  s.pcm.reserve(s.pcm.size() + static_cast<size_t>(n));
+  /* no reserve(size + n): an exact reserve per push reallocates (and copies the
+   * whole session) on every call; push_back grows geometrically */
   for (int32_t i = 0; i < n; ++i) Put(x[i], &s);
 }
 

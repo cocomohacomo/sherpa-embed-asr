@@ -22,7 +22,7 @@ constexpr uint64_t kMaxModelFile = 1ull << 30;
 bool ReadModelFile(const std::string& path, std::string* out, std::string* err,
                    uint64_t max_bytes = kMaxModelFile);
 
-/* <path>.tmp (owner-only), flushed, renamed over <path>; the folder is
+/* <path>.<pid>.<n>.tmp (owner-only, unique per writer), flushed, renamed over <path>; the folder is
  * created (owner-only) when missing. */
 bool WritePrivateFileAtomic(const std::string& path, const std::string& data, std::string* err);
 

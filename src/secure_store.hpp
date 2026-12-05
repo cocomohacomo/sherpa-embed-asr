@@ -11,7 +11,7 @@
  *     account on this PC can open the file;
  *   - elsewhere: AES-256-GCM under a 256-bit master key in a key file
  *     (default <store>.key, created 0600; refused when group/other can read).
- * Written to <store>.tmp, flushed and renamed over the store (atomic).
+ * Written to a unique <store>.<pid>.<n>.tmp, flushed and renamed over the store (atomic).
  * Plaintext buffers and keys are wiped after use.
  */
 #ifndef SHERPA_EMBED_ASR_SECURE_STORE_HPP_

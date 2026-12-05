@@ -5,6 +5,7 @@
 #include "file_io.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <filesystem>
@@ -20,6 +21,7 @@
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 #endif
 #if defined(SHERPA_EMBED_ASR_HAS_OPENSSL)
@@ -32,6 +34,18 @@ namespace {
 bool Fail(std::string* err, const std::string& m) {
   if (err) *err = m;
   return false;
+}
+
+/* <path>.<pid>.<n>.tmp: unique per writer, so two threads or processes that
+ * write the same file never share (and corrupt) one temporary file */
+std::string UniqueTmpName(const std::string& path) {
+  static std::atomic<unsigned long long> counter{0};
+#if defined(_WIN32)
+  const unsigned long long pid = GetCurrentProcessId();
+#else
+  const unsigned long long pid = static_cast<unsigned long long>(::getpid());
+#endif
+  return path + "." + std::to_string(pid) + "." + std::to_string(counter.fetch_add(1)) + ".tmp";
 }
 
 #if defined(_WIN32)
@@ -149,10 +163,10 @@ std::FILE* OpenPrivateFile(const std::string& path, std::string* err) {
 bool WritePrivateFileAtomic(const std::string& path, const std::string& data, std::string* err) {
   const std::filesystem::path parent = FsPath(path).parent_path();
   if (!parent.empty() && !EnsureDirectory(parent.u8string(), err)) return false;
-  const std::string tmp = path + ".tmp";
+  const std::string tmp = UniqueTmpName(path);
 #if defined(_WIN32)
   const std::wstring wtmp = FsPath(tmp).wstring();
-  HANDLE h = CreateFileW(wtmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  HANDLE h = CreateFileW(wtmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (h == INVALID_HANDLE_VALUE) return Fail(err, "cannot write " + tmp + WinErr());
   /* WriteFile takes a DWORD count: write large data in pieces */
   bool ok = true;
@@ -177,7 +191,7 @@ bool WritePrivateFileAtomic(const std::string& path, const std::string& data, st
   }
   return true;
 #else
-  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL
 #ifdef O_CLOEXEC
                                           | O_CLOEXEC
 #endif
@@ -188,13 +202,16 @@ bool WritePrivateFileAtomic(const std::string& path, const std::string& data, st
   bool ok = true;
   while (off < data.size()) {
     const ssize_t w = ::write(fd, data.data() + off, data.size() - off);
+    if (w < 0 && errno == EINTR) continue; /* interrupted by a signal: retry */
     if (w <= 0) {
       ok = false;
       break;
     }
     off += static_cast<size_t>(w);
   }
-  ok = ok && ::fsync(fd) == 0;
+  while (ok && ::fsync(fd) != 0) {
+    if (errno != EINTR) ok = false;
+  }
   ok = (::close(fd) == 0) && ok;
   if (!ok || std::rename(tmp.c_str(), path.c_str()) != 0) {
     ::unlink(tmp.c_str());
