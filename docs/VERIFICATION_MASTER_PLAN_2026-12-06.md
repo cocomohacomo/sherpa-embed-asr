@@ -72,7 +72,7 @@ verification-stage4-6 run #19 の job は `fault-injection`。成功したステ
 | 3 | Transcriber / Python API lifecycle | NOT RUN | 初期化・例外・close・再利用・解放の全経路を現行 HEAD で再確認 |
 | 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #19 の Stage 4/5 fault injection ステップ成功。全機能の保証ではない |
 | 5 | ASR decode / finalization queue / sanitizer・競合 | PARTIAL | 同上の fault injection は成功。ASan/TSan の最新 HEAD 証跡と全スレッド条件を個別に確認 |
-| 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | exit 4 はテストハーネスの pipe FD 所有権バグ。修正済みだが、修正版の複数プロセス実行結果待ち。DB競合保証は未検証 |
+| 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | native multi-process test は commit `19d377a` のCIで20/20成功。2 writer lost-updateシナリオは確認済み。migration/encryption/lock timeout等は未完 |
 | 7 | Text processing / transcript / export | NOT RUN | 正規化・チャンク境界・時刻・話者・出力整合性の統合テストが必要 |
 | 8 | Session archive / persistence / restore | PARTIAL | Stage 4/5 fault injection 内の一部 archive/session 検査は成功。復元原子性・長期互換性は未完 |
 | 9 | Evaluation / diagnostics / performance gates | PARTIAL | queue benchmark build/measure ステップ成功。ASR全体RTF、重複推論、実機性能は未完 |
@@ -189,6 +189,20 @@ verification-stage4-6 run #19 の job は `fault-injection`。成功したステ
 - [ ] S9-10 baseline 比較と性能回帰 gate
 
 ## 5. 実行履歴
+
+### 2026-12-06 / Stage 6 native multiprocess verification / commit `19d377a`
+
+| 項目 | 結果 | 証跡 |
+|---|---|---|
+| Stage 4/5 fault injection | PASS | [verification-stage4-6 #21](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47582299692) step 5 |
+| Stage 6 queue benchmark build / measure | PASS | 同 run steps 6–7 |
+| sherpa_embed_asr_core build | PASS | 同 run step 8 |
+| VoiceprintDb native multiprocess test build | PASS | 同 run step 9 |
+| VoiceprintDb two-writer lost-update test | PASS (限定条件) | 同 run step 10、`voiceprint multi-process commits passed: 20/20`、exit 0 |
+| workflow fault-injection job | PASS | 同 run、all steps success |
+
+この試験はLinux CI上で、同一DBへ2つの子プロセスが同時にCommitし、両writerのprofileが20ラウンドすべて残ることを確認した。これは基本的なlost-update防止の証拠であり、暗号化migration、lock timeout、異常終了、Windows FileLock、複数read/writeパターン全体のPASSを意味しない。
+
 
 ### 2026-12-06 / Stage 1 input-boundary refactor / commits `c3c14da`–`3e7617d`\n\n| 項目 | 結果 | 内容 |\n|---|---|---|\n| WAV partial frame | IMPLEMENTED (CI待ち) | frame byte alignmentを検証し、切断末尾を黙って切り捨てずValueError |\n| raw int16 odd-byte | IMPLEMENTED (CI待ち) | `to_float32(bytes)`で奇数byte長を拒否し、次chunkとの誤った再アラインを防止 |\n| Windows DLL search lifetime | IMPLEMENTED (CI待ち) | `os.add_dll_directory()`のhandleをlibrary path単位で保持 |\n| regression tests | IMPLEMENTED (CI待ち) | `test_review_repro_20261206.py`を期待動作テストへ反転 |\n\n最新 smoke CI: [#?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47582666280) は実行中。PASS判定は完了後に記録する。\n\n### 2026-12-05 / GitHub Actions / HEAD ba20050
 
