@@ -1,0 +1,248 @@
+# sherpa-embed-asr 段階別検証マスター台帳
+
+- 作成日: 2026-12-06
+- 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
+- 作業ブランチ: `refactor/verification-stage4-6`
+- 台帳基準 HEAD: `ba20050d7b602ce98e3f5251b2091cc925df1849`
+- 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
+- 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
+
+この文書は、段階別レビューと再現テストの要求を一元管理する実行台帳である。テストコードの存在、CI ステップの成功、実機での再現確認を混同しない。実行結果は証跡を伴って更新する。
+
+## 1. 参照したレビュー・検証コミット
+
+| 短縮 SHA | フル SHA | 位置付け |
+|---|---|---|
+| `d8b7d53` | `d8b7d530d1bb1bcaa707835d55c139cdad71be5d` | 段階別詳細コードレビュー |
+| `a5ae15d` | `a5ae15d02f4a303ee8f8caa30d7a571ef176f489` | Stage 1 再現テスト |
+| `98cebc7` | `98cebc7f9695550aad4309036114583f61fa8220` | Stage 2 再現テスト |
+| `8018d76` | `8018d76449daef3a9b42678617abf56f7c0a29b1` | 全機能レビュー |
+| `eb5aa0a` | `eb5aa0a9d8c483277857b062e1caadc8315cc306` | Stage 3 再現テスト |
+| `32a70e5` | `32a70e5159d187fe3f30bd80ac2e0b53b51c3d19` | Stage 4 以降の Fault Injection 基準 |
+
+レビュー資料:
+- `docs/STAGED_DEEP_CODE_REVIEW_2026-12-06.md`
+- `docs/REVIEW_REPRO_TEST_RESULTS_2026-12-06.md`
+- `docs/FEATURE_LEVEL_REVIEW_2026-12-06.md`
+- `docs/FAULT_INJECTION_REPORT_2026-12-06.md`
+
+## 2. ステータス定義
+
+| ステータス | 意味 |
+|---|---|
+| `PASS` | 対象 HEAD でテストを実行し、期待値を満たした証跡がある |
+| `FAIL` | 再現可能な失敗または期待値との不一致を確認 |
+| `BLOCKED` | 環境・依存・実機などの理由で実行不能 |
+| `PARTIAL` | 一部条件のみ成功、または対象範囲の一部のみ確認 |
+| `NOT RUN` | 未実行。テストコードや仕様書が存在しても未実行扱い |
+
+**PASS の必須証跡:** 対象 SHA、実行コマンドまたは workflow/run URL、テスト名、終了コード、主要な結果。性能 PASS には測定条件・入力・反復回数・統計値も必要。
+
+## 3. 現在の実行状況
+
+### 3.1 最新 CI
+
+対象 SHA: `ba20050d7b602ce98e3f5251b2091cc925df1849`
+
+| Workflow | Run | 結果 | 確認事項 |
+|---|---:|---|---|
+| verification-stage4-6 | [#19](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47579148937) | **FAIL** | Stage 4/5 fault injection、Stage 6 queue benchmark build/measure、core object build、Voiceprint native test build は成功。最後の native multi-process VoiceprintDb 実行が exit code 4 |
+| smoke | [#625](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47579148992) | **FAIL** | 同一 HEAD の smoke workflow。詳細は別途ログ確認 |
+
+verification-stage4-6 run #19 の job は `fault-injection`。成功したステップ:
+- Install verification dependencies
+- Run Stage 4 and Stage 5 fault injection
+- Build Stage 6 queue benchmark
+- Measure Stage 6 queue costs
+- Build native library for VoiceprintDb integration
+- Build native multi-process VoiceprintDb test
+
+失敗したステップ:
+- Run native multi-process VoiceprintDb test: **exit code 4**
+
+したがって Stage 4/5 の当該 CI テストと Stage 6 queue benchmark の実行ステップは PASS と記録するが、Stage 6 全体は FAIL。Voiceprint のプロセス間競合保証は未達であり、統合ゲートは閉じたままとする。
+
+### 3.2 ステージ別サマリー
+
+| Stage | 領域 | 現在状態 | 根拠・残作業 |
+|---|---|---|---|
+| 0 | Build / ABI / 配布境界 | PARTIAL | core object build 成功。配布物・ABI・各構成の全マトリクスは未完 |
+| 1 | 入力境界 / 音声デコード | NOT RUN | WAV/形式境界、DLL loader、異常入力の独立再現を現行 HEAD で再確認 |
+| 2 | Resampler / 時間軸 | NOT RUN | 分割入力同値性、遅延補正、境界時刻の再実行が必要 |
+| 3 | Transcriber / Python API lifecycle | NOT RUN | 初期化・例外・close・再利用・解放の全経路を現行 HEAD で再確認 |
+| 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #19 の Stage 4/5 fault injection ステップ成功。全機能の保証ではない |
+| 5 | ASR decode / finalization queue / sanitizer・競合 | PARTIAL | 同上の fault injection は成功。ASan/TSan の最新 HEAD 証跡と全スレッド条件を個別に確認 |
+| 6 | Diarization / speaker identity / VoiceprintDb | FAIL | native multi-process VoiceprintDb test が exit 4。原因特定・修正・再実行が必要 |
+| 7 | Text processing / transcript / export | NOT RUN | 正規化・チャンク境界・時刻・話者・出力整合性の統合テストが必要 |
+| 8 | Session archive / persistence / restore | PARTIAL | Stage 4/5 fault injection 内の一部 archive/session 検査は成功。復元原子性・長期互換性は未完 |
+| 9 | Evaluation / diagnostics / performance gates | PARTIAL | queue benchmark build/measure ステップ成功。ASR全体RTF、重複推論、実機性能は未完 |
+
+## 4. 段階別検証チェックリスト
+
+チェック項目は個別に実行し、結果と証跡を「5. 実行履歴」に追記する。未実行項目を PASS にしない。
+
+### Stage 0: Build / ABI / 配布境界
+- [ ] S0-01 Linux x86_64 clean build
+- [ ] S0-02 Windows x64 clean build
+- [ ] S0-03 Debug / Release build
+- [ ] S0-04 Sherpa 有効・無効構成のコンパイル
+- [ ] S0-05 公開 C API の symbol / ABI 確認
+- [ ] S0-06 ヘッダ単独 include / C と C++ 呼び出し確認
+- [ ] S0-07 共有ライブラリ依存・DLL search path・runtime loader 確認
+- [ ] S0-08 配布物に不要な開発依存・テストバイナリが混入しないこと
+
+### Stage 1: 入力境界 / 音声デコード
+- [ ] S1-01 WAV PCM16 / PCM24 / PCM32 / Float32 の正常入力
+- [ ] S1-02 mono / stereo / 多チャンネル入力
+- [ ] S1-03 8 / 16 / 22.05 / 44.1 / 48 kHz の入力
+- [ ] S1-04 不正ヘッダ、切断、空ファイル、巨大宣言長
+- [ ] S1-05 不正 channel / sample rate / block alignment
+- [ ] S1-06 非対応 codec / container の明示的エラー
+- [ ] S1-07 DLL / shared library 不在・誤バージョン時の安全な失敗
+- [ ] S1-08 失敗時に出力バッファ・Session 状態が部分更新されないこと
+- [ ] S1-09 同一入力の反復実行でリーク・状態残留がないこと
+
+### Stage 2: Resampler / 時間軸
+- [ ] S2-01 同一音声を一括入力・ランダム分割入力し出力同値性を確認
+- [ ] S2-02 1 sample / 短ブロック / 境界サイズの処理
+- [ ] S2-03 FIR filter delay / group delay の補正値を確認
+- [ ] S2-04 先頭・末尾 padding と flush の欠落 / 二重出力確認
+- [ ] S2-05 長時間入力で sample count と時刻ドリフトを測定
+- [ ] S2-06 chunk timestamp と元音声時間軸の対応確認
+- [ ] S2-07 discontinuity / reset / 再開時の状態初期化確認
+
+### Stage 3: Transcriber / Python API lifecycle
+- [ ] S3-01 create → push → finalize → close の正常系
+- [ ] S3-02 初期化途中の例外・依存不在時の cleanup
+- [ ] S3-03 push / finalize / close の重複・順序違反
+- [ ] S3-04 close 後 API 呼び出しのエラー契約
+- [ ] S3-05 Python wrapper と native API の例外・戻り値整合性
+- [ ] S3-06 GC / context manager / 明示 close の資源解放
+- [ ] S3-07 複数 Transcriber インスタンスの独立性
+- [ ] S3-08 callback / worker exception が呼び出し元へ安全に伝播すること
+
+### Stage 4: VAD / segmentation / PCM buffer / Queue・Session
+- [ ] S4-01 VAD 空入力・短入力・長入力・無音・連続音声
+- [ ] S4-02 segmentation の最小・最大長、overlap、padding 境界
+- [ ] S4-03 PCM buffer の容量境界・overflow・ownership
+- [ ] S4-04 Queue Stop と Submit の全 interleaving
+- [ ] S4-05 Stop 中の blocked Submit が確実に解除されること
+- [ ] S4-06 worker exception 後の queue 状態・再起動
+- [ ] S4-07 backpressure / max_pending / producer 多重化
+- [ ] S4-08 Session finalize 中の push / close 競合
+- [ ] S4-09 Session archive の malformed manifest / 不正値拒否
+- [ ] S4-10 失敗時に Session・出力状態が不変であること
+
+### Stage 5: ASR decode / finalization queue / sanitizer
+- [ ] S5-01 decode 正常系・空音声・無音・異常長
+- [ ] S5-02 decode exception / cancellation / finalize 競合
+- [ ] S5-03 queue worker 例外・再起動・drain
+- [ ] S5-04 複数 producer / consumer の競合・順序性
+- [ ] S5-05 ASan + UBSan で archive / buffer / queue を実行
+- [ ] S5-06 TSan で Queue / Session / shared state を実行
+- [ ] S5-07 sanitizer 無効化や skip を PASS と誤認しないこと
+- [ ] S5-08 長時間 soak test と終了時の worker join / resource cleanup
+
+### Stage 6: Diarization / speaker identity / VoiceprintDb
+- [ ] S6-01 diarization 入力境界・空区間・重複区間
+- [ ] S6-02 speaker ID の登録・更新・削除・再割当
+- [ ] S6-03 VoiceprintDb 同一プロセス複数スレッド更新
+- [ ] S6-04 VoiceprintDb 複数プロセス同時 read / write
+- [ ] S6-05 FileLock の取得・timeout・異常終了後の回復
+- [ ] S6-06 migration 中に別プロセスが更新しても stale snapshot で上書きしないこと
+- [ ] S6-07 encrypted store の atomic write / torn write recovery
+- [ ] S6-08 migration 中断・再実行・旧版互換性
+- [ ] S6-09 lock file / temp file / journal の残留と cleanup
+- [ ] S6-10 native multi-process test の exit 0 と競合シナリオ全件 PASS
+
+### Stage 7: Text processing / transcript / export
+- [ ] S7-01 punctuation / normalization / correction の境界入力
+- [ ] S7-02 chunk merge / split 時の文字欠落・重複
+- [ ] S7-03 speaker label と timestamp の保持
+- [ ] S7-04 finalize 後の transcript 不変性
+- [ ] S7-05 export format ごとの文字コード・改行・escaping
+- [ ] S7-06 辞書・hotword・homophone 処理の例外と上限
+- [ ] S7-07 大量チャンク・長文でのメモリと処理時間
+
+### Stage 8: Session archive / persistence / restore
+- [ ] S8-01 正常 save → load 往復同値性
+- [ ] S8-02 manifest 欠落・型違い・範囲外値
+- [ ] S8-03 entry count / name / payload length の hostile 値
+- [ ] S8-04 truncated payload / duplicate entry / trailing bytes
+- [ ] S8-05 path traversal / 不正 entry name
+- [ ] S8-06 huge declared payload による過剰確保防止
+- [ ] S8-07 checksum / encryption failure 時の拒否
+- [ ] S8-08 restore 失敗時に既存 Session を変更しないこと
+- [ ] S8-09 atomic replace / crash recovery
+- [ ] S8-10 過去バージョン archive の互換性と明示的な非互換エラー
+
+### Stage 9: Evaluation / diagnostics / performance
+- [ ] S9-01 queue throughput / latency / dwell time / max inflight
+- [ ] S9-02 allocation count / allocated bytes / memcpy bytes
+- [ ] S9-03 Submit mutex wait と capacity wait の分離計測
+- [ ] S9-04 ASR decode RTF をモデル・音声長・thread 数ごとに測定
+- [ ] S9-05 VAD / diarization / text postprocess の個別 RTF
+- [ ] S9-06 duplicate inference / cache hit / redundant decode の測定
+- [ ] S9-07 peak RSS / steady RSS / memory growth soak test
+- [ ] S9-08 p50 / p95 / p99 と warm-up / repeat 条件の明記
+- [ ] S9-09 target Windows PC で実機測定
+- [ ] S9-10 baseline 比較と性能回帰 gate
+
+## 5. 実行履歴
+
+### 2026-12-05 / GitHub Actions / HEAD ba20050
+
+| 項目 | 結果 | 証跡 |
+|---|---|---|
+| Stage 4/5 fault injection step | PASS | [verification-stage4-6 #19](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47579148937) step 5 |
+| Stage 6 queue benchmark build | PASS | 同 run step 6 |
+| Stage 6 queue cost measurement step | PASS | 同 run step 7 |
+| `sherpa_embed_asr_core` object build | PASS | 同 run step 8 |
+| native VoiceprintDb multi-process test build | PASS | 同 run step 9 |
+| native VoiceprintDb multi-process execution | **FAIL** | 同 run step 10、exit code 4 |
+| workflow overall | **FAIL** | 同 run |
+
+過去に記録された queue benchmark の参考値（今回の #19 の数値として扱わない）:
+- 4,000 jobs / 4 producers / max_pending 64
+- throughput: 9,378 jobs/sec
+- allocation: 810 calls / 384,824 bytes
+- memcpy/memmove: 62 calls / 6,376 bytes
+- Submit average: 419 μs
+- Submit mutex wait total: 0.487 ms
+- capacity wait total: 1.670 sec
+- queue dwell average: 7.07 ms、maximum: 15.12 ms
+- max inflight: 64
+
+この値は queue 単体の測定値であり、モデル推論 RTF・重複推論・音声全経路の性能を示さない。測定条件と元 workflow を紐付けられるまで参考値として扱う。
+
+## 6. 完了ゲート
+
+| Gate | 条件 | 現在 |
+|---|---|---|
+| A: Input / Build | Stage 0–3 の必須項目 PASS | CLOSED |
+| B: Lifecycle / Concurrency | Stage 4–6 の Queue・Session・Voiceprint・sanitizer PASS | CLOSED |
+| C: Persistence | Stage 8 の corruption / atomic restore / compatibility PASS | CLOSED |
+| D: Performance | Stage 9 の ASR 全経路・実機性能・回帰 gate PASS | CLOSED |
+| E: Integration | 全 Stage の統合テスト、CI green、未解決 FAIL なし | CLOSED |
+
+Gate は担当ステージの全必須項目が PASS になるまで開けない。テストが未実行、skip、unsupported、環境不足の場合は PASS としない。
+
+## 7. 運用ルール
+
+1. 検証前に対象 branch と HEAD SHA を記録する。
+2. テストコードを追加しただけではステータスを変更しない。
+3. 各実行後、項目単位で PASS / FAIL / BLOCKED / PARTIAL / NOT RUN を更新する。
+4. FAIL は最小再現条件、ログ、終了コード、原因仮説、修正 commit を記録する。
+5. 修正後は失敗ケースだけでなく、関連する回帰テストを再実行する。
+6. CI の workflow success と実機検証を分けて記録する。
+7. 性能値は測定環境・CPU・OS・build type・model・thread 数・入力長・反復数を必ず添える。
+8. Stage 6 native multi-process VoiceprintDb の exit 4 を解消するまで Stage 6 と Gate B/E を閉じたままにする。
+9. main へのマージ・PR 作成は、全ゲートの確認とユーザーの明示指示があるまで行わない。
+
+## 8. 次の優先作業
+
+1. native multi-process VoiceprintDb test の exit code 4 をログ・テスト実装・DB lock/migration の順に切り分ける。
+2. 競合ケースを単一プロセスのテストに縮退させず、複数プロセスで再現・修正する。
+3. 修正後に Voiceprint test と Stage 4/5 fault injection を同一 HEAD で再実行する。
+4. ASan / UBSan / TSan の実行証跡を workflow 単位で再確認する。
+5. Stage 0–3 と 7–9 の NOT RUN 項目を順に実行し、全体統合へ進む。
