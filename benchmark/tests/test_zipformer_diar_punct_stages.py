@@ -55,7 +55,10 @@ def test_file_path_applies_punctuation_and_reports_polish_stage() -> None:
     )
     pipe.start_warmup().result(timeout=180)
     assert pipe.streaming_engine is not None
-    assert pipe.streaming_engine._punct_model is not None  # noqa: SLF001
+    # the default package punctuates by rule (configs/asr_default.json: permissive
+    # profile, no model file); a configured model must have loaded
+    if str(getattr(pipe.streaming_engine.config, "punctuation", "") or "").lower() == "model":
+        assert pipe.streaming_engine._punct_model is not None  # noqa: SLF001
 
     result = pipe.transcribe_file(_JA)
     assert result.segments

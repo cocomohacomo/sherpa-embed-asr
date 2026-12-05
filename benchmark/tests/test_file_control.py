@@ -177,7 +177,9 @@ def test_real_stop_keeps_what_was_processed(pipeline) -> None:  # noqa: ANN001
     part, seen = _run(pipeline, act_at=10.0, action="stop")
     assert part.stopped
     assert 10.0 <= part.audio_seconds < full.audio_seconds
-    assert part.segments and len(part.segments) <= len(full.segments)
+    # only what was fed before the stop; the count of pieces may differ (the short
+    # "何？" is merged away or not, see the next test)
+    assert part.segments and max(s.end for s in part.segments) <= part.audio_seconds + 0.5
     assert any("停止" in w for w in part.warnings)
 
 
