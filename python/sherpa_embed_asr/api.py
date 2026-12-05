@@ -259,6 +259,7 @@ class Transcriber:
         self._queueing = True  # off inside transcribe(): its events go to on_event only
         self._base = 0.0  # session time of this stream's start
         self._samples = 0  # 16 kHz samples in this stream
+        self._pcm_byte_remainder = b""
         self._closed = False
         self.engine = NativeStreamingAsr(cfg, on_event=self._on_raw, root=self.root, library=library,
                                          native_options=native)
@@ -321,6 +322,7 @@ class Transcriber:
             self._active = False
             self._resampler = None
             self._samples = 0
+            self._pcm_byte_remainder = b""
             self._queue.clear()
             self._finals.clear()
             self._final_text.clear()
@@ -382,7 +384,17 @@ class Transcriber:
             self._begin()
         if self._resampler is None:
             self._resampler = Resampler(rate)
-        pcm = to_float32(samples)
+        if isinstance(samples, (bytes, bytearray, memoryview)):
+            raw = self._pcm_byte_remainder + bytes(samples)
+            aligned = len(raw) & ~1
+            self._pcm_byte_remainder = raw[aligned:]
+            if aligned == 0:
+                return self.poll()
+            pcm = to_float32(raw[:aligned])
+        else:
+            if self._pcm_byte_remainder:
+                raise ValueError("cannot mix array PCM while an incomplete int16 byte is pending")
+            pcm = to_float32(samples)
         if pcm.size:
             self._push(self._resampler(pcm))
         return self.poll()
@@ -407,6 +419,8 @@ class Transcriber:
             self._begin()
         eng = self.engine
         try:
+            if self._pcm_byte_remainder:
+                raise ValueError("stream ended with an incomplete int16 PCM sample")
             if self._resampler is not None:
                 tail = self._resampler.flush()
                 if tail.size:
@@ -434,6 +448,7 @@ class Transcriber:
                 self._active = False
                 self._resampler = None
                 self._samples = 0
+                self._pcm_byte_remainder = b""
                 self._queue.clear()
                 self._finals.clear()
                 self._final_text.clear()
