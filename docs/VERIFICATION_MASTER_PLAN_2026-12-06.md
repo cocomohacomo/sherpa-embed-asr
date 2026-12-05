@@ -3,7 +3,7 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 台帳基準 HEAD: `406476b0284cb20cded4bbd227b85c1c62374143`
+- 台帳基準 HEAD: `15ce3538f98bd758d2d6f7baec0626f7ed3568d3`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
 
