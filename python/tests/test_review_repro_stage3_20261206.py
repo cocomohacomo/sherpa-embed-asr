@@ -102,6 +102,12 @@ class TranscriberLifecycleReproductionTests(unittest.TestCase):
         self.assertAlmostEqual(float(asr.engine.pushed[1][0]), 2.0 / 32768.0)
         asr.close()
 
+    def test_empty_stream_can_change_rate_before_first_sample(self) -> None:
+        asr = make_transcriber()
+        asr.feed(np.zeros(0, dtype=np.float32), sample_rate=16000)
+        asr.feed(np.array([0.5], dtype=np.float32), sample_rate=48000)
+        self.assertEqual(asr._resampler.src_rate, 48000)
+        asr.close()
     def test_sample_rate_change_is_rejected_with_pending_byte(self) -> None:
         asr = make_transcriber()
         asr.feed(bytes((1,)), sample_rate=16000)
