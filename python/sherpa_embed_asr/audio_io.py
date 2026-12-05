@@ -213,31 +213,60 @@ class Resampler:
         self._pos = 0.0
         self._last = np.zeros(0, dtype=np.float32)
         self._h: Optional[np.ndarray] = None
+        self._delay = 0
+        self._flushed = False
         if self.src_rate > self.dst_rate:
             fc = 0.45 * self.dst_rate / self.src_rate  # cycles per input sample
             n = 2 * int(np.ceil(4.0 / fc)) + 1
             k = np.arange(n) - (n - 1) / 2.0
             h = 2.0 * fc * np.sinc(2.0 * fc * k) * np.hamming(n)
             self._h = (h / h.sum()).astype(np.float32)
+            self._delay = (n - 1) // 2
             self._hist = np.zeros(n - 1, dtype=np.float32)
 
     def __call__(self, x: np.ndarray) -> np.ndarray:
+        if self._flushed:
+            raise RuntimeError("resampler has been flushed")
         x = np.asarray(x, dtype=np.float32).reshape(-1)
+        if x.size == 0:
+            return np.zeros(0, dtype=np.float32)
         if self.src_rate == self.dst_rate:
             return x
         if self._h is not None:
             buf = np.concatenate([self._hist, x])
-            self._hist = buf[len(buf) - (len(self._h) - 1):]
+            self._hist = buf[-(len(self._h) - 1):]
             x = np.convolve(buf, self._h, mode="valid").astype(np.float32)
         data = np.concatenate([self._last, x])
-        if data.size == 0:
-            return data
         last = data.size - 1
-        ts = np.arange(self._pos, last + 1e-9, self._step) if self._pos <= last else np.zeros(0)
-        out = np.interp(ts, np.arange(data.size), data).astype(np.float32)
+        # The symmetric FIR is causal in the streaming buffer. Read d samples
+        # ahead to compensate its group delay; flush() supplies the final d
+        # zero samples so the stream still returns its complete time interval.
+        available = last - self._delay
+        ts = (np.arange(self._pos, available + 1e-9, self._step)
+              if self._pos <= available else np.zeros(0))
+        out = np.interp(ts + self._delay, np.arange(data.size), data).astype(np.float32)
         self._pos = self._pos + len(ts) * self._step - last
         self._last = data[-1:]
         return out
+
+    def flush(self) -> np.ndarray:
+        """Return delayed tail samples and finish this stream.
+
+        A centred linear-phase FIR needs future input to compensate its group
+        delay. Streaming calls hold back that tail; flush pads the filter with
+        zeros and emits the remaining samples. Calling flush twice is harmless.
+        """
+        if self._flushed:
+            return np.zeros(0, dtype=np.float32)
+        self._flushed = True
+        if self._delay <= 0:
+            return np.zeros(0, dtype=np.float32)
+        # __call__ rejects post-flush input, so process the padding before
+        # setting the terminal flag.
+        self._flushed = False
+        tail = self(np.zeros(self._delay, dtype=np.float32))
+        self._flushed = True
+        return tail
 
 
 def read_wav_mono(path: str | Path, sample_rate: int = SAMPLE_RATE) -> np.ndarray:
