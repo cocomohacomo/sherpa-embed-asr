@@ -50,6 +50,8 @@ def make_transcriber(*, fail_flush: bool = False) -> Transcriber:
     asr._queueing = True
     asr._base = 0.0
     asr._samples = 0
+    asr._pcm_byte_remainder = b""
+    asr._closed = False
     asr.on_event = None
     asr.raw_events = False
     return asr
@@ -88,6 +90,25 @@ class TranscriberLifecycleReproductionTests(unittest.TestCase):
             asr.feed(np.array([0.1], dtype=np.float32))
         with self.assertRaisesRegex(RuntimeError, "transcriber is closed"):
             asr.finish()
+    def test_odd_byte_chunks_are_carried_across_feed_calls(self) -> None:
+        asr = make_transcriber()
+        asr.feed(bytes((1,)), sample_rate=16000)
+        self.assertEqual(asr.engine.pushed, [])
+        asr.feed(bytes((0, 2)), sample_rate=16000)
+        self.assertEqual(len(asr.engine.pushed), 1)
+        self.assertAlmostEqual(float(asr.engine.pushed[0][0]), 1.0 / 32768.0)
+        asr.feed(bytes((0,)), sample_rate=16000)
+        self.assertEqual(len(asr.engine.pushed), 2)
+        self.assertAlmostEqual(float(asr.engine.pushed[1][0]), 512.0 / 32768.0)
+        asr.close()
+
+    def test_incomplete_byte_at_finish_is_rejected_and_closes(self) -> None:
+        asr = make_transcriber()
+        asr.feed(bytes((1,)), sample_rate=16000)
+        with self.assertRaisesRegex(ValueError, "incomplete int16 PCM sample"):
+            asr.finish()
+        self.assertTrue(asr.closed)
+        self.assertFalse(asr._active)
 
 
 if __name__ == "__main__":
