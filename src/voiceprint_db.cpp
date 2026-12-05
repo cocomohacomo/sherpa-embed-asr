@@ -74,6 +74,8 @@ void VoiceprintDb::Open(const std::string& path, const SecureStoreOptions& opt, 
   stamp_.clear();
   if (path_.empty()) return;
   std::string err;
+  bool stamp_set_under_lock = false;
+  bool stamp_valid = true;
   oed::Store loaded;
   switch (LoadSecureStore(path_, opt_, &loaded, &err)) {
     case StoreLoad::kMissing:
@@ -89,6 +91,9 @@ void VoiceprintDb::Open(const std::string& path, const SecureStoreOptions& opt, 
         std::string serr;
         FileLock lock;
         if (!lock.Acquire(path_, lock_timeout_ms_, &serr)) {
+          /* Keep stamp_ empty: the in-memory snapshot may be stale. The next
+           * Commit must Refresh rather than treating the current file as read. */
+          stamp_valid = false;
           if (note) note->warning = "could not encrypt the existing store: " + serr;
         } else {
           /* Reload under the inter-process lock: another holder may have
@@ -117,6 +122,10 @@ void VoiceprintDb::Open(const std::string& path, const SecureStoreOptions& opt, 
               if (note) note->warning = reload_err + " (left as it is; not overwritten)";
               break;
           }
+          /* Capture the stamp before releasing FileLock. A later writer will
+           * then be observed by Commit's refresh_first check. */
+          stamp_ = Stamp();
+          stamp_set_under_lock = true;
         }
       }
       break;
@@ -126,7 +135,7 @@ void VoiceprintDb::Open(const std::string& path, const SecureStoreOptions& opt, 
       if (note) note->warning = err + " (left as it is; not overwritten)";
       break;
   }
-  stamp_ = Stamp();
+  if (!stamp_set_under_lock && stamp_valid) stamp_ = Stamp();
 }
 
 std::string VoiceprintDb::WriteRefusal() const {
