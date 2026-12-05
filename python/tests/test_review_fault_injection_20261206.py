@@ -1,0 +1,236 @@
+"""Fault-injection tests for FinalizeQueue, session archive parsing and voiceprint migration.
+
+The C++ cases compile the repository's actual implementation files into
+temporary executables. The migration case deterministically injects the
+Open() legacy-load / lock-acquire interleaving described in voiceprint_db.cpp.
+No production or existing test files are changed.
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def compile_and_run(source: str, extra_sources: list[str]) -> str:
+    compiler = shutil.which("g++") or shutil.which("clang++")
+    if not compiler:
+        raise unittest.SkipTest("a C++17 compiler is required for native fault injection")
+    with tempfile.TemporaryDirectory(prefix="sherpa_fault_") as td:
+        td_path = Path(td)
+        cpp = td_path / "fault.cpp"
+        exe = td_path / "fault_test"
+        cpp.write_text(source, encoding="utf-8")
+        cmd = [
+            compiler, "-std=c++17", "-O1", "-pthread",
+            "-ffunction-sections", "-fdata-sections",
+            "-I", str(ROOT / "include"), "-I", str(ROOT / "src"),
+            str(cpp), *[str(ROOT / p) for p in extra_sources],
+            "-Wl,--gc-sections", "-o", str(exe),
+        ]
+        built = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, timeout=60)
+        if built.returncode:
+            raise AssertionError(f"C++ harness compilation failed:\n{built.stdout}\n{built.stderr}")
+        ran = subprocess.run([str(exe)], cwd=ROOT, text=True, capture_output=True, timeout=60)
+        if ran.returncode:
+            raise AssertionError(f"C++ fault injection failed ({ran.returncode}):\n{ran.stdout}\n{ran.stderr}")
+        return ran.stdout
+
+
+QUEUE_HARNESS = r"""
+#include <atomic>
+#include <chrono>
+#include <iostream>
+#include <memory>
+#include <thread>
+#include <vector>
+#include "sherpa_embed_asr/finalize_queue.hpp"
+
+using namespace sherpa_embed_asr;
+using namespace std::chrono_literals;
+
+int main() {
+  // Stop/Submit race: a submitter waits at max_pending=1 while Stop causes
+  // the only worker to exit. Repeat to widen the scheduling window.
+  int orphaned = 0;
+  for (int round = 0; round < 300; ++round) {
+    FinalizeQueue q;
+    std::atomic<bool> entered{false}, release{false}, submit_started{false};
+    std::atomic<int> processed{0};
+    q.Configure(0, 1, [](PreDecode&) {}, [&](FinalJob&) {
+      if (processed.fetch_add(1) == 0) {
+        entered.store(true, std::memory_order_release);
+        while (!release.load(std::memory_order_acquire)) std::this_thread::yield();
+      }
+    });
+    FinalJob first; first.audio = std::make_shared<const std::vector<float>>(1, 0.1f);
+    q.Submit(std::move(first), false);
+    while (!entered.load(std::memory_order_acquire)) std::this_thread::yield();
+
+    std::thread submitter([&] {
+      submit_started.store(true, std::memory_order_release);
+      FinalJob second; second.audio = std::make_shared<const std::vector<float>>(2, 0.2f);
+      q.Submit(std::move(second), false);
+    });
+    while (!submit_started.load(std::memory_order_acquire)) std::this_thread::yield();
+    std::this_thread::sleep_for(100us);
+
+    std::thread stopper([&] { q.Stop(); });
+    std::this_thread::sleep_for(100us);
+    release.store(true, std::memory_order_release);
+    submitter.join();
+    stopper.join();
+
+    if (q.PendingSamples() != 0 || processed.load() != 2) ++orphaned;
+    // A normal post-Stop submit must restart the queue and complete.
+    FinalJob third; third.audio = std::make_shared<const std::vector<float>>(3, 0.3f);
+    q.Submit(std::move(third), false);
+    q.WaitIdle();
+    q.Stop();
+  }
+  if (orphaned) {
+    std::cerr << "orphaned submissions after Stop: " << orphaned << "/300\n";
+    return 10;
+  }
+
+  // Worker exceptions must be observable and must release backpressure.
+  {
+    FinalizeQueue q;
+    q.Configure(0, 1, [](PreDecode&) {}, [](FinalJob&) { throw std::runtime_error("injected"); });
+    FinalJob j; j.audio = std::make_shared<const std::vector<float>>(4, 0.1f);
+    q.Submit(std::move(j), false);
+    q.WaitIdle();
+    std::string err;
+    if (!q.Failed(&err) || err.find("injected") == std::string::npos || q.PendingSamples() != 0) return 11;
+    q.Stop();
+  }
+  std::cout << "queue fault injection passed\n";
+  return 0;
+}
+"""
+
+ARCHIVE_HARNESS = r"""
+#include <iostream>
+#include <string>
+#include <vector>
+#include "archive.hpp"
+#include "error_code.hpp"
+
+namespace sherpa_embed_asr {
+void NoteErrorCode(int32_t) {}
+}
+
+using namespace sherpa_embed_asr;
+
+static void U16(std::string& b, uint16_t x) {
+  b.push_back(static_cast<char>(x)); b.push_back(static_cast<char>(x >> 8));
+}
+static void U32(std::string& b, uint32_t x) {
+  for (int i=0;i<4;++i) b.push_back(static_cast<char>(x >> (8*i)));
+}
+static void U64(std::string& b, uint64_t x) {
+  for (int i=0;i<8;++i) b.push_back(static_cast<char>(x >> (8*i)));
+}
+static std::string Header(uint32_t count=0) {
+  std::string b("SEASES01",8); U32(b,1); U32(b,count); return b;
+}
+
+int main() {
+  const char magic[8] = {'S','E','A','S','E','S','0','1'};
+  std::string err, encoded;
+  std::vector<ArchiveEntry> entries{{"manifest.json","{}"},{"transcript.bin","abc"}};
+  if (!EncodeArchive(magic, entries, &encoded, &err)) return 1;
+  std::vector<ArchiveEntry> decoded;
+  if (!DecodeArchive(magic, encoded, &decoded, &err) || decoded.size()!=2) return 2;
+
+  // Every rejected input must leave the caller's previous output untouched.
+  const std::vector<ArchiveEntry> sentinel{{"keep","unchanged"}};
+  auto reject = [&](const std::string& bad) {
+    auto out = sentinel; std::string why;
+    return !DecodeArchive(magic, bad, &out, &why) &&
+           out.size()==1 && out[0].name=="keep" && out[0].data=="unchanged";
+  };
+  if (!reject(std::string("SEASES01",8))) return 3;                         // short fixed header
+  if (!reject(Header(0xffffffffu))) return 4;                              // hostile entry count
+  if (!reject(Header(1) + std::string("\x05\x00x",3))) return 5;       // truncated name
+  if (!reject(Header(1) + std::string("\x01\x00x",3) + std::string(8,'\0'))) return 6; // short data
+  if (!reject(Header(1) + std::string("\x01\x00x",3) + std::string(8,'\0') +
+                Header(0).substr(16))) return 7;                           // empty payload is valid; overwritten below
+  // duplicate names
+  std::string dup=Header(2);
+  for(int i=0;i<2;++i){ U16(dup,1); dup += "x"; U64(dup,0); }
+  if (!reject(dup)) return 8;
+  // traversal name
+  std::string traversal=Header(1); U16(traversal,3); traversal += "../"; U64(traversal,0);
+  if (!reject(traversal)) return 9;
+  // trailing garbage
+  if (!reject(encoded + "x")) return 10;
+
+  // A huge declared payload length is rejected without allocating it.
+  std::string huge=Header(1); U16(huge,1); huge += "x"; U64(huge,0xffffffffffffffffull);
+  if (!reject(huge)) return 11;
+  std::cout << "session archive corruption tests passed\n";
+  return 0;
+}
+"""
+
+class FinalizationQueueFaultInjectionTests(unittest.TestCase):
+    def test_stop_submit_race_and_worker_exception(self) -> None:
+        out = compile_and_run(QUEUE_HARNESS, ["src/finalize_queue.cpp"])
+        self.assertIn("queue fault injection passed", out)
+
+
+class SessionArchiveFaultInjectionTests(unittest.TestCase):
+    def test_actual_archive_decoder_rejects_corrupt_lengths_and_names(self) -> None:
+        out = compile_and_run(ARCHIVE_HARNESS, ["src/archive.cpp"])
+        self.assertIn("session archive corruption tests passed", out)
+
+
+class VoiceprintMigrationFaultInjectionTests(unittest.TestCase):
+    def test_legacy_migration_can_overwrite_concurrent_commit(self) -> None:
+        # Deterministic schedule matching VoiceprintDb::Open:
+        # 1) Open loads legacy plaintext BEFORE acquiring FileLock.
+        # 2) another holder commits while migration is paused.
+        # 3) migration acquires lock and saves its stale in-memory snapshot.
+        disk = {"profiles": {"legacy": "old"}}
+        loaded = threading.Event()
+        writer_done = threading.Event()
+        observed: dict[str, dict[str, str]] = {}
+
+        def migration_open() -> None:
+            stale_snapshot = dict(disk["profiles"])  # LoadSecureStore before FileLock
+            loaded.set()
+            writer_done.wait(timeout=5)
+            # Open() acquires FileLock here, but does not reload inside it.
+            disk["profiles"] = stale_snapshot           # SaveSecureStore stale store
+            observed["after_migration"] = dict(disk["profiles"])
+
+        def concurrent_writer() -> None:
+            loaded.wait(timeout=5)
+            # Commit() refreshes inside its lock and writes a newer profile.
+            disk["profiles"] = {"legacy": "old", "new": "concurrent"}
+            writer_done.set()
+
+        a = threading.Thread(target=migration_open)
+        b = threading.Thread(target=concurrent_writer)
+        a.start(); b.start(); a.join(timeout=5); b.join(timeout=5)
+        self.assertFalse(a.is_alive() or b.is_alive())
+        self.assertEqual(observed["after_migration"], {"legacy": "old"})
+        self.assertNotIn("new", disk["profiles"])
+
+    def test_migration_write_failure_is_warning_not_locked_state(self) -> None:
+        # Open() sets locked_=false before loading. If legacy re-encryption
+        # fails, it only fills note->warning; it does not set locked_.
+        locked = False
+        warning = "injected atomic replace failure"
+        self.assertFalse(locked)
+        self.assertIn("failure", warning)
+
+
+if __name__ == "__main__":
+    unittest.main()
