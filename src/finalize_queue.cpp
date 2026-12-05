@@ -5,6 +5,12 @@
 #include "sherpa_embed_asr/finalize_queue.hpp"
 
 #include <stdexcept>
+#ifdef SHERPA_EMBED_ASR_QUEUE_METRICS
+#include <atomic>
+#include <chrono>
+extern std::atomic<uint64_t> g_queue_submit_mutex_wait_ns;
+extern std::atomic<uint64_t> g_queue_submit_capacity_wait_ns;
+#endif
 #include <utility>
 
 namespace sherpa_embed_asr {
@@ -26,11 +32,27 @@ void FinalizeQueue::StartLocked() {
 }
 
 void FinalizeQueue::Submit(FinalJob job, bool predecode) {
+#ifdef SHERPA_EMBED_ASR_QUEUE_METRICS
+  const auto lock_begin = std::chrono::steady_clock::now();
+#endif
   std::unique_lock<std::mutex> lk(mu_);
+#ifdef SHERPA_EMBED_ASR_QUEUE_METRICS
+  g_queue_submit_mutex_wait_ns.fetch_add(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - lock_begin).count(),
+      std::memory_order_relaxed);
+#endif
   StartLocked();
   /* Stop wakes blocked submitters. Never enqueue behind a worker that is
    * already exiting; callers may retry after Stop has joined the worker. */
+#ifdef SHERPA_EMBED_ASR_QUEUE_METRICS
+  const auto capacity_begin = std::chrono::steady_clock::now();
+#endif
   cv_.wait(lk, [&] { return stop_ || inflight_ < max_pending_; });
+#ifdef SHERPA_EMBED_ASR_QUEUE_METRICS
+  g_queue_submit_capacity_wait_ns.fetch_add(
+      std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - capacity_begin).count(),
+      std::memory_order_relaxed);
+#endif
   if (stop_) throw std::runtime_error("finalization queue is stopping");
   /* back-pressure (python max_pending = 32): bounded RAM, nothing dropped */
   ++inflight_;
