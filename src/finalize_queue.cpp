@@ -4,6 +4,7 @@
  */
 #include "sherpa_embed_asr/finalize_queue.hpp"
 
+#include <stdexcept>
 #include <utility>
 
 namespace sherpa_embed_asr {
@@ -27,8 +28,11 @@ void FinalizeQueue::StartLocked() {
 void FinalizeQueue::Submit(FinalJob job, bool predecode) {
   std::unique_lock<std::mutex> lk(mu_);
   StartLocked();
+  /* Stop wakes blocked submitters. Never enqueue behind a worker that is
+   * already exiting; callers may retry after Stop has joined the worker. */
+  cv_.wait(lk, [&] { return stop_ || inflight_ < max_pending_; });
+  if (stop_) throw std::runtime_error("finalization queue is stopping");
   /* back-pressure (python max_pending = 32): bounded RAM, nothing dropped */
-  cv_.wait(lk, [&] { return inflight_ < max_pending_; });
   ++inflight_;
   inflight_samples_ += job.audio ? static_cast<int64_t>(job.audio->size()) : 0;
   if (predecode && !pool_.empty() && job.audio) {
