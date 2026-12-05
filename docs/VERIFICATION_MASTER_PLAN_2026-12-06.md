@@ -3,7 +3,7 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 台帳基準 HEAD: `ba20050d7b602ce98e3f5251b2091cc925df1849`
+- 台帳基準 HEAD: `19d377a0259e6bc6cdcb7c5e34a9366bd5f3edf3`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
 
@@ -42,11 +42,11 @@
 
 ### 3.1 最新 CI
 
-対象 SHA: `ba20050d7b602ce98e3f5251b2091cc925df1849`
+対象 SHA: `19d377a0259e6bc6cdcb7c5e34a9366bd5f3edf3` (直近確定CIは前コミット `6bf8cadd`)
 
 | Workflow | Run | 結果 | 確認事項 |
 |---|---:|---|---|
-| verification-stage4-6 | [#19](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47579148937) | **FAIL** | Stage 4/5 fault injection、Stage 6 queue benchmark build/measure、core object build、Voiceprint native test build は成功。最後の native multi-process VoiceprintDb 実行が exit code 4 |
+| verification-stage4-6 | [#19](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47579148937) | **FAIL (テストハーネス不備)** | Voiceprint native test はビルド成功。実行時 exit 4 の原因は DB 競合ではなく、fork 前に親が子用 pipe FD を閉じていたことと判明。修正 commit `19d377a` のCI待ち |
 | smoke | [#625](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47579148992) | **FAIL** | 同一 HEAD の smoke workflow。詳細は別途ログ確認 |
 
 verification-stage4-6 run #19 の job は `fault-injection`。成功したステップ:
@@ -72,7 +72,7 @@ verification-stage4-6 run #19 の job は `fault-injection`。成功したステ
 | 3 | Transcriber / Python API lifecycle | NOT RUN | 初期化・例外・close・再利用・解放の全経路を現行 HEAD で再確認 |
 | 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #19 の Stage 4/5 fault injection ステップ成功。全機能の保証ではない |
 | 5 | ASR decode / finalization queue / sanitizer・競合 | PARTIAL | 同上の fault injection は成功。ASan/TSan の最新 HEAD 証跡と全スレッド条件を個別に確認 |
-| 6 | Diarization / speaker identity / VoiceprintDb | FAIL | native multi-process VoiceprintDb test が exit 4。原因特定・修正・再実行が必要 |
+| 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | exit 4 はテストハーネスの pipe FD 所有権バグ。修正済みだが、修正版の複数プロセス実行結果待ち。DB競合保証は未検証 |
 | 7 | Text processing / transcript / export | NOT RUN | 正規化・チャンク境界・時刻・話者・出力整合性の統合テストが必要 |
 | 8 | Session archive / persistence / restore | PARTIAL | Stage 4/5 fault injection 内の一部 archive/session 検査は成功。復元原子性・長期互換性は未完 |
 | 9 | Evaluation / diagnostics / performance gates | PARTIAL | queue benchmark build/measure ステップ成功。ASR全体RTF、重複推論、実機性能は未完 |
