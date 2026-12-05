@@ -10,7 +10,7 @@ from unittest import mock
 
 
 from sherpa_embed_asr import native_abi
-from sherpa_embed_asr.api import to_float32
+from sherpa_embed_asr.api import load_audio, to_float32
 from sherpa_embed_asr.audio_io import read_wav
 
 
@@ -30,6 +30,9 @@ class InputBoundaryReproductionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "truncated PCM frame"):
                     read_wav(path)
 
+    def test_one_shot_audio_rejects_zero_sample_rate(self) -> None:
+        with self.assertRaisesRegex(ValueError, "invalid sample_rate"):
+            load_audio(np.array([0.0], dtype=np.float32), sample_rate=0)
     def test_odd_byte_pcm_input_is_rejected_instead_of_realigned(self) -> None:
         raw = bytes((1, 0))
         self.assertAlmostEqual(float(to_float32(raw)[0]), 1.0 / 32768.0)
