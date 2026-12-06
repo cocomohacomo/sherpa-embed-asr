@@ -60,6 +60,11 @@ std::string WinErr() {
                 static_cast<unsigned long>(e));
   return b;
 }
+bool IsTransientReplaceError(DWORD error) {
+  return error == ERROR_ACCESS_DENIED ||
+         error == ERROR_SHARING_VIOLATION ||
+         error == ERROR_LOCK_VIOLATION;
+}
 #endif
 
 }  // namespace
@@ -193,21 +198,20 @@ bool WritePrivateFileAtomic(const std::string& path, const std::string& data, st
    * Retry only these transient replacement errors; never delete the current
    * destination or weaken the atomic replace operation. A persistent ACL,
    * read-only, or other access error still fails after the bounded window. */
+  constexpr int kReplaceAttempts = 8;
+  const std::wstring wdst = FsPath(path).wstring();
   bool replaced = false;
   DWORD replace_error = ERROR_SUCCESS;
-  for (int attempt = 0; attempt < 8; ++attempt) {
-    if (MoveFileExW(wtmp.c_str(), FsPath(path).wstring().c_str(),
+  for (int attempt = 0; attempt < kReplaceAttempts; ++attempt) {
+    if (MoveFileExW(wtmp.c_str(), wdst.c_str(),
                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
       replaced = true;
       break;
     }
     replace_error = GetLastError();
-    if (replace_error != ERROR_ACCESS_DENIED &&
-        replace_error != ERROR_SHARING_VIOLATION &&
-        replace_error != ERROR_LOCK_VIOLATION) {
-      break;
-    }
-    if (attempt != 7) Sleep(static_cast<DWORD>(1u << attempt)); /* 1..64 ms */
+    if (!IsTransientReplaceError(replace_error)) break;
+    if (attempt + 1 < kReplaceAttempts)
+      Sleep(static_cast<DWORD>(1u << attempt)); /* 1..64 ms */
   }
   if (!replaced) {
     SetLastError(replace_error);
