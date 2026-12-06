@@ -3,8 +3,8 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `4a62dfcb3f069545711af6be1f3cf8cc376ce2d6` (Stage 8 archive v1 golden/version + atomic replace failure tests; not run)
-- 直近台帳更新: `c69143733541118209adc1e2e3dae814b377fbb9`
+- 検証対象コード HEAD: `8eec02e37ce9e7bced0dee8b52c2f0fc7d64af4a` (Stage 8 archive hostile-entry tests wired into C++ unit runner; not run)
+- 直近台帳更新: `36f5538c2686195bb6b6e6babfaa19f69dd63343`
 - 台帳更新 HEAD: `5143fc0f3fe8627c4c8e75fffb5dabb460c180a9` (model-free export parity検証結果を記録した台帳commit)
 - 台帳更新 HEAD: `0e2be143111caad31b8573a8d1b84396555833db` (直近のStage 8検証記録commit)
 - 台帳更新 HEAD: `f23996ba04818ae2d815493f57366fa5289116b0` (今回の検証結果を反映する前の台帳HEAD)
@@ -1045,3 +1045,36 @@ job payloadを確認したところ、3 workflowとも開始・終了が約1～2
 - Latest code HEAD remains `4a62dfcb3f069545711af6be1f3cf8cc376ce2d6`; archive v1 golden, version rejection, atomic replacement failure, hostile entry and SessionAudio range tests are not run.
 - CI run lookup for this exact HEAD returned no workflow runs and combined commit status is empty. Do not infer PASS or BLOCKED from the previous HEAD's run.
 - Latest plan commit before this entry: `c69143733541118209adc1e2e3dae814b377fbb9`.
+
+
+### 2026-12-06 / Stage 8 test wiring audit and latest CI evidence / code HEAD `8eec02e`
+
+#### Test wiring audit finding and correction
+
+- Audited all C++ unit test definitions against `main()` in `tests/cpp/unit_tests.cpp`.
+- The new `TestArchiveDecodeHostileNamesAndAtomicity` function had been added but was not invoked by `main()`. This was caught in the wiring audit before treating the test as active.
+- Existing `TestAtomicWritePreservesDestinationOnReplaceFailure` already covers destination preservation and temporary cleanup, and is invoked by `main()`. A redundant second test was removed rather than keeping duplicate coverage.
+- commit `8eec02e37ce9e7bced0dee8b52c2f0fc7d64af4a` adds the missing `TestArchiveDecodeHostileNamesAndAtomicity()` call.
+- Static source audit now finds 44 `static void Test...` definitions and **0 uncalled test functions** in `main()`. This is source-level wiring evidence only; it does not prove compilation or runtime success.
+- New archive test includes hostile names/count/payload/trailing cases, sentinel preservation, Archive v1 byte-exact golden roundtrip and unknown-version rejection.
+- Existing atomic replace failure test remains the single test for that behavior.
+
+#### Latest code HEAD CI evidence
+
+| Workflow | Run | Job | Result | Steps |
+|---|---:|---|---|---|
+| Stage 4–6 | [#140](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47650022376) | fault-injection | **BLOCKED** | [] |
+| Windows input boundary | [#69](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47650022339) | windows-x64 | **BLOCKED** | [] |
+| smoke | [#746](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47650022272) | cmake-abi-shell | **BLOCKED** | [] |
+
+- All three run records and job records were retrieved. All job step arrays are empty; no checkout, compiler, CTest, or Python step began. Run conclusions are failure, but no execution step/log exists to attribute failure to source.
+- Combined commit status returned an empty status list.
+- Classification for HEAD `8eec02e`: CI **BLOCKED**, C++/Python tests **NOT RUN**. Do not call these code failures or passes.
+
+#### Next verification started: Session restore transaction
+
+- Continue S8-03 with the strongest source-level failure path identified above: valid voiceprint bytes pass `ProbeVoiceprintBytes`, but `ImportVoiceprintBytes` can reject a locked backing store or fail persistence.
+- Verify whether an internal Engine test can instantiate diarization and a locked `VoiceprintDb` without model files; if not, extract a small internal restore-commit coordinator and test its staged commit/rollback behavior.
+- Do not add production-visible failpoint APIs. Test-only seams must be compile-time guarded or injected through internal interfaces.
+- Keep the existing SessionAudio range overflow fix and tests as PARTIAL / not run until CI or a local build produces execution evidence.
+- Gate A–E remain CLOSED. No main merge / PR.
