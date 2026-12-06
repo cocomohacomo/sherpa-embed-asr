@@ -1030,7 +1030,7 @@ static void TestAtomicWriteConcurrent() {
   t1.join();
   t2.join();
   if (failures.load() != 0) {
-    for (const auto& err : errors) std::fprintf(stderr, "atomic write diagnostic: %s\\n", err.c_str());
+    for (const auto& err : errors) std::fprintf(stderr, "atomic write diagnostic: %s\n", err.c_str());
   }
   CHECK(failures.load() == 0);
   const std::string got = Slurp(path);
