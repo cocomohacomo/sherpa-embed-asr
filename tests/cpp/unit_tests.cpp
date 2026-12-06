@@ -1014,15 +1014,24 @@ static void TestAtomicWriteConcurrent() {
   const std::string path = (dir / "store.bin").string();
   const std::string a(200000, 'a'), b(300000, 'b');
   std::atomic<int> failures{0};
+  std::mutex errors_mutex;
+  std::vector<std::string> errors;
   auto writer = [&](const std::string* data) {
     for (int i = 0; i < 50; ++i) {
       std::string err;
-      if (!WritePrivateFileAtomic(path, *data, &err)) failures.fetch_add(1);
+      if (!WritePrivateFileAtomic(path, *data, &err)) {
+        failures.fetch_add(1);
+        std::lock_guard<std::mutex> lock(errors_mutex);
+        if (errors.size() < 8) errors.push_back(err);
+      }
     }
   };
   std::thread t1(writer, &a), t2(writer, &b);
   t1.join();
   t2.join();
+  if (failures.load() != 0) {
+    for (const auto& err : errors) std::fprintf(stderr, "atomic write diagnostic: %s\\n", err.c_str());
+  }
   CHECK(failures.load() == 0);
   const std::string got = Slurp(path);
   CHECK(got == a || got == b);
