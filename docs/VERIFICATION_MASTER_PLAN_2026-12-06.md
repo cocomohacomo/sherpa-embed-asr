@@ -3,8 +3,8 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `65e57ecad5c4bbe66dd7b5ba1924a7e4e6946226` (Stage 8 unknown transcript flag rejection testを含む最新コード。後続commitは台帳更新のみ)
-- 台帳更新 HEAD: `4d13139fd059a5039dccf4d0d0a7d9d27eeee005` (今回のCI再確認対象。次の台帳更新commitは本項末尾を参照)
+- 検証対象コード HEAD: `d14a0f9bb6f212c0a1832e38a03df29417f221ee` (Stage 8 character/relabel timestamp hostile-value regression tests追加)
+- 台帳更新 HEAD: `f23996ba04818ae2d815493f57366fa5289116b0` (今回の検証結果を反映する前の台帳HEAD)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
@@ -633,3 +633,50 @@ Compile / CTest / Python testsは全て未到達。HEAD d251a0eの実行結果�
 5. Stage 8 archive entry hostile input、restore failure atomicity、crash recovery、旧版互換性を継続検証する。
 6. Gate A–EはCLOSEDを維持。main merge / PR作成は行わない。
 
+
+
+### 2026-12-06 / Stage 8 transcript timestamp hostile-value tests / code HEAD d14a0f9
+
+#### 追加した検証コード
+
+- commit `d14a0f9` / `tests/cpp/unit_tests.cpp`
+- `TranscriptNative::LoadBytes` のtimestamp検証を対象に、保存byte列を破壊した回帰ケースを追加。
+- 従来の固定byte offset依存を避けるため、テスト内で `ByteReader` を使って保存フォーマットを走査し、character timestampとspeaker relabel timestampの位置を動的に特定する。
+- 追加ケース:
+  - character timestamp = NaN → reject
+  - character timestamp = +Inf → reject
+  - speaker relabel t0 = NaN → reject
+  - speaker relabel t1 = negative → reject
+  - speaker relabel t1 < t0 → reject
+- 既存ケースも保持:
+  - segment start = NaN → reject
+  - segment end < start → reject
+  - unknown segment flag bit → reject
+  - trailing byte → reject
+- 各失敗ケースで、事前に正常ロードしたTranscriptの `SaveBytes()` が元bytesと一致することを確認し、LoadBytes失敗時の既存状態不変を検証する。
+- byte offsetを文字列長やUTF-8 fixture長に固定しない構造へ変更。今後fixtureのsegment/char/relabel数を変更しても、テスト側のschema walkを追従させればよい。
+
+#### HEAD d14a0f9のCI結果
+
+| Workflow | Run | 結果 | Job証跡 |
+|---|---:|---|---|
+| smoke | [#712](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644294911) | **BLOCKED** | cmake-abi-shell: runner_id=0、steps=[] |
+| Stage 4–6 | [#104](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644294908) | **BLOCKED** | fault-injection: runner_id=0、steps=[] |
+| Windows input boundary | [#33](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644294901) | **BLOCKED** | windows-x64: runner_id=0、steps=[] |
+
+3 workflowはcommit push直後に起動したが、全jobが約2秒で終了し、runner_id=0・steps=[]。コンパイル、CTest、Python testsは一切開始されていない。workflow conclusionはfailureだが、コード起因のFAILを示すログは存在せず、runner割当不能による環境BLOCKEDと判定する。新規timestamp回帰テストは**追加済み・実行未確認**でありPASSではない。
+
+#### Stage判定
+
+- Stage 7: PARTIAL。normalized/correctionの意味修正とexport regression testsは追加済みだが、CI実行待ち。Python/native byte-for-byte parity、chunk merge/split、finalize immutability、large transcriptは未完。
+- Stage 8: PARTIAL。segment/character/relabel timestampとflag validationの実装・回帰ケースを追加。今回もrunner未割当で未実行。Archive entry hostile input、restore atomicity、crash recovery、旧版互換性は未完。
+- Stage 0/1/4/5/6/9: 既存の過去HEADに限定した証跡を維持。HEAD d14a0f9の再PASSとは扱わない。
+- Gate A–E: CLOSED。main merge / PR作成なし。
+
+#### 次の検証作業
+
+1. Runner回復後、HEAD d14a0f9でsmoke / Windows / Stage 4–6を実行し、C++ `TestTranscriptAndBookBytes` とPython `NormalizedTranscriptTests` の実行ログを確認。
+2. Stage 7のPython/native export parityをmodel-freeで共通fixture化し、JSON/SRT/VTT/TXTのbyte-for-byte一致を検証。
+3. chunk merge/split、finalize後immutable、大量segmentの回帰テストを追加。
+4. Stage 8 archive parserのentry count/name/payload length、trailing bytes、巨大宣言長、duplicate entry、path traversalを検証。
+5. Restore失敗時の既存Session不変、atomic replace、crash recoveryを検証。
