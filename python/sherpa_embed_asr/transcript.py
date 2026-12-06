@@ -173,10 +173,10 @@ class TranscriptStore:
             spk = self.speaker_of(s)
             if voice:
                 body = f"<v {spk}>{text}" if spk else text
-                out.append(f"{_clock(s.start, sep)} --> {_clock(s.end, sep)}\\n{body}\\n\\n")
+                out.append(f"{_clock(s.start, sep)} --> {_clock(s.end, sep)}\n{body}\n\n")
             else:
                 body = f"[{spk}] {text}" if spk else text
-                out.append(f"{cue}\\n{_clock(s.start, sep)} --> {_clock(s.end, sep)}\\n{body}\\n\\n")
+                out.append(f"{cue}\n{_clock(s.start, sep)} --> {_clock(s.end, sep)}\n{body}\n\n")
         return "".join(out)
 
     def to_srt(self) -> str:
