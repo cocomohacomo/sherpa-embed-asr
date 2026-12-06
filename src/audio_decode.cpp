@@ -123,8 +123,29 @@ bool DecodeWav(const void* d, size_t n, DecodedAudio* out, std::string* err) {
     if (!Grow(out, got)) ok = false;
     else out->samples.append(buf.data(), static_cast<size_t>(got) * w.channels);
   }
+  const uint64_t declared = w.totalPCMFrameCount;
+  const uint64_t pos = w.dataChunkDataPos;
+  const bool riff = w.container == drwav_container_riff || w.container == drwav_container_rifx;
   drwav_uninit(&w);
-  return ok ? Finish(out, err) : Fail(err, "audio too long", ASR_ERR_FORMAT);
+  if (!ok) return Fail(err, "audio too long", ASR_ERR_FORMAT);
+  /* fewer frames than dr_wav set out to read */
+  if (declared > 0 && out->samples.size() / static_cast<size_t>(out->channels) < declared)
+    return Fail(err, "truncated WAV: fewer frames than the header states", ASR_ERR_FORMAT);
+  /* dr_wav trims a data chunk that runs past the end of the file to what is
+   * there, so its frame count cannot tell a cut-off file: check the size the
+   * RIFF data chunk declares against the bytes present (0 and 0xFFFFFFFF are
+   * "not known", as a recorder that stopped early writes) */
+  if (riff && pos >= 8 && pos <= n) {
+    const unsigned char* h = static_cast<const unsigned char*>(d) + pos - 8;
+    if (std::memcmp(h, "data", 4) == 0) {
+      const bool be = w.container == drwav_container_rifx;
+      const uint32_t size = be ? (uint32_t(h[4]) << 24 | uint32_t(h[5]) << 16 | uint32_t(h[6]) << 8 | h[7])
+                               : (uint32_t(h[7]) << 24 | uint32_t(h[6]) << 16 | uint32_t(h[5]) << 8 | h[4]);
+      if (size != 0 && size != 0xFFFFFFFFu && pos + size > n)
+        return Fail(err, "truncated WAV: the data chunk runs past the end of the file", ASR_ERR_FORMAT);
+    }
+  }
+  return Finish(out, err);
 }
 
 bool DecodeFlac(const void* d, size_t n, DecodedAudio* out, std::string* err) {
@@ -141,8 +162,13 @@ bool DecodeFlac(const void* d, size_t n, DecodedAudio* out, std::string* err) {
     if (!Grow(out, got)) { ok = false; break; }
     out->samples.append(buf.data(), static_cast<size_t>(got) * f->channels);
   }
+  const uint64_t declared = f->totalPCMFrameCount; /* 0 = not stated in STREAMINFO */
   drflac_close(f);
-  return ok ? Finish(out, err) : Fail(err, "audio too long", ASR_ERR_FORMAT);
+  if (!ok) return Fail(err, "audio too long", ASR_ERR_FORMAT);
+  if (declared > 0 && out->channels > 0 &&
+      out->samples.size() / static_cast<size_t>(out->channels) < declared)
+    return Fail(err, "truncated FLAC: fewer frames than STREAMINFO states", ASR_ERR_FORMAT);
+  return Finish(out, err);
 }
 
 bool DecodeMp3(const void* d, size_t n, DecodedAudio* out, std::string* err) {

@@ -105,6 +105,8 @@ class PcmRingNative {
       start_ += drop;
     }
   }
+  /* the whole of [a, b) is held (a View / Slice of it is not clipped) */
+  bool Holds(int64_t a, int64_t b) const { return a >= start_ && b <= End() && a <= b; }
   std::vector<float> Slice(int64_t a, int64_t b) const {
     size_t n = 0;
     const float* p = View(a, b, &n);

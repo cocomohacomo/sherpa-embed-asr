@@ -194,6 +194,8 @@ void Engine::MaybeEarlyCommit(ChannelState& ch, int64_t end) {
   const int64_t lo = start + static_cast<int64_t>(2.0 * sr);
   const int64_t hi = end - guard;
   if (hi - lo < static_cast<int64_t>(0.2 * sr)) return;
+  /* positions below are offsets from lo: a clipped slice would cut elsewhere */
+  if (!ch.ring.Holds(lo, hi)) return;
   const std::vector<float> audio = ch.ring.Slice(lo, hi);
   const int32_t frame = static_cast<int32_t>(0.02 * sr);
   const QuietFrame q = FindQuietFrame(audio, frame, impl_->opt.early_commit_quiet_db, impl_->opt.early_commit_quiet_rel);
@@ -229,6 +231,7 @@ void Engine::MaybeTurnCommit(ChannelState& ch, int64_t end) {
                              : 0.25;
   if (end - ch.last_turn_try < static_cast<int64_t>(turn_iv * sr)) return;
   ch.last_turn_try = end;
+  if (!ch.ring.Holds(start, end)) return; /* offsets from start: no clipped slice */
   const std::vector<float> audio = ch.ring.Slice(start, end);
   const int32_t n = static_cast<int32_t>(audio.size());
   int32_t checked = 0, p_lo = -1, p_hi = -1;
