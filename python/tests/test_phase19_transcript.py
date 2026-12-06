@@ -130,6 +130,35 @@ class NormalizedTranscriptTests(unittest.TestCase):
         self.assertEqual(t.to_text(), "[00:00:02] spk_1: 正規表記\n")
 
 
+    def test_late_events_only_mutate_their_target_segment(self) -> None:
+        t = TranscriptStore()
+        t.add_event(_final(0.0, 1.0, "spk_0", "raw0", [("r", 0.1)]))
+        t.add_event(_final(2.0, 3.0, "spk_1", "raw1"))
+
+        t.add_event({"type": "normalized", "t0": 0.0, "t1": 1.0, "text": "normalized0"})
+        t.add_event({"type": "correction", "applied": False, "t0": 0.0, "t1": 1.0,
+                     "text": "ignored"})
+        t.add_event({"type": "correction", "applied": True, "t0": 0.0, "t1": 1.0,
+                     "text": "corrected0"})
+        t.add_event({"type": "normalized", "t0": 8.0, "t1": 9.0, "text": "orphan"})
+        t.add_event(_final(4.0, 5.0, "spk_2", "later"))
+        t.add_event({"type": "speaker_relabel", "segments": [
+            {"t0": 0.0, "t1": 1.0, "from": "spk_0", "to": "spk_A"}
+        ]})
+
+        rows = json.loads(t.to_json())["segments"]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0]["text"], "corrected0")
+        self.assertEqual(rows[0]["normalized"], "normalized0")
+        self.assertEqual(rows[0]["speaker"], "spk_A")
+        self.assertEqual(rows[0]["speaker_live"], "spk_0")
+        self.assertEqual(rows[0]["chars"], [{"c": "r", "t": 0.1}])
+        self.assertEqual(rows[1]["text"], "raw1")
+        self.assertIsNone(rows[1].get("normalized"))
+        self.assertEqual(rows[1]["speaker"], "spk_1")
+        self.assertEqual(rows[2]["text"], "later")
+
+
 class LiveRelabelTests(unittest.TestCase):
     def test_prototypes_follow_the_correction(self) -> None:
         rng = np.random.default_rng(0)
