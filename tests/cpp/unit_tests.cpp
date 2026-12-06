@@ -89,6 +89,26 @@ static void TestSplitShiftMovesBoundaryChar() {
   CHECK(s[1].text == "き");
 }
 
+static void TestSplitPunctuationAndTokenBoundary() {
+  DecodedUtterance w;
+  w.text = "あ、い。う";
+  w.times = {0.90f, 1.00f, 1.10f};
+  w.wall = 1.0;
+  w.tokens = {AsrToken{"a", 0.90, false, 0.0}, AsrToken{"i", 1.00, false, 0.0}};
+  const auto s = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.0);
+  CHECK(s.size() == 2);
+  CHECK(s[0].text == "あ、");
+  CHECK(s[1].text == "い。う");
+  CHECK(s[0].times.size() == 1 && std::fabs(s[0].times[0] - 0.90f) < 1e-6f);
+  CHECK(s[1].times.size() == 2 && std::fabs(s[1].times[0]) < 1e-6f &&
+        std::fabs(s[1].times[1] - 0.10f) < 1e-6f);
+  CHECK(s[0].tokens.size() == 1 && s[0].tokens[0].token == "a");
+  CHECK(s[1].tokens.size() == 1 && s[1].tokens[0].token == "i");
+  CHECK(std::fabs(s[0].tokens[0].t - 0.90) < 1e-9);
+  CHECK(std::fabs(s[1].tokens[0].t) < 1e-9);
+  CHECK(std::fabs(s[0].wall - 0.5) < 1e-9 && std::fabs(s[1].wall - 0.5) < 1e-9);
+}
+
 static void TestSplitEmpty() {
   DecodedUtterance w;
   const auto s = SplitByPieces(w, {{0, 100}, {100, 200}}, 16000.0, 0.0);
@@ -1288,6 +1308,7 @@ int main() {
   TestQueueDecodeErrorReachesWorker();
   TestSplitTwoPieces();
   TestSplitShiftMovesBoundaryChar();
+  TestSplitPunctuationAndTokenBoundary();
   TestSplitEmpty();
   TestSettingsPackIo();
   TestEmbedCache();
