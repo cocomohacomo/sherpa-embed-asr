@@ -4,7 +4,7 @@
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
 - 検証対象コード HEAD: `4eaef5e0400b893d24ae6e5ede94fa112e11efc3` (Stage 7 Python/native normalized export parity tests; CI runner outage)
-- 台帳更新 HEAD: `7a5cc34a386b9dd2742c2d8a88954a7a5362c3d2` (この後のコード変更・台帳更新は実行履歴末尾を参照)
+- 台帳更新 HEAD: `3e6b79e8b03abda5a6e62c7ad75c076ec18523e0` (この後のコード変更・台帳更新は実行履歴末尾を参照)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
@@ -589,4 +589,10 @@ Compile / CTest / Python testsは全て未到達。HEAD d251a0eの実行結果�
 - byte offsetはversion/count/timestamps/UTF-8 stringsから算出したsegment flags field (offset 81)。fixtureの文字列長を変えた場合はoffsetを再計算する必要がある。
 - 最新CI: smoke [#707](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620088853)、Windows [#30](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620088865)、Stage 4–6 [#101](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620088796)。全job runner_id=0 / steps=0で未実行。コードFAILではなく環境BLOCKED。
 - Stage 8のtranscript loader validationは実装・test追加済みだが、実行結果未取得。char timestamp / relabel timestampのNaN注入テストは次に追加する。
+
+
+
+#### 台帳更新後のworkflow再確認（docs HEAD 3e6b79e）
+
+台帳更新commitで起動したsmoke [#708](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620126221)、Stage 4–6 [#102](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620126245)、Windows [#31](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620126218)も、job全件runner_id=0 / steps=0で終了。runner未割当は継続しており、HEAD 65e57ecのコード検証は依然未実行。再実行可能なrunnerが割り当てられるまでCI gateはBLOCKEDとする。
 
