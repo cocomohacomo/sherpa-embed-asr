@@ -787,6 +787,40 @@ static void TestTermGraph() {
   CHECK(g.size() == 0 && g.Top(10, 1).empty());
 }
 
+
+static void TestTranscriptFinalRecordIsolation() {
+  TranscriptNative t;
+  TranscriptSegmentNative a;
+  a.start = 0.0; a.end = 1.0; a.text = "raw0"; a.speaker_live = "spk_0";
+  TranscriptSegmentNative b;
+  b.start = 2.0; b.end = 3.0; b.text = "raw1"; b.speaker_live = "spk_1";
+  t.AddFinal(a);
+  t.AddFinal(b);
+
+  CHECK(t.SetNormalized(0.0, 1.0, "normalized0"));
+  CHECK(t.ReplaceText(0.0, 1.0, "raw0", "corrected0"));
+  CHECK(!t.ReplaceText(0.0, 1.0, "stale-original", "must-not-apply"));
+  std::string before;
+  CHECK(t.EditText(2.0, 3.0, "edited1", &before) && before == "raw1");
+  CHECK(!t.SetNormalized(8.0, 9.0, "orphan"));
+  CHECK(!t.EditText(8.0, 9.0, "orphan", nullptr));
+
+  TranscriptSegmentNative c;
+  c.start = 4.0; c.end = 5.0; c.text = "later"; c.speaker_live = "spk_2";
+  t.AddFinal(c);
+  t.SetRelabel({{0.0, 1.0, "spk_0", "spk_A"}});
+
+  CHECK(t.size() == 3);
+  CHECK(t.SpeakerOf(a) == "spk_A" && a.speaker_live == "spk_0");
+  std::string json;
+  CHECK(t.Export("json", &json));
+  CHECK(json.find("\\"text\\":\\"corrected0\\"") != std::string::npos);
+  CHECK(json.find("\\"normalized\\":\\"normalized0\\"") != std::string::npos);
+  CHECK(json.find("\\"text\\":\\"edited1\\",\\"normalized\\":\\"edited1\\"") != std::string::npos);
+  CHECK(json.find("\\"text\\":\\"later\\"") != std::string::npos);
+  CHECK(json.find("\\"speaker_live\\":\\"spk_0\\"") != std::string::npos);
+}
+
 static void TestConditioningSplit() {
   /* quiet harmonic bursts: the gain engages */
   std::vector<float> x(16000 * 20);
@@ -1331,6 +1365,7 @@ int main() {
   TestByteIo();
   TestSessionAudio();
   TestTranscriptAndBookBytes();
+  TestTranscriptFinalRecordIsolation();
   TestConditioningSplit();
   TestTermsFromEdit();
   TestLearnTerms();
