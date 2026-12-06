@@ -332,15 +332,15 @@ static void TestTranscriptAndBookBytes() {
 
   std::string json, srt, vtt, txt;
   CHECK(t.Export("json", &json));
-  CHECK(json.find("\\"text\\":\\"こんにちは\\"") != std::string::npos);
-  CHECK(json.find("\\"normalized\\":\\"今日は\\"") != std::string::npos);
-  CHECK(json.find("\\"normalized\\":\\"\\",") != std::string::npos);
+  CHECK(json.find("\"text\":\"こんにちは\"") != std::string::npos);
+  CHECK(json.find("\"normalized\":\"今日は\"") != std::string::npos);
+  CHECK(json.find("\"normalized\":\"\",") != std::string::npos);
   CHECK(t.Export("srt", &srt));
-  CHECK(srt == "1\\n00:00:01,000 --> 00:00:02,500\\n[spk_2] 今日は\\n\\n");
+  CHECK(srt == "1\n00:00:01,000 --> 00:00:02,500\n[spk_2] 今日は\n\n");
   CHECK(t.Export("vtt", &vtt));
-  CHECK(vtt == "WEBVTT\\n\\n00:00:01.000 --> 00:00:02.500\\n<v spk_2>今日は\\n\\n");
+  CHECK(vtt == "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\n<v spk_2>今日は\n\n");
   CHECK(t.Export("txt", &txt));
-  CHECK(txt == "[00:00:01] spk_2: 今日は\\n");
+  CHECK(txt == "[00:00:01] spk_2: 今日は\n");
 
   const std::string bytes = t.SaveBytes();
   TranscriptNative u;
