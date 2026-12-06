@@ -92,7 +92,7 @@ run #655 のPython test失敗は以下の2件:
 | 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #83のStage 4/5 fault injection 8 tests成功。全機能の保証ではない |
 | 5 | ASR decode / finalization queue / sanitizer・競合 | PASS (CI 対象範囲) | run #83のStage 4/5 fault injection 8 tests成功。全thread/process条件・長時間soakは未完 |
 | 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | run #75でnative multi-process test 20/20成功。2 writer lost-updateシナリオ確認済み。migration/encryption/lock timeout等は未完 |
-| 7 | Text processing / transcript / export | PARTIAL (実装修正・テスト追加、未実行) | Python/native normalized semantics mismatchを発見。修正と回帰テストを追加したが、runner未割当でCI未実行。native parity・chunk merge/split・export全形式は未完 |
+| 7 | Text processing / transcript / export | PARTIAL (model-free tests added, execution pending) | Python/native normalized semanticsと4形式golden fixture、句読点/token境界、タイムスタンプ欠落・不足、punctuation-only prefix、全角空白、shift境界のテストを追加。CI実行証跡なし。finalize immutability・large transcriptは未完 |
 | 8 | Session archive / persistence / restore | PARTIAL | Stage 4/5 fault injection 内の一部 archive/session 検査は成功。復元原子性・長期互換性は未完 |
 | 9 | Evaluation / diagnostics / performance gates | PARTIAL | run #49でqueue benchmark測定済み。ASR全体RTF、重複推論、実機性能は未完 |
 
@@ -771,3 +771,42 @@ job payloadを確認したところ、3 workflowとも開始・終了が約1～2
 | Windows input boundary | [#37](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644673318) | **BLOCKED** | runner_id=0、steps=[] |
 
 各jobは約2秒で終了し、runner_id=0・steps=0。台帳変更自体によるCIもテスト実行には到達していない。runner未割当状態が継続しているため、次の判定更新は実際にrunnerが割り当てられたrunのjob steps/logsを取得してから行う。
+
+
+### 2026-12-06 / Stage 7 split edge-case matrix expanded / code HEAD `f2cb189`
+
+#### 追加したmodel-free検証
+
+- C++ `tests/cpp/unit_tests.cpp` と Python `python/tests/test_chunk_boundary.py` に、同一意味の境界fixtureを追加。
+- 追加ケース:
+  - character timestampが空配列 / 欠落相当のとき、既存実装のfallbackとして文字が最終pieceへ送られること
+  - timestampが文字数より短い場合、存在するtimestampは通常振り分け、残りは最終pieceへ送られること
+  - 先頭句読点の後に初めて文字が現れ、その文字が次pieceに属する場合、前pieceはtrim後に空になること
+  - U+3000全角空白がpiece境界で文字列に残留せず、両実装で同じtextになること
+  - shift適用後に境界と一致する文字は次pieceへ移動し、境界より前の文字は前pieceに残ること
+- shift境界fixtureはfloat32でも正確に表現できる `0.875 + 0.125 = 1.0` を使用。浮動小数点丸め誤差で境界条件そのものが曖昧になるfixtureを避けた。
+- 追加テストはmodel-freeで、ASR model・音声fixture・native engine bindingに依存しない。
+
+#### 実装レビュー上の観察
+
+- C++ `SplitByPieces` と Python `_split_segment` は、timestamp配列が短い場合に最終pieceの終了時刻をfallbackとして使用する実装で一致している。
+- Pythonの `times is None` はpieceごとの再decode経路であり、今回の空配列テストとは別契約。今回のテストは「timestamp配列は存在するが要素数が不足」の経路を対象にする。
+- split APIのヘッダコメントは `whole.times` を要求している一方、実装は不足時fallbackを持つ。将来このfallbackを正式契約として維持するか、入力不整合として拒否するかは別途仕様判断が必要。今回のテストは現行挙動を固定する回帰テストであり、推奨仕様を確定したものではない。
+- C++/Python双方の実行結果は未取得。テスト追加・コードレビューをPASSと扱わない。
+
+#### CI / 実行状態
+
+- 最新コード変更commit: `f2cb1896886bc38827eee07c2099affd4caa3d08`
+- C++テスト追加commit: `f5c70d6eac832369773babb0c5cb386e89268ae2`、境界fixture精度修正commit: `0f60272a8eadfefadd4d49ea5eeb6d6b3cbf204e`
+- Pythonテスト追加commit: `f4f599e42d1158c5ab325925c3c1189d89fde9d9`、境界fixture精度修正commit: `f2cb1896886bc38827eee07c2099affd4caa3d08`
+- GitHub Actionsのcommit-run照会では、上記commit SHAに紐づくrunは返却されなかった。従って現時点ではrun URL / job steps / test logを確認できず、C++ build・CTest・Python testsは **NOT RUN / 未確認** とする。以前のrunner_id=0のBLOCKED証跡を今回commitのrunとして流用しない。
+- Stage 7 S7-02: **PARTIAL**。model-free split edge tests追加済み、実行未確認。merge behavior、欠落timestamp仕様、Unicode whitespace全範囲、large transcriptは未完。
+
+#### 次の検証順
+
+1. Actions runがcommitに紐づいていない原因を確認し、workflowのpush/branch filter・実行権限・Actions有効状態を点検。手動dispatch可能なら最新HEADでsmoke / Windows / Stage 4–6を起動。
+2. runnerが割り当てられたら、C++ `unit_tests` とPython `SplitSegmentBoundaryTest` の3新規テストを含む実行ログを取得。失敗はC++/Python別に分類し、差分があれば実装を修正。
+3. finalize後immutabilityについて、event順序・normalized/correction/relabel・export snapshotの契約をコードから確定し、Python/native双方の回帰テストを追加。
+4. 大量segmentのJSON/SRT/VTT/TXT生成時間・peak RSSを測定。
+5. Stage 8 archive entry hostile values、restore failure atomicity、crash recoveryへ進む。
+6. Gate A–EはCLOSEDを維持。main merge / PR作成なし。
