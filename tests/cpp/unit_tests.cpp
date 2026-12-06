@@ -321,6 +321,27 @@ static void TestTranscriptAndBookBytes() {
   s.backchannel = true;
   t.AddFinal(s);
   t.SetRelabel({{1.0, 2.5, "spk_1", "spk_2"}});
+  TranscriptSegmentNative hidden;
+  hidden.start = 2.6;
+  hidden.end = 3.0;
+  hidden.text = "えー";
+  hidden.normalized = "";
+  hidden.has_normalized = true;
+  hidden.speaker_live = "spk_1";
+  t.AddFinal(hidden);
+
+  std::string json, srt, vtt, txt;
+  CHECK(t.Export("json", &json));
+  CHECK(json.find("\\"text\\":\\"こんにちは\\"") != std::string::npos);
+  CHECK(json.find("\\"normalized\\":\\"今日は\\"") != std::string::npos);
+  CHECK(json.find("\\"normalized\\":\\"\\",") != std::string::npos);
+  CHECK(t.Export("srt", &srt));
+  CHECK(srt == "1\\n00:00:01,000 --> 00:00:02,500\\n[spk_2] 今日は\\n\\n");
+  CHECK(t.Export("vtt", &vtt));
+  CHECK(vtt == "WEBVTT\\n\\n00:00:01.000 --> 00:00:02.500\\n<v spk_2>今日は\\n\\n");
+  CHECK(t.Export("txt", &txt));
+  CHECK(txt == "[00:00:01] spk_2: 今日は\\n");
+
   const std::string bytes = t.SaveBytes();
   TranscriptNative u;
   std::string err;
@@ -328,7 +349,7 @@ static void TestTranscriptAndBookBytes() {
   std::string a, b;
   CHECK(t.Export("json", &a) && u.Export("json", &b) && a == b);
   CHECK(u.SaveBytes() == bytes);
-  CHECK(!u.LoadBytes(bytes + "x", &err) && u.size() == 1);
+  CHECK(!u.LoadBytes(bytes + "x", &err) && u.size() == 2);
 
   SpeakerBook book;
   book.Merge("spk_3", "spk_1");
