@@ -4,7 +4,7 @@
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
 - 検証対象コード HEAD: `4eaef5e0400b893d24ae6e5ede94fa112e11efc3` (Stage 7 Python/native normalized export parity tests; CI runner outage)
-- 台帳更新 HEAD: `46b6fc713bda61b3e569e2ba70556131fbfbb073` (この後のコード変更・台帳更新は実行履歴末尾を参照)
+- 台帳更新 HEAD: `7a5cc34a386b9dd2742c2d8a88954a7a5362c3d2` (この後のコード変更・台帳更新は実行履歴末尾を参照)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
@@ -580,4 +580,13 @@ Compile / CTest / Python testsは全て未到達。HEAD d251a0eの実行結果�
 4. Stage 7 chunk merge/split、finalize後不変性、大量segmentを検証。
 5. Stage 8 archive corruption / restore atomicity / crash recoveryへ進む。
 6. Gate A–EはCLOSEDを維持。main merge / PR作成なし。
+
+
+
+### 2026-12-06 / Stage 8 transcript hostile flags verification added / code HEAD 65e57ec
+
+- tests/cpp/unit_tests.cppでtranscript segment flagsのunknown bit (0x80)をarchive bytesへ直接注入し、TranscriptNative::LoadBytesが拒否し、既存Transcript 2 segmentを保持するテストを追加。
+- byte offsetはversion/count/timestamps/UTF-8 stringsから算出したsegment flags field (offset 81)。fixtureの文字列長を変えた場合はoffsetを再計算する必要がある。
+- 最新CI: smoke [#707](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620088853)、Windows [#30](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620088865)、Stage 4–6 [#101](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620088796)。全job runner_id=0 / steps=0で未実行。コードFAILではなく環境BLOCKED。
+- Stage 8のtranscript loader validationは実装・test追加済みだが、実行結果未取得。char timestamp / relabel timestampのNaN注入テストは次に追加する。
 
