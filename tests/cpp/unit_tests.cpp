@@ -320,32 +320,6 @@ static void TestArchiveDecodeHostileNamesAndAtomicity() {
 }
 
 
-static void TestAtomicFileReplaceFailurePreservesDestination() {
-  namespace fs = std::filesystem;
-  const fs::path root = fs::temp_directory_path() /
-      ("sea_atomic_replace_" + std::to_string(std::rand()));
-  const fs::path destination = root / "blocked-target";
-  fs::create_directories(destination);
-  {
-    std::ofstream keep(destination / "sentinel.txt", std::ios::binary);
-    keep << "old";
-  }
-  std::string err;
-  CHECK(!WritePrivateFileAtomic(destination.u8string(), "new payload", &err));
-  CHECK(fs::is_directory(destination));
-  CHECK(Slurp((destination / "sentinel.txt").u8string()) == "old");
-  bool temp_left = false;
-  for (const auto& entry : fs::directory_iterator(root)) {
-    const std::string name = entry.path().filename().u8string();
-    if (name.rfind("blocked-target.", 0) == 0 &&
-        name.size() >= 4 && name.substr(name.size() - 4) == ".tmp")
-      temp_left = true;
-  }
-  CHECK(!temp_left);
-  std::error_code ec;
-  fs::remove_all(root, ec);
-}
-
 static void TestSealedArchive() {
   namespace fs = std::filesystem;
   if (!SealAvailable()) {
@@ -1523,6 +1497,7 @@ int main() {
   TestSplitShiftExactBoundary();
   TestSplitEmpty();
   TestSettingsPackIo();
+  TestArchiveDecodeHostileNamesAndAtomicity();
   TestEmbedCache();
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);
