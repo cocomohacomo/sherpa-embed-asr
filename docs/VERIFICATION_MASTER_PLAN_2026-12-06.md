@@ -52,8 +52,8 @@
 | smoke | [#674](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594623190) | IN PROGRESS | `673e5b7`で修正後の全回帰を実行中 |
 | verification-stage4-6 | [#68](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594623181) | IN PROGRESS | `673e5b7`でStage 4–6を再実行中 |
 | smoke | [#678](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775032) | QUEUED | `02d38c8`でRIFF境界追加テストを含む回帰実行 |
-| verification-stage4-6 | [#?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775076) | QUEUED | `02d38c8`でStage 4–6再実行 |
-| windows-input-boundary | [#?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775147) | QUEUED | Windows x64 clean build、C++ tests、実DLL directory handle、Python境界テスト |
+| verification-stage4-6 | [#72](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775076) | QUEUED | `02d38c8`でStage 4–6再実行 |
+| windows-input-boundary | [#1](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775147) | QUEUED | Windows x64 clean build、C++ tests、実DLL directory handle、Python境界テスト |
 | smoke | [#676](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594715309) | IN PROGRESS | `d2aa9b8`でRIFF巨大宣言長・短headerテスト追加後の回帰 |
 | verification-stage4-6 | [#676](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594715323) | IN PROGRESS | `d2aa9b8`でStage 4–6再実行 |
 
@@ -271,8 +271,8 @@ run #655 のPython test失敗は以下の2件:
 | RIFF oversized declared length | TEST ADDED / CI待ち | `0xffffffff`宣言長が実ファイルサイズを超える場合の拒否を検証 |
 | WAV short header | TEST ADDED / CI待ち | 12 bytes未満のヘッダーをwave parser前に拒否することを検証 |
 | Windows real DLL directory handle | TEST ADDED / CI待ち | Windows上で実`os.add_dll_directory`を呼び、CDLL失敗後もhandleがmodule mapに保持されることを検証。Linuxではskip |
-| Windows x64 workflow | ADDED / QUEUED | [windows-input-boundary #?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775147)。MSVC x64 configure/build、C++ tests、Python input-boundary/audio tests |
-| smoke / Stage 4–6 | QUEUED | [smoke #?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775032)、[verification #?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775076) |
+| Windows x64 workflow | ADDED / QUEUED | [windows-input-boundary #1](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775147)。MSVC x64 configure/build、C++ tests、Python input-boundary/audio tests |
+| smoke / Stage 4–6 | QUEUED | [smoke #678](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775032)、[verification #72](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775076) |
 
 テストコードの追加は実行PASSを意味しない。Windows build、DLL APIの実動作、Pythonテストはworkflow完了後に個別判定する。
 
