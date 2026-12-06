@@ -64,10 +64,10 @@ class TranscriptSegmentRecord:
     end: float
     text: str
     speaker_live: str = ""
-    normalized: Optional[str] = None
     chars: list = field(default_factory=list)  # [(char, abs time)]
     overlapped: bool = False
     backchannel: bool = False
+    normalized: Optional[str] = None
 
 
 @dataclass
@@ -109,7 +109,7 @@ class TranscriptStore:
             if t == "correction" and not ev.get("applied"):
                 return
             text = (ev.get("text") or "").strip()
-            if not text:
+            if not text and t != "normalized":
                 return
             t0 = float(ev.get("speech_t0", ev.get("t0_unix", ev.get("t0", 0.0))))
             t1 = float(ev.get("speech_t1", ev.get("t1_unix", ev.get("t1", 0.0))))
