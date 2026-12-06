@@ -4,7 +4,7 @@
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
 - 検証対象コード HEAD: `1e2b71af4fa500028da929343f7af57ba4f2c892` (Windows atomic replace retry refactor + persistent-failure regression test)
-- 台帳更新 HEAD: `a36a42abdb312faf68345583db3a09f75532ac8c` (本更新コミットは履歴末尾に追記)
+- 台帳更新 HEAD: `bb80f153c864badbb2e2f56320c5053b015323a3` (本更新コミットは履歴末尾に追記)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
@@ -431,7 +431,7 @@ Windows #6/#7で観測した失敗は `WritePrivateFileAtomic()` の `MoveFileEx
 | Linux smoke | [#691](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47618620388) | **RUNNER未割当で失敗** | 同様にrunner_id=0、steps=[]。コンパイル・テスト未実行 |
 | Stage 4–6 | [#85](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47618620429) | **RUNNER未割当で失敗** | 同様にrunner_id=0、steps=[]。fault injection未実行 |
 
-これら3 runはworkflow jobがrunnerへ割り当てられず、stepが一つも開始されないままfailureとなった。コード起因のテスト失敗とは判定できない。failed jobsの再実行も同じ状態で終了した。従って、`53d5022` / `1e2b71a` の追加リファクタと新規回帰テストは**CI未検証**であり、直前の `a36a42a` のgreen結果を新HEADへ流用しない。Runnerが利用可能になった時点で、Windows・Linux・Stage 4–6の3 workflowをHEAD `1e2b71a` で再実行する。
+これら3 runはworkflow jobがrunnerへ割り当てられず、stepが一つも開始されないままfailureとなった。コード起因のテスト失敗とは判定できない。failed jobsの再実行も同じ状態で終了した。さらに台帳更新commit `bb80f153` 上で起動した smoke #691 / Stage 4–6 #85 / Windows #15 も、jobがrunner_id=0・steps=[]のまま終了または待機し、実テスト未到達であった。従って、`53d5022` / `1e2b71a` の追加リファクタと新規回帰テストは**CI未検証**であり、直前の `a36a42a` のgreen結果を新HEADへ流用しない。Runnerが利用可能になった時点で、Windows・Linux・Stage 4–6の3 workflowをHEAD `1e2b71a` で再実行する。
 
 #### ステージ判定の更新
 
