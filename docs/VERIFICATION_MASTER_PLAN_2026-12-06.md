@@ -326,7 +326,7 @@ Gate は担当ステージの全必須項目が PASS になるまで開けない
 
 ## 8. 次の優先作業
 
-1. Windows atomic replaceのWin32 error 5を根本調査する。replace APIとsharing flags、既存destination/tempのhandle・属性を追い、最小再現を作る。
+1. Windows atomic replace bounded retry修正（HEAD `63fa22f`）のCI結果を確認し、atomic race testの成功・失敗と再現率を確定する。
 2. Stage 1 WAV境界の追加検証: RIFF/RF64/W64差異、trailing bytes、JUNK/LIST chunk、odd data size、fmt/data chunk順序をテストする。
 3. Windows C++ unit testsを通過させた後、実`os.add_dll_directory` handle lifetimeとPython input-boundary/audio I/O testsを実行する。
 4. Stage 2/3の長時間sample-time drift、rate transition、native/model-backed lifecycle、複数thread API利用を検証する。
@@ -360,3 +360,38 @@ Gate は担当ステージの全必須項目が PASS になるまで開けない
 #### 今回の判定
 
 Linux側ではWAV truncation fixture修正後のsmokeが再度greenとなり、Stage 4–6の対象範囲も連続してgreen。WindowsはRelease buildまで成功するが、atomic replaceのerror 5によりC++ suiteが止まり、後続のDLL/Python境界検証がブロックされている。よってStage 1およびStage 6全体をPASSへ格上げしない。Stage 4/5はCI対象範囲のみPASS、Stage 6はmultiprocess lost-updateの限定条件のみPASSを維持する。
+
+
+### 2026-12-06 / Windows atomic replace race diagnosis and bounded retry / HEAD `63fa22f`
+
+#### 原因分析
+
+- #6 の診断で100回×2 writerの並列書き込み中、失敗は `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` の置換段階に限定され、Win32 error 5 (`ERROR_ACCESS_DENIED`) が1件採取された。
+- temporary fileはwriterごとにPID + atomic counterで一意化され、書き込み後に `FlushFileBuffers` と `CloseHandle` が完了してからreplaceしている。したがって、今回の再現条件では同一tempの共有や自プロセスのtemp handle未closeが原因ではない。
+- destinationを2 threadが同時に置換する競合に対し、Windows側のrename/replaceが一時的な `ERROR_ACCESS_DENIED` を返しても即時失敗としていた。Windows競合結果を吸収するbounded retryがなかったことを直接原因として扱う。
+- error 5はACL/readonly等でも発生し得るため、すべてのerror 5を成功扱いにはしない。限定回数・短時間だけ再試行し、継続する場合は元のWin32 errorを保持して失敗させる。
+
+#### 修正
+
+| ファイル | 変更 | 状態 |
+|---|---|---|
+| `src/file_io.cpp` | replaceに対し最大8回、1/2/4/8/16/32/64msの段階待機を追加。retry対象は `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION` / `ERROR_LOCK_VIOLATION` のみ。destinationを削除せず、同じtempを保持してMoveFileExWのatomic replaceを再試行。恒久エラーは最後のGetLastErrorを復元して報告 | IMPLEMENTED、CI待ち |
+| `tests/cpp/unit_tests.cpp` | atomic write diagnosticの誤った二重escapeを修正し、エラーごとに正しく改行 | IMPLEMENTED |
+| safety | fallbackとしてdestinationを削除してからrenameする処理、非atomic writeへの切替、無制限retryは導入していない | REVIEWED |
+
+修正commit:
+- `f864052bd96d81c94263a8dce11782f6f395f609` : Windows transient replace retry
+- `63fa22fc72211a2922a32504a68e013c6738fcf0` : diagnostic newline fix、現行HEAD
+
+#### 修正後CI
+
+| Workflow | Run | 状態 | 検証対象 |
+|---|---|---|---|
+| Windows x64 | [#47613140266](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47613140266) | IN PROGRESS | MSVC build、C++ atomic write race、DLL/Python boundary |
+| Linux smoke | [#47613140234](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47613140234) | IN PROGRESS | 全Python/C++ smoke regression |
+| Stage 4–6 | [#47613140260](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47613140260) | IN PROGRESS | fault injection、queue、native VoiceprintDb |
+| Windows x64 | [#47613164812](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47613164812) | QUEUED | newline-fix後の最終HEADで再実行 |
+| Linux smoke | [#47613164799](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47613164799) | QUEUED | newline-fix後の最終HEADで再実行 |
+| Stage 4–6 | [#47613164793](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47613164793) | QUEUED | newline-fix後の最終HEADで再実行 |
+
+CIでatomic race testが成功しても、WindowsのDLL/Python境界テストとモデル付き実機性能は別判定とする。修正後runが完了するまでWindows atomic replaceはPASSにしない。
