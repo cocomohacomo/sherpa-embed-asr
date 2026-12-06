@@ -3,7 +3,8 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `320462b88cd1803025f78e9d09fbb97aacd06c91` (Stage 8 timestamp hostile tests + model-free Python/native export golden fixture)
+- 検証対象コード HEAD: `06d5ed9dfe1ec8e9e22ee35cbbde6d8503adf205` (Stage 7 model-free export parity + split boundary regression tests)
+- 台帳更新 HEAD: `5143fc0f3fe8627c4c8e75fffb5dabb460c180a9` (model-free export parity検証結果を記録した台帳commit)
 - 台帳更新 HEAD: `0e2be143111caad31b8573a8d1b84396555833db` (直近のStage 8検証記録commit)
 - 台帳更新 HEAD: `f23996ba04818ae2d815493f57366fa5289116b0` (今回の検証結果を反映する前の台帳HEAD)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
@@ -716,3 +717,44 @@ job payloadを確認したところ、3 workflowとも開始・終了が約1～2
 2. Stage 7 chunk merge/split境界を調査し、文字・char timestamp・speaker labelの欠落/重複を検証。
 3. finalize後immutable契約と大量segment時のメモリ/処理時間を検証。
 4. Stage 8 archive entry hostile values、duplicate/path traversal/truncated payload、restore failure atomicityを継続。
+
+
+### 2026-12-06 / Stage 7 split boundary verification started / code HEAD 06d5ed9
+
+#### 実装・テスト追加
+
+- `tests/cpp/unit_tests.cpp`:
+  - `TestSplitPunctuationAndTokenBoundary` を追加。
+  - 2 piece境界をまたぐ「 あ、い。う 」の文字分割を検証。
+  - 境界時刻ちょうどの文字・tokenは次pieceへ移動することを検証。
+  - 句読点は直前の文字と同じpieceに残ることを検証。
+  - pieceごとの相対character time / token timeとwall time按分を検証。
+- `python/tests/test_chunk_boundary.py`:
+  - model-free `SplitSegmentBoundaryTest` を追加。
+  - Python `JobStagesMixin._split_segment` に同一fixtureを投入し、piece text / char times / token times / wall shareを検証。
+  - この新規テストはmodel・音声ファイル不要。既存の `ChunkBoundaryTest` はZipformerとsynthetic meeting audioに依存するため別扱い。
+- 既存の `TestSplitShiftMovesBoundaryChar`、`TestSplitTwoPieces`、`TestSplitEmpty` と合わせ、shift・基本分割・空piece・句読点/token境界をカバーする構成に拡張。
+
+#### 現時点の検証限界
+
+- C++とPythonに同一の期待値を持つmodel-free regression testを追加した段階。CI runnerが割り当てられず、テストは未実行。
+- `SplitByPieces` と `_split_segment` の実行時一致は未確認。期待値を同一にしたことは実行PASSを意味しない。
+- S7-02は **PARTIAL / test added, not run**。大規模入力、times不足、Unicode whitespace、shift境界の網羅は未完。
+
+#### 最新コードHEAD 06d5ed9 CI
+
+| Workflow | Run | 結果 | Job証跡 |
+|---|---:|---|---|
+| smoke | [#717](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644634338) | **BLOCKED** | cmake-abi-shell: runner_id=0、steps=[] |
+| Stage 4–6 | [#108](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644634264) | **BLOCKED** | fault-injection: runner_id=0、steps=[] |
+| Windows input boundary | [#36](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644634406) | **BLOCKED** | windows-x64: runner_id=0、steps=[] |
+
+3 jobとも約2～3秒で終了し、runner_id=0、steps=[]。build / CTest / Python testの開始記録はない。環境BLOCKEDとして記録し、ソースFAILとは判定しない。
+
+#### 次に継続する検証
+
+1. Runner回復後、最新HEADでsmoke / Windows / Stage 4–6を再実行。
+2. SplitByPieces / _split_segmentのtimes不足・punctuation-only prefix・Unicode whitespace・shift境界をmodel-free fixtureで追加確認。
+3. finalize後immutable契約を調査し、transcript/export後の後続eventによる過去segment改変有無を検証。
+4. 大量segmentのJSON/SRT/VTT/TXT生成時間とピークメモリを測定。
+5. Stage 8 archive hostile entryとrestore failure atomicityへ進む。
