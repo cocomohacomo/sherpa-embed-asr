@@ -3,8 +3,8 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `f2cb1896886bc38827eee07c2099affd4caa3d08` (Stage 7 split edge-case matrix expansion; tests added, not run)
-- 直近台帳更新 HEAD: `3843ba0ce0d2ce56c6c07341d089ea7c9f374905`
+- 検証対象コード HEAD: `35179e6d0a394befac60bd1b8a2032d89f827a11` (Stage 7 split edge matrix + transcript late-event isolation tests; not run)
+- 直近台帳更新 HEAD: `be7508c59280a25f50e07ace7c738468b45e16ad`
 - 台帳更新 HEAD: `5143fc0f3fe8627c4c8e75fffb5dabb460c180a9` (model-free export parity検証結果を記録した台帳commit)
 - 台帳更新 HEAD: `0e2be143111caad31b8573a8d1b84396555833db` (直近のStage 8検証記録commit)
 - 台帳更新 HEAD: `f23996ba04818ae2d815493f57366fa5289116b0` (今回の検証結果を反映する前の台帳HEAD)
@@ -93,7 +93,7 @@ run #655 のPython test失敗は以下の2件:
 | 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #83のStage 4/5 fault injection 8 tests成功。全機能の保証ではない |
 | 5 | ASR decode / finalization queue / sanitizer・競合 | PASS (CI 対象範囲) | run #83のStage 4/5 fault injection 8 tests成功。全thread/process条件・長時間soakは未完 |
 | 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | run #75でnative multi-process test 20/20成功。2 writer lost-updateシナリオ確認済み。migration/encryption/lock timeout等は未完 |
-| 7 | Text processing / transcript / export | PARTIAL (model-free tests added, execution pending) | Python/native normalized semanticsと4形式golden fixture、句読点/token境界、タイムスタンプ欠落・不足、punctuation-only prefix、全角空白、shift境界のテストを追加。CI実行証跡なし。finalize immutability・large transcriptは未完 |
+| 7 | Text processing / transcript / export | PARTIAL (model-free tests added, execution pending) | Python/native normalized semanticsと4形式golden fixture、句読点/token境界、timestamp不足・punctuation-only prefix・全角空白・shift境界、late-eventによる対象segment isolationを追加。CI steps未開始/ログ取得不能。immutabilityの全契約・large transcriptは未完 |
 | 8 | Session archive / persistence / restore | PARTIAL | Stage 4/5 fault injection 内の一部 archive/session 検査は成功。復元原子性・長期互換性は未完 |
 | 9 | Evaluation / diagnostics / performance gates | PARTIAL | run #49でqueue benchmark測定済み。ASR全体RTF、重複推論、実機性能は未完 |
 
@@ -811,3 +811,40 @@ job payloadを確認したところ、3 workflowとも開始・終了が約1～2
 4. 大量segmentのJSON/SRT/VTT/TXT生成時間・peak RSSを測定。
 5. Stage 8 archive entry hostile values、restore failure atomicity、crash recoveryへ進む。
 6. Gate A–EはCLOSEDを維持。main merge / PR作成なし。
+
+
+### 2026-12-06 / Stage 7 transcript late-event isolation review / code HEAD `35179e6`
+
+#### finalize後の変更契約レビュー
+
+- `TranscriptStore` / `TranscriptNative` に「finalized後は一切変更不可」とするfreeze flagやfinalize APIは存在しない。
+- これは現行仕様上、直ちに不具合とは判定しない。確定segmentの後に正文化（normalized）、適用済み訂正（correction）、利用者編集、話者relabelが届き、表示・exportへ反映される設計である。docs/REALTIME_FEEDBACK.md も、確定文の編集と話者の後続relabelを明示している。
+- したがって今回の検証契約は「final eventで確定したsegmentの時刻・live speaker・char timestampsは、別segmentへの後続eventや新規finalの追加で勝手に変わらない。一方、対象segmentに明示的に対応するnormalized/correction/edit/relabelだけが許可されたfieldを変更する」と整理した。
+- C++ `TranscriptNative` と Python `TranscriptStore` の双方にmodel-free regression testを追加:
+  - segment Aのnormalized/correctionはAだけを変更し、Bのraw text / timing / speaker / charsを維持
+  - 未適用correctionは無視
+  - 一致しないtimestampへのnormalized/editは既存segmentを変更しない
+  - segment Bのuser editはBのtextとnormalizedを更新し、Aには波及しない
+  - 後続segment Cの追加はA/Bを変更しない
+  - speaker relabelは表示speakerを更新するが、元のspeaker_liveを保持
+- このテストは「finalized recordの完全immutable」を要求しない。許可された後続eventによる変更と、無関係なeventによる不変性を分離して検証する。
+
+#### 最新コードHEADのCI
+
+| Workflow | Run | Job | 結果 | 実行証跡 |
+|---|---:|---|---|---|
+| verification-stage4-6 | [#126](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47647148377) | fault-injection | **BLOCKED** | job steps=[]、job log取得はBlobNotFound |
+| Windows input boundary | [#55](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47647148366) | windows-x64 | **BLOCKED** | job steps=[]、job log取得はBlobNotFound |
+| smoke | [#732](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47647148381) | cmake-abi-shell | **BLOCKED** | job steps=[]、job log取得はBlobNotFound |
+
+- workflow runはGitHub APIから取得できたが、全jobのsteps配列は空。job log endpointもBlobNotFoundを返し、checkout/build/CTest/Python testsが開始された証跡は得られなかった。
+- job payloadからrunner_idは今回取得できていないため、過去runのrunner_id=0を今回へ転用しない。workflow conclusionはfailureだが、コード起因のFAILを示すstep/logは存在しない。現時点の判定は環境・証跡取得 **BLOCKED**、テスト実行結果は **NOT RUN / 未確認**。
+- 最新コードHEAD `35179e6` での新規split testとlate-event isolation testは追加済みだが、C++ build / CTest / Python testsは未実行。
+
+#### Stage 7判定と次の作業
+
+- S7-02: PARTIAL。句読点/token境界、timestamp不足、punctuation-only prefix、U+3000 whitespace、shift exact boundaryのmodel-free test追加済み。実行待ち。
+- S7-04: PARTIAL。許可された後続eventと無関係eventの分離テストを追加。freeze/finalize APIは存在せず、現仕様に即したisolation契約を検証対象とした。実行待ち。
+- S7-07: NOT RUN。大量segmentのJSON/SRT/VTT/TXT生成時間とpeak RSSは未測定。
+- 次は、CI jobが実際にstep開始する状態の復旧・再実行を優先し、その後にlarge transcript measurementへ進む。Archive hostile input / restore atomicityも未完。
+- Gate A–EはCLOSED。main merge / PR作成なし。
