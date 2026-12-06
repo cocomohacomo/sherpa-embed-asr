@@ -3,14 +3,14 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `5d2d8f2dfc1a350c6e534ec2882c9c5ac9741583` (Stage 8 hostile archive entry decoder tests; not run)
+- 検証対象コード HEAD: `10462266a96a30a844f1b5e5c2499ebcd4a6e5a0` (Stage 8 archive hostile-entry + SessionAudio restore range validation; not run)
 - 台帳更新 HEAD: `5143fc0f3fe8627c4c8e75fffb5dabb460c180a9` (model-free export parity検証結果を記録した台帳commit)
 - 台帳更新 HEAD: `0e2be143111caad31b8573a8d1b84396555833db` (直近のStage 8検証記録commit)
 - 台帳更新 HEAD: `f23996ba04818ae2d815493f57366fa5289116b0` (今回の検証結果を反映する前の台帳HEAD)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
-- 直近コード変更: `5d2d8f2dfc1a350c6e534ec2882c9c5ac9741583` (archive hostile entry validation tests)
+- 直近コード変更: `10462266a96a30a844f1b5e5c2499ebcd4a6e5a0` (SessionAudio range overflow validation + regression tests)
 
 この文書は、段階別レビューと再現テストの要求を一元管理する実行台帳である。テストコードの存在、CI ステップの成功、実機での再現確認を混同しない。実行結果は証跡を伴って更新する。
 
@@ -924,3 +924,62 @@ job payloadを確認したところ、3 workflowとも開始・終了が約1～2
 3. Archive v1 golden byte fixtureを作成し、Encode/Decode round-tripとunknown version rejectionを追加。
 4. Stage 7 large transcript generation time / peak RSS測定のベンチを追加。
 5. CI jobがstepを開始するまで、テストはNOT RUN / BLOCKEDとして扱う。Gate A–E CLOSED、main merge / PR作成なし。
+
+
+### 2026-12-06 / Stage 8 SessionAudio restore range overflow / code HEAD `1046226`
+
+#### Restore path inspection
+
+- `Engine::ImportSession` reads and decodes the archive before touching engine state.
+- It validates transcript and audio into temporary `TranscriptNative probe` / `SessionAudio probe` objects before the apply section.
+- `SessionAudio::LoadBytes` also parses into a local `spans` vector and swaps it under lock only after `ByteReader::done()`, so ordinary parse failure preserves the existing audio.
+- Review found one malformed-input gap: `prev_end = s.start + pcm.size()` could signed-overflow for a hostile span starting at INT64_MAX. Negative starts were indirectly rejected by ordering against initial prev_end=0, but neither condition was explicit.
+- This was a concrete parser correctness issue, not merely missing test coverage.
+
+#### Fix and tests
+
+- source commit `0267dcc6e8572a04a01a0ae29bd7bf7a601c2152`: `src/session_audio.cpp`
+  - explicitly reject negative span start
+  - reject sample count greater than `INT64_MAX - start` before addition
+  - only compute/update prev_end after the safe range check
+  - add `<limits>` for the signed bound
+- test commit `10462266a96a30a844f1b5e5c2499ebcd4a6e5a0`: `tests/cpp/unit_tests.cpp`
+  - after successful load, truncated bytes must fail and preserve existing `SaveBytes()`
+  - a span at INT64_MAX with one sample must fail and preserve existing state
+  - a negative span start must fail and preserve existing state
+- No ASR model/audio engine required. These are model-free SessionAudio tests.
+- Tests have not executed; no PASS claim.
+
+#### Session import atomicity boundary still under review
+
+- Archive decode, transcript parse, and audio parse happen before `Drain()` / engine mutation.
+- The transcript/audio LoadBytes implementations parse to temporaries before commit. Diarizer `LoadState` is documented in caller comment as leaving state unchanged on failure.
+- However, `ImportSession` mutates transcript/audio/diarizer and clears related session state before its final `ApplySettings(..., true)` call. The earlier `ApplySettings(..., false)` is a validation pass, but the apply pass still invokes operations that can fail (voiceprint persistence, dictionary/hotword/homophone/speaker/options application). The code currently has no single rollback transaction spanning all these components.
+- This is a candidate partial-restore risk. Do not label it confirmed data loss until failure paths are reproducibly injected. Next task: identify a deterministic late-apply failure (e.g. filesystem failure after successful preflight) and assert either rollback or explicitly document component-wise commit semantics. Prefer staged state + single commit if a safe transaction can be implemented.
+- `WritePrivateFileAtomic` review: POSIX writes unique O_EXCL temp, fsyncs file, closes, renames, and unlinks temp on failure; Windows writes unique CREATE_NEW temp, FlushFileBuffers, then MoveFileEx(REPLACE_EXISTING|WRITE_THROUGH) with bounded retry and cleanup. Directory fsync is not present on POSIX; power-loss durability of rename metadata is therefore not fully guaranteed. Windows directory durability semantics differ. Crash recovery / temp orphan tests remain open.
+
+#### Latest CI at code HEAD `1046226`
+
+| Workflow | Run | Job | Result | Evidence |
+|---|---:|---|---|---|
+| smoke | [#740](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47649662185) | cmake-abi-shell | **BLOCKED** | steps=[] |
+| Stage 4–6 | [#134](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47649662148) | fault-injection | **BLOCKED** | steps=[] |
+| Windows input boundary | [#63](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47649662191) | windows-x64 | **BLOCKED** | steps=[] |
+
+- All three run/job records were returned; all job step arrays are empty and workflow conclusions are failure. No checkout, compile, CTest, or Python test execution evidence exists.
+- Current runner_id was not available in the job summaries. Do not attribute the run to runner_id=0. Classification: CI environment/evidence **BLOCKED**, tests **NOT RUN**; not a source-code FAIL.
+- Stage 8 archive parser tests and SessionAudio range regression tests are added but unexecuted.
+
+#### Updated Stage 8 status and next verification
+
+- S8-01 archive decoder hostile values: PARTIAL, tests added, not run.
+- S8-02 SessionAudio parse failure atomicity: PARTIAL, ordinary truncated + negative + overflowing range tests added, not run.
+- S8-03 full Engine::ImportSession transaction: OPEN / risk identified, late settings-apply rollback not proven.
+- S8-04 atomic file replacement / crash recovery: OPEN, file flush/rename paths reviewed, no fault injection and no power-loss test.
+- S8-05 compatibility: OPEN, no independent v1 golden byte fixture / unknown-version matrix yet.
+- Next:
+  1. Design deterministic fault injection for late `ApplySettings(..., true)` failure and test ImportSession state rollback/commit semantics.
+  2. Add Archive v1 golden byte fixture and unknown-version rejection test.
+  3. Add fault-injectable WritePrivateFileAtomic tests for write/fsync/rename failures and verify old destination + temp cleanup.
+  4. Return to Stage 7 large transcript generation-time / peak RSS benchmark.
+  5. Re-run CI when job steps begin executing. Gate A–E CLOSED; no main merge / PR.
