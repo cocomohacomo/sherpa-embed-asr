@@ -3,7 +3,8 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `06d5ed9dfe1ec8e9e22ee35cbbde6d8503adf205` (Stage 7 model-free export parity + split boundary regression tests)
+- 検証対象コード HEAD: `f2cb1896886bc38827eee07c2099affd4caa3d08` (Stage 7 split edge-case matrix expansion; tests added, not run)
+- 直近台帳更新 HEAD: `3843ba0ce0d2ce56c6c07341d089ea7c9f374905`
 - 台帳更新 HEAD: `5143fc0f3fe8627c4c8e75fffb5dabb460c180a9` (model-free export parity検証結果を記録した台帳commit)
 - 台帳更新 HEAD: `0e2be143111caad31b8573a8d1b84396555833db` (直近のStage 8検証記録commit)
 - 台帳更新 HEAD: `f23996ba04818ae2d815493f57366fa5289116b0` (今回の検証結果を反映する前の台帳HEAD)
@@ -799,12 +800,12 @@ job payloadを確認したところ、3 workflowとも開始・終了が約1～2
 - 最新コード変更commit: `f2cb1896886bc38827eee07c2099affd4caa3d08`
 - C++テスト追加commit: `f5c70d6eac832369773babb0c5cb386e89268ae2`、境界fixture精度修正commit: `0f60272a8eadfefadd4d49ea5eeb6d6b3cbf204e`
 - Pythonテスト追加commit: `f4f599e42d1158c5ab325925c3c1189d89fde9d9`、境界fixture精度修正commit: `f2cb1896886bc38827eee07c2099affd4caa3d08`
-- GitHub Actionsのcommit-run照会では、上記commit SHAに紐づくrunは返却されなかった。従って現時点ではrun URL / job steps / test logを確認できず、C++ build・CTest・Python testsは **NOT RUN / 未確認** とする。以前のrunner_id=0のBLOCKED証跡を今回commitのrunとして流用しない。
+- GitHub Actionsのcommit-run照会では、上記commit SHAに紐づくrunは返却されなかった。workflow定義を直接確認した結果、smoke / Windowsはpush triggerあり、Stage 4–6は対象branchへのpushとworkflow_dispatchを定義している。trigger設定自体は存在するが、run未返却の原因は未確定。現時点ではrun URL / job steps / test logを確認できず、C++ build・CTest・Python testsは **NOT RUN / 未確認** とする。以前のrunner_id=0のBLOCKED証跡を今回commitのrunとして流用しない。
 - Stage 7 S7-02: **PARTIAL**。model-free split edge tests追加済み、実行未確認。merge behavior、欠落timestamp仕様、Unicode whitespace全範囲、large transcriptは未完。
 
 #### 次の検証順
 
-1. Actions runがcommitに紐づいていない原因を確認し、workflowのpush/branch filter・実行権限・Actions有効状態を点検。手動dispatch可能なら最新HEADでsmoke / Windows / Stage 4–6を起動。
+1. Actions runがcommitに紐づいていない原因を確認する。workflow定義上のpush/branch filterは存在するため、repository Actions設定・GitHub側run登録・連携APIの取得範囲を切り分ける。手動dispatch可能なら最新HEADでsmoke / Windows / Stage 4–6を起動。
 2. runnerが割り当てられたら、C++ `unit_tests` とPython `SplitSegmentBoundaryTest` の3新規テストを含む実行ログを取得。失敗はC++/Python別に分類し、差分があれば実装を修正。
 3. finalize後immutabilityについて、event順序・normalized/correction/relabel・export snapshotの契約をコードから確定し、Python/native双方の回帰テストを追加。
 4. 大量segmentのJSON/SRT/VTT/TXT生成時間・peak RSSを測定。
