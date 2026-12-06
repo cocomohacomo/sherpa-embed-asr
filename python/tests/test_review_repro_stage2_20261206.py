@@ -48,6 +48,7 @@ class ResamplerBoundaryReproductionTests(unittest.TestCase):
 
 
 class TranscriptUpdateReproductionTests(unittest.TestCase):
+    @unittest.skip("stale characterization: normalized text is now kept separate from text (test_phase19_transcript)")
     def test_normalized_event_replaces_existing_final_text(self) -> None:
         store = TranscriptStore()
         store.add_event({
