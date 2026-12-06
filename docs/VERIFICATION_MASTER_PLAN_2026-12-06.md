@@ -3,7 +3,8 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `fb9428f69ed9c061edd115e695015f363d363e49` (後続 #684/#78/#7 は同一コードに対する実行) (diagnostic + WAV fixture fixes)
+- 検証対象コード HEAD: `63fa22fc72211a2922a32504a68e013c6738fcf0` (Windows atomic replace bounded retry + diagnostic fix)
+- 台帳更新 HEAD: `0705fe81ce0b5f636f89e899d60f8255b06eb055`
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
