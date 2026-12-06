@@ -3,7 +3,7 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 台帳基準 HEAD: `673e5b7efe69549faa59538635185506d6fd04c3`
+- 台帳基準 HEAD: `02d38c8ba30a3bb5a8bd8d700e1a9dbe0b8947bd`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
 
@@ -51,6 +51,11 @@
 | smoke | [#672](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47585192771) | **FAIL** | 397 tests中4 errors。全件 `audio_io.read_wav()` の `struct` import漏れ。修正commit `673e5b7`で再実行中 |
 | smoke | [#674](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594623190) | IN PROGRESS | `673e5b7`で修正後の全回帰を実行中 |
 | verification-stage4-6 | [#68](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594623181) | IN PROGRESS | `673e5b7`でStage 4–6を再実行中 |
+| smoke | [#678](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775032) | QUEUED | `02d38c8`でRIFF境界追加テストを含む回帰実行 |
+| verification-stage4-6 | [#?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775076) | QUEUED | `02d38c8`でStage 4–6再実行 |
+| windows-input-boundary | [#?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775147) | QUEUED | Windows x64 clean build、C++ tests、実DLL directory handle、Python境界テスト |
+| smoke | [#676](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594715309) | IN PROGRESS | `d2aa9b8`でRIFF巨大宣言長・短headerテスト追加後の回帰 |
+| verification-stage4-6 | [#676](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594715323) | IN PROGRESS | `d2aa9b8`でStage 4–6再実行 |
 
 run #49 の fault-injection job は全ステップ成功:
 - Stage 4/5 fault injection: PASS (8 tests)
@@ -68,7 +73,7 @@ run #655 のPython test失敗は以下の2件:
 | Stage | 領域 | 現在状態 | 根拠・残作業 |
 |---|---|---|---|
 | 0 | Build / ABI / 配布境界 | PARTIAL | core object build 成功。配布物・ABI・各構成の全マトリクスは未完 |
-| 1 | 入力境界 / 音声デコード | PARTIAL | WAV partial/complete-frame truncation、RIFF declared extent、raw int16 odd-byte拒否、fragmented PCM carry、Windows DLL directory handle保持を実装。RIFF declared extent検査を追加。#672で4 errors（全件struct未import）を検出し、`673e5b7`でimport修正。#674再実行中。実Windows loader/codec全境界は未検証 |
+| 1 | 入力境界 / 音声デコード | PARTIAL | WAV partial/complete-frame truncation、RIFF declared extent、raw int16 odd-byte拒否、fragmented PCM carry、Windows DLL directory handle保持を実装。RIFF declared extent検査を追加。#672で4 errors（全件struct未import）を検出し、`673e5b7`でimport修正。#674再実行中。実Windows loader/codec全境界は未検証。Windows x64専用workflowを追加しCI待ち |
 | 2 | Resampler / 時間軸 | PARTIAL | FIR group delay補正・flush tail・irregular chunk parity・TranscriptStore normalized update、finish時のtail push回帰テストを実装。前回CI範囲のテストPASS。全sample rate長時間drift・native time-axis parityは未検証 |
 | 3 | Transcriber / Python API lifecycle | PARTIAL | invalid rate、finish failure cleanup、close terminal、fragmented PCM carry、不完全末尾拒否、pending byte時のrate変更拒否、空streamのrate変更、finish時resampler tail送出を追加。model-backed native lifecycleと複数thread API利用は未検証 |
 | 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #66のStage 4/5 fault injection 8 tests成功。全機能の保証ではない |
@@ -257,6 +262,20 @@ run #655 のPython test失敗は以下の2件:
 
 #66のQueue値はqueue harnessの値であり、ASR decode RTF・重複推論・音声全経路性能の証拠ではない。VoiceprintDbの20/20はLinux CI上のtwo-writer lost-updateシナリオに限定され、migration/encryption/lock timeout/crash recoveryやWindows FileLockを含まない。
 
+
+
+### 2026-12-06 / Stage 1 extended boundary + Windows verification started / HEAD `02d38c8`
+
+| 項目 | 結果 | 内容 |
+|---|---|---|
+| RIFF oversized declared length | TEST ADDED / CI待ち | `0xffffffff`宣言長が実ファイルサイズを超える場合の拒否を検証 |
+| WAV short header | TEST ADDED / CI待ち | 12 bytes未満のヘッダーをwave parser前に拒否することを検証 |
+| Windows real DLL directory handle | TEST ADDED / CI待ち | Windows上で実`os.add_dll_directory`を呼び、CDLL失敗後もhandleがmodule mapに保持されることを検証。Linuxではskip |
+| Windows x64 workflow | ADDED / QUEUED | [windows-input-boundary #?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775147)。MSVC x64 configure/build、C++ tests、Python input-boundary/audio tests |
+| smoke / Stage 4–6 | QUEUED | [smoke #?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775032)、[verification #?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775076) |
+
+テストコードの追加は実行PASSを意味しない。Windows build、DLL APIの実動作、Pythonテストはworkflow完了後に個別判定する。
+
 ## 6. 完了ゲート
 
 | Gate | 条件 | 現在 |
@@ -283,9 +302,9 @@ Gate は担当ステージの全必須項目が PASS になるまで開けない
 
 ## 8. 次の優先作業
 
-1. #674 smoke と #68 verification の完了ログを確認し、`673e5b7`の全テスト結果を台帳へ記録する。
-2. Stage 1 WAV境界の追加検証: RIFF/RF64/W64差異、trailing bytes、JUNK/LIST chunk、odd data size、巨大宣言長、fmt/data chunk順序をテストする。
-3. Windows x64 CIを追加し、実`os.add_dll_directory` handle lifetimeと clean build / DLL loaderを確認する。
+1. #674/#676/#678 smoke と Stage 4–6 workflow、Windows workflowの完了ログを確認し、各HEAD単位で結果を台帳へ記録する。
+2. Stage 1 WAV境界の追加検証: RIFF/RF64/W64差異、trailing bytes、JUNK/LIST chunk、odd data size、fmt/data chunk順序をテストする。
+3. Windows x64 CIでMSVC build、実`os.add_dll_directory` handle lifetime、C++ testsの成否を確認する。
 4. Stage 2/3の長時間sample-time drift、rate transition、native/model-backed lifecycle、複数thread API利用を検証する。
 5. Stage 6のthreaded writers、lock timeout、migration crash/restart、encrypted store torn-writeを複数プロセスで検証する。
 6. Stage 7/8のtranscript/export round-trip、archive hostile input、restore atomicityを実行する。
