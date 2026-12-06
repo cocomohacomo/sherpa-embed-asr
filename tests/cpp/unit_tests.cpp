@@ -1005,6 +1005,27 @@ static void TestFindTransducer() {
   fs::remove_all(d);
 }
 
+/* A persistent replace failure must preserve the destination and clean
+ * the private temporary file instead of falling back to a non-atomic write. */
+static void TestAtomicWritePreservesDestinationOnReplaceFailure() {
+  namespace fs = std::filesystem;
+  const fs::path dir = "atomic-write-blocked-unit-test";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir / "store.bin");
+  std::string err;
+  CHECK(!WritePrivateFileAtomic((dir / "store.bin").string(), "replacement", &err));
+  CHECK(!err.empty());
+  CHECK(fs::is_directory(dir / "store.bin"));
+  size_t entries = 0;
+  for (const auto& entry : fs::directory_iterator(dir)) {
+    (void)entry;
+    ++entries;
+  }
+  CHECK(entries == 1);  // only the original destination directory remains
+  fs::remove_all(dir, ec);
+}
+
 /* two writers of one file: each atomic write lands whole (one of the two
  * contents), and no temporary file is left behind */
 static void TestAtomicWriteConcurrent() {
@@ -1128,6 +1149,7 @@ static void TestVoiceprintDbConcurrentCommit() {
 int main() {
   TestVoiceprintDbConcurrentCommit();
   TestSampleBuffer();
+  TestAtomicWritePreservesDestinationOnReplaceFailure();
   TestAtomicWriteConcurrent();
   TestSessionAudioLongAppend();
   TestTextFormat();
