@@ -4,7 +4,7 @@
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
 - 検証対象コード HEAD: `35179e6d0a394befac60bd1b8a2032d89f827a11` (Stage 7 split edge matrix + transcript late-event isolation tests; not run)
-- 直近台帳更新 HEAD: `b25f78ba2c8e11fd73f4b7168adbc6c3cac7e282`
+- 直近台帳更新 HEAD: `76143336abd790c3e664f958c4e984d435456b6d`
 - 台帳更新 HEAD: `5143fc0f3fe8627c4c8e75fffb5dabb460c180a9` (model-free export parity検証結果を記録した台帳commit)
 - 台帳更新 HEAD: `0e2be143111caad31b8573a8d1b84396555833db` (直近のStage 8検証記録commit)
 - 台帳更新 HEAD: `f23996ba04818ae2d815493f57366fa5289116b0` (今回の検証結果を反映する前の台帳HEAD)
