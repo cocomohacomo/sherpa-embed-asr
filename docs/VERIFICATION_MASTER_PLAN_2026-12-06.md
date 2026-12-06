@@ -431,7 +431,7 @@ Windows #6/#7で観測した失敗は `WritePrivateFileAtomic()` の `MoveFileEx
 | Linux smoke | [#691](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47618620388) | **RUNNER未割当で失敗** | 同様にrunner_id=0、steps=[]。コンパイル・テスト未実行 |
 | Stage 4–6 | [#85](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47618620429) | **RUNNER未割当で失敗** | 同様にrunner_id=0、steps=[]。fault injection未実行 |
 
-これら3 runはworkflow jobがrunnerへ割り当てられず、stepが一つも開始されないままfailureとなった。コード起因のテスト失敗とは判定できない。failed jobsの再実行も同じ状態で終了した。さらに台帳更新commit `bb80f153` 上で起動した smoke #691 / Stage 4–6 #85 / Windows #15 も、jobがrunner_id=0・steps=[]のまま終了または待機し、実テスト未到達であった。従って、`53d5022` / `1e2b71a` の追加リファクタと新規回帰テストは**CI未検証**であり、直前の `a36a42a` のgreen結果を新HEADへ流用しない。Runnerが利用可能になった時点で、Windows・Linux・Stage 4–6の3 workflowをHEAD `1e2b71a` で再実行する。
+これら3 runはworkflow jobがrunnerへ割り当てられず、stepが一つも開始されないままfailureとなった。コード起因のテスト失敗とは判定できない。failed jobsの再実行も同じ状態で終了した。さらに台帳更新commit `bb80f153` 上で起動した smoke #692 / Stage 4–6 #86 / Windows #15 も、jobがrunner_id=0・steps=[]のまま終了または待機し、実テスト未到達であった。従って、`53d5022` / `1e2b71a` の追加リファクタと新規回帰テストは**CI未検証**であり、直前の `a36a42a` のgreen結果を新HEADへ流用しない。Runnerが利用可能になった時点で、Windows・Linux・Stage 4–6の3 workflowをHEAD `1e2b71a` で再実行する。
 
 #### ステージ判定の更新
 
