@@ -109,6 +109,47 @@ static void TestSplitPunctuationAndTokenBoundary() {
   CHECK(std::fabs(s[0].wall - 0.5) < 1e-9 && std::fabs(s[1].wall - 0.5) < 1e-9);
 }
 
+
+static void TestSplitMissingAndShortTimesFallback() {
+  DecodedUtterance w;
+  w.text = "あいう";
+  w.wall = 2.0;
+  const auto missing = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.0);
+  CHECK(missing.size() == 2);
+  CHECK(missing[0].text.empty() && missing[1].text == "あいう");
+  CHECK(missing[1].times.size() == 3);
+  for (float t : missing[1].times) CHECK(std::fabs(t - 1.0f) < 1e-6f);
+
+  w.times = {0.25f};
+  const auto short_times = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.0);
+  CHECK(short_times[0].text == "あ" && short_times[1].text == "いう");
+  CHECK(short_times[0].times.size() == 1 && std::fabs(short_times[0].times[0] - 0.25f) < 1e-6f);
+  CHECK(short_times[1].times.size() == 2);
+  CHECK(std::fabs(short_times[1].times[0] - 1.0f) < 1e-6f &&
+        std::fabs(short_times[1].times[1] - 1.0f) < 1e-6f);
+}
+
+static void TestSplitPunctuationPrefixAndUnicodeWhitespace() {
+  DecodedUtterance w;
+  w.text = "、あ";
+  w.times = {1.0f};
+  const auto prefix = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.0);
+  CHECK(prefix[0].text.empty() && prefix[1].text == "あ");
+
+  w.text = "　あ　い　";
+  w.times = {0.25f, 1.25f};
+  const auto spaces = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.0);
+  CHECK(spaces[0].text == "あ" && spaces[1].text == "い");
+}
+
+static void TestSplitShiftExactBoundary() {
+  DecodedUtterance w;
+  w.text = "あい";
+  w.times = {0.8999f, 0.90f};
+  const auto s = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.1);
+  CHECK(s[0].text == "あ" && s[1].text == "い");
+}
+
 static void TestSplitEmpty() {
   DecodedUtterance w;
   const auto s = SplitByPieces(w, {{0, 100}, {100, 200}}, 16000.0, 0.0);
@@ -1309,6 +1350,9 @@ int main() {
   TestSplitTwoPieces();
   TestSplitShiftMovesBoundaryChar();
   TestSplitPunctuationAndTokenBoundary();
+  TestSplitMissingAndShortTimesFallback();
+  TestSplitPunctuationPrefixAndUnicodeWhitespace();
+  TestSplitShiftExactBoundary();
   TestSplitEmpty();
   TestSettingsPackIo();
   TestEmbedCache();
