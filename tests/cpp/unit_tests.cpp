@@ -361,6 +361,9 @@ static void TestTranscriptAndBookBytes() {
   const char before_start[8] = {0, 0, 0, 0, 0, 0, static_cast<char>(0xe0), static_cast<char>(0x3f)};
   bad_time.replace(20, 8, before_start, sizeof(before_start)); /* first segment end = 0.5 */
   CHECK(!u.LoadBytes(bad_time, &err) && u.size() == 2);
+  bad_time = bytes;
+  bad_time[81] = static_cast<char>(static_cast<unsigned char>(bad_time[81]) | 0x80u);
+  CHECK(!u.LoadBytes(bad_time, &err) && u.size() == 2); /* unknown segment flag */
 
   SpeakerBook book;
   book.Merge("spk_3", "spk_1");
