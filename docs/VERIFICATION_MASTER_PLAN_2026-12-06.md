@@ -4,7 +4,7 @@
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
 - 検証対象コード HEAD: `4eaef5e0400b893d24ae6e5ede94fa112e11efc3` (Stage 7 Python/native normalized export parity tests; CI runner outage)
-- 台帳更新 HEAD: `1d658ed37329dce8174200d6f9942195593c978a` (この後のコード変更・台帳更新は実行履歴末尾を参照)
+- 台帳更新 HEAD: `46b6fc713bda61b3e569e2ba70556131fbfbb073` (この後のコード変更・台帳更新は実行履歴末尾を参照)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
@@ -538,4 +538,46 @@ Gate A–Eは引き続きCLOSED。main merge / PR作成は行わない。
 3. Python/native synthetic fixtureのbyte-for-byte export parityをmodel-freeで検証。
 4. Stage 7 chunk merge/split、finalize immutability、large transcript testsへ進む。
 5. Stage 8 archive corruption / atomic restore testsを拡張する。
+
+
+
+### 2026-12-06 / Stage 7 export parity + transcript serialized-data validation / code HEAD d251a0e
+
+#### 追加実装
+
+| Commit | ファイル | 変更 |
+|---|---|---|
+| db2de4d | src/transcript.cpp | LoadBytesでsegment start/end、character timestamp、speaker relabel timestampのfinite判定。segment/relabelの負時刻と逆転範囲を拒否。unknown flag bitsも拒否 |
+| d251a0e | tests/cpp/unit_tests.cpp | transcript bytes内のNaN start / end-before-startを注入し、LoadBytesが拒否して既存Transcriptを保持する回帰テスト |
+| cc8af3f | tests/cpp/unit_tests.cpp | normalized export / empty normalized / cue numbering / JSON retentionのNativeテスト |
+| 4eaef5e | tests/cpp/unit_tests.cpp | C++ export expected byte stringsのescapeを修正 |
+
+LoadBytesは一時vectorへparseし、最後の検証が完了してからmutex下で既存segments/relabelを置換する。今回の不正時刻テストは、失敗時に既存Transcriptが変更されないことも確認する設計。char/relabel timestampおよびunknown flagsの拒否は実装済みだが、個別のbyte-injection regressionは未追加。
+
+#### HEAD d251a0e CI結果
+
+| Workflow | Run | 結果 | job証跡 |
+|---|---:|---|---|
+| smoke | [#705](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47619997213) | RUNNER未割当 | runner_id=0、steps=0 |
+| Windows input boundary | [#28](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47619997216) | RUNNER未割当 | runner_id=0、steps=0 |
+| Stage 4–6 | [#99](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47619997167) | RUNNER未割当 | runner_id=0、steps=0 |
+
+Compile / CTest / Python testsは全て未到達。HEAD d251a0eの実行結果はNOT RUN相当であり、workflow failureをコードFAILへ誤分類しない。
+
+#### 検証状態の更新
+
+- Stage 7: PARTIAL。Python/native normalized semantics修正、Python/C++回帰テストを追加。CI実行待ち。chunk merge/split、finalize immutability、large transcript、model-free byte-for-byte parityは未完。
+- Stage 8: PARTIAL。TranscriptNative::LoadBytesの不正数値受理を防ぐ実装とNaN/reversed-rangeテストを追加。実行待ち。Archive entry hostile input、restore atomicity、crash recovery、compatibilityは未完。
+- Stage 0/1: PARTIAL維持。Windows/Python境界の最後のgreenはHEAD a36a42aであり、新しいHEADのWindows workflowはrunner未割当。
+- Stage 4/5: PASS（CI対象範囲）はHEAD a36a42aに限定。d251a0eで未再実行。
+- Stage 6: PARTIAL維持。Linux VoiceprintDb two-writer 20/20はHEAD a36a42aの証拠に限定。
+
+#### 次の実行順
+
+1. Runner割当が回復したらHEAD d251a0eでLinux smoke / Windows / Stage 4–6を実行。C++ TestTranscriptAndBookBytes、Python NormalizedTranscriptTestsを必ず確認。
+2. LoadBytesのunknown flags、非finite character/relabel timestampもbyte-injection testに追加。
+3. Python/native model-free fixtureのJSON/SRT/VTT/TXT完全一致テストを実装し、model-dependent parity skipを回避。
+4. Stage 7 chunk merge/split、finalize後不変性、大量segmentを検証。
+5. Stage 8 archive corruption / restore atomicity / crash recoveryへ進む。
+6. Gate A–EはCLOSEDを維持。main merge / PR作成なし。
 
