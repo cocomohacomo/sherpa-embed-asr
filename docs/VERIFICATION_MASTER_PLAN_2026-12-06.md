@@ -758,3 +758,16 @@ job payloadを確認したところ、3 workflowとも開始・終了が約1～2
 3. finalize後immutable契約を調査し、transcript/export後の後続eventによる過去segment改変有無を検証。
 4. 大量segmentのJSON/SRT/VTT/TXT生成時間とピークメモリを測定。
 5. Stage 8 archive hostile entryとrestore failure atomicityへ進む。
+
+
+#### 台帳更新commit上のCI再確認
+
+台帳更新commit `a1e47981b1b4e27e4e4aef859ac4b1bffb903255` で起動した以下のworkflowもrunner未割当で終了した。
+
+| Workflow | Run | 結果 | Job証跡 |
+|---|---:|---|---|
+| smoke | [#718](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644673312) | **BLOCKED** | runner_id=0、steps=[] |
+| Stage 4–6 | [#109](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644673272) | **BLOCKED** | runner_id=0、steps=[] |
+| Windows input boundary | [#37](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644673318) | **BLOCKED** | runner_id=0、steps=[] |
+
+各jobは約2秒で終了し、runner_id=0・steps=0。台帳変更自体によるCIもテスト実行には到達していない。runner未割当状態が継続しているため、次の判定更新は実際にrunnerが割り当てられたrunのjob steps/logsを取得してから行う。
