@@ -87,17 +87,17 @@ class NormalizedTranscriptTests(unittest.TestCase):
         ]})
 
         expected_json = (
-            '{"version":1,"speakers":["spk_2","spk_1"],"segments":[\\n'
+            '{"version":1,"speakers":["spk_2","spk_1"],"segments":[\n'
             '{"start":1.000,"end":2.500,"speaker":"spk_2","speaker_live":"spk_1",'
             '"text":"こんにちは","normalized":"今日は","overlapped":false,"backchannel":true,'
-            '"chars":[{"c":"こ","t":1.100},{"c":"ん","t":1.200}]},\\n'
+            '"chars":[{"c":"こ","t":1.100},{"c":"ん","t":1.200}]},\n'
             '{"start":2.600,"end":3.000,"speaker":"spk_1","speaker_live":"spk_1",'
-            '"text":"えー","normalized":"","overlapped":false,"backchannel":false,"chars":[]}\\n]}\\n'
+            '"text":"えー","normalized":"","overlapped":false,"backchannel":false,"chars":[]}\n]}\n'
         )
         self.assertEqual(t.to_json(), expected_json)
-        self.assertEqual(t.to_srt(), "1\\n00:00:01,000 --> 00:00:02,500\\n[spk_2] 今日は\\n\\n")
-        self.assertEqual(t.to_vtt(), "WEBVTT\\n\\n00:00:01.000 --> 00:00:02.500\\n<v spk_2>今日は\\n\\n")
-        self.assertEqual(t.to_text(), "[00:00:01] spk_2: 今日は\\n")
+        self.assertEqual(t.to_srt(), "1\n00:00:01,000 --> 00:00:02,500\n[spk_2] 今日は\n\n")
+        self.assertEqual(t.to_vtt(), "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\n<v spk_2>今日は\n\n")
+        self.assertEqual(t.to_text(), "[00:00:01] spk_2: 今日は\n")
 
     def test_normalized_text_is_separate_and_empty_body_is_hidden(self) -> None:
         t = TranscriptStore()
