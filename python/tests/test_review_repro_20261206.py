@@ -62,6 +62,22 @@ class InputBoundaryReproductionTests(unittest.TestCase):
 
 
 class WindowsDllSearchLifetimeReproductionTests(unittest.TestCase):
+    @unittest.skipUnless(native_abi.WINDOWS, "requires the real Windows DLL directory API")
+    def test_real_windows_dll_directory_handle_survives_failed_load(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dll = Path(tmp) / "missing_dependency.dll"
+            key = str(dll.resolve())
+            with mock.patch.object(native_abi.ctypes, "CDLL", side_effect=OSError("expected test failure")), \
+                 mock.patch.object(native_abi, "_vc_runtime_present", return_value=True):
+                with self.assertRaises(Exception):
+                    native_abi.load_library(dll)
+            handles = native_abi._DLL_DIR_HANDLES.get(key, {})
+            self.assertIn(str(Path(tmp).resolve()), handles)
+            self.assertIsNotNone(handles[str(Path(tmp).resolve())])
+            for handle in handles.values():
+                handle.close()
+            native_abi._DLL_DIR_HANDLES.pop(key, None)
+
     def test_add_dll_directory_handle_is_retained(self) -> None:
         class DirectoryHandle:
             pass
