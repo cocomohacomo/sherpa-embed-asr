@@ -3,7 +3,8 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `d14a0f9bb6f212c0a1832e38a03df29417f221ee` (Stage 8 character/relabel timestamp hostile-value regression tests追加)
+- 検証対象コード HEAD: `320462b88cd1803025f78e9d09fbb97aacd06c91` (Stage 8 timestamp hostile tests + model-free Python/native export golden fixture)
+- 台帳更新 HEAD: `0e2be143111caad31b8573a8d1b84396555833db` (直近のStage 8検証記録commit)
 - 台帳更新 HEAD: `f23996ba04818ae2d815493f57366fa5289116b0` (今回の検証結果を反映する前の台帳HEAD)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
@@ -680,3 +681,38 @@ Compile / CTest / Python testsは全て未到達。HEAD d251a0eの実行結果�
 3. chunk merge/split、finalize後immutable、大量segmentの回帰テストを追加。
 4. Stage 8 archive parserのentry count/name/payload length、trailing bytes、巨大宣言長、duplicate entry、path traversalを検証。
 5. Restore失敗時の既存Session不変、atomic replace、crash recoveryを検証。
+
+
+### 2026-12-06 / Stage 7 model-free Python/native export parity fixture / code HEAD 320462b
+
+#### 実施内容
+
+- `tests/cpp/unit_tests.cpp`: `TestTranscriptAndBookBytes` に正規化・空normalized・話者relabel・character timestamp・backchannelを含むcanonical transcript fixtureを追加し、JSON全体をbyte-exact expected stringと比較。SRT/VTT/TXTも完全一致文字列で比較。
+- `python/tests/test_phase19_transcript.py`: `NormalizedTranscriptTests.test_model_free_native_parity_golden_fixture` を追加。C++と同一のfinal/normalized/speaker_relabelイベント相当データを構築し、JSON/SRT/VTT/TXTを同じbyte-exact golden stringsと比較。
+- このfixtureはモデル・音声ファイル・native ASR bindingに依存しない。既存の `NativeExportParityTests` はモデル依存でskipされ得るため、そのskipを補完するmodel-free testである。
+- JSONの改行escapeをレビュー時に修正し、期待値が実際のLF byteになるようC++/Python両方を揃えた。
+- Stage 8 timestamp testsはcommit `d14a0f9` で追加済み。C++ test内のByteReader schema walkによりcharacter/relabel field offsetを動的取得し、NaN/Inf/negative/reversed valuesを注入する。
+
+#### 最新CI（HEAD `320462b`）
+
+| Workflow | Run | 結果 | Job証跡 |
+|---|---:|---|---|
+| smoke | [#715](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644465436) | **BLOCKED** | cmake-abi-shell: runner_id=0、steps=[] |
+| Stage 4–6 | [#106](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644465418) | **BLOCKED** | fault-injection: runner_id=0、steps=[] |
+| Windows input boundary | [#34](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47644465380) | **BLOCKED** | windows-x64: runner_id=0、steps=[] |
+
+job payloadを確認したところ、3 workflowとも開始・終了が約1～2秒以内、runner_id=0、steps=[]。compile、CTest、Python testsは開始されていない。従って、追加テストの実行結果はNOT RUN、環境状態はBLOCKED。workflow failureをソースFAILと解釈しない。
+
+#### 現在のStage判定
+
+- Stage 7: PARTIAL。Python/native共通のmodel-free golden fixtureを追加し、4 export形式のbyte-exact期待値を定義。未実行のためPASSではない。chunk merge/split、finalize immutability、large transcriptは未完。
+- Stage 8: PARTIAL。segment/character/relabel timestampとflagの不正値拒否テストを追加。未実行。archive entry hostile input、restore atomicity、crash recovery、compatibilityは未完。
+- Stage 0/1/4/5/6/9: 過去HEADの証跡に限定し、今回HEADでの再PASS扱いにしない。
+- Gate A–E: CLOSED。main merge / PR作成なし。
+
+#### 次の検証順
+
+1. Runner回復後、最新HEADでsmoke / Windows / Stage 4–6を再実行し、model-free Python testとC++ unit testが実際に走ることを確認。
+2. Stage 7 chunk merge/split境界を調査し、文字・char timestamp・speaker labelの欠落/重複を検証。
+3. finalize後immutable契約と大量segment時のメモリ/処理時間を検証。
+4. Stage 8 archive entry hostile values、duplicate/path traversal/truncated payload、restore failure atomicityを継続。
