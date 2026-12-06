@@ -3,7 +3,7 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 台帳基準 HEAD: `5fa028df0b55c44f91a773ceaf66f14350595bb9`
+- 台帳基準 HEAD: `673e5b7efe69549faa59538635185506d6fd04c3`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
 
@@ -46,10 +46,11 @@
 
 | Workflow | Run | 結果 | 確認事項 |
 |---|---:|---|---|
-| verification-stage4-6 | [#64](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47584777886) | **PASS** | Stage 4/5 fault injection、queue benchmark build/measure、native core build、VoiceprintDb multi-process build/run成功。20/20 |
-| smoke | [#658](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47584165034) | **PASS (前回基準)** | CMake build、C++ tests、no-Sherpa contract、Python syntax、393 Python tests（104 skipped）、offline CER成功 |
-| verification-stage4-6 | [#66](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47585192796) | IN PROGRESS | `5fa028d`で再実行中 |
-| smoke | [#672](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47585192771) | IN PROGRESS | `5fa028d`で再実行中。前run #670は397 tests中1件失敗 |
+| verification-stage4-6 | [#66](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47585192796) | **PASS** | Stage 4/5 fault injection、queue benchmark build/measure、native core build、VoiceprintDb multi-process build/run成功。20/20 |
+| smoke | [#658](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47584165034) | **PASS (旧HEAD)** | CMake build、C++ tests、no-Sherpa contract、Python syntax、393 Python tests（104 skipped）、offline CER成功 |
+| smoke | [#672](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47585192771) | **FAIL** | 397 tests中4 errors。全件 `audio_io.read_wav()` の `struct` import漏れ。修正commit `673e5b7`で再実行中 |
+| smoke | [#674](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594623190) | IN PROGRESS | `673e5b7`で修正後の全回帰を実行中 |
+| verification-stage4-6 | [#68](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594623181) | IN PROGRESS | `673e5b7`でStage 4–6を再実行中 |
 
 run #49 の fault-injection job は全ステップ成功:
 - Stage 4/5 fault injection: PASS (8 tests)
@@ -67,12 +68,12 @@ run #655 のPython test失敗は以下の2件:
 | Stage | 領域 | 現在状態 | 根拠・残作業 |
 |---|---|---|---|
 | 0 | Build / ABI / 配布境界 | PARTIAL | core object build 成功。配布物・ABI・各構成の全マトリクスは未完 |
-| 1 | 入力境界 / 音声デコード | PARTIAL | WAV partial/complete-frame truncation、RIFF declared extent、raw int16 odd-byte拒否、fragmented PCM carry、Windows DLL directory handle保持を実装。前runのWAV完全frame truncationテスト失敗を修正し再実行中。実Windows loader/codec全境界は未検証 |
+| 1 | 入力境界 / 音声デコード | PARTIAL | WAV partial/complete-frame truncation、RIFF declared extent、raw int16 odd-byte拒否、fragmented PCM carry、Windows DLL directory handle保持を実装。RIFF declared extent検査を追加。#672で4 errors（全件struct未import）を検出し、`673e5b7`でimport修正。#674再実行中。実Windows loader/codec全境界は未検証 |
 | 2 | Resampler / 時間軸 | PARTIAL | FIR group delay補正・flush tail・irregular chunk parity・TranscriptStore normalized update、finish時のtail push回帰テストを実装。前回CI範囲のテストPASS。全sample rate長時間drift・native time-axis parityは未検証 |
 | 3 | Transcriber / Python API lifecycle | PARTIAL | invalid rate、finish failure cleanup、close terminal、fragmented PCM carry、不完全末尾拒否、pending byte時のrate変更拒否、空streamのrate変更、finish時resampler tail送出を追加。model-backed native lifecycleと複数thread API利用は未検証 |
-| 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #64のStage 4/5 fault injection 8 tests成功。全機能の保証ではない |
-| 5 | ASR decode / finalization queue / sanitizer・競合 | PASS (CI 対象範囲) | run #64のStage 4/5 fault injection 8 tests成功。全thread/process条件・長時間soakは未完 |
-| 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | run #64でnative multi-process test 20/20成功。2 writer lost-updateシナリオ確認済み。migration/encryption/lock timeout等は未完 |
+| 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #66のStage 4/5 fault injection 8 tests成功。全機能の保証ではない |
+| 5 | ASR decode / finalization queue / sanitizer・競合 | PASS (CI 対象範囲) | run #66のStage 4/5 fault injection 8 tests成功。全thread/process条件・長時間soakは未完 |
+| 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | run #66でnative multi-process test 20/20成功。2 writer lost-updateシナリオ確認済み。migration/encryption/lock timeout等は未完 |
 | 7 | Text processing / transcript / export | NOT RUN | 正規化・チャンク境界・時刻・話者・出力整合性の統合テストが必要 |
 | 8 | Session archive / persistence / restore | PARTIAL | Stage 4/5 fault injection 内の一部 archive/session 検査は成功。復元原子性・長期互換性は未完 |
 | 9 | Evaluation / diagnostics / performance gates | PARTIAL | run #49でqueue benchmark測定済み。ASR全体RTF、重複推論、実機性能は未完 |
@@ -204,7 +205,18 @@ run #655 のPython test失敗は以下の2件:
 この試験はLinux CI上で、同一DBへ2つの子プロセスが同時にCommitし、両writerのprofileが20ラウンドすべて残ることを確認した。これは基本的なlost-update防止の証拠であり、暗号化migration、lock timeout、異常終了、Windows FileLock、複数read/writeパターン全体のPASSを意味しない。
 
 
-### 2026-12-06 / Stage 1 input-boundary refactor / commits `c3c14da`–`3e7617d`\n\n| 項目 | 結果 | 内容 |\n|---|---|---|\n| WAV partial frame | IMPLEMENTED (CI待ち) | frame byte alignmentを検証し、切断末尾を黙って切り捨てずValueError |\n| raw int16 odd-byte | IMPLEMENTED (CI待ち) | `to_float32(bytes)`で奇数byte長を拒否し、次chunkとの誤った再アラインを防止 |\n| Windows DLL search lifetime | IMPLEMENTED (CI待ち) | `os.add_dll_directory()`のhandleをlibrary path単位で保持 |\n| regression tests | IMPLEMENTED (CI待ち) | `test_review_repro_20261206.py`を期待動作テストへ反転 |\n\n最新 smoke CI: [#?](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47582666280) は実行中。PASS判定は完了後に記録する。\n\n### 2026-12-05 / GitHub Actions / HEAD ba20050
+### 2026-12-06 / Stage 1 RIFF extent regression / commits `5fa028d`–`673e5b7`
+
+| 項目 | 結果 | 内容 |
+|---|---|---|
+| RIFF declared extent | PARTIAL | RIFF size fieldから宣言ファイル終端を算出し、実ファイルサイズとの不一致を拒否 |
+| full-frame truncation | FAIL → 修正済み・再検証中 | #670で検出漏れを確認、#672では`struct` import漏れによる4 errors、`673e5b7`でimport追加 |
+| raw int16 odd-byte / fragmented PCM | 実装済み | `to_float32`は単独odd byteを拒否し、`Transcriber.feed`はchunk間fragmentをcarry |
+| Windows DLL search lifetime | 実装済み・Windows未検証 | `os.add_dll_directory()` handleをlibrary path単位で保持 |
+
+修正後 smoke: [#674](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594623190) 実行中。
+
+### 2026-12-05 / GitHub Actions / HEAD ba20050
 
 | 項目 | 結果 | 証跡 |
 |---|---|---|
@@ -228,6 +240,22 @@ run #655 のPython test失敗は以下の2件:
 - max inflight: 64
 
 この値は queue 単体の測定値であり、モデル推論 RTF・重複推論・音声全経路の性能を示さない。測定条件と元 workflow を紐付けられるまで参考値として扱う。
+
+
+
+### 2026-12-06 / Stage 4–6 verification / HEAD `673e5b7`
+
+| 項目 | 結果 | 証跡 |
+|---|---|---|
+| Stage 4/5 fault injection | PASS (限定範囲) | [verification-stage4-6 #66](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47585192796)、8 tests |
+| Queue benchmark build / measure | PASS | 同 run steps 6–7。4,000 jobs / 4 producers / max_pending 64、9,177.53 jobs/s、Submit avg 429.1 μs、queue dwell avg 7.238 ms / max 21.229 ms |
+| Native core build | PASS | 同 run step 8 |
+| VoiceprintDb multiprocess build / run | PASS (限定範囲) | 同 run steps 9–10、two-writer lost-update 20/20 |
+| smoke #672 | FAIL | [run #672](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47585192771)、397 tests / 104 skipped、4 errors。全件 `NameError: struct is not defined`。4 tests: PCM8/24/32、stereo roundtrip、truncated WAV、journal recovery |
+| import fix | IMPLEMENTED | commit [673e5b7](https://github.com/cocomohacomo/sherpa-embed-asr/commit/673e5b7efe69549faa59538635185506d6fd04c3)、`import struct`追加 |
+| post-fix smoke / Stage 4–6 | IN PROGRESS | [smoke #674](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594623190)、[verification #68](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594623181) |
+
+#66のQueue値はqueue harnessの値であり、ASR decode RTF・重複推論・音声全経路性能の証拠ではない。VoiceprintDbの20/20はLinux CI上のtwo-writer lost-updateシナリオに限定され、migration/encryption/lock timeout/crash recoveryやWindows FileLockを含まない。
 
 ## 6. 完了ゲート
 
@@ -255,8 +283,11 @@ Gate は担当ステージの全必須項目が PASS になるまで開けない
 
 ## 8. 次の優先作業
 
-1. native multi-process VoiceprintDb test の exit code 4 をログ・テスト実装・DB lock/migration の順に切り分ける。
-2. 競合ケースを単一プロセスのテストに縮退させず、複数プロセスで再現・修正する。
-3. 修正後に Voiceprint test と Stage 4/5 fault injection を同一 HEAD で再実行する。
-4. ASan / UBSan / TSan の実行証跡を workflow 単位で再確認する。
-5. Stage 0–3 と 7–9 の NOT RUN 項目を順に実行し、全体統合へ進む。
+1. #674 smoke と #68 verification の完了ログを確認し、`673e5b7`の全テスト結果を台帳へ記録する。
+2. Stage 1 WAV境界の追加検証: RIFF/RF64/W64差異、trailing bytes、JUNK/LIST chunk、odd data size、巨大宣言長、fmt/data chunk順序をテストする。
+3. Windows x64 CIを追加し、実`os.add_dll_directory` handle lifetimeと clean build / DLL loaderを確認する。
+4. Stage 2/3の長時間sample-time drift、rate transition、native/model-backed lifecycle、複数thread API利用を検証する。
+5. Stage 6のthreaded writers、lock timeout、migration crash/restart、encrypted store torn-writeを複数プロセスで検証する。
+6. Stage 7/8のtranscript/export round-trip、archive hostile input、restore atomicityを実行する。
+7. Stage 9のモデル付きASR RTF、duplicate inference、peak RSS、target Windows PC計測を実行する。
+8. 全ゲートが開くまでmain merge / PR作成を行わない。
