@@ -4,6 +4,7 @@
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
 - 検証対象コード HEAD: `4a62dfcb3f069545711af6be1f3cf8cc376ce2d6` (Stage 8 archive v1 golden/version + atomic replace failure tests; not run)
+- 直近台帳更新: `c69143733541118209adc1e2e3dae814b377fbb9`
 - 台帳更新 HEAD: `5143fc0f3fe8627c4c8e75fffb5dabb460c180a9` (model-free export parity検証結果を記録した台帳commit)
 - 台帳更新 HEAD: `0e2be143111caad31b8573a8d1b84396555833db` (直近のStage 8検証記録commit)
 - 台帳更新 HEAD: `f23996ba04818ae2d815493f57366fa5289116b0` (今回の検証結果を反映する前の台帳HEAD)
@@ -1021,3 +1022,26 @@ job payloadを確認したところ、3 workflowとも開始・終了が約1～2
 3. `WritePrivateFileAtomic` にtest-only fault seamを設け、write/fsync/close/renameの各失敗で既存destinationとtemp cleanupを検証。
 4. その後Stage 7 large transcript benchmarkへ戻る。
 5. Gate A–E CLOSED、main merge / PR作成なし。
+
+
+### 2026-12-06 / Stage 8 import transaction risk narrowed to voiceprint persistence / source review
+
+#### Follow-up inspection
+
+- `src/voiceprint.cpp`:
+  - `ProbeVoiceprintBytes` only calls `oed::Store::LoadBytes` on a temporary store.
+  - `ImportVoiceprintBytes` additionally rejects a locked configured store when a backing store path exists; after replacing the in-memory store and reseeding, it calls `impl_->db.Save`. If save fails it restores the prior voiceprint DB and seeded state.
+- `src/session_archive.cpp`:
+  - transcript and audio probes are performed before apply.
+  - then `Drain()`, `WorkLock()`, diarizer state load, transcript load, audio load/clear, channel/merger/LLM state clear, and session time-axis update happen.
+  - only after these mutations does `ApplySettings(..., true)` import voiceprints.
+- Therefore a valid archive containing `voiceprints.oed` can pass the current preflight parse but fail during actual import because the destination voiceprint store is locked or cannot be persisted. The voiceprint component rolls back internally, but transcript/audio/diarizer/session axis changes already made by ImportSession are not rolled back.
+- This is a source-level transaction gap. No runtime reproduction has been performed, and no claim is made that a user dataset has been lost. Test and fix remain required.
+- Follow-up review eliminated several weaker candidates: `ReplaceHomophoneEvidence` has no negative return path for malformed lines; `ApplySpeakersJson` returns success while reporting rename warnings; `SetHotwords` on a ready Sherpa engine returns accepted count; dictionary syntax is checked in preflight and reparsed on apply.
+- S8-03 remains OPEN / confirmed code-path gap, runtime reproduction pending.
+
+#### Latest code/test verification status
+
+- Latest code HEAD remains `4a62dfcb3f069545711af6be1f3cf8cc376ce2d6`; archive v1 golden, version rejection, atomic replacement failure, hostile entry and SessionAudio range tests are not run.
+- CI run lookup for this exact HEAD returned no workflow runs and combined commit status is empty. Do not infer PASS or BLOCKED from the previous HEAD's run.
+- Latest plan commit before this entry: `c69143733541118209adc1e2e3dae814b377fbb9`.
