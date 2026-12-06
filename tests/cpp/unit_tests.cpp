@@ -3,6 +3,8 @@
  * @brief Model-free C++ unit tests (no framework; ctest / smoke CI).
  */
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -351,8 +353,48 @@ static void TestTranscriptAndBookBytes() {
   CHECK(u.SaveBytes() == bytes);
   CHECK(!u.LoadBytes(bytes + "x", &err) && u.size() == 2);
 
-  /* Serialized times are untrusted: reject NaN and reversed ranges without
-   * replacing the already loaded transcript. */
+  /* Locate serialized fields by parsing the schema, not by hard-coded offsets.
+   * This keeps corruption tests stable when fixture strings or segment counts change. */
+  auto transcript_offsets = [](const std::string& blob, size_t* char_time, size_t* relabel_t0,
+                               size_t* relabel_t1) {
+    ByteReader r(blob);
+    if (r.U32() != 1) return false;
+    const uint64_t count = r.Count(49);
+    for (uint64_t i = 0; i < count && r.ok(); ++i) {
+      r.F64(); r.F64();
+      r.Str(); r.Str(); r.Str();
+      r.U8();
+      const uint64_t chars = r.Count(16);
+      for (uint64_t j = 0; j < chars && r.ok(); ++j) {
+        r.Str();
+        const size_t at = r.pos();
+        r.F64();
+        if (i == 0 && j == 0 && char_time) *char_time = at;
+      }
+    }
+    const uint64_t relabels = r.Count(32);
+    for (uint64_t i = 0; i < relabels && r.ok(); ++i) {
+      const size_t t0 = r.pos(); r.F64();
+      const size_t t1 = r.pos(); r.F64();
+      if (i == 0) {
+        if (relabel_t0) *relabel_t0 = t0;
+        if (relabel_t1) *relabel_t1 = t1;
+      }
+      r.Str(); r.Str();
+    }
+    return r.done();
+  };
+  size_t char_time_offset = 0, relabel_t0_offset = 0, relabel_t1_offset = 0;
+  CHECK(transcript_offsets(bytes, &char_time_offset, &relabel_t0_offset, &relabel_t1_offset));
+  auto overwrite_f64 = [](std::string* blob, size_t at, double value) {
+    uint64_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    for (size_t i = 0; i < 8; ++i)
+      (*blob)[at + i] = static_cast<char>((bits >> (8 * i)) & 0xffu);
+  };
+
+  /* Serialized times are untrusted: reject NaN, infinities and reversed ranges
+   * without replacing the already loaded transcript. */
   std::string bad_time = bytes;
   const char qnan[8] = {0, 0, 0, 0, 0, 0, static_cast<char>(0xf8), static_cast<char>(0x7f)};
   bad_time.replace(12, 8, qnan, sizeof(qnan)); /* first segment start */
@@ -363,7 +405,27 @@ static void TestTranscriptAndBookBytes() {
   CHECK(!u.LoadBytes(bad_time, &err) && u.size() == 2);
   bad_time = bytes;
   bad_time[81] = static_cast<char>(static_cast<unsigned char>(bad_time[81]) | 0x80u);
-  CHECK(!u.LoadBytes(bad_time, &err) && u.size() == 2); /* unknown segment flag */
+  CHECK(!u.LoadBytes(bad_time, &err) && u.SaveBytes() == bytes); /* unknown segment flag */
+
+  bad_time = bytes;
+  overwrite_f64(&bad_time, char_time_offset, std::numeric_limits<double>::quiet_NaN());
+  CHECK(!u.LoadBytes(bad_time, &err) && u.SaveBytes() == bytes); /* non-finite character time */
+
+  bad_time = bytes;
+  overwrite_f64(&bad_time, char_time_offset, std::numeric_limits<double>::infinity());
+  CHECK(!u.LoadBytes(bad_time, &err) && u.SaveBytes() == bytes); /* infinite character time */
+
+  bad_time = bytes;
+  overwrite_f64(&bad_time, relabel_t0_offset, std::numeric_limits<double>::quiet_NaN());
+  CHECK(!u.LoadBytes(bad_time, &err) && u.SaveBytes() == bytes); /* non-finite relabel start */
+
+  bad_time = bytes;
+  overwrite_f64(&bad_time, relabel_t1_offset, -1.0);
+  CHECK(!u.LoadBytes(bad_time, &err) && u.SaveBytes() == bytes); /* negative relabel end */
+
+  bad_time = bytes;
+  overwrite_f64(&bad_time, relabel_t1_offset, 0.5);
+  CHECK(!u.LoadBytes(bad_time, &err) && u.SaveBytes() == bytes); /* reversed relabel range */
 
   SpeakerBook book;
   book.Merge("spk_3", "spk_1");
