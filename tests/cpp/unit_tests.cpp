@@ -338,13 +338,13 @@ static void TestTranscriptAndBookBytes() {
   CHECK(json.find("\"normalized\":\"今日は\"") != std::string::npos);
   CHECK(json.find("\"normalized\":\"\",") != std::string::npos);
   const std::string expected_json =
-      "{\"version\":1,\"speakers\":[\"spk_2\",\"spk_1\"],\"segments\":[\\n"
+      "{\"version\":1,\"speakers\":[\"spk_2\",\"spk_1\"],\"segments\":[\n"
       "{\"start\":1.000,\"end\":2.500,\"speaker\":\"spk_2\",\"speaker_live\":\"spk_1\","
       "\"text\":\"こんにちは\",\"normalized\":\"今日は\",\"overlapped\":false,"
-      "\"backchannel\":true,\"chars\":[{\"c\":\"こ\",\"t\":1.100},{\"c\":\"ん\",\"t\":1.200}]},\\n"
+      "\"backchannel\":true,\"chars\":[{\"c\":\"こ\",\"t\":1.100},{\"c\":\"ん\",\"t\":1.200}]},\n"
       "{\"start\":2.600,\"end\":3.000,\"speaker\":\"spk_1\",\"speaker_live\":\"spk_1\","
       "\"text\":\"えー\",\"normalized\":\"\",\"overlapped\":false,"
-      "\"backchannel\":false,\"chars\":[]}\\n]}\\n";
+      "\"backchannel\":false,\"chars\":[]}\n]}\n";
   CHECK(json == expected_json);
   CHECK(t.Export("srt", &srt));
   CHECK(srt == "1\n00:00:01,000 --> 00:00:02,500\n[spk_2] 今日は\n\n");
