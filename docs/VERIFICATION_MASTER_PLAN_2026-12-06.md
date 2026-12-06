@@ -3,8 +3,8 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `4eaef5e0400b893d24ae6e5ede94fa112e11efc3` (Stage 7 Python/native normalized export parity tests; CI runner outage)
-- 台帳更新 HEAD: `3e6b79e8b03abda5a6e62c7ad75c076ec18523e0` (この後のコード変更・台帳更新は実行履歴末尾を参照)
+- 検証対象コード HEAD: `65e57ecad5c4bbe66dd7b5ba1924a7e4e6946226` (Stage 8 unknown transcript flag rejection testを含む最新コード。後続commitは台帳更新のみ)
+- 台帳更新 HEAD: `4d13139fd059a5039dccf4d0d0a7d9d27eeee005` (今回のCI再確認対象。次の台帳更新commitは本項末尾を参照)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
@@ -595,4 +595,41 @@ Compile / CTest / Python testsは全て未到達。HEAD d251a0eの実行結果�
 #### 台帳更新後のworkflow再確認（docs HEAD 3e6b79e）
 
 台帳更新commitで起動したsmoke [#708](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620126221)、Stage 4–6 [#102](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620126245)、Windows [#31](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620126218)も、job全件runner_id=0 / steps=0で終了。runner未割当は継続しており、HEAD 65e57ecのコード検証は依然未実行。再実行可能なrunnerが割り当てられるまでCI gateはBLOCKEDとする。
+
+
+
+### 2026-12-06 / 台帳再確認・最新CI runner割当状態 / code HEAD 65e57ec
+
+#### 現在ブランチとHEAD
+
+- branch: `refactor/verification-stage4-6`
+- 最新 branch HEAD: `4d13139fd059a5039dccf4d0d0a7d9d27eeee005`
+- 最新コード変更HEAD: `65e57ecad5c4bbe66dd7b5ba1924a7e4e6946226`
+- `4d13139` は台帳更新commitであり、コード変更は `65e57ec` が最新。mainへのmergeおよびPR作成は未実施。
+
+#### 最新HEADで起動したCIの確認
+
+| Workflow | Run | Job | 結果 | 実行証跡 |
+|---|---:|---|---|---|
+| smoke | [#710](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620157411) | cmake-abi-shell | **BLOCKED** | runner_id=0、steps=[]、開始から約2秒で終了 |
+| Stage 4–6 | [#103](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620157416) | fault-injection | **BLOCKED** | runner_id=0、steps=[]、開始から約3秒で終了 |
+| Windows input boundary | [#32](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47620157421) | windows-x64 | **BLOCKED** | runner_id=0、steps=[]、開始から約2秒で終了 |
+
+上記3 runはいずれもworkflowのconclusion自体はfailureだが、GitHub Actions job payloadでrunner_id=0かつsteps配列が空であることを確認した。checkout、configure、compile、CTest、Python testsのいずれも開始されていない。したがってソースコードのFAILではなく、runner割当不能による環境BLOCKEDと判定する。前回run #708/#102/#31と同じ状態が継続している。
+
+#### 検証結果の確定範囲
+
+- Stage 7 normalized/correction semantics: Python側のraw textとnormalized値の分離、empty normalized保持、表示対象のみのSRT cue採番を実装。Python回帰テストおよびNative C++ export testを追加済み。ただし最新コードHEADでの実行証跡なし。**PARTIAL / 実行待ち**。
+- Stage 8 transcript serialized-data validation: LoadBytesにfinite・非負・時刻順序・unknown flag bit検証を追加。NaN segment start、逆転segment range、unknown flag bitの拒否と既存Transcript保持テストを追加済み。char timestamp / speaker relabel timestampの個別byte-injection testは未追加。実行証跡もなし。**PARTIAL / 実行待ち**。
+- Stage 0/1/4/5/6/9の既存PASS証跡は、それぞれ過去の対象HEADとworkflow範囲に限定する。今回のHEADに対する再PASSとして流用しない。
+- 現在の3 workflowは全てrunner未割当のため、Linux build/test、Windows build/test、Stage 4–6 fault injectionは未実行。CI全体の状態は **BLOCKED**。
+
+#### 次の検証アクション
+
+1. Runner割当が回復したら、最新コードHEAD `65e57ec` 相当でsmoke、Windows input-boundary、Stage 4–6を再実行し、job stepsと実行ログを確認する。
+2. TranscriptNative::LoadBytesについてcharacter timestampおよびspeaker relabel timestampのNaN/Inf・負値・逆転範囲をbyte-injection testで追加する。
+3. Python/native model-free synthetic fixtureを共通化し、JSON/SRT/VTT/TXTのbyte-for-byte parityを実行する。
+4. Stage 7のchunk merge/split、finalize後immutable、large transcriptを追加実行する。
+5. Stage 8 archive entry hostile input、restore failure atomicity、crash recovery、旧版互換性を継続検証する。
+6. Gate A–EはCLOSEDを維持。main merge / PR作成は行わない。
 
