@@ -145,8 +145,8 @@ static void TestSplitPunctuationPrefixAndUnicodeWhitespace() {
 static void TestSplitShiftExactBoundary() {
   DecodedUtterance w;
   w.text = "あい";
-  w.times = {0.8999f, 0.90f};
-  const auto s = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.1);
+  w.times = {0.8749f, 0.875f};
+  const auto s = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.125);
   CHECK(s[0].text == "あ" && s[1].text == "い");
 }
 
