@@ -3,13 +3,14 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `35179e6d0a394befac60bd1b8a2032d89f827a11` (Stage 7 split edge matrix + transcript late-event isolation tests; not run)
+- 検証対象コード HEAD: `5d2d8f2dfc1a350c6e534ec2882c9c5ac9741583` (Stage 8 hostile archive entry decoder tests; not run)
 - 台帳更新 HEAD: `5143fc0f3fe8627c4c8e75fffb5dabb460c180a9` (model-free export parity検証結果を記録した台帳commit)
 - 台帳更新 HEAD: `0e2be143111caad31b8573a8d1b84396555833db` (直近のStage 8検証記録commit)
 - 台帳更新 HEAD: `f23996ba04818ae2d815493f57366fa5289116b0` (今回の検証結果を反映する前の台帳HEAD)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
+- 直近コード変更: `5d2d8f2dfc1a350c6e534ec2882c9c5ac9741583` (archive hostile entry validation tests)
 
 この文書は、段階別レビューと再現テストの要求を一元管理する実行台帳である。テストコードの存在、CI ステップの成功、実機での再現確認を混同しない。実行結果は証跡を伴って更新する。
 
@@ -860,3 +861,66 @@ job payloadを確認したところ、3 workflowとも開始・終了が約1～2
 - 台帳commitに対する3 workflowはrun recordとjob recordまでは取得できたが、job stepsは全件空。job logs endpointはBlobNotFoundで取得できず、checkout / build / CTest / Python testsの実行を確認できない。
 - workflow conclusionはfailure。runner_idは今回のjob resultから取得できていないため、runner_id=0とは断定しない。コードFAILの根拠もないため、環境・実行証跡取得BLOCKED / test NOT RUNを維持。
 - 最新コードHEAD `35179e6` と台帳更新HEAD `b25f78b` の区別を維持し、台帳更新によるworkflow結果をコードテストPASSとして扱わない。
+
+
+### 2026-12-06 / Stage 8 archive decoder hostile-entry matrix / code HEAD `5d2d8f2`
+
+#### コードレビューで確認した既存実装
+
+対象: `src/archive.cpp` の `EncodeArchive` / `DecodeArchive`.
+
+- Entry名は1〜64 bytes、制御文字・DEL・'/'・'\\'を拒否。
+- duplicate entryを拒否。
+- entry countは最小entry sizeからreserve前に上限検証。
+- payload lengthはByteReaderの残量検証で切り詰めを拒否。
+- 全entry parse後にtrailing bytesを拒否。
+- decode結果は一時vectorに構築し、全検証成功後に `*entries = std::move(out)` でcommitするため、失敗時に呼出側vectorを維持する構造。
+
+#### 追加したC++ model-free test
+
+- commit: `5d2d8f2dfc1a350c6e534ec2882c9c5ac9741583`
+- file: `tests/cpp/unit_tests.cpp`
+- `TestArchiveDecodeHostileNamesAndAtomicity` を追加し、DecodeArchiveを直接テスト。
+- 不正Entry名:
+  - `../escape` path traversal
+  - `nested/file` slash
+  - `nested\\file` backslash
+  - control byte
+  - empty name
+  - 65-byte name
+- 構造不正:
+  - duplicate entry
+  - count = UINT32_MAX
+  - truncated entry name
+  - 宣言payload長より短いpayload
+  - trailing byte
+- 各rejectケースで、事前に設定したsentinel entryが完全に維持されることを検証。
+- 正常1 entryでsentinelが置き換わること、正常0 entryで出力vectorがemptyになることも検証。
+- 既存 `TestSettingsPackIo` のduplicate encode、trailing bytes、巨大entry count、UINT64_MAX payload lengthケースを補完する。既存sealed archive testsは暗号化・wrong key・tamperを別軸で検証している。
+- 実装変更は行っていない。現行decoderの拒否・atomic output behaviorをテストで固定した段階。
+
+#### 最新コードHEADのCI確認
+
+| Workflow | Run | Job | 結果 | 証跡 |
+|---|---:|---|---|---|
+| Windows input boundary | [#60](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47649505099) | windows-x64 | **BLOCKED** | steps=[] |
+| smoke | [#737](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47649505120) | cmake-abi-shell | **BLOCKED** | steps=[] |
+
+- commit-run照会で上記2 runを取得。各job stepsは空配列。checkout/build/CTest開始の証跡なし。Stage 4–6 workflow runは今回commit SHAに対して返却されなかった。
+- workflow conclusionはfailureだが、job steps/logが存在しないためコード起因FAILとは判定しない。実行環境・証跡取得BLOCKED、C++ build/CTestはNOT RUN。
+- 以前のrunner_id=0は今回のrun payloadでは確認できないため転用しない。
+
+#### Stage 8判定
+
+- S8 archive parser: PARTIAL。entry name/count/duplicate/truncated payload/trailing bytes/path traversal/backslash/control byteのhostile matrixを追加。テスト実行待ち。
+- S8 restore atomicity: NOT RUN。Session restore側でparse failure時の既存Session状態不変をまだ検証していない。
+- S8 crash recovery: NOT RUN。atomic file replacement中断・temporary file残留・旧ファイル保持をfault injectionで確認していない。
+- S8 compatibility: NOT RUN。version 1 fixtureのround-tripおよび将来version拒否・旧fixture互換を独立確認していない。
+
+#### 次の検証
+
+1. `ReadArchive` とSession restore callerを追跡し、DecodeArchive failureから既存Session stateへのcommit pathがatomicかを確認。既存状態保持をC++ model-free testで追加。
+2. `WritePrivateFileAtomic` のtemporary file / rename / fsync semanticsをOS別に調べ、失敗注入可能な境界を特定。crash recovery testを設計。
+3. Archive v1 golden byte fixtureを作成し、Encode/Decode round-tripとunknown version rejectionを追加。
+4. Stage 7 large transcript generation time / peak RSS測定のベンチを追加。
+5. CI jobがstepを開始するまで、テストはNOT RUN / BLOCKEDとして扱う。Gate A–E CLOSED、main merge / PR作成なし。
