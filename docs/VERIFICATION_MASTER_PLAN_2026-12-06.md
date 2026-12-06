@@ -3,8 +3,8 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `f1b986a2a4198c6573e7217c205b8bd9807b9b08` (Stage 7 transcript normalized/export parity refactor; CI runner outage)
-- 台帳更新 HEAD: `1c536643b6b07ad1685ce2cb2097268645a1e5ff` (この後のコード変更・台帳更新は実行履歴末尾を参照)
+- 検証対象コード HEAD: `4eaef5e0400b893d24ae6e5ede94fa112e11efc3` (Stage 7 Python/native normalized export parity tests; CI runner outage)
+- 台帳更新 HEAD: `1d658ed37329dce8174200d6f9942195593c978a` (この後のコード変更・台帳更新は実行履歴末尾を参照)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
@@ -465,7 +465,7 @@ Windows #6/#7で観測した失敗は `WritePrivateFileAtomic()` の `MoveFileEx
 | Windows input boundary | [#22](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47619650485) | **RUNNER未割当** | job runner_id=0、steps=[]。Windowsテスト未実行 |
 | Stage 4–6 | [#93](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47619650486) | **RUNNER未割当** | job runner_id=0、steps=[]。fault injection未実行 |
 
-この挙動は直前の1c53664 / bb80f15 / 1e2b71aから継続している。workflowがfailureという事実は記録するが、runnerが一つも割り当てられずstepが空のため、ソースコードのFAILとは判定しない。HEAD f1b986aの変更もCI未検証。直近のPASS証跡は別HEAD a36a42aに限定される。
+この挙動は直前の1c53664 / bb80f15 / 1e2b71aから継続している。workflowがfailureという事実は記録するが、runnerが一つも割り当てられずstepが空のため、ソースコードのFAILとは判定しない。HEAD 4eaef5eの変更もCI未検証。直近のPASS証跡は別HEAD a36a42aに限定される。
 
 #### Stage 7で確認した不整合
 
@@ -503,7 +503,7 @@ Windows #6/#7で観測した失敗は `WritePrivateFileAtomic()` の `MoveFileEx
 
 #### 次検証（Stage 7から継続）
 
-1. Runner割当回復後、HEAD f1b986aでLinux smokeを実行し、python/tests/test_phase19_transcript.pyを含む全suiteを確認。
+1. Runner割当回復後、HEAD 4eaef5eでLinux smokeを実行し、python/tests/test_phase19_transcript.pyを含む全suiteを確認。
 2. C++ unit testsにTranscriptNative::SetNormalized / Export / SaveBytes / LoadBytesの同値性テストを追加し、空normalized・文字列escaping・時刻丸め・話者relabelを検証。
 3. Python/native synthetic event fixtureをモデル依存なしで共通化し、JSON/SRT/VTT/TXTのbyte-for-byte parityを確認。モデル依存parity suiteのskipに依存しない。
 4. correction後にnormalizedが残る場合の表示優先順位を仕様化し、Native/Python双方で一致させる。
@@ -511,3 +511,31 @@ Windows #6/#7で観測した失敗は `WritePrivateFileAtomic()` の `MoveFileEx
 6. Stage 8 hostile archive / restore atomicityへ進むのは、Stage 7 export/serialization契約の基礎検証後とする。
 
 Gate A–Eは引き続きCLOSED。main merge / PR作成は行わない。
+
+
+### 2026-12-06 / Stage 7 native transcript export tests added / code HEAD 4eaef5e
+
+#### 追加検証内容
+
+- cc8af3f: model-free C++ unit testにTranscriptNative export assertionsを追加。JSONでraw text + normalized textの保持、empty normalized segmentの保持、SRT/VTT/TXTからの非表示、SRT cue numberingの連番、speaker relabel適用を検証。
+- 4eaef5e: C++期待値を実際のnewline/JSON escaping byte列に修正。
+- Python側はf1b986aのNormalizedTranscriptTestsで同じケースを検証する構成。Native/Python両方のfixtureは追加済みだが、CI実行は未到達。
+
+#### 最新HEAD 4eaef5e CI
+
+| Workflow | Run | 結果 | job証跡 |
+|---|---:|---|---|
+| smoke | [#702](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47619847052) | RUNNER未割当 | runner_id=0、steps=0 |
+| Windows input boundary | [#25](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47619847062) | RUNNER未割当 | runner_id=0、steps=0 |
+| Stage 4–6 | [#96](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47619847092) | RUNNER未割当 | runner_id=0、steps=0 |
+
+従って、C++ compile / CTest、Python syntax / test suiteはいずれも未実行。Stage 7のstatusはPARTIALのまま。
+
+#### 次の検証項目
+
+1. Runner割当回復後、smoke #702相当をHEAD 4eaef5eで再実行し、Python NormalizedTranscriptTestsとC++ TestTranscriptAndBookBytesを実行。
+2. TranscriptNative::LoadBytesのhostile numeric values（NaN/Inf、negative/reversed time、invalid flag bits、character/relabel timestamp）を検証し、session restore時に不正状態を受理しないことを確認。
+3. Python/native synthetic fixtureのbyte-for-byte export parityをmodel-freeで検証。
+4. Stage 7 chunk merge/split、finalize immutability、large transcript testsへ進む。
+5. Stage 8 archive corruption / atomic restore testsを拡張する。
+
