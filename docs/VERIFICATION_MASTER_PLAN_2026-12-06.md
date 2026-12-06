@@ -3,7 +3,8 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 台帳基準 HEAD: `fb9428f69ed9c061edd115e695015f363d363e49`
+- 検証対象コード HEAD: `fb9428f69ed9c061edd115e695015f363d363e49` (後続 #684/#78/#7 は同一コードに対する実行) (diagnostic + WAV fixture fixes)
+- 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
 
@@ -54,12 +55,12 @@
 | verification-stage4-6 | [#75](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594919514) | **PASS** | HEAD `abf04df`、Stage 4/5 fault injection・Queue benchmark・VoiceprintDb multi-process 20/20成功 |
 | smoke | [#681](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594919559) | **FAIL** | 400 tests / 105 skipped。WAV truncation fixtureが実データ切断になっておらず1 failure。修正 `b4e4999d` |
 | windows-input-boundary | [#4](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594919572) | **FAIL** | Windows x64 Release build成功。C++ unit testの `TestAtomicWriteConcurrent` が失敗。Python境界テストには未到達 |
-| smoke | [#682](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179899) | IN PROGRESS | `b4e4999d`のbinary WAV fixture修正を検証 |
-| verification-stage4-6 | [#76](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179888) | IN PROGRESS | `b4e4999d`でStage 4–6再実行 |
-| windows-input-boundary | [#5](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179933) | IN PROGRESS | `b4e4999d`でWindows C++ test再実行 |
+| smoke | [#682](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179899) | **PASS** | 400 tests / 105 skipped、27.841s。binary WAV truncation fixture修正を含む全Linux smoke成功 |
+| verification-stage4-6 | [#76](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179888) | **PASS** | Stage 4/5 fault injection 8 tests、queue benchmark、native build、VoiceprintDb multi-process 20/20成功 |
+| windows-input-boundary | [#5](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179933) | **FAIL** | MSVC build成功。CTest `TestAtomicWriteConcurrent`失敗。Windows Python tests未到達 |
 | smoke | [#683](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600195072) | QUEUED | `fb9428f6`でAtomic Write failure診断ログ追加 |
 | verification-stage4-6 | [#77](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600195044) | QUEUED | `fb9428f6`でStage 4–6再実行 |
-| windows-input-boundary | [#6](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600194988) | QUEUED | `fb9428f6`でWindows C++ failure diagnosticsを取得 |
+| windows-input-boundary | [#6](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600194988) | **FAIL** | 診断で `WritePrivateFileAtomic` のreplace失敗、Win32 error 5 (`ERROR_ACCESS_DENIED`) を確認。Python tests未到達 |
 | smoke | [#678](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775032) | IN PROGRESS | `02d38c8`でRIFF境界追加テストを含む回帰実行 |
 | verification-stage4-6 | [#72](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775076) | IN PROGRESS | `02d38c8`でStage 4–6再実行 |
 | windows-input-boundary | [#1](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775147) | IN PROGRESS | Windows x64 clean build、C++ tests、実DLL directory handle、Python境界テスト |
@@ -325,11 +326,37 @@ Gate は担当ステージの全必須項目が PASS になるまで開けない
 
 ## 8. 次の優先作業
 
-1. #682 smoke、#76 Stage 4–6、Windows #5/#6の完了ログを回収し、fixture修正とWindows atomic-write診断を判定する。
+1. Windows atomic replaceのWin32 error 5を根本調査する。replace APIとsharing flags、既存destination/tempのhandle・属性を追い、最小再現を作る。
 2. Stage 1 WAV境界の追加検証: RIFF/RF64/W64差異、trailing bytes、JUNK/LIST chunk、odd data size、fmt/data chunk順序をテストする。
-3. Windows x64 CIでMSVC build、実`os.add_dll_directory` handle lifetime、C++ testsの成否を確認する。
+3. Windows C++ unit testsを通過させた後、実`os.add_dll_directory` handle lifetimeとPython input-boundary/audio I/O testsを実行する。
 4. Stage 2/3の長時間sample-time drift、rate transition、native/model-backed lifecycle、複数thread API利用を検証する。
 5. Stage 6のthreaded writers、lock timeout、migration crash/restart、encrypted store torn-writeを複数プロセスで検証する。
 6. Stage 7/8のtranscript/export round-trip、archive hostile input、restore atomicityを実行する。
 7. Stage 9のモデル付きASR RTF、duplicate inference、peak RSS、target Windows PC計測を実行する。
-8. 全ゲートが開くまでmain merge / PR作成を行わない。
+8. Windows検証が通るまではStage 0/1をPARTIAL、Gate A/Eを閉じたままにする。全ゲートが開くまでmain merge / PR作成を行わない。
+
+
+### 2026-12-06 / CI結果確定・Windows atomic replace診断 / code HEAD `fb9428f`
+
+| 対象 | 結果 | 詳細 |
+|---|---|---|
+| Linux smoke #682 | **PASS** | [run #682](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179899)。400 tests / 105 skipped、27.841s、exit 0。WAV truncated-frame fixture修正後の回帰成功 |
+| Stage 4–6 #76 | **PASS (限定範囲)** | [run #76](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179888)。fault injection 8/8、queue benchmark build/measure、native core build、VoiceprintDb multiprocess 20/20 |
+| Windows #5 | **FAIL** | [run #5](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179933)。MSVC x64 Release buildは成功。CTestの `TestAtomicWriteConcurrent` 失敗、Python tests未到達 |
+| Windows #6 (diagnostics) | **FAIL** | [run #6](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600194988)。診断ログで `cannot replace atomic-write-unit-test\\store.bin`、Windows error 5 / `0x00000005` を採取。これはWin32 `ERROR_ACCESS_DENIED`。複数writer実行中のreplace操作が拒否された事実まで確定。OS側sharing/handle状態、replace APIの使い方、temp/destination属性などの根本要因は未確定 |
+| Windows #7 | **FAIL** | [run #7](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600253961)。同じC++ unit testで失敗。Python boundary / audio I/O testsはskip |
+| Linux smoke #684 | **PASS** | [run #684](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600253918)。400 tests / 105 skipped、27.841s、exit 0 |
+| Stage 4–6 #78 | **PASS (限定範囲)** | [run #78](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600253916)。Stage 4/5 fault injection 8/8。Queue benchmark build/measure、native core build、VoiceprintDb multi-process 20/20 |
+| Windows DLL / Python boundary | **NOT REACHED** | Windows #5/#6/#7すべてC++ unit testで停止。実 `os.add_dll_directory` handle lifetime、Python input-boundary、audio I/O/eval testsの実行証拠なし |
+
+#### Windows atomic replace failureの確定情報
+
+- 失敗箇所: `TestAtomicWriteConcurrent`、100 concurrent writes中の `WritePrivateFileAtomic`。
+- 診断: `cannot replace atomic-write-unit-test\\store.bin (Windows error 5 / 0x00000005)`。
+- error 5は `ERROR_ACCESS_DENIED`。単なるテストfixture不備とは扱えず、Windows上のatomic replace実装または競合時のファイル状態に関する実障害として追跡する。
+- まだ根本原因は断定しない。replace前後のWin32 API、GetLastError採取位置、destination/tempのopen handle・sharing flags・attributes、並列replace時の挙動を調べる。恒久的な安全性を損なうretryや既存ファイル削除への置換は行わない。
+- 診断表示の `\\n` はログ上で改行されず文字列として出ている。次回診断コード整理時に改行escapeを修正する。
+
+#### 今回の判定
+
+Linux側ではWAV truncation fixture修正後のsmokeが再度greenとなり、Stage 4–6の対象範囲も連続してgreen。WindowsはRelease buildまで成功するが、atomic replaceのerror 5によりC++ suiteが止まり、後続のDLL/Python境界検証がブロックされている。よってStage 1およびStage 6全体をPASSへ格上げしない。Stage 4/5はCI対象範囲のみPASS、Stage 6はmultiprocess lost-updateの限定条件のみPASSを維持する。
