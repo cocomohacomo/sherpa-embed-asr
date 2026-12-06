@@ -428,6 +428,28 @@ static void TestSessionAudio() {
   CHECK(b.LoadBytes(bytes, &err));
   CHECK(b.SaveBytes() == bytes);
   CHECK(!b.LoadBytes(bytes.substr(0, bytes.size() - 1), &err));
+  CHECK(b.SaveBytes() == bytes); /* failed restore keeps the previous audio */
+
+  ByteWriter overflow;
+  overflow.U32(1);
+  overflow.U32(16000);
+  overflow.U64(1);
+  overflow.I64(std::numeric_limits<int64_t>::max());
+  overflow.U64(1);
+  overflow.U16(0);
+  CHECK(!b.LoadBytes(overflow.bytes(), &err));
+  CHECK(b.SaveBytes() == bytes);
+
+  ByteWriter negative;
+  negative.U32(1);
+  negative.U32(16000);
+  negative.U64(1);
+  negative.I64(-1);
+  negative.U64(1);
+  negative.U16(0);
+  CHECK(!b.LoadBytes(negative.bytes(), &err));
+  CHECK(b.SaveBytes() == bytes);
+
   const std::string wav = "sea_session_unit.wav";
   CHECK(b.WriteWav(wav, &err));
   const std::string disk = Slurp(wav);
