@@ -235,6 +235,75 @@ static void TestSettingsPackIo() {
 
 
 /* sealed archives: passphrase (portable), device key, wrong key, tamper */
+
+static void TestArchiveDecodeHostileNamesAndAtomicity() {
+  auto put16 = [](std::string* out, uint16_t v) {
+    out->push_back(static_cast<char>(v & 0xff));
+    out->push_back(static_cast<char>((v >> 8) & 0xff));
+  };
+  auto put32 = [](std::string* out, uint32_t v) {
+    for (int i = 0; i < 4; ++i) out->push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+  };
+  auto put64 = [](std::string* out, uint64_t v) {
+    for (int i = 0; i < 8; ++i) out->push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+  };
+  auto make = [&](const std::vector<std::pair<std::string, std::string>>& values) {
+    std::string bytes = "SEASET01";
+    put32(&bytes, 1);
+    put32(&bytes, static_cast<uint32_t>(values.size()));
+    for (const auto& value : values) {
+      put16(&bytes, static_cast<uint16_t>(value.first.size()));
+      bytes += value.first;
+      put64(&bytes, value.second.size());
+      bytes += value.second;
+    }
+    return bytes;
+  };
+  auto rejected_without_mutation = [&](const std::string& bytes) {
+    std::vector<ArchiveEntry> out = {{"sentinel", "unchanged"}};
+    std::string err;
+    const bool ok = DecodeArchive(kSettingsMagic, bytes, &out, &err);
+    CHECK(!ok);
+    CHECK(out.size() == 1 && out[0].name == "sentinel" && out[0].data == "unchanged");
+    CHECK(!err.empty());
+  };
+
+  rejected_without_mutation(make({{"../escape", "x"}}));
+  rejected_without_mutation(make({{"nested/file", "x"}}));
+  rejected_without_mutation(make({{"nested\\\\file", "x"}}));
+  rejected_without_mutation(make({{std::string("bad\\x01name", 8), "x"}}));
+  rejected_without_mutation(make({{"", "x"}}));
+  rejected_without_mutation(make({{std::string(65, 'n'), "x"}}));
+  rejected_without_mutation(make({{"same", "one"}, {"same", "two"}}));
+
+  std::string huge_count = "SEASET01";
+  put32(&huge_count, 1);
+  put32(&huge_count, 0xffffffffu);
+  rejected_without_mutation(huge_count);
+
+  std::string truncated_name = "SEASET01";
+  put32(&truncated_name, 1); put32(&truncated_name, 1);
+  put16(&truncated_name, 4); truncated_name += "ab";
+  rejected_without_mutation(truncated_name);
+
+  std::string truncated_payload = "SEASET01";
+  put32(&truncated_payload, 1); put32(&truncated_payload, 1);
+  put16(&truncated_payload, 1); truncated_payload += "a";
+  put64(&truncated_payload, 100); truncated_payload += "short";
+  rejected_without_mutation(truncated_payload);
+
+  std::string trailing = make({{"ok", "data"}});
+  trailing.push_back('!');
+  rejected_without_mutation(trailing);
+
+  std::vector<ArchiveEntry> out = {{"stale", "old"}};
+  std::string err;
+  CHECK(DecodeArchive(kSettingsMagic, make({{"ok", "data"}}), &out, &err));
+  CHECK(out.size() == 1 && out[0].name == "ok" && out[0].data == "data");
+  CHECK(DecodeArchive(kSettingsMagic, make({}), &out, &err));
+  CHECK(out.empty());
+}
+
 static void TestSealedArchive() {
   namespace fs = std::filesystem;
   if (!SealAvailable()) {
