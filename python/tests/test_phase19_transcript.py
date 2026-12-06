@@ -72,6 +72,38 @@ class ExportFormatTests(unittest.TestCase):
         self.assertEqual(t.to_text(), "[00:00:01] テスト。\n")
 
 
+class NormalizedTranscriptTests(unittest.TestCase):
+    def test_normalized_text_is_separate_and_empty_body_is_hidden(self) -> None:
+        t = TranscriptStore()
+        t.add_event(_final(0.0, 0.8, "spk_0", "えーと、"))
+        t.add_event(_final(1.0, 2.0, "spk_0", "今日は晴れです。"))
+        t.add_event({
+            "type": "normalized", "speech_t0": 0.0, "speech_t1": 0.8, "text": ""
+        })
+        t.add_event({
+            "type": "normalized", "speech_t0": 1.0, "speech_t1": 2.0, "text": "今日は晴天です。"
+        })
+
+        rows = json.loads(t.to_json())["segments"]
+        self.assertEqual(rows[0]["text"], "えーと、")
+        self.assertEqual(rows[0]["normalized"], "")
+        self.assertEqual(rows[1]["text"], "今日は晴れです。")
+        self.assertEqual(rows[1]["normalized"], "今日は晴天です。")
+        self.assertEqual(t.to_srt(), "1\\n00:00:01,000 --> 00:00:02,000\\n今日は晴天です。\\n\\n")
+        self.assertEqual(t.to_text(), "[00:00:01] spk_0: 今日は晴天です。\\n")
+        self.assertEqual(t.to_vtt(), "WEBVTT\\n\\n00:00:01.000 --> 00:00:02.000\\n<v spk_0>今日は晴天です。\\n\\n")
+
+    def test_applied_correction_updates_original_without_erasing_normalized(self) -> None:
+        t = TranscriptStore()
+        t.add_event(_final(2.0, 3.0, "spk_1", "旧表記"))
+        t.add_event({"type": "normalized", "t0": 2.0, "t1": 3.0, "text": "正規表記"})
+        t.add_event({"type": "correction", "applied": True, "t0": 2.0, "t1": 3.0, "text": "訂正後"})
+        row = json.loads(t.to_json())["segments"][0]
+        self.assertEqual(row["text"], "訂正後")
+        self.assertEqual(row["normalized"], "正規表記")
+        self.assertEqual(t.to_text(), "[00:00:02] spk_1: 正規表記\\n")
+
+
 class LiveRelabelTests(unittest.TestCase):
     def test_prototypes_follow_the_correction(self) -> None:
         rng = np.random.default_rng(0)
