@@ -351,6 +351,17 @@ static void TestTranscriptAndBookBytes() {
   CHECK(u.SaveBytes() == bytes);
   CHECK(!u.LoadBytes(bytes + "x", &err) && u.size() == 2);
 
+  /* Serialized times are untrusted: reject NaN and reversed ranges without
+   * replacing the already loaded transcript. */
+  std::string bad_time = bytes;
+  const char qnan[8] = {0, 0, 0, 0, 0, 0, static_cast<char>(0xf8), static_cast<char>(0x7f)};
+  bad_time.replace(12, 8, qnan, sizeof(qnan)); /* first segment start */
+  CHECK(!u.LoadBytes(bad_time, &err) && u.size() == 2);
+  bad_time = bytes;
+  const char before_start[8] = {0, 0, 0, 0, 0, 0, static_cast<char>(0xe0), static_cast<char>(0x3f)};
+  bad_time.replace(20, 8, before_start, sizeof(before_start)); /* first segment end = 0.5 */
+  CHECK(!u.LoadBytes(bad_time, &err) && u.size() == 2);
+
   SpeakerBook book;
   book.Merge("spk_3", "spk_1");
   book.SetName("spk_1", "山田");
