@@ -3,7 +3,7 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 台帳基準 HEAD: `02d38c8ba30a3bb5a8bd8d700e1a9dbe0b8947bd`
+- 台帳基準 HEAD: `fb9428f69ed9c061edd115e695015f363d363e49`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
 
@@ -42,7 +42,7 @@
 
 ### 3.1 最新 CI
 
-検証対象コード HEAD: `02d38c8ba30a3bb5a8bd8d700e1a9dbe0b8947bd`
+検証対象コード HEAD: `fb9428f69ed9c061edd115e695015f363d363e49`
 
 | Workflow | Run | 結果 | 確認事項 |
 |---|---:|---|---|
@@ -51,9 +51,15 @@
 | smoke | [#672](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47585192771) | **FAIL** | 397 tests中4 errors。全件 `audio_io.read_wav()` の `struct` import漏れ。修正commit `673e5b7`で再実行中 |
 | smoke | [#674](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594623190) | IN PROGRESS | `673e5b7`で修正後の全回帰を実行中 |
 | verification-stage4-6 | [#68](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594623181) | IN PROGRESS | `673e5b7`でStage 4–6を再実行中 |
-| smoke | [#680](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594822191) | IN PROGRESS | 台帳更新後のHEAD `0147b15`。コード内容は`02d38c8`と同一 |
-| verification-stage4-6 | [#74](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594822132) | IN PROGRESS | `0147b15`でStage 4–6再実行 |
-| windows-input-boundary | [#3](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594822089) | IN PROGRESS | Windows x64 clean build、C++ tests、実DLL directory handle、Python境界テスト |
+| verification-stage4-6 | [#75](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594919514) | **PASS** | HEAD `abf04df`、Stage 4/5 fault injection・Queue benchmark・VoiceprintDb multi-process 20/20成功 |
+| smoke | [#681](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594919559) | **FAIL** | 400 tests / 105 skipped。WAV truncation fixtureが実データ切断になっておらず1 failure。修正 `b4e4999d` |
+| windows-input-boundary | [#4](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594919572) | **FAIL** | Windows x64 Release build成功。C++ unit testの `TestAtomicWriteConcurrent` が失敗。Python境界テストには未到達 |
+| smoke | [#682](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179899) | IN PROGRESS | `b4e4999d`のbinary WAV fixture修正を検証 |
+| verification-stage4-6 | [#76](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179888) | IN PROGRESS | `b4e4999d`でStage 4–6再実行 |
+| windows-input-boundary | [#5](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179933) | IN PROGRESS | `b4e4999d`でWindows C++ test再実行 |
+| smoke | [#683](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600195072) | QUEUED | `fb9428f6`でAtomic Write failure診断ログ追加 |
+| verification-stage4-6 | [#77](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600195044) | QUEUED | `fb9428f6`でStage 4–6再実行 |
+| windows-input-boundary | [#6](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600194988) | QUEUED | `fb9428f6`でWindows C++ failure diagnosticsを取得 |
 | smoke | [#678](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775032) | IN PROGRESS | `02d38c8`でRIFF境界追加テストを含む回帰実行 |
 | verification-stage4-6 | [#72](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775076) | IN PROGRESS | `02d38c8`でStage 4–6再実行 |
 | windows-input-boundary | [#1](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594775147) | IN PROGRESS | Windows x64 clean build、C++ tests、実DLL directory handle、Python境界テスト |
@@ -79,9 +85,9 @@ run #655 のPython test失敗は以下の2件:
 | 1 | 入力境界 / 音声デコード | PARTIAL | WAV partial/complete-frame truncation、RIFF declared extent、raw int16 odd-byte拒否、fragmented PCM carry、Windows DLL directory handle保持を実装。RIFF declared extent検査を追加。#672で4 errors（全件struct未import）を検出し、`673e5b7`でimport修正。#674再実行中。実Windows loader/codec全境界は未検証。Windows x64 workflow #3が実行中 |
 | 2 | Resampler / 時間軸 | PARTIAL | FIR group delay補正・flush tail・irregular chunk parity・TranscriptStore normalized update、finish時のtail push回帰テストを実装。前回CI範囲のテストPASS。全sample rate長時間drift・native time-axis parityは未検証 |
 | 3 | Transcriber / Python API lifecycle | PARTIAL | invalid rate、finish failure cleanup、close terminal、fragmented PCM carry、不完全末尾拒否、pending byte時のrate変更拒否、空streamのrate変更、finish時resampler tail送出を追加。model-backed native lifecycleと複数thread API利用は未検証 |
-| 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #66のStage 4/5 fault injection 8 tests成功。全機能の保証ではない |
-| 5 | ASR decode / finalization queue / sanitizer・競合 | PASS (CI 対象範囲) | run #66のStage 4/5 fault injection 8 tests成功。全thread/process条件・長時間soakは未完 |
-| 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | run #66でnative multi-process test 20/20成功。2 writer lost-updateシナリオ確認済み。migration/encryption/lock timeout等は未完 |
+| 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #75のStage 4/5 fault injection 8 tests成功。全機能の保証ではない |
+| 5 | ASR decode / finalization queue / sanitizer・競合 | PASS (CI 対象範囲) | run #75のStage 4/5 fault injection 8 tests成功。全thread/process条件・長時間soakは未完 |
+| 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | run #75でnative multi-process test 20/20成功。2 writer lost-updateシナリオ確認済み。migration/encryption/lock timeout等は未完 |
 | 7 | Text processing / transcript / export | NOT RUN | 正規化・チャンク境界・時刻・話者・出力整合性の統合テストが必要 |
 | 8 | Session archive / persistence / restore | PARTIAL | Stage 4/5 fault injection 内の一部 archive/session 検査は成功。復元原子性・長期互換性は未完 |
 | 9 | Evaluation / diagnostics / performance gates | PARTIAL | run #49でqueue benchmark測定済み。ASR全体RTF、重複推論、実機性能は未完 |
@@ -279,6 +285,20 @@ run #655 のPython test失敗は以下の2件:
 
 テストコードの追加は実行PASSを意味しない。Windows build、DLL APIの実動作、Pythonテストはworkflow完了後に個別判定する。
 
+
+
+### 2026-12-06 / CI result review and next verification / HEAD `fb9428f`
+
+| 対象 | 結果 | 詳細 |
+|---|---|---|
+| Stage 4–6 | PASS (限定範囲) | [verification #75](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594919514)。Fault Injection 8 tests、Queue benchmark、native core build、VoiceprintDb 2-process lost-update 20/20 |
+| Linux smoke #681 | FAIL → fixture修正 | [run #681](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594919559)。400 tests / 105 skipped、1 failure。`test_truncated_wav_frame_is_rejected`のfixtureが `b"\\\\x01..."` として格納され、意図したraw PCM bytesではなかった。commit `b4e4999d`でbinary bytesへ修正 |
+| Windows #4 | FAIL | [run #4](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47594919572)。MSVC x64 Release build成功。CTestの`TestAtomicWriteConcurrent`で100 concurrent writes中の`WritePrivateFileAtomic`失敗。原因未確定、診断ログを`fb9428f`で追加 |
+| Windows DLL / Python | NOT REACHED | #4はC++ test失敗で停止。`os.add_dll_directory`実APIとPython input-boundary testsは未実行 |
+| 修正後run | IN PROGRESS | [smoke #682](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179899)、[verification #76](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179888)、[Windows #5](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600179933)。診断付き[Windows #6](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47600194988) queued |
+
+Windows atomic-write failureは原因確定まで修正扱いにしない。Windows error codeを診断ログから採取し、atomic replace実装またはテスト競合条件を修正する。Linux WAV fixture修正はCI結果待ち。
+
 ## 6. 完了ゲート
 
 | Gate | 条件 | 現在 |
@@ -305,7 +325,7 @@ Gate は担当ステージの全必須項目が PASS になるまで開けない
 
 ## 8. 次の優先作業
 
-1. #674/#676/#678 smoke と Stage 4–6 workflow、Windows workflowの完了ログを確認し、各HEAD単位で結果を台帳へ記録する。
+1. #682 smoke、#76 Stage 4–6、Windows #5/#6の完了ログを回収し、fixture修正とWindows atomic-write診断を判定する。
 2. Stage 1 WAV境界の追加検証: RIFF/RF64/W64差異、trailing bytes、JUNK/LIST chunk、odd data size、fmt/data chunk順序をテストする。
 3. Windows x64 CIでMSVC build、実`os.add_dll_directory` handle lifetime、C++ testsの成否を確認する。
 4. Stage 2/3の長時間sample-time drift、rate transition、native/model-backed lifecycle、複数thread API利用を検証する。
