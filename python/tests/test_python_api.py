@@ -29,7 +29,7 @@ class AudioTests(unittest.TestCase):
         np.testing.assert_allclose(to_float32(np.array([0, 1 << 30], np.int32)), [0.0, 0.5])
         np.testing.assert_allclose(to_float32(np.array([128, 192, 0], np.uint8)), [0.0, 0.5, -1.0])
         self.assertEqual(to_float32(np.array([0.25], np.float64)).dtype, np.float32)
-        raw = np.array([16384, -16384, 7], "<i2").tobytes() + b"\x01"  # odd trailing byte dropped
+        raw = np.array([16384, -16384, 7], "<i2").tobytes()  # complete little-endian int16 samples
         np.testing.assert_allclose(to_float32(raw), [0.5, -0.5, 7 / 32768])
         st = np.array([[16384, 0], [0, -16384]], np.int16)  # (frames, channels): averaged
         np.testing.assert_allclose(to_float32(st), [0.25, -0.25])
@@ -42,13 +42,15 @@ class AudioTests(unittest.TestCase):
 
         rng = np.random.default_rng(0)
         x = rng.standard_normal(48000 * 2).astype(np.float32) * 0.1
-        whole = Resampler(48000)(x)
+        whole_resampler = Resampler(48000)
+        whole = np.concatenate((whole_resampler(x), whole_resampler.flush()))
         r = Resampler(48000)
         parts, i = [], 0
         for n in (1, 7, 480, 4801, 33, 10000):
             parts.append(r(x[i: i + n]))
             i += n
         parts.append(r(x[i:]))
+        parts.append(r.flush())
         np.testing.assert_allclose(np.concatenate(parts), whole, atol=1e-6)
         self.assertLessEqual(abs(len(whole) - 32000), 1)
 
@@ -56,8 +58,10 @@ class AudioTests(unittest.TestCase):
         from sherpa_embed_asr.api import Resampler
 
         t = np.arange(48000) / 48000.0
-        keep = Resampler(48000)(np.sin(2 * np.pi * 1000 * t).astype(np.float32))[2000:-2000]
-        alias = Resampler(48000)(np.sin(2 * np.pi * 12000 * t).astype(np.float32))[2000:-2000]
+        keep_r = Resampler(48000)
+        keep = np.concatenate((keep_r(np.sin(2 * np.pi * 1000 * t).astype(np.float32)), keep_r.flush()))[2000:-2000]
+        alias_r = Resampler(48000)
+        alias = np.concatenate((alias_r(np.sin(2 * np.pi * 12000 * t).astype(np.float32)), alias_r.flush()))[2000:-2000]
         self.assertGreater(np.sqrt(np.mean(keep ** 2)), 0.65)  # 1 kHz passes (~0.707 RMS)
         self.assertLess(np.sqrt(np.mean(alias ** 2)), 0.02)  # 12 kHz would fold to 4 kHz
         up = Resampler(8000)(np.sin(2 * np.pi * 440 * np.arange(8000) / 8000.0).astype(np.float32))

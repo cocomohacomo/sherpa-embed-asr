@@ -74,8 +74,9 @@ class FinalizeQueue {
 
   /** pool_size 0: no pool (Submit never pre-decodes). */
   void Configure(int32_t pool_size, int32_t max_pending, DecodeFn decode, ProcessFn process);
-  /** Queue a job (blocks while max_pending jobs wait). predecode: start its
-   *  whole decode on the pool now (ignored without a pool). */
+  /** Queue a job (blocks while max_pending jobs wait). Throws if Stop begins
+   *  while this call is waiting for capacity. predecode starts whole decode
+   *  on the pool now (ignored without a pool). */
   void Submit(FinalJob job, bool predecode);
   /** Wait until every submitted job is processed (returns at once on the
    *  ordered worker's own thread). */

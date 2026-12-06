@@ -147,6 +147,9 @@ def resolve_engine(requested: Optional[str], root: Optional[Path | str] = None) 
 
 _LIB_LOCK = threading.Lock()
 _LIBS: dict[str, ctypes.CDLL] = {}
+# os.add_dll_directory returns a handle whose lifetime controls the Windows
+# DLL search path. Retain each handle for as long as this module is loaded.
+_DLL_DIR_HANDLES: dict[str, dict[str, object]] = {}
 
 
 def load_library(path: Path) -> ctypes.CDLL:
@@ -155,8 +158,13 @@ def load_library(path: Path) -> ctypes.CDLL:
         if key in _LIBS:
             return _LIBS[key]
         if WINDOWS:
+            handles = _DLL_DIR_HANDLES.setdefault(key, {})
             for d in dll_dirs(Path(path)):
-                os.add_dll_directory(str(d))
+                directory = str(d)
+                if directory not in handles:
+                    # Keep the handle alive: dropping it removes the directory
+                    # from the process DLL search path, even while loading.
+                    handles[directory] = os.add_dll_directory(directory)
         try:
             lib = ctypes.CDLL(key)
         except OSError as exc:

@@ -261,10 +261,13 @@ bool TranscriptNative::LoadBytes(const std::string& bytes, std::string* err) {
   for (auto& s : segs) {
     s.start = r.F64();
     s.end = r.F64();
+    if (!std::isfinite(s.start) || !std::isfinite(s.end) || s.start < 0.0 || s.end < s.start)
+      r.Fail();
     s.text = r.Str();
     s.normalized = r.Str();
     s.speaker_live = r.Str();
     const uint8_t f = r.U8();
+    if ((f & ~uint8_t{7}) != 0) r.Fail();
     s.has_normalized = f & 1;
     s.overlapped = f & 2;
     s.backchannel = f & 4;
@@ -274,6 +277,7 @@ bool TranscriptNative::LoadBytes(const std::string& bytes, std::string* err) {
     for (uint64_t i = 0; i < nc && r.ok(); ++i) {
       const std::u32string ch = Utf8ToU32(r.Str());
       const double t = r.F64();
+      if (!std::isfinite(t)) r.Fail();
       if (ch.size() != 1) one_each = false;
       s.chars.push_back({ch.empty() ? char32_t(0) : ch[0], t});
     }
@@ -283,6 +287,8 @@ bool TranscriptNative::LoadBytes(const std::string& bytes, std::string* err) {
   for (auto& x : rel) {
     x.t0 = r.F64();
     x.t1 = r.F64();
+    if (!std::isfinite(x.t0) || !std::isfinite(x.t1) || x.t0 < 0.0 || x.t1 < x.t0)
+      r.Fail();
     x.from = r.Str();
     x.to = r.Str();
   }

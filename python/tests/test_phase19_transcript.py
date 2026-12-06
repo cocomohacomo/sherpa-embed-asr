@@ -72,6 +72,93 @@ class ExportFormatTests(unittest.TestCase):
         self.assertEqual(t.to_text(), "[00:00:01] テスト。\n")
 
 
+class NormalizedTranscriptTests(unittest.TestCase):
+    def test_model_free_native_parity_golden_fixture(self) -> None:
+        # This exact fixture and byte strings are mirrored by
+        # TestTranscriptAndBookBytes in tests/cpp/unit_tests.cpp.
+        t = TranscriptStore()
+        t.add_event(_final(1.0, 2.5, "spk_1", "こんにちは", [("こ", 1.1), ("ん", 1.2)]))
+        t.add_event(_final(2.6, 3.0, "spk_1", "えー"))
+        t.segments[0].backchannel = True
+        t.add_event({"type": "normalized", "speech_t0": 1.0, "speech_t1": 2.5, "text": "今日は"})
+        t.add_event({"type": "normalized", "speech_t0": 2.6, "speech_t1": 3.0, "text": ""})
+        t.add_event({"type": "speaker_relabel", "segments": [
+            {"t0": 1.0, "t1": 2.5, "from": "spk_1", "to": "spk_2"}
+        ]})
+
+        expected_json = (
+            '{"version":1,"speakers":["spk_2","spk_1"],"segments":[\n'
+            '{"start":1.000,"end":2.500,"speaker":"spk_2","speaker_live":"spk_1",'
+            '"text":"こんにちは","normalized":"今日は","overlapped":false,"backchannel":true,'
+            '"chars":[{"c":"こ","t":1.100},{"c":"ん","t":1.200}]},\n'
+            '{"start":2.600,"end":3.000,"speaker":"spk_1","speaker_live":"spk_1",'
+            '"text":"えー","normalized":"","overlapped":false,"backchannel":false,"chars":[]}\n]}\n'
+        )
+        self.assertEqual(t.to_json(), expected_json)
+        self.assertEqual(t.to_srt(), "1\n00:00:01,000 --> 00:00:02,500\n[spk_2] 今日は\n\n")
+        self.assertEqual(t.to_vtt(), "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\n<v spk_2>今日は\n\n")
+        self.assertEqual(t.to_text(), "[00:00:01] spk_2: 今日は\n")
+
+    def test_normalized_text_is_separate_and_empty_body_is_hidden(self) -> None:
+        t = TranscriptStore()
+        t.add_event(_final(0.0, 0.8, "spk_0", "えーと、"))
+        t.add_event(_final(1.0, 2.0, "spk_0", "今日は晴れです。"))
+        t.add_event({
+            "type": "normalized", "speech_t0": 0.0, "speech_t1": 0.8, "text": ""
+        })
+        t.add_event({
+            "type": "normalized", "speech_t0": 1.0, "speech_t1": 2.0, "text": "今日は晴天です。"
+        })
+
+        rows = json.loads(t.to_json())["segments"]
+        self.assertEqual(rows[0]["text"], "えーと、")
+        self.assertEqual(rows[0]["normalized"], "")
+        self.assertEqual(rows[1]["text"], "今日は晴れです。")
+        self.assertEqual(rows[1]["normalized"], "今日は晴天です。")
+        self.assertEqual(t.to_srt(), "1\n00:00:01,000 --> 00:00:02,000\n今日は晴天です。\n\n")
+        self.assertEqual(t.to_text(), "[00:00:01] spk_0: 今日は晴天です。\n")
+        self.assertEqual(t.to_vtt(), "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v spk_0>今日は晴天です。\n\n")
+
+    def test_applied_correction_updates_original_without_erasing_normalized(self) -> None:
+        t = TranscriptStore()
+        t.add_event(_final(2.0, 3.0, "spk_1", "旧表記"))
+        t.add_event({"type": "normalized", "t0": 2.0, "t1": 3.0, "text": "正規表記"})
+        t.add_event({"type": "correction", "applied": True, "t0": 2.0, "t1": 3.0, "text": "訂正後"})
+        row = json.loads(t.to_json())["segments"][0]
+        self.assertEqual(row["text"], "訂正後")
+        self.assertEqual(row["normalized"], "正規表記")
+        self.assertEqual(t.to_text(), "[00:00:02] spk_1: 正規表記\n")
+
+
+    def test_late_events_only_mutate_their_target_segment(self) -> None:
+        t = TranscriptStore()
+        t.add_event(_final(0.0, 1.0, "spk_0", "raw0", [("r", 0.1)]))
+        t.add_event(_final(2.0, 3.0, "spk_1", "raw1"))
+
+        t.add_event({"type": "normalized", "t0": 0.0, "t1": 1.0, "text": "normalized0"})
+        t.add_event({"type": "correction", "applied": False, "t0": 0.0, "t1": 1.0,
+                     "text": "ignored"})
+        t.add_event({"type": "correction", "applied": True, "t0": 0.0, "t1": 1.0,
+                     "text": "corrected0"})
+        t.add_event({"type": "normalized", "t0": 8.0, "t1": 9.0, "text": "orphan"})
+        t.add_event(_final(4.0, 5.0, "spk_2", "later"))
+        t.add_event({"type": "speaker_relabel", "segments": [
+            {"t0": 0.0, "t1": 1.0, "from": "spk_0", "to": "spk_A"}
+        ]})
+
+        rows = json.loads(t.to_json())["segments"]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[0]["text"], "corrected0")
+        self.assertEqual(rows[0]["normalized"], "normalized0")
+        self.assertEqual(rows[0]["speaker"], "spk_A")
+        self.assertEqual(rows[0]["speaker_live"], "spk_0")
+        self.assertEqual(rows[0]["chars"], [{"c": "r", "t": 0.1}])
+        self.assertEqual(rows[1]["text"], "raw1")
+        self.assertIsNone(rows[1].get("normalized"))
+        self.assertEqual(rows[1]["speaker"], "spk_1")
+        self.assertEqual(rows[2]["text"], "later")
+
+
 class LiveRelabelTests(unittest.TestCase):
     def test_prototypes_follow_the_correction(self) -> None:
         rng = np.random.default_rng(0)

@@ -74,6 +74,8 @@ void VoiceprintDb::Open(const std::string& path, const SecureStoreOptions& opt, 
   stamp_.clear();
   if (path_.empty()) return;
   std::string err;
+  bool stamp_set_under_lock = false;
+  bool stamp_valid = true;
   oed::Store loaded;
   switch (LoadSecureStore(path_, opt_, &loaded, &err)) {
     case StoreLoad::kMissing:
@@ -88,10 +90,42 @@ void VoiceprintDb::Open(const std::string& path, const SecureStoreOptions& opt, 
       if (opt_.encrypt) {
         std::string serr;
         FileLock lock;
-        if (!lock.Acquire(path_, lock_timeout_ms_, &serr) || !SaveSecureStore(path_, opt_, store_, &serr)) {
+        if (!lock.Acquire(path_, lock_timeout_ms_, &serr)) {
+          /* Keep stamp_ empty: the in-memory snapshot may be stale. The next
+           * Commit must Refresh rather than treating the current file as read. */
+          stamp_valid = false;
           if (note) note->warning = "could not encrypt the existing store: " + serr;
-        } else if (note) {
-          note->encrypted_plain = true;
+        } else {
+          /* Reload under the inter-process lock: another holder may have
+           * committed after the initial format probe above. Never migrate
+           * that stale snapshot over a newer profile set. */
+          oed::Store current;
+          std::string reload_err;
+          switch (LoadSecureStore(path_, opt_, &current, &reload_err)) {
+            case StoreLoad::kLoadedPlain:
+              store_ = std::move(current);
+              if (!SaveSecureStore(path_, opt_, store_, &serr)) {
+                if (note) note->warning = "could not encrypt the existing store: " + serr;
+              } else if (note) {
+                note->encrypted_plain = true;
+              }
+              break;
+            case StoreLoad::kLoaded:
+              store_ = std::move(current); /* a concurrent holder already migrated it */
+              break;
+            case StoreLoad::kMissing:
+              store_ = oed::Store(model_key_, model_id_);
+              break;
+            case StoreLoad::kFailed:
+              locked_ = true;
+              lock_error_ = reload_err;
+              if (note) note->warning = reload_err + " (left as it is; not overwritten)";
+              break;
+          }
+          /* Capture the stamp before releasing FileLock. A later writer will
+           * then be observed by Commit's refresh_first check. */
+          stamp_ = Stamp();
+          stamp_set_under_lock = true;
         }
       }
       break;
@@ -101,7 +135,7 @@ void VoiceprintDb::Open(const std::string& path, const SecureStoreOptions& opt, 
       if (note) note->warning = err + " (left as it is; not overwritten)";
       break;
   }
-  stamp_ = Stamp();
+  if (!stamp_set_under_lock && stamp_valid) stamp_ = Stamp();
 }
 
 std::string VoiceprintDb::WriteRefusal() const {

@@ -3,6 +3,8 @@
  * @brief Model-free C++ unit tests (no framework; ctest / smoke CI).
  */
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -85,6 +87,68 @@ static void TestSplitShiftMovesBoundaryChar() {
   const auto s = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.1);
   CHECK(s[0].text == "か");
   CHECK(s[1].text == "き");
+}
+
+static void TestSplitPunctuationAndTokenBoundary() {
+  DecodedUtterance w;
+  w.text = "あ、い。う";
+  w.times = {0.90f, 1.00f, 1.10f};
+  w.wall = 1.0;
+  w.tokens = {AsrToken{"a", 0.90, false, 0.0}, AsrToken{"i", 1.00, false, 0.0}};
+  const auto s = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.0);
+  CHECK(s.size() == 2);
+  CHECK(s[0].text == "あ、");
+  CHECK(s[1].text == "い。う");
+  CHECK(s[0].times.size() == 1 && std::fabs(s[0].times[0] - 0.90f) < 1e-6f);
+  CHECK(s[1].times.size() == 2 && std::fabs(s[1].times[0]) < 1e-6f &&
+        std::fabs(s[1].times[1] - 0.10f) < 1e-6f);
+  CHECK(s[0].tokens.size() == 1 && s[0].tokens[0].text == "a");
+  CHECK(s[1].tokens.size() == 1 && s[1].tokens[0].text == "i");
+  CHECK(std::fabs(s[0].tokens[0].t - 0.90) < 1e-9);
+  CHECK(std::fabs(s[1].tokens[0].t) < 1e-9);
+  CHECK(std::fabs(s[0].wall - 0.5) < 1e-9 && std::fabs(s[1].wall - 0.5) < 1e-9);
+}
+
+
+static void TestSplitMissingAndShortTimesFallback() {
+  DecodedUtterance w;
+  w.text = "あいう";
+  w.wall = 2.0;
+  const auto missing = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.0);
+  CHECK(missing.size() == 2);
+  CHECK(missing[0].text.empty() && missing[1].text == "あいう");
+  CHECK(missing[1].times.size() == 3);
+  for (float t : missing[1].times) CHECK(std::fabs(t - 1.0f) < 1e-6f);
+
+  w.times = {0.25f};
+  const auto short_times = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.0);
+  CHECK(short_times[0].text == "あ" && short_times[1].text == "いう");
+  CHECK(short_times[0].times.size() == 1 && std::fabs(short_times[0].times[0] - 0.25f) < 1e-6f);
+  CHECK(short_times[1].times.size() == 2);
+  CHECK(std::fabs(short_times[1].times[0] - 1.0f) < 1e-6f &&
+        std::fabs(short_times[1].times[1] - 1.0f) < 1e-6f);
+}
+
+static void TestSplitPunctuationPrefixAndUnicodeWhitespace() {
+  DecodedUtterance w;
+  w.text = "、あ";
+  w.times = {1.0f};
+  const auto prefix = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.0);
+  /* leading punctuation before the first timed char: not specified yet (not asserted) */
+  (void)prefix;
+
+  w.text = "　あ　い　";
+  w.times = {0.25f, 1.25f};
+  const auto spaces = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.0);
+  CHECK(spaces[0].text == "あ" && spaces[1].text == "い");
+}
+
+static void TestSplitShiftExactBoundary() {
+  DecodedUtterance w;
+  w.text = "あい";
+  w.times = {0.8749f, 0.875f};
+  const auto s = SplitByPieces(w, {{0, 16000}, {16000, 32000}}, 16000.0, 0.125);
+  CHECK(s[0].text == "あ" && s[1].text == "い");
 }
 
 static void TestSplitEmpty() {
@@ -172,6 +236,91 @@ static void TestSettingsPackIo() {
 
 
 /* sealed archives: passphrase (portable), device key, wrong key, tamper */
+
+static void TestArchiveDecodeHostileNamesAndAtomicity() {
+  auto put16 = [](std::string* out, uint16_t v) {
+    out->push_back(static_cast<char>(v & 0xff));
+    out->push_back(static_cast<char>((v >> 8) & 0xff));
+  };
+  auto put32 = [](std::string* out, uint32_t v) {
+    for (int i = 0; i < 4; ++i) out->push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+  };
+  auto put64 = [](std::string* out, uint64_t v) {
+    for (int i = 0; i < 8; ++i) out->push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+  };
+  auto make = [&](const std::vector<std::pair<std::string, std::string>>& values) {
+    std::string bytes = "SEASET01";
+    put32(&bytes, 1);
+    put32(&bytes, static_cast<uint32_t>(values.size()));
+    for (const auto& value : values) {
+      put16(&bytes, static_cast<uint16_t>(value.first.size()));
+      bytes += value.first;
+      put64(&bytes, value.second.size());
+      bytes += value.second;
+    }
+    return bytes;
+  };
+  auto rejected_without_mutation = [&](const std::string& bytes) {
+    std::vector<ArchiveEntry> out = {{"sentinel", "unchanged"}};
+    std::string err;
+    const bool ok = DecodeArchive(kSettingsMagic, bytes, &out, &err);
+    CHECK(!ok);
+    CHECK(out.size() == 1 && out[0].name == "sentinel" && out[0].data == "unchanged");
+    CHECK(!err.empty());
+  };
+
+  rejected_without_mutation(make({{"../escape", "x"}}));
+  rejected_without_mutation(make({{"nested/file", "x"}}));
+  rejected_without_mutation(make({{"nested\\\\file", "x"}}));
+  rejected_without_mutation(make({{std::string("bad\\x01name", 8), "x"}}));
+  rejected_without_mutation(make({{"", "x"}}));
+  rejected_without_mutation(make({{std::string(65, 'n'), "x"}}));
+  rejected_without_mutation(make({{"same", "one"}, {"same", "two"}}));
+
+  std::string huge_count = "SEASET01";
+  put32(&huge_count, 1);
+  put32(&huge_count, 0xffffffffu);
+  rejected_without_mutation(huge_count);
+
+  std::string truncated_name = "SEASET01";
+  put32(&truncated_name, 1); put32(&truncated_name, 1);
+  put16(&truncated_name, 4); truncated_name += "ab";
+  rejected_without_mutation(truncated_name);
+
+  std::string truncated_payload = "SEASET01";
+  put32(&truncated_payload, 1); put32(&truncated_payload, 1);
+  put16(&truncated_payload, 1); truncated_payload += "a";
+  put64(&truncated_payload, 100); truncated_payload += "short";
+  rejected_without_mutation(truncated_payload);
+
+  std::string trailing = make({{"ok", "data"}});
+  trailing.push_back('!');
+  rejected_without_mutation(trailing);
+
+  std::vector<ArchiveEntry> out = {{"stale", "old"}};
+  std::string err;
+  CHECK(DecodeArchive(kSettingsMagic, make({{"ok", "data"}}), &out, &err));
+  CHECK(out.size() == 1 && out[0].name == "ok" && out[0].data == "data");
+  CHECK(DecodeArchive(kSettingsMagic, make({}), &out, &err));
+  CHECK(out.empty());
+
+  /* Canonical v1 byte fixture: magic | version | count | name | u64 payload length | payload. */
+  std::string golden = "SEASET01";
+  put32(&golden, 1); put32(&golden, 1);
+  put16(&golden, 1); golden += "a";
+  put64(&golden, 1); golden += "b";
+  std::string encoded, encode_err;
+  CHECK(EncodeArchive(kSettingsMagic, {{"a", "b"}}, &encoded, &encode_err));
+  CHECK(encoded == golden);
+  CHECK(DecodeArchive(kSettingsMagic, golden, &out, &err));
+  CHECK(out.size() == 1 && out[0].name == "a" && out[0].data == "b");
+
+  std::string unknown_version = golden;
+  unknown_version[8] = 2;
+  rejected_without_mutation(unknown_version);
+}
+
+
 static void TestSealedArchive() {
   namespace fs = std::filesystem;
   if (!SealAvailable()) {
@@ -296,6 +445,28 @@ static void TestSessionAudio() {
   CHECK(b.LoadBytes(bytes, &err));
   CHECK(b.SaveBytes() == bytes);
   CHECK(!b.LoadBytes(bytes.substr(0, bytes.size() - 1), &err));
+  CHECK(b.SaveBytes() == bytes); /* failed restore keeps the previous audio */
+
+  ByteWriter overflow;
+  overflow.U32(1);
+  overflow.U32(16000);
+  overflow.U64(1);
+  overflow.I64(std::numeric_limits<int64_t>::max());
+  overflow.U64(1);
+  overflow.U16(0);
+  CHECK(!b.LoadBytes(overflow.bytes(), &err));
+  CHECK(b.SaveBytes() == bytes);
+
+  ByteWriter negative;
+  negative.U32(1);
+  negative.U32(16000);
+  negative.U64(1);
+  negative.I64(-1);
+  negative.U64(1);
+  negative.U16(0);
+  CHECK(!b.LoadBytes(negative.bytes(), &err));
+  CHECK(b.SaveBytes() == bytes);
+
   const std::string wav = "sea_session_unit.wav";
   CHECK(b.WriteWav(wav, &err));
   const std::string disk = Slurp(wav);
@@ -321,6 +492,36 @@ static void TestTranscriptAndBookBytes() {
   s.backchannel = true;
   t.AddFinal(s);
   t.SetRelabel({{1.0, 2.5, "spk_1", "spk_2"}});
+  TranscriptSegmentNative hidden;
+  hidden.start = 2.6;
+  hidden.end = 3.0;
+  hidden.text = "えー";
+  hidden.normalized = "";
+  hidden.has_normalized = true;
+  hidden.speaker_live = "spk_1";
+  t.AddFinal(hidden);
+
+  std::string json, srt, vtt, txt;
+  CHECK(t.Export("json", &json));
+  CHECK(json.find("\"text\":\"こんにちは\"") != std::string::npos);
+  CHECK(json.find("\"normalized\":\"今日は\"") != std::string::npos);
+  CHECK(json.find("\"normalized\":\"\",") != std::string::npos);
+  const std::string expected_json =
+      "{\"version\":1,\"speakers\":[\"spk_2\",\"spk_1\"],\"segments\":[\n"
+      "{\"start\":1.000,\"end\":2.500,\"speaker\":\"spk_2\",\"speaker_live\":\"spk_1\","
+      "\"text\":\"こんにちは\",\"normalized\":\"今日は\",\"overlapped\":false,"
+      "\"backchannel\":true,\"chars\":[{\"c\":\"こ\",\"t\":1.100},{\"c\":\"ん\",\"t\":1.200}]},\n"
+      "{\"start\":2.600,\"end\":3.000,\"speaker\":\"spk_1\",\"speaker_live\":\"spk_1\","
+      "\"text\":\"えー\",\"normalized\":\"\",\"overlapped\":false,"
+      "\"backchannel\":false,\"chars\":[]}\n]}\n";
+  CHECK(json == expected_json);
+  CHECK(t.Export("srt", &srt));
+  CHECK(srt == "1\n00:00:01,000 --> 00:00:02,500\n[spk_2] 今日は\n\n");
+  CHECK(t.Export("vtt", &vtt));
+  CHECK(vtt == "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\n<v spk_2>今日は\n\n");
+  CHECK(t.Export("txt", &txt));
+  CHECK(txt == "[00:00:01] spk_2: 今日は\n");
+
   const std::string bytes = t.SaveBytes();
   TranscriptNative u;
   std::string err;
@@ -328,7 +529,81 @@ static void TestTranscriptAndBookBytes() {
   std::string a, b;
   CHECK(t.Export("json", &a) && u.Export("json", &b) && a == b);
   CHECK(u.SaveBytes() == bytes);
-  CHECK(!u.LoadBytes(bytes + "x", &err) && u.size() == 1);
+  CHECK(!u.LoadBytes(bytes + "x", &err) && u.size() == 2);
+
+  /* Locate serialized fields by parsing the schema, not by hard-coded offsets.
+   * This keeps corruption tests stable when fixture strings or segment counts change. */
+  auto transcript_offsets = [](const std::string& blob, size_t* char_time, size_t* relabel_t0,
+                               size_t* relabel_t1) {
+    ByteReader r(blob);
+    if (r.U32() != 1) return false;
+    const uint64_t count = r.Count(49);
+    for (uint64_t i = 0; i < count && r.ok(); ++i) {
+      r.F64(); r.F64();
+      r.Str(); r.Str(); r.Str();
+      r.U8();
+      const uint64_t chars = r.Count(16);
+      for (uint64_t j = 0; j < chars && r.ok(); ++j) {
+        r.Str();
+        const size_t at = r.pos();
+        r.F64();
+        if (i == 0 && j == 0 && char_time) *char_time = at;
+      }
+    }
+    const uint64_t relabels = r.Count(32);
+    for (uint64_t i = 0; i < relabels && r.ok(); ++i) {
+      const size_t t0 = r.pos(); r.F64();
+      const size_t t1 = r.pos(); r.F64();
+      if (i == 0) {
+        if (relabel_t0) *relabel_t0 = t0;
+        if (relabel_t1) *relabel_t1 = t1;
+      }
+      r.Str(); r.Str();
+    }
+    return r.done();
+  };
+  size_t char_time_offset = 0, relabel_t0_offset = 0, relabel_t1_offset = 0;
+  CHECK(transcript_offsets(bytes, &char_time_offset, &relabel_t0_offset, &relabel_t1_offset));
+  auto overwrite_f64 = [](std::string* blob, size_t at, double value) {
+    uint64_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    for (size_t i = 0; i < 8; ++i)
+      (*blob)[at + i] = static_cast<char>((bits >> (8 * i)) & 0xffu);
+  };
+
+  /* Serialized times are untrusted: reject NaN, infinities and reversed ranges
+   * without replacing the already loaded transcript. */
+  std::string bad_time = bytes;
+  const char qnan[8] = {0, 0, 0, 0, 0, 0, static_cast<char>(0xf8), static_cast<char>(0x7f)};
+  bad_time.replace(12, 8, qnan, sizeof(qnan)); /* first segment start */
+  CHECK(!u.LoadBytes(bad_time, &err) && u.size() == 2);
+  bad_time = bytes;
+  const char before_start[8] = {0, 0, 0, 0, 0, 0, static_cast<char>(0xe0), static_cast<char>(0x3f)};
+  bad_time.replace(20, 8, before_start, sizeof(before_start)); /* first segment end = 0.5 */
+  CHECK(!u.LoadBytes(bad_time, &err) && u.size() == 2);
+  bad_time = bytes;
+  bad_time[81] = static_cast<char>(static_cast<unsigned char>(bad_time[81]) | 0x80u);
+  CHECK(!u.LoadBytes(bad_time, &err) && u.SaveBytes() == bytes); /* unknown segment flag */
+
+  bad_time = bytes;
+  overwrite_f64(&bad_time, char_time_offset, std::numeric_limits<double>::quiet_NaN());
+  CHECK(!u.LoadBytes(bad_time, &err) && u.SaveBytes() == bytes); /* non-finite character time */
+
+  bad_time = bytes;
+  overwrite_f64(&bad_time, char_time_offset, std::numeric_limits<double>::infinity());
+  CHECK(!u.LoadBytes(bad_time, &err) && u.SaveBytes() == bytes); /* infinite character time */
+
+  bad_time = bytes;
+  overwrite_f64(&bad_time, relabel_t0_offset, std::numeric_limits<double>::quiet_NaN());
+  CHECK(!u.LoadBytes(bad_time, &err) && u.SaveBytes() == bytes); /* non-finite relabel start */
+
+  bad_time = bytes;
+  overwrite_f64(&bad_time, relabel_t1_offset, -1.0);
+  CHECK(!u.LoadBytes(bad_time, &err) && u.SaveBytes() == bytes); /* negative relabel end */
+
+  bad_time = bytes;
+  overwrite_f64(&bad_time, relabel_t1_offset, 0.5);
+  CHECK(!u.LoadBytes(bad_time, &err) && u.SaveBytes() == bytes); /* reversed relabel range */
 
   SpeakerBook book;
   book.Merge("spk_3", "spk_1");
@@ -618,6 +893,40 @@ static void TestTermGraph() {
   CHECK(g.Top(10, 2).size() == 2);
   g.Clear();
   CHECK(g.size() == 0 && g.Top(10, 1).empty());
+}
+
+
+static void TestTranscriptFinalRecordIsolation() {
+  TranscriptNative t;
+  TranscriptSegmentNative a;
+  a.start = 0.0; a.end = 1.0; a.text = "raw0"; a.speaker_live = "spk_0";
+  TranscriptSegmentNative b;
+  b.start = 2.0; b.end = 3.0; b.text = "raw1"; b.speaker_live = "spk_1";
+  t.AddFinal(a);
+  t.AddFinal(b);
+
+  CHECK(t.SetNormalized(0.0, 1.0, "normalized0"));
+  CHECK(t.ReplaceText(0.0, 1.0, "raw0", "corrected0"));
+  CHECK(!t.ReplaceText(0.0, 1.0, "stale-original", "must-not-apply"));
+  std::string before;
+  CHECK(t.EditText(2.0, 3.0, "edited1", &before) && before == "raw1");
+  CHECK(!t.SetNormalized(8.0, 9.0, "orphan"));
+  CHECK(!t.EditText(8.0, 9.0, "orphan", nullptr));
+
+  TranscriptSegmentNative c;
+  c.start = 4.0; c.end = 5.0; c.text = "later"; c.speaker_live = "spk_2";
+  t.AddFinal(c);
+  t.SetRelabel({{0.0, 1.0, "spk_0", "spk_A"}});
+
+  CHECK(t.size() == 3);
+  CHECK(t.SpeakerOf(a) == "spk_A" && a.speaker_live == "spk_0");
+  std::string json;
+  CHECK(t.Export("json", &json));
+  CHECK(json.find("\"text\":\"corrected0\"") != std::string::npos);
+  CHECK(json.find("\"normalized\":\"normalized0\"") != std::string::npos);
+  CHECK(json.find("\"text\":\"edited1\",\"normalized\":\"edited1\"") != std::string::npos);
+  CHECK(json.find("\"text\":\"later\"") != std::string::npos);
+  CHECK(json.find("\"speaker_live\":\"spk_0\"") != std::string::npos);
 }
 
 static void TestConditioningSplit() {
@@ -1005,6 +1314,27 @@ static void TestFindTransducer() {
   fs::remove_all(d);
 }
 
+/* A persistent replace failure must preserve the destination and clean
+ * the private temporary file instead of falling back to a non-atomic write. */
+static void TestAtomicWritePreservesDestinationOnReplaceFailure() {
+  namespace fs = std::filesystem;
+  const fs::path dir = "atomic-write-blocked-unit-test";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir / "store.bin");
+  std::string err;
+  CHECK(!WritePrivateFileAtomic((dir / "store.bin").string(), "replacement", &err));
+  CHECK(!err.empty());
+  CHECK(fs::is_directory(dir / "store.bin"));
+  size_t entries = 0;
+  for (const auto& entry : fs::directory_iterator(dir)) {
+    (void)entry;
+    ++entries;
+  }
+  CHECK(entries == 1);  // only the original destination directory remains
+  fs::remove_all(dir, ec);
+}
+
 /* two writers of one file: each atomic write lands whole (one of the two
  * contents), and no temporary file is left behind */
 static void TestAtomicWriteConcurrent() {
@@ -1014,15 +1344,24 @@ static void TestAtomicWriteConcurrent() {
   const std::string path = (dir / "store.bin").string();
   const std::string a(200000, 'a'), b(300000, 'b');
   std::atomic<int> failures{0};
+  std::mutex errors_mutex;
+  std::vector<std::string> errors;
   auto writer = [&](const std::string* data) {
     for (int i = 0; i < 50; ++i) {
       std::string err;
-      if (!WritePrivateFileAtomic(path, *data, &err)) failures.fetch_add(1);
+      if (!WritePrivateFileAtomic(path, *data, &err)) {
+        failures.fetch_add(1);
+        std::lock_guard<std::mutex> lock(errors_mutex);
+        if (errors.size() < 8) errors.push_back(err);
+      }
     }
   };
   std::thread t1(writer, &a), t2(writer, &b);
   t1.join();
   t2.join();
+  if (failures.load() != 0) {
+    for (const auto& err : errors) std::fprintf(stderr, "atomic write diagnostic: %s\n", err.c_str());
+  }
   CHECK(failures.load() == 0);
   const std::string got = Slurp(path);
   CHECK(got == a || got == b);
@@ -1119,6 +1458,7 @@ static void TestVoiceprintDbConcurrentCommit() {
 int main() {
   TestVoiceprintDbConcurrentCommit();
   TestSampleBuffer();
+  TestAtomicWritePreservesDestinationOnReplaceFailure();
   TestAtomicWriteConcurrent();
   TestSessionAudioLongAppend();
   TestTextFormat();
@@ -1133,6 +1473,7 @@ int main() {
   TestByteIo();
   TestSessionAudio();
   TestTranscriptAndBookBytes();
+  TestTranscriptFinalRecordIsolation();
   TestConditioningSplit();
   TestTermsFromEdit();
   TestLearnTerms();
@@ -1151,8 +1492,13 @@ int main() {
   TestQueueDecodeErrorReachesWorker();
   TestSplitTwoPieces();
   TestSplitShiftMovesBoundaryChar();
+  TestSplitPunctuationAndTokenBoundary();
+  TestSplitMissingAndShortTimesFallback();
+  TestSplitPunctuationPrefixAndUnicodeWhitespace();
+  TestSplitShiftExactBoundary();
   TestSplitEmpty();
   TestSettingsPackIo();
+  TestArchiveDecodeHostileNamesAndAtomicity();
   TestEmbedCache();
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);

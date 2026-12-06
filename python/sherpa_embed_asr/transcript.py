@@ -67,6 +67,7 @@ class TranscriptSegmentRecord:
     chars: list = field(default_factory=list)  # [(char, abs time)]
     overlapped: bool = False
     backchannel: bool = False
+    normalized: Optional[str] = None
 
 
 @dataclass
@@ -79,6 +80,10 @@ class TranscriptStore:
     def clear(self) -> None:
         self.segments.clear()
         self.relabel = []
+
+    @staticmethod
+    def _shown(seg: TranscriptSegmentRecord) -> str:
+        return seg.text if seg.normalized is None else seg.normalized
 
     def add_event(self, ev: dict) -> None:
         t = ev.get("type")
@@ -97,6 +102,28 @@ class TranscriptStore:
                     backchannel=bool(ev.get("backchannel")),
                 )
             )
+        elif t in ("normalized", "correction"):
+            # Normalization/correction events arrive after the final event.
+            # Replace the matching segment text while retaining its original
+            # timing, speaker assignment and character timestamps.
+            if t == "correction" and not ev.get("applied"):
+                return
+            text = (ev.get("text") or "").strip()
+            if not text and t != "normalized":
+                return
+            t0 = float(ev.get("speech_t0", ev.get("t0_unix", ev.get("t0", 0.0))))
+            t1 = float(ev.get("speech_t1", ev.get("t1_unix", ev.get("t1", 0.0))))
+            best = None
+            best_overlap = 0.0
+            for seg in self.segments:
+                overlap = min(seg.end, t1) - max(seg.start, t0)
+                if overlap > best_overlap:
+                    best, best_overlap = seg, overlap
+            if best is not None:
+                if t == "normalized":
+                    best.normalized = text
+                else:
+                    best.text = text
         elif t == "speaker_relabel":
             self.relabel = list(ev.get("segments") or [])
 
@@ -128,7 +155,8 @@ class TranscriptStore:
             lines.append(
                 f'{{"start":{s.start:.3f},"end":{s.end:.3f},"speaker":{_esc(self.speaker_of(s))},'
                 f'"speaker_live":{_esc(s.speaker_live)},"text":{_esc(s.text)},'
-                f'"overlapped":{"true" if s.overlapped else "false"},'
+                + (f'"normalized":{_esc(s.normalized)},' if s.normalized is not None else "")
+                + f'"overlapped":{"true" if s.overlapped else "false"},'
                 f'"backchannel":{"true" if s.backchannel else "false"},"chars":[{chars}]}}'
             )
         spk = ",".join(_esc(x) for x in self.speakers())
@@ -136,14 +164,19 @@ class TranscriptStore:
 
     def _cues(self, sep: str, voice: bool) -> str:
         out = []
-        for i, s in enumerate(self.segments, 1):
+        cue = 0
+        for s in self.segments:
+            text = self._shown(s)
+            if not text:
+                continue
+            cue += 1
             spk = self.speaker_of(s)
             if voice:
-                body = f"<v {spk}>{s.text}" if spk else s.text
+                body = f"<v {spk}>{text}" if spk else text
                 out.append(f"{_clock(s.start, sep)} --> {_clock(s.end, sep)}\n{body}\n\n")
             else:
-                body = f"[{spk}] {s.text}" if spk else s.text
-                out.append(f"{i}\n{_clock(s.start, sep)} --> {_clock(s.end, sep)}\n{body}\n\n")
+                body = f"[{spk}] {text}" if spk else text
+                out.append(f"{cue}\n{_clock(s.start, sep)} --> {_clock(s.end, sep)}\n{body}\n\n")
         return "".join(out)
 
     def to_srt(self) -> str:
@@ -159,13 +192,16 @@ class TranscriptStore:
         start = 0.0
         buf: list[str] = []
         for s in self.segments:
+            text = self._shown(s)
+            if not text:
+                continue
             spk = self.speaker_of(s)
             if buf and spk == cur_spk:
-                buf.append(s.text)
+                buf.append(text)
                 continue
             if buf:
                 out.append(self._para(start, cur_spk or "", buf))
-            cur_spk, start, buf = spk, s.start, [s.text]
+            cur_spk, start, buf = spk, s.start, [text]
         if buf:
             out.append(self._para(start, cur_spk or "", buf))
         return "".join(out)

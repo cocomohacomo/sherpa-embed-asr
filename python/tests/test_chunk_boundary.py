@@ -51,6 +51,126 @@ def _finals(options: str, chunk_sec: float) -> str:
 
 
 @unittest.skipUnless(HAVE, "needs the built library, the Zipformer model and .cache/eval/ja_meet_tight")
+class SplitSegmentBoundaryTest(unittest.TestCase):
+    def test_punctuation_stays_with_previous_character_and_tokens_follow_time(self) -> None:
+        from types import SimpleNamespace
+
+        from sherpa_embed_asr.pipeline.jobs import _JobPiece, _UtteranceJob
+        from sherpa_embed_asr.pipeline.stages import JobStagesMixin
+
+        class Harness(JobStagesMixin):
+            def __init__(self) -> None:
+                self.config = SimpleNamespace(sample_rate=16000, asr_split_shift_sec=0.0)
+
+            def _run_asr_detail(self, _audio):  # noqa: ANN001, ANN202
+                raise AssertionError("timestamped split must not re-decode pieces")
+
+        job = _UtteranceJob(
+            seq=1, audio=np.zeros(32000, dtype=np.float32), audio_t0=0.0, c0=0, c1=32000
+        )
+        job.pieces = [
+            _JobPiece(0, 16000, 0, 16000, "spk_0", (), 2),
+            _JobPiece(16000, 32000, 16000, 32000, "spk_1", (), 2),
+        ]
+        Harness()._split_segment(
+            job,
+            "あ、い。う",
+            1.0,
+            [0.90, 1.00, 1.10],
+            tokens=[("a", 0.90, -0.1), ("i", 1.00, -0.2)],
+        )
+
+        self.assertEqual([p.text for p in job.pieces], ["あ、", "い。う"])
+        self.assertEqual(job.pieces[0].times, [float(np.float32(0.90))])
+        self.assertEqual(job.pieces[1].times, [0.0, float(np.float32(0.10))])
+        self.assertEqual(job.pieces[0].tokens, [("a", 0.90, -0.1)])
+        self.assertEqual(job.pieces[1].tokens, [("i", 0.0, -0.2)])
+        self.assertEqual([p.wall for p in job.pieces], [0.5, 0.5])
+
+
+    def test_missing_and_short_character_times_fall_back_to_last_piece(self) -> None:
+        from types import SimpleNamespace
+
+        from sherpa_embed_asr.pipeline.jobs import _JobPiece, _UtteranceJob
+        from sherpa_embed_asr.pipeline.stages import JobStagesMixin
+
+        class Harness(JobStagesMixin):
+            def __init__(self) -> None:
+                self.config = SimpleNamespace(sample_rate=16000, asr_split_shift_sec=0.0)
+
+            def _run_asr_detail(self, _audio):  # noqa: ANN001, ANN202
+                raise AssertionError("timestamp list fallback must not re-decode pieces")
+
+        def make_job() -> _UtteranceJob:
+            job = _UtteranceJob(seq=1, audio=np.zeros(32000, dtype=np.float32),
+                                audio_t0=0.0, c0=0, c1=32000)
+            job.pieces = [
+                _JobPiece(0, 16000, 0, 16000, "spk_0", (), 2),
+                _JobPiece(16000, 32000, 16000, 32000, "spk_1", (), 2),
+            ]
+            return job
+
+        harness = Harness()
+        missing = make_job()
+        harness._split_segment(missing, "あいう", 2.0, [])
+        self.assertEqual([p.text for p in missing.pieces], ["", "あいう"])
+        self.assertEqual(missing.pieces[1].times, [1.0, 1.0, 1.0])
+
+        short = make_job()
+        harness._split_segment(short, "あいう", 2.0, [0.25])
+        self.assertEqual([p.text for p in short.pieces], ["あ", "いう"])
+        self.assertEqual(short.pieces[0].times, [float(np.float32(0.25))])
+        self.assertEqual(short.pieces[1].times, [1.0, 1.0])
+
+    def test_punctuation_only_prefix_and_ideographic_whitespace(self) -> None:
+        from types import SimpleNamespace
+
+        from sherpa_embed_asr.pipeline.jobs import _JobPiece, _UtteranceJob
+        from sherpa_embed_asr.pipeline.stages import JobStagesMixin
+
+        class Harness(JobStagesMixin):
+            def __init__(self) -> None:
+                self.config = SimpleNamespace(sample_rate=16000, asr_split_shift_sec=0.0)
+
+            def _run_asr_detail(self, _audio):  # noqa: ANN001, ANN202
+                raise AssertionError("timestamped split must not re-decode pieces")
+
+        def run(text: str, times: list[float]):
+            job = _UtteranceJob(seq=1, audio=np.zeros(32000, dtype=np.float32),
+                                audio_t0=0.0, c0=0, c1=32000)
+            job.pieces = [
+                _JobPiece(0, 16000, 0, 16000, "spk_0", (), 2),
+                _JobPiece(16000, 32000, 16000, 32000, "spk_1", (), 2),
+            ]
+            Harness()._split_segment(job, text, 1.0, times)
+            return [p.text for p in job.pieces]
+
+        self.assertEqual(run("、あ", [1.0]), ["", "あ"])
+        self.assertEqual(run("　あ　い　", [0.25, 1.25]), ["あ", "い"])
+
+    def test_shift_exact_boundary_moves_character_to_next_piece(self) -> None:
+        from types import SimpleNamespace
+
+        from sherpa_embed_asr.pipeline.jobs import _JobPiece, _UtteranceJob
+        from sherpa_embed_asr.pipeline.stages import JobStagesMixin
+
+        class Harness(JobStagesMixin):
+            def __init__(self) -> None:
+                self.config = SimpleNamespace(sample_rate=16000, asr_split_shift_sec=0.125)
+
+            def _run_asr_detail(self, _audio):  # noqa: ANN001, ANN202
+                raise AssertionError("timestamped split must not re-decode pieces")
+
+        job = _UtteranceJob(seq=1, audio=np.zeros(32000, dtype=np.float32),
+                            audio_t0=0.0, c0=0, c1=32000)
+        job.pieces = [
+            _JobPiece(0, 16000, 0, 16000, "spk_0", (), 2),
+            _JobPiece(16000, 32000, 16000, 32000, "spk_1", (), 2),
+        ]
+        Harness()._split_segment(job, "あい", 1.0, [0.8749, 0.875])
+        self.assertEqual([p.text for p in job.pieces], ["あ", "い"])
+
+
 class ChunkBoundaryTest(unittest.TestCase):
     def test_speech_starting_in_the_closing_chunk_is_kept(self) -> None:
         for chunk in (1.0, 0.5, 0.1):

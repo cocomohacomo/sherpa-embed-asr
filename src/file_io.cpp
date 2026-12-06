@@ -60,6 +60,11 @@ std::string WinErr() {
                 static_cast<unsigned long>(e));
   return b;
 }
+bool IsTransientReplaceError(DWORD error) {
+  return error == ERROR_ACCESS_DENIED ||
+         error == ERROR_SHARING_VIOLATION ||
+         error == ERROR_LOCK_VIOLATION;
+}
 #endif
 
 }  // namespace
@@ -187,7 +192,29 @@ bool WritePrivateFileAtomic(const std::string& path, const std::string& data, st
     DeleteFileW(wtmp.c_str());
     return Fail(err, "write failed: " + tmp + why);
   }
-  if (!MoveFileExW(wtmp.c_str(), FsPath(path).wstring().c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+  /* Concurrent writers can race while replacing the same destination.
+   * Windows may report ACCESS_DENIED / SHARING_VIOLATION for the losing
+   * rename even though its unique, closed temporary file is still valid.
+   * Retry only these transient replacement errors; never delete the current
+   * destination or weaken the atomic replace operation. A persistent ACL,
+   * read-only, or other access error still fails after the bounded window. */
+  constexpr int kReplaceAttempts = 8;
+  const std::wstring wdst = FsPath(path).wstring();
+  bool replaced = false;
+  DWORD replace_error = ERROR_SUCCESS;
+  for (int attempt = 0; attempt < kReplaceAttempts; ++attempt) {
+    if (MoveFileExW(wtmp.c_str(), wdst.c_str(),
+                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+      replaced = true;
+      break;
+    }
+    replace_error = GetLastError();
+    if (!IsTransientReplaceError(replace_error)) break;
+    if (attempt + 1 < kReplaceAttempts)
+      Sleep(static_cast<DWORD>(1u << attempt)); /* 1..64 ms */
+  }
+  if (!replaced) {
+    SetLastError(replace_error);
     const std::string why2 = WinErr();
     DeleteFileW(wtmp.c_str());
     return Fail(err, "cannot replace " + path + why2);

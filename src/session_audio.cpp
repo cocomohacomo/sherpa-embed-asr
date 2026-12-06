@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "byte_io.hpp"
 #include "file_io.hpp"
@@ -101,8 +102,13 @@ bool SessionAudio::LoadBytes(const std::string& bytes, std::string* err) {
     const uint64_t n = r.Count(2);
     s.pcm.resize(static_cast<size_t>(n));
     for (auto& v : s.pcm) v = static_cast<int16_t>(r.U16());
-    if (s.start < prev_end) r.Fail(); /* spans out of order */
-    prev_end = s.start + static_cast<int64_t>(s.pcm.size());
+    const uint64_t sample_count = static_cast<uint64_t>(s.pcm.size());
+    if (s.start < 0 || s.start < prev_end ||
+        sample_count > static_cast<uint64_t>(std::numeric_limits<int64_t>::max() - s.start)) {
+      r.Fail(); /* negative, overlapping, or overflowing sample range */
+    } else {
+      prev_end = s.start + static_cast<int64_t>(sample_count);
+    }
   }
   if (!r.done()) {
     if (err) *err = "audio: damaged";
