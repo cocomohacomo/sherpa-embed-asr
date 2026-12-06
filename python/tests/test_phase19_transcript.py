@@ -73,6 +73,32 @@ class ExportFormatTests(unittest.TestCase):
 
 
 class NormalizedTranscriptTests(unittest.TestCase):
+    def test_model_free_native_parity_golden_fixture(self) -> None:
+        # This exact fixture and byte strings are mirrored by
+        # TestTranscriptAndBookBytes in tests/cpp/unit_tests.cpp.
+        t = TranscriptStore()
+        t.add_event(_final(1.0, 2.5, "spk_1", "こんにちは", [("こ", 1.1), ("ん", 1.2)]))
+        t.add_event(_final(2.6, 3.0, "spk_1", "えー"))
+        t.segments[0].backchannel = True
+        t.add_event({"type": "normalized", "speech_t0": 1.0, "speech_t1": 2.5, "text": "今日は"})
+        t.add_event({"type": "normalized", "speech_t0": 2.6, "speech_t1": 3.0, "text": ""})
+        t.add_event({"type": "speaker_relabel", "segments": [
+            {"t0": 1.0, "t1": 2.5, "from": "spk_1", "to": "spk_2"}
+        ]})
+
+        expected_json = (
+            '{"version":1,"speakers":["spk_2","spk_1"],"segments":[\\n'
+            '{"start":1.000,"end":2.500,"speaker":"spk_2","speaker_live":"spk_1",'
+            '"text":"こんにちは","normalized":"今日は","overlapped":false,"backchannel":true,'
+            '"chars":[{"c":"こ","t":1.100},{"c":"ん","t":1.200}]},\\n'
+            '{"start":2.600,"end":3.000,"speaker":"spk_1","speaker_live":"spk_1",'
+            '"text":"えー","normalized":"","overlapped":false,"backchannel":false,"chars":[]}\\n]}\\n'
+        )
+        self.assertEqual(t.to_json(), expected_json)
+        self.assertEqual(t.to_srt(), "1\\n00:00:01,000 --> 00:00:02,500\\n[spk_2] 今日は\\n\\n")
+        self.assertEqual(t.to_vtt(), "WEBVTT\\n\\n00:00:01.000 --> 00:00:02.500\\n<v spk_2>今日は\\n\\n")
+        self.assertEqual(t.to_text(), "[00:00:01] spk_2: 今日は\\n")
+
     def test_normalized_text_is_separate_and_empty_body_is_hidden(self) -> None:
         t = TranscriptStore()
         t.add_event(_final(0.0, 0.8, "spk_0", "えーと、"))
