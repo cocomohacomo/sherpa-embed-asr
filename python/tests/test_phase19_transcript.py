@@ -89,9 +89,9 @@ class NormalizedTranscriptTests(unittest.TestCase):
         self.assertEqual(rows[0]["normalized"], "")
         self.assertEqual(rows[1]["text"], "今日は晴れです。")
         self.assertEqual(rows[1]["normalized"], "今日は晴天です。")
-        self.assertEqual(t.to_srt(), "1\\n00:00:01,000 --> 00:00:02,000\\n今日は晴天です。\\n\\n")
-        self.assertEqual(t.to_text(), "[00:00:01] spk_0: 今日は晴天です。\\n")
-        self.assertEqual(t.to_vtt(), "WEBVTT\\n\\n00:00:01.000 --> 00:00:02.000\\n<v spk_0>今日は晴天です。\\n\\n")
+        self.assertEqual(t.to_srt(), "1\n00:00:01,000 --> 00:00:02,000\n今日は晴天です。\n\n")
+        self.assertEqual(t.to_text(), "[00:00:01] spk_0: 今日は晴天です。\n")
+        self.assertEqual(t.to_vtt(), "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v spk_0>今日は晴天です。\n\n")
 
     def test_applied_correction_updates_original_without_erasing_normalized(self) -> None:
         t = TranscriptStore()
@@ -101,7 +101,7 @@ class NormalizedTranscriptTests(unittest.TestCase):
         row = json.loads(t.to_json())["segments"][0]
         self.assertEqual(row["text"], "訂正後")
         self.assertEqual(row["normalized"], "正規表記")
-        self.assertEqual(t.to_text(), "[00:00:02] spk_1: 正規表記\\n")
+        self.assertEqual(t.to_text(), "[00:00:02] spk_1: 正規表記\n")
 
 
 class LiveRelabelTests(unittest.TestCase):
