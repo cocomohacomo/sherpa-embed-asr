@@ -30,6 +30,25 @@ class InputBoundaryReproductionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "truncated PCM frame"):
                     read_wav(path)
 
+    def test_riff_declared_extent_overflow_is_rejected(self) -> None:
+        payload = (
+            b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVE"
+            + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16)
+            + b"data" + struct.pack("<I", 2) + b"\\x01\\x00"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "oversized-riff.wav"
+            path.write_bytes(payload)
+            with self.assertRaisesRegex(ValueError, "truncated PCM frame"):
+                read_wav(path)
+
+    def test_short_wav_header_is_rejected_before_wave_parser(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "short.wav"
+            path.write_bytes(b"RIFF\x04\x00\x00")
+            with self.assertRaisesRegex(ValueError, "truncated WAV header"):
+                read_wav(path)
+
     def test_one_shot_audio_rejects_zero_sample_rate(self) -> None:
         with self.assertRaisesRegex(ValueError, "invalid sample_rate"):
             load_audio([0.0], sample_rate=0)
