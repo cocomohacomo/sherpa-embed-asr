@@ -18,7 +18,7 @@ class InputBoundaryReproductionTests(unittest.TestCase):
     def test_truncated_wav_frame_is_rejected(self) -> None:
         # Header declares two mono int16 frames (4 bytes); test both a partial
         # frame and a missing complete frame.
-        for body in (b"\\x01\\x00\\x02", b"\\x01\\x00"):
+        for body in (b"\x01\x00\x02", b"\x01\x00"):
             payload = (
                 b"RIFF" + struct.pack("<I", 40) + b"WAVE"
                 + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16)
@@ -34,7 +34,7 @@ class InputBoundaryReproductionTests(unittest.TestCase):
         payload = (
             b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVE"
             + b"fmt " + struct.pack("<IHHIIHH", 16, 1, 1, 16000, 32000, 2, 16)
-            + b"data" + struct.pack("<I", 2) + b"\\x01\\x00"
+            + b"data" + struct.pack("<I", 2) + b"\x01\x00"
         )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "oversized-riff.wav"
