@@ -156,7 +156,7 @@ class SplitSegmentBoundaryTest(unittest.TestCase):
 
         class Harness(JobStagesMixin):
             def __init__(self) -> None:
-                self.config = SimpleNamespace(sample_rate=16000, asr_split_shift_sec=0.1)
+                self.config = SimpleNamespace(sample_rate=16000, asr_split_shift_sec=0.125)
 
             def _run_asr_detail(self, _audio):  # noqa: ANN001, ANN202
                 raise AssertionError("timestamped split must not re-decode pieces")
@@ -167,7 +167,7 @@ class SplitSegmentBoundaryTest(unittest.TestCase):
             _JobPiece(0, 16000, 0, 16000, "spk_0", (), 2),
             _JobPiece(16000, 32000, 16000, 32000, "spk_1", (), 2),
         ]
-        Harness()._split_segment(job, "あい", 1.0, [0.8999, 0.90])
+        Harness()._split_segment(job, "あい", 1.0, [0.8749, 0.875])
         self.assertEqual([p.text for p in job.pieces], ["あ", "い"])
 
 
