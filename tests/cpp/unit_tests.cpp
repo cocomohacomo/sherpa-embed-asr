@@ -302,6 +302,21 @@ static void TestArchiveDecodeHostileNamesAndAtomicity() {
   CHECK(out.size() == 1 && out[0].name == "ok" && out[0].data == "data");
   CHECK(DecodeArchive(kSettingsMagic, make({}), &out, &err));
   CHECK(out.empty());
+
+  /* Canonical v1 byte fixture: magic | version | count | name | u64 payload length | payload. */
+  std::string golden = "SEASET01";
+  put32(&golden, 1); put32(&golden, 1);
+  put16(&golden, 1); golden += "a";
+  put64(&golden, 1); golden += "b";
+  std::string encoded, encode_err;
+  CHECK(EncodeArchive(kSettingsMagic, {{"a", "b"}}, &encoded, &encode_err));
+  CHECK(encoded == golden);
+  CHECK(DecodeArchive(kSettingsMagic, golden, &out, &err));
+  CHECK(out.size() == 1 && out[0].name == "a" && out[0].data == "b");
+
+  std::string unknown_version = golden;
+  unknown_version[8] = 2;
+  rejected_without_mutation(unknown_version);
 }
 
 static void TestSealedArchive() {
