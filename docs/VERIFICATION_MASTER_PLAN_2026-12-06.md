@@ -4,7 +4,7 @@
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
 - 検証対象コード HEAD: `35179e6d0a394befac60bd1b8a2032d89f827a11` (Stage 7 split edge matrix + transcript late-event isolation tests; not run)
-- 直近台帳更新 HEAD: `be7508c59280a25f50e07ace7c738468b45e16ad`
+- 直近台帳更新 HEAD: `b25f78ba2c8e11fd73f4b7168adbc6c3cac7e282`
 - 台帳更新 HEAD: `5143fc0f3fe8627c4c8e75fffb5dabb460c180a9` (model-free export parity検証結果を記録した台帳commit)
 - 台帳更新 HEAD: `0e2be143111caad31b8573a8d1b84396555833db` (直近のStage 8検証記録commit)
 - 台帳更新 HEAD: `f23996ba04818ae2d815493f57366fa5289116b0` (今回の検証結果を反映する前の台帳HEAD)
@@ -848,3 +848,16 @@ job payloadを確認したところ、3 workflowとも開始・終了が約1～2
 - S7-07: NOT RUN。大量segmentのJSON/SRT/VTT/TXT生成時間とpeak RSSは未測定。
 - 次は、CI jobが実際にstep開始する状態の復旧・再実行を優先し、その後にlarge transcript measurementへ進む。Archive hostile input / restore atomicityも未完。
 - Gate A–EはCLOSED。main merge / PR作成なし。
+
+
+#### 台帳更新commit `b25f78b` で起動したCIの再確認
+
+| Workflow | Run | Job | 結果 | 実行証跡 |
+|---|---:|---|---|---|
+| verification-stage4-6 | [#127](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47647210517) | fault-injection | **BLOCKED** | job steps=[] |
+| smoke | [#733](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47647210295) | cmake-abi-shell | **BLOCKED** | job steps=[] |
+| Windows input boundary | [#56](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47647210266) | windows-x64 | **BLOCKED** | job steps=[] |
+
+- 台帳commitに対する3 workflowはrun recordとjob recordまでは取得できたが、job stepsは全件空。job logs endpointはBlobNotFoundで取得できず、checkout / build / CTest / Python testsの実行を確認できない。
+- workflow conclusionはfailure。runner_idは今回のjob resultから取得できていないため、runner_id=0とは断定しない。コードFAILの根拠もないため、環境・実行証跡取得BLOCKED / test NOT RUNを維持。
+- 最新コードHEAD `35179e6` と台帳更新HEAD `b25f78b` の区別を維持し、台帳更新によるworkflow結果をコードテストPASSとして扱わない。
