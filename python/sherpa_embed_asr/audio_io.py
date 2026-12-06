@@ -13,6 +13,7 @@ instead of their own copies.
 
 from __future__ import annotations
 
+import struct
 import wave
 from pathlib import Path
 from typing import Optional
@@ -60,11 +61,11 @@ def read_wav(path: str | Path) -> tuple[np.ndarray, int]:
             f"{path}: truncated PCM frame data ({len(raw)} bytes; "
             f"expected {expected_bytes} bytes for {frames} frames)"
         )
-    if sw == 1:  # unsigned 8-bit
+    if sw == 1:
         pcm = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
     elif sw == 2:
         pcm = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
-    elif sw == 3:  # little-endian 24-bit: sign-extend into int32
+    elif sw == 3:
         b = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 3).astype(np.int32)
         v = b[:, 0] | (b[:, 1] << 8) | (b[:, 2] << 16)
         v = np.where(v >= 1 << 23, v - (1 << 24), v)
@@ -123,7 +124,7 @@ def decode_audio(source: "str | Path | bytes") -> tuple[np.ndarray, int, str]:
                                        ctypes.byref(ch), ctypes.byref(sr), fmt, len(fmt), err, len(err))
     if rc != 0:
         text = err.value.decode("utf-8", "replace")
-        if rc == -5:  # ASR_ERR_NOT_FOUND
+        if rc == -5:
             raise FileNotFoundError(text)
         raise AudioDecodeError(text, rc, lib.asr_error_name(rc).decode("ascii"))
     data = _owned_samples(lib, out, int(frames.value) * int(ch.value))
@@ -208,7 +209,7 @@ def resample_linear(pcm: np.ndarray, src_sr: int, dst_sr: int, *, grid: str = "t
         return np.interp(x_new, x_old, x).astype(np.float32)
     if grid != "time":
         raise ValueError(f"unknown resample grid {grid!r}")
-    x = np.asarray(x, dtype=np.float32).reshape(-1)
+    x = np.asarray(pcm, dtype=np.float32).reshape(-1)
     if src_sr == dst_sr or x.size == 0:
         return x
     duration = x.size / float(src_sr)
@@ -234,7 +235,7 @@ class Resampler:
         self._delay = 0
         self._flushed = False
         if self.src_rate > self.dst_rate:
-            fc = 0.45 * self.dst_rate / self.src_rate  # cycles per input sample
+            fc = 0.45 * self.dst_rate / self.src_rate
             n = 2 * int(np.ceil(4.0 / fc)) + 1
             k = np.arange(n) - (n - 1) / 2.0
             h = 2.0 * fc * np.sinc(2.0 * fc * k) * np.hamming(n)
@@ -256,9 +257,6 @@ class Resampler:
             x = np.convolve(buf, self._h, mode="valid").astype(np.float32)
         data = np.concatenate([self._last, x])
         last = data.size - 1
-        # The symmetric FIR is causal in the streaming buffer. Read d samples
-        # ahead to compensate its group delay; flush() supplies the final d
-        # zero samples so the stream still returns its complete time interval.
         available = last - self._delay
         ts = (np.arange(self._pos, available + 1e-9, self._step)
               if self._pos <= available else np.zeros(0))
@@ -279,8 +277,6 @@ class Resampler:
         self._flushed = True
         if self._delay <= 0:
             return np.zeros(0, dtype=np.float32)
-        # __call__ rejects post-flush input, so process the padding before
-        # setting the terminal flag.
         self._flushed = False
         try:
             return self(np.zeros(self._delay, dtype=np.float32))
@@ -302,7 +298,7 @@ def write_wav(path: str | Path, audio: np.ndarray, sample_rate: int = SAMPLE_RAT
     runs; the default keeps this function's earlier ``x * 32767`` truncation.
     Missing parent folders are created."""
     pcm = np.asarray(audio)
-    if exact or pcm.dtype != np.float64:  # plain float64 is scaled as given (as the fixture scripts did)
+    if exact or pcm.dtype != np.float64:
         pcm = pcm.astype(np.float32, copy=False)
     channels = 1 if pcm.ndim == 1 else int(pcm.shape[1])
     if exact:
