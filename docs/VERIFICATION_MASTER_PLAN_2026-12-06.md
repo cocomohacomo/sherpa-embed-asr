@@ -3,8 +3,8 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `1e2b71af4fa500028da929343f7af57ba4f2c892` (Windows atomic replace retry refactor + persistent-failure regression test)
-- 台帳更新 HEAD: `bb80f153c864badbb2e2f56320c5053b015323a3` (本更新コミットは履歴末尾に追記)
+- 検証対象コード HEAD: `f1b986a2a4198c6573e7217c205b8bd9807b9b08` (Stage 7 transcript normalized/export parity refactor; CI runner outage)
+- 台帳更新 HEAD: `1c536643b6b07ad1685ce2cb2097268645a1e5ff` (この後のコード変更・台帳更新は実行履歴末尾を参照)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
@@ -90,7 +90,7 @@ run #655 のPython test失敗は以下の2件:
 | 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #83のStage 4/5 fault injection 8 tests成功。全機能の保証ではない |
 | 5 | ASR decode / finalization queue / sanitizer・競合 | PASS (CI 対象範囲) | run #83のStage 4/5 fault injection 8 tests成功。全thread/process条件・長時間soakは未完 |
 | 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | run #75でnative multi-process test 20/20成功。2 writer lost-updateシナリオ確認済み。migration/encryption/lock timeout等は未完 |
-| 7 | Text processing / transcript / export | NOT RUN | 正規化・チャンク境界・時刻・話者・出力整合性の統合テストが必要 |
+| 7 | Text processing / transcript / export | PARTIAL (実装修正・テスト追加、未実行) | Python/native normalized semantics mismatchを発見。修正と回帰テストを追加したが、runner未割当でCI未実行。native parity・chunk merge/split・export全形式は未完 |
 | 8 | Session archive / persistence / restore | PARTIAL | Stage 4/5 fault injection 内の一部 archive/session 検査は成功。復元原子性・長期互換性は未完 |
 | 9 | Evaluation / diagnostics / performance gates | PARTIAL | run #49でqueue benchmark測定済み。ASR全体RTF、重複推論、実機性能は未完 |
 
@@ -453,3 +453,61 @@ Windows #6/#7で観測した失敗は `WritePrivateFileAtomic()` の `MoveFileEx
 5. Stage 6のthreaded writers、lock timeout、migration crash/restart、encrypted torn-writeを検証。
 6. Stage 7/8 transcript/export round-trip、archive hostile input、restore atomicityを実行。
 7. Stage 9のモデル付きASR RTF、duplicate inference、peak RSS、target Windows PC測定を実施。
+
+
+### 2026-12-06 / Stage 7 transcript normalized/export parity audit / code HEAD f1b986a
+
+#### 現在CIの再確認
+
+| Workflow | Run | 結果 | 証跡 |
+|---|---:|---|---|
+| smoke | [#699](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47619650484) | **RUNNER未割当** | job runner_id=0、steps=[]、約2秒で終了 |
+| Windows input boundary | [#22](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47619650485) | **RUNNER未割当** | job runner_id=0、steps=[]。Windowsテスト未実行 |
+| Stage 4–6 | [#93](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47619650486) | **RUNNER未割当** | job runner_id=0、steps=[]。fault injection未実行 |
+
+この挙動は直前の1c53664 / bb80f15 / 1e2b71aから継続している。workflowがfailureという事実は記録するが、runnerが一つも割り当てられずstepが空のため、ソースコードのFAILとは判定しない。HEAD f1b986aの変更もCI未検証。直近のPASS証跡は別HEAD a36a42aに限定される。
+
+#### Stage 7で確認した不整合
+
+| 項目 | Python旧実装 | Native C++ | 判定 |
+|---|---|---|---|
+| normalized event | segment.textを上書き | segment.normalizedへ保存し、元textを保持 | **意味的不一致** |
+| JSON export | 元text/normalizedの区別を保持できない | textとnormalizedを別fieldで出力 | **データ欠落** |
+| empty normalized body | 空textをイベント段階で破棄 | has_normalized=trueかつ空文字として保持し、SRT/VTT/TXTから非表示 | **出力不一致** |
+| SRT cue index | segmentの通し番号 | 表示対象segmentのみ連番 | **cue番号ずれの可能性** |
+
+根拠コード:
+- python/sherpa_embed_asr/transcript.py
+- src/transcript.cpp (SetNormalized, Shown, Json, Cues, Text)
+- include/sherpa_embed_asr/transcript.hpp
+
+#### 実施した修正・テスト追加
+
+- ba56142: Python TranscriptSegmentRecordにnormalizedを追加。元textと分離し、normalized eventは専用fieldへ保存、correction eventはnative同様に元textを更新。
+- 7b17bbe: 空文字normalized eventも有効値として受理。
+- 876cb52: _shown()で表示テキストを統一し、空normalized segmentをSRT/VTT/TXTから除外。SRT cue番号は実際に出力するcueだけで採番。
+- f1b986a: NormalizedTranscriptTestsを追加。空normalized、非空normalized、JSONでの原文保持、SRT/VTT/TXTの表示、correctionとnormalizedの共存を検証する。
+- TranscriptSegmentRecord.normalizedは既存のpositional constructorの引数順を壊さないよう末尾fieldに配置。
+
+**重要:** テストは追加したが、CI runner未割当のため実行結果は未取得。現時点では修正の実行PASSを宣言しない。NativeExportParityTestsはモデル・native ASRが存在しない環境ではskipされるため、skipをStage 7 PASS扱いにしない。
+
+#### Stage 7 status
+
+- S7-01 punctuation / normalization / correction: PARTIAL。normalized/correctionイベントの保存意味を修正、回帰テスト追加。実行未確認。
+- S7-02 chunk merge / split: NOT RUN。
+- S7-03 speaker label / timestamp保持: PARTIAL。既存export testあり。Native/Python全経路の実行再確認待ち。
+- S7-04 finalize後transcript不変性: NOT RUN。
+- S7-05 JSON/SRT/VTT/TXT encoding・改行・escaping: PARTIAL。既存形式テスト + normalized境界テストを追加、未実行。
+- S7-06 dictionary / hotword / homophone: PARTIAL。別suiteに一部テストあり、Stage 7統合として未完。
+- S7-07 large transcript memory/time: NOT RUN。
+
+#### 次検証（Stage 7から継続）
+
+1. Runner割当回復後、HEAD f1b986aでLinux smokeを実行し、python/tests/test_phase19_transcript.pyを含む全suiteを確認。
+2. C++ unit testsにTranscriptNative::SetNormalized / Export / SaveBytes / LoadBytesの同値性テストを追加し、空normalized・文字列escaping・時刻丸め・話者relabelを検証。
+3. Python/native synthetic event fixtureをモデル依存なしで共通化し、JSON/SRT/VTT/TXTのbyte-for-byte parityを確認。モデル依存parity suiteのskipに依存しない。
+4. correction後にnormalizedが残る場合の表示優先順位を仕様化し、Native/Python双方で一致させる。
+5. chunk merge/split、finalize後immutable、large transcriptを実行してStage 7の個別statusを更新。
+6. Stage 8 hostile archive / restore atomicityへ進むのは、Stage 7 export/serialization契約の基礎検証後とする。
+
+Gate A–Eは引き続きCLOSED。main merge / PR作成は行わない。
