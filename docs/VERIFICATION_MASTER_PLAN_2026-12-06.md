@@ -3,8 +3,8 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `63fa22fc72211a2922a32504a68e013c6738fcf0` (Windows atomic replace bounded retry + diagnostic fix)
-- 台帳更新 HEAD: `0705fe81ce0b5f636f89e899d60f8255b06eb055`
+- 検証対象コード HEAD: `1e2b71af4fa500028da929343f7af57ba4f2c892` (Windows atomic replace retry refactor + persistent-failure regression test)
+- 台帳更新 HEAD: `a36a42abdb312faf68345583db3a09f75532ac8c` (本更新コミットは履歴末尾に追記)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
@@ -87,8 +87,8 @@ run #655 のPython test失敗は以下の2件:
 | 1 | 入力境界 / 音声デコード | PARTIAL | WAV partial/complete-frame truncation、RIFF declared extent、raw int16 odd-byte拒否、fragmented PCM carry、Windows DLL directory handle保持を実装。RIFF declared extent検査を追加。#672で4 errors（全件struct未import）を検出し、`673e5b7`でimport修正。#674再実行中。実Windows loader/codec全境界は未検証。Windows x64 workflow #3が実行中 |
 | 2 | Resampler / 時間軸 | PARTIAL | FIR group delay補正・flush tail・irregular chunk parity・TranscriptStore normalized update、finish時のtail push回帰テストを実装。前回CI範囲のテストPASS。全sample rate長時間drift・native time-axis parityは未検証 |
 | 3 | Transcriber / Python API lifecycle | PARTIAL | invalid rate、finish failure cleanup、close terminal、fragmented PCM carry、不完全末尾拒否、pending byte時のrate変更拒否、空streamのrate変更、finish時resampler tail送出を追加。model-backed native lifecycleと複数thread API利用は未検証 |
-| 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #75のStage 4/5 fault injection 8 tests成功。全機能の保証ではない |
-| 5 | ASR decode / finalization queue / sanitizer・競合 | PASS (CI 対象範囲) | run #75のStage 4/5 fault injection 8 tests成功。全thread/process条件・長時間soakは未完 |
+| 4 | VAD / segmentation / PCM buffer / Queue・Session fault injection | PASS (CI 対象範囲) | run #83のStage 4/5 fault injection 8 tests成功。全機能の保証ではない |
+| 5 | ASR decode / finalization queue / sanitizer・競合 | PASS (CI 対象範囲) | run #83のStage 4/5 fault injection 8 tests成功。全thread/process条件・長時間soakは未完 |
 | 6 | Diarization / speaker identity / VoiceprintDb | PARTIAL | run #75でnative multi-process test 20/20成功。2 writer lost-updateシナリオ確認済み。migration/encryption/lock timeout等は未完 |
 | 7 | Text processing / transcript / export | NOT RUN | 正規化・チャンク境界・時刻・話者・出力整合性の統合テストが必要 |
 | 8 | Session archive / persistence / restore | PARTIAL | Stage 4/5 fault injection 内の一部 archive/session 検査は成功。復元原子性・長期互換性は未完 |
@@ -396,3 +396,60 @@ Linux側ではWAV truncation fixture修正後のsmokeが再度greenとなり、S
 | Stage 4–6 | [#47613164793](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47613164793) | QUEUED | newline-fix後の最終HEADで再実行 |
 
 CIでatomic race testが成功しても、WindowsのDLL/Python境界テストとモデル付き実機性能は別判定とする。修正後runが完了するまでWindows atomic replaceはPASSにしない。
+
+
+### 2026-12-06 / Windows atomic replace CI確定・追加リファクタ / 検証基準 HEAD `a36a42a`、更新コード HEAD `1e2b71a`
+
+#### 既存修正のCI結果確定（HEAD `a36a42abdb312faf68345583db3a09f75532ac8c`）
+
+| Workflow | Run | 結果 | 実測 |
+|---|---:|---|---|
+| Windows x64 | [#12](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47613239586) | **PASS** | MSVC x64 Release build、CTest 1/1（1.72s）、Python input-boundary 7/7、Python audio I/O/eval 12/12 |
+| Linux smoke | [#689](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47613239691) | **PASS** | CMake ABI shell build、C++ tests、Python suite 400 tests / 105 skipped、offline CER gate |
+| Stage 4–6 | [#83](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47613239604) | **PASS (限定範囲)** | Fault Injection、Queue benchmark、native core build、VoiceprintDb two-writer multiprocess 20/20 |
+
+Windows #12のC++ testは従来失敗していた `TestAtomicWriteConcurrent` を含めて成功。Python input-boundary 7 testsには実Windowsの `os.add_dll_directory` handle lifetime test、RIFF declared extent overflow、short WAV header、truncated frame、odd-byte PCM拒否を含む。Python audio I/O/eval 12 testsも実行されOK。従って、Windows DLL/Python検証は「未到達」から「このworkflowの対象範囲でPASS」へ更新する。ただしモデル付きnative load、Sherpa実装のDLL依存解決、実音声モデル推論は別途未検証。
+
+Linux smokeは400 tests / 105 skipped。skipはSherpa/モデル/実データ依存のためであり、PASS対象に含めない。Stage 4–6はCIで実行した範囲のみPASSとし、sanitizer・長時間soak・migration/crash recoveryを含む全網羅とは扱わない。
+
+#### 失敗原因・修正の確定内容
+
+Windows #6/#7で観測した失敗は `WritePrivateFileAtomic()` の `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` 段階でのWin32 error 5（`ERROR_ACCESS_DENIED`）。一意なtemp fileは書き込み・flush・close後にreplaceしており、同一destinationへの並列replace競合に対し一時的なreplace拒否を即時失敗にしていたことが直接のコード上の原因。error 5のOS内部要因をACL/handle等まで断定したものではない。
+
+- `f864052`: ACCESS_DENIED / SHARING_VIOLATION / LOCK_VIOLATIONに限る最大8回のbounded retryを導入。
+- `63fa22f`: 診断ログの改行修正。
+- `53d5022`: retry判定を `IsTransientReplaceError()` に分離し、destination pathのwide conversionをretry loop外へ移動。
+- `1e2b71a`: 既存destinationがdirectoryでreplaceできない永続エラーを使い、destinationを保持しtemp fileを残さない回帰テスト `TestAtomicWritePreservesDestinationOnReplaceFailure` を追加。
+
+安全性条件: destinationを先に削除しない、非atomic fallbackを設けない、無制限retryをしない。恒久エラーはbounded retry後に元のWin32 errorで失敗させる。
+
+#### 追加リファクタ後のCI状態（HEAD `1e2b71af4fa500028da929343f7af57ba4f2c892`）
+
+| Workflow | Run | 状態 | 詳細 |
+|---|---:|---|---|
+| Windows x64 | [#14](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47618620421) | **RUNNER未割当で失敗** | job開始・終了時刻が同一秒、runner_id=0、steps=[]。コードテストが実行された証跡なし |
+| Linux smoke | [#691](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47618620388) | **RUNNER未割当で失敗** | 同様にrunner_id=0、steps=[]。コンパイル・テスト未実行 |
+| Stage 4–6 | [#85](https://github.com/cocomohacomo/sherpa-embed-asr/actions/runs/47618620429) | **RUNNER未割当で失敗** | 同様にrunner_id=0、steps=[]。fault injection未実行 |
+
+これら3 runはworkflow jobがrunnerへ割り当てられず、stepが一つも開始されないままfailureとなった。コード起因のテスト失敗とは判定できない。failed jobsの再実行も同じ状態で終了した。従って、`53d5022` / `1e2b71a` の追加リファクタと新規回帰テストは**CI未検証**であり、直前の `a36a42a` のgreen結果を新HEADへ流用しない。Runnerが利用可能になった時点で、Windows・Linux・Stage 4–6の3 workflowをHEAD `1e2b71a` で再実行する。
+
+#### ステージ判定の更新
+
+- Stage 0: PARTIALのまま。Linux/Windows ReleaseのABI shell buildは通過したが、Debug/Release全matrix、Sherpa有効構成、配布物監査の全条件は未完。
+- Stage 1: PARTIALのまま。Windows input-boundary 7 testsはPASSしたが、全codec/channel/rate/RIFF variants、実モデルDLL loadは未完。
+- Stage 4/5: PASS（CI対象範囲）を維持。sanitizerとsoakは未実施。
+- Stage 6: PARTIALのまま。Linux multi-process two-writer 20/20のみ確認。Windows lock/migration/encryption crash条件は未完。
+- Stage 7: NOT RUN。
+- Stage 8: PARTIAL。archive hostile inputの一部のみ。restore crash recovery/compatibilityは未完。
+- Stage 9: PARTIAL。queue単体計測のみ。モデル付きASR RTF、duplicate inference、target Windows実機は未完。
+- Gate A～E: すべてCLOSED。main merge / PR作成は行わない。
+
+#### 次の作業順
+
+1. Runner未割当状態が解消した後、HEAD `1e2b71a` のWindows/Linux/Stage 4–6 CIを再実行し、新規永続エラー回帰テストを含めてPASSを確認。
+2. Windows atomic writeを複数writer・複数process条件へ拡張し、成功率・retry回数・失敗時のdestination/temp invariantsを記録。
+3. Stage 1のRIFF/RF64/W64、JUNK/LIST、odd data size、fmt/data順序、全PCM形式を拡張。
+4. Stage 2/3の長時間sample-time drift、rate transition、model-backed lifecycle、複数thread APIを検証。
+5. Stage 6のthreaded writers、lock timeout、migration crash/restart、encrypted torn-writeを検証。
+6. Stage 7/8 transcript/export round-trip、archive hostile input、restore atomicityを実行。
+7. Stage 9のモデル付きASR RTF、duplicate inference、peak RSS、target Windows PC測定を実施。
