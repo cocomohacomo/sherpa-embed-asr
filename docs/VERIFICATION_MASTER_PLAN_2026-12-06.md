@@ -3,14 +3,14 @@
 - 作成日: 2026-12-06
 - 対象リポジトリ: `cocomohacomo/sherpa-embed-asr`
 - 作業ブランチ: `refactor/verification-stage4-6`
-- 検証対象コード HEAD: `10462266a96a30a844f1b5e5c2499ebcd4a6e5a0` (Stage 8 archive hostile-entry + SessionAudio restore range validation; not run)
+- 検証対象コード HEAD: `4a62dfcb3f069545711af6be1f3cf8cc376ce2d6` (Stage 8 archive v1 golden/version + atomic replace failure tests; not run)
 - 台帳更新 HEAD: `5143fc0f3fe8627c4c8e75fffb5dabb460c180a9` (model-free export parity検証結果を記録した台帳commit)
 - 台帳更新 HEAD: `0e2be143111caad31b8573a8d1b84396555833db` (直近のStage 8検証記録commit)
 - 台帳更新 HEAD: `f23996ba04818ae2d815493f57366fa5289116b0` (今回の検証結果を反映する前の台帳HEAD)
 - 台帳更新前 blob: `c6787144cc3c1cb836e293ba2737338a488c77ce`
 - 基準ブランチ: `main` (`32a70e5159d187fe3f30bd80ac2e0b53b51c3d19`)
 - 状態: **検証継続中。main へのマージおよび PR 作成は未実施。**
-- 直近コード変更: `10462266a96a30a844f1b5e5c2499ebcd4a6e5a0` (SessionAudio range overflow validation + regression tests)
+- 直近コード変更: `4a62dfcb3f069545711af6be1f3cf8cc376ce2d6` (archive v1 golden, unknown version, atomic replace failure cleanup tests)
 
 この文書は、段階別レビューと再現テストの要求を一元管理する実行台帳である。テストコードの存在、CI ステップの成功、実機での再現確認を混同しない。実行結果は証跡を伴って更新する。
 
@@ -983,3 +983,41 @@ job payloadを確認したところ、3 workflowとも開始・終了が約1～2
   3. Add fault-injectable WritePrivateFileAtomic tests for write/fsync/rename failures and verify old destination + temp cleanup.
   4. Return to Stage 7 large transcript generation-time / peak RSS benchmark.
   5. Re-run CI when job steps begin executing. Gate A–E CLOSED; no main merge / PR.
+
+
+### 2026-12-06 / Stage 8 archive compatibility + atomic replace failure tests / code HEAD `4a62dfc`
+
+#### 追加した検証
+
+- `TestArchiveDecodeHostileNamesAndAtomicity` にArchive v1 canonical byte fixtureを追加:
+  - `SEASET01 | version=1 | count=1 | name="a" | payload_len=1 | payload="b"`
+  - `EncodeArchive` の出力がfixtureとbyte-for-byte一致すること
+  - fixtureを `DecodeArchive` するとentry name/dataが一致すること
+  - version=2を拒否し、呼出側sentinel entriesを維持すること
+- `TestAtomicFileReplaceFailurePreservesDestination` を追加:
+  - destination pathに既存directory + sentinel fileを作成
+  - `WritePrivateFileAtomic` のreplaceを失敗させる
+  - 既存directoryとsentinel内容が維持されること
+  - destinationと同じprefixのtemporary fileが残らないこと
+- Stage 8はこれでdecoder hostile inputs / v1 byte compatibility / unknown version / output atomicity / replace failure cleanupのmodel-free testを持つ。全て未実行。
+
+#### CI確認
+
+- 最新コードHEAD `4a62dfc` の `fetch_commit_workflow_runs(event=push)` はrunを返さず、combined statusも空。従って最新HEADに対するCI実行証跡は現在取得できていない。
+- 直前コードHEAD `1046226` のsmoke #740 / Stage 4–6 #134 / Windows #63は全job steps=[]でBLOCKED。これらを最新HEAD `4a62dfc` のrun結果として扱わない。
+- 最新HEADのC++ build / CTestは **NOT RUN / 未確認**。
+
+#### Atomicity / durabilityの未完項目
+
+- `WritePrivateFileAtomic` のrename failure時に既存destinationを維持し、temp cleanupするテストを追加した。
+- write途中失敗 / fsync失敗 / close失敗の注入はまだできていない。
+- POSIX directory fsyncが無いため、電源断時のrename metadata durabilityは未保証。Windowsのwrite-through replacementとは別に評価する。
+- `Engine::ImportSession` のlate settings apply失敗時に全componentをrollbackできるかは未解決。候補リスクとして保持し、再現なしに確定不具合とは扱わない。
+
+#### 次の検証開始
+
+1. Session importのlate apply failureを再現可能にするため、test seam / dependency injectionを最小範囲で設計する。実装にfailpointを常設する場合はproduction APIに露出させず、test-only buildに限定する。
+2. 先に `ApplySettings(..., true)` の各操作の失敗条件を棚卸しし、preflight pass後に失敗可能な操作を分類する。
+3. `WritePrivateFileAtomic` にtest-only fault seamを設け、write/fsync/close/renameの各失敗で既存destinationとtemp cleanupを検証。
+4. その後Stage 7 large transcript benchmarkへ戻る。
+5. Gate A–E CLOSED、main merge / PR作成なし。
