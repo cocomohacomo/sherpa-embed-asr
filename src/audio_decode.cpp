@@ -114,8 +114,12 @@ bool DecodeWav(const void* d, size_t n, DecodedAudio* out, std::string* err) {
     case drwav_container_aiff: out->format = "AIFF"; break;
     default: out->format = "WAV";
   }
+  if (out->channels <= 0) {
+    drwav_uninit(&w);
+    return Fail(err, "WAV: no channels", ASR_ERR_FORMAT);
+  }
   std::vector<float> buf(kChunk * std::max<uint32_t>(1, w.channels));
-  bool ok = out->channels > 0;
+  bool ok = true;
   ReserveFrames(out, w.totalPCMFrameCount, n);
   while (ok) {
     const drwav_uint64 got = drwav_read_pcm_frames_f32(&w, kChunk, buf.data());
@@ -126,6 +130,7 @@ bool DecodeWav(const void* d, size_t n, DecodedAudio* out, std::string* err) {
   const uint64_t declared = w.totalPCMFrameCount;
   const uint64_t pos = w.dataChunkDataPos;
   const bool riff = w.container == drwav_container_riff || w.container == drwav_container_rifx;
+  const bool be = w.container == drwav_container_rifx;
   drwav_uninit(&w);
   if (!ok) return Fail(err, "audio too long", ASR_ERR_FORMAT);
   /* fewer frames than dr_wav set out to read */
@@ -138,10 +143,9 @@ bool DecodeWav(const void* d, size_t n, DecodedAudio* out, std::string* err) {
   if (riff && pos >= 8 && pos <= n) {
     const unsigned char* h = static_cast<const unsigned char*>(d) + pos - 8;
     if (std::memcmp(h, "data", 4) == 0) {
-      const bool be = w.container == drwav_container_rifx;
       const uint32_t size = be ? (uint32_t(h[4]) << 24 | uint32_t(h[5]) << 16 | uint32_t(h[6]) << 8 | h[7])
                                : (uint32_t(h[7]) << 24 | uint32_t(h[6]) << 16 | uint32_t(h[5]) << 8 | h[4]);
-      if (size != 0 && size != 0xFFFFFFFFu && pos + size > n)
+      if (size != 0 && size != 0xFFFFFFFFu && size > n - pos) /* no overflow: pos <= n */
         return Fail(err, "truncated WAV: the data chunk runs past the end of the file", ASR_ERR_FORMAT);
     }
   }
@@ -230,7 +234,11 @@ bool DecodeCaf(const unsigned char* p, size_t n, DecodedAudio* out, std::string*
     const int64_t size = static_cast<int64_t>(Be(t + 4, 8));
     at += 12;
     const size_t left = n - at;
-    const size_t len = size < 0 || static_cast<uint64_t>(size) > left ? left : static_cast<size_t>(size);
+    /* -1: the (last) data chunk runs to the end of the file; any other size
+     * past the end is a cut-off file */
+    if (size >= 0 && static_cast<uint64_t>(size) > left)
+      return Fail(err, "truncated CAF: a chunk runs past the end of the file", ASR_ERR_FORMAT);
+    const size_t len = size < 0 ? left : static_cast<size_t>(size);
     if (std::memcmp(t, "desc", 4) == 0 && len >= 32) {
       const uint64_t r = Be(p + at, 8);
       std::memcpy(&rate, &r, 8);
@@ -259,9 +267,10 @@ bool DecodeCaf(const unsigned char* p, size_t n, DecodedAudio* out, std::string*
   out->channels = static_cast<int32_t>(ch);
   out->sample_rate = static_cast<int32_t>(std::lround(rate));
   out->format = "CAF";
+  if (data_n % bpp != 0) return Fail(err, "truncated CAF: the audio data ends inside a frame", ASR_ERR_FORMAT);
   const size_t count = data_n / bytes;
   if (count > kMaxSamples) return Fail(err, "audio too long", ASR_ERR_FORMAT);
-  out->samples.resize(count - count % ch);
+  out->samples.resize(count);
   for (size_t i = 0; i < out->samples.size(); ++i) {
     const unsigned char* s = data + i * bytes;
     uint64_t u = 0;
@@ -362,23 +371,44 @@ bool DecodeWithMediaFoundation(const std::string& path, DecodedAudio* out, std::
           why = "decoding failed" + Hr(hr);
           break;
         }
-        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
-        if (!sample.p) continue;
+        const bool eos = (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0;
+        if (!sample.p) { /* a stream tick / gap event carries no audio */
+          if (eos) break;
+          continue;
+        }
+        /* a sample that cannot be read fails the file: it is never skipped */
         ComPtr<IMFMediaBuffer> buf;
-        if (FAILED(sample->ConvertToContiguousBuffer(&buf))) continue;
+        hr = sample->ConvertToContiguousBuffer(&buf);
+        if (FAILED(hr)) {
+          ok = false;
+          why = "cannot read a decoded sample" + Hr(hr);
+          break;
+        }
         BYTE* data = nullptr;
         DWORD len = 0;
-        if (SUCCEEDED(buf->Lock(&data, nullptr, &len))) {
-          const size_t n = len / sizeof(float);
-          if (out->samples.size() + n > kMaxSamples) {
-            ok = false;
-            why = "audio too long";
-          } else {
-            const float* f = reinterpret_cast<const float*>(data);
-            out->samples.append(f, n);
-          }
-          buf->Unlock();
+        hr = buf->Lock(&data, nullptr, &len);
+        if (FAILED(hr)) {
+          ok = false;
+          why = "cannot lock a decoded sample" + Hr(hr);
+          break;
         }
+        const size_t frame_bytes = sizeof(float) * static_cast<size_t>(ch);
+        const size_t n = len / sizeof(float);
+        if (len % frame_bytes != 0) {
+          ok = false;
+          why = "decoded sample is not whole frames";
+        } else if (out->samples.size() + n > kMaxSamples) {
+          ok = false;
+          why = "audio too long";
+        } else {
+          out->samples.append(reinterpret_cast<const float*>(data), n);
+        }
+        hr = buf->Unlock();
+        if (ok && FAILED(hr)) {
+          ok = false;
+          why = "cannot unlock a decoded sample" + Hr(hr);
+        }
+        if (!ok || eos) break; /* the last sample can come with the end flag */
       }
       if (!ok && why.empty()) why = "no audio";
     }

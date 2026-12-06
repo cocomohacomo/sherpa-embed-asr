@@ -271,6 +271,7 @@ void Engine::MaybeSentenceCommit(ChannelState& ch, int64_t end) {
                        },
                        &best_lo, &best_hi))
     return;
+  if (!ch.ring.Holds(best_lo, best_hi)) return; /* the frame index below is an offset from best_lo */
   const std::vector<float> seg = ch.ring.Slice(best_lo, best_hi);
   const int32_t frame = static_cast<int32_t>(0.02 * sr);
   const int32_t kmin = LowestEnergyFrame(seg, frame);
@@ -412,7 +413,9 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
     if (due) {
       size_t n = 0;
       const float* pcm = ch.ring.View(ch.buffer_start, end, &n); /* no copy: decoded before the next push */
-      DecodePartial(ch, pcm, n, ch.partial_t0, end / sr, ch.buffer_start);
+      /* the char times are offsets from where the audio starts: when the ring
+       * no longer holds the buffer start, that is the ring's start */
+      DecodePartial(ch, pcm, n, ch.partial_t0, end / sr, std::max(ch.buffer_start, ch.ring.Start()));
       ch.partial_clock = std::chrono::steady_clock::now(); /* after the decode */
       ch.last_partial_sample = end;
       ch.last_partial_start = ch.buffer_start;
