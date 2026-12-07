@@ -198,6 +198,13 @@ class StreamingSession:
         chunk = np.asarray(pcm, dtype=np.float32).reshape(-1)
         if chunk.size == 0:
             return PushResult.QUEUED
+        try:
+            where = self._buf.push(chunk)
+        except RuntimeError:
+            # stop()/abort() closed the buffer while the worker is still
+            # draining: called from an audio callback, never raise. Not
+            # recorded either: the recording holds what the ASR was given.
+            return PushResult.FAILED
         if self._recorder is not None:
             try:
                 self._recorder.write(chunk)
@@ -206,12 +213,6 @@ class StreamingSession:
                 self._emit_safe(
                     {"type": "metrics", "text": "record_failed", "warning": str(exc)}
                 )
-        try:
-            where = self._buf.push(chunk)
-        except RuntimeError:
-            # stop()/abort() closed the buffer while the worker is still
-            # draining: called from an audio callback, never raise.
-            return PushResult.FAILED
         if where == "memory":
             return PushResult.QUEUED
         if where == "spilled":

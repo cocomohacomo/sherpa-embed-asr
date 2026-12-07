@@ -125,7 +125,7 @@ bool SessionAudio::WriteWav(const std::string& path, std::string* err) const {
     std::lock_guard<std::mutex> lock(mu_);
     int64_t total = 0;
     for (const auto& s : spans_) total = std::max(total, s.start + static_cast<int64_t>(s.pcm.size()));
-    if (total * 2 > 0xffffffffll - 64) {
+    if (total > (0xffffffffll - 64) / 2) { /* no multiply: no overflow */
       if (err) *err = "audio: too long for one WAV file";
       return false;
     }

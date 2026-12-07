@@ -393,6 +393,9 @@ class Transcriber:
                 and (self._samples or self._pcm_byte_remainder)
                 and self._resampler.src_rate != rate):
             raise ValueError(f"sample_rate changed within a stream ({self._resampler.src_rate} -> {rate})")
+        checked = None
+        if not self._active and not isinstance(samples, (bytes, bytearray, memoryview)):
+            checked = to_float32(samples)  # bad input raises before a stream begins
         if not self._active:
             self._begin()
         if self._resampler is None or self._resampler.src_rate != rate:
@@ -407,7 +410,7 @@ class Transcriber:
         else:
             if self._pcm_byte_remainder:
                 raise ValueError("cannot mix array PCM while an incomplete int16 byte is pending")
-            pcm = to_float32(samples)
+            pcm = checked if checked is not None else to_float32(samples)
         if pcm.size:
             self._push(self._resampler(pcm))
         return self.poll()

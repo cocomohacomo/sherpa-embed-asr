@@ -42,8 +42,11 @@ class SpillBuffer:
         # Disk parts: [path, write_pos, read_pos] (positions in samples).
         self._parts: collections.deque[list] = collections.deque()
         self._disk_samples = 0
-        # Silence markers queued behind disk data (FIFO preserved).
-        self._pending_gaps: collections.deque[np.ndarray] = collections.deque()
+        # One FIFO of segments in push order: ["m", array] (RAM),
+        # ["d", n] (n samples in the disk parts) and ["g", n] (n samples of
+        # silence for audio that could not be kept: a count, no array).
+        self._order: collections.deque[list] = collections.deque()
+        self._gap_samples = 0
         self._cond = threading.Condition()
         self._closed = False
         self._tmpdir: Optional[tempfile.TemporaryDirectory] = None
@@ -55,7 +58,7 @@ class SpillBuffer:
     @property
     def backlog_samples(self) -> int:
         with self._cond:
-            return self._mem_samples + self._disk_samples + sum(g.size for g in self._pending_gaps)
+            return self._mem_samples + self._disk_samples + self._gap_samples
 
     @property
     def disk_samples(self) -> int:
@@ -72,19 +75,17 @@ class SpillBuffer:
             if not self._parts and self._mem_samples + chunk.size <= self.max_memory:
                 self._mem.append(chunk)
                 self._mem_samples += chunk.size
+                self._append("m", chunk)
                 where = "memory"
             elif self._disk_samples + chunk.size <= self.max_spill and self._write_disk(chunk):
+                self._append("d", chunk.size)
                 where = "spilled"
             else:
-                # Last resort (disk full / unwritable / over max_spill):
-                # an equal-length silence placeholder keeps the timeline.
-                # Held in RAM as a count-only marker, never on disk.
-                gap = np.zeros(chunk.size, dtype=np.float32)
-                if self._parts:
-                    self._pending_gaps.append(gap)
-                else:
-                    self._mem.append(gap)
-                    self._mem_samples += gap.size
+                # Last resort (disk full / unwritable / over max_spill): an
+                # equal-length silence keeps the timeline. Only its length is
+                # held; pop() hands it out as zeros, at most 1 s at a time.
+                self._gap_samples += chunk.size
+                self._append("g", chunk.size)
                 self.lost_samples += chunk.size
                 where = "lost"
             self._cond.notify()
@@ -95,14 +96,22 @@ class SpillBuffer:
         with self._cond:
             if not self._wait_data(timeout):
                 return None
-            if self._mem:
+            seg = self._order[0]
+            if seg[0] == "m":
+                self._order.popleft()
                 chunk = self._mem.popleft()
                 self._mem_samples -= chunk.size
                 return chunk
-            if self._disk_samples:
-                return self._read_disk(min(self._disk_samples, 16000))
-            if self._pending_gaps:
-                return self._pending_gaps.popleft()
+            take = min(seg[1], 16000)
+            if seg[0] == "d":
+                chunk = self._read_disk(take)
+            else:
+                chunk = np.zeros(take, dtype=np.float32)
+                self._gap_samples -= take
+            seg[1] -= take
+            if seg[1] == 0:
+                self._order.popleft()
+            return chunk
             return None
 
     def close(self) -> None:
@@ -121,14 +130,15 @@ class SpillBuffer:
             self._disk_samples = 0
             self._mem.clear()
             self._mem_samples = 0
-            self._pending_gaps.clear()
+            self._order.clear()
+            self._gap_samples = 0
         if self._tmpdir is not None:
             self._tmpdir.cleanup()
             self._tmpdir = None
 
     # ------------------------------------------------------------------
     def _has_data(self) -> bool:
-        return bool(self._mem or self._disk_samples or self._pending_gaps)
+        return bool(self._order)
 
     def _wait_data(self, timeout: Optional[float]) -> bool:
         if self._has_data():
@@ -146,7 +156,19 @@ class SpillBuffer:
             self._tmpdir = tempfile.TemporaryDirectory(prefix="sherpa-embed-asr-spill-")
         return Path(self._tmpdir.name)
 
+    def _append(self, kind: str, item) -> None:  # noqa: ANN001
+        if kind != "m" and self._order and self._order[-1][0] == kind:
+            self._order[-1][1] += item
+        else:
+            self._order.append([kind, item])
+
     def _write_disk(self, chunk: np.ndarray) -> bool:
+        """All of ``chunk`` or nothing: on a failure the parts and counters
+        are as before (bytes past a part's write position are never read
+        and the next write overwrites them)."""
+        n_parts = len(self._parts)
+        last_pos = self._parts[-1][1] if self._parts else 0
+        written = 0
         try:
             data = chunk
             while data.size:
@@ -157,35 +179,59 @@ class SpillBuffer:
                 part = self._parts[-1]
                 room = _PART_SAMPLES - part[1]
                 piece, data = data[:room], data[room:]
-                with open(part[0], "ab") as fh:
+                with open(part[0], "r+b") as fh:
+                    fh.seek(part[1] * 4)
                     fh.write(piece.tobytes())
                 part[1] += piece.size
-                self._disk_samples += piece.size
-                self.spilled_samples += piece.size
-            return True
+                written += piece.size
         except OSError as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
+            while len(self._parts) > n_parts:
+                part = self._parts.pop()
+                try:
+                    os.unlink(part[0])
+                except OSError:
+                    pass
+            if self._parts and n_parts:
+                self._parts[-1][1] = last_pos
             return False
+        self._disk_samples += written
+        self.spilled_samples += written
+        return True
 
-    def _read_disk(self, n: int) -> Optional[np.ndarray]:
-        while self._parts:
+    def _read_disk(self, n: int) -> np.ndarray:
+        """Exactly ``n`` samples. A part that cannot be read in full (deleted
+        or cut short from outside) gives zeros for what is missing, counted
+        in ``lost_samples``, so the timeline and the counters stay true."""
+        out = np.zeros(n, dtype=np.float32)
+        got = 0
+        while got < n and self._parts:
             part = self._parts[0]
             avail = part[1] - part[2]
             if avail <= 0:
                 self._drop_part()
                 continue
-            take = min(n, avail)
-            with open(part[0], "rb") as fh:
-                fh.seek(part[2] * 4)
-                chunk = np.frombuffer(fh.read(take * 4), dtype=np.float32).copy()
-            part[2] += chunk.size
-            self._disk_samples -= chunk.size
+            take = min(n - got, avail)
+            try:
+                with open(part[0], "rb") as fh:
+                    fh.seek(part[2] * 4)
+                    raw = fh.read(take * 4)
+            except OSError as exc:
+                self.last_error = f"{type(exc).__name__}: {exc}"
+                raw = b""
+            have = len(raw) // 4
+            out[got: got + have] = np.frombuffer(raw[: have * 4], dtype=np.float32)
+            if have < take:
+                self.lost_samples += take - have
+                self.last_error = self.last_error or f"spill part cut short: {part[0]}"
+            part[2] += take
+            got += take
             if part[2] >= part[1]:
                 # Fully consumed (push/pop share the lock, so even the
                 # tail part is safe to delete; the writer opens a new one).
                 self._drop_part()
-            return chunk
-        return None
+        self._disk_samples -= got
+        return out[:got]
 
     def _drop_part(self) -> None:
         part = self._parts.popleft()
