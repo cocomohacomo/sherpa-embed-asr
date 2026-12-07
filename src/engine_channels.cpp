@@ -217,6 +217,20 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
       return false;
     }
   if (n_ch == 1) return PushPcm(channels[0], n);
+  /* Each channel goes through PushChannel in turn: one huge push ran
+   * channel 0 to its end before channel 1 started (finals out of order,
+   * cross-channel turns and gates off), and input_mode=auto decided on
+   * the whole push. Feed all channels together in 1 s frames, as a live
+   * host does (PushChannel's own piece size). */
+  constexpr int32_t kFrame = static_cast<int32_t>(kSampleRate);
+  if (n > kFrame) {
+    std::vector<const float*> p(static_cast<size_t>(n_ch));
+    for (int32_t at = 0; at < n; at += kFrame) {
+      for (int32_t k = 0; k < n_ch; ++k) p[static_cast<size_t>(k)] = channels[k] + at;
+      if (!PushChannels(p.data(), n_ch, std::min(kFrame, n - at))) return false;
+    }
+    return true;
+  }
   if (impl_->opt.input_mode == "auto" && impl_->auto_mode.empty()) {
     if (!impl_->auto_buf.empty() && static_cast<int32_t>(impl_->auto_buf.size()) != n_ch) {
       SetLastError("PushChannels: the channel count changed; reset first", ASR_ERR_BUSY);

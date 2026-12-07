@@ -57,7 +57,8 @@
 - 回帰テスト `python/tests/test_large_push.py`: 全体一括（> 2*Capacity()）、Capacity() 相当×2、2*Capacity() 相当、30 s の履歴保持後の一括、発話途中かつ 1 s 格子外からの一括 — いずれも同じ格子の 1 s ライブ Push と final の本文・区間時刻が完全一致。修正を外すと 5 件すべて失敗することを確認。
 - 追加強化（同日、外部レビュー反映）: Push / Flush / Reset の戻り値を検証、final は句読点込みの本文と丸めない区間時刻で完全一致（正規化本文も別途比較）、最終 final が 70 s 超（80 s 終端付近まで処理）、`audio_sec` ≈ 80、Reset 後の一括 Push（時刻は壁時計で連続するため差分一定で比較）を追加。0 埋め経路は stats_json `vad_zero_padded` で監査し、全ケース 0 を検証。
 - 実行環境: Linux x86_64 コンテナ、sherpa-onnx 同梱ビルド、Zipformer ja reazonspeech、`.cache/eval/ja_meet_tight/meet04.wav` 先頭 80 s。コマンド: `cd python && python3 -m pytest -q -p no:cacheprovider tests/test_large_push.py`。結果: 修正後 全件 PASS（約 2.5 分）／修正前（分割なし）5 件中 5 件 FAIL。
-- 未実施: 複数チャンネル（push_pcm_channels）での一括 Push、Ring 容量を変えた構成（max_speech_sec 等）での実測、GitHub CI（Smoke CI は sherpa なしビルドのためこのテストはスキップされる。現在 CI は利用上限で停止中）。
+- 複数チャンネル一括 Push（2026-12-07 追加検証）: 不具合を確認。`PushChannels()` は各チャンネルを順に `PushChannel()` へ渡すため、80 s の一括 Push では ch_0 が終端まで進んでから ch_1 が始まり、final の順序が崩れ（ch_1「よし。」が先頭から後方へ）final が 1 件増えた。input_mode=auto も一括分を判定バッファに溜めて判定がずれた。修正: `PushChannels()` 入口で全チャンネルを 1 s フレームに揃えて分割投入。回帰テスト `python/tests/test_large_push_channels.py`（2 ch・80 s、separate / mix / auto / array）で 1 s ライブ Push と final（本文・話者・時刻）完全一致、`vad_zero_padded` 0。修正前は separate・auto で FAIL。
+- 未実施: Ring 容量を変えた構成（max_speech_sec 等）での実測、GitHub CI（Smoke CI は sherpa なしビルドのためこのテストはスキップされる。現在 CI は利用上限で停止中）。
 
 ### 2. FinalizeSpan の切り詰め — 要修正・再現テスト
 
