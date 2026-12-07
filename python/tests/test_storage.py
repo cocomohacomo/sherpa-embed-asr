@@ -70,6 +70,24 @@ class SessionTests(unittest.TestCase):
         lib.asr_engine_export(h, b"json", buf, n + 1)
         return json.loads(buf.value.decode("utf-8"))
 
+    def test_session_audio_max_hours_bounds_the_held_audio(self) -> None:
+        from sherpa_embed_asr.audio_io import read_wav
+
+        pcm, _ = read_wav(WAV)
+        with tempfile.TemporaryDirectory() as td:
+            a = self._asr(f"user_dir={td};session_audio=1;session_audio_max_hours={1 / 3600}")
+            try:
+                a.push_pcm(pcm[: 3 * 16000])
+                a.flush()
+                a.save_session_audio("held.wav")
+                dropped = json.loads(a.stats_json())["session_audio_dropped"] if hasattr(a, "stats_json") else None
+            finally:
+                a.close()
+            with wave.open(str(Path(td) / "held.wav")) as w:
+                self.assertEqual(w.getnframes(), 16000)  # 1 s kept
+            if dropped is not None:
+                self.assertEqual(dropped, 2 * 16000)
+
     def test_session_round_trip_and_continue(self) -> None:
         from sherpa_embed_asr.audio_io import read_wav
 

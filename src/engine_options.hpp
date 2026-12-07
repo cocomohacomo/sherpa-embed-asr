@@ -267,6 +267,7 @@ struct EngineOptionsNative {
    * under it; "" = env / platform default) and the session audio recording */
   std::string user_dir{};
   bool session_audio{};
+  double session_audio_max_hours{}; /* audio held at most this long (0: ~37 h, one WAV) */
   float voiceprint_promote_min_sec{};
   float voiceprint_promote_every_sec{};
   bool voiceprint_closed_set{};     /* all participants enrolled: closest enrolled speaker (docs/DIAR_VOICEPRINT_CLOSED.md) */

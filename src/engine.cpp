@@ -310,7 +310,10 @@ void Engine::OpenStream(int32_t first_samples) {
     time_offset_ = std::max(now - session_epoch_unix_, session_end_);
   }
   stream_open_ = true;
-  if (impl_->opt.session_audio) impl_->session_audio.Begin(time_offset_);
+  if (impl_->opt.session_audio) {
+    impl_->session_audio.SetMaxSeconds(impl_->opt.session_audio_max_hours * 3600.0);
+    impl_->session_audio.Begin(time_offset_);
+  }
 }
 
 void Engine::StampUnix(AsrEvent* ev, double offset) const {

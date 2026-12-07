@@ -19,6 +19,9 @@ class SessionAudio {
   explicit SessionAudio(int32_t sample_rate = 16000) : sr_(sample_rate) {}
   /* keep_position: what comes next goes on at the same session time */
   void Clear(bool keep_position = false);
+  /* audio held at most up to session time sec (memory: 2 bytes a sample);
+   * <= 0: what one WAV holds (~37 h). Past it audio is counted in Dropped */
+  void SetMaxSeconds(double sec);
   /* a stream starts at session time t (s) */
   void Begin(double t);
   void Append(const float* x, int32_t n);
@@ -44,6 +47,7 @@ class SessionAudio {
   mutable std::mutex mu_;
   int32_t sr_;
   std::vector<Span> spans_;
+  int64_t limit_ = INT64_MAX;
   int64_t dropped_ = 0;
   uint64_t gen_ = 0; /* bumped when the held audio is replaced (Clear, LoadBytes) */
 };

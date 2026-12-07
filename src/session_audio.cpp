@@ -42,18 +42,24 @@ namespace {
 /* the longest session one WAV holds (~37 h at 16 kHz): WriteWav refuses
  * more, so audio past it is not kept (bounds memory at ~4.3 GB) */
 constexpr int64_t kMaxSessionSamples = (0xffffffffll - 64) / 2;
-int32_t Room(int64_t start, size_t held, int32_t n) {
-  const int64_t room = kMaxSessionSamples - start - static_cast<int64_t>(held);
+int32_t Room(int64_t limit, int64_t start, size_t held, int32_t n) {
+  const int64_t room = std::min(limit, kMaxSessionSamples) - start - static_cast<int64_t>(held);
   return room <= 0 ? 0 : static_cast<int32_t>(std::min<int64_t>(n, room));
 }
 }  // namespace
+
+void SessionAudio::SetMaxSeconds(double sec) {
+  std::lock_guard<std::mutex> lock(mu_);
+  limit_ = sec > 0.0 && sec * sr_ < static_cast<double>(kMaxSessionSamples) ? static_cast<int64_t>(sec * sr_)
+                                                                          : kMaxSessionSamples;
+}
 
 void SessionAudio::Append(const float* x, int32_t n) {
   if (!x || n <= 0) return;
   std::lock_guard<std::mutex> lock(mu_);
   if (spans_.empty()) spans_.push_back({0, {}});
   Span& s = spans_.back();
-  const int32_t kept = Room(s.start, s.pcm.size(), n);
+  const int32_t kept = Room(limit_, s.start, s.pcm.size(), n);
   dropped_ += n - kept;
   n = kept;
   /* no reserve(size + n): an exact reserve per push reallocates (and copies the
@@ -66,7 +72,7 @@ void SessionAudio::AppendMean(const float* const* ch, int32_t n_ch, int32_t n) {
   std::lock_guard<std::mutex> lock(mu_);
   if (spans_.empty()) spans_.push_back({0, {}});
   Span& s = spans_.back();
-  const int32_t kept = Room(s.start, s.pcm.size(), n);
+  const int32_t kept = Room(limit_, s.start, s.pcm.size(), n);
   dropped_ += n - kept;
   n = kept;
   const float w = 1.f / static_cast<float>(n_ch);

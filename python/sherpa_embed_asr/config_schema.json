@@ -88,6 +88,7 @@
     {"key": "voiceprint_key_file", "json": ["voiceprint.key_file"], "native": "voiceprint_key_file", "default": "", "python": false, "cxx": "voiceprint_key_file", "cxx_type": "string"},
     {"key": "user_dir", "json": ["storage.user_dir"], "native": "user_dir", "default": "", "python": false, "cxx": "user_dir", "cxx_type": "string"},
     {"key": "session_audio", "json": ["storage.session_audio"], "native": "session_audio", "default": false, "python": false, "cxx": "session_audio", "cxx_type": "bool"},
+    {"key": "session_audio_max_hours", "json": ["storage.session_audio_max_hours"], "native": "session_audio_max_hours", "default": 12.0, "python": false, "cxx": "session_audio_max_hours", "cxx_type": "double"},
     {"key": "polish_level", "json": ["polish_level"], "struct": "polish_level", "default": "off"},
     {"key": "emit_partials", "json": ["emit_partials"], "native": "emit_partials", "default": true, "runtime": true},
     {"key": "early_commit_sec", "json": ["early_commit_sec"], "native": "early_commit_sec", "default": 8.0, "cxx": "early_commit_sec", "cxx_type": "double"},

@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <system_error>
+#include <filesystem>
+#include <cstdio>
 #include <vector>
 
 #include "dr_flac.h"
@@ -85,6 +88,77 @@ Kind Detect(const unsigned char* p, size_t n) {
   return Kind::kUnknown;
 }
 
+/* Bytes to decode: a buffer, or an open file read in place (a long file is
+ * then never copied into memory whole: only its PCM is held). */
+struct Source {
+  const unsigned char* mem = nullptr;
+  FILE* file = nullptr;
+  uint64_t size = 0;
+  uint64_t pos = 0;
+  size_t Read(void* buf, size_t n) {
+    if (mem) {
+      const size_t k = static_cast<size_t>(std::min<uint64_t>(n, size - pos));
+      std::memcpy(buf, mem + pos, k);
+      pos += k;
+      return k;
+    }
+    const size_t k = std::fread(buf, 1, n, file);
+    pos += k;
+    return k;
+  }
+  bool Seek(int64_t off, int origin /* 0 set, 1 cur, 2 end */) {
+    const int64_t base = origin == 0 ? 0 : (origin == 1 ? static_cast<int64_t>(pos) : static_cast<int64_t>(size));
+    const int64_t to = base + off;
+    if (to < 0 || static_cast<uint64_t>(to) > size) return false;
+    if (file && !SeekFile(to)) return false;
+    pos = static_cast<uint64_t>(to);
+    return true;
+  }
+  bool SeekFile(int64_t to) {
+#if defined(_WIN32)
+    return _fseeki64(file, to, SEEK_SET) == 0;
+#else
+    return fseeko(file, static_cast<off_t>(to), SEEK_SET) == 0;
+#endif
+  }
+  /* bytes at an absolute offset, the read position kept */
+  bool ReadAt(uint64_t at, unsigned char* buf, size_t n) {
+    if (at > size || n > size - at) return false;
+    if (mem) {
+      std::memcpy(buf, mem + at, n);
+      return true;
+    }
+    const uint64_t keep = pos;
+    const bool ok = SeekFile(static_cast<int64_t>(at)) && std::fread(buf, 1, n, file) == n;
+    return SeekFile(static_cast<int64_t>(keep)) && ok;
+  }
+};
+
+int Origin(int o_set, int o_cur, int o) { return o == o_set ? 0 : (o == o_cur ? 1 : 2); }
+
+size_t SrcRead(void* u, void* b, size_t n) { return static_cast<Source*>(u)->Read(b, n); }
+drwav_bool32 WavSeek(void* u, int off, drwav_seek_origin o) {
+  return static_cast<Source*>(u)->Seek(off, Origin(DRWAV_SEEK_SET, DRWAV_SEEK_CUR, o)) ? DRWAV_TRUE : DRWAV_FALSE;
+}
+drwav_bool32 WavTell(void* u, drwav_int64* c) {
+  *c = static_cast<drwav_int64>(static_cast<Source*>(u)->pos);
+  return DRWAV_TRUE;
+}
+drflac_bool32 FlacSeek(void* u, int off, drflac_seek_origin o) {
+  return static_cast<Source*>(u)->Seek(off, Origin(DRFLAC_SEEK_SET, DRFLAC_SEEK_CUR, o)) ? DRFLAC_TRUE : DRFLAC_FALSE;
+}
+drflac_bool32 FlacTell(void* u, drflac_int64* c) {
+  *c = static_cast<drflac_int64>(static_cast<Source*>(u)->pos);
+  return DRFLAC_TRUE;
+}
+drmp3_bool32 Mp3Seek(void* u, int off, drmp3_seek_origin o) {
+  return static_cast<Source*>(u)->Seek(off, Origin(DRMP3_SEEK_SET, DRMP3_SEEK_CUR, o)) ? DRMP3_TRUE : DRMP3_FALSE;
+}
+drmp3_bool32 Mp3Tell(void* u, drmp3_int64* c) {
+  *c = static_cast<drmp3_int64>(static_cast<Source*>(u)->pos);
+  return DRMP3_TRUE;
+}
+
 bool Grow(DecodedAudio* out, size_t frames) {
   return out->samples.size() + frames * static_cast<size_t>(out->channels) <= kMaxSamples;
 }
@@ -103,9 +177,10 @@ bool Finish(DecodedAudio* out, std::string* err) {
   return true;
 }
 
-bool DecodeWav(const void* d, size_t n, DecodedAudio* out, std::string* err) {
+bool DecodeWav(Source& src, DecodedAudio* out, std::string* err) {
+  const size_t n = static_cast<size_t>(src.size);
   drwav w;
-  if (!drwav_init_memory(&w, d, n, nullptr)) return Fail(err, "not a readable WAV / AIFF file", ASR_ERR_FORMAT);
+  if (!drwav_init(&w, SrcRead, WavSeek, WavTell, &src, nullptr)) return Fail(err, "not a readable WAV / AIFF file", ASR_ERR_FORMAT);
   out->channels = static_cast<int32_t>(w.channels);
   out->sample_rate = static_cast<int32_t>(w.sampleRate);
   switch (w.container) {
@@ -141,8 +216,8 @@ bool DecodeWav(const void* d, size_t n, DecodedAudio* out, std::string* err) {
    * there, so its frame count cannot tell a cut-off file: check the size the
    * RIFF data chunk declares against the bytes present (0 and 0xFFFFFFFF are
    * "not known", as a recorder that stopped early writes) */
-  if (riff && pos >= 8 && pos <= n) {
-    const unsigned char* h = static_cast<const unsigned char*>(d) + pos - 8;
+  unsigned char h[8];
+  if (riff && pos >= 8 && pos <= n && src.ReadAt(pos - 8, h, 8)) {
     if (std::memcmp(h, "data", 4) == 0) {
       const uint32_t size = be ? (uint32_t(h[4]) << 24 | uint32_t(h[5]) << 16 | uint32_t(h[6]) << 8 | h[7])
                                : (uint32_t(h[7]) << 24 | uint32_t(h[6]) << 16 | uint32_t(h[5]) << 8 | h[4]);
@@ -152,8 +227,7 @@ bool DecodeWav(const void* d, size_t n, DecodedAudio* out, std::string* err) {
   }
   /* W64: the data chunk is a 16-byte GUID and a 64-bit size that counts its
    * own 24-byte header (dr_wav trims it as for RIFF) */
-  if (w64 && pos >= 24 && pos <= n) {
-    const unsigned char* h = static_cast<const unsigned char*>(d) + pos - 8;
+  if (w64 && pos >= 24 && pos <= n && src.ReadAt(pos - 8, h, 8)) {
     uint64_t size = 0;
     for (int i = 7; i >= 0; --i) size = size << 8 | h[i];
     if (size >= 24 && size - 24 > n - pos)
@@ -162,8 +236,8 @@ bool DecodeWav(const void* d, size_t n, DecodedAudio* out, std::string* err) {
   return Finish(out, err);
 }
 
-bool DecodeFlac(const void* d, size_t n, DecodedAudio* out, std::string* err) {
-  drflac* f = drflac_open_memory(d, n, nullptr);
+bool DecodeFlac(Source& src, DecodedAudio* out, std::string* err) {
+  drflac* f = drflac_open(SrcRead, FlacSeek, FlacTell, &src, nullptr);
   if (!f) return Fail(err, "not a readable FLAC file", ASR_ERR_FORMAT);
   out->channels = f->channels;
   out->sample_rate = static_cast<int32_t>(f->sampleRate);
@@ -185,9 +259,9 @@ bool DecodeFlac(const void* d, size_t n, DecodedAudio* out, std::string* err) {
   return Finish(out, err);
 }
 
-bool DecodeMp3(const void* d, size_t n, DecodedAudio* out, std::string* err) {
+bool DecodeMp3(Source& src, DecodedAudio* out, std::string* err) {
   drmp3 m;
-  if (!drmp3_init_memory(&m, d, n, nullptr)) return Fail(err, "not a readable MP3 file", ASR_ERR_FORMAT);
+  if (!drmp3_init(&m, SrcRead, Mp3Seek, Mp3Tell, nullptr, &src, nullptr)) return Fail(err, "not a readable MP3 file", ASR_ERR_FORMAT);
   out->channels = static_cast<int32_t>(m.channels);
   out->sample_rate = static_cast<int32_t>(m.sampleRate);
   out->format = "MP3";
@@ -433,12 +507,25 @@ bool DecodeWithMediaFoundation(const std::string& path, DecodedAudio* out, std::
 }
 #endif
 
+bool DecodeStream(Kind k, Source& src, DecodedAudio* out, std::string* err) {
+  switch (k) {
+    case Kind::kWav: return DecodeWav(src, out, err);
+    case Kind::kFlac: return DecodeFlac(src, out, err);
+    default: return DecodeMp3(src, out, err);
+  }
+}
+
 bool DecodeBytes(const unsigned char* p, size_t n, const std::string* path, DecodedAudio* out, std::string* err) {
   *out = DecodedAudio{};
   switch (Detect(p, n)) {
-    case Kind::kWav: return DecodeWav(p, n, out, err);
-    case Kind::kFlac: return DecodeFlac(p, n, out, err);
-    case Kind::kMp3: return DecodeMp3(p, n, out, err);
+    case Kind::kWav:
+    case Kind::kFlac:
+    case Kind::kMp3: {
+      Source src;
+      src.mem = p;
+      src.size = n;
+      return DecodeStream(Detect(p, n), src, out, err);
+    }
     case Kind::kOgg: return DecodeOgg(p, n, out, err);
     case Kind::kCaf: return DecodeCaf(p, n, out, err);
     case Kind::kOpus: return Fail(err, "Ogg Opus is not supported (convert to WAV / FLAC / Ogg Vorbis)", ASR_ERR_UNSUPPORTED);
@@ -458,6 +545,45 @@ bool DecodeBytes(const unsigned char* p, size_t n, const std::string* path, Deco
 }  // namespace
 
 bool DecodeAudioFile(const std::string& path, DecodedAudio* out, std::string* err) {
+  /* WAV / FLAC / MP3 are read from the file in place: the file's bytes are
+   * never held whole next to the PCM (an 8 GB machine). Other formats as before. */
+  {
+    std::error_code ec;
+    const auto fs_path = FsPath(path);
+    const uint64_t size = std::filesystem::file_size(fs_path, ec);
+    if (!ec && size > 0 && size <= kMaxFile) {
+#if defined(_WIN32)
+      FILE* f = _wfopen(fs_path.c_str(), L"rb");
+#else
+      FILE* f = std::fopen(path.c_str(), "rb");
+#endif
+      if (f) {
+        struct Closer {
+          FILE* f;
+          ~Closer() { std::fclose(f); }
+        } closer{f};
+        unsigned char head[256];
+        const size_t hn = std::fread(head, 1, sizeof head, f);
+        Kind k = Detect(head, hn);
+        const size_t id3 = Id3Size(head, hn);
+        if (id3 > 0 && id3 < size) { /* the tag can be longer than the head read */
+          unsigned char tag[4] = {0, 0, 0, 0};
+          Source probe;
+          probe.file = f;
+          probe.size = size;
+          k = probe.ReadAt(id3, tag, 4) && std::memcmp(tag, "fLaC", 4) == 0 ? Kind::kFlac : Kind::kMp3;
+        }
+        if (k == Kind::kWav || k == Kind::kFlac || k == Kind::kMp3) {
+          Source src;
+          src.file = f;
+          src.size = size;
+          if (!src.SeekFile(0)) return Fail(err, "cannot read " + path, ASR_ERR_IO);
+          *out = DecodedAudio{};
+          return DecodeStream(k, src, out, err);
+        }
+      }
+    }
+  }
   std::string data, why;
   const int r = ReadFileBytes(path, kMaxFile, &data, &why);
   if (r == 0) return Fail(err, "no such file: " + path, ASR_ERR_NOT_FOUND);
