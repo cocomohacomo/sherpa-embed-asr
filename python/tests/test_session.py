@@ -297,6 +297,49 @@ class StreamingSessionTests(unittest.TestCase):
             want = (np.clip(np.concatenate(src)[done:], -1, 1) * 32767.0).astype("<i2")
             np.testing.assert_array_equal(rec, want)  # exactly the undecoded part
 
+    def _fail_session(self, tmp, **kw):  # noqa: ANN001, ANN202
+        eng = _Engine(fail_after=3)
+        eng.gate.clear()
+        events: list = []
+        live = StreamingSession(eng, on_event=events.append, spill_dir=tmp, **kw)
+        live.start()
+        for i in range(10):
+            live.push(_ramp(1600, i * 1600))
+        eng.gate.set()
+        with self.assertRaises(RuntimeError):
+            live.stop()
+        return live, [e for e in events if e.get("text") == "session_failed"][0]
+
+    def test_salvage_names_never_collide(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("time.strftime", return_value="same"):
+                _, a = self._fail_session(tmp)
+                _, b = self._fail_session(tmp)
+            self.assertTrue(a["recoverable"] and b["recoverable"])
+            self.assertNotEqual(a["salvage_path"], b["salvage_path"])
+
+    def test_salvage_write_failure_is_in_status(self) -> None:
+        from sherpa_embed_asr.recorder import AudioRecorder
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(AudioRecorder, "write", side_effect=OSError("disk full")):
+            live, ev = self._fail_session(tmp)
+            st = live.status()
+            self.assertFalse(ev["recoverable"])
+            self.assertIn("disk full", st.salvage_error)
+            self.assertGreater(st.unprocessed_seconds, 0)
+
+    def test_close_sinks_closes_both_when_one_fails(self) -> None:
+        live = StreamingSession(_Engine())
+        rec, jr = mock.Mock(), mock.Mock()
+        rec.close.side_effect = OSError("close failed")
+        live._recorder, live._journal = rec, jr
+        with self.assertRaises(OSError):
+            live._close_sinks()
+        jr.close.assert_called_once()
+        self.assertIsNone(live._recorder)
+        self.assertIsNone(live._journal)
+
     def test_failed_start_leaves_nothing_open(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             eng = _Engine()

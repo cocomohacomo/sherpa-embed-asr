@@ -154,3 +154,15 @@
 
 - SpillBuffer: 1 h 分（230 MB）を 100 ms チャンクで投入 → 書き込み 452 MB/s、読み出し 1754 MB/s、push p50 0.013 ms / p99 0.055 ms / 最大 0.4 ms、全サンプル回収、ピーク RSS 39 MB。
 - 会議評価（ja_meet_tight 9 本、`eval_native_meeting.py`、本コンテナ）: DER live/relabel 0.428 / 0.339（混同 0.291 / 0.202、欠落 0.129、誤検出 0.008）、話者数 正解 31 / live 43 / relabel 35、CER 0.1227、cpCER 0.602 / 0.410。Phase 24 の JVNV 6 会議（DER 0.066）とは別の難条件セットで直接比較不可。今回の変更は推論経路に触れない（golden 一致で確認）。目標機（i5-10310U）での再測定は未実施。
+
+### 再レビュー対応（2026-12-07）
+
+| 指摘 | 対応 |
+|---|---|
+| Salvage が未処理キューを一括で RAM に戻す | 退避 WAV を先に開き、`pop()` ごとに逐次書き込み。1 時間分（3600 s）退避でピーク RSS 39 MB → 39 MB（増加なし、本コンテナ） |
+| 退避先の書き込み失敗 | 開けない場合は一時ディレクトリへ切替。書き込み途中の失敗では残りを数えて `salvaged_seconds` / `salvage_error` を報告（RAM に溜めない方針のため残りは保持しない） |
+| 退避ファイル名の衝突 | `AudioRecorder` を排他作成（`xb`）にし、同名時は連番で再試行 |
+| `status()` に退避失敗理由がない | `SessionStatus.salvage_error` を追加 |
+| `_close_sinks()` の部分失敗 | recorder / journal を個別に閉じ、最初の例外を後で送出。ワーカー内 stop では例外を `record_error` で通知し、停止状態は必ず確定 |
+
+未対応（環境依存）: Windows 実機での WAV 書き出し異常系・声紋 DB の多プロセス競合・目標機 RTF/RSS は実機測定待ち。ja_meet_tight の話者混同・過剰検出は別課題。

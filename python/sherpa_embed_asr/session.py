@@ -72,6 +72,7 @@ class SessionStatus:
     # it is kept in salvage_path, or in the recording from processed_seconds)
     unprocessed_seconds: float = 0.0
     salvage_path: Optional[str] = None
+    salvage_error: Optional[str] = None  # why undecoded audio could not be kept
 
     @property
     def dropped_seconds(self) -> float:  # Phase 12 name
@@ -111,6 +112,7 @@ class StreamingSession:
         self._push_lock = threading.Lock()
         self._unprocessed = 0  # samples taken but not decoded (worker failure)
         self._salvage_path: Optional[Path] = None
+        self._salvage_error: Optional[str] = None
         self._stop_in_worker = False
         self._processed = 0
         self._callback_failures = 0
@@ -171,6 +173,7 @@ class StreamingSession:
             error=repr(self._error) if self._error else None,
             unprocessed_seconds=self._unprocessed / self._sr,
             salvage_path=str(self._salvage_path) if self._salvage_path else None,
+            salvage_error=self._salvage_error,
         )
 
     # ------------------------------------------------------------------
@@ -182,6 +185,7 @@ class StreamingSession:
         self._paused = False
         self._unprocessed = 0
         self._salvage_path = None
+        self._salvage_error = None
         self._stop_in_worker = False
         if self._buf._closed:  # noqa: SLF001 — restart after stop()
             self._buf = SpillBuffer(**self._buf_args)
@@ -297,12 +301,20 @@ class StreamingSession:
 
     # ------------------------------------------------------------------
     def _close_sinks(self) -> None:
-        if self._recorder is not None:
-            self._recorder.close()
-            self._recorder = None
-        if self._journal is not None:
-            self._journal.close()
-            self._journal = None
+        """Close the recorder and the journal; one failing does not leave the
+        other open. The first error is raised after both were tried."""
+        first: Optional[BaseException] = None
+        for name in ("_recorder", "_journal"):
+            sink = getattr(self, name)
+            setattr(self, name, None)
+            if sink is None:
+                continue
+            try:
+                sink.close()
+            except BaseException as exc:  # noqa: BLE001 — re-raised below
+                first = first or exc
+        if first is not None:
+            raise first
 
     def _run(self) -> None:
         failed: Optional[np.ndarray] = None
@@ -338,8 +350,14 @@ class StreamingSession:
             self._set_shedding(0)
             self._buf.cleanup()
             if self._stop_in_worker:  # sinks closed before the session reads as stopped
-                self._close_sinks()
-                self._thread = None
+                try:
+                    self._close_sinks()
+                except Exception as exc:  # noqa: BLE001 — no caller to raise to
+                    self._error = self._error or exc
+                    self._emit_safe({"type": "metrics", "text": "record_error",
+                                     "warning": f"{type(exc).__name__}: {exc}"})
+                finally:
+                    self._thread = None
 
     def _salvage(self, failed: Optional[np.ndarray]) -> dict:
         """After a worker failure: take no more audio, and keep what was taken
@@ -349,32 +367,72 @@ class StreamingSession:
         a retry does not decode anything twice."""
         with self._push_lock:
             self._buf.close()
-        parts = [] if failed is None else [failed]
-        while (c := self._buf.pop(timeout=0)) is not None:
-            parts.append(c)
-        n = sum(p.size for p in parts)
-        self._unprocessed = n
         with self._lock:
             processed = self._processed / self._sr
-        info: dict = {"processed_seconds": processed, "unprocessed_seconds": n / self._sr,
-                      "salvage_path": None, "recoverable": n == 0}
-        if n:
-            try:
-                from .recorder import AudioRecorder
-
-                base = self.record_path or (self._buf.spill_dir or Path(tempfile.gettempdir())) / "session"
-                path = Path(f"{base}.unprocessed-{int(time.time())}-{os.getpid()}.wav")
-                rec = AudioRecorder(path, sample_rate=self._sr)
+        # streamed chunk by chunk: the queue (often on disk) never comes back
+        # into memory at once
+        rec, err, n, saved = None, None, 0, 0
+        chunk = failed
+        if chunk is None:
+            chunk = self._buf.pop(timeout=0)
+        while chunk is not None:
+            n += chunk.size
+            if rec is None and err is None:
+                rec, err = self._open_salvage()
+            if rec is not None:
                 try:
-                    for p in parts:
-                        rec.write(p)
-                finally:
-                    rec.close()
-                self._salvage_path = path
-                info.update(salvage_path=str(path), recoverable=True)
-            except Exception as exc:  # noqa: BLE001 — still reported as unprocessed
-                info["salvage_error"] = f"{type(exc).__name__}: {exc}"
+                    rec.write(chunk)
+                    saved += chunk.size
+                except Exception as exc:  # noqa: BLE001 — the rest is counted, not kept
+                    err = f"{type(exc).__name__}: {exc}"
+                    rec = self._close_salvage(rec)
+            chunk = self._buf.pop(timeout=0)
+        if rec is not None:
+            try:
+                rec.close()
+            except Exception as exc:  # noqa: BLE001
+                err, saved = f"{type(exc).__name__}: {exc}", 0
+        self._unprocessed = n
+        self._salvage_error = err
+        if saved == 0:
+            self._salvage_path = None
+        info: dict = {"processed_seconds": processed, "unprocessed_seconds": n / self._sr,
+                      "salvage_path": str(self._salvage_path) if self._salvage_path else None,
+                      "salvaged_seconds": saved / self._sr, "recoverable": saved == n}
+        if err:
+            info["salvage_error"] = err
         return info
+
+    def _open_salvage(self):  # noqa: ANN202
+        """A new file next to the recording / spill files, else in the temp
+        directory; exclusive creation, so two failures never share a name."""
+        from .recorder import AudioRecorder
+
+        bases = [self.record_path or (self._buf.spill_dir or Path(tempfile.gettempdir())) / "session",
+                 Path(tempfile.gettempdir()) / "sherpa-session"]
+        err = None
+        stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+        for base in bases:
+            for i in range(100):
+                path = Path(f"{base}.unprocessed-{stamp}{'' if i == 0 else f'-{i}'}.wav")
+                try:
+                    rec = AudioRecorder(path, sample_rate=self._sr)
+                except FileExistsError:
+                    continue
+                except Exception as exc:  # noqa: BLE001 — try the next place
+                    err = f"{type(exc).__name__}: {exc}"
+                    break
+                self._salvage_path = path
+                return rec, None
+        return None, err or "no free salvage file name"
+
+    @staticmethod
+    def _close_salvage(rec):  # noqa: ANN001, ANN205
+        try:
+            rec.close()
+        except Exception:  # noqa: BLE001 — already reported as failed
+            pass
+        return None
 
     def _update_shedding(self) -> None:
         if self.shed_seconds <= 0:

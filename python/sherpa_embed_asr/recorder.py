@@ -31,7 +31,7 @@ class AudioRecorder:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.sample_rate = int(sample_rate)
         self.flush_seconds = float(flush_seconds)
-        self._fh = open(self.path, "wb")
+        self._fh = open(self.path, "xb")  # exclusive: never another writer's file
         self._frames = 0
         self._lock = threading.Lock()
         self._last_flush = time.monotonic()
