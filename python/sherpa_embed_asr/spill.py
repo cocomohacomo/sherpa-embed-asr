@@ -2,7 +2,7 @@
 
 Replaces the Phase 12 "drop and substitute silence" overflow. Audio that
 the engine cannot process yet is appended to raw float32 files (5-minute
-parts, ~1.15 MB/min) and read back in order; a part is deleted as soon as
+parts, ~3.84 MB/min of float32 16 kHz mono, ~922 MB for 4 h) and read back in order; a part is deleted as soon as
 it has been consumed, so disk usage tracks the *unprocessed* backlog only.
 Silence substitution remains only as a last resort when the disk is not
 writable or ``max_spill_seconds`` is exceeded — and is then reported.

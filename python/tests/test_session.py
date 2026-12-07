@@ -340,6 +340,71 @@ class StreamingSessionTests(unittest.TestCase):
         self.assertIsNone(live._recorder)
         self.assertIsNone(live._journal)
 
+    def test_salvage_failure_keeps_the_audio_for_a_retry(self) -> None:
+        real = AudioRecorder.write
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(AudioRecorder, "write", side_effect=OSError("disk full")):
+                live, ev = self._fail_session(tmp, max_backlog_seconds=0.2)
+            self.assertFalse(ev["recoverable"])
+            with mock.patch.object(AudioRecorder, "write", real):
+                info = live.retry_salvage()
+            self.assertTrue(info["recoverable"])
+            self.assertIsNone(live.status().salvage_error)
+            got = 0
+            for path in info["salvage_paths"]:
+                with wave.open(path) as wf:
+                    got += wf.getnframes()
+            self.assertAlmostEqual(got / 16000, info["unprocessed_seconds"])
+
+    def test_lost_audio_is_silence_in_the_recording_too(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _Engine()
+            eng.gate.clear()
+            rec = Path(tmp) / "rec.wav"
+            live = StreamingSession(eng, record_path=rec, max_backlog_seconds=0.1,
+                                    max_spill_seconds=0.0, spill_dir=tmp)
+            live.start()
+            res = [live.push(_ramp(1600, i * 1600)) for i in range(4)]
+            eng.gate.set()
+            live.stop()
+            self.assertIn(PushResult.LOST, res)
+            with wave.open(str(rec)) as wf:
+                pcm = np.frombuffer(wf.readframes(wf.getnframes()), "<i2")
+            fed = np.concatenate(eng.received)
+            np.testing.assert_array_equal(pcm, (np.clip(fed, -1, 1) * 32767.0).astype("<i2"))
+
+    def test_push_after_pause_is_not_queued(self) -> None:
+        live = StreamingSession(_Engine())
+        live.start()
+        live.pause()
+        self.assertEqual(live.push(_ramp(160, 0)), PushResult.PAUSED)
+        live.resume()
+        live.stop()
+
+    def test_failed_journal_is_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            live = StreamingSession(_Engine(), journal_path=Path(tmp) / "j.jsonl")
+            live.start()
+            jr = live._journal
+            jr.failed = "OSError: disk full"
+            live._forward({"type": "final", "text": "x", "t0": 0.0, "t1": 1.0})
+            self.assertTrue(jr._fh.closed)
+            self.assertIsNone(live._journal)
+            live.stop()
+
+    def test_recorder_write_failure_keeps_header_consistent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "r.wav"
+            rec = AudioRecorder(path)
+            rec.write(np.full(100, 0.5, np.float32))
+            with mock.patch.object(rec, "_write_all", side_effect=[OSError("short"), None]):
+                with self.assertRaises(OSError):
+                    rec.write(np.full(50, 0.5, np.float32))
+            rec.close()
+            self.assertEqual(path.stat().st_size, 44 + 200)
+            with wave.open(str(path)) as wf:
+                self.assertEqual(wf.getnframes(), 100)
+
     def test_failed_start_leaves_nothing_open(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             eng = _Engine()

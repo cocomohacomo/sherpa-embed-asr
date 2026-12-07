@@ -221,6 +221,10 @@ def load_audio(source: Source, sample_rate: Optional[int] = None) -> np.ndarray:
 
 
 # ----------------------------------------------------------------------
+class _TextTimeout(TimeoutError):
+    """finish(): text post-processing still running; the stream stays open."""
+
+
 class Transcriber:
     """Speech recognition (+ optional speaker diarization) for files and streams.
 
@@ -364,8 +368,12 @@ class Transcriber:
         self._queueing = False
         try:
             self._begin()
-            for i in range(0, pcm.size, 10 * SAMPLE_RATE):
-                self._push(pcm[i: i + 10 * SAMPLE_RATE])
+            try:
+                for i in range(0, pcm.size, 10 * SAMPLE_RATE):
+                    self._push(pcm[i: i + 10 * SAMPLE_RATE])
+            except BaseException:
+                self._fail_stream(self.engine)  # not left half-open
+                raise
             return self.finish()
         finally:
             cfg.emit_partials = keep
@@ -442,7 +450,10 @@ class Transcriber:
                 if tail.size:
                     self._push(tail)
             eng.flush()
-            eng.wait_text(timeout)
+            if not eng.wait_text(timeout):
+                # the text worker is still busy: no partial transcript; the
+                # stream stays open and finish() may be called again
+                raise _TextTimeout(f"text post-processing did not finish within {timeout} s")
             eng.drain()
             doc = json.loads(eng.export("json"))
             transcript = self._transcript(doc)
@@ -455,20 +466,27 @@ class Transcriber:
             self._resampler = None
             self._samples = 0
             return transcript
-        except BaseException:
-            try:
-                eng.close()
-            except BaseException:
-                pass
-            with self._lock:
-                self._active = False
-                self._resampler = None
-                self._samples = 0
-                self._pcm_byte_remainder = b""
-                self._queue.clear()
-                self._finals.clear()
-                self._final_text.clear()
+        except _TextTimeout:
             raise
+        except BaseException:
+            self._fail_stream(eng)
+            raise
+
+    def _fail_stream(self, eng) -> None:  # noqa: ANN001
+        """A native failure makes the engine unusable: close it and clear the
+        stream state so the wrapper is not left with a half-open stream."""
+        try:
+            eng.close()
+        except BaseException:  # noqa: BLE001
+            pass
+        with self._lock:
+            self._active = False
+            self._resampler = None
+            self._samples = 0
+            self._pcm_byte_remainder = b""
+            self._queue.clear()
+            self._finals.clear()
+            self._final_text.clear()
 
     def stream(self, chunks: Iterable[AudioLike], sample_rate: Optional[int] = None) -> Iterator[Event]:
         """Iterate over the events of a stream of chunks; the last event is

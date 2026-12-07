@@ -60,7 +60,9 @@ class Journal:
 
 
 def read_journal(path: str | Path) -> list[dict]:
-    """Parse a journal; a torn last line (crash mid-write) is ignored."""
+    """Parse a journal; a torn last line (crash mid-write) is ignored. A bad
+    line elsewhere also ends the read: recover_segments() then transcribes
+    again from the last good final, so nothing after it is lost."""
     out: list[dict] = []
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         line = line.strip()
@@ -83,18 +85,28 @@ def recover_segments(
     """Journaled finals + fresh transcription of the unjournaled tail."""
     from .audio_io import read_wav
 
+    if int(chunk) <= 0:
+        raise ValueError(f"chunk must be positive, got {chunk!r}")
+    chunk = int(chunk)
     rows = read_journal(journal_path)
     resume = max((float(r.get("speech_t1") or r.get("t1") or 0.0) for r in rows), default=0.0)
     pcm, sr = read_wav(wav_path)
+    if sr != 16000:
+        raise ValueError(f"{wav_path}: {sr} Hz; the session recording is 16 kHz")
     start = int(resume * sr)
     tail: list[dict] = []
     if start < pcm.size:
         engine = make_engine()
-        engine.on_event = lambda ev: tail.append(ev) if ev.get("type") == "final" else None  # type: ignore[attr-defined]
-        audio = pcm[start:].astype(np.float32)
-        for i in range(0, audio.size, chunk):
-            engine.push_pcm(audio[i : i + chunk])  # type: ignore[attr-defined]
-        engine.flush()  # type: ignore[attr-defined]
+        try:
+            engine.on_event = lambda ev: tail.append(ev) if ev.get("type") == "final" else None  # type: ignore[attr-defined]
+            audio = pcm[start:].astype(np.float32)
+            for i in range(0, audio.size, chunk):
+                engine.push_pcm(audio[i : i + chunk])  # type: ignore[attr-defined]
+            engine.flush()  # type: ignore[attr-defined]
+        finally:
+            close = getattr(engine, "close", None)
+            if callable(close):
+                close()
         for ev in tail:
             for key in ("t0", "t1", "speech_t0", "speech_t1"):
                 if key in ev and ev[key] is not None:

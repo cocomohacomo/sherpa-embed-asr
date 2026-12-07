@@ -42,6 +42,11 @@ from typing import Any, Callable, Optional
 import numpy as np
 
 from .config_schema import entries
+
+# Callbacks of engines that could not be destroyed (finalized from inside their
+# own callback): the native side still points at them, so they stay alive.
+_KEPT_CALLBACKS: list = []
+_IN_CALLBACK = threading.local()
 from .metrics import RtfAccumulator
 
 EVENT_NAMES = {
@@ -941,6 +946,11 @@ class NativeStreamingAsr:
         (parallel_workers != 1). At interpreter exit (``__del__``) the
         callback is cleared first: the worker thread could not take the GIL
         any more, and destroy waits for it."""
+        if self._handle is not None and getattr(_IN_CALLBACK, "depth", 0):
+            # The native side refuses destroy from inside a callback; forgetting
+            # the handle here would leave the engine alive with a dangling
+            # callback. Refuse explicitly (the engine stays usable).
+            raise RuntimeError("close() from inside on_event: call it after the callback returns")
         with self._lock:
             if self._handle is not None:
                 # Drop the callback first so destroy does not wait on a
@@ -959,7 +969,8 @@ class NativeStreamingAsr:
         try:
             self.close()
         except Exception:  # noqa: BLE001
-            pass
+            if getattr(self, "_handle", None) is not None:
+                _KEPT_CALLBACKS.append(self._cb)  # native side may still call it
 
     # ------------------------------------------------------------------
     def _emit(self, ev: dict) -> None:
@@ -974,12 +985,16 @@ class NativeStreamingAsr:
                 self._emit(ev)
 
     def _on_native_event(self, ptr, _user) -> None:  # noqa: ANN001
+        depth = getattr(_IN_CALLBACK, "depth", 0)
+        _IN_CALLBACK.depth = depth + 1
         try:
             with self._ev_lock:
                 self._handle_event(ptr.contents)
         except BaseException as exc:  # noqa: BLE001 — never unwind into C
             if self._error is None:
                 self._error = exc
+        finally:
+            _IN_CALLBACK.depth = depth
 
     def _handle_event(self, e: _AsrEvent) -> None:
         kind = EVENT_NAMES.get(int(e.type), "unknown")

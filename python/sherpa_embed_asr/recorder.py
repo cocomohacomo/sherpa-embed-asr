@@ -35,7 +35,15 @@ class AudioRecorder:
         self._frames = 0
         self._lock = threading.Lock()
         self._last_flush = time.monotonic()
-        self._write_header()
+        try:
+            self._write_header()
+        except BaseException:
+            self._fh.close()
+            try:
+                self.path.unlink()  # our own empty file; nothing recorded yet
+            except OSError:
+                pass
+            raise
 
     @property
     def seconds(self) -> float:
@@ -48,8 +56,16 @@ class AudioRecorder:
         hdr += b"data" + struct.pack("<I", data)
         pos = self._fh.tell()
         self._fh.seek(0)
-        self._fh.write(hdr)
+        self._write_all(hdr)
         self._fh.seek(max(pos, 44))
+
+    def _write_all(self, data: bytes) -> None:
+        view = memoryview(data)
+        while view:
+            n = self._fh.write(view)
+            if not n:
+                raise OSError("recording: short write")
+            view = view[n:]
 
     def write(self, pcm) -> None:  # noqa: ANN001
         audio = np.asarray(pcm, dtype=np.float32).reshape(-1)
@@ -57,7 +73,17 @@ class AudioRecorder:
         with self._lock:
             if self._fh.closed:
                 return
-            self._fh.write(data)
+            start = self._fh.tell()
+            try:
+                self._write_all(data)
+            except BaseException:
+                # the header never counts a partly written chunk
+                try:
+                    self._fh.seek(start)
+                    self._fh.truncate()
+                except OSError:
+                    pass
+                raise
             self._frames += audio.size
             if time.monotonic() - self._last_flush >= self.flush_seconds:
                 self._flush_locked()
@@ -79,8 +105,10 @@ class AudioRecorder:
     def close(self) -> None:
         with self._lock:
             if not self._fh.closed:
-                self._flush_locked()
-                self._fh.close()
+                try:
+                    self._flush_locked()
+                finally:
+                    self._fh.close()  # the handle is released even if the flush failed
 
     def __enter__(self) -> "AudioRecorder":
         return self

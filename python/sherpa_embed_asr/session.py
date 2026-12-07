@@ -111,8 +111,11 @@ class StreamingSession:
         # recorder closes and none it refused is (S-06)
         self._push_lock = threading.Lock()
         self._unprocessed = 0  # samples taken but not decoded (worker failure)
-        self._salvage_path: Optional[Path] = None
+        self._salvage_paths: list[Path] = []
         self._salvage_error: Optional[str] = None
+        self._salvage_head: Optional[np.ndarray] = None
+        self._salvaged = 0
+        self._processed_at_fail = 0.0
         self._stop_in_worker = False
         self._processed = 0
         self._callback_failures = 0
@@ -172,7 +175,7 @@ class StreamingSession:
             callback_failures=self._callback_failures,
             error=repr(self._error) if self._error else None,
             unprocessed_seconds=self._unprocessed / self._sr,
-            salvage_path=str(self._salvage_path) if self._salvage_path else None,
+            salvage_path=str(self._salvage_paths[0]) if self._salvage_paths else None,
             salvage_error=self._salvage_error,
         )
 
@@ -184,10 +187,13 @@ class StreamingSession:
         self._error = None
         self._paused = False
         self._unprocessed = 0
-        self._salvage_path = None
+        self._salvage_paths = []
         self._salvage_error = None
+        self._salvage_head = None
+        self._salvaged = 0
         self._stop_in_worker = False
         if self._buf._closed:  # noqa: SLF001 — restart after stop()
+            self._buf.cleanup()  # audio a failed salvage kept is given up here
             self._buf = SpillBuffer(**self._buf_args)
         try:  # all or nothing: a failure leaves no sink open and no thread
             if self.record_path is not None:
@@ -215,10 +221,13 @@ class StreamingSession:
             raise
 
     def pause(self) -> None:
-        self._paused = True
+        """After pause() returns no audio is queued or recorded until resume()."""
+        with self._push_lock:
+            self._paused = True
 
     def resume(self) -> None:
-        self._paused = False
+        with self._push_lock:
+            self._paused = False
 
     def push(self, pcm) -> PushResult:  # noqa: ANN001
         """Queue PCM (16 kHz mono float32); never blocks on decoding. One
@@ -234,6 +243,8 @@ class StreamingSession:
         record_error = None
         failed_recorder = None
         with self._push_lock:
+            if self._paused:  # pause() raced the check above
+                return PushResult.PAUSED
             try:
                 where = self._buf.push(chunk)
             except RuntimeError:
@@ -243,7 +254,9 @@ class StreamingSession:
                 return PushResult.FAILED
             if self._recorder is not None:
                 try:
-                    self._recorder.write(chunk)
+                    # the recording holds what the ASR is given: lost audio
+                    # (spill full) is the same silence there
+                    self._recorder.write(chunk if where != "lost" else np.zeros_like(chunk))
                 except OSError as exc:
                     failed_recorder, self._recorder = self._recorder, None
                     record_error = str(exc)
@@ -348,7 +361,8 @@ class StreamingSession:
             )
         finally:
             self._set_shedding(0)
-            self._buf.cleanup()
+            if self._salvage_error is None:  # else kept for retry_salvage()
+                self._buf.cleanup()
             if self._stop_in_worker:  # sinks closed before the session reads as stopped
                 try:
                     self._close_sinks()
@@ -369,36 +383,53 @@ class StreamingSession:
             self._buf.close()
         with self._lock:
             processed = self._processed / self._sr
+        self._processed_at_fail = processed
+        self._salvage_head = failed
+        self._unprocessed = (0 if failed is None else failed.size) + self._buf.backlog_samples
+        return self._drain_salvage()
+
+    def retry_salvage(self) -> dict:
+        """After a failed salvage (``status().salvage_error``): write what is
+        still held (spill files are kept until then) to a new file."""
+        if self.running or self._salvage_error is None:
+            raise RuntimeError("nothing to salvage")
+        return self._drain_salvage()
+
+    def _drain_salvage(self) -> dict:
         # streamed chunk by chunk: the queue (often on disk) never comes back
-        # into memory at once
-        rec, err, n, saved = None, None, 0, 0
-        chunk = failed
+        # into memory at once. On a write failure the rest stays where it is
+        # (the failing chunk in memory, the queue in its spill files) for
+        # retry_salvage(); nothing is dropped.
+        rec, err = None, None
+        chunk = self._salvage_head
         if chunk is None:
             chunk = self._buf.pop(timeout=0)
         while chunk is not None:
-            n += chunk.size
-            if rec is None and err is None:
+            if rec is None:
                 rec, err = self._open_salvage()
-            if rec is not None:
-                try:
-                    rec.write(chunk)
-                    saved += chunk.size
-                except Exception as exc:  # noqa: BLE001 — the rest is counted, not kept
-                    err = f"{type(exc).__name__}: {exc}"
-                    rec = self._close_salvage(rec)
+                if rec is None:
+                    break
+            try:
+                rec.write(chunk)
+            except Exception as exc:  # noqa: BLE001 — kept for a retry
+                err = f"{type(exc).__name__}: {exc}"
+                break
+            self._salvaged += chunk.size
             chunk = self._buf.pop(timeout=0)
+        self._salvage_head = chunk
         if rec is not None:
             try:
                 rec.close()
             except Exception as exc:  # noqa: BLE001
-                err, saved = f"{type(exc).__name__}: {exc}", 0
-        self._unprocessed = n
+                err = err or f"{type(exc).__name__}: {exc}"
         self._salvage_error = err
-        if saved == 0:
-            self._salvage_path = None
-        info: dict = {"processed_seconds": processed, "unprocessed_seconds": n / self._sr,
-                      "salvage_path": str(self._salvage_path) if self._salvage_path else None,
-                      "salvaged_seconds": saved / self._sr, "recoverable": saved == n}
+        if err is None:
+            self._buf.cleanup()
+        n = self._unprocessed
+        info: dict = {"processed_seconds": self._processed_at_fail, "unprocessed_seconds": n / self._sr,
+                      "salvage_path": str(self._salvage_paths[0]) if self._salvage_paths else None,
+                      "salvage_paths": [str(x) for x in self._salvage_paths],
+                      "salvaged_seconds": self._salvaged / self._sr, "recoverable": err is None}
         if err:
             info["salvage_error"] = err
         return info
@@ -422,17 +453,9 @@ class StreamingSession:
                 except Exception as exc:  # noqa: BLE001 — try the next place
                     err = f"{type(exc).__name__}: {exc}"
                     break
-                self._salvage_path = path
+                self._salvage_paths.append(path)
                 return rec, None
         return None, err or "no free salvage file name"
-
-    @staticmethod
-    def _close_salvage(rec):  # noqa: ANN001, ANN205
-        try:
-            rec.close()
-        except Exception:  # noqa: BLE001 — already reported as failed
-            pass
-        return None
 
     def _update_shedding(self) -> None:
         if self.shed_seconds <= 0:
@@ -471,7 +494,11 @@ class StreamingSession:
             self._journal.write_final(event)
             if self._journal.failed:
                 msg = self._journal.failed
-                self._journal = None
+                failed_journal, self._journal = self._journal, None
+                try:
+                    failed_journal.close()  # release the handle now
+                except Exception as exc:  # noqa: BLE001
+                    msg += f"; close: {exc}"
                 self._emit_safe({"type": "metrics", "text": "journal_failed", "warning": msg})
         self._emit_safe(event)
 
