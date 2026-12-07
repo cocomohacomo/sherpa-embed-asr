@@ -316,9 +316,16 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
   (void)num_samples;
   return false;
 #else
-  /* the ring keeps Capacity() samples: a larger push would drop audio the
-   * VAD has not read yet (it would hear zeros). Feed it in pieces. */
-  const int64_t piece = std::max<int64_t>(kVadWindow, ch.ring.Capacity());
+  /* Feed a large push in pieces of at most 1 s, as a live host does. The
+   * ring trims to Capacity() once it holds 2 * Capacity(), so with a piece
+   * P <= Capacity() / 2 every sample the VAD has yet to read is held, and
+   * while the VAD reads a piece at least Capacity() - P samples of history
+   * before it are held too. Capacity() is longest utterance + 2 * pad + 2 s
+   * (Engine::Create), so a 1 s piece keeps every span a final, partial or
+   * early commit can ask for -- the same as 1 s live pushes. One push the
+   * size of the ring used to drop the history and the unread audio alike. */
+  const int64_t piece =
+      std::max<int64_t>(kVadWindow, std::min<int64_t>(static_cast<int64_t>(kSampleRate), ch.ring.Capacity() / 2));
   if (num_samples > piece) {
     for (int64_t at = 0; at < num_samples; at += piece) {
       const int32_t k = static_cast<int32_t>(std::min<int64_t>(piece, num_samples - at));

@@ -53,6 +53,8 @@
 - `PcmRingNative::Append()` は `buf_.size() > 2 * cap_` になると古い領域を削除して `start_` を進める。一方、`PushChannel()` は入力チャンク全体を Append した後で VAD の `while (vad_fed + kVadWindow <= end)` を回す。入力チャンク長に対する上限検査は `PushPcm()` にない。
 - したがって、1 回の大きな Push や VAD 消費遅延で `vad_fed < ring.Start()` となり得る。その場合 `View()` の `got` が 512 未満となり、現行コードは残りを 0 埋めして VAD に渡す。これは実音声を無音に置き換えるため、音声欠損を隠す可能性がある。
 - 対応: 大きな単発 Push と遅延相当条件を再現するテストを追加し、(a) chunk 単位で VAD 消費と Append を交互に行う、(b) 欠損窓を明示エラーにする、などの方針を比較する。0 埋めを安全とみなして候補から削除しない。
+- **対応済み（2026-12-07）**: 方針 (a) を採用。`PushChannel()` は大きな Push を `min(1 s, Capacity()/2)`（下限 512）ずつ Append→VAD 消費の順に処理する。Append 時の切り詰めは `2*Capacity()` 超過で `Capacity()` まで、piece ≤ Capacity()/2 なので未読音声は常に保持され、VAD が piece を読む時点で直前 `Capacity()-piece` 以上の履歴（= 最長発話 + 2*pad + 1 s 以上）も保持される。つまり 1 s 単位のライブ Push と同じ保証で、FinalizeSpan / Partial / Early commit / 強制カット跨ぎの範囲も保たれる。`SetCapacity()` の下限は 2 窓（1024）。0 埋め経路自体は防御として残す（到達しない）。
+- 回帰テスト `python/tests/test_large_push.py`: 全体一括（> 2*Capacity()）、Capacity() 相当×2、2*Capacity() 相当、30 s の履歴保持後の一括、発話途中かつ 1 s 格子外からの一括 — いずれも同じ格子の 1 s ライブ Push と final の本文・区間時刻が完全一致。修正を外すと 5 件すべて失敗することを確認。
 
 ### 2. FinalizeSpan の切り詰め — 要修正・再現テスト
 

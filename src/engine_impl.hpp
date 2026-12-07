@@ -90,7 +90,9 @@ inline std::string ProviderBase(const std::string& provider) {
 /* Absolute-index PCM ring (python pipeline.PcmRing). */
 class PcmRingNative {
  public:
-  void SetCapacity(int64_t cap) { cap_ = std::max<int64_t>(1, cap); }
+  /* at least two VAD windows: PushChannel feeds pieces
+   * of up to Capacity() / 2 and the VAD reads whole windows */
+  void SetCapacity(int64_t cap) { cap_ = std::max<int64_t>(2 * kVadWindow, cap); }
   int64_t Start() const { return start_; }
   int64_t Capacity() const { return cap_; }
   int64_t End() const { return start_ + static_cast<int64_t>(buf_.size()); }
