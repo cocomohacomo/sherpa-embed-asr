@@ -784,6 +784,7 @@ EngineStats Engine::StatsSnapshot() const {
   out.input_repaired = stats_input_repaired_;
   out.vad_zero_padded = stats_vad_zero_padded_;
   out.span_head_lost = stats_span_head_lost_;
+  out.mix_cancelled = stats_mix_cancelled_;
   out.session_audio_dropped = impl_->session_audio.Dropped();
   if (correction_) {
     out.correction_pending = correction_->Pending();

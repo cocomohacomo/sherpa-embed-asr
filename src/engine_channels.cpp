@@ -313,8 +313,20 @@ bool Engine::PushChannelsAs(int mode, const float* const* channels, int32_t n_ch
     /* mix: the channels' mean, today's single-channel path */
     impl_->mix_buf.assign(static_cast<size_t>(n), 0.f);
     const float w = 1.f / static_cast<float>(n_ch);
+    double pc = 0.0, pm = 0.0;
     for (int32_t k = 0; k < n_ch; ++k)
-      for (int32_t i = 0; i < n; ++i) impl_->mix_buf[static_cast<size_t>(i)] += channels[k][i] * w;
+      for (int32_t i = 0; i < n; ++i) {
+        impl_->mix_buf[static_cast<size_t>(i)] += channels[k][i] * w;
+        pc += static_cast<double>(channels[k][i]) * channels[k][i];
+      }
+    for (int32_t i = 0; i < n; ++i) pm += static_cast<double>(impl_->mix_buf[static_cast<size_t>(i)]) * impl_->mix_buf[static_cast<size_t>(i)];
+    pc /= static_cast<double>(n_ch) * n;
+    pm /= n;
+    /* the mean of channels in opposite phase cancels: well below even
+     * unrelated channels' mean (pc / n_ch) while the channels carry sound.
+     * Counted (stats_json mix_cancelled_sec): use input_mode=separate or
+     * fix the wiring */
+    if (pc > 1e-5 && pm < pc / (4.0 * n_ch)) stats_mix_cancelled_ += n;
     return PushPcm(impl_->mix_buf.data(), n);
   }
 #if !SHERPA_EMBED_ASR_HAS_SHERPA

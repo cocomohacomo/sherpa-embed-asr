@@ -303,6 +303,17 @@ class NativeEngineTests(unittest.TestCase):
         self.assertIn("parallel_workers", str(cm.exception))
         eng.close()
 
+    def test_mix_of_opposite_phase_channels_is_counted(self) -> None:
+        pcm = np.asarray(_burst(), dtype=np.float32).reshape(-1)[: 5 * 16000]
+        for other, cancelled in ((pcm, False), (-pcm, True)):
+            eng = NativeStreamingAsr(_cfg("asr_default.json"), root=REPO)
+            eng.init()
+            eng.push_pcm_channels(np.stack([pcm, other], axis=1))
+            eng.flush()
+            st = json.loads(eng._read_text(eng._lib.asr_engine_stats_json))
+            eng.close()
+            self.assertEqual(st["mix_cancelled_sec"] > 0, cancelled)
+
     def test_close_inside_on_event_is_refused(self) -> None:
         eng = NativeStreamingAsr(_cfg("asr_default.json", parallel_workers=1), root=REPO)
         eng.init()

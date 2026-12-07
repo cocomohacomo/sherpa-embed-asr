@@ -450,10 +450,17 @@ bool DecodeWithMediaFoundation(const std::string& path, DecodedAudio* out, std::
       out->sample_rate = static_cast<int32_t>(rate);
       out->format = MfFormat(sub);
       ok = ch > 0 && rate > 0;
+      /* the time axis follows the samples' timestamps: a gap the decoder
+       * reports (stream tick / discontinuity) becomes silence of its length
+       * instead of joining the audio on either side (times after it would
+       * move earlier). Small jitter (< 50 ms) and the first sample's offset
+       * are left as they are. */
+      LONGLONG first_ts = -1;
       while (ok) {
         DWORD flags = 0;
+        LONGLONG ts = 0; /* 100 ns units */
         ComPtr<IMFSample> sample;
-        hr = reader->ReadSample(audio, 0, nullptr, &flags, nullptr, &sample);
+        hr = reader->ReadSample(audio, 0, nullptr, &flags, &ts, &sample);
         if (FAILED(hr)) {
           ok = false;
           why = "decoding failed" + Hr(hr);
@@ -482,6 +489,20 @@ bool DecodeWithMediaFoundation(const std::string& path, DecodedAudio* out, std::
         }
         const size_t frame_bytes = sizeof(float) * static_cast<size_t>(ch);
         const size_t n = len / sizeof(float);
+        if (first_ts < 0) first_ts = ts;
+        const double held_sec = static_cast<double>(out->samples.size() / static_cast<size_t>(ch)) / rate;
+        const double gap_sec = static_cast<double>(ts - first_ts) * 1e-7 - held_sec;
+        if (len % frame_bytes == 0 && gap_sec >= 0.05) {
+          const size_t fill = static_cast<size_t>(gap_sec * rate) * static_cast<size_t>(ch);
+          if (out->samples.size() + fill + n <= kMaxSamples) {
+            static const std::vector<float> kZeros(1 << 16, 0.f);
+            for (size_t done = 0; done < fill;) {
+              const size_t k = std::min(fill - done, kZeros.size());
+              out->samples.append(kZeros.data(), k);
+              done += k;
+            }
+          }
+        }
         if (len % frame_bytes != 0) {
           ok = false;
           why = "decoded sample is not whole frames";

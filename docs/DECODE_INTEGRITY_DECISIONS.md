@@ -184,7 +184,7 @@
 | P1-05 設定値範囲 | 妥当 | `OptionRangeError`：parallel_workers ≤64、asr_pool_threads/num_threads_asr ≤256、max_speech_sec ≤600、speech_pad_sec ±10、early_commit 積 ≤600、asr_languages ≤8 → 超過は Init 失敗 |
 | P2-28 enum 不正値 | 妥当 | 動作は既定のまま、`unknown options` 警告に出す |
 | P1-06 callback 内 close | 妥当 | Python は callback 内 close を RuntimeError で拒否（ハンドル保持）。`__del__` で破棄できない場合は callback を保持 |
-| P1-07 デコードのメモリ | 妥当・未対応 | ストリーミングデコーダは API 設計を伴うため別段階。上限（入力 4 GB／PCM 2^31）は据え置き |
+| P1-07 デコードのメモリ | 妥当 | WAV/FLAC/MP3 はファイルから直接読む（ファイル全体のコピーなし）。2 h WAV のピーク RSS 919 → 479 MB（PCM 分のみ）。40 WAV＋FLAC/MP3/W64/ID3/切断ファイルでメモリ経由と完全一致。Ogg/CAF/MF は従来どおり。PCM 全量を返す API のため、さらなる削減はチャンク API が必要 |
 | P1-08 声紋登録のメモリ | 妥当 | サンプルレート 8k–192k、1 回 30 分まで（再サンプル前に検査） |
 | P2-09 journal 途中行破損 | 設計どおり | 以降は最後の正常 final から再認識するため欠落しない（docstring に明記） |
 | P2-10/11/12 recover_segments | 妥当 | engine を close、16 kHz 以外と chunk≤0 を拒否 |
@@ -201,4 +201,8 @@
 | P3-01 Stamp の長さ 0 | 妥当 | wipe 前に長さを保存 |
 | P2-08 spill 容量説明 | 妥当 | 3.84 MB/分（4 時間 ≈ 922 MB）に訂正 |
 | P2-05 close 前の参照解除 | 設計どおり | Python の close は失敗してもハンドルを閉じるため再試行対象がない |
-| P2-21/29/31/32/33 | 未対応 | セッション音声上限、mix の逆位相、MF タイムスタンプ、言語モデル数（上限 8 は導入）、話者数ソフトキャップは実機・評価データでの検証後に判断 |
+| P2-21 セッション音声上限 | 妥当 | `storage.session_audio_max_hours`（既定 12 h ≈ 1.4 GB、0 で従来の約 37 h）。超過分は `session_audio_dropped` に計上 |
+| P2-29 mix の逆位相 | 妥当 | 動作は変えず、チャンネル平均が無相関時の 1/4 未満に落ちた区間を `stats_json.mix_cancelled_sec` に計上（同相 0 s／逆位相 5 s を確認） |
+| P2-31 MF タイムスタンプ | 妥当 | サンプル時刻の 50 ms 以上の欠落を無音で埋め、時間軸を保つ（Windows 実機未検証、構文確認のみ） |
+| P2-32 言語モデル数 | 対応済 | asr_languages 上限 8 |
+| P2-33 話者数 | 設計どおり | 既定 `diarization.soft_cap=32` でプロトタイプ数は上限内に統合される |
