@@ -136,3 +136,4 @@
 | SessionAudio の Dropped | 仕様を確定: 「いま保持している音声に欠けている量」。保持音声を入れ替えた時（`Clear(keep_position=false)` / `LoadBytes`）に 0 へ戻し、保存しない（保存されたセッションには欠落音声が含まれないため、形式は変更なし・互換性影響なし）。 |
 | push のロック保持時間 | `StreamingSession.push` は単一 producer（音声コールバック 1 本）を前提とする API。ロック中の処理はメモリ投入、または spill 時のディスク書き込みと録音書き込み（100 ms チャンクで数十 µs〜数 ms）で、競合相手は `stop` / `abort` だけ。複数 producer での同時 push は直列化され順序も保証されないため、非対応と明記する（測定は行っていない）。 |
 - 追記（同日、再レビュー 2）: 録音書き込み失敗時に Recorder の参照だけ捨ててファイルが開いたまま残っていた → push ロック解放後に失敗した Recorder を close（close の例外は record_failed の文言に追記）。テスト `test_failed_recorder_is_closed`。2 プロセステストは sleep を廃し、各子プロセスがストアを開いた後の準備完了ファイルを親が待つバリア方式に変更。Dropped のリセット仕様は C++ 単体テスト `TestSessionAudioDropped`（上限直前から Append / AppendMean で計上、Clear(true) で保持、LoadBytes / Clear(false) で 0）で固定。
+- 追記（再レビュー 3）: 2 プロセステストは try/finally で子プロセスを回収（terminate → 5 s 後 kill）。Recorder の close 失敗は record_failed に追記するのみ（OS がハンドル解放に失敗した場合の保証は不可、異常系として記録）。

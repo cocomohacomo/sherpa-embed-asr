@@ -139,15 +139,25 @@ class VoiceprintDbTests(unittest.TestCase):
         ready = [self.dir / f"ready_{p}" for p in "ab"]
         procs = [subprocess.Popen([sys.executable, str(child), str(self.dir), enc, str(go), str(WAV), p, str(r)])
                  for p, r in zip("ab", ready)]
-        import time
-        deadline = time.monotonic() + 60
-        while not all(r.exists() for r in ready):  # barrier: both opened the store
-            self.assertTrue(all(pr.poll() is None for pr in procs), "a child exited early")
-            self.assertLess(time.monotonic(), deadline, "children did not open the store")
-            time.sleep(0.01)
-        go.write_text("1")
-        for pr in procs:
-            self.assertEqual(pr.wait(120), 0)
+        try:
+            import time
+            deadline = time.monotonic() + 60
+            while not all(r.exists() for r in ready):  # barrier: both opened the store
+                self.assertTrue(all(pr.poll() is None for pr in procs), "a child exited early")
+                self.assertLess(time.monotonic(), deadline, "children did not open the store")
+                time.sleep(0.01)
+            go.write_text("1")
+            for pr in procs:
+                self.assertEqual(pr.wait(120), 0)
+        finally:  # a failed / hung run leaves no child behind
+            for pr in procs:
+                if pr.poll() is None:
+                    pr.terminate()
+                    try:
+                        pr.wait(5)
+                    except subprocess.TimeoutExpired:
+                        pr.kill()
+                        pr.wait(5)
         with self.db() as db:
             got = {r["id"]: r["name"] for r in db.list()}
         self.assertEqual(got, {f"{p}{i}": f"{p}-{i}" for p in "ab" for i in range(4)})
