@@ -140,6 +140,15 @@ class TranscriberTests(unittest.TestCase):
         self.assertIn("研修のため", evs[-1].transcript.text)
         self.assertTrue(any(e.kind == "final" for e in evs))
 
+    def test_bad_input_does_not_begin_a_stream(self) -> None:
+        # S-07: input that cannot be read as PCM raises before a stream begins
+        if self.asr._active:
+            self.asr.finish()
+        self.assertFalse(self.asr._active)
+        with self.assertRaises((TypeError, ValueError)):
+            self.asr.feed(np.array([{"x": 1}], dtype=object))
+        self.assertFalse(self.asr._active)
+
     def test_broken_input_is_repaired(self) -> None:
         bad = self.pcm.copy()
         bad[16000:16100] = np.nan

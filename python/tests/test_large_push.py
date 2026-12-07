@@ -15,12 +15,12 @@ import unittest
 import numpy as np
 
 from test_chunk_boundary import HAVE, MEET
-from test_refactor_r1 import _engine, _lib
+from test_refactor_r1 import REPO, _engine, _lib
 
 SR = 16000
 
 
-def _run(plan: list[int], reset_after: int = 0) -> tuple[list[tuple[str, float, float]], dict]:
+def _run(plan: list[int], reset_after: int = 0, max_speech: float = 0.0) -> tuple[list[tuple[str, float, float]], dict]:
     """plan: push sizes in samples; the rest of the audio goes in one push.
     reset_after: reset the engine after that many samples (then restart at 0).
     Returns the finals (full text, unrounded times) and stats_json."""
@@ -31,7 +31,17 @@ def _run(plan: list[int], reset_after: int = 0) -> tuple[list[tuple[str, float, 
     lib.asr_engine_set_callback.argtypes = [ctypes.c_void_p, _CALLBACK, ctypes.c_void_p]
     x, _ = read_wav(MEET)
     pcm = np.ascontiguousarray(x[: 80 * SR].astype("float32"))
-    h = _engine(lib, "parallel_workers=1;emit_partials=0;seibunka=0;correction_suggest=0", True)
+    opts = "parallel_workers=1;emit_partials=0;seibunka=0;correction_suggest=0"
+    if max_speech:  # another ring capacity (longest utterance + pads + 2 s)
+        from sherpa_embed_asr.native_engine import _AsrConfig
+
+        cfg = _AsrConfig()
+        lib.asr_config_init_defaults(ctypes.byref(cfg))
+        cfg.enable_diarization = 1
+        cfg.max_speech_sec = max_speech
+        h = lib.asr_engine_create_ex(ctypes.byref(cfg), f"root={REPO};{opts}".encode())
+    else:
+        h = _engine(lib, opts, True)
     out: list[tuple[str, float, float]] = []
 
     def cb(ev, _ud):
@@ -81,7 +91,8 @@ class LargePushTest(unittest.TestCase):
         self.assertEqual(got, live)
         self.assertEqual(_text(got), _text(live))  # also normalised
         self.assertGreater(len(live), 5)
-        self.assertGreater(live[-1][2], 70.0)  # speech near the 80 s end decoded
+        # R-06: speech still open at the end is closed by flush up to the end
+        self.assertAlmostEqual(live[-1][2], 80.0, delta=0.05)
         self.assertEqual(stats.get("vad_zero_padded"), 0)
         self.assertAlmostEqual(stats["audio_sec"], 80.0, delta=1.0)
 
@@ -101,6 +112,13 @@ class LargePushTest(unittest.TestCase):
             with self.subTest(name):
                 live, _ = _run(head + [SR] * 80)
                 got, stats = _run(plan)
+                self._check(got, live, stats)
+
+    def test_other_ring_capacities(self) -> None:
+        for max_speech in (5.0, 60.0):
+            with self.subTest(max_speech=max_speech):
+                live, _ = _run([SR] * 80, max_speech=max_speech)
+                got, stats = _run([], max_speech=max_speech)
                 self._check(got, live, stats)
 
     def test_huge_push_after_reset(self) -> None:

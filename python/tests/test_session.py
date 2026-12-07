@@ -174,6 +174,25 @@ class StreamingSessionTests(unittest.TestCase):
             with wave.open(str(wav)) as wf:
                 self.assertEqual(wf.getnframes(), 3200)
 
+    def test_recording_matches_asr_input_across_stop(self) -> None:
+        # S-06: a push the closed buffer refuses is not recorded either
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _Engine(delay=0.02)
+            wav = Path(tmp) / "rec.wav"
+            live = StreamingSession(eng, record_path=wav)
+            live.start()
+            stopper = threading.Thread(target=live.stop)
+            pushed = 0
+            for i in range(60):
+                if i == 10:
+                    stopper.start()
+                if live.push(np.full(1600, 0.1, np.float32)) is not PushResult.FAILED:
+                    pushed += 1600
+            stopper.join(10)
+            self.assertEqual(eng.samples, pushed)
+            with wave.open(str(wav)) as wf:
+                self.assertEqual(wf.getnframes(), pushed)
+
     def test_journal_written_per_final(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "j.jsonl"
