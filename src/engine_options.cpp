@@ -73,6 +73,15 @@ bool KnownEnumValue(const std::string& k, const std::string& v) {
   return false;
 }
 
+int32_t ToInt32(const NumArg& num) {
+  const double v = num();
+  if (!(v >= -2147483648.0 && v <= 2147483647.0)) { /* NaN fails too */
+    num.used_bad = true;
+    return 0;
+  }
+  return static_cast<int32_t>(v);
+}
+
 /* One native option: parse into, and dump from, EngineOptionsNative. The
  * single table replaces the parse if-chain and the dump list (R4). */
 struct OptionSpec {
@@ -86,7 +95,9 @@ struct OptionSpec {
  * ("cxx" / "cxx_type"; scripts/gen_option_table.py). */
 #define SEA_SET_FLOAT(f) [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->f = static_cast<float>(num()); }
 #define SEA_SET_DOUBLE(f) [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->f = num(); }
-#define SEA_SET_INT32(f) [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->f = static_cast<int32_t>(num()); }
+/* the double is checked before the conversion (out of int32 range or not
+ * finite is undefined behaviour): such a value is "not a number" here */
+#define SEA_SET_INT32(f) [](EngineOptionsNative* o, const std::string&, const NumArg& num) { o->f = ToInt32(num); }
 #define SEA_SET_BOOL(f) [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->f = ParseBool(v); }
 #define SEA_SET_STRING(f) [](EngineOptionsNative* o, const std::string& v, const NumArg&) { o->f = v; }
 #define SEA_GET_FLOAT(f) [](const EngineOptionsNative& o) -> std::string { return Fmt(o.f); }
@@ -281,6 +292,11 @@ bool PrepareConfig(const AsrConfig& in, const char* options, PreparedConfig* out
     const std::string& v = f.second;
     double d = 0.0;
     if (!ParseNumber(v, &d)) d = 0.0; /* JSON numbers; non-numeric only for string fields */
+    /* the int / float fields: a value no int32 / float holds is the file's error */
+    if (!(std::fabs(d) <= 2147483647.0)) {
+      out->error = path + ": " + k + "=" + v + " is out of range";
+      return false;
+    }
     if (k == "sample_rate") out->cfg.sample_rate = static_cast<int32_t>(d);
     else if (k == "num_threads_asr") out->cfg.num_threads_asr = static_cast<int32_t>(d);
     else if (k == "enable_diarization") out->cfg.enable_diarization = ParseBool(v) ? 1 : 0;

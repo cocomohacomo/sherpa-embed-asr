@@ -341,8 +341,11 @@ class Transcriber:
             self._queue.clear()
             self._finals.clear()
             self._final_text.clear()
-        self._closed = True
+        # closed only once the engine is: close() from inside on_event is
+        # refused by the engine (it is still running this callback), and the
+        # Transcriber then stays open with it
         self.engine.close()
+        self._closed = True
 
     @property
     def closed(self) -> bool:
@@ -420,7 +423,11 @@ class Transcriber:
                 raise ValueError("cannot mix array PCM while an incomplete int16 byte is pending")
             pcm = checked if checked is not None else to_float32(samples)
         if pcm.size:
-            self._push(self._resampler(pcm))
+            try:
+                self._push(self._resampler(pcm))
+            except BaseException:
+                self._fail_stream(self.engine)  # as transcribe(): no half-open stream
+                raise
         return self.poll()
 
     def poll(self) -> list[Event]:

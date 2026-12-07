@@ -193,6 +193,10 @@ typedef struct AsrEvent {
    *  FINAL: the language whose model decoded it (option `language` for the
    *  main model, else a language of asr_languages). */
   const char* language;
+  /* ---- Input integrity (appended) --------------------------------------
+   *  FINAL: seconds of this utterance's start the engine no longer held
+   *  (normally 0): the text covers only the rest. Not a short utterance. */
+  double lost_head_sec;
 } AsrEvent;
 
 /* Event callback. It runs on the thread that made the event (push_pcm's

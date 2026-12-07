@@ -193,6 +193,8 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   ev.rtf = stats_.last_rtf;
   ev.audio_sec = audio_sec;
   ev.language = eff_lang.c_str();
+  ev.lost_head_sec = job_.lost_head_sec;
+  job_.lost_head_sec = 0.0; /* only the job's first final misses the head */
   ev.wall_sec = wall;
   ev.provider_used = impl_->provider_used.c_str();
   ev.fell_back_to_cpu = stats_.fell_back_to_cpu ? 1 : 0;

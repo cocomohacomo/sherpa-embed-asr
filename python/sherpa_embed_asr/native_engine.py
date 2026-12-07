@@ -1017,6 +1017,8 @@ class NativeStreamingAsr:
             }
             if e.language and _s(e.language) != "ja":  # another language's model decoded it (docs/MULTILINGUAL.md)
                 ev["language"] = _s(e.language)
+            if e.lost_head_sec > 0:  # the utterance's start had left the ring: the text misses it
+                ev["lost_head_sec"] = float(e.lost_head_sec)
             if getattr(self, "_multi", False):
                 ev["channel"] = int(e.channel)
                 if not dia and _s(e.spk_id):  # input_mode=separate: the speaker is the channel

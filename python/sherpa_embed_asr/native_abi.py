@@ -50,6 +50,7 @@ class _AsrEvent(ctypes.Structure):
         ("correction_options", ctypes.c_char_p),
         ("channel", ctypes.c_int32),
         ("language", ctypes.c_char_p),
+        ("lost_head_sec", ctypes.c_double),
     ]
 
 

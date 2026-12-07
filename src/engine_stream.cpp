@@ -79,15 +79,18 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
    * speech, with no pre-roll (turn commits give the pause as pre-roll) */
   const bool cut_start = pad_start == core_start && core_start > 0 && core_start == ch.committed;
   std::vector<float> audio = ch.ring.Slice(pad_start, pad_end);
+  double lost_head = 0.0;
   if ((ch.ring.Start() > core_start || audio.empty()) && fallback) {
     audio = *fallback;
     pad_start = core_start;
     core_end = core_start + static_cast<int64_t>(audio.size());
   } else {
     if (ch.ring.Start() > core_start) {
-      /* not a short utterance: speech the ring no longer holds. Counted and
-       * audited so a trimmed final is told apart from a short one. */
+      /* not a short utterance: speech the ring no longer holds. Counted,
+       * audited and carried on the final (lost_head_sec) so a trimmed final
+       * is told apart from a short one. */
       const int64_t lost = std::min(ch.ring.Start(), core_end) - core_start;
+      lost_head = lost / sr;
       stats_span_head_lost_ += lost;
       if (Auditing())
         Audit("trimmed", "\"ch\":" + std::to_string(ch.index) + ",\"why\":\"" + why + "\",\"lost_sec\":" +
@@ -121,6 +124,7 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
     auto lock = WorkLock();
     job_.offset = time_offset_;
     job_.channel = ch.index;
+    job_.lost_head_sec = lost_head;
     FinalizeAudio(audio, pad_start / sr, core_start / sr, speech_t1, cut_end, nullptr, cut_start, before.get());
     return;
   }
@@ -130,6 +134,7 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
   job.audio_t0 = pad_start / sr;
   job.speech_t0 = core_start / sr;
   job.speech_t1 = speech_t1;
+  job.lost_head_sec = lost_head;
   job.cut_end = cut_end;
   job.cut_start = cut_start;
   job.before = std::move(before);

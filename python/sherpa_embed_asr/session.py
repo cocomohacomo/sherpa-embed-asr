@@ -26,9 +26,11 @@ from an audio-device callback it would stall capture. This session:
 from __future__ import annotations
 
 import enum
+import itertools
 import os
 import tempfile
 import threading
+import wave
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -396,37 +398,49 @@ class StreamingSession:
         return self._drain_salvage()
 
     def _drain_salvage(self) -> dict:
-        # streamed chunk by chunk: the queue (often on disk) never comes back
-        # into memory at once. On a write failure the rest stays where it is
-        # (the failing chunk in memory, the queue in its spill files) for
-        # retry_salvage(); nothing is dropped.
-        rec, err = None, None
-        chunk = self._salvage_head
-        if chunk is None:
-            chunk = self._buf.pop(timeout=0)
-        while chunk is not None:
-            if rec is None:
-                rec, err = self._open_salvage()
-                if rec is None:
-                    break
-            try:
-                rec.write(chunk)
-            except Exception as exc:  # noqa: BLE001 — kept for a retry
-                err = f"{type(exc).__name__}: {exc}"
-                break
-            self._salvaged += chunk.size
-            chunk = self._buf.pop(timeout=0)
-        self._salvage_head = chunk
-        if rec is not None:
-            try:
-                rec.close()
-            except Exception as exc:  # noqa: BLE001
-                err = err or f"{type(exc).__name__}: {exc}"
+        # Streamed chunk by chunk (the queue, often on disk, never comes back
+        # into memory at once) and non-destructive: the spill files are
+        # dropped only once the salvage file is closed and its length checked.
+        # Any failure (open, write, close/flush, check) keeps everything for
+        # retry_salvage(), which writes the whole of it to a new file.
+        expect = self._unprocessed
+        rec, err, path = None, None, None
+        written = 0
+        try:
+            rec, err = self._open_salvage()
+            if rec is not None:
+                path = self._salvage_paths[-1]
+                head = [] if self._salvage_head is None else [self._salvage_head]
+                for chunk in itertools.chain(head, self._buf.held_chunks()):
+                    rec.write(chunk)
+                    written += chunk.size
+                r, rec = rec, None
+                r.close()
+                with wave.open(str(path), "rb") as wf:  # what is on disk, not what was handed over
+                    if wf.getnframes() != expect or written != expect:
+                        raise OSError(f"salvage file holds {wf.getnframes()} of {expect} samples")
+        except Exception as exc:  # noqa: BLE001 — kept for a retry
+            err = f"{type(exc).__name__}: {exc}"
+        finally:
+            if rec is not None:
+                try:
+                    rec.close()
+                except Exception:  # noqa: BLE001 — already failed
+                    pass
         self._salvage_error = err
         if err is None:
+            self._salvaged = expect
+            self._salvage_head = None
             self._buf.cleanup()
-        n = self._unprocessed
-        info: dict = {"processed_seconds": self._processed_at_fail, "unprocessed_seconds": n / self._sr,
+        else:
+            self._salvaged = 0
+            if path is not None:  # an incomplete copy is not a salvage file
+                self._salvage_paths.remove(path)
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+        info: dict = {"processed_seconds": self._processed_at_fail, "unprocessed_seconds": expect / self._sr,
                       "salvage_path": str(self._salvage_paths[0]) if self._salvage_paths else None,
                       "salvage_paths": [str(x) for x in self._salvage_paths],
                       "salvaged_seconds": self._salvaged / self._sr, "recoverable": err is None}

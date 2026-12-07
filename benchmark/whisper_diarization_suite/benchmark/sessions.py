@@ -71,7 +71,7 @@ class SessionStore:
             seconds = 0.0
             if audio is not None and Path(audio).is_file():
                 seconds = _audio_seconds(Path(audio))
-                write_sealed(d / AUDIO_FILE, Path(audio).read_bytes(), self.key_dir)
+                write_sealed(d / AUDIO_FILE, Path(audio).read_bytes(), self.key_dir, allow_plain=True)
                 has_audio = True
             now = time.time()
             data = {
@@ -91,7 +91,8 @@ class SessionStore:
         return sid
 
     def _write(self, d: Path, data: dict[str, Any]) -> None:
-        write_sealed(d / SESSION_FILE, json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"), self.key_dir)
+        write_sealed(d / SESSION_FILE, json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8"), self.key_dir,
+                     allow_plain=True)
 
     def update(self, sid: str, segments: list[dict], *, edited: bool = True, **fields: Any) -> None:
         """Replace the lines of a saved run (the user's edits)."""

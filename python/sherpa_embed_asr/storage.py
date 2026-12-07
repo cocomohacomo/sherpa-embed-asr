@@ -114,15 +114,12 @@ def _b(text) -> bytes | None:
 
 
 def write_sealed(path: Path, data: bytes, key_dir: str | os.PathLike | None = None,
-                 passphrase: str | None = None, *, allow_plain: Optional[bool] = None) -> bool:
+                 passphrase: str | None = None, *, allow_plain: bool = False) -> bool:
     """Write ``data`` sealed (device key of ``key_dir``'s user folder, or the passphrase).
-    Without the native library / crypto the file is written plain (owner-only) and
-    False is returned, unless ``allow_plain`` is False, which raises instead. With a
-    passphrase the default is to raise: encryption was asked for explicitly."""
+    Without the native library / crypto this raises, unless ``allow_plain=True``
+    lets it write the file plain (owner-only) and return False."""
     lib = _sealer()
     if lib is None:
-        if allow_plain is None:
-            allow_plain = passphrase is None
         if not allow_plain:
             raise RuntimeError(f"cannot seal {path}: the native library with crypto is not available")
         write_private(Path(path), data)

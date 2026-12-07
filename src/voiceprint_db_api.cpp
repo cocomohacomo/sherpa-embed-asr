@@ -115,7 +115,7 @@ int Enroll(AsrVoiceprintDb* d, const float* samples, int64_t n, int32_t rate, co
   if (!samples || n <= 0 || !id || !*id) return Fail(d, "enroll requires pcm and speaker_id", ASR_ERR_INVALID_ARGUMENT);
   if (rate < kMinEnrollRate || rate > kMaxEnrollRate)
     return Fail(d, "enroll: sample rate must be 8000..192000 Hz", ASR_ERR_INVALID_ARGUMENT);
-  if (n / rate > kMaxEnrollSec) /* before resampling: bounds every copy below */
+  if (n > static_cast<int64_t>(rate) * kMaxEnrollSec) /* before resampling: bounds every copy below */
     return Fail(d, "enroll: at most " + std::to_string(kMaxEnrollSec) + " s of audio per call", ASR_ERR_INVALID_ARGUMENT);
   if (!Embedder(d)) return Fail(d, d->embed_error, ASR_ERR_NOT_READY);
   std::vector<float> pcm = ResampleLinear(samples, n, rate, kEmbedRate);
@@ -235,7 +235,7 @@ ASR_API int asr_voiceprint_db_enroll_file(AsrVoiceprintDb* db, const char* path,
     if (!DecodeAudioFile(path, &a, &err)) return Fail(db, err, TakeErrorCode());
     const int32_t ch = std::max(1, a.channels);
     const int64_t frames = static_cast<int64_t>(a.samples.size()) / ch;
-    if (a.sample_rate > 0 && frames / a.sample_rate > kMaxEnrollSec)
+    if (a.sample_rate > 0 && frames > static_cast<int64_t>(a.sample_rate) * kMaxEnrollSec)
       return Fail(db, "enroll: at most " + std::to_string(kMaxEnrollSec) + " s of audio per file", ASR_ERR_INVALID_ARGUMENT);
     std::vector<float> mono(static_cast<size_t>(frames));
     for (int64_t i = 0; i < frames; ++i) {

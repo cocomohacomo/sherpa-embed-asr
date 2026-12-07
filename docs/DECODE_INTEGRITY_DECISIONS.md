@@ -206,3 +206,17 @@
 | P2-31 MF タイムスタンプ | 妥当 | サンプル時刻の 50 ms 以上の欠落を無音で埋め、時間軸を保つ（Windows 実機未検証、構文確認のみ） |
 | P2-32 言語モデル数 | 対応済 | asr_languages 上限 8 |
 | P2-33 話者数 | 設計どおり | 既定 `diarization.soft_cap=32` でプロトタイプ数は上限内に統合される |
+
+### 再レビュー（main be21b26）
+
+| 指摘 | 判定 | 対応 |
+|---|---|---|
+| salvage の close 失敗で spill 喪失 | 妥当 | spill は読み取り専用で書き出し、WAV を再オープンしてフレーム数一致を確認してから破棄。失敗時は不完全ファイルを消して spill を保持し `retry_salvage()` 可 |
+| Transcriber.close の状態順序 | 妥当 | engine.close 成功後に closed を立てる |
+| feed の push 例外 | 妥当 | 例外時はストリームを閉じてから再送出 |
+| 平文フォールバック | 妥当 | `write_sealed` は sealer 不在で例外。平文は `allow_plain=True` 指定時のみ（bench は明示） |
+| FinalizeSpan の欠落 | 妥当 | AsrEvent 末尾に `lost_head_sec` 追加。Python は final に `lost_head_sec`、C# は `LostHeadSec` |
+| SEA_SET_INT32 の範囲 | 妥当 | int32 範囲外／NaN は変換前にエラー |
+| enroll 境界 | 妥当 | ちょうど上限秒は許可（`>` 判定） |
+| Recorder fsync 失敗 | 妥当 | EINVAL/ENOTSUP 以外は呼び出し側へ例外 |
+| ファイル decode・SessionAudio 上限・逆位相・MF・soft cap | 対応済 | ブランチ 606f316 で対応（上表） |

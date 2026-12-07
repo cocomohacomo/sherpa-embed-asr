@@ -108,6 +108,8 @@ public struct AsrEventNative
     public int Channel;
     // ---- Language profiles (appended) ----
     public IntPtr Language;
+    // ---- Input integrity (appended) ----
+    public double LostHeadSec;
 }
 
 /// <summary>Managed mirror of a native ASR event.</summary>
@@ -159,6 +161,8 @@ public sealed class AsrEventArgs : EventArgs
 
     /// <summary>The language whose model decoded a final (option language, or one of asr_languages).</summary>
     public string Language { get; init; } = "";
+    /// <summary>Seconds of the utterance's start the ring no longer held (0 = complete).</summary>
+    public double LostHeadSec { get; init; }
     public DateTimeOffset? Start => T0Unix > 0 ? DateTimeOffset.FromUnixTimeMilliseconds((long)(T0Unix * 1000)) : null;
 
     internal static AsrEventArgs FromNative(ref AsrEventNative ev)
@@ -197,6 +201,7 @@ public sealed class AsrEventArgs : EventArgs
             CorrectionOptions = NativeMethods.PtrToUtf8(ev.CorrectionOptions),
             Channel = ev.Channel,
             Language = NativeMethods.PtrToUtf8(ev.Language),
+            LostHeadSec = ev.LostHeadSec,
         };
     }
 

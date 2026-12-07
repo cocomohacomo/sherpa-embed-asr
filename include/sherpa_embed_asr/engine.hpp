@@ -284,6 +284,7 @@ class Engine {
   struct JobContext {
     double offset = 0.0;  /* time_offset_ of its stream: stream time -> session time */
     int32_t channel = -1; /* input_mode=separate: its channel; -1 = single-channel path */
+    double lost_head_sec = 0.0; /* FinalJob::lost_head_sec, carried onto the final */
   };
   JobContext job_;
   /* the job's speaker is its channel (separate mode without channel_diarization) */

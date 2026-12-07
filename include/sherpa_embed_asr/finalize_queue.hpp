@@ -54,7 +54,8 @@ struct FinalJob {
    * decoder drops a first phrase that starts at once (asr_cut_lead_sec) */
   bool cut_start = false;
   double time_offset = 0.0; /* session time of the stream's sample 0 */
-  int32_t channel = -1;      /* input_mode=separate: the channel (speaker); -1 = single */
+  int32_t channel = -1;
+  double lost_head_sec = 0.0; /* the utterance's start the ring no longer held */      /* input_mode=separate: the channel (speaker); -1 = single */
   /* up to 10 s of audio just before ``audio`` (speaker changes are heard
    * with context; asr_speaker_split_sec) */
   std::shared_ptr<const std::vector<float>> before;

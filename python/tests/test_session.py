@@ -356,6 +356,26 @@ class StreamingSessionTests(unittest.TestCase):
                     got += wf.getnframes()
             self.assertAlmostEqual(got / 16000, info["unprocessed_seconds"])
 
+    def test_salvage_close_failure_keeps_the_spill(self) -> None:
+        real = AudioRecorder.close
+        calls = {"n": 0}
+
+        def failing_close(self):  # noqa: ANN001, ANN202
+            calls["n"] += 1
+            real(self)
+            if calls["n"] == 1:
+                raise OSError("flush failed")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(AudioRecorder, "close", failing_close):
+                live, ev = self._fail_session(tmp, max_backlog_seconds=0.2)
+                self.assertFalse(ev["recoverable"])
+                self.assertEqual(ev["salvage_paths"], [])  # the incomplete copy is removed
+                info = live.retry_salvage()
+            self.assertTrue(info["recoverable"])
+            with wave.open(info["salvage_path"]) as wf:
+                self.assertAlmostEqual(wf.getnframes() / 16000, info["unprocessed_seconds"])
+
     def test_lost_audio_is_silence_in_the_recording_too(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             eng = _Engine()

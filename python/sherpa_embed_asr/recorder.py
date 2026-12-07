@@ -8,6 +8,7 @@ recording is the master copy).
 
 from __future__ import annotations
 
+import errno
 import os
 import struct
 import threading
@@ -93,8 +94,11 @@ class AudioRecorder:
         self._fh.flush()
         try:
             os.fsync(self._fh.fileno())
-        except OSError:
-            pass
+        except OSError as exc:
+            # a file system without fsync is not an error; a failed sync is:
+            # the caller (session: record_failed) learns the data is at risk
+            if exc.errno not in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+                raise
         self._last_flush = time.monotonic()
 
     def flush(self) -> None:

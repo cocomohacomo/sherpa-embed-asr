@@ -439,6 +439,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
         auto lock = WorkLock();
         job_.offset = job.time_offset;
         job_.channel = job.channel;
+        job_.lost_head_sec = job.lost_head_sec;
         FinalizeAudio(*job.audio, job.audio_t0, job.speech_t0, job.speech_t1, job.cut_end, job.pre.get(),
                       job.cut_start, job.before.get());
       });

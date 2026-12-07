@@ -114,6 +114,45 @@ class SpillBuffer:
             return chunk
             return None
 
+    def held_chunks(self, block: int = 16000):  # noqa: ANN201
+        """What is still held, in FIFO order, without consuming it (a closed
+        buffer only): a copy can be written out and checked before
+        ``cleanup()`` drops the original. Disk parts are read block by block."""
+        with self._cond:
+            if not self._closed:
+                raise RuntimeError("held_chunks() needs a closed buffer")
+            order = [list(seg) for seg in self._order]
+            parts = [list(p) for p in self._parts]
+        pi = 0
+        for seg in order:
+            if seg[0] == "m":
+                yield seg[1]
+                continue
+            left = seg[1]
+            while left > 0:
+                take = min(left, block)
+                left -= take
+                if seg[0] == "g":
+                    yield np.zeros(take, dtype=np.float32)
+                    continue
+                out = np.zeros(take, dtype=np.float32)
+                got = 0
+                while got < take and pi < len(parts):
+                    part = parts[pi]
+                    avail = part[1] - part[2]
+                    if avail <= 0:
+                        pi += 1
+                        continue
+                    k = min(take - got, avail)
+                    with open(part[0], "rb") as fh:  # an error is the caller's: nothing is consumed
+                        fh.seek(part[2] * 4)
+                        raw = fh.read(k * 4)
+                    have = len(raw) // 4
+                    out[got: got + have] = np.frombuffer(raw[: have * 4], dtype=np.float32)
+                    part[2] += k
+                    got += k
+                yield out
+
     def close(self) -> None:
         with self._cond:
             self._closed = True
