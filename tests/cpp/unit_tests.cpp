@@ -427,6 +427,30 @@ static void TestByteIo() {
   CHECK(!tr.ok());
 }
 
+static void TestSessionAudioDropped() {
+  /* past what one WAV holds, audio is dropped and counted; the count follows
+   * the held audio: reset by Clear(false) and LoadBytes, kept by Clear(true) */
+  const int64_t max = (0xffffffffll - 64) / 2;
+  SessionAudio a(16000);
+  a.Begin(static_cast<double>(max - 10) / 16000.0);
+  std::vector<float> x(100, 0.1f);
+  a.Append(x.data(), 100);
+  CHECK(a.Dropped() == 90);
+  const float* ch[2] = {x.data(), x.data()};
+  a.AppendMean(ch, 2, 100);
+  CHECK(a.Dropped() == 190);
+  a.Clear(true);
+  CHECK(a.Dropped() == 190);
+  const std::string saved = a.SaveBytes();
+  std::string err;
+  CHECK(a.LoadBytes(saved, &err));
+  CHECK(a.Dropped() == 0);
+  a.Append(x.data(), 5);
+  CHECK(a.Dropped() == 5);
+  a.Clear(false);
+  CHECK(a.Dropped() == 0);
+}
+
 static void TestSessionAudio() {
   SessionAudio a(16000);
   std::vector<float> x(1600, 0.5f);
@@ -1500,6 +1524,7 @@ int main() {
   TestSettingsPackIo();
   TestArchiveDecodeHostileNamesAndAtomicity();
   TestEmbedCache();
+  TestSessionAudioDropped();
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);
     return 1;

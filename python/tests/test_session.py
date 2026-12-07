@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 import wave
 from pathlib import Path
 
@@ -257,6 +258,17 @@ class StreamingSessionTests(unittest.TestCase):
             t.join(5)
             self.assertFalse(t.is_alive(), "push deadlocked in on_event -> stop()")
             self.assertEqual(stopped, [True])
+
+    def test_failed_recorder_is_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            live = StreamingSession(_Engine(), record_path=Path(tmp) / "rec.wav")
+            live.start()
+            rec = live._recorder
+            rec.write = mock.Mock(side_effect=OSError(28, "No space left on device"))
+            live.push(np.zeros(1600, np.float32))
+            self.assertIsNone(live._recorder)
+            self.assertTrue(rec._fh.closed)  # file released at once
+            live.stop()
 
     def test_journal_written_per_final(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

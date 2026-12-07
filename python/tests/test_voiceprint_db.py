@@ -136,10 +136,15 @@ class VoiceprintDbTests(unittest.TestCase):
         enc = self.opts["voiceprint_encrypt"]
         go = self.dir / "go"
         child = Path(__file__).with_name("vpdb_child.py")
-        procs = [subprocess.Popen([sys.executable, str(child), str(self.dir), enc, str(go), str(WAV), p])
-                 for p in ("a", "b")]
+        ready = [self.dir / f"ready_{p}" for p in "ab"]
+        procs = [subprocess.Popen([sys.executable, str(child), str(self.dir), enc, str(go), str(WAV), p, str(r)])
+                 for p, r in zip("ab", ready)]
         import time
-        time.sleep(3.0)  # both opened the store and wait
+        deadline = time.monotonic() + 60
+        while not all(r.exists() for r in ready):  # barrier: both opened the store
+            self.assertTrue(all(pr.poll() is None for pr in procs), "a child exited early")
+            self.assertLess(time.monotonic(), deadline, "children did not open the store")
+            time.sleep(0.01)
         go.write_text("1")
         for pr in procs:
             self.assertEqual(pr.wait(120), 0)

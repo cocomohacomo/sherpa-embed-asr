@@ -205,6 +205,7 @@ class StreamingSession:
         if chunk.size == 0:
             return PushResult.QUEUED
         record_error = None
+        failed_recorder = None
         with self._push_lock:
             try:
                 where = self._buf.push(chunk)
@@ -217,8 +218,13 @@ class StreamingSession:
                 try:
                     self._recorder.write(chunk)
                 except OSError as exc:
-                    self._recorder = None
+                    failed_recorder, self._recorder = self._recorder, None
                     record_error = str(exc)
+        if failed_recorder is not None:  # release its file now (stop() no longer sees it)
+            try:
+                failed_recorder.close()
+            except Exception as exc:  # noqa: BLE001 - the write already failed
+                record_error += f"; close: {exc}"
         if record_error is not None:  # outside the lock: on_event may call stop()
             self._emit_safe({"type": "metrics", "text": "record_failed", "warning": record_error})
         if where == "memory":
