@@ -232,6 +232,32 @@ class StreamingSessionTests(unittest.TestCase):
                 rec = np.frombuffer(wf.readframes(wf.getnframes()), "<i2")
             np.testing.assert_array_equal(rec, (np.clip(got, -1.0, 1.0) * 32767.0).astype("<i2"))
 
+    def test_stop_from_on_event_after_record_failure(self) -> None:
+        # the record_failed event is sent outside the push lock: an on_event
+        # that stops the session from the pushing thread must not deadlock
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _Engine()
+            live = StreamingSession(eng, record_path=Path(tmp) / "rec.wav")
+            stopped = []
+
+            def on_event(ev):  # noqa: ANN001, ANN202
+                if ev.get("text") == "record_failed":
+                    live.stop()
+                    stopped.append(True)
+
+            live.on_event = on_event
+            live.start()
+
+            def boom(_chunk):  # noqa: ANN001, ANN202
+                raise OSError(28, "No space left on device")
+
+            live._recorder.write = boom
+            t = threading.Thread(target=live.push, args=(np.zeros(1600, np.float32),), daemon=True)
+            t.start()
+            t.join(5)
+            self.assertFalse(t.is_alive(), "push deadlocked in on_event -> stop()")
+            self.assertEqual(stopped, [True])
+
     def test_journal_written_per_final(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "j.jsonl"

@@ -128,6 +128,25 @@ class VoiceprintDbTests(unittest.TestCase):
             b.delete("p1")
             self.assertEqual([r["id"] for r in a.list()], ["p2"])
 
+    @unittest.skipUnless(HAVE_EMB, "speaker model / sherpa-onnx not available")
+    def test_two_processes_writing_at_once_keep_both(self) -> None:
+        import subprocess
+        import sys
+
+        enc = self.opts["voiceprint_encrypt"]
+        go = self.dir / "go"
+        child = Path(__file__).with_name("vpdb_child.py")
+        procs = [subprocess.Popen([sys.executable, str(child), str(self.dir), enc, str(go), str(WAV), p])
+                 for p in ("a", "b")]
+        import time
+        time.sleep(3.0)  # both opened the store and wait
+        go.write_text("1")
+        for pr in procs:
+            self.assertEqual(pr.wait(120), 0)
+        with self.db() as db:
+            got = {r["id"]: r["name"] for r in db.list()}
+        self.assertEqual(got, {f"{p}{i}": f"{p}-{i}" for p in "ab" for i in range(4)})
+
     @unittest.skipUnless(HAVE_LIB, "native library not built")
     def test_unreadable_store_is_never_overwritten(self) -> None:
         from sherpa_embed_asr.errors import NativeError

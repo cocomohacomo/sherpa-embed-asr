@@ -126,3 +126,12 @@
 | R-15 | 上限超過が通知されない | `SessionAudio::Dropped()` を stats_json `session_audio_dropped`（サンプル数）で公開。 |
 | S-09 | WAV 全体をメモリに保持 | 現状維持（ピーク 2 倍）。完全ストリーミングは原子的書き出しの API 追加が必要。長時間録音のピーク RSS 実測後に判断。 |
 | S-10 | — | 現状維持（変更なし）。 |
+
+## 再々レビュー対応（2026-12-07）
+
+| 項目 | 対応 |
+| --- | --- |
+| push のコールバック再入 | 確認（旧コードで `on_event` → `stop()` がデッドロック、テストがハング）。録音失敗はロック内でエラー文字列だけ確定し、`record_failed` イベントはロック解放後に送る。テスト `test_stop_from_on_event_after_record_failure`。 |
+| 声紋 DB の 2 プロセス同時更新 | テスト `test_two_processes_writing_at_once_keep_both`: 2 プロセスが開始ファイルを合図に同時に 4 件ずつ登録・改名し、8 件すべてが正しい名前で残ることを確認（`vpdb_child.py`）。対象は Commit 経路（登録・改名）。エンジンのラベル操作は同じ `Commit()` を通る。 |
+| SessionAudio の Dropped | 仕様を確定: 「いま保持している音声に欠けている量」。保持音声を入れ替えた時（`Clear(keep_position=false)` / `LoadBytes`）に 0 へ戻し、保存しない（保存されたセッションには欠落音声が含まれないため、形式は変更なし・互換性影響なし）。 |
+| push のロック保持時間 | `StreamingSession.push` は単一 producer（音声コールバック 1 本）を前提とする API。ロック中の処理はメモリ投入、または spill 時のディスク書き込みと録音書き込み（100 ms チャンクで数十 µs〜数 ms）で、競合相手は `stop` / `abort` だけ。複数 producer での同時 push は直列化され順序も保証されないため、非対応と明記する（測定は行っていない）。 |

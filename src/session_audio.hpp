@@ -25,7 +25,10 @@ class SessionAudio {
   /* n_ch channels: their mean */
   void AppendMean(const float* const* ch, int32_t n_ch, int32_t n);
   double Seconds() const; /* recorded (without the gaps) */
-  int64_t Dropped() const; /* samples not kept: past what one WAV holds */
+  /* samples not kept (past what one WAV holds) since the held audio began:
+   * reset with it (Clear without keep_position, LoadBytes). Not saved: a
+   * saved session holds no dropped audio, so the format is unchanged. */
+  int64_t Dropped() const;
   bool Empty() const;
   std::string SaveBytes() const;
   bool LoadBytes(const std::string& bytes, std::string* err);

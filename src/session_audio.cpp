@@ -17,6 +17,7 @@ void SessionAudio::Clear(bool keep_position) {
   std::lock_guard<std::mutex> lock(mu_);
   const int64_t end = spans_.empty() ? 0 : spans_.back().start + static_cast<int64_t>(spans_.back().pcm.size());
   spans_.clear();
+  if (!keep_position) dropped_ = 0;
   if (keep_position && end > 0) spans_.push_back({end, {}});
 }
 
@@ -137,6 +138,7 @@ bool SessionAudio::LoadBytes(const std::string& bytes, std::string* err) {
   }
   std::lock_guard<std::mutex> lock(mu_);
   spans_ = std::move(spans);
+  dropped_ = 0; /* counts what the held audio lacks: new audio, new count */
   return true;
 }
 

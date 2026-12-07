@@ -194,7 +194,9 @@ class StreamingSession:
         self._paused = False
 
     def push(self, pcm) -> PushResult:  # noqa: ANN001
-        """Queue PCM (16 kHz mono float32); never blocks on decoding."""
+        """Queue PCM (16 kHz mono float32); never blocks on decoding. One
+        producer (the audio callback): pushes from several threads are
+        serialised and their order is not defined."""
         if self._error is not None or not self.running:
             return PushResult.FAILED
         if self._paused:
@@ -202,6 +204,7 @@ class StreamingSession:
         chunk = np.asarray(pcm, dtype=np.float32).reshape(-1)
         if chunk.size == 0:
             return PushResult.QUEUED
+        record_error = None
         with self._push_lock:
             try:
                 where = self._buf.push(chunk)
@@ -215,9 +218,9 @@ class StreamingSession:
                     self._recorder.write(chunk)
                 except OSError as exc:
                     self._recorder = None
-                    self._emit_safe(
-                        {"type": "metrics", "text": "record_failed", "warning": str(exc)}
-                    )
+                    record_error = str(exc)
+        if record_error is not None:  # outside the lock: on_event may call stop()
+            self._emit_safe({"type": "metrics", "text": "record_failed", "warning": record_error})
         if where == "memory":
             return PushResult.QUEUED
         if where == "spilled":
