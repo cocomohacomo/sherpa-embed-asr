@@ -337,14 +337,23 @@ ASR_API int asr_engine_push_pcm_interleaved(AsrEngine* engine, const float* fram
       engine->core.PushPcm(nullptr, 0); /* sets the error */
       return -1;
     }
+    /* de-interleave 1 s at a time (PushChannels' own frame): memory stays
+     * one second per channel, whatever the push length */
+    constexpr int64_t kBlock = 16000;
+    const int64_t blk = std::min<int64_t>(kBlock, num_frames);
     std::vector<std::vector<float>> planes(static_cast<size_t>(num_channels),
-                                           std::vector<float>(static_cast<size_t>(num_frames)));
-    for (int32_t i = 0; i < num_frames; ++i)
-      for (int32_t c = 0; c < num_channels; ++c)
-        planes[static_cast<size_t>(c)][static_cast<size_t>(i)] = frames[static_cast<size_t>(i) * num_channels + c];
+                                           std::vector<float>(static_cast<size_t>(blk)));
     std::vector<const float*> ptr;
     for (const auto& p : planes) ptr.push_back(p.data());
-    return engine->core.PushChannels(ptr.data(), num_channels, num_frames) ? 0 : -1;
+    for (int64_t at = 0; at < num_frames; at += kBlock) {
+      const int64_t n = std::min<int64_t>(kBlock, num_frames - at);
+      const float* src = frames + static_cast<size_t>(at) * static_cast<size_t>(num_channels);
+      for (int64_t i = 0; i < n; ++i)
+        for (int32_t c = 0; c < num_channels; ++c)
+          planes[static_cast<size_t>(c)][static_cast<size_t>(i)] = src[static_cast<size_t>(i) * num_channels + c];
+      if (!engine->core.PushChannels(ptr.data(), num_channels, static_cast<int32_t>(n))) return -1;
+    }
+    return 0;
   });
 }
 
@@ -435,7 +444,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
   }
   return Guarded(const_cast<AsrEngine*>(engine), -1, [&]() -> int {
   const sherpa_embed_asr::EngineStats s = engine->core.StatsSnapshot();
-  char buf[2048];
+  char buf[4096];
   std::snprintf(buf, sizeof(buf),
                 "{\"audio_sec\":%.9g,\"asr_wall_sec\":%.9g,\"diarization_wall_sec\":%.9g,"
                 "\"punctuation_wall_sec\":%.9g,\"segments\":%lld,"
@@ -453,7 +462,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 "\"audio_noise_dbfs\":%.4g,\"audio_hum_hz\":%.3g,\"audio_clipped\":%lld,"
                 "\"input_channels\":%d,\"input_mode_used\":\"%s\",\"input_level_diff_db\":%.3g,\"input_coherence\":%.3g,\"input_lag_ms\":%.3g,"
                 "\"init_total_sec\":%.4g,\"init_asr_sec\":%.4g,\"init_diarization_sec\":%.4g,\"init_text_sec\":%.4g,"
-                "\"continuous_time\":%d,\"stream_offset_sec\":%.6f,\"language_decodes\":%lld,\"head_restores\":%lld,\"input_repaired\":%lld,\"vad_zero_padded\":%lld,\"session_audio_dropped\":%lld}",
+                "\"continuous_time\":%d,\"stream_offset_sec\":%.6f,\"language_decodes\":%lld,\"head_restores\":%lld,\"input_repaired\":%lld,\"vad_zero_padded\":%lld,\"span_head_lost_sec\":%.3f,\"session_audio_dropped\":%lld}",
                 s.audio_sec_total, s.wall_sec_total, s.diarization_wall_sec, s.punctuation_wall_sec,
                 static_cast<long long>(s.segment_count),
                 static_cast<long long>(s.embed_calls),
@@ -473,7 +482,8 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 s.input_mode_used ? s.input_mode_used : "", s.input_level_diff_db, s.input_coherence, s.input_lag_ms, s.init_total_sec, s.init_asr_sec, s.init_diarization_sec, s.init_text_sec,
                 static_cast<int>(s.continuous_time), s.stream_offset_sec, static_cast<long long>(s.language_decodes),
                 static_cast<long long>(s.head_restores), static_cast<long long>(s.input_repaired),
-                static_cast<long long>(s.vad_zero_padded), static_cast<long long>(s.session_audio_dropped));
+                static_cast<long long>(s.vad_zero_padded), static_cast<double>(s.span_head_lost) / 16000.0,
+                static_cast<long long>(s.session_audio_dropped));
   return CopyOut(buf, out, out_len);
   });
 }
@@ -740,11 +750,11 @@ ASR_API int asr_file_seal(const char* user_dir, const char* path, const void* da
       NoteErrorCode(ASR_ERR_INVALID_ARGUMENT);
     } else {
       const std::string dir = user_dir ? user_dir : "";
-      std::vector<ArchiveEntry> entries{{"data", std::string(static_cast<const char*>(data), static_cast<size_t>(n))}};
+      std::vector<ArchiveEntry> entries{
+          {"data", n > 0 ? std::string(static_cast<const char*>(data), static_cast<size_t>(n)) : std::string()}};
+      WipeEntriesOnExit wipe{&entries}; /* the plaintext copy, on every path */
       const SealKey key = ArchiveKey(dir, Pass(passphrase), "file");
-      const bool ok = WriteArchive(UserPath(dir, path), kFileMagic, entries, &key, &e);
-      WipeString(&entries[0].data);
-      if (ok) return 0;
+      if (WriteArchive(UserPath(dir, path), kFileMagic, entries, &key, &e)) return 0;
     }
   } catch (const std::exception& ex) {
     e = ex.what();

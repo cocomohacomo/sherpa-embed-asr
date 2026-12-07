@@ -53,6 +53,7 @@ struct EngineStats {
   int64_t language_decodes = 0;    /* finals decoded by another language's model too */
   int64_t head_restores = 0;
   int64_t session_audio_dropped = 0; /* session audio samples not kept (past one WAV, ~37 h) */
+  int64_t span_head_lost = 0;      /* samples of an utterance's core trimmed off a final: the ring no longer held them (should stay 0) */
   int64_t vad_zero_padded = 0;     /* VAD windows padded with zeros: audio trimmed before the VAD read it (should stay 0) */
   int64_t input_repaired = 0;      /* pushed chunks with NaN / Inf / samples beyond +-1, repaired */       /* dropped heads decoded alone (asr_head_gap_sec) */
   double correction_wall_sec = 0.0; /* worker wall, off the ASR path */
@@ -125,7 +126,8 @@ class Engine {
    *  input_mode=mix (default): their mean goes through PushPcm. separate:
    *  one microphone per speaker; each channel is gated to its own speaker
    *  and transcribed on its own (speaker id = channel). The channel count
-   *  is fixed by the first call until Reset. */
+   *  is fixed by the first call until Reset; at most kMaxInputChannels. */
+  static constexpr int32_t kMaxInputChannels = 64;
   bool PushChannels(const float* const* channels, int32_t n_ch, int32_t n);
   bool Flush();
   /** Emit ASR_EVENT_RELABEL for the session; returns the event count.
@@ -307,6 +309,7 @@ class Engine {
   std::unique_ptr<CorrectionRuntime> correction_;
   int64_t correction_id_ = 0;
   std::atomic<int64_t> stats_vad_zero_padded_{0};
+  std::atomic<int64_t> stats_span_head_lost_{0};
   std::atomic<int64_t> stats_input_repaired_{0}; /* pushed chunks with NaN / Inf / beyond +-1 */
   std::atomic<int> last_lang_idx_{-1}; /* the language of the last routed final (-1 = main): partials follow it */
   std::atomic<int64_t> stats_language_decodes_{0}; /* finals decoded by another language too */

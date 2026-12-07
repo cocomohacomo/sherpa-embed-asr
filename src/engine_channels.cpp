@@ -211,6 +211,11 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
     SetLastError("PushChannels: invalid state or empty input", ASR_ERR_INVALID_ARGUMENT);
     return false;
   }
+  if (n_ch > kMaxInputChannels) { /* each channel owns a VAD, ring and conditioner */
+    SetLastError("PushChannels: at most " + std::to_string(kMaxInputChannels) + " channels",
+                 ASR_ERR_INVALID_ARGUMENT);
+    return false;
+  }
   for (int32_t k = 0; k < n_ch; ++k)
     if (!channels[k]) {
       SetLastError("PushChannels: null channel", ASR_ERR_INVALID_ARGUMENT);
@@ -225,9 +230,9 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
   constexpr int32_t kFrame = static_cast<int32_t>(kSampleRate);
   if (n > kFrame) {
     std::vector<const float*> p(static_cast<size_t>(n_ch));
-    for (int32_t at = 0; at < n; at += kFrame) {
+    for (int64_t at = 0; at < n; at += kFrame) { /* int64: no overflow near INT32_MAX */
       for (int32_t k = 0; k < n_ch; ++k) p[static_cast<size_t>(k)] = channels[k] + at;
-      if (!PushChannels(p.data(), n_ch, std::min(kFrame, n - at))) return false;
+      if (!PushChannels(p.data(), n_ch, static_cast<int32_t>(std::min<int64_t>(kFrame, n - at)))) return false;
     }
     return true;
   }

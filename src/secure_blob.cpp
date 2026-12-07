@@ -6,6 +6,7 @@
 #include "secure_blob.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -231,8 +232,18 @@ bool MasterKey(const SealKey& k, bool create, unsigned char* key, std::string* e
   if (!Random(key, kKey)) return Fail(err, "no random source");
   const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
   if (fd < 0) return Fail(err, "cannot create " + path, ASR_ERR_IO);
-  const bool ok = ::write(fd, key, kKey) == static_cast<ssize_t>(kKey) && ::fsync(fd) == 0;
-  ::close(fd);
+  size_t off = 0;
+  bool ok = true;
+  while (ok && off < kKey) { /* short writes / signals: never a partial key */
+    const ssize_t w = ::write(fd, key + off, kKey - off);
+    if (w < 0 && errno == EINTR) continue;
+    if (w <= 0) ok = false;
+    else off += static_cast<size_t>(w);
+  }
+  while (ok && ::fsync(fd) != 0)
+    if (errno != EINTR) ok = false;
+  ok = (::close(fd) == 0) && ok;
+  if (!ok) ::unlink(path.c_str()); /* our own new file: a later run creates it again */
   return ok ? true : Fail(err, "cannot write " + path);
 }
 

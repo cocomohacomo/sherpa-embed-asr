@@ -5,6 +5,7 @@
 #include "sherpa_embed_asr/finalize_queue.hpp"
 
 #include <stdexcept>
+#include <system_error>
 #ifdef SHERPA_EMBED_ASR_QUEUE_METRICS
 #include <atomic>
 #include <chrono>
@@ -27,8 +28,13 @@ void FinalizeQueue::Configure(int32_t pool_size, int32_t max_pending, DecodeFn d
 void FinalizeQueue::StartLocked() {
   if (worker_.joinable()) return;
   stop_ = false;
-  worker_ = std::thread(&FinalizeQueue::WorkerMain, this);
-  for (int32_t i = 0; i < pool_size_; ++i) pool_.emplace_back(&FinalizeQueue::PoolMain, this);
+  worker_ = std::thread(&FinalizeQueue::WorkerMain, this); /* throws before anything started */
+  try {
+    for (int32_t i = 0; i < pool_size_; ++i) pool_.emplace_back(&FinalizeQueue::PoolMain, this);
+  } catch (const std::system_error&) {
+    /* out of threads: run with the pool threads that did start (none = no
+     * pre-decoding); the queue stays consistent and Stop joins them all */
+  }
 }
 
 void FinalizeQueue::Submit(FinalJob job, bool predecode) {

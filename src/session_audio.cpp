@@ -178,6 +178,7 @@ bool SessionAudio::WriteWav(const std::string& path, std::string* err) const {
     if (!sink(w.bytes().data(), w.bytes().size())) return false;
     constexpr int64_t kBlock = 1 << 16; /* samples per block (128 KB) */
     std::string buf;
+    size_t first = 0; /* spans are in time order: skip those already written */
     for (int64_t pos = 0; pos < total; pos += kBlock) {
       const int64_t end = std::min(total, pos + kBlock);
       buf.assign(static_cast<size_t>(end - pos) * 2, '\0'); /* gaps stay silence */
@@ -187,7 +188,11 @@ bool SessionAudio::WriteWav(const std::string& path, std::string* err) const {
           replaced = true;
           return false;
         }
-        for (const auto& s : spans_) {
+        while (first < spans_.size() &&
+               spans_[first].start + static_cast<int64_t>(spans_[first].pcm.size()) <= pos)
+          ++first;
+        for (size_t j = first; j < spans_.size() && spans_[j].start < end; ++j) {
+          const Span& s = spans_[j];
           const int64_t a = std::max(pos, s.start);
           const int64_t b = std::min(end, s.start + static_cast<int64_t>(s.pcm.size()));
           for (int64_t t = a; t < b; ++t) {

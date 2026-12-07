@@ -284,6 +284,10 @@ bool IsRuntimeOption(const std::string& key);
 /* key=value;key=value (also newline separated). Unknown keys → *unknown. */
 void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown);
 
+/* Values that would size threads, buffers or integer conversions out of any
+ * sane range: "" when fine, else what is wrong (Init then fails). */
+std::string OptionRangeError(const EngineOptionsNative& o, const AsrConfig& c);
+
 /* ---- config=<path.json>: shared schema (python AsrHarnessConfig.from_dict) ---- */
 struct PreparedConfig {
   AsrConfig cfg{};

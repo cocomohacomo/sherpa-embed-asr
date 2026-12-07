@@ -386,6 +386,10 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   const char* options = prep.options.c_str();
   std::string unknown;
   ParseOptions(options, &impl_->opt, &unknown);
+  if (const std::string bad = OptionRangeError(impl_->opt, config); !bad.empty()) {
+    SetLastError("invalid options: " + bad, ASR_ERR_INVALID_ARGUMENT);
+    return false;
+  }
   if (audit_) {
     std::fclose(audit_);
     audit_ = nullptr;
@@ -578,6 +582,16 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   }
 #else
   std::thread dia_thread, text_thread;
+  /* before either thread exists: if starting the second throws, the first
+   * is joined (a joinable std::thread destroyed would terminate) */
+  struct Joiner {
+    std::thread* a;
+    std::thread* b;
+    ~Joiner() {
+      if (a->joinable()) a->join();
+      if (b->joinable()) b->join();
+    }
+  } joiner{&dia_thread, &text_thread};
   if (diarizer_) {
     dia_thread = std::thread([this, &dia_warn, since] {
       const auto t0 = std::chrono::steady_clock::now();
@@ -601,14 +615,6 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
       init_text_sec_ = since(t0);
     });
   }
-  struct Joiner {
-    std::thread* a;
-    std::thread* b;
-    ~Joiner() {
-      if (a->joinable()) a->join();
-      if (b->joinable()) b->join();
-    }
-  } joiner{&dia_thread, &text_thread};
 #endif
   auto try_create = [&](const std::string& provider) -> bool {
     SherpaOnnxVadModelConfig vad_config;
@@ -774,6 +780,7 @@ EngineStats Engine::StatsSnapshot() const {
   out.punctuation_wall_sec += static_cast<double>(stats_text_post_us_.load()) / 1e6;
   out.input_repaired = stats_input_repaired_;
   out.vad_zero_padded = stats_vad_zero_padded_;
+  out.span_head_lost = stats_span_head_lost_;
   out.session_audio_dropped = impl_->session_audio.Dropped();
   if (correction_) {
     out.correction_pending = correction_->Pending();

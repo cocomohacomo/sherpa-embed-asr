@@ -84,6 +84,15 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
     pad_start = core_start;
     core_end = core_start + static_cast<int64_t>(audio.size());
   } else {
+    if (ch.ring.Start() > core_start) {
+      /* not a short utterance: speech the ring no longer holds. Counted and
+       * audited so a trimmed final is told apart from a short one. */
+      const int64_t lost = std::min(ch.ring.Start(), core_end) - core_start;
+      stats_span_head_lost_ += lost;
+      if (Auditing())
+        Audit("trimmed", "\"ch\":" + std::to_string(ch.index) + ",\"why\":\"" + why + "\",\"lost_sec\":" +
+                             FormatFixed(lost / sr, 3) + ",\"t0\":" + FormatFixed(core_start / sr, 3));
+    }
     pad_start = std::max(pad_start, ch.ring.Start());
   }
   const double speech_t1 = std::min(core_end, pad_start + static_cast<int64_t>(audio.size())) / sr;

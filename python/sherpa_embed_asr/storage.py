@@ -14,6 +14,8 @@ session) is under this folder. POSIX: folders 0700, files 0600.
 
 from __future__ import annotations
 
+from typing import Optional
+
 import os
 import sys
 import tempfile
@@ -112,12 +114,17 @@ def _b(text) -> bytes | None:
 
 
 def write_sealed(path: Path, data: bytes, key_dir: str | os.PathLike | None = None,
-                 passphrase: str | None = None) -> bool:
+                 passphrase: str | None = None, *, allow_plain: Optional[bool] = None) -> bool:
     """Write ``data`` sealed (device key of ``key_dir``'s user folder, or the passphrase).
-    Without the native library / crypto the file is written plain (owner-only); returns
-    True when it was sealed."""
+    Without the native library / crypto the file is written plain (owner-only) and
+    False is returned, unless ``allow_plain`` is False, which raises instead. With a
+    passphrase the default is to raise: encryption was asked for explicitly."""
     lib = _sealer()
     if lib is None:
+        if allow_plain is None:
+            allow_plain = passphrase is None
+        if not allow_plain:
+            raise RuntimeError(f"cannot seal {path}: the native library with crypto is not available")
         write_private(Path(path), data)
         return False
     import ctypes

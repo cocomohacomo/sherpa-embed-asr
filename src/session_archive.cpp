@@ -78,6 +78,7 @@ bool Engine::ExportSession(const std::string& path_in, int32_t flags, const std:
   flags &= kSessionAll;
   if (flags == 0) flags = kSessionAll;
   std::vector<ArchiveEntry> entries;
+  WipeEntriesOnExit wipe{&entries}; /* plaintext wiped on every return */
   std::vector<std::string> comps;
   std::string err;
   double end = 0.0;
@@ -136,6 +137,7 @@ bool Engine::ImportSession(const std::string& path_in, int32_t flags, const std:
   flags &= kSessionAll;
   if (flags == 0) flags = kSessionAll;
   std::vector<ArchiveEntry> entries;
+  WipeEntriesOnExit wipe{&entries}; /* plaintext wiped on every return */
   std::string err;
   if (!ReadArchive(UserPath(path_in), kSessionMagic, ArchiveKey(UserDir(), passphrase, "saved session"), kMaxSession,
                    &entries, nullptr, &err))

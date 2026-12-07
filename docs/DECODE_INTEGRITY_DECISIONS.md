@@ -166,3 +166,39 @@
 | `_close_sinks()` の部分失敗 | recorder / journal を個別に閉じ、最初の例外を後で送出。ワーカー内 stop では例外を `record_error` で通知し、停止状態は必ず確定 |
 
 未対応（環境依存）: Windows 実機での WAV 書き出し異常系・声紋 DB の多プロセス競合・目標機 RTF/RSS は実機測定待ち。ja_meet_tight の話者混同・過剰検出は別課題。
+
+### 全域レビュー対応（2026-12-07）
+
+検証結果と対応。「設計どおり」はコードを確認し、指摘の前提が当たらないもの。
+
+| 指摘 | 判定 | 対応 |
+|---|---|---|
+| 録音と ASR 入力の不一致（spill 上限で無音化） | 妥当 | `lost` のチャンクは録音にも同じ無音を書く |
+| pause と push の競合 | 妥当 | pause/resume を `_push_lock` 下に、push はロック内で再確認 |
+| Journal 失敗時のハンドル | 妥当 | 失敗した journal をその場で close |
+| Recorder の短い書き込み | 一部妥当 | 全量書き込みループ。失敗時はチャンクの途中書きを切り詰めヘッダと一致。初期化失敗で close/削除、flush 失敗でも close |
+| P1-01 Salvage 失敗で元音声消失 | 妥当 | 失敗時は残りを spill に保持（cleanup しない）。`retry_salvage()` で再出力、次の `start()` で破棄 |
+| P1-02 FinalizeSpan の黙った切り詰め | 妥当 | `stats_json.span_head_lost_sec` と audit `trimmed` で計上（リング容量は最長発話+余裕のため通常 0） |
+| P1-03 interleaved の全量複製 | 妥当 | 1 秒ずつ分離して PushChannels（結果は同一：内部も 1 秒フレーム） |
+| P1-04 チャンネル数上限 | 妥当 | `Engine::kMaxInputChannels = 64` を PushChannels で共通検証 |
+| P1-05 設定値範囲 | 妥当 | `OptionRangeError`：parallel_workers ≤64、asr_pool_threads/num_threads_asr ≤256、max_speech_sec ≤600、speech_pad_sec ±10、early_commit 積 ≤600、asr_languages ≤8 → 超過は Init 失敗 |
+| P2-28 enum 不正値 | 妥当 | 動作は既定のまま、`unknown options` 警告に出す |
+| P1-06 callback 内 close | 妥当 | Python は callback 内 close を RuntimeError で拒否（ハンドル保持）。`__del__` で破棄できない場合は callback を保持 |
+| P1-07 デコードのメモリ | 妥当・未対応 | ストリーミングデコーダは API 設計を伴うため別段階。上限（入力 4 GB／PCM 2^31）は据え置き |
+| P1-08 声紋登録のメモリ | 妥当 | サンプルレート 8k–192k、1 回 30 分まで（再サンプル前に検査） |
+| P2-09 journal 途中行破損 | 設計どおり | 以降は最後の正常 final から再認識するため欠落しない（docstring に明記） |
+| P2-10/11/12 recover_segments | 妥当 | engine を close、16 kHz 以外と chunk≤0 を拒否 |
+| P2-13/14 Archive 平文 | 妥当 | `WipeEntriesOnExit`（RAII）で全経路 wipe |
+| P2-15/16/17 file_io | 妥当 | produce 例外時も一時ファイル削除、POSIX は rename 後に親ディレクトリ fsync、ReadFileBytes の FILE を RAII |
+| P2-18/36 MasterKey 書き込み | 妥当 | 全量ループ＋EINTR、失敗時は自作ファイルを削除 |
+| P2-19 空データ seal | 妥当 | 長さ 0 は空文字列を明示構築 |
+| P2-20 WAV 出力の Span 走査 | 妥当 | 時間順カーソルで O(Span+ブロック) |
+| P2-22/23 Transcriber | 妥当 | push 失敗でストリームを閉じる。wait_text タイムアウトは TimeoutError（ストリームは維持、finish 再呼び出し可） |
+| P2-25 int32 ループ | 妥当 | int64 カウンタ |
+| P2-26/27 スレッド生成失敗 | 妥当 | Joiner を生成前に配置、pool は起動できた分で継続 |
+| P2-34 声紋 DB 読取不能で status 正常 | 妥当 | 読み取り API も Refresh 失敗を ASR_ERR_IO で返す |
+| P2-35 暗号化の平文フォールバック | 一部妥当 | passphrase 指定時は既定で例外。`allow_plain` で明示可 |
+| P3-01 Stamp の長さ 0 | 妥当 | wipe 前に長さを保存 |
+| P2-08 spill 容量説明 | 妥当 | 3.84 MB/分（4 時間 ≈ 922 MB）に訂正 |
+| P2-05 close 前の参照解除 | 設計どおり | Python の close は失敗してもハンドルを閉じるため再試行対象がない |
+| P2-21/29/31/32/33 | 未対応 | セッション音声上限、mix の逆位相、MF タイムスタンプ、言語モデル数（上限 8 は導入）、話者数ソフトキャップは実機・評価データでの検証後に判断 |

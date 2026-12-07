@@ -296,6 +296,34 @@ class NativeEngineTests(unittest.TestCase):
             self.assertTrue(eng._hotwords.startswith("クバネティス"))  # same line as the python engine builds
             eng.close()
 
+    def test_out_of_range_options_fail_init(self) -> None:
+        eng = NativeStreamingAsr(_cfg("asr_default.json", parallel_workers=100000), root=REPO)
+        with self.assertRaises(Exception) as cm:
+            eng.init()
+        self.assertIn("parallel_workers", str(cm.exception))
+        eng.close()
+
+    def test_close_inside_on_event_is_refused(self) -> None:
+        eng = NativeStreamingAsr(_cfg("asr_default.json", parallel_workers=1), root=REPO)
+        eng.init()
+        seen: list = []
+
+        def on_event(ev: dict) -> None:
+            if ev.get("type") == "final" and not seen:
+                try:
+                    eng.close()
+                except RuntimeError as exc:
+                    seen.append(str(exc))
+
+        eng.on_event = on_event
+        for c in _burst():
+            eng.push_pcm(c)
+        eng.flush()
+        self.assertTrue(seen and "inside on_event" in seen[0])
+        self.assertIsNotNone(eng._handle)  # still owned, closed below
+        eng.close()
+        self.assertIsNone(eng._handle)
+
     @_isolated
     def test_library_handle_is_shared(self) -> None:
         path = find_library(REPO)

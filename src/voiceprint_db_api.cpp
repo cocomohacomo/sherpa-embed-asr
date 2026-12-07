@@ -106,9 +106,17 @@ int Change(AsrVoiceprintDb* d, const std::function<bool(oed::Store&, std::string
   return ASR_OK;
 }
 
+/* An enrollment is seconds to minutes of one voice; the bounds keep every
+ * intermediate copy (resampled, windows) small on an 8 GB machine. */
+constexpr int32_t kMinEnrollRate = 8000, kMaxEnrollRate = 192000;
+constexpr int64_t kMaxEnrollSec = 30 * 60;
+
 int Enroll(AsrVoiceprintDb* d, const float* samples, int64_t n, int32_t rate, const char* id, const char* name) {
   if (!samples || n <= 0 || !id || !*id) return Fail(d, "enroll requires pcm and speaker_id", ASR_ERR_INVALID_ARGUMENT);
-  if (rate <= 0) return Fail(d, "enroll requires the sample rate", ASR_ERR_INVALID_ARGUMENT);
+  if (rate < kMinEnrollRate || rate > kMaxEnrollRate)
+    return Fail(d, "enroll: sample rate must be 8000..192000 Hz", ASR_ERR_INVALID_ARGUMENT);
+  if (n / rate > kMaxEnrollSec) /* before resampling: bounds every copy below */
+    return Fail(d, "enroll: at most " + std::to_string(kMaxEnrollSec) + " s of audio per call", ASR_ERR_INVALID_ARGUMENT);
   if (!Embedder(d)) return Fail(d, d->embed_error, ASR_ERR_NOT_READY);
   std::vector<float> pcm = ResampleLinear(samples, n, rate, kEmbedRate);
   if (pcm.size() > static_cast<size_t>(INT32_MAX)) return Fail(d, "audio too long to enroll", ASR_ERR_INVALID_ARGUMENT);
@@ -167,11 +175,20 @@ ASR_API const char* asr_voiceprint_db_last_error(const AsrVoiceprintDb* db) {
   return db ? db->note.c_str() : "null handle";
 }
 
+/* Re-read the store when another holder changed it. A file that cannot be
+ * read now, or a store this holder may not write, is reported: the profiles
+ * in memory are never passed off as the current ones. */
+static int RefreshOrFail(AsrVoiceprintDb* db) {
+  std::string err;
+  db->db.Refresh(&err);
+  if (db->db.Locked()) return Fail(db, db->db.WriteRefusal(), ASR_ERR_ACCESS_DENIED);
+  if (!err.empty()) return Fail(db, err, ASR_ERR_IO);
+  return ASR_OK;
+}
+
 ASR_API int asr_voiceprint_db_status(AsrVoiceprintDb* db) {
   return Run(db, [&]() -> int {
-    std::string err;
-    db->db.Refresh(&err);
-    if (db->db.Locked()) return Fail(db, db->db.WriteRefusal(), ASR_ERR_ACCESS_DENIED);
+    if (const int rc = RefreshOrFail(db); rc != ASR_OK) return rc;
     return ASR_OK;
   });
 }
@@ -183,17 +200,14 @@ ASR_API int asr_voiceprint_db_path(const AsrVoiceprintDb* db, char* out, int32_t
 
 ASR_API int asr_voiceprint_db_reload(AsrVoiceprintDb* db) {
   return Run(db, [&]() -> int {
-    std::string err;
-    db->db.Refresh(&err);
-    if (db->db.Locked()) return Fail(db, db->db.WriteRefusal(), ASR_ERR_ACCESS_DENIED);
+    if (const int rc = RefreshOrFail(db); rc != ASR_OK) return rc;
     return ASR_OK;
   });
 }
 
 ASR_API int asr_voiceprint_db_list(AsrVoiceprintDb* db, char* out, int32_t out_len) {
   return Run(db, [&]() -> int {
-    std::string err;
-    db->db.Refresh(&err);
+    if (const int rc = RefreshOrFail(db); rc != ASR_OK) return rc;
     return Out(db->db.ProfilesJson(), out, out_len);
   });
 }
@@ -201,8 +215,7 @@ ASR_API int asr_voiceprint_db_list(AsrVoiceprintDb* db, char* out, int32_t out_l
 ASR_API int asr_voiceprint_db_get(AsrVoiceprintDb* db, const char* speaker_id, char* out, int32_t out_len) {
   return Run(db, [&]() -> int {
     if (!speaker_id || !*speaker_id) return Fail(db, "speaker_id required", ASR_ERR_INVALID_ARGUMENT);
-    std::string err;
-    db->db.Refresh(&err);
+    if (const int rc = RefreshOrFail(db); rc != ASR_OK) return rc;
     const std::string js = db->db.ProfileJson(speaker_id);
     if (js.empty()) return Fail(db, std::string("no enrolled speaker ") + speaker_id, ASR_ERR_NOT_FOUND);
     return Out(js, out, out_len);
@@ -223,6 +236,8 @@ ASR_API int asr_voiceprint_db_enroll_file(AsrVoiceprintDb* db, const char* path,
     if (!DecodeAudioFile(path, &a, &err)) return Fail(db, err, TakeErrorCode());
     const int32_t ch = std::max(1, a.channels);
     const int64_t frames = static_cast<int64_t>(a.samples.size()) / ch;
+    if (a.sample_rate > 0 && frames / a.sample_rate > kMaxEnrollSec)
+      return Fail(db, "enroll: at most " + std::to_string(kMaxEnrollSec) + " s of audio per file", ASR_ERR_INVALID_ARGUMENT);
     std::vector<float> mono(static_cast<size_t>(frames));
     for (int64_t i = 0; i < frames; ++i) {
       double acc = 0.0;
@@ -237,8 +252,7 @@ ASR_API int asr_voiceprint_db_delete(AsrVoiceprintDb* db, const char* speaker_id
   return Run(db, [&]() -> int {
     if (!speaker_id || !*speaker_id) return Fail(db, "speaker_id required", ASR_ERR_INVALID_ARGUMENT);
     const std::string id = speaker_id;
-    std::string err;
-    db->db.Refresh(&err);
+    if (const int rc = RefreshOrFail(db); rc != ASR_OK) return rc;
     if (!db->db.Store().Find(id)) return Fail(db, "no enrolled speaker " + id, ASR_ERR_NOT_FOUND);
     return Change(db, [&](oed::Store& st, std::string*) { return st.Delete(id); });
   });
@@ -249,8 +263,7 @@ ASR_API int asr_voiceprint_db_remove_sample(AsrVoiceprintDb* db, const char* spe
     if (!speaker_id || !*speaker_id || !sample_id || !*sample_id)
       return Fail(db, "speaker_id and sample_id required", ASR_ERR_INVALID_ARGUMENT);
     const std::string id = speaker_id, sid = sample_id;
-    std::string err;
-    db->db.Refresh(&err);
+    if (const int rc = RefreshOrFail(db); rc != ASR_OK) return rc;
     const oed::Profile* p = db->db.Store().Find(id);
     if (!p) return Fail(db, "no enrolled speaker " + id, ASR_ERR_NOT_FOUND);
     bool have = false;
@@ -268,8 +281,7 @@ ASR_API int asr_voiceprint_db_rename(AsrVoiceprintDb* db, const char* speaker_id
     if (!speaker_id || !*speaker_id || !display_name || !*display_name)
       return Fail(db, "speaker_id and display_name required", ASR_ERR_INVALID_ARGUMENT);
     const std::string id = speaker_id, name = display_name;
-    std::string err;
-    db->db.Refresh(&err);
+    if (const int rc = RefreshOrFail(db); rc != ASR_OK) return rc;
     if (!db->db.Store().Find(id)) return Fail(db, "no enrolled speaker " + id, ASR_ERR_NOT_FOUND);
     return Change(db, [&](oed::Store& st, std::string*) { return st.Rename(id, name); });
   });
@@ -279,8 +291,7 @@ ASR_API int asr_voiceprint_db_set_active(AsrVoiceprintDb* db, const char* speake
   return Run(db, [&]() -> int {
     if (!speaker_id || !*speaker_id) return Fail(db, "speaker_id required", ASR_ERR_INVALID_ARGUMENT);
     const std::string id = speaker_id;
-    std::string err;
-    db->db.Refresh(&err);
+    if (const int rc = RefreshOrFail(db); rc != ASR_OK) return rc;
     if (!db->db.Store().Find(id)) return Fail(db, "no enrolled speaker " + id, ASR_ERR_NOT_FOUND);
     return Change(db, [&](oed::Store& st, std::string*) { return st.SetActive(id, active != 0); });
   });

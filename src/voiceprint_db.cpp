@@ -68,8 +68,9 @@ std::string VoiceprintDb::Stamp() const {
     h ^= c;
     h *= 1099511628211ull;
   }
+  const size_t size = bytes.size(); /* before the wipe empties it */
   WipeString(&bytes);
-  return std::to_string(bytes.size()) + ":" + std::to_string(h);
+  return std::to_string(size) + ":" + std::to_string(h);
 }
 
 void VoiceprintDb::Open(const std::string& path, const SecureStoreOptions& opt, VoiceprintOpenNote* note) {

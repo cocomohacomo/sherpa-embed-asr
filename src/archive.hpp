@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "file_io.hpp"
 #include "secure_blob.hpp"
 
 namespace sherpa_embed_asr {
@@ -23,6 +24,16 @@ namespace sherpa_embed_asr {
 struct ArchiveEntry {
   std::string name; /* 1..64 bytes, no control characters or slashes */
   std::string data;
+};
+
+/* Wipes the entries' plaintext when the scope ends, also on an early return
+ * or an exception. */
+struct WipeEntriesOnExit {
+  std::vector<ArchiveEntry>* entries;
+  ~WipeEntriesOnExit() {
+    if (entries)
+      for (auto& e : *entries) WipeString(&e.data);
+  }
 };
 
 extern const char kSettingsMagic[8]; /* SEASET01 */

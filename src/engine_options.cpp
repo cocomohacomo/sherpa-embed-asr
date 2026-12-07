@@ -57,6 +57,22 @@ struct NumArg {
   }
 };
 
+/* Enum options map any other text to their default; say so instead of
+ * silently changing behaviour. */
+bool KnownEnumValue(const std::string& k, const std::string& v) {
+  static const std::map<std::string, std::vector<std::string>> kValues = {
+      {"punctuation", {"model", "rule", "on", "off", "0", "1", "true", "false"}},
+      {"asr_unit", {"segment", "piece"}},
+      {"numerals", {"digits", "kanji", "1"}},
+      {"partial_clock", {"wall", "stream"}},
+  };
+  const auto it = kValues.find(k);
+  if (it == kValues.end()) return true;
+  for (const auto& x : it->second)
+    if (x == v) return true;
+  return false;
+}
+
 /* One native option: parse into, and dump from, EngineOptionsNative. The
  * single table replaces the parse if-chain and the dump list (R4). */
 struct OptionSpec {
@@ -179,6 +195,7 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
     std::unique_ptr<EngineOptionsNative> before;
     if (!num.ok) before = std::make_unique<EngineOptionsNative>(*o);
     spec->set(o, v, num);
+    if (!KnownEnumValue(k, v)) *unknown += k + "=" + v + "(unknown value, default used) ";
     const bool bad_number = num.used_bad;
     if (bad_number) {
       *o = *before;
@@ -187,6 +204,26 @@ void ParseOptions(const char* text, EngineOptionsNative* o, std::string* unknown
   }
 }
 
+
+std::string OptionRangeError(const EngineOptionsNative& o, const AsrConfig& c) {
+  std::string bad;
+  auto check = [&](const char* key, double v, double lo, double hi) {
+    if (!(v >= lo && v <= hi)) bad += std::string(key) + "=" + Fmt(v) + " (allowed " + Fmt(lo) + ".." + Fmt(hi) + ") ";
+  };
+  check("parallel_workers", o.parallel_workers, -1, 64);
+  check("asr_pool_threads", o.asr_pool_threads, -1, 256);
+  check("num_threads_asr", c.num_threads_asr, -1, 256);
+  check("max_speech_sec", c.max_speech_sec, -1, 600);
+  check("speech_pad_sec", o.speech_pad_sec, -10, 10);
+  check("early_commit_sec", o.early_commit_sec, -1, 600);
+  check("early_commit_force_factor", o.early_commit_force_factor, -1, 100);
+  if (o.early_commit_sec > 0.0 && o.early_commit_force_factor > 0.0)
+    check("early_commit_sec*early_commit_force_factor", o.early_commit_sec * o.early_commit_force_factor, 0, 600);
+  size_t langs = o.asr_languages.empty() ? 0 : 1;
+  for (char ch : o.asr_languages) langs += ch == ',';
+  check("asr_languages(count)", static_cast<double>(langs), 0, 8);
+  return bad;
+}
 
 std::string OptionValue(const std::string& opts, const std::string& key) {
   std::string found;

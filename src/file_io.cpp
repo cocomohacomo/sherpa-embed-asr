@@ -11,6 +11,8 @@
 #include <filesystem>
 #include <chrono>
 #include <system_error>
+#include <exception>
+#include <memory>
 #include <thread>
 
 #include "path_util.hpp"
@@ -81,6 +83,12 @@ void WipeBytes(void* p, size_t n) {
 #endif
 }
 
+namespace {
+struct FileCloser {
+  void operator()(FILE* f) const { std::fclose(f); }
+};
+}  // namespace
+
 int ReadFileBytes(const std::string& path, uint64_t max_bytes, std::string* out, std::string* err) {
 #if defined(_WIN32)
   FILE* f = _wfopen(FsPath(path).c_str(), L"rb");
@@ -92,13 +100,14 @@ int ReadFileBytes(const std::string& path, uint64_t max_bytes, std::string* out,
     Fail(err, "cannot open " + path);
     return -1;
   }
+  std::unique_ptr<FILE, FileCloser> guard(f); /* closed if append throws */
   out->clear();
   char buf[65536];
   size_t n;
   while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) {
     out->append(buf, n);
     if (out->size() > max_bytes) {
-      std::fclose(f);
+      guard.reset();
       WipeString(out);
       out->clear();
       Fail(err, path + " is too large");
@@ -106,7 +115,7 @@ int ReadFileBytes(const std::string& path, uint64_t max_bytes, std::string* out,
     }
   }
   const bool bad = std::ferror(f) != 0;
-  std::fclose(f);
+  guard.reset();
   if (bad) {
     Fail(err, "read failed: " + path);
     return -1;
@@ -193,12 +202,19 @@ bool WritePrivateFileAtomicStream(const std::string& path, const std::function<b
     }
     return true;
   };
-  bool ok = produce(sink);
+  bool ok = false;
+  std::exception_ptr thrown; /* the temp file is removed before it propagates */
+  try {
+    ok = produce(sink);
+  } catch (...) {
+    thrown = std::current_exception();
+  }
   ok = ok && FlushFileBuffers(h);
   const std::string why = ok ? std::string() : WinErr();
   CloseHandle(h);
   if (!ok) {
     DeleteFileW(wtmp.c_str());
+    if (thrown) std::rethrow_exception(thrown);
     return Fail(err, "write failed: " + tmp + why);
   }
   /* Concurrent writers can race while replacing the same destination.
@@ -247,14 +263,36 @@ bool WritePrivateFileAtomicStream(const std::string& path, const std::function<b
     }
     return true;
   };
-  bool ok = produce(sink);
+  bool ok = false;
+  std::exception_ptr thrown; /* the temp file is removed before it propagates */
+  try {
+    ok = produce(sink);
+  } catch (...) {
+    thrown = std::current_exception();
+  }
   while (ok && ::fsync(fd) != 0) {
     if (errno != EINTR) ok = false;
   }
   ok = (::close(fd) == 0) && ok;
   if (!ok || std::rename(tmp.c_str(), path.c_str()) != 0) {
     ::unlink(tmp.c_str());
+    if (thrown) std::rethrow_exception(thrown);
     return Fail(err, "write failed: " + path);
+  }
+  /* the rename itself survives a power loss only once the directory is synced */
+  const std::string dir = parent.empty() ? std::string(".") : parent.string();
+  const int dfd = ::open(dir.c_str(), O_RDONLY
+#ifdef O_DIRECTORY
+                                          | O_DIRECTORY
+#endif
+#ifdef O_CLOEXEC
+                                          | O_CLOEXEC
+#endif
+  );
+  if (dfd >= 0) {
+    while (::fsync(dfd) != 0 && errno == EINTR) {
+    }
+    ::close(dfd);
   }
   return true;
 #endif
