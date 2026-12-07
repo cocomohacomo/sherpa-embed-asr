@@ -26,6 +26,8 @@ from an audio-device callback it would stall capture. This session:
 from __future__ import annotations
 
 import enum
+import os
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -66,6 +68,10 @@ class SessionStatus:
     realtime_lag_seconds: float
     callback_failures: int
     error: Optional[str]
+    # audio taken but never decoded because the worker failed (not "lost":
+    # it is kept in salvage_path, or in the recording from processed_seconds)
+    unprocessed_seconds: float = 0.0
+    salvage_path: Optional[str] = None
 
     @property
     def dropped_seconds(self) -> float:  # Phase 12 name
@@ -103,6 +109,9 @@ class StreamingSession:
         # under it, so every chunk the buffer took is recorded before the
         # recorder closes and none it refused is (S-06)
         self._push_lock = threading.Lock()
+        self._unprocessed = 0  # samples taken but not decoded (worker failure)
+        self._salvage_path: Optional[Path] = None
+        self._stop_in_worker = False
         self._processed = 0
         self._callback_failures = 0
         self._error: Optional[BaseException] = None
@@ -160,6 +169,8 @@ class StreamingSession:
             realtime_lag_seconds=max(0.0, backlog) if elapsed else 0.0,
             callback_failures=self._callback_failures,
             error=repr(self._error) if self._error else None,
+            unprocessed_seconds=self._unprocessed / self._sr,
+            salvage_path=str(self._salvage_path) if self._salvage_path else None,
         )
 
     # ------------------------------------------------------------------
@@ -169,23 +180,35 @@ class StreamingSession:
         self._abort = False
         self._error = None
         self._paused = False
+        self._unprocessed = 0
+        self._salvage_path = None
+        self._stop_in_worker = False
         if self._buf._closed:  # noqa: SLF001 — restart after stop()
             self._buf = SpillBuffer(**self._buf_args)
-        if self.record_path is not None:
-            from .recorder import AudioRecorder
+        try:  # all or nothing: a failure leaves no sink open and no thread
+            if self.record_path is not None:
+                from .recorder import AudioRecorder
 
-            self._recorder = AudioRecorder(self.record_path, sample_rate=self._sr)
-        if self.journal_path is not None:
-            from .journal import Journal
+                self._recorder = AudioRecorder(self.record_path, sample_rate=self._sr)
+            if self.journal_path is not None:
+                from .journal import Journal
 
-            self._journal = Journal(self.journal_path)
-        self.engine.on_event = self._forward
-        self.engine.reset()
-        self._t_start = time.monotonic()
-        self._thread = threading.Thread(
-            target=self._run, name="asr-streaming-session", daemon=True
-        )
-        self._thread.start()
+                self._journal = Journal(self.journal_path)
+            self.engine.on_event = self._forward
+            self.engine.reset()
+            self._t_start = time.monotonic()
+            thread = threading.Thread(
+                target=self._run, name="asr-streaming-session", daemon=True
+            )
+            thread.start()
+            self._thread = thread
+        except BaseException:
+            self._thread = None
+            try:
+                self._close_sinks()
+            finally:
+                self._buf.close()
+            raise
 
     def pause(self) -> None:
         self._paused = True
@@ -247,6 +270,11 @@ class StreamingSession:
             return
         with self._push_lock:
             self._buf.close()
+        if threading.current_thread() is self._thread:
+            # called from on_event on the worker: it cannot join itself. The
+            # worker drains what is queued, flushes and closes the sinks.
+            self._stop_in_worker = True
+            return
         self._thread.join(timeout)
         if self._thread.is_alive():
             raise TimeoutError("StreamingSession worker did not finish")
@@ -277,6 +305,7 @@ class StreamingSession:
             self._journal = None
 
     def _run(self) -> None:
+        failed: Optional[np.ndarray] = None
         try:
             while True:
                 chunk = self._buf.pop(timeout=0.1)
@@ -287,23 +316,65 @@ class StreamingSession:
                 if self._abort:
                     continue
                 self._update_shedding()
+                failed = chunk  # not decoded until push_pcm returns
                 self.engine.push_pcm(chunk)
+                failed = None
                 with self._lock:
                     self._processed += chunk.size
             if not self._abort:
                 self.engine.flush()
         except BaseException as exc:  # noqa: BLE001 — surfaced via stop()
             self._error = exc
+            info = self._salvage(failed)
             self._emit_safe(
                 {
                     "type": "metrics",
                     "text": "session_failed",
                     "warning": f"{type(exc).__name__}: {exc}",
+                    **info,
                 }
             )
         finally:
             self._set_shedding(0)
             self._buf.cleanup()
+            if self._stop_in_worker:  # sinks closed before the session reads as stopped
+                self._close_sinks()
+                self._thread = None
+
+    def _salvage(self, failed: Optional[np.ndarray]) -> dict:
+        """After a worker failure: take no more audio, and keep what was taken
+        but not decoded (the failing chunk and the queue) in a WAV next to
+        the recording / spill files, so it is reported and can be decoded
+        again. processed_seconds is where it starts on the session axis, so
+        a retry does not decode anything twice."""
+        with self._push_lock:
+            self._buf.close()
+        parts = [] if failed is None else [failed]
+        while (c := self._buf.pop(timeout=0)) is not None:
+            parts.append(c)
+        n = sum(p.size for p in parts)
+        self._unprocessed = n
+        with self._lock:
+            processed = self._processed / self._sr
+        info: dict = {"processed_seconds": processed, "unprocessed_seconds": n / self._sr,
+                      "salvage_path": None, "recoverable": n == 0}
+        if n:
+            try:
+                from .recorder import AudioRecorder
+
+                base = self.record_path or (self._buf.spill_dir or Path(tempfile.gettempdir())) / "session"
+                path = Path(f"{base}.unprocessed-{int(time.time())}-{os.getpid()}.wav")
+                rec = AudioRecorder(path, sample_rate=self._sr)
+                try:
+                    for p in parts:
+                        rec.write(p)
+                finally:
+                    rec.close()
+                self._salvage_path = path
+                info.update(salvage_path=str(path), recoverable=True)
+            except Exception as exc:  # noqa: BLE001 — still reported as unprocessed
+                info["salvage_error"] = f"{type(exc).__name__}: {exc}"
+        return info
 
     def _update_shedding(self) -> None:
         if self.shed_seconds <= 0:

@@ -51,10 +51,16 @@ std::string Summary(const oed::Profile& p) {
 VoiceprintDb::VoiceprintDb(std::string model_key, std::string model_id)
     : store_(model_key, model_id), model_key_(std::move(model_key)), model_id_(std::move(model_id)) {}
 
+const char* const VoiceprintDb::kStampUnreadable = "!unreadable";
+
 std::string VoiceprintDb::Stamp() const {
   if (path_.empty()) return {};
   std::string bytes, err;
-  if (ReadFileBytes(path_, kMaxStoreBytes, &bytes, &err) != 1) return {};
+  /* "" = no file; a file that cannot be read is never "" (nor equal to any
+   * stamp): Refresh then reports it and Commit does not write over it */
+  const int r = ReadFileBytes(path_, kMaxStoreBytes, &bytes, &err);
+  if (r == 0) return {};
+  if (r != 1) return kStampUnreadable;
   /* FNV-1a 64 + length: tells whether the file is the one this holder read
    * or wrote (an encrypted save is new bytes every time) */
   uint64_t h = 1469598103934665603ull;
@@ -183,6 +189,10 @@ bool VoiceprintDb::SaveUnlocked(const std::string& dest_in, std::string* err) {
 bool VoiceprintDb::Refresh(std::string* err) {
   if (path_.empty()) return false;
   const std::string now = Stamp();
+  if (now == kStampUnreadable) { /* cannot tell what is on disk: not "unchanged" */
+    if (err) *err = "voiceprint store: the file cannot be read now";
+    return false;
+  }
   if (now == stamp_) return false;
   oed::Store loaded;
   std::string lerr;
@@ -222,6 +232,10 @@ bool VoiceprintDb::Commit(const std::function<bool(oed::Store&, std::string*)>& 
       std::string rerr;
       const bool r = Refresh(&rerr);
       if (refreshed) *refreshed = r;
+      if (!r && !rerr.empty()) { /* the file could not be read: never write over it */
+        if (err) *err = rerr;
+        return false;
+      }
     }
     if (locked_) {
       if (err) *err = WriteRefusal();

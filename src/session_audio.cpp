@@ -17,6 +17,7 @@ void SessionAudio::Clear(bool keep_position) {
   std::lock_guard<std::mutex> lock(mu_);
   const int64_t end = spans_.empty() ? 0 : spans_.back().start + static_cast<int64_t>(spans_.back().pcm.size());
   spans_.clear();
+  ++gen_;
   if (!keep_position) dropped_ = 0;
   if (keep_position && end > 0) spans_.push_back({end, {}});
 }
@@ -138,48 +139,71 @@ bool SessionAudio::LoadBytes(const std::string& bytes, std::string* err) {
   }
   std::lock_guard<std::mutex> lock(mu_);
   spans_ = std::move(spans);
+  ++gen_;
   dropped_ = 0; /* counts what the held audio lacks: new audio, new count */
   return true;
 }
 
 bool SessionAudio::WriteWav(const std::string& path, std::string* err) const {
-  /* header, then the PCM written straight into the file image: one copy of
-   * the session besides the spans (was two: a PCM string, then the image) */
-  ByteWriter w;
+  /* streamed to the file in blocks: no copy of the session in memory, and
+   * the lock is held only while a block is copied (the audio path appends
+   * meanwhile; what comes after the length taken here is not in this file) */
+  int64_t total = 0;
+  uint64_t gen = 0;
   {
     std::lock_guard<std::mutex> lock(mu_);
-    int64_t total = 0;
     for (const auto& s : spans_) total = std::max(total, s.start + static_cast<int64_t>(s.pcm.size()));
-    if (total > (0xffffffffll - 64) / 2) { /* no multiply: no overflow */
-      if (err) *err = "audio: too long for one WAV file";
-      return false;
-    }
-    const uint32_t data_bytes = static_cast<uint32_t>(total * 2);
-    w.Raw("RIFF", 4);
-    w.U32(36 + data_bytes);
-    w.Raw("WAVEfmt ", 8);
-    w.U32(16);
-    w.U16(1); /* PCM */
-    w.U16(1); /* mono */
-    w.U32(static_cast<uint32_t>(sr_));
-    w.U32(static_cast<uint32_t>(sr_ * 2));
-    w.U16(2);
-    w.U16(16);
-    w.Raw("data", 4);
-    w.U32(data_bytes);
-    const size_t head = w.bytes().size();
-    w.bytes().resize(head + data_bytes, '\0'); /* gaps stay silence */
-    char* data = &w.bytes()[head];
-    for (const auto& s : spans_)
-      for (size_t i = 0; i < s.pcm.size(); ++i) {
-        const uint16_t v = static_cast<uint16_t>(s.pcm[i]);
-        const size_t at = static_cast<size_t>(s.start + static_cast<int64_t>(i)) * 2;
-        data[at] = static_cast<char>(v & 0xff);
-        data[at + 1] = static_cast<char>(v >> 8);
-      }
+    gen = gen_;
   }
-  const bool ok = WritePrivateFileAtomic(path, w.bytes(), err);
-  WipeString(&w.bytes());
+  if (total > (0xffffffffll - 64) / 2) { /* no multiply: no overflow */
+    if (err) *err = "audio: too long for one WAV file";
+    return false;
+  }
+  const uint32_t data_bytes = static_cast<uint32_t>(total * 2);
+  ByteWriter w;
+  w.Raw("RIFF", 4);
+  w.U32(36 + data_bytes);
+  w.Raw("WAVEfmt ", 8);
+  w.U32(16);
+  w.U16(1); /* PCM */
+  w.U16(1); /* mono */
+  w.U32(static_cast<uint32_t>(sr_));
+  w.U32(static_cast<uint32_t>(sr_ * 2));
+  w.U16(2);
+  w.U16(16);
+  w.Raw("data", 4);
+  w.U32(data_bytes);
+  bool replaced = false;
+  const bool ok = WritePrivateFileAtomicStream(path, [&](const ByteSink& sink) {
+    if (!sink(w.bytes().data(), w.bytes().size())) return false;
+    constexpr int64_t kBlock = 1 << 16; /* samples per block (128 KB) */
+    std::string buf;
+    for (int64_t pos = 0; pos < total; pos += kBlock) {
+      const int64_t end = std::min(total, pos + kBlock);
+      buf.assign(static_cast<size_t>(end - pos) * 2, '\0'); /* gaps stay silence */
+      {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (gen_ != gen) { /* cleared or replaced while writing */
+          replaced = true;
+          return false;
+        }
+        for (const auto& s : spans_) {
+          const int64_t a = std::max(pos, s.start);
+          const int64_t b = std::min(end, s.start + static_cast<int64_t>(s.pcm.size()));
+          for (int64_t t = a; t < b; ++t) {
+            const uint16_t v = static_cast<uint16_t>(s.pcm[static_cast<size_t>(t - s.start)]);
+            const size_t at = static_cast<size_t>(t - pos) * 2;
+            buf[at] = static_cast<char>(v & 0xff);
+            buf[at + 1] = static_cast<char>(v >> 8);
+          }
+        }
+      }
+      if (!sink(buf.data(), buf.size())) return false;
+    }
+    WipeString(&buf);
+    return true;
+  }, err);
+  if (!ok && replaced && err) *err = "audio: the session audio changed while it was written";
   return ok;
 }
 

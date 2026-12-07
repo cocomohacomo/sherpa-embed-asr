@@ -270,6 +270,73 @@ class StreamingSessionTests(unittest.TestCase):
             self.assertTrue(rec._fh.closed)  # file released at once
             live.stop()
 
+    def test_worker_failure_keeps_undecoded_audio(self) -> None:
+        # P1: a decoder failure must not discard the queue silently
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _Engine(fail_after=3)
+            eng.gate.clear()
+            events: list = []
+            live = StreamingSession(eng, on_event=events.append, spill_dir=tmp)
+            live.start()
+            src = [_ramp(1600, i * 1600) for i in range(10)]
+            for c in src:
+                live.push(c)
+            eng.gate.set()
+            with self.assertRaises(RuntimeError):
+                live.stop()
+            ev = [e for e in events if e.get("text") == "session_failed"][0]
+            done = sum(c.size for c in eng.received)
+            self.assertAlmostEqual(ev["processed_seconds"] * 16000, done)
+            self.assertAlmostEqual(ev["unprocessed_seconds"] * 16000, 16000 - done)
+            self.assertTrue(ev["recoverable"])
+            st = live.status()
+            self.assertEqual(st.lost_seconds, 0.0)
+            self.assertAlmostEqual(st.unprocessed_seconds * 16000, 16000 - done)
+            with wave.open(ev["salvage_path"]) as wf:
+                rec = np.frombuffer(wf.readframes(wf.getnframes()), "<i2")
+            want = (np.clip(np.concatenate(src)[done:], -1, 1) * 32767.0).astype("<i2")
+            np.testing.assert_array_equal(rec, want)  # exactly the undecoded part
+
+    def test_failed_start_leaves_nothing_open(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _Engine()
+            eng.reset = mock.Mock(side_effect=RuntimeError("init failed"))
+            live = StreamingSession(eng, record_path=Path(tmp) / "rec.wav", journal_path=Path(tmp) / "j.jsonl")
+            with self.assertRaises(RuntimeError):
+                live.start()
+            self.assertFalse(live.running)
+            self.assertIsNone(live._recorder)
+            self.assertIsNone(live._journal)
+
+    def test_stop_from_on_event_on_the_worker(self) -> None:
+        # P2-02: stop() called on the worker thread (from on_event) neither
+        # raises nor leaves the recording open
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _Engine()
+            wav = Path(tmp) / "rec.wav"
+            live = StreamingSession(eng, record_path=wav)
+            errors: list = []
+
+            def on_event(ev):  # noqa: ANN001, ANN202
+                if ev.get("type") == "final":
+                    try:
+                        live.stop()
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(exc)
+
+            live.on_event = on_event
+            live.start()
+            rec = live._recorder
+            for i in range(5):
+                live.push(_ramp(1600, i * 1600))
+            for _ in range(200):
+                if not live.running:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(errors, [])
+            self.assertFalse(live.running)
+            self.assertTrue(rec._fh.closed)
+
     def test_journal_written_per_final(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "j.jsonl"

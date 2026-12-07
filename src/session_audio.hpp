@@ -45,6 +45,7 @@ class SessionAudio {
   int32_t sr_;
   std::vector<Span> spans_;
   int64_t dropped_ = 0;
+  uint64_t gen_ = 0; /* bumped when the held audio is replaced (Clear, LoadBytes) */
 };
 
 }  // namespace sherpa_embed_asr

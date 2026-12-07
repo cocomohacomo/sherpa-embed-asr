@@ -91,6 +91,7 @@ class VoiceprintDb {
 
  private:
   std::string Stamp() const;
+  static const char* const kStampUnreadable; /* Stamp() of a file that exists but cannot be read */
   bool SaveUnlocked(const std::string& dest, std::string* err);
 
   oed::Store store_;

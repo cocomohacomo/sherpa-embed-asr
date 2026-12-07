@@ -427,6 +427,28 @@ static void TestByteIo() {
   CHECK(!tr.ok());
 }
 
+static void TestSessionAudioWavStreamed() {
+  /* streamed WriteWav: samples across 64 K blocks, the gap as silence */
+  SessionAudio a(16000);
+  std::vector<float> x(70000, 0.5f);
+  a.Append(x.data(), 70000);
+  a.Begin(5.0); /* gap 70000..80000 */
+  std::vector<float> y(10, -0.25f);
+  a.Append(y.data(), 10);
+  const std::string wav = "sea_session_stream.wav";
+  std::string err;
+  CHECK(a.WriteWav(wav, &err));
+  const std::string d = Slurp(wav);
+  std::remove(wav.c_str());
+  CHECK(d.size() == 44 + 80010 * 2);
+  auto at = [&](size_t i) {
+    return static_cast<int16_t>(static_cast<uint8_t>(d[44 + 2 * i]) | static_cast<uint8_t>(d[45 + 2 * i]) << 8);
+  };
+  CHECK(at(0) == 16384 && at(65535) == 16384 && at(65536) == 16384 && at(69999) == 16384);
+  CHECK(at(70000) == 0 && at(79999) == 0);
+  CHECK(at(80000) == -8192 && at(80009) == -8192);
+}
+
 static void TestSessionAudioDropped() {
   /* past what one WAV holds, audio is dropped and counted; the count follows
    * the held audio: reset by Clear(false) and LoadBytes, kept by Clear(true) */
@@ -1525,6 +1547,7 @@ int main() {
   TestArchiveDecodeHostileNamesAndAtomicity();
   TestEmbedCache();
   TestSessionAudioDropped();
+  TestSessionAudioWavStreamed();
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);
     return 1;

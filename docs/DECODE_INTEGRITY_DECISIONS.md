@@ -137,3 +137,20 @@
 | push のロック保持時間 | `StreamingSession.push` は単一 producer（音声コールバック 1 本）を前提とする API。ロック中の処理はメモリ投入、または spill 時のディスク書き込みと録音書き込み（100 ms チャンクで数十 µs〜数 ms）で、競合相手は `stop` / `abort` だけ。複数 producer での同時 push は直列化され順序も保証されないため、非対応と明記する（測定は行っていない）。 |
 - 追記（同日、再レビュー 2）: 録音書き込み失敗時に Recorder の参照だけ捨ててファイルが開いたまま残っていた → push ロック解放後に失敗した Recorder を close（close の例外は record_failed の文言に追記）。テスト `test_failed_recorder_is_closed`。2 プロセステストは sleep を廃し、各子プロセスがストアを開いた後の準備完了ファイルを親が待つバリア方式に変更。Dropped のリセット仕様は C++ 単体テスト `TestSessionAudioDropped`（上限直前から Append / AppendMean で計上、Clear(true) で保持、LoadBytes / Clear(false) で 0）で固定。
 - 追記（再レビュー 3）: 2 プロセステストは try/finally で子プロセスを回収（terminate → 5 s 後 kill）。Recorder の close 失敗は record_failed に追記するのみ（OS がハンドル解放に失敗した場合の保証は不可、異常系として記録）。
+
+## プロダクトレベルレビュー対応（2026-12-07）
+
+| ID | 判定 | 対応 |
+| --- | --- | --- |
+| P1-01/02 ワーカー例外で未処理キューを破棄 | 確認・修正 | 例外時は buffer を閉じて受付を止め、失敗チャンク＋キューを `<録音 or spill_dir/一時>.unprocessed-*.wav` に退避。`session_failed` に `processed_seconds`（セッション軸の開始位置＝二重処理しない再開点）・`unprocessed_seconds`・`salvage_path`・`recoverable` を付与し、`status()` に `unprocessed_seconds` / `salvage_path`（`lost_seconds` とは別）。テスト `test_worker_failure_keeps_undecoded_audio`（退避 WAV が未処理部分と完全一致）。 |
+| P1-03 CI 失敗 | 環境起因 | GitHub Actions の利用上限で runner 未割当（runner_id=0, steps なし）。コード由来ではない。ローカルで build / ctest / golden / bench / python 全件と mingw 構文チェックを実施。 |
+| P2-01 start 失敗時の後始末 | 確認・修正 | start をトランザクション化: 途中失敗で Recorder / Journal を閉じ、buffer を閉じ、スレッド無しで例外を再送出。テスト `test_failed_start_leaves_nothing_open`。 |
+| P2-02 ワーカー上の on_event から stop() | 確認・修正 | 自己 join せず buffer を閉じて戻る。ワーカーが残りを処理・flush し、Sink を閉じてから停止状態になる。テスト `test_stop_from_on_event_on_the_worker`（15 回連続 PASS）。 |
+| P2-03 WAV 全体をメモリ構築 | 修正 | `WritePrivateFileAtomicStream()`（一時ファイル→原子置換、ByteSink に分割書き込み）を追加し、WriteWav は 64 K サンプル単位で書く。ロックはブロックのコピー中のみ（音声経路の Append を止めない）。書き込み中に Clear / LoadBytes されたら失敗（世代番号）。実測: 2 h（230 MB）書き出しでピーク RSS 増加 0（保持 259 MB のまま、旧方式は +約 460 MB 見積り）。テスト `TestSessionAudioWavStreamed`（ブロック境界・無音区間の値一致）。 |
+| P2-04 Stamp の空文字が「不存在」と「読めない」を区別しない | 確認・修正 | 読めないファイルは専用の Stamp（どの Stamp とも一致しない）。Refresh はエラーを返し、Commit は書かずに失敗する。root 権限のテスト環境では読めないファイルを作れないため単体テストは無し。 |
+| P2-05 64 bit ハッシュ | 現状維持 | FNV-1a 64 + 長さ。意図しない衝突確率は約 2^-64（同一長さ前提）で、Stamp は改ざん検知ではなく「他の保持者が書いたか」の判定。暗号化保存は毎回別バイト列。 |
+
+### 性能（このコンテナ、x86_64 4 コア。目標機 i5-10310U ではない）
+
+- SpillBuffer: 1 h 分（230 MB）を 100 ms チャンクで投入 → 書き込み 452 MB/s、読み出し 1754 MB/s、push p50 0.013 ms / p99 0.055 ms / 最大 0.4 ms、全サンプル回収、ピーク RSS 39 MB。
+- 会議評価（ja_meet_tight）: 下記に追記。

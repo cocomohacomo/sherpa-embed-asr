@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <string>
 
 namespace sherpa_embed_asr {
@@ -25,6 +26,11 @@ bool ReadModelFile(const std::string& path, std::string* out, std::string* err,
 /* <path>.<pid>.<n>.tmp (owner-only, unique per writer), flushed, renamed over <path>; the folder is
  * created (owner-only) when missing. */
 bool WritePrivateFileAtomic(const std::string& path, const std::string& data, std::string* err);
+/* the same, the bytes written in pieces by produce (it returns false, or a
+ * write fails: nothing replaces path); for files too large to build in RAM */
+using ByteSink = std::function<bool(const char*, size_t)>;
+bool WritePrivateFileAtomicStream(const std::string& path, const std::function<bool(const ByteSink&)>& produce,
+                                  std::string* err);
 
 /* a new file for writing (truncated), owner-only, UTF-8 path (wide on
  * Windows), the folder created when missing: logs that hold user content */

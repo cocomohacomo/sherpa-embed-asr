@@ -169,6 +169,12 @@ std::FILE* OpenPrivateFile(const std::string& path, std::string* err) {
 }
 
 bool WritePrivateFileAtomic(const std::string& path, const std::string& data, std::string* err) {
+  return WritePrivateFileAtomicStream(
+      path, [&](const ByteSink& sink) { return sink(data.data(), data.size()); }, err);
+}
+
+bool WritePrivateFileAtomicStream(const std::string& path, const std::function<bool(const ByteSink&)>& produce,
+                                  std::string* err) {
   const std::filesystem::path parent = FsPath(path).parent_path();
   if (!parent.empty() && !EnsureDirectory(parent.u8string(), err)) return false;
   const std::string tmp = UniqueTmpName(path);
@@ -177,14 +183,17 @@ bool WritePrivateFileAtomic(const std::string& path, const std::string& data, st
   HANDLE h = CreateFileW(wtmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (h == INVALID_HANDLE_VALUE) return Fail(err, "cannot write " + tmp + WinErr());
   /* WriteFile takes a DWORD count: write large data in pieces */
-  bool ok = true;
-  size_t off = 0;
-  while (ok && off < data.size()) {
-    const DWORD chunk = static_cast<DWORD>(std::min<size_t>(data.size() - off, 1u << 30));
-    DWORD done = 0;
-    ok = WriteFile(h, data.data() + off, chunk, &done, nullptr) && done == chunk;
-    off += done;
-  }
+  const ByteSink sink = [&](const char* p, size_t n) {
+    size_t off = 0;
+    while (off < n) {
+      const DWORD chunk = static_cast<DWORD>(std::min<size_t>(n - off, 1u << 30));
+      DWORD done = 0;
+      if (!WriteFile(h, p + off, chunk, &done, nullptr) || done != chunk) return false;
+      off += done;
+    }
+    return true;
+  };
+  bool ok = produce(sink);
   ok = ok && FlushFileBuffers(h);
   const std::string why = ok ? std::string() : WinErr();
   CloseHandle(h);
@@ -228,17 +237,17 @@ bool WritePrivateFileAtomic(const std::string& path, const std::string& data, st
                         , 0600);
   if (fd < 0) return Fail(err, "cannot write " + tmp);
   ::fchmod(fd, 0600);
-  size_t off = 0;
-  bool ok = true;
-  while (off < data.size()) {
-    const ssize_t w = ::write(fd, data.data() + off, data.size() - off);
-    if (w < 0 && errno == EINTR) continue; /* interrupted by a signal: retry */
-    if (w <= 0) {
-      ok = false;
-      break;
+  const ByteSink sink = [&](const char* p, size_t n) {
+    size_t off = 0;
+    while (off < n) {
+      const ssize_t w = ::write(fd, p + off, n - off);
+      if (w < 0 && errno == EINTR) continue; /* interrupted by a signal: retry */
+      if (w <= 0) return false;
+      off += static_cast<size_t>(w);
     }
-    off += static_cast<size_t>(w);
-  }
+    return true;
+  };
+  bool ok = produce(sink);
   while (ok && ::fsync(fd) != 0) {
     if (errno != EINTR) ok = false;
   }
