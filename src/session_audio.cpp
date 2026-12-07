@@ -36,11 +36,22 @@ void SessionAudio::Put(float v, Span* s) {
   s->pcm.push_back(static_cast<int16_t>(std::lrint(c * 32767.f)));
 }
 
+namespace {
+/* the longest session one WAV holds (~37 h at 16 kHz): WriteWav refuses
+ * more, so audio past it is not kept (bounds memory at ~4.3 GB) */
+constexpr int64_t kMaxSessionSamples = (0xffffffffll - 64) / 2;
+int32_t Room(int64_t start, size_t held, int32_t n) {
+  const int64_t room = kMaxSessionSamples - start - static_cast<int64_t>(held);
+  return room <= 0 ? 0 : static_cast<int32_t>(std::min<int64_t>(n, room));
+}
+}  // namespace
+
 void SessionAudio::Append(const float* x, int32_t n) {
   if (!x || n <= 0) return;
   std::lock_guard<std::mutex> lock(mu_);
   if (spans_.empty()) spans_.push_back({0, {}});
   Span& s = spans_.back();
+  n = Room(s.start, s.pcm.size(), n);
   /* no reserve(size + n): an exact reserve per push reallocates (and copies the
    * whole session) on every call; push_back grows geometrically */
   for (int32_t i = 0; i < n; ++i) Put(x[i], &s);
@@ -51,6 +62,7 @@ void SessionAudio::AppendMean(const float* const* ch, int32_t n_ch, int32_t n) {
   std::lock_guard<std::mutex> lock(mu_);
   if (spans_.empty()) spans_.push_back({0, {}});
   Span& s = spans_.back();
+  n = Room(s.start, s.pcm.size(), n);
   const float w = 1.f / static_cast<float>(n_ch);
   for (int32_t i = 0; i < n; ++i) {
     float v = 0.f;
@@ -120,7 +132,9 @@ bool SessionAudio::LoadBytes(const std::string& bytes, std::string* err) {
 }
 
 bool SessionAudio::WriteWav(const std::string& path, std::string* err) const {
-  std::string data;
+  /* header, then the PCM written straight into the file image: one copy of
+   * the session besides the spans (was two: a PCM string, then the image) */
+  ByteWriter w;
   {
     std::lock_guard<std::mutex> lock(mu_);
     int64_t total = 0;
@@ -129,7 +143,22 @@ bool SessionAudio::WriteWav(const std::string& path, std::string* err) const {
       if (err) *err = "audio: too long for one WAV file";
       return false;
     }
-    data.assign(static_cast<size_t>(total) * 2, '\0');
+    const uint32_t data_bytes = static_cast<uint32_t>(total * 2);
+    w.Raw("RIFF", 4);
+    w.U32(36 + data_bytes);
+    w.Raw("WAVEfmt ", 8);
+    w.U32(16);
+    w.U16(1); /* PCM */
+    w.U16(1); /* mono */
+    w.U32(static_cast<uint32_t>(sr_));
+    w.U32(static_cast<uint32_t>(sr_ * 2));
+    w.U16(2);
+    w.U16(16);
+    w.Raw("data", 4);
+    w.U32(data_bytes);
+    const size_t head = w.bytes().size();
+    w.bytes().resize(head + data_bytes, '\0'); /* gaps stay silence */
+    char* data = &w.bytes()[head];
     for (const auto& s : spans_)
       for (size_t i = 0; i < s.pcm.size(); ++i) {
         const uint16_t v = static_cast<uint16_t>(s.pcm[i]);
@@ -138,21 +167,6 @@ bool SessionAudio::WriteWav(const std::string& path, std::string* err) const {
         data[at + 1] = static_cast<char>(v >> 8);
       }
   }
-  ByteWriter w;
-  w.Raw("RIFF", 4);
-  w.U32(static_cast<uint32_t>(36 + data.size()));
-  w.Raw("WAVEfmt ", 8);
-  w.U32(16);
-  w.U16(1); /* PCM */
-  w.U16(1); /* mono */
-  w.U32(static_cast<uint32_t>(sr_));
-  w.U32(static_cast<uint32_t>(sr_ * 2));
-  w.U16(2);
-  w.U16(16);
-  w.Raw("data", 4);
-  w.U32(static_cast<uint32_t>(data.size()));
-  w.bytes() += data;
-  WipeString(&data);
   const bool ok = WritePrivateFileAtomic(path, w.bytes(), err);
   WipeString(&w.bytes());
   return ok;

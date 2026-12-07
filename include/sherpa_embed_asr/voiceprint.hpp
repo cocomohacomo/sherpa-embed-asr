@@ -141,7 +141,12 @@ class IdentifyingClusterer : public OnlineSpeakerClusterer {
    * of this session is pending); true when it was read */
   bool SyncStore();
   /* a change written to the store file under its lock (VoiceprintDb::Commit) */
-  bool CommitShared(const std::function<bool(oed::Store&, std::string*)>& change, std::string* err);
+  bool CommitShared(const std::function<bool(oed::Store&, std::string*)>& change, std::string* err,
+                    bool keep_unsaved = false, bool* ran = nullptr);
+  /* a label / reject / unlabel: with a file, re-read, applied and written
+   * inside the store's lock (another holder's change in between is the base,
+   * not written over); a failed write stays pending as before */
+  bool ApplyLabelOp(const std::function<void()>& op, std::string* err);
   /* write the store after a label / reject / unlabel (when there is a file) */
   void PersistLabels();
   void Remember(double t0, double t1, const std::string& spk,

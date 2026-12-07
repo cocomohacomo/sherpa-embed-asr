@@ -206,8 +206,9 @@ bool VoiceprintDb::Refresh(std::string* err) {
 }
 
 bool VoiceprintDb::Commit(const std::function<bool(oed::Store&, std::string*)>& change, std::string* err,
-                          bool refresh_first, bool* refreshed) {
+                          bool refresh_first, bool* refreshed, bool keep_unsaved, bool* ran) {
   if (refreshed) *refreshed = false;
+  if (ran) *ran = false;
   FileLock lock;
   if (!path_.empty()) {
     if (!lock.Acquire(path_, lock_timeout_ms_, err)) return false;
@@ -224,13 +225,14 @@ bool VoiceprintDb::Commit(const std::function<bool(oed::Store&, std::string*)>& 
     }
   }
   oed::Store before = store_;
+  if (ran) *ran = true;
   if (!change(store_, err)) {
     store_ = std::move(before);
     return false;
   }
   if (path_.empty()) return true;
   if (SaveUnlocked("", err)) return true;
-  store_ = std::move(before);
+  if (!keep_unsaved) store_ = std::move(before);
   return false;
 }
 

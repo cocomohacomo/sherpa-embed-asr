@@ -71,9 +71,13 @@ class VoiceprintDb {
    * and refresh_first reads another holder's newer file inside it first, so
    * two programs that change the store at once both keep their change
    * (*refreshed: the store was replaced from the file). A holder with
-   * changes of its own not yet on disk passes refresh_first = false. */
+   * changes of its own not yet on disk passes refresh_first = false.
+   * keep_unsaved: a change whose write fails stays in memory (pending, goes
+   * with the next save) instead of being undone; *ran tells whether change
+   * was called at all (false: the lock was not taken). */
   bool Commit(const std::function<bool(oed::Store&, std::string*)>& change, std::string* err,
-              bool refresh_first = true, bool* refreshed = nullptr);
+              bool refresh_first = true, bool* refreshed = nullptr, bool keep_unsaved = false,
+              bool* ran = nullptr);
 
   /* how long a write waits for another program's write (ms) */
   void SetLockTimeout(int ms) { lock_timeout_ms_ = ms; }

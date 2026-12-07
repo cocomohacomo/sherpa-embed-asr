@@ -131,6 +131,7 @@ bool DecodeWav(const void* d, size_t n, DecodedAudio* out, std::string* err) {
   const uint64_t pos = w.dataChunkDataPos;
   const bool riff = w.container == drwav_container_riff || w.container == drwav_container_rifx;
   const bool be = w.container == drwav_container_rifx;
+  const bool w64 = w.container == drwav_container_w64;
   drwav_uninit(&w);
   if (!ok) return Fail(err, "audio too long", ASR_ERR_FORMAT);
   /* fewer frames than dr_wav set out to read */
@@ -148,6 +149,15 @@ bool DecodeWav(const void* d, size_t n, DecodedAudio* out, std::string* err) {
       if (size != 0 && size != 0xFFFFFFFFu && size > n - pos) /* no overflow: pos <= n */
         return Fail(err, "truncated WAV: the data chunk runs past the end of the file", ASR_ERR_FORMAT);
     }
+  }
+  /* W64: the data chunk is a 16-byte GUID and a 64-bit size that counts its
+   * own 24-byte header (dr_wav trims it as for RIFF) */
+  if (w64 && pos >= 24 && pos <= n) {
+    const unsigned char* h = static_cast<const unsigned char*>(d) + pos - 8;
+    uint64_t size = 0;
+    for (int i = 7; i >= 0; --i) size = size << 8 | h[i];
+    if (size >= 24 && size - 24 > n - pos)
+      return Fail(err, "truncated W64: the data chunk runs past the end of the file", ASR_ERR_FORMAT);
   }
   return Finish(out, err);
 }

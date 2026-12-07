@@ -599,14 +599,7 @@ std::vector<RelabelSegment> IdentifyingClusterer::LabelSpeaker(
     const std::string& display_name, std::string* err) {
   const int sid = FindSegment(t0, t1, err);
   if (sid < 0) return {};
-  SyncStore();
-  try {
-    impl_->session->Label(sid, speaker_id, display_name, "");
-  } catch (const std::exception& exc) {
-    if (err) *err = exc.what();
-    return {};
-  }
-  PersistLabels();
+  if (!ApplyLabelOp([&] { impl_->session->Label(sid, speaker_id, display_name, ""); }, err)) return {};
   return ToRows();
 }
 
@@ -614,14 +607,7 @@ std::vector<RelabelSegment> IdentifyingClusterer::RejectSpeaker(
     double t0, double t1, const std::string& speaker_id, std::string* err) {
   const int sid = FindSegment(t0, t1, err);
   if (sid < 0) return {};
-  SyncStore();
-  try {
-    impl_->session->Reject(sid, speaker_id);
-  } catch (const std::exception& exc) {
-    if (err) *err = exc.what();
-    return {};
-  }
-  PersistLabels();
+  if (!ApplyLabelOp([&] { impl_->session->Reject(sid, speaker_id); }, err)) return {};
   return ToRows();
 }
 
@@ -629,14 +615,7 @@ std::vector<RelabelSegment> IdentifyingClusterer::UnlabelSpeaker(
     double t0, double t1, std::string* err) {
   const int sid = FindSegment(t0, t1, err);
   if (sid < 0) return {};
-  SyncStore();
-  try {
-    impl_->session->Unlabel(sid);
-  } catch (const std::exception& exc) {
-    if (err) *err = exc.what();
-    return {};
-  }
-  PersistLabels();
+  if (!ApplyLabelOp([&] { impl_->session->Unlabel(sid); }, err)) return {};
   return ToRows();
 }
 
@@ -691,13 +670,13 @@ bool IdentifyingClusterer::SyncStore() {
 }
 
 bool IdentifyingClusterer::CommitShared(const std::function<bool(oed::Store&, std::string*)>& change,
-                                        std::string* err) {
+                                        std::string* err, bool keep_unsaved, bool* ran) {
   /* nothing of ours pending: take another program's newer file inside the
    * store's lock as the base (pending labels keep the old rule: written over) */
   const bool clean = impl_->store().Revision() == impl_->saved_rev;
   const std::set<std::string> before = EnrolledIds();
   bool refreshed = false;
-  const bool ok = impl_->db.Commit(change, err, clean, &refreshed);
+  const bool ok = impl_->db.Commit(change, err, clean, &refreshed, keep_unsaved, ran);
   if (ok || refreshed) impl_->saved_rev = impl_->store().Revision();
   if (refreshed) { /* as SyncStore: the prototypes follow the store as read */
     ForgetSeeded(before);
@@ -716,6 +695,34 @@ bool IdentifyingClusterer::ReloadVoiceprint(std::string* err) {
     if (err) *err = impl_->db.WriteRefusal();
     return false;
   }
+  return true;
+}
+
+bool IdentifyingClusterer::ApplyLabelOp(const std::function<void()>& op, std::string* err) {
+  bool applied = false;
+  auto run = [&](std::string* e) {
+    try {
+      op();
+      applied = true;
+      return true;
+    } catch (const std::exception& exc) {
+      if (e) *e = exc.what();
+      return false;
+    }
+  };
+  if (impl_ && !vp_.store.empty() && !impl_->db.Locked()) {
+    bool ran = false;
+    std::string cerr;
+    CommitShared([&](oed::Store&, std::string* e) { return run(e); }, &cerr, /*keep_unsaved=*/true, &ran);
+    if (ran) { /* written, or pending after a failed write (as PersistLabels) */
+      if (!applied && err) *err = cerr;
+      return applied;
+    }
+    /* the lock was not taken: as before, label in memory, write later */
+  }
+  SyncStore();
+  if (!run(err)) return false;
+  PersistLabels();
   return true;
 }
 
