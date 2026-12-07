@@ -773,6 +773,7 @@ EngineStats Engine::StatsSnapshot() const {
   out.head_restores = stats_head_restores_;
   out.punctuation_wall_sec += static_cast<double>(stats_text_post_us_.load()) / 1e6;
   out.input_repaired = stats_input_repaired_;
+  out.vad_zero_padded = stats_vad_zero_padded_;
   if (correction_) {
     out.correction_pending = correction_->Pending();
     out.correction_applied = correction_->Applied();

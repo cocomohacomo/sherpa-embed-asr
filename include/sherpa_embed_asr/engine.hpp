@@ -52,6 +52,7 @@ struct EngineStats {
   int64_t correction_suggested = 0;
   int64_t language_decodes = 0;    /* finals decoded by another language's model too */
   int64_t head_restores = 0;
+  int64_t vad_zero_padded = 0;     /* VAD windows padded with zeros: audio trimmed before the VAD read it (should stay 0) */
   int64_t input_repaired = 0;      /* pushed chunks with NaN / Inf / samples beyond +-1, repaired */       /* dropped heads decoded alone (asr_head_gap_sec) */
   double correction_wall_sec = 0.0; /* worker wall, off the ASR path */
   int64_t seibunka_normalized = 0;  /* finals given their 正文 */
@@ -304,6 +305,7 @@ class Engine {
   std::unique_ptr<OnlineSpeakerClusterer> diarizer_;
   std::unique_ptr<CorrectionRuntime> correction_;
   int64_t correction_id_ = 0;
+  std::atomic<int64_t> stats_vad_zero_padded_{0};
   std::atomic<int64_t> stats_input_repaired_{0}; /* pushed chunks with NaN / Inf / beyond +-1 */
   std::atomic<int> last_lang_idx_{-1}; /* the language of the last routed final (-1 = main): partials follow it */
   std::atomic<int64_t> stats_language_decodes_{0}; /* finals decoded by another language too */

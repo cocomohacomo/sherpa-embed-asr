@@ -453,7 +453,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 "\"audio_noise_dbfs\":%.4g,\"audio_hum_hz\":%.3g,\"audio_clipped\":%lld,"
                 "\"input_channels\":%d,\"input_mode_used\":\"%s\",\"input_level_diff_db\":%.3g,\"input_coherence\":%.3g,\"input_lag_ms\":%.3g,"
                 "\"init_total_sec\":%.4g,\"init_asr_sec\":%.4g,\"init_diarization_sec\":%.4g,\"init_text_sec\":%.4g,"
-                "\"continuous_time\":%d,\"stream_offset_sec\":%.6f,\"language_decodes\":%lld,\"head_restores\":%lld,\"input_repaired\":%lld}",
+                "\"continuous_time\":%d,\"stream_offset_sec\":%.6f,\"language_decodes\":%lld,\"head_restores\":%lld,\"input_repaired\":%lld,\"vad_zero_padded\":%lld}",
                 s.audio_sec_total, s.wall_sec_total, s.diarization_wall_sec, s.punctuation_wall_sec,
                 static_cast<long long>(s.segment_count),
                 static_cast<long long>(s.embed_calls),
@@ -472,7 +472,8 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 s.audio_hum_hz, static_cast<long long>(s.audio_clipped), static_cast<int>(s.input_channels),
                 s.input_mode_used ? s.input_mode_used : "", s.input_level_diff_db, s.input_coherence, s.input_lag_ms, s.init_total_sec, s.init_asr_sec, s.init_diarization_sec, s.init_text_sec,
                 static_cast<int>(s.continuous_time), s.stream_offset_sec, static_cast<long long>(s.language_decodes),
-                static_cast<long long>(s.head_restores), static_cast<long long>(s.input_repaired));
+                static_cast<long long>(s.head_restores), static_cast<long long>(s.input_repaired),
+                static_cast<long long>(s.vad_zero_padded));
   return CopyOut(buf, out, out_len);
   });
 }

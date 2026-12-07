@@ -55,6 +55,9 @@
 - 対応: 大きな単発 Push と遅延相当条件を再現するテストを追加し、(a) chunk 単位で VAD 消費と Append を交互に行う、(b) 欠損窓を明示エラーにする、などの方針を比較する。0 埋めを安全とみなして候補から削除しない。
 - **対応済み（2026-12-07）**: 方針 (a) を採用。`PushChannel()` は大きな Push を `min(1 s, Capacity()/2)`（下限 512）ずつ Append→VAD 消費の順に処理する。Append 時の切り詰めは `2*Capacity()` 超過で `Capacity()` まで、piece ≤ Capacity()/2 なので未読音声は常に保持され、VAD が piece を読む時点で直前 `Capacity()-piece` 以上の履歴（= 最長発話 + 2*pad + 1 s 以上）も保持される。つまり 1 s 単位のライブ Push と同じ保証で、FinalizeSpan / Partial / Early commit / 強制カット跨ぎの範囲も保たれる。`SetCapacity()` の下限は 2 窓（1024）。0 埋め経路自体は防御として残す（到達しない）。
 - 回帰テスト `python/tests/test_large_push.py`: 全体一括（> 2*Capacity()）、Capacity() 相当×2、2*Capacity() 相当、30 s の履歴保持後の一括、発話途中かつ 1 s 格子外からの一括 — いずれも同じ格子の 1 s ライブ Push と final の本文・区間時刻が完全一致。修正を外すと 5 件すべて失敗することを確認。
+- 追加強化（同日、外部レビュー反映）: Push / Flush / Reset の戻り値を検証、final は句読点込みの本文と丸めない区間時刻で完全一致（正規化本文も別途比較）、最終 final が 70 s 超（80 s 終端付近まで処理）、`audio_sec` ≈ 80、Reset 後の一括 Push（時刻は壁時計で連続するため差分一定で比較）を追加。0 埋め経路は stats_json `vad_zero_padded` で監査し、全ケース 0 を検証。
+- 実行環境: Linux x86_64 コンテナ、sherpa-onnx 同梱ビルド、Zipformer ja reazonspeech、`.cache/eval/ja_meet_tight/meet04.wav` 先頭 80 s。コマンド: `cd python && python3 -m pytest -q -p no:cacheprovider tests/test_large_push.py`。結果: 修正後 全件 PASS（約 2.5 分）／修正前（分割なし）5 件中 5 件 FAIL。
+- 未実施: 複数チャンネル（push_pcm_channels）での一括 Push、Ring 容量を変えた構成（max_speech_sec 等）での実測、GitHub CI（Smoke CI は sherpa なしビルドのためこのテストはスキップされる。現在 CI は利用上限で停止中）。
 
 ### 2. FinalizeSpan の切り詰め — 要修正・再現テスト
 

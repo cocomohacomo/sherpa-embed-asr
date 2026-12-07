@@ -388,6 +388,7 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
       } else {
         /* not all held (cannot happen while the ring keeps seconds): the VAD
          * always reads a whole window */
+        ++stats_vad_zero_padded_; /* audited: stats_json vad_zero_padded */
         std::vector<float> pad(static_cast<size_t>(kVadWindow), 0.f);
         if (got) std::copy(win, win + got, pad.begin());
         SherpaOnnxVoiceActivityDetectorAcceptWaveform(ch.vad, pad.data(), kVadWindow);

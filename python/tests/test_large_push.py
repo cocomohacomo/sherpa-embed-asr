@@ -8,6 +8,7 @@ test_chunk_boundary)."""
 from __future__ import annotations
 
 import ctypes
+import json
 import re
 import unittest
 
@@ -19,8 +20,10 @@ from test_refactor_r1 import _engine, _lib
 SR = 16000
 
 
-def _run(plan: list[int]) -> list[tuple[str, float, float]]:
-    """plan: push sizes in samples; the rest of the audio goes in one push."""
+def _run(plan: list[int], reset_after: int = 0) -> tuple[list[tuple[str, float, float]], dict]:
+    """plan: push sizes in samples; the rest of the audio goes in one push.
+    reset_after: reset the engine after that many samples (then restart at 0).
+    Returns the finals (full text, unrounded times) and stats_json."""
     from sherpa_embed_asr.audio_io import read_wav
     from sherpa_embed_asr.native_engine import _CALLBACK, _AsrEvent
 
@@ -34,27 +37,36 @@ def _run(plan: list[int]) -> list[tuple[str, float, float]]:
     def cb(ev, _ud):
         e = ctypes.cast(ev, ctypes.POINTER(_AsrEvent)).contents
         if e.type == 2:
-            out.append(((e.text or b"").decode("utf-8"), round(e.t0_sec, 2), round(e.t1_sec, 2)))
+            out.append(((e.text or b"").decode("utf-8"), e.t0_sec, e.t1_sec))
 
     c = _CALLBACK(cb)
     lib.asr_engine_set_callback(h, c, None)
+    def push(part: np.ndarray) -> None:
+        part = np.ascontiguousarray(part)
+        rc = lib.asr_engine_push_pcm(h, part.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), part.size)
+        assert rc == 0, f"push_pcm({part.size}) = {rc}"
+
+    if reset_after:
+        push(pcm[:reset_after])
+        assert lib.asr_engine_reset(h) == 0
+        out.clear()
     at = 0
     for n in plan + [pcm.size]:
-        part = np.ascontiguousarray(pcm[at: at + n])
+        part = pcm[at: at + n]
         if part.size:
-            lib.asr_engine_push_pcm(h, part.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), part.size)
+            push(part)
         at += part.size
-    lib.asr_engine_flush(h)
+    assert at == pcm.size
+    assert lib.asr_engine_flush(h) == 0
+    buf = ctypes.create_string_buffer(8192)
+    assert 0 < lib.asr_engine_stats_json(h, buf, len(buf)) < len(buf)
+    stats = json.loads(buf.value.decode())
     lib.asr_engine_destroy(h)
-    return out
+    return out, stats
 
 
 def _text(finals) -> str:
     return re.sub(r"[、。？！\s]", "", "".join(t for t, _, _ in finals))
-
-
-def _key(finals):
-    return [(_text([f]), a, b) for f in finals for a, b in [f[1:]]]
 
 
 @unittest.skipUnless(HAVE, "needs the built library, the Zipformer model and .cache/eval/ja_meet_tight")
@@ -63,6 +75,15 @@ class LargePushTest(unittest.TestCase):
     so it must match 1 s live pushes from that same point exactly (text, cut
     times). Live pushes on another grid differ slightly anyway (0.5 s vs 1 s:
     one character), so the reference always shares the grid."""
+
+    def _check(self, got, live, stats) -> None:
+        # full text with punctuation, unrounded cut times, every cut
+        self.assertEqual(got, live)
+        self.assertEqual(_text(got), _text(live))  # also normalised
+        self.assertGreater(len(live), 5)
+        self.assertGreater(live[-1][2], 70.0)  # speech near the 80 s end decoded
+        self.assertEqual(stats.get("vad_zero_padded"), 0)
+        self.assertAlmostEqual(stats["audio_sec"], 80.0, delta=1.0)
 
     def test_large_pushes_match_live_pushes_on_the_same_grid(self) -> None:
         cases = {
@@ -78,10 +99,23 @@ class LargePushTest(unittest.TestCase):
         }
         for name, (plan, head) in cases.items():
             with self.subTest(name):
-                live = _run(head + [SR] * 80)
-                self.assertEqual(_key(_run(plan)), _key(live))
-                self.assertGreater(len(live), 5)
+                live, _ = _run(head + [SR] * 80)
+                got, stats = _run(plan)
+                self._check(got, live, stats)
 
+    def test_huge_push_after_reset(self) -> None:
+        # 20 s pushed then reset: the ring and VAD restart, the whole file in
+        # one push then gives the same text as 1 s live pushes after reset
+        live, _ = _run([SR] * 80, reset_after=20 * SR)
+        got, stats = _run([], reset_after=20 * SR)
+        # after a reset times continue on the wall clock (stream_offset_sec)
+        self.assertEqual([t for t, _, _ in got], [t for t, _, _ in live])
+        self.assertGreater(len(live), 5)
+        self.assertEqual(stats.get("vad_zero_padded"), 0)
+        off_g = got[0][1] - live[0][1]
+        for (_, a0, b0), (_, a1, b1) in zip(got, live):
+            self.assertAlmostEqual(a0 - a1, off_g, places=6)
+            self.assertAlmostEqual(b0 - b1, off_g, places=6)
 
 if __name__ == "__main__":
     unittest.main()
