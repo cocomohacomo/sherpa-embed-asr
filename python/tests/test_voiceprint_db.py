@@ -137,9 +137,11 @@ class VoiceprintDbTests(unittest.TestCase):
         go = self.dir / "go"
         child = Path(__file__).with_name("vpdb_child.py")
         ready = [self.dir / f"ready_{p}" for p in "ab"]
-        procs = [subprocess.Popen([sys.executable, str(child), str(self.dir), enc, str(go), str(WAV), p, str(r)])
-                 for p, r in zip("ab", ready)]
-        try:
+        procs: list = []
+        try:  # started inside: a failed second Popen still reaps the first
+            for p, r in zip("ab", ready):
+                procs.append(subprocess.Popen(
+                    [sys.executable, str(child), str(self.dir), enc, str(go), str(WAV), p, str(r)]))
             import time
             deadline = time.monotonic() + 60
             while not all(r.exists() for r in ready):  # barrier: both opened the store
