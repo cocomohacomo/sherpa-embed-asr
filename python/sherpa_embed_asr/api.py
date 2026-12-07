@@ -450,7 +450,7 @@ class Transcriber:
                 if tail.size:
                     self._push(tail)
             eng.flush()
-            if not eng.wait_text(timeout):
+            if eng.wait_text(timeout) is False:  # None: an engine with no text worker
                 # the text worker is still busy: no partial transcript; the
                 # stream stays open and finish() may be called again
                 raise _TextTimeout(f"text post-processing did not finish within {timeout} s")

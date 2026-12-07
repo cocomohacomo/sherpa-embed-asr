@@ -178,18 +178,18 @@ ASR_API const char* asr_voiceprint_db_last_error(const AsrVoiceprintDb* db) {
 /* Re-read the store when another holder changed it. A file that cannot be
  * read now, or a store this holder may not write, is reported: the profiles
  * in memory are never passed off as the current ones. */
-static int RefreshOrFail(AsrVoiceprintDb* db) {
+static int RefreshOrFail(AsrVoiceprintDb* db, bool fail_locked = false) {
   std::string err;
   db->db.Refresh(&err);
-  if (db->db.Locked()) return Fail(db, db->db.WriteRefusal(), ASR_ERR_ACCESS_DENIED);
-  if (!err.empty()) return Fail(db, err, ASR_ERR_IO);
+  if (db->db.Locked()) /* a store this holder cannot open: status says so; reads show nothing of it */
+    return fail_locked ? Fail(db, db->db.WriteRefusal(), ASR_ERR_ACCESS_DENIED) : ASR_OK;
+  if (!err.empty()) return Fail(db, err, ASR_ERR_IO); /* unreadable now: no stale profiles */
   return ASR_OK;
 }
 
 ASR_API int asr_voiceprint_db_status(AsrVoiceprintDb* db) {
   return Run(db, [&]() -> int {
-    if (const int rc = RefreshOrFail(db); rc != ASR_OK) return rc;
-    return ASR_OK;
+    return RefreshOrFail(db, true);
   });
 }
 
@@ -200,8 +200,7 @@ ASR_API int asr_voiceprint_db_path(const AsrVoiceprintDb* db, char* out, int32_t
 
 ASR_API int asr_voiceprint_db_reload(AsrVoiceprintDb* db) {
   return Run(db, [&]() -> int {
-    if (const int rc = RefreshOrFail(db); rc != ASR_OK) return rc;
-    return ASR_OK;
+    return RefreshOrFail(db, true);
   });
 }
 

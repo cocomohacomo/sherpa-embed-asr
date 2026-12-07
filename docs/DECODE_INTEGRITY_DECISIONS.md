@@ -193,10 +193,10 @@
 | P2-18/36 MasterKey 書き込み | 妥当 | 全量ループ＋EINTR、失敗時は自作ファイルを削除 |
 | P2-19 空データ seal | 妥当 | 長さ 0 は空文字列を明示構築 |
 | P2-20 WAV 出力の Span 走査 | 妥当 | 時間順カーソルで O(Span+ブロック) |
-| P2-22/23 Transcriber | 妥当 | push 失敗でストリームを閉じる。wait_text タイムアウトは TimeoutError（ストリームは維持、finish 再呼び出し可） |
+| P2-22/23 Transcriber | 妥当 | push 失敗でストリームを閉じる。wait_text が False（タイムアウト）なら TimeoutError（ストリームは維持、finish 再呼び出し可） |
 | P2-25 int32 ループ | 妥当 | int64 カウンタ |
 | P2-26/27 スレッド生成失敗 | 妥当 | Joiner を生成前に配置、pool は起動できた分で継続 |
-| P2-34 声紋 DB 読取不能で status 正常 | 妥当 | 読み取り API も Refresh 失敗を ASR_ERR_IO で返す |
+| P2-34 声紋 DB 読取不能で status 正常 | 妥当 | 一時的に読めないときは list/get 等も ASR_ERR_IO（古い内容を返さない）。開けないストア（Locked）は従来どおり status/reload が拒否、list は空 |
 | P2-35 暗号化の平文フォールバック | 一部妥当 | passphrase 指定時は既定で例外。`allow_plain` で明示可 |
 | P3-01 Stamp の長さ 0 | 妥当 | wipe 前に長さを保存 |
 | P2-08 spill 容量説明 | 妥当 | 3.84 MB/分（4 時間 ≈ 922 MB）に訂正 |
