@@ -92,6 +92,7 @@ class PcmRingNative {
  public:
   void SetCapacity(int64_t cap) { cap_ = std::max<int64_t>(1, cap); }
   int64_t Start() const { return start_; }
+  int64_t Capacity() const { return cap_; }
   int64_t End() const { return start_ + static_cast<int64_t>(buf_.size()); }
   void Clear() {
     buf_.clear();

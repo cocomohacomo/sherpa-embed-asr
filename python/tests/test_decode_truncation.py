@@ -58,3 +58,12 @@ class DecodeTruncationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(audio_io.native_decoder_available(), "native decoder not built")
+class CafChunkTests(unittest.TestCase):
+    def test_bad_negative_size_and_cut_header(self) -> None:
+        with self.assertRaises(audio_io.AudioDecodeError):
+            audio_io.decode_audio(_caf(data_size=-2))
+        with self.assertRaises(audio_io.AudioDecodeError):
+            audio_io.decode_audio(_caf() + b"free\x00\x00")  # a cut-off chunk header

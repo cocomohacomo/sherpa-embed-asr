@@ -236,6 +236,9 @@ bool DecodeCaf(const unsigned char* p, size_t n, DecodedAudio* out, std::string*
     const size_t left = n - at;
     /* -1: the (last) data chunk runs to the end of the file; any other size
      * past the end is a cut-off file */
+    if (size < -1) return Fail(err, "CAF: bad chunk size", ASR_ERR_FORMAT);
+    if (size == -1 && std::memcmp(t, "data", 4) != 0)
+      return Fail(err, "CAF: only the data chunk may run to the end of the file", ASR_ERR_FORMAT);
     if (size >= 0 && static_cast<uint64_t>(size) > left)
       return Fail(err, "truncated CAF: a chunk runs past the end of the file", ASR_ERR_FORMAT);
     const size_t len = size < 0 ? left : static_cast<size_t>(size);
@@ -258,6 +261,7 @@ bool DecodeCaf(const unsigned char* p, size_t n, DecodedAudio* out, std::string*
     }
     at += len;
   }
+  if (at < n) return Fail(err, "truncated CAF: a cut-off chunk header at the end", ASR_ERR_FORMAT);
   if (!have_desc || !data) return Fail(err, "not a readable CAF file", ASR_ERR_FORMAT);
   const uint32_t bytes = bits / 8;
   const bool ok_int = !is_float && (bits == 8 || bits == 16 || bits == 24 || bits == 32);

@@ -316,6 +316,16 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
   (void)num_samples;
   return false;
 #else
+  /* the ring keeps Capacity() samples: a larger push would drop audio the
+   * VAD has not read yet (it would hear zeros). Feed it in pieces. */
+  const int64_t piece = std::max<int64_t>(kVadWindow, ch.ring.Capacity());
+  if (num_samples > piece) {
+    for (int64_t at = 0; at < num_samples; at += piece) {
+      const int32_t k = static_cast<int32_t>(std::min<int64_t>(piece, num_samples - at));
+      if (!PushChannel(ch, samples + at, k)) return false;
+    }
+    return true;
+  }
   const double sr = kSampleRate;
   /* The host's samples are float [-1, 1]. A NaN / Inf (a glitching driver,
    * an uninitialised buffer) reached the fbank and failed the final ("mel
