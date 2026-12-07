@@ -181,7 +181,9 @@ class SpillBuffer:
                 piece, data = data[:room], data[room:]
                 with open(part[0], "r+b") as fh:
                     fh.seek(part[1] * 4)
-                    fh.write(piece.tobytes())
+                    raw = piece.tobytes()
+                    if fh.write(raw) != len(raw):  # a short write is a failure
+                        raise OSError(f"short write to {part[0]}")
                 part[1] += piece.size
                 written += piece.size
         except OSError as exc:

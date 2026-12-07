@@ -62,6 +62,39 @@ class SpillIntegrityTest(unittest.TestCase):
         self.assertEqual(buf.lost_samples, 150)
         self.assertEqual(buf.spilled_samples, 10 + 80 + 30)
 
+    def test_short_write_rolls_back(self) -> None:
+        buf = self._buf()
+        buf.push(np.ones(50, np.float32))
+        real_open = builtins.open
+
+        class Short:
+            def __init__(self, fh) -> None:  # noqa: ANN001
+                self.fh = fh
+
+            def __enter__(self):  # noqa: ANN204
+                return self
+
+            def __exit__(self, *a) -> None:  # noqa: ANN002
+                self.fh.close()
+
+            def seek(self, n: int) -> None:
+                self.fh.seek(n)
+
+            def write(self, b: bytes) -> int:
+                return self.fh.write(b[:4])  # wrote one sample, no error
+
+        def short(path, mode="r", *args, **kw):  # noqa: ANN001, ANN202
+            fh = real_open(path, mode, *args, **kw)
+            return Short(fh) if "+" in mode else fh
+
+        with mock.patch("builtins.open", short):
+            self.assertEqual(buf.push(np.full(20, 3.0, np.float32)), "lost")
+        self.assertEqual(buf.push(np.full(20, 4.0, np.float32)), "spilled")
+        out = _drain(buf)
+        np.testing.assert_array_equal(out[50:70], 0.0)
+        np.testing.assert_array_equal(out[70:], 4.0)
+        self.assertEqual(buf.spilled_samples, 20)
+
     def test_silence_keeps_its_place_and_holds_no_array(self) -> None:
         buf = self._buf()
         buf.push(np.ones(50, np.float32))  # memory full

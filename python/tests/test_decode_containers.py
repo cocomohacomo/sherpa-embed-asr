@@ -54,6 +54,14 @@ class ContainerTests(unittest.TestCase):
                     with self.subTest(cut=cut), self.assertRaises(audio_io.AudioDecodeError):
                         audio_io.decode_audio(full[:-cut])
 
+    def test_w64_data_size_below_its_header_is_refused(self) -> None:
+        full = bytearray(_w64())
+        at = full.index(_W64_DATA) + 16
+        for size in (0, 10, 23):
+            full[at:at + 8] = struct.pack("<Q", size)
+            with self.subTest(size=size), self.assertRaises(audio_io.AudioDecodeError):
+                audio_io.decode_audio(bytes(full))
+
 
 if __name__ == "__main__":
     unittest.main()

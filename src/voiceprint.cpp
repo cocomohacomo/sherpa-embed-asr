@@ -718,8 +718,12 @@ bool IdentifyingClusterer::ApplyLabelOp(const std::function<void()>& op, std::st
       if (!applied && err) *err = cerr;
       return applied;
     }
-    /* the lock was not taken: as before, label in memory, write later */
+    /* the lock was not taken (another program is writing): refuse rather
+     * than write a snapshot not re-read under the lock over its change */
+    if (err) *err = cerr.empty() ? "voiceprint store busy; try again" : cerr;
+    return false;
   }
+  /* no file, or a read-only store: in memory only (nothing is written) */
   SyncStore();
   if (!run(err)) return false;
   PersistLabels();

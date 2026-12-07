@@ -99,6 +99,10 @@ class StreamingSession:
         )
         self._buf = SpillBuffer(**self._buf_args)
         self._lock = threading.Lock()
+        # push: buffer + recorder as one step; stop/abort close the buffer
+        # under it, so every chunk the buffer took is recorded before the
+        # recorder closes and none it refused is (S-06)
+        self._push_lock = threading.Lock()
         self._processed = 0
         self._callback_failures = 0
         self._error: Optional[BaseException] = None
@@ -198,21 +202,22 @@ class StreamingSession:
         chunk = np.asarray(pcm, dtype=np.float32).reshape(-1)
         if chunk.size == 0:
             return PushResult.QUEUED
-        try:
-            where = self._buf.push(chunk)
-        except RuntimeError:
-            # stop()/abort() closed the buffer while the worker is still
-            # draining: called from an audio callback, never raise. Not
-            # recorded either: the recording holds what the ASR was given.
-            return PushResult.FAILED
-        if self._recorder is not None:
+        with self._push_lock:
             try:
-                self._recorder.write(chunk)
-            except OSError as exc:
-                self._recorder = None
-                self._emit_safe(
-                    {"type": "metrics", "text": "record_failed", "warning": str(exc)}
-                )
+                where = self._buf.push(chunk)
+            except RuntimeError:
+                # stop()/abort() closed the buffer while the worker is still
+                # draining: called from an audio callback, never raise. Not
+                # recorded either: the recording holds what the ASR was given.
+                return PushResult.FAILED
+            if self._recorder is not None:
+                try:
+                    self._recorder.write(chunk)
+                except OSError as exc:
+                    self._recorder = None
+                    self._emit_safe(
+                        {"type": "metrics", "text": "record_failed", "warning": str(exc)}
+                    )
         if where == "memory":
             return PushResult.QUEUED
         if where == "spilled":
@@ -231,7 +236,8 @@ class StreamingSession:
         """Process everything queued (incl. spill), flush, join the worker."""
         if self._thread is None:
             return
-        self._buf.close()
+        with self._push_lock:
+            self._buf.close()
         self._thread.join(timeout)
         if self._thread.is_alive():
             raise TimeoutError("StreamingSession worker did not finish")
@@ -244,7 +250,8 @@ class StreamingSession:
     def abort(self) -> None:
         """Discard queued audio and stop after the current chunk."""
         self._abort = True
-        self._buf.close()
+        with self._push_lock:
+            self._buf.close()
         if self._thread is not None:
             self._thread.join()
             self._thread = None

@@ -193,6 +193,45 @@ class StreamingSessionTests(unittest.TestCase):
             with wave.open(str(wav)) as wf:
                 self.assertEqual(wf.getnframes(), pushed)
 
+    def test_stop_waits_for_a_push_in_flight(self) -> None:
+        # S-06, forced interleaving: the buffer took the chunk, the push is
+        # inside the recorder write when stop starts. stop must wait for it,
+        # and the WAV must hold exactly the PCM the ASR received.
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = _Engine()
+            wav = Path(tmp) / "rec.wav"
+            live = StreamingSession(eng, record_path=wav)
+            live.start()
+            src = [_ramp(1600, i * 1600) for i in range(6)]
+            for c in src[:5]:
+                live.push(c)
+            inside, release = threading.Event(), threading.Event()
+            real = live._recorder.write
+
+            def slow(chunk):  # noqa: ANN001, ANN202
+                inside.set()
+                release.wait(5)
+                return real(chunk)
+
+            live._recorder.write = slow
+            pusher = threading.Thread(target=live.push, args=(src[5],))
+            pusher.start()
+            self.assertTrue(inside.wait(5))
+            stopper = threading.Thread(target=live.stop)
+            stopper.start()
+            stopper.join(0.3)
+            self.assertTrue(stopper.is_alive())  # waits for the push in flight
+            release.set()
+            pusher.join(5)
+            stopper.join(10)
+            self.assertFalse(stopper.is_alive())
+            self.assertIs(live.push(src[0]), PushResult.FAILED)
+            got = np.concatenate(eng.received)
+            np.testing.assert_array_equal(got, np.concatenate(src))
+            with wave.open(str(wav)) as wf:
+                rec = np.frombuffer(wf.readframes(wf.getnframes()), "<i2")
+            np.testing.assert_array_equal(rec, (np.clip(got, -1.0, 1.0) * 32767.0).astype("<i2"))
+
     def test_journal_written_per_final(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "j.jsonl"

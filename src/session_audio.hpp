@@ -25,6 +25,7 @@ class SessionAudio {
   /* n_ch channels: their mean */
   void AppendMean(const float* const* ch, int32_t n_ch, int32_t n);
   double Seconds() const; /* recorded (without the gaps) */
+  int64_t Dropped() const; /* samples not kept: past what one WAV holds */
   bool Empty() const;
   std::string SaveBytes() const;
   bool LoadBytes(const std::string& bytes, std::string* err);
@@ -40,6 +41,7 @@ class SessionAudio {
   mutable std::mutex mu_;
   int32_t sr_;
   std::vector<Span> spans_;
+  int64_t dropped_ = 0;
 };
 
 }  // namespace sherpa_embed_asr

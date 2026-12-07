@@ -76,6 +76,10 @@ void VoiceprintDb::Open(const std::string& path, const SecureStoreOptions& opt, 
   std::string err;
   bool stamp_set_under_lock = false;
   bool stamp_valid = true;
+  /* the stamp taken BEFORE the read: a write landing between the two then
+   * shows as a change at the next Refresh / Commit (one extra re-read), never
+   * as an old store paired with the new file's stamp (S-03) */
+  const std::string pre_stamp = Stamp();
   oed::Store loaded;
   switch (LoadSecureStore(path_, opt_, &loaded, &err)) {
     case StoreLoad::kMissing:
@@ -135,7 +139,7 @@ void VoiceprintDb::Open(const std::string& path, const SecureStoreOptions& opt, 
       if (note) note->warning = err + " (left as it is; not overwritten)";
       break;
   }
-  if (!stamp_set_under_lock && stamp_valid) stamp_ = Stamp();
+  if (!stamp_set_under_lock && stamp_valid) stamp_ = pre_stamp;
 }
 
 std::string VoiceprintDb::WriteRefusal() const {

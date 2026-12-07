@@ -51,7 +51,9 @@ void SessionAudio::Append(const float* x, int32_t n) {
   std::lock_guard<std::mutex> lock(mu_);
   if (spans_.empty()) spans_.push_back({0, {}});
   Span& s = spans_.back();
-  n = Room(s.start, s.pcm.size(), n);
+  const int32_t kept = Room(s.start, s.pcm.size(), n);
+  dropped_ += n - kept;
+  n = kept;
   /* no reserve(size + n): an exact reserve per push reallocates (and copies the
    * whole session) on every call; push_back grows geometrically */
   for (int32_t i = 0; i < n; ++i) Put(x[i], &s);
@@ -62,13 +64,20 @@ void SessionAudio::AppendMean(const float* const* ch, int32_t n_ch, int32_t n) {
   std::lock_guard<std::mutex> lock(mu_);
   if (spans_.empty()) spans_.push_back({0, {}});
   Span& s = spans_.back();
-  n = Room(s.start, s.pcm.size(), n);
+  const int32_t kept = Room(s.start, s.pcm.size(), n);
+  dropped_ += n - kept;
+  n = kept;
   const float w = 1.f / static_cast<float>(n_ch);
   for (int32_t i = 0; i < n; ++i) {
     float v = 0.f;
     for (int32_t k = 0; k < n_ch; ++k) v += ch[k][i] * w;
     Put(v, &s);
   }
+}
+
+int64_t SessionAudio::Dropped() const {
+  std::lock_guard<std::mutex> lock(mu_);
+  return dropped_;
 }
 
 double SessionAudio::Seconds() const {
