@@ -212,14 +212,35 @@ class SessionCentredRelabelTests(unittest.TestCase):
             return labels.split(), [int(x) for x in counters.split()]
 
         self.assertEqual(run(200, 1)[1], [0, 0, 0])  # under every bound
-        self.assertEqual(run(3072, 0)[1], [0, 0, 0])
-        self.assertEqual(run(3073, 0)[1], [1, 0, 0])
-        off, c_off = run(3300, 0)
-        on, c_on = run(3300, 1)
-        self.assertEqual(c_off, [228, 0, 0])
-        self.assertEqual(c_on[0], 228)
-        self.assertEqual(c_on[2], 1)  # consensus skipped: too many atoms
-        self.assertEqual(on, off)  # the reused base run is the single run
+        self.assertEqual(run(3072, 0)[1], [0, 0, 0])  # at most 3072 micros: never forced
+        # past the cap: forced at most once per piece over it (a piece close
+        # enough to a micro joins it normally, uncounted)
+        f3080 = run(3080, 0)[1]
+        self.assertTrue(0 < f3080[0] <= 8 and f3080[1:] == [0, 0], f3080)
+        c3300 = run(3300, 0)[1]
+        self.assertTrue(f3080[0] < c3300[0] <= 228 and c3300[1:] == [0, 0], c3300)
+        # consensus with more atoms than the cap: pairs at cosine 0.72 join at
+        # the micro thresholds 0.65 / 0.70 and split at 0.75, so the runs
+        # disagree on every pair -> the base run is kept, as with consensus off
+        base = rng.standard_normal((1750, 32))
+        base /= np.linalg.norm(base, axis=1, keepdims=True)
+        pairs = []
+        for b in base:
+            r = rng.standard_normal(32)
+            r -= r.dot(b) * b
+            r /= np.linalg.norm(r)
+            pairs += [b, 0.72 * b + np.sqrt(1 - 0.72**2) * r]
+        blob = "|".join(
+            f"{i * 2.5:.2f},{i * 2.5 + 2.2:.2f},live," + ";".join(f"{x:.6f}" for x in e) for i, e in enumerate(pairs)
+        )
+        out = {}
+        for consensus in (0, 1):
+            labels, counters = _run([f"relabel\t0\t0.9\t{blob}\t{consensus}\t0\tstats"])[0].split(" | ")
+            out[consensus] = (labels.split(), [int(x) for x in counters.split()])
+        self.assertEqual(out[1][1][2], 1, out[1][1])  # consensus skipped once
+        self.assertEqual(out[0][1][2], 0)
+        self.assertEqual(out[1][1][0], out[0][1][0])  # Record is the same with consensus
+        self.assertEqual(out[1][0], out[0][0])  # the reused base run is the single run
 
     @unittest.skipUnless(TOOL.is_file(), "native parity tool not built")
     def test_native_relabel_equals_python(self) -> None:
