@@ -13,6 +13,16 @@
 namespace sherpa_embed_asr {
 using namespace diar_detail;  // NOLINT
 
+namespace {
+/* Relabel clusters micro clusters with an m x m matrix of doubles (8 m^2
+ * bytes, per clustering run): m is capped so a long session cannot ask for
+ * gigabytes (20000 items, one micro each: ~3 GB). Past the cap a long piece
+ * joins its nearest micro cluster even below relabel_micro_threshold; up to
+ * the cap (~2 h of 2.5 s pieces in the worst case, one micro a piece) the
+ * result is unchanged. 3072: <= 72 MB a matrix. */
+constexpr size_t kRelabelMaxMicro = 3072;
+}  // namespace
+
 void OnlineSpeakerClusterer::Record(const std::vector<float>& emb, double t0, double t1,
                                     const std::string& spk) {
   if (emb.empty() || static_cast<int32_t>(history_.size()) >= opt_.relabel_max_items) return;
@@ -36,7 +46,7 @@ void OnlineSpeakerClusterer::Record(const std::vector<float>& emb, double t0, do
         best_k = static_cast<int32_t>(k);
       }
     }
-    if (best_k >= 0 && best >= opt_.relabel_micro_threshold) {
+    if (best_k >= 0 && (best >= opt_.relabel_micro_threshold || micro_.size() >= kRelabelMaxMicro)) {
       for (size_t i = 0; i < e.size(); ++i) micro_[static_cast<size_t>(best_k)][i] += e[i];
       micro = best_k;
     } else {
@@ -169,7 +179,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
           bk = static_cast<int32_t>(q);
         }
       }
-      if (bk >= 0 && best >= thr) {
+      if (bk >= 0 && (best >= thr || sums.size() >= kRelabelMaxMicro)) {
         for (size_t x = 0; x < h.emb.size(); ++x) sums[static_cast<size_t>(bk)][x] += h.emb[x];
         of[i] = bk;
       } else {
@@ -572,7 +582,13 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
 }
 
 bool OnlineSpeakerClusterer::MaybeLiveRelabel(double t_now, std::vector<RelabelSegment>* out) {
-  if (opt_.live_relabel_sec <= 0 || t_now - last_live_relabel_ < opt_.live_relabel_sec) return false;
+  /* A relabel grows faster than linearly with the history (~1 s at 2880
+   * pieces, ~11 s at 20000, measured worst case) and holds the finalization
+   * worker: past 2880 pieces the interval grows with the history, so the
+   * share of the worker it takes stays about the same. Deterministic (no
+   * wall clock): the same input relabels at the same points. */
+  const double scale = std::max(1.0, static_cast<double>(history_.size()) / 2880.0);
+  if (opt_.live_relabel_sec <= 0 || t_now - last_live_relabel_ < opt_.live_relabel_sec * scale) return false;
   int32_t long_pieces = 0;
   for (const auto& h : history_) long_pieces += h.micro >= 0 ? 1 : 0;
   if (long_pieces < opt_.live_relabel_min_pieces) return false;

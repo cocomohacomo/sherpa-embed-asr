@@ -52,7 +52,6 @@ struct EngineStats {
   int64_t correction_suggested = 0;
   int64_t language_decodes = 0;    /* finals decoded by another language's model too */
   int64_t head_restores = 0;
-  int32_t pool_asr_threads = 0; /* ORT threads per pooled decode (pool_workers x this = decode threads) */
   int64_t session_audio_dropped = 0; /* session audio samples not kept (past what a saved session holds, ~35 h at 16 kHz) */
   int64_t span_head_lost = 0;
   int64_t mix_cancelled = 0;       /* input_mode=mix samples whose channels cancelled out (opposite phase) */      /* samples of an utterance's core trimmed off a final: the ring no longer held them (should stay 0) */
@@ -99,6 +98,8 @@ struct EngineStats {
    * decode after labeling (0 = the pool kept ahead) */
   int32_t pool_workers = 0;
   double pool_wait_sec = 0.0;
+  /* added last: the members above keep their offsets */
+  int32_t pool_asr_threads = 0; /* ORT threads per pooled decode (pool_workers x this = decode threads) */
 };
 
 /*

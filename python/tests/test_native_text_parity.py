@@ -140,6 +140,58 @@ class SessionCentredRelabelTests(unittest.TestCase):
         self.assertEqual(len({(a, b) for a, b in zip(cen, truth)}), 4)  # one id per voice
 
     @unittest.skipUnless(TOOL.is_file(), "native parity tool not built")
+    def test_native_relabel_equals_python_randomized(self) -> None:
+        """The C++ merge keeps a best partner per row instead of rescanning all
+        pairs: same labels as the python full scan over sizes, thresholds,
+        centring and exact ties (repeated embeddings)."""
+        import numpy as np
+
+        from sherpa_embed_asr.diarization import DiarizationConfig, OnlineSpeakerClusterer
+
+        for seed, n, k, thr, center, noise in [
+            (1, 12, 2, 0.3, False, 0.5), (2, 60, 3, 0.2, True, 0.8), (3, 150, 4, 0.4, False, 0.9),
+            (4, 150, 5, 0.2, True, 1.0), (5, 300, 4, 0.5, True, 0.7), (6, 90, 3, 0.3, False, 0.0),
+        ]:
+            rng = np.random.default_rng(seed)
+            voices = rng.standard_normal((k, 32))
+            rows = []
+            for i in range(n):
+                v = i % k
+                e = voices[v] + noise * rng.standard_normal(32)
+                if i % 7 == 3 and rows:
+                    e = rows[-1][3].astype(np.float64)  # an exact repeat: tied similarities
+                rows.append((round(i * 4.0, 3), round(i * 4.0 + 3.5, 3), "live", e.astype(np.float32)))
+            c = OnlineSpeakerClusterer(
+                DiarizationConfig(enabled=True, relabel_center=center, relabel_center_threshold=thr, relabel_threshold=thr)
+            )
+            for t0, t1, spk, e in rows:
+                c._record(e, t0, t1, spk)  # noqa: SLF001
+            py = " ".join(x[3] for x in c.relabel())
+            blob = "|".join(f"{t0},{t1},{spk}," + ";".join(f"{x:.9g}" for x in e) for t0, t1, spk, e in rows)
+            with self.subTest(seed=seed, n=n):
+                self.assertEqual(_run([f"relabel\t{int(center)}\t{thr}\t{blob}"])[0], py)
+
+    @unittest.skipUnless(TOOL.is_file(), "native parity tool not built")
+    def test_native_relabel_micro_cap(self) -> None:
+        """One micro cluster a piece (random voices): past the cap (3072) the
+        C++ relabel bounds its matrix instead of growing it with the history;
+        every piece still gets a label, in bounded time."""
+        import time
+
+        import numpy as np
+
+        rng = np.random.default_rng(9)
+        n = 3300
+        blob = "|".join(
+            f"{i * 2.5:.2f},{i * 2.5 + 2.2:.2f},live," + ";".join(f"{x:.5f}" for x in rng.standard_normal(32))
+            for i in range(n)
+        )
+        t = time.time()
+        out = _run([f"relabel\t1\t0.5\t{blob}"])[0].split()
+        self.assertEqual(len(out), n)
+        self.assertLess(time.time() - t, 60.0)
+
+    @unittest.skipUnless(TOOL.is_file(), "native parity tool not built")
     def test_native_relabel_equals_python(self) -> None:
         rows = _same_gender_history()
         for center in (False, True):

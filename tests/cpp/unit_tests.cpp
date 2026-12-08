@@ -583,6 +583,45 @@ static void TestSessionAudioSaveWhileAppending() {
   CHECK(!a.AppendSave(e, &s) && s == "pre");
 }
 
+static void TestSeparatorsChunkInvariant() {
+  /* AuxIVA / crosstalk consume hops by offset (one erase per push): the
+   * output does not depend on how the input was cut */
+  const int n = 16000 * 3;
+  std::vector<std::vector<float>> x(2, std::vector<float>(static_cast<size_t>(n)));
+  unsigned r = 7;
+  for (int i = 0; i < n; ++i) {
+    r = r * 1103515245u + 12345u;
+    const float v = static_cast<float>((r >> 9) & 0xffff) / 65536.f - 0.5f;
+    x[0][static_cast<size_t>(i)] = 0.3f * std::sin(0.01f * i) + 0.1f * v;
+    x[1][static_cast<size_t>(i)] = 0.2f * std::sin(0.013f * i + 1.f) + 0.1f * v;
+  }
+  auto run = [&](auto& t, int chunk) {
+    std::vector<std::vector<float>> out(2);
+    for (int i = 0; i < n; i += chunk) {
+      const int m = std::min(chunk, n - i);
+      const float* p[2] = {x[0].data() + i, x[1].data() + i};
+      t.Push(p, m, &out);
+    }
+    t.Flush(&out);
+    return out;
+  };
+  std::vector<std::vector<float>> ref_iva, ref_ct;
+  for (int chunk : {n, 16000, 1600, 333}) {
+    OnlineAuxIva iva;
+    iva.Init();
+    CrosstalkCanceller ct;
+    ct.Init(2);
+    const auto a = run(iva, chunk), b = run(ct, chunk);
+    if (ref_iva.empty()) {
+      ref_iva = a;
+      ref_ct = b;
+      CHECK(a[0].size() == static_cast<size_t>(n) && b[0].size() == static_cast<size_t>(n));
+    }
+    CHECK(a == ref_iva);
+    CHECK(b == ref_ct);
+  }
+}
+
 static void TestSessionAudioSaveExtent() {
   /* the archive streams audio from an extent taken earlier: audio appended
    * after it is left out, a replaced session is refused */
@@ -1940,6 +1979,7 @@ int main() {
   TestEmbedCache();
   TestSessionAudioDropped();
   TestSessionAudioSaveExtent();
+  TestSeparatorsChunkInvariant();
   TestSessionAudioSaveWhileAppending();
   TestStreamedArchiveEntryFailures();
   TestSessionAudioWavStreamed();

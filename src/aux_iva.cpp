@@ -99,7 +99,7 @@ void OnlineAuxIva::Frame(std::vector<std::vector<float>>* out) {
    * w_k = (W V_k)^-1 e_k, normalised by sqrt(w_k^H V_k w_k); row k of W = w_k^H */
   const float a = forget_, ia = 1.f - forget_;
   std::vector<cf>& vnew = vnew_; /* reused: was allocated per frame */
-  vnew.assign(B * 8, cf{});
+  vnew.resize(B * 8); /* every element is written below before it is read */
   for (int it = 0; it < iters_; ++it) {
     double r2[2] = {0.0, 0.0};
     for (size_t b = 0; b < B; ++b) {
