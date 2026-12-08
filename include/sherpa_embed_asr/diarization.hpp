@@ -372,9 +372,12 @@ class OnlineSpeakerClusterer {
   int64_t SegSkips() const { return seg_skips_.load(std::memory_order_relaxed); }
   /* relabel past its bounds (docs/DECODE_INTEGRITY_DECISIONS.md, PERF-25):
    * long pieces joined to their nearest micro cluster below the micro
-   * threshold (the micro cap was reached: speakers may merge), and
-   * consensus relabels that kept the single run (too many atoms) */
-  int64_t RelabelMicroForced() const { return micro_forced_.load(std::memory_order_relaxed); }
+   * threshold because the micro cap was reached (speakers may merge) — when
+   * recorded (Record) and in consensus re-clusterings (micro_at, counted
+   * per relabel) — and consensus relabels that kept the base run (too many
+   * atoms) */
+  int64_t RelabelRecordForced() const { return record_forced_.load(std::memory_order_relaxed); }
+  int64_t RelabelConsensusForced() const { return consensus_forced_.load(std::memory_order_relaxed); }
   int64_t RelabelConsensusSkipped() const { return consensus_skipped_.load(std::memory_order_relaxed); }
 
   /** Speakers the last LabelSegment created, with their use counts
@@ -492,7 +495,8 @@ class OnlineSpeakerClusterer {
   std::string DeferredDecide(const DeferredModel& m, const HistoryItem& h, const std::string* cluster = nullptr) const;
   void ApplyDeferred(std::vector<RelabelSegment>* rows) const;
   std::vector<std::vector<double>> micro_;
-  std::atomic<int64_t> micro_forced_{0};
+  std::atomic<int64_t> record_forced_{0};
+  std::atomic<int64_t> consensus_forced_{0};
   std::atomic<int64_t> consensus_skipped_{0};
   void Record(const std::vector<float>& emb, double t0, double t1, const std::string& spk);
 

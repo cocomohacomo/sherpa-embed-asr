@@ -47,7 +47,7 @@ void OnlineSpeakerClusterer::Record(const std::vector<float>& emb, double t0, do
       }
     }
     if (best_k >= 0 && (best >= opt_.relabel_micro_threshold || micro_.size() >= kRelabelMaxMicro)) {
-      if (best < opt_.relabel_micro_threshold) ++micro_forced_; /* the cap, not the voice, decided */
+      if (best < opt_.relabel_micro_threshold) ++record_forced_; /* the cap, not the voice, decided */
       for (size_t i = 0; i < e.size(); ++i) micro_[static_cast<size_t>(best_k)][i] += e[i];
       micro = best_k;
     } else {
@@ -181,6 +181,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
         }
       }
       if (bk >= 0 && (best >= thr || sums.size() >= kRelabelMaxMicro)) {
+        if (best < thr) ++consensus_forced_; /* the cap, not the voice, decided */
         for (size_t x = 0; x < h.emb.size(); ++x) sums[static_cast<size_t>(bk)][x] += h.emb[x];
         of[i] = bk;
       } else {
@@ -471,6 +472,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
     const double steps[3] = {-0.05, 0.0, 0.05};
     std::vector<std::vector<int32_t>> runs;
     size_t k_used = k;
+    size_t base_run = 0, base_n = 0; /* the run at the base thresholds (dm = dt = 0) */
     for (double dm : steps) {
       MicroSet set;
       if (dm == 0.0) {
@@ -484,7 +486,11 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
         std::vector<int32_t> a;
         size_t n = 0;
         const size_t kk = one(set, base_thr + dt, &a, &n);
-        if (dm == 0.0 && dt == 0.0) k_used = kk;
+        if (dm == 0.0 && dt == 0.0) {
+          k_used = kk;
+          base_run = runs.size();
+          base_n = n;
+        }
         runs.push_back(std::move(a));
       }
     }
@@ -511,7 +517,9 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
        * history size: 20000 -> ~3 GB): keep the single run's labels, as
        * relabel_consensus=0 gives (counted in ConsensusSkipped) */
       ++consensus_skipped_;
-      k = one(base, base_thr, &assign, &n_cl);
+      assign = runs[base_run]; /* the base run, already clustered above */
+      n_cl = base_n;
+      k = k_used;
     } else {
     /* S[a][b] = sum of w_a w_b C(a, b) over the members (average linkage numerators) */
     std::vector<std::vector<double>> S(A, std::vector<double>(A, 0.0));
