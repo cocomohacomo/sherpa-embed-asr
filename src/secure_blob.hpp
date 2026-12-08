@@ -38,6 +38,11 @@ bool HasMagic(const std::string& data, const char magic[8]);
 
 bool SealBytes(const char magic[8], const std::string& plain, const SealKey& key, std::string* sealed,
                std::string* err);
+/* *buf (plaintext) becomes the sealed blob, encrypted where it is: a large
+ * archive is not held twice. Reserve kSealRoom past its size first, or it is
+ * grown (the old plaintext wiped). On failure *buf is wiped. */
+constexpr size_t kSealRoom = 8192; /* header (with a wrapped key) and tag */
+bool SealInPlace(const char magic[8], std::string* buf, const SealKey& key, std::string* err);
 /* false: not this magic / wrong user, key file or passphrase / altered (*err) */
 bool OpenBytes(const char magic[8], const std::string& sealed, const SealKey& key, std::string* plain,
                std::string* err);

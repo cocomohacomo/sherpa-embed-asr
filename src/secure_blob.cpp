@@ -294,16 +294,16 @@ int SealSource(const std::string& sealed, const char magic[8]) {
   return HasMagic(sealed, magic) && sealed.size() > 8 ? static_cast<unsigned char>(sealed[8]) : 0;
 }
 
-bool SealBytes(const char magic[8], const std::string& plain, const SealKey& key, std::string* sealed,
-               std::string* err) {
+bool SealInPlace(const char magic[8], std::string* buf, const SealKey& key, std::string* err) {
 #if SEA_SECURE_BACKEND == 0
   (void)magic;
-  (void)plain;
+  (void)buf;
   (void)key;
-  (void)sealed;
   return Fail(err, "encryption is not available in this build (Windows CNG / OpenSSL)", ASR_ERR_CRYPTO_UNAVAILABLE);
 #else
-  if (plain.size() > kMaxPlain) return Fail(err, What(key) + " too large");
+  if (!buf) return Fail(err, "nothing to seal", ASR_ERR_INVALID_ARGUMENT);
+  const size_t n = buf->size();
+  if (n > kMaxPlain) return Fail(err, What(key) + " too large");
   Secret dk(kKey);
   unsigned char nonce[kNonce], tag[kTag];
   if (!Random(nonce, kNonce)) return Fail(err, "no random source" + CngErr());
@@ -330,19 +330,45 @@ bool SealBytes(const char magic[8], const std::string& plain, const SealKey& key
   w.U32(static_cast<uint32_t>(wrap.size()));
   w.Raw(wrap.data(), wrap.size());
   w.Raw(nonce, kNonce);
-  w.U64(plain.size());
-  std::string& out = w.bytes();
-  const std::string aad = out;
-  const size_t at = out.size();
-  out.resize(at + plain.size() + 16);
-  if (!Gcm(true, dk.b.data(), nonce, aad, reinterpret_cast<const unsigned char*>(plain.data()), plain.size(),
-           reinterpret_cast<unsigned char*>(&out[at]), tag))
+  w.U64(n);
+  const std::string aad = w.bytes();
+  const size_t at = aad.size();
+  /* the header goes in front of the plaintext, which is encrypted where it
+   * is: no second copy of a large archive (room reserved by the caller) */
+  if (buf->capacity() < at + n + kTag) { /* grown by hand: the old plaintext is wiped, not just freed */
+    std::string t;
+    t.reserve(at + n + kTag);
+    t.assign(*buf);
+    WipeString(buf);
+    buf->swap(t);
+  }
+  buf->insert(0, aad);
+  unsigned char* p = reinterpret_cast<unsigned char*>(&(*buf)[at]);
+#if SEA_SECURE_BACKEND == 1
+  /* CNG: kept on two buffers (in-place use not verified on Windows) */
+  std::string src(buf->data() + at, n);
+  const bool ok = Gcm(true, dk.b.data(), nonce, aad, reinterpret_cast<const unsigned char*>(src.data()), n, p, tag);
+  WipeString(&src);
+#else
+  const bool ok = Gcm(true, dk.b.data(), nonce, aad, p, n, p, tag);
+#endif
+  if (!ok) {
+    WipeString(buf);
     return Fail(err, "encryption failed" + CngErr());
-  out.resize(at + plain.size());
-  out.append(reinterpret_cast<const char*>(tag), kTag);
-  *sealed = std::move(out);
+  }
+  buf->append(reinterpret_cast<const char*>(tag), kTag);
   return true;
 #endif
+}
+
+bool SealBytes(const char magic[8], const std::string& plain, const SealKey& key, std::string* sealed,
+               std::string* err) {
+  std::string buf;
+  buf.reserve(plain.size() + kSealRoom);
+  buf.assign(plain);
+  if (!SealInPlace(magic, &buf, key, err)) return false;
+  *sealed = std::move(buf);
+  return true;
 }
 
 bool OpenBytes(const char magic[8], const std::string& data, const SealKey& key, std::string* plain,

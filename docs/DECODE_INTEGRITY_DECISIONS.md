@@ -332,3 +332,21 @@ WAV/FLAC/MP3/CAF はファイルから直接ブロック単位で読み、一括
 | R-06 書き込み失敗 | 既存アーカイブがサイズ拒否・rename 失敗（同名フォルダ）後も無傷、一時ファイルが残らないことをテスト。書き込み途中のディスク不足等は注入手段がなく未検証 |
 | R-07 Windows MF | 実機がないため未検証（継続課題） |
 | R-08 破損ファイル登録 | WAV / FLAC / CAF の途中切断で何も登録されないことをテスト。MP3 は長さを持たないため切断を検出できない（末尾までの音声で登録される） |
+
+## Speed/memory review of a3d4d8a (PERF-01..16)
+
+Measured on this container (no `perf`; RSS sampling + microbenchmarks). Baseline full run
+(`asr_events_jsonl`, diarization, 289 s audio): wall 18.1 s, CPU 62.2 s, maxRSS 618 MB.
+
+| Item | Status | Notes |
+|---|---|---|
+| PERF-01 session save memory | partial | The 7.5 GB claim does not hold: WriteArchive already consumes entries one by one. 20 min session (36 MB file): export peak +75 MB → +73 MB, 0.22 s. Sealing is now in place (`SealInPlace`, OpenSSL; CNG keeps a wiped temporary copy because in-place CNG is unverified on Windows), so the sealing phase holds one copy instead of two. The remaining 2× peak is the audio entry plus the archive buffer; removing it needs entries written straight into the archive buffer (deferred). |
+| PERF-02 PCM ring | deferred | Erase only when size > 2·cap: amortized O(1). |
+| PERF-03/04 incremental turn / early commit | deferred | Copy + FindQuietFrame on a 30 s window: 0.462 ms per call, ≈0.2 % of one core at 250 ms intervals. |
+| PERF-05 conditioning buffers | deferred | Same order as PERF-03; no measurable cost. |
+| PERF-06 single-allocation padding | done (Python) | `decode.py`: min-length, lead and tail padding in one `np.zeros` (was up to three copies); output equal in value and dtype (checked on float32/float64, 5 sizes × 5 pad cases). C++ path unchanged. |
+| PERF-07 re-decode telemetry/budget | deferred | Adds a stats field to the C ABI; not needed for a fix. |
+| PERF-08 similarity scratch | deferred | Few speakers × dim 192: negligible. |
+| PERF-09 fingerprint FFT | done (partial) | Window hoisted out of the per-bin loop (removes bins·nfft cos calls); same products in the same order, bit-identical. Used only when the speaker model is missing; a real FFT is deferred. |
+| PERF-10 global memory budget | deferred | A byte budget by default changes behavior; needs real-hardware numbers. |
+| PERF-11..16 Python copies/ring/jobs/scratch/spill | deferred | Not on the hot path in the measured runs (wall dominated by native decode). |

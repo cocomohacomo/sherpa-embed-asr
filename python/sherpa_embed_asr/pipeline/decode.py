@@ -49,16 +49,16 @@ class DecodeMixin:
         ``None`` when the text was dropped or the model gives no tokens.
         """
         min_len = int(self.MIN_ASR_SEC * self.config.sample_rate)
-        if audio.size < min_len:
-            audio = np.pad(audio, (0, min_len - audio.size))
         sr = float(self.config.sample_rate)
         lead_n = int(round(max(0.0, float(self.config.asr_lead_pad_sec)) * sr))
         lead = lead_n / sr
-        if lead_n > 0:
-            audio = np.concatenate([np.zeros(lead_n, dtype=np.float32), audio])
         tail_n = int(round(max(0.0, float(getattr(self.config, "asr_tail_pad_sec", 0.0))) * sr))
-        if tail_n > 0:
-            audio = np.concatenate([audio, np.zeros(tail_n, dtype=np.float32)])
+        body_n = max(audio.size, min_len)
+        if lead_n > 0 or tail_n > 0 or body_n != audio.size:
+            # One allocation for min-length, lead and tail padding (was up to three copies).
+            padded = np.zeros(lead_n + body_n + tail_n, dtype=np.result_type(audio, np.float32))
+            padded[lead_n:lead_n + audio.size] = audio
+            audio = padded
         times: Optional[list[float]] = None
         tokens: Optional[list[tuple[str, float, Optional[float]]]] = None
         with WallTimer() as timer:

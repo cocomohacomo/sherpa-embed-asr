@@ -113,7 +113,7 @@ bool WriteArchive(const std::string& path, const char magic[8], std::vector<Arch
     size += add + e.data.size();
   }
   if (size > static_cast<uint64_t>(SIZE_MAX)) return Fail(err, "too large to save", ASR_ERR_INVALID_ARGUMENT);
-  constexpr uint64_t kSealOverhead = 4096; /* header, nonce, tag */
+  constexpr uint64_t kSealOverhead = kSealRoom; /* header (wrapped key, nonce), tag */
   const uint64_t overhead = seal ? kSealOverhead : 0;
   if (size > UINT64_MAX - overhead) return Fail(err, "too large to save", ASR_ERR_INVALID_ARGUMENT);
   if (max_bytes > 0 && size + overhead > max_bytes)
@@ -124,7 +124,7 @@ bool WriteArchive(const std::string& path, const char magic[8], std::vector<Arch
   {
     /* encode one entry at a time, freeing each: never all entries + all bytes + growth */
     ByteWriter w;
-    w.bytes().reserve(static_cast<size_t>(size));
+    w.bytes().reserve(static_cast<size_t>(size) + (seal ? kSealRoom : 0)); /* sealed where it is */
     w.Raw(magic, 8);
     w.U32(kVersion);
     w.U32(static_cast<uint32_t>(entries->size()));
@@ -150,14 +150,12 @@ bool WriteArchive(const std::string& path, const char magic[8], std::vector<Arch
     if (!ok) NoteErrorCode(ASR_ERR_IO);
     return ok;
   }
-  std::string sealed;
-  const bool ok = SealBytes(kSealedMagic, plain, *seal, &sealed, err);
-  WipeString(&plain);
-  if (!ok) {
+  if (!SealInPlace(kSealedMagic, &plain, *seal, err)) {
+    WipeString(&plain);
     if (err && !SealAvailable()) *err = "encryption is not available in this build (Windows CNG / OpenSSL); not saved";
-    return false; /* SealBytes noted the code */
+    return false; /* SealInPlace noted the code */
   }
-  if (WritePrivateFileAtomic(path, sealed, err)) return true;
+  if (WritePrivateFileAtomic(path, plain, err)) return true;
   NoteErrorCode(ASR_ERR_IO);
   return false;
 }

@@ -215,13 +215,19 @@ std::vector<float> OnlineSpeakerClusterer::BandFingerprint(const float* samples,
   std::vector<float> mag(static_cast<size_t>(bins), 0.f);
   // MSVC <cmath> omits M_PI unless _USE_MATH_DEFINES; use a portable constant.
   constexpr double k_pi = 3.14159265358979323846;
+  // Window once (was recomputed per bin: bins*nfft extra cos calls).
+  // Same products in the same order, so the result is bit-identical.
+  std::vector<double> xw(static_cast<size_t>(nfft));
+  for (int i = 0; i < nfft; ++i)
+    xw[static_cast<size_t>(i)] =
+        samples[i] * (0.5 - 0.5 * std::cos(2.0 * k_pi * i / (nfft - 1)));
   for (int k = 0; k < bins; ++k) {
     double re = 0.0, im = 0.0;
     for (int i = 0; i < nfft; ++i) {
-      const double w = 0.5 - 0.5 * std::cos(2.0 * k_pi * i / (nfft - 1));
       const double ang = -2.0 * k_pi * k * i / nfft;
-      re += samples[i] * w * std::cos(ang);
-      im += samples[i] * w * std::sin(ang);
+      const double x = xw[static_cast<size_t>(i)];
+      re += x * std::cos(ang);
+      im += x * std::sin(ang);
     }
     mag[static_cast<size_t>(k)] = static_cast<float>(std::sqrt(re * re + im * im) + 1e-8);
   }
