@@ -6,6 +6,7 @@
 #include <cstring>
 #include <limits>
 #include <cstdlib>
+#include "linear_resampler.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -344,6 +345,16 @@ static void TestSealedArchive() {
   pass.label = "saved session";
   CHECK(!WriteArchive(path, kSessionMagic, Copy(in), &pass, &err, 4096)); /* larger than it may be read back */
   CHECK(!fs::exists(path) && err.find("too large") != std::string::npos);
+  {
+    /* a write that fails (the folder is a file) leaves nothing behind */
+    const fs::path blocker = dir / "blocker";
+    std::ofstream(blocker.string()) << "x";
+    CHECK(!WriteArchive((blocker / "s.seases").string(), kSessionMagic, Copy(in), &pass, &err));
+    size_t files = 0;
+    for (const auto& f : fs::directory_iterator(dir)) files += f.path().filename().string().find(".tmp") != std::string::npos;
+    CHECK(files == 0);
+    fs::remove(blocker);
+  }
   CHECK(WriteArchive(path, kSessionMagic, Copy(in), &pass, &err));
   const std::string disk = Slurp(path);
   CHECK(disk.compare(0, 8, "SEASEC01") == 0);
@@ -795,6 +806,62 @@ static void TestQueueSubmitAllocationFailure() {
   CHECK(done == ok + 1);
   std::string err;
   CHECK(!q.Failed(&err));
+}
+
+static void TestQueueStartAllocationFailure() {
+  /* an allocation failing while the first Submit starts the threads: the
+   * Submit throws or runs with fewer pool threads; either way later jobs run */
+  for (int k = 1; k <= 10; ++k) {
+    FinalizeQueue q;
+    std::atomic<int> done{0};
+    q.Configure(3, 4, [](PreDecode& p) { p.whole.text = "x"; },
+                [&](FinalJob& j) {
+                  if (j.pre) j.pre->Wait();
+                  ++done;
+                });
+    int ok = 0;
+    FinalJob first = Job(1);
+    g_fail_alloc_in = k;
+    try {
+      q.Submit(std::move(first), true);
+      ++ok;
+    } catch (const std::bad_alloc&) {
+    }
+    g_fail_alloc_in = 0;
+    q.Submit(Job(2), true);
+    q.WaitIdle();
+    CHECK(done == ok + 1);
+    CHECK(q.PendingSamples() == 0);
+  }
+}
+
+static void TestStreamLinearResampler() {
+  /* the same samples as resampling the whole input (ResampleLinear), fed in odd blocks */
+  auto whole = [](const std::vector<float>& x, int32_t sr, int32_t dr) {
+    const int64_t n = static_cast<int64_t>(x.size());
+    const int64_t m = std::max<int64_t>(1, static_cast<int64_t>(std::llround(static_cast<double>(n) * dr / sr)));
+    std::vector<float> out(static_cast<size_t>(m));
+    const double step = static_cast<double>(sr) / dr;
+    for (int64_t i = 0; i < m; ++i) {
+      const double p = static_cast<double>(i) * step;
+      const int64_t a = std::min<int64_t>(static_cast<int64_t>(p), n - 1), b = std::min<int64_t>(a + 1, n - 1);
+      const double t = p - static_cast<double>(a);
+      out[static_cast<size_t>(i)] = static_cast<float>(x[static_cast<size_t>(a)] * (1.0 - t) + x[static_cast<size_t>(b)] * t);
+    }
+    return out;
+  };
+  for (int32_t sr : {8000, 11025, 16000, 22050, 44100, 48000, 96000, 128000, 192000}) {
+    for (int64_t n : {1, 2, 3, 9, 10, 1000, 12345}) {
+      std::vector<float> x(static_cast<size_t>(n));
+      for (int64_t i = 0; i < n; ++i) x[static_cast<size_t>(i)] = std::sin(0.01f * static_cast<float>(i * i % 997));
+      StreamLinearResampler rs(sr, 16000);
+      std::vector<float> got;
+      for (int64_t i = 0, k = 1; i < n; i += k, k = k % 7 + 3) rs.Push(x.data() + i, std::min(k, n - i), &got);
+      rs.Finish(&got, 0);
+      const std::vector<float> want = whole(x, sr, 16000);
+      CHECK(sr == 16000 ? got == x : got == want);
+    }
+  }
 }
 
 static std::vector<float> Tone(int frames_loud, int frames_quiet, int frames_loud2, int frame) {
@@ -1591,6 +1658,8 @@ int main() {
   TestQueueStickyError();
   TestQueueDecodeErrorReachesWorker();
   TestQueueSubmitAllocationFailure();
+  TestQueueStartAllocationFailure();
+  TestStreamLinearResampler();
   TestSplitTwoPieces();
   TestSplitShiftMovesBoundaryChar();
   TestSplitPunctuationAndTokenBoundary();

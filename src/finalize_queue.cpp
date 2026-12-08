@@ -27,13 +27,15 @@ void FinalizeQueue::Configure(int32_t pool_size, int32_t max_pending, DecodeFn d
 
 void FinalizeQueue::StartLocked() {
   if (worker_.joinable()) return;
+  pool_.reserve(static_cast<size_t>(pool_size_)); /* may throw: nothing started yet */
   stop_ = false;
   worker_ = std::thread(&FinalizeQueue::WorkerMain, this); /* throws before anything started */
   try {
     for (int32_t i = 0; i < pool_size_; ++i) pool_.emplace_back(&FinalizeQueue::PoolMain, this);
-  } catch (const std::system_error&) {
-    /* out of threads: run with the pool threads that did start (none = no
-     * pre-decoding); the queue stays consistent and Stop joins them all */
+  } catch (...) {
+    /* out of threads or memory: run with the pool threads that did start
+     * (none = no pre-decoding); the queue stays consistent and Stop joins
+     * them all */
   }
 }
 

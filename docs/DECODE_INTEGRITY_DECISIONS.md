@@ -307,3 +307,15 @@ WAV/FLAC/MP3/CAF はファイルから直接ブロック単位で読み、一括
 | F-05 Python レート | `check_sample_rate`：整数 1 kHz〜768 kHz（bool・小数・NaN・文字列・範囲外は ValueError）。`Resampler`・`load_audio`・`feed` 共通 |
 | F-06 MF 解放スレッド | 他スレッド（.NET ファイナライザ等）からの close でもデコーダは解放、開いたスレッドの COM 初期化のみ残る旨を C ヘッダ・C# に明記。Windows 実機は未検証 |
 | F-07 C API 例外境界 | Reader の open/read、decode_file/memory、file_seal/unseal、optimize_model に `catch (...)`。`AudioFileReader::Read` も非標準例外で Failed に固定 |
+
+## c4a49a8 レビュー対応
+
+| ID | 対応 |
+|---|---|
+| N-01 声紋登録のメモリ | 読み込みながらモノラル化・16 kHz 化（`StreamLinearResampler`、従来の全体リサンプルとビット一致をユニットテストで確認）。保持は入力レートによらず最大 30 分 × 16 kHz（約 115 MB） |
+| N-02 設定インポート | 声紋も置き換え前の内容を保存し、後続（options）失敗時に戻す。開けない声紋ストアで失敗させ、先に置き換えたホットワードが戻るテスト。options は実行時キーのみ適用で値は寛容に解釈されるため値域で失敗しない |
+| N-03 FinalizeQueue 起動 | pool 用の領域をスレッド起動前に確保、プールスレッド起動の例外は種類を問わず縮退運転。起動時の確保失敗注入テスト |
+| N-04 Archive サイズ計算 | 加算をオーバーフロー検査付きに、size_t 超過も拒否 |
+| N-05 保存失敗時 | 書き込み失敗で一時ファイルが残らないテスト。暗号化失敗時は平文を消去済み（既存） |
+| N-06 MF 解放 | 別スレッド close 時に残る COM 初期化はそのスレッドの終了で解放される旨を明記（設計上の仕様）。Windows 実機は未検証 |
+| N-07 破損ファイル登録 | 登録は全体を読み終えてから。途中で切れたファイルは ASR_ERR_FORMAT で何も登録されない（テスト追加） |

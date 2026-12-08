@@ -5,6 +5,7 @@
 #include "archive.hpp"
 
 #include <cstring>
+#include <cstdint>
 #include <unordered_set>
 
 #include "byte_io.hpp"
@@ -105,7 +106,13 @@ bool WriteArchive(const std::string& path, const char magic[8], std::vector<Arch
   if (path.empty()) return Fail(err, "path required", ASR_ERR_INVALID_ARGUMENT);
   if (!entries) return Fail(err, "entries required", ASR_ERR_INVALID_ARGUMENT);
   uint64_t size = 16;
-  for (const auto& e : *entries) size += 2 + e.name.size() + 8 + e.data.size();
+  for (const auto& e : *entries) { /* checked: no wrap whatever the sizes */
+    const uint64_t add = 10ull + e.name.size();
+    if (e.data.size() > UINT64_MAX - add || size > UINT64_MAX - add - e.data.size())
+      return Fail(err, "too large to save", ASR_ERR_INVALID_ARGUMENT);
+    size += add + e.data.size();
+  }
+  if (size > static_cast<uint64_t>(SIZE_MAX)) return Fail(err, "too large to save", ASR_ERR_INVALID_ARGUMENT);
   constexpr uint64_t kSealOverhead = 4096; /* header, nonce, tag */
   if (max_bytes > 0 && size + (seal ? kSealOverhead : 0) > max_bytes)
     return Fail(err, "too large to save: " + std::to_string(size >> 20) + " MB (at most " +

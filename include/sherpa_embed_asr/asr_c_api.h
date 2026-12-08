@@ -749,8 +749,8 @@ ASR_API int asr_audio_decode_memory(const void* data, int64_t n, float** samples
  * to it): a read from another thread fails with ASR_ERR_INVALID_ARGUMENT.
  * Closed from another thread (a .NET finalizer, a Python GC on another
  * thread), the decoder is still released; only the opening thread's COM
- * set-up is left as it was (COM is reference counted per thread). Close on
- * the opening thread to undo it too.
+ * set-up is left as it was (COM is reference counted per thread, and it ends
+ * with that thread). Close on the opening thread to undo it at once.
  * Sample rates 1 kHz to 768 kHz, 1 to 64 channels. */
 enum { ASR_AUDIO_READING = 0, ASR_AUDIO_ENDED = 1, ASR_AUDIO_FAILED = 2 };
 typedef struct AsrAudioReader AsrAudioReader;

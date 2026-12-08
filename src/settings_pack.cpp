@@ -18,6 +18,8 @@
 #include "llm_context.hpp"
 #include "text_format.hpp"
 #include "error_code.hpp"
+#include "file_io.hpp"
+#include "oed/store.hpp"
 
 namespace sherpa_embed_asr {
 namespace {
@@ -177,17 +179,18 @@ bool ApplySettings(Engine* engine, const std::vector<ArchiveEntry>& entries, int
 
   if (!apply) return true;
 
-  /* All or nothing: what is replaced is kept first and put back when a later
-   * step fails. Voiceprints come last of the steps that can fail (a disk save
-   * that fails rolls the store back itself); options last of all (checked
-   * above, only runtime keys are set, so they do not fail). */
+  /* All or nothing: everything replaced is kept first and put back when a
+   * later step fails, voiceprints included (a disk save that fails rolls the
+   * store back itself; a failure after it puts the previous store back). */
   struct Undo {
     Engine* e = nullptr;
-    bool dict = false, hot = false, homo = false, spk = false;
-    std::string old_dict, old_hot, old_homo, old_spk;
+    bool dict = false, hot = false, homo = false, spk = false, vp = false;
+    std::string old_dict, old_hot, old_homo, old_spk, old_vp;
+    ~Undo() { WipeString(&old_vp); } /* voiceprints are biometric */
     void Run() {
       const int32_t code = detail::ThreadErrorCode(); /* the failure's code, not the restore's */
       std::string ignore;
+      if (vp) e->ImportVoiceprintBytes(old_vp, &ignore);
       if (spk) e->ApplySpeakersJson(old_spk, &ignore);
       if (homo) e->ReplaceHomophoneEvidence(old_homo.c_str());
       if (hot) e->SetHotwords(old_hot.c_str());
@@ -226,7 +229,10 @@ bool ApplySettings(Engine* engine, const std::vector<ArchiveEntry>& entries, int
   }
   if (vp) {
     std::string verr;
+    undo.old_vp = engine->ExportVoiceprintBytes(&verr);
+    if (undo.old_vp.empty()) undo.old_vp = oed::Store().SaveBytes(); /* nothing enrolled: back to empty */
     if (!engine->ImportVoiceprintBytes(vp->data, &verr)) return failed("voiceprints: " + verr);
+    undo.vp = true;
   }
   if (opt) {
     std::string oerr;

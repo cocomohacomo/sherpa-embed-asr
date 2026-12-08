@@ -102,6 +102,27 @@ class VoiceprintDbTests(unittest.TestCase):
                 self.assertEqual(cm.exception.code_name, "ASR_ERR_INVALID_ARGUMENT")
                 self.assertIn("at most", str(cm.exception))
 
+    def test_cut_file_enrolls_nothing(self) -> None:
+        # a file cut short fails at its end: nothing of it is enrolled
+        import wave
+
+        from sherpa_embed_asr.errors import NativeError
+
+        whole = self.dir / "whole.wav"
+        with wave.open(str(whole), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x01\x00" * 16000 * 3)
+        cut = self.dir / "cut.wav"
+        cut.write_bytes(whole.read_bytes()[:-1001])
+        with self.db() as db:
+            with self.assertRaises(NativeError) as cm:
+                db.enroll_file("p", cut)
+            self.assertEqual(cm.exception.code_name, "ASR_ERR_FORMAT")
+            self.assertEqual(db.list(), [])
+            self.assertFalse(Path(db.path).exists())
+
     @unittest.skipUnless(HAVE_EMB, "speaker model / sherpa-onnx not available")
     def test_one_person_at_a_time(self) -> None:
         from sherpa_embed_asr.audio_io import read_wav
@@ -288,6 +309,52 @@ class EngineSharesTheStoreTests(unittest.TestCase):
                 self.assertEqual([r["id"] for r in db.list()], ["p3"])
             finally:
                 lib.asr_engine_destroy(h)
+
+
+    @unittest.skipUnless(HAVE_EMB, "speaker model / sherpa-onnx not available")
+    def test_settings_import_is_all_or_nothing(self) -> None:
+        # a pack whose voiceprints this engine refuses to write (its store is
+        # not one it can open): the hotwords replaced before are put back
+        from sherpa_embed_asr.native_engine import _AsrConfig
+
+        lib = _engine_lib()
+        for n, a in (("asr_engine_export_settings", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
+                     ("asr_engine_import_settings", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]),
+                     ("asr_engine_set_hotwords", [ctypes.c_void_p, ctypes.c_char_p]),
+                     ("asr_engine_hotwords_json", [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32])):
+            getattr(lib, n).argtypes = a
+            getattr(lib, n).restype = ctypes.c_int
+        from sherpa_embed_asr.voiceprint_db import VoiceprintDb
+
+        with VoiceprintDb(options={"user_dir": str(self.dir), "voiceprint_encrypt": self.enc}, root=REPO) as db:
+            db.enroll_file("p1", WAV, "一")
+
+        def engine(store: str):
+            cfg = _AsrConfig()
+            lib.asr_config_init_defaults(ctypes.byref(cfg))
+            cfg.enable_diarization = 1
+            return lib.asr_engine_create_ex(
+                ctypes.byref(cfg),
+                (f"root={REPO};user_dir={self.dir};voiceprint_encrypt={self.enc};"
+                 f"diarization_backend=native;voiceprint_store={store};emit_partials=0").encode())
+
+        pack = str(self.dir / "p.seaset").encode()
+        a = engine("voiceprints.oed")
+        try:
+            self.assertEqual(lib.asr_engine_set_hotwords(a, "ナダレ:2.0".encode()), 1)
+            self.assertEqual(lib.asr_engine_export_settings(a, pack, 0), 0)
+        finally:
+            lib.asr_engine_destroy(a)
+        (self.dir / "locked.oed").write_bytes(b"SEASEC01" + b"\x01" * 200)
+        b = engine("locked.oed")
+        try:
+            self.assertEqual(lib.asr_engine_set_hotwords(b, "ヤマ:1.5".encode()), 1)
+            self.assertNotEqual(lib.asr_engine_import_settings(b, pack, 0), 0)
+            buf = ctypes.create_string_buffer(1 << 16)
+            lib.asr_engine_hotwords_json(b, buf, len(buf))
+            self.assertEqual(json.loads(buf.value)["terms"], ["ヤマ"])
+        finally:
+            lib.asr_engine_destroy(b)
 
 
 if __name__ == "__main__":

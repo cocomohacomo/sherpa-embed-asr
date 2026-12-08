@@ -14,6 +14,7 @@
 #include "audio_decode.hpp"
 #include "engine_options.hpp"
 #include "error_code.hpp"
+#include "linear_resampler.hpp"
 #include "sherpa_embed_asr/asr_c_api.h"
 #include "sherpa_embed_asr/diarization.hpp"
 #include "sherpa_embed_asr/install_root.hpp"
@@ -239,22 +240,31 @@ ASR_API int asr_voiceprint_db_enroll_file(AsrVoiceprintDb* db, const char* path,
     const int64_t limit = static_cast<int64_t>(r.sample_rate()) * kMaxEnrollSec;
     const std::string too_long = "enroll: at most " + std::to_string(kMaxEnrollSec) + " s of audio per file";
     if (r.frames() > limit) return Fail(db, too_long, ASR_ERR_INVALID_ARGUMENT);
+    if (r.sample_rate() < kMinEnrollRate || r.sample_rate() > kMaxEnrollRate)
+      return Fail(db, "enroll: sample rate must be 8000..192000 Hz", ASR_ERR_INVALID_ARGUMENT);
+    /* mixed to mono and taken to 16 kHz while read: at most 30 min x 16 kHz
+     * is held (~115 MB) whatever the file's rate (the same samples as
+     * resampling the whole file) */
     std::vector<float> mono;
-    if (r.frames() > 0) mono.reserve(static_cast<size_t>(r.frames()));
-    std::vector<float> buf(static_cast<size_t>(8192) * static_cast<size_t>(ch));
+    StreamLinearResampler rs(r.sample_rate(), kEmbedRate);
+    std::vector<float> buf(static_cast<size_t>(8192) * static_cast<size_t>(ch)), mix(8192);
+    int64_t read = 0;
     for (;;) {
       const int64_t n = r.Read(buf.data(), 8192, &err);
       if (n < 0) return Fail(db, err, TakeErrorCode());
       if (n == 0) break;
-      if (static_cast<int64_t>(mono.size()) + n > limit) return Fail(db, too_long, ASR_ERR_INVALID_ARGUMENT);
+      read += n;
+      if (read > limit) return Fail(db, too_long, ASR_ERR_INVALID_ARGUMENT);
       for (int64_t i = 0; i < n; ++i) {
         double acc = 0.0;
         for (int32_t c = 0; c < ch; ++c) acc += buf[static_cast<size_t>(i * ch + c)];
-        mono.push_back(static_cast<float>(acc / ch));
+        mix[static_cast<size_t>(i)] = static_cast<float>(acc / ch);
       }
+      rs.Push(mix.data(), n, &mono);
     }
+    rs.Finish(&mono, 0);
     const int64_t frames = static_cast<int64_t>(mono.size());
-    return Enroll(db, mono.data(), frames, r.sample_rate(), speaker_id, display_name);
+    return Enroll(db, mono.data(), frames, kEmbedRate, speaker_id, display_name);
   });
 }
 
