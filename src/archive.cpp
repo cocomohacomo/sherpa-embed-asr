@@ -108,9 +108,10 @@ bool WriteArchive(const std::string& path, const char magic[8], std::vector<Arch
   uint64_t size = 16;
   for (const auto& e : *entries) { /* checked: no wrap whatever the sizes */
     const uint64_t add = 10ull + e.name.size();
-    if (e.data.size() > UINT64_MAX - add || size > UINT64_MAX - add - e.data.size())
+    const uint64_t n = e.stream ? e.stream_size : e.data.size();
+    if (n > UINT64_MAX - add || size > UINT64_MAX - add - n)
       return Fail(err, "too large to save", ASR_ERR_INVALID_ARGUMENT);
-    size += add + e.data.size();
+    size += add + n;
   }
   if (size > static_cast<uint64_t>(SIZE_MAX)) return Fail(err, "too large to save", ASR_ERR_INVALID_ARGUMENT);
   constexpr uint64_t kSealOverhead = kSealRoom; /* header (wrapped key, nonce), tag */
@@ -137,6 +138,16 @@ bool WriteArchive(const std::string& path, const char magic[8], std::vector<Arch
       }
       w.U16(static_cast<uint16_t>(e.name.size()));
       w.Raw(e.name.data(), e.name.size());
+      if (e.stream) {
+        w.U64(e.stream_size);
+        const size_t at = w.bytes().size();
+        if (!e.stream(&w.bytes()) || w.bytes().size() - at != e.stream_size) {
+          WipeString(&w.bytes());
+          return Fail(err, "entry changed while saving: " + e.name, ASR_ERR_IO);
+        }
+        e.stream = nullptr;
+        continue;
+      }
       w.Str(e.data);
       WipeString(&e.data);
       std::string().swap(e.data);

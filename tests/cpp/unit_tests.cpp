@@ -487,6 +487,29 @@ static void TestSessionAudioWavStreamed() {
   CHECK(at(80000) == -8192 && at(80009) == -8192);
 }
 
+static void TestSessionAudioSaveExtent() {
+  /* the archive streams audio from an extent taken earlier: audio appended
+   * after it is left out, a replaced session is refused */
+  SessionAudio a(16000);
+  std::vector<float> x(1000);
+  for (size_t i = 0; i < x.size(); ++i) x[i] = 0.001f * static_cast<float>(i % 300);
+  a.Append(x.data(), 600);
+  a.Begin(10.0);
+  a.Append(x.data(), 500);
+  const std::string want = a.SaveBytes();
+  const SessionAudio::SaveExtent e = a.Extent();
+  CHECK(e.bytes == want.size());
+  a.Append(x.data() + 500, 400); /* grows the last span after the extent */
+  a.Begin(20.0);
+  a.Append(x.data(), 100);
+  std::string got = "pre";
+  CHECK(a.AppendSave(e, &got));
+  CHECK(got == "pre" + want);
+  a.Clear();
+  std::string none;
+  CHECK(!a.AppendSave(e, &none));
+}
+
 static void TestSessionAudioDropped() {
   /* past what a saved session holds, audio is dropped and counted; the count follows
    * the held audio: reset by Clear(false) and LoadBytes, kept by Clear(true) */
@@ -1820,6 +1843,7 @@ int main() {
   TestArchiveDecodeHostileNamesAndAtomicity();
   TestEmbedCache();
   TestSessionAudioDropped();
+  TestSessionAudioSaveExtent();
   TestSessionAudioWavStreamed();
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);

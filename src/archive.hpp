@@ -17,13 +17,20 @@
 #include <vector>
 
 #include "file_io.hpp"
+#include <functional>
 #include "secure_blob.hpp"
 
 namespace sherpa_embed_asr {
 
 struct ArchiveEntry {
+  ArchiveEntry() = default;
+  ArchiveEntry(std::string n, std::string d) : name(std::move(n)), data(std::move(d)) {}
   std::string name; /* 1..64 bytes, no control characters or slashes */
   std::string data;
+  /* Instead of data: written straight into the archive buffer (no second
+   * copy of a large entry). Must append exactly stream_size bytes. */
+  uint64_t stream_size = 0;
+  std::function<bool(std::string*)> stream;
 };
 
 /* Wipes the entries' plaintext when the scope ends, also on an early return

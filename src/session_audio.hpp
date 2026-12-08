@@ -34,6 +34,18 @@ class SessionAudio {
   int64_t Dropped() const;
   bool Empty() const;
   std::string SaveBytes() const;
+  /* What SaveBytes would write now, without building it: AppendSave then
+   * writes exactly that prefix (bytes long) straight into the caller's buffer
+   * (a saved session holds no second copy of the audio). Audio appended in
+   * between is not included; false if the held audio was replaced. */
+  struct SaveExtent {
+    uint64_t gen = 0;
+    size_t spans = 0;
+    size_t last_n = 0; /* samples of the last span */
+    uint64_t bytes = 0;
+  };
+  SaveExtent Extent() const;
+  bool AppendSave(const SaveExtent& x, std::string* out) const;
   bool LoadBytes(const std::string& bytes, std::string* err);
   /* one WAV on the session axis: the gaps are silence */
   bool WriteWav(const std::string& path, std::string* err) const;

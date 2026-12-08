@@ -96,7 +96,13 @@ bool Engine::ExportSession(const std::string& path_in, int32_t flags, const std:
     }
   }
   if ((flags & ASR_SESSION_AUDIO) && !impl_->session_audio.Empty()) {
-    entries.push_back({"audio.pcm16", impl_->session_audio.SaveBytes()});
+    /* written straight into the archive buffer: no SaveBytes copy */
+    const auto* audio = &impl_->session_audio;
+    const SessionAudio::SaveExtent x = audio->Extent();
+    ArchiveEntry e{"audio.pcm16", {}};
+    e.stream_size = x.bytes;
+    e.stream = [audio, x](std::string* out) { return audio->AppendSave(x, out); };
+    entries.push_back(std::move(e));
     comps.push_back("audio");
   }
   if (flags & ASR_SESSION_SETTINGS) {

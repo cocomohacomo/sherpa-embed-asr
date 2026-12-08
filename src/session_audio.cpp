@@ -103,21 +103,45 @@ bool SessionAudio::Empty() const {
   return true;
 }
 
-std::string SessionAudio::SaveBytes() const {
+SessionAudio::SaveExtent SessionAudio::Extent() const {
   std::lock_guard<std::mutex> lock(mu_);
+  SaveExtent x;
+  x.gen = gen_;
+  x.spans = spans_.size();
+  x.last_n = spans_.empty() ? 0 : spans_.back().pcm.size();
+  x.bytes = 16;
+  for (const auto& s : spans_) x.bytes += 16 + 2 * static_cast<uint64_t>(s.pcm.size());
+  return x;
+}
+
+bool SessionAudio::AppendSave(const SaveExtent& x, std::string* out) const {
+  if (!out) return false;
+  std::lock_guard<std::mutex> lock(mu_);
+  /* spans only grow at the back (Append / Begin) until gen_ changes */
+  if (gen_ != x.gen || spans_.size() < x.spans || (x.spans > 0 && spans_[x.spans - 1].pcm.size() < x.last_n))
+    return false;
   ByteWriter w;
-  size_t need = 16;
-  for (const auto& s : spans_) need += 16 + 2 * s.pcm.size();
-  w.bytes().reserve(need); /* one allocation, not growth copies of gigabytes */
+  w.bytes().swap(*out); /* write in place: no copy of the caller's buffer */
   w.U32(1);
   w.U32(static_cast<uint32_t>(sr_));
-  w.U64(spans_.size());
-  for (const auto& s : spans_) {
+  w.U64(x.spans);
+  for (size_t i = 0; i < x.spans; ++i) {
+    const auto& s = spans_[i];
+    const size_t n = i + 1 == x.spans ? x.last_n : s.pcm.size();
     w.I64(s.start);
-    w.U64(s.pcm.size());
-    for (int16_t v : s.pcm) w.U16(static_cast<uint16_t>(v));
+    w.U64(n);
+    for (size_t k = 0; k < n; ++k) w.U16(static_cast<uint16_t>(s.pcm[k]));
   }
-  return std::move(w.bytes());
+  w.bytes().swap(*out);
+  return true;
+}
+
+std::string SessionAudio::SaveBytes() const {
+  const SaveExtent x = Extent();
+  std::string out;
+  out.reserve(static_cast<size_t>(x.bytes)); /* one allocation, not growth copies of gigabytes */
+  AppendSave(x, &out); /* gen_ changed in between: empty, as for a cleared session */
+  return out;
 }
 
 bool SessionAudio::LoadBytes(const std::string& bytes, std::string* err) {
