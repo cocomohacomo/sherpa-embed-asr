@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -118,8 +119,13 @@ int main() {
         for (const auto& x : Split(p[3], ';')) e.push_back(static_cast<float>(std::atof(x.c_str())));
         c.RecordPiece(e, std::atof(p[0].c_str()), std::atof(p[1].c_str()), p[2]);
       }
-      for (const auto& s : c.Relabel(speakers)) out += (out.empty() ? "" : " ") + s.to;
-      if (f.size() >= 7 && f[6] == "stats") /* the bound counters after the labels */
+      const auto t_relabel = std::chrono::steady_clock::now();
+      const auto relabeled = c.Relabel(speakers);
+      if (f.size() >= 7 && f[6] == "time") /* the relabel alone (not the parsing or the recording), on stderr */
+        std::cerr << "relabel_sec " << std::chrono::duration<double>(std::chrono::steady_clock::now() - t_relabel).count() << "\n";
+      for (const auto& s : relabeled) out += (out.empty() ? "" : " ") + s.to;
+      if (f.size() >= 7 && f[6] == "stats_reset") c.Reset(); /* the counters must clear with the clusterer */
+      if (f.size() >= 7 && (f[6] == "stats" || f[6] == "stats_reset")) /* the bound counters after the labels */
         out += " | " + std::to_string(c.RelabelRecordForced()) + " " + std::to_string(c.RelabelConsensusCandidateForced()) +
                " " + std::to_string(c.RelabelConsensusSkipped());
     } else if (!f.empty() && f[0] == "ngram" && f.size() >= 4) {

@@ -163,18 +163,21 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
   auto micro_at = [&](double thr, size_t* mm) {
     std::vector<int32_t> of(history_.size(), -1);
     std::vector<std::vector<double>> sums;
+    std::vector<double> norm; /* sqrt(sums[q] . sums[q]), recomputed (same order) when sums[q] grows */
+    auto renorm = [&](size_t q) {
+      double nn = 0.0;
+      for (size_t x = 0; x < sums[q].size(); ++x) nn += sums[q][x] * sums[q][x];
+      norm[q] = std::sqrt(nn);
+    };
     for (size_t i = 0; i < history_.size(); ++i) {
       const auto& h = history_[i];
       if (h.micro < 0) continue; /* short (or not recorded as long): not a micro member */
       double best = -2.0;
       int32_t bk = -1;
       for (size_t q = 0; q < sums.size(); ++q) {
-        double nn = 0.0, d = 0.0;
-        for (size_t x = 0; x < h.emb.size(); ++x) {
-          nn += sums[q][x] * sums[q][x];
-          d += h.emb[x] * sums[q][x];
-        }
-        const double v = d / std::sqrt(nn);
+        double d = 0.0;
+        for (size_t x = 0; x < h.emb.size(); ++x) d += h.emb[x] * sums[q][x];
+        const double v = d / norm[q];
         if (v > best) {
           best = v;
           bk = static_cast<int32_t>(q);
@@ -183,9 +186,12 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
       if (bk >= 0 && (best >= thr || sums.size() >= kRelabelMaxMicro)) {
         if (best < thr) ++consensus_forced_; /* the cap, not the voice, decided */
         for (size_t x = 0; x < h.emb.size(); ++x) sums[static_cast<size_t>(bk)][x] += h.emb[x];
+        renorm(static_cast<size_t>(bk));
         of[i] = bk;
       } else {
         sums.push_back(h.emb);
+        norm.push_back(0.0);
+        renorm(sums.size() - 1);
         of[i] = static_cast<int32_t>(sums.size()) - 1;
       }
     }
@@ -196,14 +202,21 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
   for (size_t i = 0; i < history_.size(); ++i) base_of[i] = history_[i].micro;
   const MicroSet base = make_set(base_of, m);
   const double base_thr = center ? opt_.relabel_center_threshold : opt_.relabel_threshold;
-  auto cluster = [&](const MicroSet& ms, const double merge_thr, const size_t k,
-                     std::vector<int32_t>* assign_out) -> size_t {
+  /* B[a][b] = M_a . M_b: depends on the micro set only, not on the merge
+   * threshold, so the consensus runs fill it once per micro set and copy it
+   * (a copy is m^2, a fill m^2 * dim) */
+  auto fill_b = [&](const MicroSet& ms) {
     const size_t m = ms.m;
-    const auto& groups = ms.groups;
-    const auto& M = ms.M;
     std::vector<std::vector<double>> B(m, std::vector<double>(m, 0.0));
     for (size_t a = 0; a < m; ++a) /* symmetric: the same products in the same order */
-      for (size_t b = a; b < m; ++b) B[a][b] = B[b][a] = dot(M[a], M[b]);
+      for (size_t b = a; b < m; ++b) B[a][b] = B[b][a] = dot(ms.M[a], ms.M[b]);
+    return B;
+  };
+  auto cluster = [&](const MicroSet& ms, const double merge_thr, const size_t k,
+                     std::vector<int32_t>* assign_out, const std::vector<std::vector<double>>* b0) -> size_t {
+    const size_t m = ms.m;
+    const auto& groups = ms.groups;
+    std::vector<std::vector<double>> B = b0 ? *b0 : fill_b(ms);
     std::vector<double> sizes(m);
     for (size_t a = 0; a < m; ++a) sizes[a] = static_cast<double>(groups[a].size());
     std::vector<size_t> alive(m);
@@ -447,15 +460,16 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
   };
   /* one clustering: automatic, or k speakers when the automatic result
    * does not already have k (returns the k it used: 0 = automatic) */
-  auto one = [&](const MicroSet& ms, double thr, std::vector<int32_t>* assign, size_t* n_out) -> size_t {
+  auto one = [&](const MicroSet& ms, double thr, std::vector<int32_t>* assign, size_t* n_out,
+                 const std::vector<std::vector<double>>* b0 = nullptr) -> size_t {
     size_t kk = k;
-    size_t n = cluster(ms, thr, 0, assign);
+    size_t n = cluster(ms, thr, 0, assign, b0);
     if (kk > 0) {
       std::vector<std::string> labels = label_all(*assign, n, 0, false);
       std::sort(labels.begin(), labels.end());
       labels.erase(std::unique(labels.begin(), labels.end()), labels.end());
       if (labels.size() == kk) kk = 0; /* the automatic result already has k speakers: keep it */
-      else n = cluster(ms, thr, kk, assign);
+      else n = cluster(ms, thr, kk, assign, b0);
     }
     *n_out = n;
     return kk;
@@ -482,10 +496,11 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
         std::vector<int32_t> of = micro_at(opt_.relabel_micro_threshold + dm, &mm);
         set = make_set(std::move(of), mm);
       }
+      const std::vector<std::vector<double>> b0 = fill_b(set); /* this set's 3 runs share it */
       for (double dt : steps) {
         std::vector<int32_t> a;
         size_t n = 0;
-        const size_t kk = one(set, base_thr + dt, &a, &n);
+        const size_t kk = one(set, base_thr + dt, &a, &n, &b0);
         if (dm == 0.0 && dt == 0.0) {
           k_used = kk;
           base_run = runs.size();
@@ -628,16 +643,16 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
 }
 
 bool OnlineSpeakerClusterer::MaybeLiveRelabel(double t_now, std::vector<RelabelSegment>* out) {
-  /* A relabel grows faster than linearly with the history (~1 s at 2880
-   * pieces, ~11 s at 20000, measured worst case) and holds the finalization
-   * worker: past 2880 pieces the interval grows with the history, so the
-   * share of the worker it takes stays at a few % (measured worst case:
-   * <= ~6 %, docs/DECODE_INTEGRITY_DECISIONS.md). Deterministic (no
-   * wall clock): the same input relabels at the same points. */
+  /* A relabel holds the finalization worker for its run. Without consensus
+   * it is bounded by the micro cap (measured worst case, RelabelAuto alone:
+   * 0.37 / 0.92 / 0.81 s at 2880 / 6000 / 20000 pieces), so it keeps the
+   * plain interval: fresher labels, <= ~3 % of the worker. Consensus clusters
+   * 9 times (2.5 / 4.5 / 9.5 s): past 2880 pieces its interval grows 3x as
+   * fast as the history (<= ~2.5 % past 2880; shorter sessions unchanged).
+   * Deterministic (no wall clock): the same input relabels at the same points.
+   * See docs/DECODE_INTEGRITY_DECISIONS.md. */
   const double grown = static_cast<double>(history_.size()) / 2880.0;
-  /* consensus clusters 9 times (~2.5-3x the time, measured): its interval
-   * grows 3x as fast once past 2880 pieces (shorter sessions unchanged) */
-  const double scale = grown > 1.0 ? grown * (opt_.relabel_consensus ? 3.0 : 1.0) : 1.0;
+  const double scale = opt_.relabel_consensus && grown > 1.0 ? grown * 3.0 : 1.0;
   if (opt_.live_relabel_sec <= 0 || t_now - last_live_relabel_ < opt_.live_relabel_sec * scale) return false;
   int32_t long_pieces = 0;
   for (const auto& h : history_) long_pieces += h.micro >= 0 ? 1 : 0;

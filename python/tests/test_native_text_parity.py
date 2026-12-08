@@ -241,6 +241,9 @@ class SessionCentredRelabelTests(unittest.TestCase):
         self.assertEqual(out[0][1][2], 0)
         self.assertEqual(out[1][1][0], out[0][1][0])  # Record is the same with consensus
         self.assertEqual(out[1][0], out[0][0])  # the reused base run is the single run
+        # Reset clears every counter with the clusterer
+        reset = _run([f"relabel\t0\t0.9\t{blob}\t1\t0\tstats_reset"])[0].split(" | ")[1]
+        self.assertEqual([int(x) for x in reset.split()], [0, 0, 0])
 
     @unittest.skipUnless(TOOL.is_file(), "native parity tool not built")
     def test_native_relabel_equals_python(self) -> None:
