@@ -306,18 +306,20 @@ uint64_t Be(const unsigned char* p, int k) {
   return v;
 }
 
-bool DecodeCaf(const unsigned char* p, size_t n, DecodedAudio* out, std::string* err) {
-  size_t at = 8;
+bool DecodeCaf(Source& src, DecodedAudio* out, std::string* err) {
+  const uint64_t n = src.size;
+  uint64_t at = 8;
   bool have_desc = false, is_float = false, little = false;
   uint32_t bits = 0, bpp = 0, ch = 0;
   double rate = 0.0;
-  const unsigned char* data = nullptr;
-  size_t data_n = 0;
+  uint64_t data_at = 0, data_n = 0;
+  bool have_data = false;
   while (at + 12 <= n) {
-    const unsigned char* t = p + at;
+    unsigned char t[12];
+    if (!src.ReadAt(at, t, 12)) return Fail(err, "cannot read the CAF file", ASR_ERR_IO);
     const int64_t size = static_cast<int64_t>(Be(t + 4, 8));
     at += 12;
-    const size_t left = n - at;
+    const uint64_t left = n - at;
     /* -1: the (last) data chunk runs to the end of the file; any other size
      * past the end is a cut-off file */
     if (size < -1) return Fail(err, "CAF: bad chunk size", ASR_ERR_FORMAT);
@@ -325,28 +327,31 @@ bool DecodeCaf(const unsigned char* p, size_t n, DecodedAudio* out, std::string*
       return Fail(err, "CAF: only the data chunk may run to the end of the file", ASR_ERR_FORMAT);
     if (size >= 0 && static_cast<uint64_t>(size) > left)
       return Fail(err, "truncated CAF: a chunk runs past the end of the file", ASR_ERR_FORMAT);
-    const size_t len = size < 0 ? left : static_cast<size_t>(size);
+    const uint64_t len = size < 0 ? left : static_cast<uint64_t>(size);
     if (std::memcmp(t, "desc", 4) == 0 && len >= 32) {
-      const uint64_t r = Be(p + at, 8);
+      unsigned char d[32];
+      if (!src.ReadAt(at, d, 32)) return Fail(err, "cannot read the CAF file", ASR_ERR_IO);
+      const uint64_t r = Be(d, 8);
       std::memcpy(&rate, &r, 8);
-      if (std::memcmp(p + at + 8, "lpcm", 4) != 0)
-        return Fail(err, "CAF: only linear PCM is supported (" + std::string(reinterpret_cast<const char*>(p + at + 8), 4) + ")",
+      if (std::memcmp(d + 8, "lpcm", 4) != 0)
+        return Fail(err, "CAF: only linear PCM is supported (" + std::string(reinterpret_cast<const char*>(d + 8), 4) + ")",
                     ASR_ERR_UNSUPPORTED);
-      const uint32_t flags = static_cast<uint32_t>(Be(p + at + 12, 4));
+      const uint32_t flags = static_cast<uint32_t>(Be(d + 12, 4));
       is_float = flags & 1;
       little = flags & 2;
-      bpp = static_cast<uint32_t>(Be(p + at + 16, 4));
-      ch = static_cast<uint32_t>(Be(p + at + 24, 4));
-      bits = static_cast<uint32_t>(Be(p + at + 28, 4));
+      bpp = static_cast<uint32_t>(Be(d + 16, 4));
+      ch = static_cast<uint32_t>(Be(d + 24, 4));
+      bits = static_cast<uint32_t>(Be(d + 28, 4));
       have_desc = true;
     } else if (std::memcmp(t, "data", 4) == 0 && len >= 4) {
-      data = p + at + 4; /* edit count first */
+      data_at = at + 4; /* edit count first */
       data_n = len - 4;
+      have_data = true;
     }
     at += len;
   }
   if (at < n) return Fail(err, "truncated CAF: a cut-off chunk header at the end", ASR_ERR_FORMAT);
-  if (!have_desc || !data) return Fail(err, "not a readable CAF file", ASR_ERR_FORMAT);
+  if (!have_desc || !have_data) return Fail(err, "not a readable CAF file", ASR_ERR_FORMAT);
   const uint32_t bytes = bits / 8;
   const bool ok_int = !is_float && (bits == 8 || bits == 16 || bits == 24 || bits == 32);
   const bool ok_float = is_float && (bits == 32 || bits == 64);
@@ -356,29 +361,37 @@ bool DecodeCaf(const unsigned char* p, size_t n, DecodedAudio* out, std::string*
   out->sample_rate = static_cast<int32_t>(std::lround(rate));
   out->format = "CAF";
   if (data_n % bpp != 0) return Fail(err, "truncated CAF: the audio data ends inside a frame", ASR_ERR_FORMAT);
-  const size_t count = data_n / bytes;
+  const uint64_t count = data_n / bytes;
   if (count > kMaxSamples) return Fail(err, "audio too long", ASR_ERR_FORMAT);
-  out->samples.resize(count);
-  for (size_t i = 0; i < out->samples.size(); ++i) {
-    const unsigned char* s = data + i * bytes;
-    uint64_t u = 0;
-    for (uint32_t k = 0; k < bytes; ++k) u |= uint64_t(little ? s[k] : s[bytes - 1 - k]) << (8 * k);
-    float v;
-    if (is_float && bits == 32) {
-      const uint32_t w = static_cast<uint32_t>(u);
-      std::memcpy(&v, &w, 4);
-    } else if (is_float) {
-      double dv;
-      std::memcpy(&dv, &u, 8);
-      v = static_cast<float>(dv);
-    } else if (bits == 8) {
-      v = static_cast<float>(static_cast<int8_t>(u)) / 128.f; /* CAF 8-bit PCM is signed */
-    } else {
-      const int shift = 64 - static_cast<int>(bits);
-      const int64_t sv = static_cast<int64_t>(u << shift) >> shift;
-      v = static_cast<float>(static_cast<double>(sv) / static_cast<double>(1ull << (bits - 1)));
+  out->samples.resize(static_cast<size_t>(count));
+  /* the data is read block by block: the file is never held whole */
+  if (!src.Seek(static_cast<int64_t>(data_at), 0)) return Fail(err, "cannot read the CAF file", ASR_ERR_IO);
+  std::vector<unsigned char> blk(static_cast<size_t>(bpp) * kChunk);
+  size_t i = 0;
+  while (i < out->samples.size()) {
+    const size_t want = std::min(blk.size(), (out->samples.size() - i) * bytes);
+    if (src.Read(blk.data(), want) != want) return Fail(err, "cannot read the CAF file", ASR_ERR_IO);
+    for (size_t off = 0; off < want; off += bytes, ++i) {
+      const unsigned char* s = blk.data() + off;
+      uint64_t u = 0;
+      for (uint32_t k = 0; k < bytes; ++k) u |= uint64_t(little ? s[k] : s[bytes - 1 - k]) << (8 * k);
+      float v;
+      if (is_float && bits == 32) {
+        const uint32_t w = static_cast<uint32_t>(u);
+        std::memcpy(&v, &w, 4);
+      } else if (is_float) {
+        double dv;
+        std::memcpy(&dv, &u, 8);
+        v = static_cast<float>(dv);
+      } else if (bits == 8) {
+        v = static_cast<float>(static_cast<int8_t>(u)) / 128.f; /* CAF 8-bit PCM is signed */
+      } else {
+        const int shift = 64 - static_cast<int>(bits);
+        const int64_t sv = static_cast<int64_t>(u << shift) >> shift;
+        v = static_cast<float>(static_cast<double>(sv) / static_cast<double>(1ull << (bits - 1)));
+      }
+      out->samples[i] = v;
     }
-    out->samples[i] = v;
   }
   return Finish(out, err);
 }
@@ -532,6 +545,7 @@ bool DecodeStream(Kind k, Source& src, DecodedAudio* out, std::string* err) {
   switch (k) {
     case Kind::kWav: return DecodeWav(src, out, err);
     case Kind::kFlac: return DecodeFlac(src, out, err);
+    case Kind::kCaf: return DecodeCaf(src, out, err);
     default: return DecodeMp3(src, out, err);
   }
 }
@@ -541,6 +555,7 @@ bool DecodeBytes(const unsigned char* p, size_t n, const std::string* path, Deco
   switch (Detect(p, n)) {
     case Kind::kWav:
     case Kind::kFlac:
+    case Kind::kCaf:
     case Kind::kMp3: {
       Source src;
       src.mem = p;
@@ -548,7 +563,6 @@ bool DecodeBytes(const unsigned char* p, size_t n, const std::string* path, Deco
       return DecodeStream(Detect(p, n), src, out, err);
     }
     case Kind::kOgg: return DecodeOgg(p, n, out, err);
-    case Kind::kCaf: return DecodeCaf(p, n, out, err);
     case Kind::kOpus: return Fail(err, "Ogg Opus is not supported (convert to WAV / FLAC / Ogg Vorbis)", ASR_ERR_UNSUPPORTED);
     case Kind::kOs:
 #if defined(_WIN32)
@@ -566,7 +580,7 @@ bool DecodeBytes(const unsigned char* p, size_t n, const std::string* path, Deco
 }  // namespace
 
 bool DecodeAudioFile(const std::string& path, DecodedAudio* out, std::string* err) {
-  /* WAV / FLAC / MP3 are read from the file in place: the file's bytes are
+  /* WAV / FLAC / MP3 / CAF are read from the file in place: the file's bytes are
    * never held whole next to the PCM (an 8 GB machine). Other formats as before. */
   {
     std::error_code ec;
@@ -594,7 +608,7 @@ bool DecodeAudioFile(const std::string& path, DecodedAudio* out, std::string* er
           probe.size = size;
           k = probe.ReadAt(id3, tag, 4) && std::memcmp(tag, "fLaC", 4) == 0 ? Kind::kFlac : Kind::kMp3;
         }
-        if (k == Kind::kWav || k == Kind::kFlac || k == Kind::kMp3) {
+        if (k == Kind::kWav || k == Kind::kFlac || k == Kind::kMp3 || k == Kind::kCaf) {
           Source src;
           src.file = f;
           src.size = size;

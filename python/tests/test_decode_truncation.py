@@ -67,3 +67,52 @@ class CafChunkTests(unittest.TestCase):
             audio_io.decode_audio(_caf(data_size=-2))
         with self.assertRaises(audio_io.AudioDecodeError):
             audio_io.decode_audio(_caf() + b"free\x00\x00")  # a cut-off chunk header
+
+
+def _caf_pcm(vals: np.ndarray, bits: int, flt: bool, little: bool, ch: int = 2, size_unknown: bool = False) -> bytes:
+    flags = (1 if flt else 0) | (2 if little else 0)
+    bpp = bits // 8 * ch
+    desc = struct.pack(">dIIIIII", 16000.0, int.from_bytes(b"lpcm", "big"), flags, bpp, 1, ch, bits)
+    e = "<" if little else ">"
+    if flt:
+        raw = vals.astype(f"{e}f{bits // 8}").tobytes()
+    elif bits == 24:
+        iv = np.round(vals * (1 << 23)).clip(-(1 << 23), (1 << 23) - 1).astype("<i4")
+        b3 = iv.view(np.uint8).reshape(-1, 4)[:, :3]
+        raw = (b3 if little else b3[:, ::-1]).tobytes()
+    else:
+        raw = np.round(vals * (1 << (bits - 1))).clip(-(1 << (bits - 1)), (1 << (bits - 1)) - 1).astype(
+            f"{e}i{bits // 8}").tobytes()
+    body = b"\x00\x00\x00\x00" + raw
+    return (b"caff" + struct.pack(">HH", 1, 0) + b"desc" + struct.pack(">q", len(desc)) + desc
+            + b"free" + struct.pack(">q", 5) + b"\x00" * 5
+            + b"data" + struct.pack(">q", -1 if size_unknown else len(body)) + body)
+
+
+@unittest.skipUnless(audio_io.native_decoder_available(), "native decoder not built")
+class CafFileTests(unittest.TestCase):
+    def test_file_and_memory_decode_alike(self) -> None:
+        # CAF is read from the file block by block (never held whole): it
+        # must decode exactly as the bytes in memory do, across block edges
+        import os
+        import tempfile
+
+        vals = (np.sin(np.arange(2 * 9000) / 7.0) * 0.5).astype(np.float32)
+        with tempfile.TemporaryDirectory() as td:
+            for bits, flt in ((8, False), (16, False), (24, False), (32, False), (32, True), (64, True)):
+                for little in (True, False):
+                    for unknown in (False, True):
+                        data = _caf_pcm(vals, bits, flt, little, size_unknown=unknown)
+                        path = os.path.join(td, "a.caf")
+                        with open(path, "wb") as f:
+                            f.write(data)
+                        mem = audio_io.decode_audio(data)[0]
+                        fil = audio_io.decode_audio(path)[0]
+                        self.assertEqual(fil.shape, (9000, 2))
+                        np.testing.assert_array_equal(mem, fil)
+                        np.testing.assert_allclose(fil.reshape(-1), vals, atol=2.0 / (1 << (min(bits, 24) - 1)))
+                        with open(path, "wb") as f:  # cut inside a frame: refused from the file too
+                            f.write(data[:-1])
+                        if unknown:
+                            with self.assertRaises(audio_io.AudioDecodeError):
+                                audio_io.decode_audio(path)
