@@ -96,6 +96,20 @@ if ($SkipEmbed) {
 
 $cache = Join-Path $Root ".cache\python-embed"
 New-Item -ItemType Directory -Force -Path $cache | Out-Null
+# meson / pip unzip under %TEMP%. A Japanese user name (管理者) becomes
+# mojibake in that path and the numpy source build cannot open meson.py.
+# Keep TEMP/TMP on an ASCII path for this process, then put them back.
+$asciiTemp = Join-Path $cache "ascii-temp"
+New-Item -ItemType Directory -Force -Path $asciiTemp | Out-Null
+$savedTemp = $env:TEMP
+$savedTmp = $env:TMP
+$env:TEMP = $asciiTemp
+$env:TMP = $asciiTemp
+trap {
+    if ($null -ne $savedTemp) { $env:TEMP = $savedTemp } else { Remove-Item Env:TEMP -ErrorAction SilentlyContinue }
+    if ($null -ne $savedTmp) { $env:TMP = $savedTmp } else { Remove-Item Env:TMP -ErrorAction SilentlyContinue }
+    break
+}
 $embedName = "python-$PythonVersion-embed-amd64.zip"
 $embedZip = Join-Path $cache $embedName
 $embedUrl = "https://www.python.org/ftp/python/$PythonVersion/$embedName"
@@ -219,6 +233,9 @@ if (Test-Path $pyLicense) {
     New-Item -ItemType Directory -Force -Path (Join-Path $Out "licenses") | Out-Null
     Copy-Item $pyLicense (Join-Path $Out "licenses\CPython_LICENSE.txt") -Force
 }
+
+if ($null -ne $savedTemp) { $env:TEMP = $savedTemp } else { Remove-Item Env:TEMP -ErrorAction SilentlyContinue }
+if ($null -ne $savedTmp) { $env:TMP = $savedTmp } else { Remove-Item Env:TMP -ErrorAction SilentlyContinue }
 
 Write-Host "Bench runtime staged under $Out"
 exit 0

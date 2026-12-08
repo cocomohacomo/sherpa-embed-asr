@@ -44,7 +44,10 @@ class AbiSurfaceTests(unittest.TestCase):
         self.assertEqual(sorted(snapshot() - exported), [], "declared but not exported")
 
     def test_version_macros_follow_the_project(self) -> None:
-        project = re.search(r"project\(sherpa_embed_asr VERSION ([0-9.]+)", (REPO / "CMakeLists.txt").read_text()).group(1)
+        project = re.search(
+            r"project\(sherpa_embed_asr VERSION ([0-9.]+)",
+            (REPO / "CMakeLists.txt").read_text(encoding="utf-8"),
+        ).group(1)
         text = HEADER.read_text(encoding="utf-8")
         macro = re.search(r'#define ASR_VERSION_STRING "([0-9.]+)"', text).group(1)
         parts = [re.search(rf"#define ASR_VERSION_{k} (\d+)", text).group(1) for k in ("MAJOR", "MINOR", "PATCH")]

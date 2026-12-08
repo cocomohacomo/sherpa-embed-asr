@@ -159,6 +159,16 @@ def load_library(path: Path) -> ctypes.CDLL:
         if key in _LIBS:
             return _LIBS[key]
         if WINDOWS:
+            # First onnxruntime.dll in the process wins. The C++ library's
+            # search path includes SHERPA_ONNX_ROOT, whose ORT may be older
+            # (API 1 and 24) than the sherpa-onnx wheel (API 28). Pin the
+            # wheel before add_dll_directory / LoadLibrary.
+            try:
+                from .dll_guard import ensure_native_isolation
+
+                ensure_native_isolation()
+            except Exception:  # noqa: BLE001 — a missing wheel must not block the C++ library
+                pass
             handles = _DLL_DIR_HANDLES.setdefault(key, {})
             for d in dll_dirs(Path(path)):
                 directory = str(d)

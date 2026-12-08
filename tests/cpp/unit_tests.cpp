@@ -1926,63 +1926,84 @@ static void TestVoiceprintDbConcurrentCommit() {
   fs::remove_all(dir, ec);
 }
 
+static void Run(const char* name, void (*fn)()) {
+  /* ctest on Windows captured nothing: stdout is block-buffered when it is
+   * not a console, and a fastfail (0xc0000409) does not flush it. The last
+   * line on stderr is the test that was entered. */
+  std::fprintf(stderr, "unit_tests: %s\n", name);
+  std::fflush(stderr);
+  try {
+    fn();
+  } catch (const std::exception& ex) {
+    std::fprintf(stderr, "unit_tests: %s threw %s\n", name, ex.what());
+    std::fflush(stderr);
+    ++g_fail;
+  } catch (...) {
+    std::fprintf(stderr, "unit_tests: %s threw\n", name);
+    std::fflush(stderr);
+    ++g_fail;
+  }
+}
+
 int main() {
-  TestVoiceprintDbConcurrentCommit();
-  TestSampleBuffer();
-  TestAtomicWritePreservesDestinationOnReplaceFailure();
-  TestAtomicWriteConcurrent();
-  TestSessionAudioLongAppend();
-  TestTextFormat();
-  TestFindTransducer();
-  TestRealFft();
-  TestAuxIva();
-  TestSecureStore();
-  TestStoreSampleIdsAfterLoad();
-  TestSealedArchive();
-  TestUserDir();
-  TestReadModelFile();
-  TestByteIo();
-  TestSessionAudio();
-  TestTranscriptAndBookBytes();
-  TestTranscriptFinalRecordIsolation();
-  TestConditioningSplit();
-  TestTermsFromEdit();
-  TestLearnTerms();
-  TestPunctTidy();
-  TestHomophoneSession();
-  TestCrosstalkAlignment();
-  TestTermGraph();
-  TestSeibunkaRules();
-  TestSeibunkaWordBounds();
-  TestCorrectionHelpers();
-  TestQuietFrame();
-  TestLowestEnergyFrame();
-  TestSentenceGap();
-  TestQueueOrderAndPredecode();
-  TestQueueStickyError();
-  TestQueueDecodeErrorReachesWorker();
-  TestQueueSubmitAllocationFailure();
-  TestQueueStartAllocationFailure();
-  TestStreamLinearResampler();
-  TestSettingsImportAllOrNothing();
-  TestStreamLinearResamplerLong();
-  TestQueueStopSubmitRace();
-  TestSplitTwoPieces();
-  TestSplitShiftMovesBoundaryChar();
-  TestSplitPunctuationAndTokenBoundary();
-  TestSplitMissingAndShortTimesFallback();
-  TestSplitPunctuationPrefixAndUnicodeWhitespace();
-  TestSplitShiftExactBoundary();
-  TestSplitEmpty();
-  TestSettingsPackIo();
-  TestArchiveDecodeHostileNamesAndAtomicity();
-  TestEmbedCache();
-  TestSessionAudioDropped();
-  TestSessionAudioSaveExtent();
-  TestSeparatorsChunkInvariant();
-  TestSessionAudioSaveWhileAppending();
-  TestStreamedArchiveEntryFailures();
-  TestSessionAudioWavStreamed();
+  std::setvbuf(stderr, nullptr, _IONBF, 0);
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+  Run("TestVoiceprintDbConcurrentCommit", TestVoiceprintDbConcurrentCommit);
+  Run("TestSampleBuffer", TestSampleBuffer);
+  Run("TestAtomicWritePreservesDestinationOnReplaceFailure", TestAtomicWritePreservesDestinationOnReplaceFailure);
+  Run("TestAtomicWriteConcurrent", TestAtomicWriteConcurrent);
+  Run("TestSessionAudioLongAppend", TestSessionAudioLongAppend);
+  Run("TestTextFormat", TestTextFormat);
+  Run("TestFindTransducer", TestFindTransducer);
+  Run("TestRealFft", TestRealFft);
+  Run("TestAuxIva", TestAuxIva);
+  Run("TestSecureStore", TestSecureStore);
+  Run("TestStoreSampleIdsAfterLoad", TestStoreSampleIdsAfterLoad);
+  Run("TestSealedArchive", TestSealedArchive);
+  Run("TestUserDir", TestUserDir);
+  Run("TestReadModelFile", TestReadModelFile);
+  Run("TestByteIo", TestByteIo);
+  Run("TestSessionAudio", TestSessionAudio);
+  Run("TestTranscriptAndBookBytes", TestTranscriptAndBookBytes);
+  Run("TestTranscriptFinalRecordIsolation", TestTranscriptFinalRecordIsolation);
+  Run("TestConditioningSplit", TestConditioningSplit);
+  Run("TestTermsFromEdit", TestTermsFromEdit);
+  Run("TestLearnTerms", TestLearnTerms);
+  Run("TestPunctTidy", TestPunctTidy);
+  Run("TestHomophoneSession", TestHomophoneSession);
+  Run("TestCrosstalkAlignment", TestCrosstalkAlignment);
+  Run("TestTermGraph", TestTermGraph);
+  Run("TestSeibunkaRules", TestSeibunkaRules);
+  Run("TestSeibunkaWordBounds", TestSeibunkaWordBounds);
+  Run("TestCorrectionHelpers", TestCorrectionHelpers);
+  Run("TestQuietFrame", TestQuietFrame);
+  Run("TestLowestEnergyFrame", TestLowestEnergyFrame);
+  Run("TestSentenceGap", TestSentenceGap);
+  Run("TestQueueOrderAndPredecode", TestQueueOrderAndPredecode);
+  Run("TestQueueStickyError", TestQueueStickyError);
+  Run("TestQueueDecodeErrorReachesWorker", TestQueueDecodeErrorReachesWorker);
+  Run("TestQueueSubmitAllocationFailure", TestQueueSubmitAllocationFailure);
+  Run("TestQueueStartAllocationFailure", TestQueueStartAllocationFailure);
+  Run("TestStreamLinearResampler", TestStreamLinearResampler);
+  Run("TestSettingsImportAllOrNothing", TestSettingsImportAllOrNothing);
+  Run("TestStreamLinearResamplerLong", TestStreamLinearResamplerLong);
+  Run("TestQueueStopSubmitRace", TestQueueStopSubmitRace);
+  Run("TestSplitTwoPieces", TestSplitTwoPieces);
+  Run("TestSplitShiftMovesBoundaryChar", TestSplitShiftMovesBoundaryChar);
+  Run("TestSplitPunctuationAndTokenBoundary", TestSplitPunctuationAndTokenBoundary);
+  Run("TestSplitMissingAndShortTimesFallback", TestSplitMissingAndShortTimesFallback);
+  Run("TestSplitPunctuationPrefixAndUnicodeWhitespace", TestSplitPunctuationPrefixAndUnicodeWhitespace);
+  Run("TestSplitShiftExactBoundary", TestSplitShiftExactBoundary);
+  Run("TestSplitEmpty", TestSplitEmpty);
+  Run("TestSettingsPackIo", TestSettingsPackIo);
+  Run("TestArchiveDecodeHostileNamesAndAtomicity", TestArchiveDecodeHostileNamesAndAtomicity);
+  Run("TestEmbedCache", TestEmbedCache);
+  Run("TestSessionAudioDropped", TestSessionAudioDropped);
+  Run("TestSessionAudioSaveExtent", TestSessionAudioSaveExtent);
+  Run("TestSeparatorsChunkInvariant", TestSeparatorsChunkInvariant);
+  Run("TestSessionAudioSaveWhileAppending", TestSessionAudioSaveWhileAppending);
+  Run("TestStreamedArchiveEntryFailures", TestStreamedArchiveEntryFailures);
+  Run("TestSessionAudioWavStreamed", TestSessionAudioWavStreamed);
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);
     return 1;

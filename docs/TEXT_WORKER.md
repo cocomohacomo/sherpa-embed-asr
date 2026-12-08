@@ -78,7 +78,7 @@
 ### 検証
 - `test_seibunka_native`:
   - `test_flush_returns_after_the_text_worker`: 待たずに Flush 直後に書き出して、全確定の正文が入っていることを確かめる。
-  - `test_backlog_keeps_every_final`: 補正（LFM）が確定より遅く、キューが 1 の状態。全確定に正文が出て、補正だけが省かれる。
+  - `test_backlog_keeps_every_final`: キューが 1 でも、全確定に正文が出る。n-gram は速いので、補正が省かれる（`text_degraded` > 0）とは限らない。
 - 出力は変わらないので、ゴールデン比較は一致する。
 
 ## 2. すでに対処済みだったもの
