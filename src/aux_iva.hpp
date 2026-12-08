@@ -40,6 +40,9 @@ class OnlineAuxIva {
   std::vector<float> win_;
   float norm_ = 1.f;
   std::vector<float> buf_[2], pending_[2], ola_[2];
+  size_t head_ = 0; /* hops of pending_ consumed in this Drain */
+  std::vector<std::complex<float>> vnew_; /* Frame scratch */
+  void Drain(std::vector<std::vector<float>>* out);
   /* per bin: demixing W (row k = output k), auxiliary V_k (Hermitian) */
   std::vector<cf> w_;  /* bins * 4: w00 w01 w10 w11 */
   std::vector<cf> v_;  /* bins * 2 * 4 */

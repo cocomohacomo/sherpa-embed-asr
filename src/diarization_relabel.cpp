@@ -190,8 +190,8 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
     const auto& groups = ms.groups;
     const auto& M = ms.M;
     std::vector<std::vector<double>> B(m, std::vector<double>(m, 0.0));
-    for (size_t a = 0; a < m; ++a)
-      for (size_t b = 0; b < m; ++b) B[a][b] = dot(M[a], M[b]);
+    for (size_t a = 0; a < m; ++a) /* symmetric: the same products in the same order */
+      for (size_t b = a; b < m; ++b) B[a][b] = B[b][a] = dot(M[a], M[b]);
     std::vector<double> sizes(m);
     for (size_t a = 0; a < m; ++a) sizes[a] = static_cast<double>(groups[a].size());
     std::vector<size_t> alive(m);
@@ -215,18 +215,37 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
       for (size_t a : alive) n += cdur[a] >= big_sec ? 1 : 0;
       return n;
     };
+    /* Average linkage. Each row a keeps its best partner b > a (first max,
+     * as the full scan found it); a merge recomputes only the rows it
+     * touched, so the pair chosen (ties included) is the full scan's and the
+     * cost is O(m^2) a merge at worst, not O(m^2) every merge always
+     * (O(m^3): ~4 s at 2 h of pieces, every live_relabel_sec). */
+    constexpr size_t kNone = static_cast<size_t>(-1);
+    std::vector<char> is_alive(m, 1);
+    std::vector<size_t> rb(m, kNone);
+    std::vector<double> rv(m, -9.0);
+    auto val = [&](size_t a, size_t b) { return B[a][b] / (sizes[a] * sizes[b]); };
+    auto row = [&](size_t a) {
+      rb[a] = kNone;
+      rv[a] = -9.0;
+      for (size_t b = a + 1; b < m; ++b) {
+        if (!is_alive[b]) continue;
+        const double v = val(a, b);
+        if (v > rv[a]) {
+          rv[a] = v;
+          rb[a] = b;
+        }
+      }
+    };
+    for (size_t a = 0; a < m; ++a) row(a);
     while (k > 0 ? (alive.size() > k && n_big() > k) : alive.size() > 1) {
       double best = -9.0;
       size_t ba = 0, bb = 0;
-      for (size_t x = 0; x < alive.size(); ++x)
-        for (size_t y = x + 1; y < alive.size(); ++y) {
-          const size_t a = alive[x], b = alive[y];
-          const double v = B[a][b] / (sizes[a] * sizes[b]);
-          if (v > best) {
-            best = v;
-            ba = a;
-            bb = b;
-          }
+      for (size_t a : alive) /* alive is ascending: the full scan's order */
+        if (rb[a] != kNone && rv[a] > best) {
+          best = rv[a];
+          ba = a;
+          bb = rb[a];
         }
       if (k == 0 && best < merge_thr) break;
       for (size_t q = 0; q < m; ++q) B[ba][q] += B[bb][q];
@@ -236,6 +255,19 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
       members[ba].insert(members[ba].end(), members[bb].begin(), members[bb].end());
       members[bb].clear();
       alive.erase(std::find(alive.begin(), alive.end(), bb));
+      is_alive[bb] = 0;
+      rb[bb] = kNone;
+      for (size_t a : alive) {
+        if (a == ba || rb[a] == ba || rb[a] == bb) {
+          row(a); /* its best changed or is gone */
+        } else if (a < ba) {
+          const double v = val(a, ba); /* only (a, ba) changed in this row */
+          if (v > rv[a] || (v == rv[a] && ba < rb[a])) {
+            rv[a] = v;
+            rb[a] = ba;
+          }
+        }
+      }
     }
     std::vector<int32_t> cluster_of(m, 0);
     if (k > 0) {

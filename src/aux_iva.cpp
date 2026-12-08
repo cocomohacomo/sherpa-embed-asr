@@ -50,7 +50,7 @@ void OnlineAuxIva::Clear() {
 
 void OnlineAuxIva::Push(const float* const* in, int32_t n, std::vector<std::vector<float>>* out) {
   for (int c = 0; c < 2; ++c) pending_[c].insert(pending_[c].end(), in[c], in[c] + n);
-  while (static_cast<int32_t>(pending_[0].size()) >= hop_) Frame(out);
+  Drain(out);
 }
 
 void OnlineAuxIva::Flush(std::vector<std::vector<float>>* out) {
@@ -60,7 +60,7 @@ void OnlineAuxIva::Flush(std::vector<std::vector<float>>* out) {
   const int32_t need = owed + (hop_ - owed % hop_) % hop_ + skip_ - p;
   const size_t before[2] = {(*out)[0].size(), (*out)[1].size()};
   for (int c = 0; c < 2; ++c) pending_[c].insert(pending_[c].end(), static_cast<size_t>(std::max(0, need)), 0.f);
-  while (static_cast<int32_t>(pending_[0].size()) >= hop_) Frame(out);
+  Drain(out);
   for (int c = 0; c < 2; ++c) {
     const size_t keep = before[c] + static_cast<size_t>(std::max(0, owed));
     if ((*out)[static_cast<size_t>(c)].size() > keep) (*out)[static_cast<size_t>(c)].resize(keep);
@@ -73,20 +73,33 @@ void OnlineAuxIva::Flush(std::vector<std::vector<float>>* out) {
   v_ = v;
 }
 
+void OnlineAuxIva::Drain(std::vector<std::vector<float>>* out) {
+  /* consume whole hops by offset, then drop them at once: a long push no
+   * longer moves the rest of the input once per hop */
+  head_ = 0;
+  while (pending_[0].size() - head_ >= static_cast<size_t>(hop_)) {
+    Frame(out);
+    head_ += static_cast<size_t>(hop_);
+  }
+  for (int c = 0; c < 2; ++c) pending_[c].erase(pending_[c].begin(), pending_[c].begin() + static_cast<std::ptrdiff_t>(head_));
+  head_ = 0;
+}
+
 void OnlineAuxIva::Frame(std::vector<std::vector<float>>* out) {
   const size_t B = static_cast<size_t>(bins_);
   for (int c = 0; c < 2; ++c) {
     auto& b = buf_[c];
     std::move(b.begin() + hop_, b.end(), b.begin());
-    std::copy(pending_[c].begin(), pending_[c].begin() + hop_, b.end() - hop_);
-    pending_[c].erase(pending_[c].begin(), pending_[c].begin() + hop_);
+    std::copy(pending_[c].begin() + static_cast<std::ptrdiff_t>(head_),
+              pending_[c].begin() + static_cast<std::ptrdiff_t>(head_ + static_cast<size_t>(hop_)), b.end() - hop_);
     for (int32_t i = 0; i < n_; ++i) tbuf_[static_cast<size_t>(i)] = b[static_cast<size_t>(i)] * win_[static_cast<size_t>(i)];
     rfft_.Forward(tbuf_.data(), x_[c].data());
   }
   /* IP updates: y = W x; r_k = |y_k| over all bins; V_k = a V_k + (1-a) x x^H / r_k;
    * w_k = (W V_k)^-1 e_k, normalised by sqrt(w_k^H V_k w_k); row k of W = w_k^H */
   const float a = forget_, ia = 1.f - forget_;
-  std::vector<cf> vnew(B * 8);
+  std::vector<cf>& vnew = vnew_; /* reused: was allocated per frame */
+  vnew.assign(B * 8, cf{});
   for (int it = 0; it < iters_; ++it) {
     double r2[2] = {0.0, 0.0};
     for (size_t b = 0; b < B; ++b) {

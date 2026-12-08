@@ -464,7 +464,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 "\"audio_noise_dbfs\":%.4g,\"audio_hum_hz\":%.3g,\"audio_clipped\":%lld,"
                 "\"input_channels\":%d,\"input_mode_used\":\"%s\",\"input_level_diff_db\":%.3g,\"input_coherence\":%.3g,\"input_lag_ms\":%.3g,"
                 "\"init_total_sec\":%.4g,\"init_asr_sec\":%.4g,\"init_diarization_sec\":%.4g,\"init_text_sec\":%.4g,"
-                "\"continuous_time\":%d,\"stream_offset_sec\":%.6f,\"language_decodes\":%lld,\"head_restores\":%lld,\"input_repaired\":%lld,\"vad_zero_padded\":%lld,\"span_head_lost_sec\":%.3f,\"mix_cancelled_sec\":%.3f,\"session_audio_dropped\":%lld}",
+                "\"continuous_time\":%d,\"stream_offset_sec\":%.6f,\"language_decodes\":%lld,\"head_restores\":%lld,\"input_repaired\":%lld,\"vad_zero_padded\":%lld,\"span_head_lost_sec\":%.3f,\"mix_cancelled_sec\":%.3f,\"session_audio_dropped\":%lld,\"pool_asr_threads\":%d}",
                 s.audio_sec_total, s.wall_sec_total, s.diarization_wall_sec, s.punctuation_wall_sec,
                 static_cast<long long>(s.segment_count),
                 static_cast<long long>(s.embed_calls),
@@ -486,7 +486,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
                 static_cast<long long>(s.head_restores), static_cast<long long>(s.input_repaired),
                 static_cast<long long>(s.vad_zero_padded), static_cast<double>(s.span_head_lost) / 16000.0,
                 static_cast<double>(s.mix_cancelled) / 16000.0,
-                static_cast<long long>(s.session_audio_dropped));
+                static_cast<long long>(s.session_audio_dropped), static_cast<int>(s.pool_asr_threads));
   return CopyOut(buf, out, out_len);
   });
 }

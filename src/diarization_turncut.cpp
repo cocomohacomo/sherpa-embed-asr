@@ -58,6 +58,9 @@ int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32
   const std::vector<bool> mask = PauseMask(audio, n, sr, pause_sec, opt_.pause_db);
   const int32_t frame = std::max(1, static_cast<int32_t>(0.02 * sr));
   const int32_t nf = static_cast<int32_t>(mask.size());
+  /* reused across the pauses of this call (was allocated per pause) */
+  std::vector<int> left, right;
+  std::vector<std::vector<float>> w(starts.size());
   int32_t i = 0;
   while (i < nf) {
     if (!mask[static_cast<size_t>(i)]) {
@@ -72,9 +75,11 @@ int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32
       *checked = c;
       float sim = 1.f;
       if (!starts.empty()) {
-        std::vector<int> left, right;
+        for (int k : left) w[static_cast<size_t>(k)].clear(); /* the last pause's windows */
+        for (int k : right) w[static_cast<size_t>(k)].clear();
+        left.clear();
+        right.clear();
         ContextWindows(starts, c, use_win, &left, &right);
-        std::vector<std::vector<float>> w(starts.size());
         auto fill = [&](const std::vector<int>& idx) {
           for (int k : idx) {
             const int32_t s = starts[static_cast<size_t>(k)];
@@ -87,9 +92,9 @@ int32_t OnlineSpeakerClusterer::FindTurnCut(const float* audio, int32_t n, int32
         if (!WindowsMissing(w, left) && !WindowsMissing(w, right))
           sim = Dot(MeanNormalized(w, left), MeanNormalized(w, right));
       } else {
-        const auto left = EmbedCached(stream_origin + c - win, audio + c - win, win);
-        const auto right = EmbedCached(stream_origin + c, audio + c, win);
-        sim = Dot(left, right);
+        const auto el = EmbedCached(stream_origin + c - win, audio + c - win, win);
+        const auto er = EmbedCached(stream_origin + c, audio + c, win);
+        sim = Dot(el, er);
       }
       if (sim < threshold) {
         *pause_lo = i * frame;

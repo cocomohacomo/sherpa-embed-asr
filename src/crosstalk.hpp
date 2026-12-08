@@ -53,6 +53,8 @@ class CrosstalkCanceller {
   std::vector<float> win_;
   std::vector<std::vector<float>> in_buf_;  /* last kN input samples per channel */
   std::vector<std::vector<float>> pending_; /* input not yet a full hop */
+  size_t head_ = 0;                          /* hops of pending_ consumed in this Drain */
+  void Drain(std::vector<std::vector<float>>* out);
   std::vector<std::vector<float>> ola_;     /* overlap-add accumulator per channel (kN) */
   /* X history, real and imaginary parts apart (vectorizable loops):
    * [(channel * taps + tap) * kBins + bin], newest tap at hist_pos_ */

@@ -99,7 +99,7 @@ void CrosstalkCanceller::Clear() {
 
 void CrosstalkCanceller::Push(const float* const* in, int32_t n, std::vector<std::vector<float>>* out) {
   for (int32_t c = 0; c < C_; ++c) pending_[static_cast<size_t>(c)].insert(pending_[static_cast<size_t>(c)].end(), in[c], in[c] + n);
-  while (static_cast<int32_t>(pending_[0].size()) >= kHop) Frame(out);
+  Drain(out);
 }
 
 void CrosstalkCanceller::Flush(std::vector<std::vector<float>>* out) {
@@ -113,7 +113,7 @@ void CrosstalkCanceller::Flush(std::vector<std::vector<float>>* out) {
     before[static_cast<size_t>(c)] = (*out)[static_cast<size_t>(c)].size();
     pending_[static_cast<size_t>(c)].insert(pending_[static_cast<size_t>(c)].end(), static_cast<size_t>(std::max(0, need)), 0.f);
   }
-  while (static_cast<int32_t>(pending_[0].size()) >= kHop) Frame(out);
+  Drain(out);
   for (int32_t c = 0; c < C_; ++c) {
     auto& o = (*out)[static_cast<size_t>(c)];
     const size_t keep = before[static_cast<size_t>(c)] + static_cast<size_t>(std::max(0, owed));
@@ -126,6 +126,17 @@ void CrosstalkCanceller::Flush(std::vector<std::vector<float>>* out) {
   wim_ = wi;
 }
 
+void CrosstalkCanceller::Drain(std::vector<std::vector<float>>* out) {
+  /* consume whole hops by offset, then drop them at once (see OnlineAuxIva) */
+  head_ = 0;
+  while (pending_[0].size() - head_ >= static_cast<size_t>(kHop)) {
+    Frame(out);
+    head_ += static_cast<size_t>(kHop);
+  }
+  for (auto& p : pending_) p.erase(p.begin(), p.begin() + static_cast<std::ptrdiff_t>(head_));
+  head_ = 0;
+}
+
 void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
   const size_t C = static_cast<size_t>(C_);
   const size_t T = static_cast<size_t>(taps_), B = static_cast<size_t>(kBins);
@@ -133,8 +144,8 @@ void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
   for (size_t c = 0; c < C; ++c) {
     auto& buf = in_buf_[c];
     std::move(buf.begin() + kHop, buf.end(), buf.begin());
-    std::copy(pending_[c].begin(), pending_[c].begin() + kHop, buf.end() - kHop);
-    pending_[c].erase(pending_[c].begin(), pending_[c].begin() + kHop);
+    std::copy(pending_[c].begin() + static_cast<std::ptrdiff_t>(head_),
+              pending_[c].begin() + static_cast<std::ptrdiff_t>(head_ + static_cast<size_t>(kHop)), buf.end() - kHop);
     double e = 0.0;
     for (int32_t i = kN - kHop; i < kN; ++i) e += static_cast<double>(buf[static_cast<size_t>(i)]) * buf[static_cast<size_t>(i)];
     db_[c] = static_cast<float>(10.0 * std::log10(e / kHop + 1e-12));

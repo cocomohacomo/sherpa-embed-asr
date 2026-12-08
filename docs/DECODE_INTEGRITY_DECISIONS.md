@@ -350,3 +350,17 @@ Measured on this container (no `perf`; RSS sampling + microbenchmarks). Baseline
 | PERF-09 fingerprint FFT | done (partial) | Window hoisted out of the per-bin loop (removes bins·nfft cos calls); same products in the same order, bit-identical. Used only when the speaker model is missing; a real FFT is deferred. |
 | PERF-10 global memory budget | deferred | A byte budget by default changes behavior; needs real-hardware numbers. |
 | PERF-11..16 Python copies/ring/jobs/scratch/spill | deferred | Not on the hot path in the measured runs (wall dominated by native decode). |
+
+## Speed/memory review of dc945ea (PERF-17..26)
+
+| Item | Status | Notes |
+|---|---|---|
+| PERF-17/18 AuxIVA / crosstalk front erase | done | `pending_` was erased per hop (O(n²/hop) for a long push). Now hops are consumed by offset and erased once per push (`Drain`); AuxIVA's per-frame `vnew` is a reused member. Output bit-identical (60 s stereo, 100 ms chunks and one push). One 60 s push: AuxIVA 1316 → 989 ms, crosstalk 1308 → 427 ms; 100 ms chunks unchanged (pending is then < 1 chunk). |
+| PERF-19 FindTurnCut scratch | done | `left`/`right`/`w` reused across the pauses of one call (were allocated per pause). Same values. The call itself is ~0.46 ms every 250 ms (measured in PERF-03); embedding inference dominates. |
+| PERF-20 SeedPlanWindows | deferred | Once per segment, a few dozen ints. |
+| PERF-21 Python array copies | deferred | PERF-06 removed the padding copies; the rest is off the hot path (wall dominated by native decode). |
+| PERF-22 parallelism | done (visibility) | Already bounded: `asr_pool_threads=0` gives each pooled decode min(num_threads_asr, cores/2 with partials, else cores/pool) threads (docs/CPU_OVERSUBSCRIPTION.md, B1 grid). Stats JSON now reports `pool_asr_threads` next to `pool_workers` (JSON key only; C ABI unchanged). 4 cores, defaults: 3 workers × 2 threads, the B1-measured choice with partials on. |
+| PERF-23 long-session buffers | analysed | Session audio 2 B/sample (≤ 3.75 GiB cap; save adds 1×, PERF-01), stream ring bounded, embed cache bounded by `embed_cache_max`, relabel history ≤ `relabel_max_items` (20000 × 192 doubles ≈ 30 MB). No unbounded buffer found. |
+| PERF-24 embed cache | done earlier | Bounded (`embed_cache_max`), hit rate in stats (`embed_calls`, `embed_cache_hits`). |
+| PERF-25 live relabel | done | Average-linkage merge scanned all pairs per merge: O(m³). Measured with `asr_parity_tool relabel` (2.5 s pieces, 4 speakers, worst-case micro count): 120 / 480 / 1440 / 2880 pieces (5 / 20 / 60 / 120 min) 0.015 / 0.088 / 0.92 / 4.24 s → 0.016 / 0.052 / 0.27 / 1.03 s, labels identical. Each row now keeps its best partner (first max, as the full scan) and a merge recomputes only the rows it touched; the B matrix is filled once per pair (symmetric). It runs every `live_relabel_sec` (30 s) on the finalization worker, so at 2 h it held finals ~4 s; now ~1 s. Still superlinear (B fill O(m²·dim)); an incremental relabel is deferred. |
+| PERF-26 resampler | done earlier | `StreamLinearResampler` is streaming, bit-identical to `ResampleLinear` (N-01 tests). |
