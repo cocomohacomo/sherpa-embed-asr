@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 #include "byte_io.hpp"
@@ -110,38 +111,95 @@ SessionAudio::SaveExtent SessionAudio::Extent() const {
   x.spans = spans_.size();
   x.last_n = spans_.empty() ? 0 : spans_.back().pcm.size();
   x.bytes = 16;
-  for (const auto& s : spans_) x.bytes += 16 + 2 * static_cast<uint64_t>(s.pcm.size());
+  for (const auto& s : spans_) {
+    x.samples += s.pcm.size();
+    x.bytes += 16 + 2 * static_cast<uint64_t>(s.pcm.size());
+  }
   return x;
 }
 
 bool SessionAudio::AppendSave(const SaveExtent& x, std::string* out) const {
   if (!out) return false;
-  std::lock_guard<std::mutex> lock(mu_);
-  /* spans only grow at the back (Append / Begin) until gen_ changes */
-  if (gen_ != x.gen || spans_.size() < x.spans || (x.spans > 0 && spans_[x.spans - 1].pcm.size() < x.last_n))
-    return false;
+  /* spans only grow at the back (Append / Begin) until gen_ changes, so the
+   * prefix in x stays the same; the lock is held per block, not for the
+   * whole session (a long save does not stall the audio callback) */
+  const size_t at = out->size();
   ByteWriter w;
   w.bytes().swap(*out); /* write in place: no copy of the caller's buffer */
-  w.U32(1);
-  w.U32(static_cast<uint32_t>(sr_));
-  w.U64(x.spans);
-  for (size_t i = 0; i < x.spans; ++i) {
-    const auto& s = spans_[i];
-    const size_t n = i + 1 == x.spans ? x.last_n : s.pcm.size();
-    w.I64(s.start);
-    w.U64(n);
-    for (size_t k = 0; k < n; ++k) w.U16(static_cast<uint16_t>(s.pcm[k]));
+  struct SwapBack { /* also on an exception: the bytes go back to the caller to wipe */
+    ByteWriter* w;
+    std::string* out;
+    ~SwapBack() { w->bytes().swap(*out); }
+  };
+  bool ok = true;
+  {
+    SwapBack back{&w, out};
+    ok = Encode(x, &w);
   }
-  w.bytes().swap(*out);
-  return true;
+  if (!ok && out->size() > at) { /* drop the partial audio, wiped */
+    WipeBytes(&(*out)[at], out->size() - at);
+    out->resize(at);
+  }
+  return ok;
+}
+
+bool SessionAudio::Encode(const SaveExtent& x, ByteWriter* wp) const {
+  constexpr size_t kBlock = size_t{1} << 16;
+  ByteWriter& w = *wp;
+  std::vector<int16_t> tmp(kBlock);
+  struct WipeTmp { /* the copy holds voice: wiped also on an exception */
+    std::vector<int16_t>* v;
+    ~WipeTmp() { WipeBytes(v->data(), v->size() * sizeof(int16_t)); }
+  } wipe_tmp{&tmp};
+  bool ok = true;
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    ok = gen_ == x.gen && spans_.size() >= x.spans &&
+         (x.spans == 0 || spans_[x.spans - 1].pcm.size() >= x.last_n);
+  }
+  if (ok) {
+    w.U32(1);
+    w.U32(static_cast<uint32_t>(sr_));
+    w.U64(x.spans);
+  }
+  for (size_t i = 0; ok && i < x.spans; ++i) {
+    size_t n = 0;
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      if (gen_ != x.gen) {
+        ok = false;
+        break;
+      }
+      n = i + 1 == x.spans ? x.last_n : spans_[i].pcm.size();
+      w.I64(spans_[i].start);
+      w.U64(n);
+    }
+    for (size_t k = 0; k < n; k += kBlock) {
+      const size_t m = std::min(n - k, kBlock);
+      {
+        /* only a memcpy under the lock: the encoding (and the page faults of
+         * the archive buffer) run outside it, so Append is not starved */
+        std::lock_guard<std::mutex> lock(mu_);
+        if (gen_ != x.gen) { /* replaced while writing (Clear, LoadBytes) */
+          ok = false;
+          break;
+        }
+        std::memcpy(tmp.data(), spans_[i].pcm.data() + k, m * sizeof(int16_t));
+      }
+      for (size_t q = 0; q < m; ++q) w.U16(static_cast<uint16_t>(tmp[q]));
+    }
+  }
+  return ok;
 }
 
 std::string SessionAudio::SaveBytes() const {
-  const SaveExtent x = Extent();
-  std::string out;
-  out.reserve(static_cast<size_t>(x.bytes)); /* one allocation, not growth copies of gigabytes */
-  AppendSave(x, &out); /* gen_ changed in between: empty, as for a cleared session */
-  return out;
+  /* as one moment: replaced in between (Clear, LoadBytes), take it again */
+  for (;;) {
+    const SaveExtent x = Extent();
+    std::string out;
+    out.reserve(static_cast<size_t>(x.bytes)); /* one allocation, not growth copies of gigabytes */
+    if (AppendSave(x, &out)) return out;
+  }
 }
 
 bool SessionAudio::LoadBytes(const std::string& bytes, std::string* err) {

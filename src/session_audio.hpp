@@ -14,6 +14,8 @@
 
 namespace sherpa_embed_asr {
 
+class ByteWriter;
+
 class SessionAudio {
  public:
   explicit SessionAudio(int32_t sample_rate = 16000) : sr_(sample_rate) {}
@@ -37,11 +39,14 @@ class SessionAudio {
   /* What SaveBytes would write now, without building it: AppendSave then
    * writes exactly that prefix (bytes long) straight into the caller's buffer
    * (a saved session holds no second copy of the audio). Audio appended in
-   * between is not included; false if the held audio was replaced. */
+   * between is not included; false if the held audio was replaced. The
+   * lock is taken per block, so Append waits at most one block (~64k
+   * samples), not the whole session. */
   struct SaveExtent {
     uint64_t gen = 0;
     size_t spans = 0;
     size_t last_n = 0; /* samples of the last span */
+    uint64_t samples = 0; /* 0: nothing to save */
     uint64_t bytes = 0;
   };
   SaveExtent Extent() const;
@@ -56,6 +61,7 @@ class SessionAudio {
     std::vector<int16_t> pcm;
   };
   void Put(float v, Span* s);
+  bool Encode(const SaveExtent& x, ByteWriter* w) const;
   mutable std::mutex mu_;
   int32_t sr_;
   std::vector<Span> spans_;

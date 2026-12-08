@@ -58,6 +58,8 @@ const ArchiveEntry* FindEntry(const std::vector<ArchiveEntry>& entries, const ch
 bool EncodeArchive(const char magic[8], const std::vector<ArchiveEntry>& entries, std::string* out,
                    std::string* err) {
   if (entries.size() > 0xffffffffu) return Fail(err, "too many entries", ASR_ERR_INVALID_ARGUMENT);
+  for (const auto& e : entries)
+    if (e.stream) return Fail(err, "streamed entry: use WriteArchive", ASR_ERR_INVALID_ARGUMENT);
   ByteWriter w;
   w.Raw(magic, 8);
   w.U32(kVersion);
@@ -141,7 +143,14 @@ bool WriteArchive(const std::string& path, const char magic[8], std::vector<Arch
       if (e.stream) {
         w.U64(e.stream_size);
         const size_t at = w.bytes().size();
-        if (!e.stream(&w.bytes()) || w.bytes().size() - at != e.stream_size) {
+        bool streamed = false;
+        try {
+          streamed = e.stream(&w.bytes());
+        } catch (...) { /* bad_alloc and the like: no plaintext left in freed memory */
+          WipeString(&w.bytes());
+          throw;
+        }
+        if (!streamed || w.bytes().size() - at != e.stream_size) {
           WipeString(&w.bytes());
           return Fail(err, "entry changed while saving: " + e.name, ASR_ERR_IO);
         }

@@ -95,10 +95,11 @@ bool Engine::ExportSession(const std::string& path_in, int32_t flags, const std:
       comps.push_back("speakers");
     }
   }
-  if ((flags & ASR_SESSION_AUDIO) && !impl_->session_audio.Empty()) {
+  const SessionAudio::SaveExtent audio_x = impl_->session_audio.Extent(); /* one snapshot: whether and how much */
+  if ((flags & ASR_SESSION_AUDIO) && audio_x.samples > 0) {
     /* written straight into the archive buffer: no SaveBytes copy */
     const auto* audio = &impl_->session_audio;
-    const SessionAudio::SaveExtent x = audio->Extent();
+    const SessionAudio::SaveExtent x = audio_x;
     ArchiveEntry e{"audio.pcm16", {}};
     e.stream_size = x.bytes;
     e.stream = [audio, x](std::string* out) { return audio->AppendSave(x, out); };
@@ -116,7 +117,7 @@ bool Engine::ExportSession(const std::string& path_in, int32_t flags, const std:
   const std::string manifest = "{\"schema\":" + JsonQuote(kSchema) + ",\"library_version\":" + JsonQuote(asr_version()) +
                                ",\"created_unix\":" + FormatFixed(NowUnix(), 3) +
                                ",\"session_end_sec\":" + FormatFixed(end, 3) +
-                               ",\"audio_sec\":" + FormatFixed(impl_->session_audio.Seconds(), 3) +
+                               ",\"audio_sec\":" + FormatFixed(static_cast<double>(audio_x.samples) / kSampleRate, 3) +
                                ",\"segments\":" + std::to_string(transcript_.size()) +
                                ",\"speaker_model\":" + JsonQuote(diarizer_ ? diarizer_->ModelTag() : std::string()) +
                                ",\"components\":" + JsonStringArray(comps) + "}";

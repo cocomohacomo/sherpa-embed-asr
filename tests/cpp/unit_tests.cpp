@@ -487,6 +487,102 @@ static void TestSessionAudioWavStreamed() {
   CHECK(at(80000) == -8192 && at(80009) == -8192);
 }
 
+static void TestStreamedArchiveEntryFailures() {
+  /* a streamed entry that fails, writes the wrong size or throws: nothing
+   * written, an existing archive kept */
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::path("sea_stream_unit_" + std::to_string(std::rand()));
+  fs::create_directories(dir);
+  const std::string keep = (dir / "keep.seases").string();
+  std::string err;
+  auto entries = [](int mode) {
+    std::vector<ArchiveEntry> v;
+    v.push_back({"manifest.json", "{}"});
+    ArchiveEntry e{"audio.pcm16", {}};
+    e.stream_size = 8;
+    e.stream = [mode](std::string* out) {
+      if (mode == 1) return false;
+      if (mode == 3) throw std::runtime_error("boom");
+      out->append(mode == 2 ? 7 : 8, 'z');
+      return true;
+    };
+    v.push_back(std::move(e));
+    return v;
+  };
+  auto good = entries(0);
+  CHECK(WriteArchive(keep, kSessionMagic, &good, nullptr, &err));
+  std::vector<ArchiveEntry> back;
+  bool sealed = true;
+  CHECK(ReadArchive(keep, kSessionMagic, SealKey{}, 1u << 20, &back, &sealed, &err));
+  CHECK(back.size() == 2 && back[1].data == std::string(8, 'z'));
+  const std::string before = Slurp(keep);
+  for (int mode = 1; mode <= 3; ++mode) {
+    auto bad = entries(mode);
+    bool threw = false;
+    try {
+      CHECK(!WriteArchive(keep, kSessionMagic, &bad, nullptr, &err));
+    } catch (const std::runtime_error&) {
+      threw = true;
+    }
+    CHECK(threw == (mode == 3));
+    CHECK(Slurp(keep) == before);
+  }
+  size_t files = 0;
+  for (const auto& f : fs::directory_iterator(dir)) files += 1;
+  CHECK(files == 1);
+  std::string enc;
+  CHECK(!EncodeArchive(kSessionMagic, entries(0), &enc, &err));
+  fs::remove_all(dir);
+}
+
+static void TestSessionAudioSaveWhileAppending() {
+  /* saves while another thread appends: each save is an exact prefix of the
+   * final audio, Append never waits for a whole save, a Clear fails it */
+  SessionAudio a(16000);
+  std::vector<float> x(1600);
+  for (size_t i = 0; i < x.size(); ++i) x[i] = 0.0005f * static_cast<float>(i % 1000);
+  for (int i = 0; i < 2000; ++i) a.Append(x.data(), 1600); /* 200 s held */
+  std::atomic<bool> run{true};
+  std::atomic<long long> worst_us{0};
+  std::thread feeder([&] {
+    while (run) {
+      const auto t0 = std::chrono::steady_clock::now();
+      a.Append(x.data(), 160);
+      const long long us = std::chrono::duration_cast<std::chrono::microseconds>(
+                               std::chrono::steady_clock::now() - t0).count();
+      if (us > worst_us) worst_us = us;
+    }
+  });
+  std::vector<std::string> saves;
+  long long save_us = 0;
+  for (int i = 0; i < 5; ++i) {
+    const auto t0 = std::chrono::steady_clock::now();
+    const SessionAudio::SaveExtent e = a.Extent();
+    std::string s;
+    s.reserve(static_cast<size_t>(e.bytes));
+    CHECK(a.AppendSave(e, &s));
+    CHECK(s.size() == e.bytes);
+    save_us = std::max<long long>(save_us, std::chrono::duration_cast<std::chrono::microseconds>(
+                                               std::chrono::steady_clock::now() - t0).count());
+    saves.push_back(std::move(s));
+  }
+  run = false;
+  feeder.join();
+  const std::string all = a.SaveBytes();
+  for (const auto& s : saves) { /* same audio as the final: the header's counts differ */
+    CHECK(s.size() <= all.size());
+    CHECK(s.compare(32, std::string::npos, all, 32, s.size() - 32) == 0);
+  }
+  std::fprintf(stderr, "session audio save: %.1f ms per 200 s save, worst Append wait %.2f ms\n", save_us / 1000.0,
+               worst_us.load() / 1000.0);
+  /* replaced in the middle of a save: refused, the caller's bytes kept */
+  const SessionAudio::SaveExtent e = a.Extent();
+  std::thread clearer([&] { a.Clear(); });
+  clearer.join();
+  std::string s = "pre";
+  CHECK(!a.AppendSave(e, &s) && s == "pre");
+}
+
 static void TestSessionAudioSaveExtent() {
   /* the archive streams audio from an extent taken earlier: audio appended
    * after it is left out, a replaced session is refused */
@@ -1844,6 +1940,8 @@ int main() {
   TestEmbedCache();
   TestSessionAudioDropped();
   TestSessionAudioSaveExtent();
+  TestSessionAudioSaveWhileAppending();
+  TestStreamedArchiveEntryFailures();
   TestSessionAudioWavStreamed();
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);
