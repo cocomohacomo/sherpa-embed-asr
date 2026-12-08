@@ -131,6 +131,96 @@ def decode_audio(source: "str | Path | bytes") -> tuple[np.ndarray, int, str]:
     return data.reshape(-1, max(1, int(ch.value))), int(sr.value), fmt.value.decode("ascii")
 
 
+class AudioReader:
+    """An audio file block by block (asr_audio_reader_*): WAV / FLAC / MP3 / CAF
+    are read from the file in place, so a long recording never sits whole in
+    memory. Same kinds, samples and errors as :func:`decode_audio`; a cut-off
+    file raises :class:`AudioDecodeError` at its end, after the frames that
+    were there. ``frames`` is the stated length, or -1 when the file has none.
+
+        with AudioReader(path) as r:
+            for block in r.blocks(16000):   # float32 frames × channels
+                ...
+    """
+
+    def __init__(self, path: "str | Path") -> None:
+        import ctypes
+
+        lib = _decoder()
+        if lib is None or not hasattr(lib, "asr_audio_reader_open"):
+            raise RuntimeError("the native library (asr_audio_reader_open) is not available")
+        self._lib = lib
+        h = ctypes.c_void_p()
+        ch, sr, n = ctypes.c_int32(), ctypes.c_int32(), ctypes.c_int64()
+        fmt, err = ctypes.create_string_buffer(32), ctypes.create_string_buffer(512)
+        rc = lib.asr_audio_reader_open(str(path).encode("utf-8"), ctypes.byref(h), ctypes.byref(ch), ctypes.byref(sr),
+                                       ctypes.byref(n), fmt, len(fmt), err, len(err))
+        if rc != 0:
+            self._h = None
+            self._raise(rc, err)
+        self._h = h
+        self.channels = max(1, int(ch.value))
+        self.sample_rate = int(sr.value)
+        self.frames = int(n.value)
+        self.format = fmt.value.decode("ascii")
+
+    def _raise(self, rc: int, err) -> None:  # noqa: ANN001
+        text = err.value.decode("utf-8", "replace")
+        if rc == -5:
+            raise FileNotFoundError(text)
+        raise AudioDecodeError(text, rc, self._lib.asr_error_name(rc).decode("ascii"))
+
+    def read(self, max_frames: int) -> np.ndarray:
+        """Up to ``max_frames`` frames (float32 frames × channels); empty at the end."""
+        import ctypes
+
+        if self._h is None:
+            raise ValueError("audio reader is closed")
+        if max_frames <= 0:
+            raise ValueError("max_frames must be positive")
+        out = np.empty((int(max_frames), self.channels), dtype=np.float32)
+        got, err = ctypes.c_int64(), ctypes.create_string_buffer(512)
+        rc = self._lib.asr_audio_reader_read(self._h, out.ctypes.data, int(max_frames), ctypes.byref(got), err,
+                                             len(err))
+        if rc != 0:
+            self._raise(rc, err)
+        n = int(got.value)
+        return out[:n] if n < max_frames else out
+
+    def blocks(self, frames: int = 16000):  # noqa: ANN201
+        """Blocks of ``frames`` frames (the last may be shorter) to the end."""
+        while True:
+            b = self.read(frames)
+            if b.shape[0] == 0:
+                return
+            yield b
+
+    def close(self) -> None:
+        h, self._h = getattr(self, "_h", None), None
+        if h is not None:
+            self._lib.asr_audio_reader_close(h)
+
+    def __enter__(self) -> "AudioReader":
+        return self
+
+    def __exit__(self, *exc) -> None:  # noqa: ANN002
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001 — interpreter shutdown
+            pass
+
+
+def iter_audio(path: "str | Path", frames: int = 16000):  # noqa: ANN201
+    """(mono float32 block, sample rate) pairs of a file, block by block
+    (:class:`AudioReader`); several channels are averaged as in :func:`read_audio`."""
+    with AudioReader(path) as r:
+        for b in r.blocks(frames):
+            yield np.ascontiguousarray(b.mean(axis=1) if b.shape[1] > 1 else b[:, 0], dtype=np.float32), r.sample_rate
+
+
 def _owned_samples(lib, out, n: int) -> np.ndarray:
     """The library's sample buffer as a float32 array without a copy: the
     buffer is freed (asr_buffer_free) when the last array viewing it goes."""

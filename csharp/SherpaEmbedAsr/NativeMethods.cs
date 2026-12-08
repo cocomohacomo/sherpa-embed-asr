@@ -439,6 +439,31 @@ internal static class NativeMethods
         byte[]? error,
         int errorLength);
 
+    /// <summary>An audio file block by block (asr_audio_reader_open / _read / _close).</summary>
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_audio_reader_open(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
+        out IntPtr reader,
+        out int channels,
+        out int sampleRate,
+        out long frames,
+        byte[]? format,
+        int formatLength,
+        byte[]? error,
+        int errorLength);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_audio_reader_read(
+        IntPtr reader,
+        [Out] float[] buffer,
+        long maxFrames,
+        out long got,
+        byte[]? error,
+        int errorLength);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern void asr_audio_reader_close(IntPtr reader);
+
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_engine_voiceprint_profiles(
         AsrEngineHandle engine,

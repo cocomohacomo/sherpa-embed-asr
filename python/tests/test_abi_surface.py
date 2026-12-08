@@ -163,6 +163,46 @@ class AudioDecodeTests(unittest.TestCase):
                 decode_audio(mp4)  # memory: the OS decoder takes files only
             self.assertEqual(cm.exception.code_name, "ASR_ERR_UNSUPPORTED")
 
+    def test_reader_matches_the_whole_decode(self) -> None:
+        # asr_audio_reader_*: the same samples block by block, any block size;
+        # a cut-off file fails at its end after its frames; a missing one at open
+        import numpy as np
+
+        from sherpa_embed_asr.audio_io import AudioDecodeError, AudioReader, decode_audio, iter_audio, write_wav
+
+        x = np.random.default_rng(1).uniform(-1, 1, (48000 + 17, 2)).astype(np.float32)
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "a.wav"
+            write_wav(p, x, 48000, exact=True)
+            whole, sr, fmt = decode_audio(p)
+            for bs in (1, 7, 4096, 10**6):
+                with AudioReader(p) as r:
+                    self.assertEqual((r.channels, r.sample_rate, r.format, r.frames), (2, 48000, "WAV", 48017))
+                    got = np.concatenate(list(r.blocks(bs)))
+                    self.assertEqual(r.read(5).shape, (0, 2))  # stays at the end
+                self.assertTrue(np.array_equal(got, whole))
+            mono = np.concatenate([b for b, _ in iter_audio(p, 1000)])
+            self.assertTrue(np.array_equal(mono, whole.mean(axis=1).astype(np.float32)))
+            cut = Path(td) / "cut.wav"
+            cut.write_bytes(p.read_bytes()[:-1000])
+            with AudioReader(cut) as r:
+                n = 0
+                with self.assertRaises(AudioDecodeError) as cm:
+                    for b in r.blocks(4096):
+                        n += b.shape[0]
+                self.assertEqual(cm.exception.code_name, "ASR_ERR_FORMAT")
+                self.assertGreater(n, 0)
+            with self.assertRaises(FileNotFoundError):
+                AudioReader(Path(td) / "missing.wav")
+            (Path(td) / "t.wav").write_bytes(b"hello, not audio")
+            with self.assertRaises(AudioDecodeError):
+                AudioReader(Path(td) / "t.wav")
+            r = AudioReader(p)
+            r.close()
+            r.close()
+            with self.assertRaises(ValueError):
+                r.read(10)
+
 
 if __name__ == "__main__":
     unittest.main()

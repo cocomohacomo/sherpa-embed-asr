@@ -2,6 +2,9 @@
 # removed or changed; a new one is added here (python/tests/test_abi_surface.py).
 asr_audio_decode_file
 asr_audio_decode_memory
+asr_audio_reader_close
+asr_audio_reader_open
+asr_audio_reader_read
 asr_buffer_free
 asr_bundle_check
 asr_config_init_defaults

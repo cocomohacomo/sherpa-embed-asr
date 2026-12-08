@@ -895,6 +895,68 @@ ASR_API int asr_audio_decode_memory(const void* data, int64_t n, float** samples
   }
 }
 
+struct AsrAudioReader {
+  sherpa_embed_asr::AudioFileReader r;
+};
+
+ASR_API int asr_audio_reader_open(const char* path, AsrAudioReader** reader, int32_t* channels,
+                                  int32_t* sample_rate, int64_t* frames, char* format, int32_t format_len,
+                                  char* err, int32_t err_len) {
+  using namespace sherpa_embed_asr;
+  ClearErrorCode();
+  if (!path || !*path || !reader || !channels || !sample_rate || !frames) {
+    CopyOut("asr_audio_reader_open: path / outputs required", err, err_len);
+    return ASR_ERR_INVALID_ARGUMENT;
+  }
+  *reader = nullptr;
+  try {
+    auto h = std::make_unique<AsrAudioReader>();
+    std::string e;
+    if (!h->r.Open(path, &e)) {
+      CopyOut(e, err, err_len);
+      return TakeErrorCode();
+    }
+    *channels = h->r.channels();
+    *sample_rate = h->r.sample_rate();
+    *frames = h->r.frames();
+    if (format && format_len > 0) CopyOut(h->r.format(), format, format_len);
+    *reader = h.release();
+    return ASR_OK;
+  } catch (const std::bad_alloc&) {
+    CopyOut("out of memory", err, err_len);
+    return ASR_ERR_INTERNAL;
+  } catch (const std::exception& ex) {
+    CopyOut(ex.what(), err, err_len);
+    return ASR_ERR_INTERNAL;
+  }
+}
+
+ASR_API int asr_audio_reader_read(AsrAudioReader* reader, float* buf, int64_t max_frames, int64_t* got,
+                                  char* err, int32_t err_len) {
+  using namespace sherpa_embed_asr;
+  ClearErrorCode();
+  if (got) *got = 0;
+  if (!reader || !buf || max_frames <= 0 || !got) {
+    CopyOut("asr_audio_reader_read: reader / buf / max_frames > 0 / got required", err, err_len);
+    return ASR_ERR_INVALID_ARGUMENT;
+  }
+  try {
+    std::string e;
+    const int64_t n = reader->r.Read(buf, max_frames, &e);
+    if (n < 0) {
+      CopyOut(e, err, err_len);
+      return TakeErrorCode();
+    }
+    *got = n;
+    return ASR_OK;
+  } catch (const std::exception& ex) {
+    CopyOut(ex.what(), err, err_len);
+    return ASR_ERR_INTERNAL;
+  }
+}
+
+ASR_API void asr_audio_reader_close(AsrAudioReader* reader) { delete reader; }
+
 ASR_API int asr_user_dir(const char* user_dir, char* out, int32_t out_len) {
   try {
     return CopyOut(sherpa_embed_asr::UserDir(user_dir ? user_dir : ""), out, out_len);

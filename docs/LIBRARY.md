@@ -57,6 +57,13 @@ sherpa-embed-asr を製品に組み込む人向けの約束ごと。ライセン
 `asr_audio_decode_file` / `asr_audio_decode_memory` がファイル（またはその中身）を float の PCM にする（エンジン不要。
 C# は `AudioFile.Decode`、Python は `sherpa_embed_asr.audio_io.decode_audio`）。種類は中身で見分ける。
 
+長い録音は `asr_audio_reader_open` / `_read` / `_close` でブロック単位に読む（C# は `AudioFileReader`、
+Python は `audio_io.AudioReader` / `iter_audio`）。WAV / FLAC / MP3 / CAF はファイルから直接読むので、
+ファイルも PCM も全体を保持しない（1 時間・48 kHz ステレオ WAV でピーク RSS 1357 MB → 40 MB）。
+Ogg Vorbis と OS デコーダの形式は全体をデコードしてからブロックで渡す。サンプル・エラーは一括デコードと同じで、
+途中で切れたファイルは末尾で ASR_ERR_FORMAT になる（それまでのフレームは返る）。
+Python の `Transcriber.transcribe(path)` はこの読み方を使う。
+
 | 形式 | デコーダ |
 |---|---|
 | WAV / W64 / RF64 / AIFF（整数・浮動小数の PCM） | dr_wav |

@@ -729,6 +729,25 @@ ASR_API int asr_audio_decode_memory(const void* data, int64_t n, float** samples
                                     int32_t* channels, int32_t* sample_rate, char* format, int32_t format_len,
                                     char* err, int32_t err_len);
 
+/* An audio file block by block, for long recordings on a small machine:
+ * WAV / W64 / RF64 / AIFF, FLAC, MP3 and CAF are read from the file in place,
+ * so neither the file nor its samples are ever held whole (other kinds, as
+ * asr_audio_decode_file, are decoded whole and served in blocks). Same kinds,
+ * samples and errors as asr_audio_decode_file.
+ *  open: *frames = the length the file states, or -1 when it does not
+ *        (MP3). format / err may be NULL. Close with asr_audio_reader_close.
+ *  read: up to max_frames interleaved frames into buf (max_frames * channels
+ *        floats); *got = 0 at the end. A cut-off file fails at its end
+ *        (ASR_ERR_FORMAT), after the frames that were there.
+ * One reader is used from one thread at a time. */
+typedef struct AsrAudioReader AsrAudioReader;
+ASR_API int asr_audio_reader_open(const char* path, AsrAudioReader** reader, int32_t* channels,
+                                  int32_t* sample_rate, int64_t* frames, char* format, int32_t format_len,
+                                  char* err, int32_t err_len);
+ASR_API int asr_audio_reader_read(AsrAudioReader* reader, float* buf, int64_t max_frames, int64_t* got,
+                                  char* err, int32_t err_len);
+ASR_API void asr_audio_reader_close(AsrAudioReader* reader);
+
 /* How a file is written (or-ed into flags). Default: settings packs are
  * sealed only when they hold voiceprints, saved sessions always. */
 enum {

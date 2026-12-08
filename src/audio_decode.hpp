@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <algorithm>
 #include <cstdlib>
+#include <memory>
 #include <new>
 #include <string>
 #include <utility>
@@ -93,6 +94,30 @@ struct DecodedAudio {
 /* false + *err; the AsrErrorCode is noted (NOT_FOUND, IO, FORMAT, UNSUPPORTED) */
 bool DecodeAudioFile(const std::string& path, DecodedAudio* out, std::string* err);
 bool DecodeAudioMemory(const void* data, size_t n, DecodedAudio* out, std::string* err);
+
+/* A file decoded block by block (asr_audio_reader_*): WAV / FLAC / MP3 / CAF
+ * are read in place, so neither the file nor its PCM is ever held whole;
+ * other kinds (Ogg Vorbis, the OS decoder) are decoded whole and served in
+ * blocks. Read: interleaved frames into buf (at most max_frames), 0 at the
+ * end once the end checks passed (a cut-off file fails there), -1 on error
+ * (*err, the code noted). Not thread-safe: one reader, one thread. */
+class AudioFileReader {
+ public:
+  AudioFileReader();
+  ~AudioFileReader();
+  AudioFileReader(const AudioFileReader&) = delete;
+  AudioFileReader& operator=(const AudioFileReader&) = delete;
+  bool Open(const std::string& path, std::string* err);
+  int32_t channels() const;
+  int32_t sample_rate() const;
+  int64_t frames() const; /* the stated length; -1 = not known */
+  const std::string& format() const;
+  int64_t Read(float* buf, int64_t max_frames, std::string* err);
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
 
 }  // namespace sherpa_embed_asr
 

@@ -241,3 +241,11 @@
 | lost_head_sec の実入力検証 | 見送り：リングは最長発話（max_speech / early commit 強制長）+ パッドを保持する設計で、通常入力では発生しない防御経路。ABI 伝達はテスト済み |
 | PCM 全量保持 | 次段階：チャンク単位デコード API（open/read/close）の新設が必要（ABI 追加） |
 | Windows MF 実機・整数オプションの小数 | 実機待ち／互換性のため保留 |
+
+### チャンク単位デコード API
+
+`asr_audio_reader_open/_read/_close`（C#: `AudioFileReader`、Python: `audio_io.AudioReader` / `iter_audio`）。
+WAV/FLAC/MP3/CAF はファイルから直接ブロック単位で読み、一括デコードも同じリーダーを排出する実装に統一（二重実装なし）。
+52 ファイル（WAV 40・FLAC/MP3/W64/ID3/AIFF/Ogg/ADPCM/24bit/float/途中切れ）でブロック長 7/4096/160000 とも一括デコードとサンプル・エラーが完全一致。
+1 時間 48 kHz ステレオ WAV のピーク RSS 1357 MB → 40 MB。`Transcriber.transcribe(path)` はこれで逐次処理（16 kHz・44.1 kHz ステレオで従来と同一テキスト）。
+途中切れファイルのエラーは末尾で発生する（それまでのイベントは出る）。

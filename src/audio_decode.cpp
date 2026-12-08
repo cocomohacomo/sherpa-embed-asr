@@ -9,6 +9,7 @@
 #include <cstring>
 #include <system_error>
 #include <filesystem>
+#include <memory>
 #include <cstdio>
 #include <vector>
 
@@ -95,6 +96,13 @@ struct Source {
   FILE* file = nullptr;
   uint64_t size = 0;
   uint64_t pos = 0;
+  bool owns = false; /* a reader's file: closed with it */
+  Source() = default;
+  Source(const Source&) = delete;
+  Source& operator=(const Source&) = delete;
+  ~Source() {
+    if (owns && file) std::fclose(file);
+  }
   size_t Read(void* buf, size_t n) {
     if (mem) {
       const size_t k = static_cast<size_t>(std::min<uint64_t>(n, size - pos));
@@ -177,106 +185,157 @@ bool Finish(DecodedAudio* out, std::string* err) {
   return true;
 }
 
-bool DecodeWav(Source& src, DecodedAudio* out, std::string* err) {
-  const size_t n = static_cast<size_t>(src.size);
-  drwav w;
-  if (!drwav_init(&w, SrcRead, WavSeek, WavTell, &src, nullptr)) return Fail(err, "not a readable WAV / AIFF file", ASR_ERR_FORMAT);
-  out->channels = static_cast<int32_t>(w.channels);
-  out->sample_rate = static_cast<int32_t>(w.sampleRate);
-  switch (w.container) {
-    case drwav_container_w64: out->format = "W64"; break;
-    case drwav_container_rf64: out->format = "RF64"; break;
-    case drwav_container_aiff: out->format = "AIFF"; break;
-    default: out->format = "WAV";
+/* A decoder read frame block by frame block (asr_audio_reader_*; the whole
+ * file decode drains one). Read: frames into buf (interleaved), 0 at the end
+ * once the end checks passed (a cut-off file fails there), -1 on error
+ * (*err, the code noted). The readers own their Source. */
+struct Reader {
+  virtual ~Reader() = default;
+  virtual bool Open(std::string*) { return true; }
+  virtual int64_t Read(float* buf, int64_t cap, std::string* err) = 0;
+  int32_t channels = 0;
+  int32_t sample_rate = 0;
+  int64_t frames = -1; /* the stated length; -1 = not known */
+  std::string format;
+  Source src;
+  bool done = false;
+};
+
+class WavReader final : public Reader {
+ public:
+  ~WavReader() override {
+    if (open_) drwav_uninit(&w_);
   }
-  if (out->channels <= 0) {
-    drwav_uninit(&w);
-    return Fail(err, "WAV: no channels", ASR_ERR_FORMAT);
-  }
-  std::vector<float> buf(kChunk * std::max<uint32_t>(1, w.channels));
-  bool ok = true;
-  ReserveFrames(out, w.totalPCMFrameCount, n);
-  while (ok) {
-    const drwav_uint64 got = drwav_read_pcm_frames_f32(&w, kChunk, buf.data());
-    if (got == 0) break;
-    if (!Grow(out, got)) ok = false;
-    else out->samples.append(buf.data(), static_cast<size_t>(got) * w.channels);
-  }
-  const uint64_t declared = w.totalPCMFrameCount;
-  const uint64_t pos = w.dataChunkDataPos;
-  const bool riff = w.container == drwav_container_riff || w.container == drwav_container_rifx;
-  const bool be = w.container == drwav_container_rifx;
-  const bool w64 = w.container == drwav_container_w64;
-  drwav_uninit(&w);
-  if (!ok) return Fail(err, "audio too long", ASR_ERR_FORMAT);
-  /* fewer frames than dr_wav set out to read */
-  if (declared > 0 && out->samples.size() / static_cast<size_t>(out->channels) < declared)
-    return Fail(err, "truncated WAV: fewer frames than the header states", ASR_ERR_FORMAT);
-  /* dr_wav trims a data chunk that runs past the end of the file to what is
-   * there, so its frame count cannot tell a cut-off file: check the size the
-   * RIFF data chunk declares against the bytes present (0 and 0xFFFFFFFF are
-   * "not known", as a recorder that stopped early writes) */
-  unsigned char h[8];
-  if (riff && pos >= 8 && pos <= n && src.ReadAt(pos - 8, h, 8)) {
-    if (std::memcmp(h, "data", 4) == 0) {
-      const uint32_t size = be ? (uint32_t(h[4]) << 24 | uint32_t(h[5]) << 16 | uint32_t(h[6]) << 8 | h[7])
-                               : (uint32_t(h[7]) << 24 | uint32_t(h[6]) << 16 | uint32_t(h[5]) << 8 | h[4]);
-      if (size != 0 && size != 0xFFFFFFFFu && size > n - pos) /* no overflow: pos <= n */
-        return Fail(err, "truncated WAV: the data chunk runs past the end of the file", ASR_ERR_FORMAT);
+  bool Open(std::string* err) override {
+    if (!drwav_init(&w_, SrcRead, WavSeek, WavTell, &src, nullptr))
+      return Fail(err, "not a readable WAV / AIFF file", ASR_ERR_FORMAT);
+    open_ = true;
+    channels = static_cast<int32_t>(w_.channels);
+    sample_rate = static_cast<int32_t>(w_.sampleRate);
+    switch (w_.container) {
+      case drwav_container_w64: format = "W64"; break;
+      case drwav_container_rf64: format = "RF64"; break;
+      case drwav_container_aiff: format = "AIFF"; break;
+      default: format = "WAV";
     }
+    if (channels <= 0) return Fail(err, "WAV: no channels", ASR_ERR_FORMAT);
+    if (w_.totalPCMFrameCount > 0) frames = static_cast<int64_t>(w_.totalPCMFrameCount);
+    return true;
   }
-  /* W64: the data chunk is a 16-byte GUID and a 64-bit size that counts its
-   * own 24-byte header (dr_wav trims it as for RIFF) */
-  if (w64 && pos >= 24 && pos <= n && src.ReadAt(pos - 8, h, 8)) {
-    uint64_t size = 0;
-    for (int i = 7; i >= 0; --i) size = size << 8 | h[i];
-    if (size >= 24 && size - 24 > n - pos)
-      return Fail(err, "truncated W64: the data chunk runs past the end of the file", ASR_ERR_FORMAT);
+  int64_t Read(float* buf, int64_t cap, std::string* err) override {
+    if (done) return 0;
+    const drwav_uint64 got = drwav_read_pcm_frames_f32(&w_, static_cast<drwav_uint64>(cap), buf);
+    if (got > 0) {
+      read_ += got;
+      return static_cast<int64_t>(got);
+    }
+    done = true;
+    return End(err) ? 0 : -1;
   }
-  return Finish(out, err);
-}
 
-bool DecodeFlac(Source& src, DecodedAudio* out, std::string* err) {
-  drflac* f = drflac_open(SrcRead, FlacSeek, FlacTell, &src, nullptr);
-  if (!f) return Fail(err, "not a readable FLAC file", ASR_ERR_FORMAT);
-  out->channels = f->channels;
-  out->sample_rate = static_cast<int32_t>(f->sampleRate);
-  out->format = "FLAC";
-  std::vector<float> buf(kChunk * std::max<uint32_t>(1, f->channels));
-  bool ok = true;
-  for (;;) {
-    const drflac_uint64 got = drflac_read_pcm_frames_f32(f, kChunk, buf.data());
-    if (got == 0) break;
-    if (!Grow(out, got)) { ok = false; break; }
-    out->samples.append(buf.data(), static_cast<size_t>(got) * f->channels);
+ private:
+  bool End(std::string* err) {
+    const uint64_t n = src.size;
+    const uint64_t declared = w_.totalPCMFrameCount;
+    const uint64_t pos = w_.dataChunkDataPos;
+    const bool riff = w_.container == drwav_container_riff || w_.container == drwav_container_rifx;
+    const bool be = w_.container == drwav_container_rifx;
+    const bool w64 = w_.container == drwav_container_w64;
+    /* fewer frames than dr_wav set out to read */
+    if (declared > 0 && read_ < declared)
+      return Fail(err, "truncated WAV: fewer frames than the header states", ASR_ERR_FORMAT);
+    /* dr_wav trims a data chunk that runs past the end of the file to what is
+     * there, so its frame count cannot tell a cut-off file: check the size the
+     * RIFF data chunk declares against the bytes present (0 and 0xFFFFFFFF are
+     * "not known", as a recorder that stopped early writes) */
+    unsigned char h[8];
+    if (riff && pos >= 8 && pos <= n && src.ReadAt(pos - 8, h, 8)) {
+      if (std::memcmp(h, "data", 4) == 0) {
+        const uint32_t size = be ? (uint32_t(h[4]) << 24 | uint32_t(h[5]) << 16 | uint32_t(h[6]) << 8 | h[7])
+                                 : (uint32_t(h[7]) << 24 | uint32_t(h[6]) << 16 | uint32_t(h[5]) << 8 | h[4]);
+        if (size != 0 && size != 0xFFFFFFFFu && size > n - pos) /* no overflow: pos <= n */
+          return Fail(err, "truncated WAV: the data chunk runs past the end of the file", ASR_ERR_FORMAT);
+      }
+    }
+    /* W64: the data chunk is a 16-byte GUID and a 64-bit size that counts its
+     * own 24-byte header (dr_wav trims it as for RIFF) */
+    if (w64 && pos >= 24 && pos <= n && src.ReadAt(pos - 8, h, 8)) {
+      uint64_t size = 0;
+      for (int i = 7; i >= 0; --i) size = size << 8 | h[i];
+      if (size >= 24 && size - 24 > n - pos)
+        return Fail(err, "truncated W64: the data chunk runs past the end of the file", ASR_ERR_FORMAT);
+    }
+    return true;
   }
-  const uint64_t declared = f->totalPCMFrameCount; /* 0 = not stated in STREAMINFO */
-  drflac_close(f);
-  if (!ok) return Fail(err, "audio too long", ASR_ERR_FORMAT);
-  if (declared > 0 && out->channels > 0 &&
-      out->samples.size() / static_cast<size_t>(out->channels) < declared)
-    return Fail(err, "truncated FLAC: fewer frames than STREAMINFO states", ASR_ERR_FORMAT);
-  return Finish(out, err);
-}
+  drwav w_{};
+  bool open_ = false;
+  uint64_t read_ = 0;
+};
 
-bool DecodeMp3(Source& src, DecodedAudio* out, std::string* err) {
-  drmp3 m;
-  if (!drmp3_init(&m, SrcRead, Mp3Seek, Mp3Tell, nullptr, &src, nullptr)) return Fail(err, "not a readable MP3 file", ASR_ERR_FORMAT);
-  out->channels = static_cast<int32_t>(m.channels);
-  out->sample_rate = static_cast<int32_t>(m.sampleRate);
-  out->format = "MP3";
-  std::vector<float> buf(kChunk * std::max<uint32_t>(1, m.channels));
-  bool ok = true;
-  for (;;) {
-    const drmp3_uint64 got = drmp3_read_pcm_frames_f32(&m, kChunk, buf.data());
-    if (got == 0) break;
-    if (!Grow(out, got)) { ok = false; break; }
-    out->samples.append(buf.data(), static_cast<size_t>(got) * m.channels);
+class FlacReader final : public Reader {
+ public:
+  ~FlacReader() override {
+    if (f_) drflac_close(f_);
   }
-  drmp3_uninit(&m);
-  if (ok && out->samples.empty()) return Fail(err, "no MP3 frames", ASR_ERR_FORMAT);
-  return ok ? Finish(out, err) : Fail(err, "audio too long", ASR_ERR_FORMAT);
-}
+  bool Open(std::string* err) override {
+    f_ = drflac_open(SrcRead, FlacSeek, FlacTell, &src, nullptr);
+    if (!f_) return Fail(err, "not a readable FLAC file", ASR_ERR_FORMAT);
+    channels = f_->channels;
+    sample_rate = static_cast<int32_t>(f_->sampleRate);
+    format = "FLAC";
+    if (f_->totalPCMFrameCount > 0) frames = static_cast<int64_t>(f_->totalPCMFrameCount);
+    return true;
+  }
+  int64_t Read(float* buf, int64_t cap, std::string* err) override {
+    if (done) return 0;
+    const drflac_uint64 got = drflac_read_pcm_frames_f32(f_, static_cast<drflac_uint64>(cap), buf);
+    if (got > 0) {
+      read_ += got;
+      return static_cast<int64_t>(got);
+    }
+    done = true;
+    const uint64_t declared = f_->totalPCMFrameCount; /* 0 = not stated in STREAMINFO */
+    if (declared > 0 && channels > 0 && read_ < declared)
+      return Fail(err, "truncated FLAC: fewer frames than STREAMINFO states", ASR_ERR_FORMAT) ? 0 : -1;
+    return 0;
+  }
+
+ private:
+  drflac* f_ = nullptr;
+  uint64_t read_ = 0;
+};
+
+class Mp3Reader final : public Reader {
+ public:
+  ~Mp3Reader() override {
+    if (open_) drmp3_uninit(&m_);
+  }
+  bool Open(std::string* err) override {
+    if (!drmp3_init(&m_, SrcRead, Mp3Seek, Mp3Tell, nullptr, &src, nullptr))
+      return Fail(err, "not a readable MP3 file", ASR_ERR_FORMAT);
+    open_ = true;
+    channels = static_cast<int32_t>(m_.channels);
+    sample_rate = static_cast<int32_t>(m_.sampleRate);
+    format = "MP3";
+    return true;
+  }
+  int64_t Read(float* buf, int64_t cap, std::string* err) override {
+    if (done) return 0;
+    const drmp3_uint64 got = drmp3_read_pcm_frames_f32(&m_, static_cast<drmp3_uint64>(cap), buf);
+    if (got > 0) {
+      read_ += got;
+      return static_cast<int64_t>(got);
+    }
+    done = true;
+    if (read_ == 0) return Fail(err, "no MP3 frames", ASR_ERR_FORMAT) ? 0 : -1;
+    return 0;
+  }
+
+ private:
+  drmp3 m_{};
+  bool open_ = false;
+  uint64_t read_ = 0;
+};
 
 bool DecodeOgg(const void* d, size_t n, DecodedAudio* out, std::string* err) {
   if (n > static_cast<size_t>(INT32_MAX)) return Fail(err, "Ogg file too large", ASR_ERR_FORMAT);
@@ -306,95 +365,140 @@ uint64_t Be(const unsigned char* p, int k) {
   return v;
 }
 
-bool DecodeCaf(Source& src, DecodedAudio* out, std::string* err) {
-  const uint64_t n = src.size;
-  uint64_t at = 8;
-  bool have_desc = false, is_float = false, little = false;
-  uint32_t bits = 0, bpp = 0, ch = 0;
-  double rate = 0.0;
-  uint64_t data_at = 0, data_n = 0;
-  bool have_data = false;
-  while (at + 12 <= n) {
-    unsigned char t[12];
-    if (!src.ReadAt(at, t, 12)) return Fail(err, "cannot read the CAF file", ASR_ERR_IO);
-    const int64_t size = static_cast<int64_t>(Be(t + 4, 8));
-    at += 12;
-    const uint64_t left = n - at;
-    /* -1: the (last) data chunk runs to the end of the file; any other size
-     * past the end is a cut-off file */
-    if (size < -1) return Fail(err, "CAF: bad chunk size", ASR_ERR_FORMAT);
-    if (size == -1 && std::memcmp(t, "data", 4) != 0)
-      return Fail(err, "CAF: only the data chunk may run to the end of the file", ASR_ERR_FORMAT);
-    if (size >= 0 && static_cast<uint64_t>(size) > left)
-      return Fail(err, "truncated CAF: a chunk runs past the end of the file", ASR_ERR_FORMAT);
-    const uint64_t len = size < 0 ? left : static_cast<uint64_t>(size);
-    if (std::memcmp(t, "desc", 4) == 0 && len >= 32) {
-      unsigned char d[32];
-      if (!src.ReadAt(at, d, 32)) return Fail(err, "cannot read the CAF file", ASR_ERR_IO);
-      const uint64_t r = Be(d, 8);
-      std::memcpy(&rate, &r, 8);
-      if (std::memcmp(d + 8, "lpcm", 4) != 0)
-        return Fail(err, "CAF: only linear PCM is supported (" + std::string(reinterpret_cast<const char*>(d + 8), 4) + ")",
-                    ASR_ERR_UNSUPPORTED);
-      const uint32_t flags = static_cast<uint32_t>(Be(d + 12, 4));
-      is_float = flags & 1;
-      little = flags & 2;
-      bpp = static_cast<uint32_t>(Be(d + 16, 4));
-      ch = static_cast<uint32_t>(Be(d + 24, 4));
-      bits = static_cast<uint32_t>(Be(d + 28, 4));
-      have_desc = true;
-    } else if (std::memcmp(t, "data", 4) == 0 && len >= 4) {
-      data_at = at + 4; /* edit count first */
-      data_n = len - 4;
-      have_data = true;
+class CafReader final : public Reader {
+ public:
+  bool Open(std::string* err) override {
+    const uint64_t n = src.size;
+    uint64_t at = 8;
+    bool have_desc = false, have_data = false;
+    uint32_t bpp = 0, ch = 0;
+    double rate = 0.0;
+    uint64_t data_at = 0, data_n = 0;
+    while (at + 12 <= n) {
+      unsigned char t[12];
+      if (!src.ReadAt(at, t, 12)) return Fail(err, "cannot read the CAF file", ASR_ERR_IO);
+      const int64_t size = static_cast<int64_t>(Be(t + 4, 8));
+      at += 12;
+      const uint64_t left = n - at;
+      /* -1: the (last) data chunk runs to the end of the file; any other size
+       * past the end is a cut-off file */
+      if (size < -1) return Fail(err, "CAF: bad chunk size", ASR_ERR_FORMAT);
+      if (size == -1 && std::memcmp(t, "data", 4) != 0)
+        return Fail(err, "CAF: only the data chunk may run to the end of the file", ASR_ERR_FORMAT);
+      if (size >= 0 && static_cast<uint64_t>(size) > left)
+        return Fail(err, "truncated CAF: a chunk runs past the end of the file", ASR_ERR_FORMAT);
+      const uint64_t len = size < 0 ? left : static_cast<uint64_t>(size);
+      if (std::memcmp(t, "desc", 4) == 0 && len >= 32) {
+        unsigned char d[32];
+        if (!src.ReadAt(at, d, 32)) return Fail(err, "cannot read the CAF file", ASR_ERR_IO);
+        const uint64_t r = Be(d, 8);
+        std::memcpy(&rate, &r, 8);
+        if (std::memcmp(d + 8, "lpcm", 4) != 0)
+          return Fail(err, "CAF: only linear PCM is supported (" + std::string(reinterpret_cast<const char*>(d + 8), 4) + ")",
+                      ASR_ERR_UNSUPPORTED);
+        const uint32_t flags = static_cast<uint32_t>(Be(d + 12, 4));
+        is_float_ = flags & 1;
+        little_ = flags & 2;
+        bpp = static_cast<uint32_t>(Be(d + 16, 4));
+        ch = static_cast<uint32_t>(Be(d + 24, 4));
+        bits_ = static_cast<uint32_t>(Be(d + 28, 4));
+        have_desc = true;
+      } else if (std::memcmp(t, "data", 4) == 0 && len >= 4) {
+        data_at = at + 4; /* edit count first */
+        data_n = len - 4;
+        have_data = true;
+      }
+      at += len;
     }
-    at += len;
+    if (at < n) return Fail(err, "truncated CAF: a cut-off chunk header at the end", ASR_ERR_FORMAT);
+    if (!have_desc || !have_data) return Fail(err, "not a readable CAF file", ASR_ERR_FORMAT);
+    bytes_ = bits_ / 8;
+    const bool ok_int = !is_float_ && (bits_ == 8 || bits_ == 16 || bits_ == 24 || bits_ == 32);
+    const bool ok_float = is_float_ && (bits_ == 32 || bits_ == 64);
+    if (ch == 0 || ch > 64 || !(rate > 0 && rate < 1e7) || (!ok_int && !ok_float) || bpp != bytes_ * ch)
+      return Fail(err, "CAF: unsupported PCM layout", ASR_ERR_UNSUPPORTED);
+    channels = static_cast<int32_t>(ch);
+    sample_rate = static_cast<int32_t>(std::lround(rate));
+    format = "CAF";
+    if (data_n % bpp != 0) return Fail(err, "truncated CAF: the audio data ends inside a frame", ASR_ERR_FORMAT);
+    if (data_n / bytes_ > kMaxSamples) return Fail(err, "audio too long", ASR_ERR_FORMAT);
+    left_ = data_n / bpp;
+    frames = static_cast<int64_t>(left_);
+    if (!src.Seek(static_cast<int64_t>(data_at), 0)) return Fail(err, "cannot read the CAF file", ASR_ERR_IO);
+    return true;
   }
-  if (at < n) return Fail(err, "truncated CAF: a cut-off chunk header at the end", ASR_ERR_FORMAT);
-  if (!have_desc || !have_data) return Fail(err, "not a readable CAF file", ASR_ERR_FORMAT);
-  const uint32_t bytes = bits / 8;
-  const bool ok_int = !is_float && (bits == 8 || bits == 16 || bits == 24 || bits == 32);
-  const bool ok_float = is_float && (bits == 32 || bits == 64);
-  if (ch == 0 || ch > 64 || !(rate > 0 && rate < 1e7) || (!ok_int && !ok_float) || bpp != bytes * ch)
-    return Fail(err, "CAF: unsupported PCM layout", ASR_ERR_UNSUPPORTED);
-  out->channels = static_cast<int32_t>(ch);
-  out->sample_rate = static_cast<int32_t>(std::lround(rate));
-  out->format = "CAF";
-  if (data_n % bpp != 0) return Fail(err, "truncated CAF: the audio data ends inside a frame", ASR_ERR_FORMAT);
-  const uint64_t count = data_n / bytes;
-  if (count > kMaxSamples) return Fail(err, "audio too long", ASR_ERR_FORMAT);
-  out->samples.resize(static_cast<size_t>(count));
-  /* the data is read block by block: the file is never held whole */
-  if (!src.Seek(static_cast<int64_t>(data_at), 0)) return Fail(err, "cannot read the CAF file", ASR_ERR_IO);
-  std::vector<unsigned char> blk(static_cast<size_t>(bpp) * kChunk);
-  size_t i = 0;
-  while (i < out->samples.size()) {
-    const size_t want = std::min(blk.size(), (out->samples.size() - i) * bytes);
-    if (src.Read(blk.data(), want) != want) return Fail(err, "cannot read the CAF file", ASR_ERR_IO);
-    for (size_t off = 0; off < want; off += bytes, ++i) {
-      const unsigned char* s = blk.data() + off;
+  int64_t Read(float* buf, int64_t cap, std::string* err) override {
+    if (done) return 0;
+    const uint64_t want_frames = std::min<uint64_t>(left_, static_cast<uint64_t>(std::min<int64_t>(cap, kChunk)));
+    if (want_frames == 0) {
+      done = true;
+      return 0;
+    }
+    const size_t count = static_cast<size_t>(want_frames) * static_cast<size_t>(channels);
+    blk_.resize(count * bytes_);
+    if (src.Read(blk_.data(), blk_.size()) != blk_.size()) {
+      done = true;
+      return Fail(err, "cannot read the CAF file", ASR_ERR_IO) ? 0 : -1;
+    }
+    for (size_t i = 0; i < count; ++i) {
+      const unsigned char* s = blk_.data() + i * bytes_;
       uint64_t u = 0;
-      for (uint32_t k = 0; k < bytes; ++k) u |= uint64_t(little ? s[k] : s[bytes - 1 - k]) << (8 * k);
+      for (uint32_t k = 0; k < bytes_; ++k) u |= uint64_t(little_ ? s[k] : s[bytes_ - 1 - k]) << (8 * k);
       float v;
-      if (is_float && bits == 32) {
+      if (is_float_ && bits_ == 32) {
         const uint32_t w = static_cast<uint32_t>(u);
         std::memcpy(&v, &w, 4);
-      } else if (is_float) {
+      } else if (is_float_) {
         double dv;
         std::memcpy(&dv, &u, 8);
         v = static_cast<float>(dv);
-      } else if (bits == 8) {
+      } else if (bits_ == 8) {
         v = static_cast<float>(static_cast<int8_t>(u)) / 128.f; /* CAF 8-bit PCM is signed */
       } else {
-        const int shift = 64 - static_cast<int>(bits);
+        const int shift = 64 - static_cast<int>(bits_);
         const int64_t sv = static_cast<int64_t>(u << shift) >> shift;
-        v = static_cast<float>(static_cast<double>(sv) / static_cast<double>(1ull << (bits - 1)));
+        v = static_cast<float>(static_cast<double>(sv) / static_cast<double>(1ull << (bits_ - 1)));
       }
-      out->samples[i] = v;
+      buf[i] = v;
     }
+    left_ -= want_frames;
+    return static_cast<int64_t>(want_frames);
   }
-  return Finish(out, err);
-}
+
+ private:
+  bool is_float_ = false, little_ = false;
+  uint32_t bits_ = 0, bytes_ = 0;
+  uint64_t left_ = 0;
+  std::vector<unsigned char> blk_;
+};
+
+/* a whole decode served in blocks (Ogg Vorbis, the OS decoder) */
+class MemReader final : public Reader {
+ public:
+  explicit MemReader(DecodedAudio&& d) : d_(std::move(d)) {
+    channels = d_.channels;
+    sample_rate = d_.sample_rate;
+    format = d_.format;
+    frames = channels > 0 ? static_cast<int64_t>(d_.samples.size() / static_cast<size_t>(channels)) : 0;
+  }
+  int64_t Read(float* buf, int64_t cap, std::string*) override {
+    const size_t ch = static_cast<size_t>(std::max(1, channels));
+    const size_t left = (d_.samples.size() - at_) / ch;
+    const size_t k = std::min<size_t>(left, static_cast<size_t>(cap));
+    if (k == 0) {
+      d_.samples = SampleBuffer{}; /* the end: the memory goes back now */
+      at_ = 0;
+      return 0;
+    }
+    std::memcpy(buf, d_.samples.data() + at_, k * ch * sizeof(float));
+    at_ += k * ch;
+    return static_cast<int64_t>(k);
+  }
+
+ private:
+  DecodedAudio d_;
+  size_t at_ = 0;
+};
 
 #if defined(_WIN32)
 template <typename T>
@@ -541,27 +645,49 @@ bool DecodeWithMediaFoundation(const std::string& path, DecodedAudio* out, std::
 }
 #endif
 
-bool DecodeStream(Kind k, Source& src, DecodedAudio* out, std::string* err) {
+/* the reader for a kind dr_libs / CAF read in place; src is set by the caller */
+std::unique_ptr<Reader> NewReader(Kind k) {
   switch (k) {
-    case Kind::kWav: return DecodeWav(src, out, err);
-    case Kind::kFlac: return DecodeFlac(src, out, err);
-    case Kind::kCaf: return DecodeCaf(src, out, err);
-    default: return DecodeMp3(src, out, err);
+    case Kind::kWav: return std::make_unique<WavReader>();
+    case Kind::kFlac: return std::make_unique<FlacReader>();
+    case Kind::kCaf: return std::make_unique<CafReader>();
+    case Kind::kMp3: return std::make_unique<Mp3Reader>();
+    default: return nullptr;
   }
 }
 
+/* a whole decode: the reader drained into out */
+bool Drain(Reader& r, DecodedAudio* out, std::string* err) {
+  *out = DecodedAudio{};
+  out->channels = r.channels;
+  out->sample_rate = r.sample_rate;
+  out->format = r.format;
+  if (out->channels <= 0) return Finish(out, err);
+  /* the stated length up front, so the samples are not grown (and the slack
+   * of growth kept). A header may lie: it is only a hint, capped by what the
+   * file's bytes can hold (ADPCM, the densest, ~4 bits a sample). */
+  if (r.frames > 0 && r.format != "FLAC") ReserveFrames(out, static_cast<uint64_t>(r.frames), static_cast<size_t>(r.src.size));
+  std::vector<float> buf(kChunk * static_cast<size_t>(out->channels));
+  for (;;) {
+    const int64_t got = r.Read(buf.data(), static_cast<int64_t>(kChunk), err);
+    if (got < 0) return false;
+    if (got == 0) break;
+    if (!Grow(out, static_cast<size_t>(got))) return Fail(err, "audio too long", ASR_ERR_FORMAT);
+    out->samples.append(buf.data(), static_cast<size_t>(got) * static_cast<size_t>(out->channels));
+  }
+  return Finish(out, err);
+}
+
+/* a whole decode of bytes in memory, any kind */
 bool DecodeBytes(const unsigned char* p, size_t n, const std::string* path, DecodedAudio* out, std::string* err) {
   *out = DecodedAudio{};
-  switch (Detect(p, n)) {
-    case Kind::kWav:
-    case Kind::kFlac:
-    case Kind::kCaf:
-    case Kind::kMp3: {
-      Source src;
-      src.mem = p;
-      src.size = n;
-      return DecodeStream(Detect(p, n), src, out, err);
-    }
+  const Kind k = Detect(p, n);
+  if (auto r = NewReader(k)) {
+    r->src.mem = p;
+    r->src.size = n;
+    return r->Open(err) && Drain(*r, out, err);
+  }
+  switch (k) {
     case Kind::kOgg: return DecodeOgg(p, n, out, err);
     case Kind::kOpus: return Fail(err, "Ogg Opus is not supported (convert to WAV / FLAC / Ogg Vorbis)", ASR_ERR_UNSUPPORTED);
     case Kind::kOs:
@@ -571,55 +697,66 @@ bool DecodeBytes(const unsigned char* p, size_t n, const std::string* path, Deco
       (void)path;
       return Fail(err, "M4A / MP4 / AAC / WMA need the OS decoder (Windows); convert to WAV / FLAC / MP3",
                   ASR_ERR_UNSUPPORTED);
-    case Kind::kUnknown: break;
+    default: break;
   }
   return Fail(err, "not an audio file this library reads (WAV, FLAC, MP3, Ogg Vorbis, AIFF, CAF; M4A / AAC / WMA on Windows)",
               ASR_ERR_FORMAT);
 }
 
+/* WAV / FLAC / MP3 / CAF are read from the file in place: the file's bytes
+ * are never held whole. nullptr + *err (code noted) when it cannot be;
+ * nullptr and an empty *err: another kind, or a file to read whole (the
+ * caller reads its bytes, which also gives the not-found / IO errors). */
+std::unique_ptr<Reader> OpenFileInPlace(const std::string& path, std::string* err) {
+  err->clear();
+  std::error_code ec;
+  const auto fs_path = FsPath(path);
+  const uint64_t size = std::filesystem::file_size(fs_path, ec);
+  if (ec || size == 0 || size > kMaxFile) return nullptr;
+#if defined(_WIN32)
+  FILE* f = _wfopen(fs_path.c_str(), L"rb");
+#else
+  FILE* f = std::fopen(path.c_str(), "rb");
+#endif
+  if (!f) return nullptr;
+  unsigned char head[256];
+  const size_t hn = std::fread(head, 1, sizeof head, f);
+  Kind k = Detect(head, hn);
+  const size_t id3 = Id3Size(head, hn);
+  if (id3 > 0 && id3 < size) { /* the tag can be longer than the head read */
+    unsigned char tag[4] = {0, 0, 0, 0};
+    Source probe;
+    probe.file = f;
+    probe.size = size;
+    k = probe.ReadAt(id3, tag, 4) && std::memcmp(tag, "fLaC", 4) == 0 ? Kind::kFlac : Kind::kMp3;
+  }
+  auto r = NewReader(k);
+  if (!r) {
+    std::fclose(f);
+    return nullptr;
+  }
+  r->src.file = f;
+  r->src.owns = true;
+  r->src.size = size;
+  if (!r->src.SeekFile(0)) {
+    Fail(err, "cannot read " + path, ASR_ERR_IO);
+    return nullptr;
+  }
+  if (!r->Open(err)) return nullptr;
+  return r;
+}
+
 }  // namespace
 
 bool DecodeAudioFile(const std::string& path, DecodedAudio* out, std::string* err) {
-  /* WAV / FLAC / MP3 / CAF are read from the file in place: the file's bytes are
-   * never held whole next to the PCM (an 8 GB machine). Other formats as before. */
-  {
-    std::error_code ec;
-    const auto fs_path = FsPath(path);
-    const uint64_t size = std::filesystem::file_size(fs_path, ec);
-    if (!ec && size > 0 && size <= kMaxFile) {
-#if defined(_WIN32)
-      FILE* f = _wfopen(fs_path.c_str(), L"rb");
-#else
-      FILE* f = std::fopen(path.c_str(), "rb");
-#endif
-      if (f) {
-        struct Closer {
-          FILE* f;
-          ~Closer() { std::fclose(f); }
-        } closer{f};
-        unsigned char head[256];
-        const size_t hn = std::fread(head, 1, sizeof head, f);
-        Kind k = Detect(head, hn);
-        const size_t id3 = Id3Size(head, hn);
-        if (id3 > 0 && id3 < size) { /* the tag can be longer than the head read */
-          unsigned char tag[4] = {0, 0, 0, 0};
-          Source probe;
-          probe.file = f;
-          probe.size = size;
-          k = probe.ReadAt(id3, tag, 4) && std::memcmp(tag, "fLaC", 4) == 0 ? Kind::kFlac : Kind::kMp3;
-        }
-        if (k == Kind::kWav || k == Kind::kFlac || k == Kind::kMp3 || k == Kind::kCaf) {
-          Source src;
-          src.file = f;
-          src.size = size;
-          if (!src.SeekFile(0)) return Fail(err, "cannot read " + path, ASR_ERR_IO);
-          *out = DecodedAudio{};
-          return DecodeStream(k, src, out, err);
-        }
-      }
-    }
+  std::string why;
+  if (auto r = OpenFileInPlace(path, &why)) return Drain(*r, out, err);
+  if (!why.empty()) {
+    *out = DecodedAudio{};
+    if (err) *err = why;
+    return false;
   }
-  std::string data, why;
+  std::string data;
   const int r = ReadFileBytes(path, kMaxFile, &data, &why);
   if (r == 0) return Fail(err, "no such file: " + path, ASR_ERR_NOT_FOUND);
   if (r < 0) return Fail(err, why, why.find("too large") != std::string::npos ? ASR_ERR_FORMAT : ASR_ERR_IO);
@@ -629,6 +766,42 @@ bool DecodeAudioFile(const std::string& path, DecodedAudio* out, std::string* er
 bool DecodeAudioMemory(const void* data, size_t n, DecodedAudio* out, std::string* err) {
   if (!data || n == 0) return Fail(err, "no audio bytes", ASR_ERR_INVALID_ARGUMENT);
   return DecodeBytes(static_cast<const unsigned char*>(data), n, nullptr, out, err);
+}
+
+/* ---- block by block (asr_audio_reader_*) ---- */
+struct AudioFileReader::Impl {
+  std::unique_ptr<Reader> r;
+};
+
+AudioFileReader::AudioFileReader() : impl_(new Impl) {}
+AudioFileReader::~AudioFileReader() = default;
+
+bool AudioFileReader::Open(const std::string& path, std::string* err) {
+  std::string why;
+  impl_->r = OpenFileInPlace(path, &why);
+  if (impl_->r) return true;
+  if (!why.empty()) {
+    if (err) *err = why;
+    return false;
+  }
+  /* another kind (Ogg Vorbis, the OS decoder): decoded whole, served in blocks */
+  DecodedAudio d;
+  if (!DecodeAudioFile(path, &d, err)) return false;
+  impl_->r = std::make_unique<MemReader>(std::move(d));
+  return true;
+}
+
+int32_t AudioFileReader::channels() const { return impl_->r ? impl_->r->channels : 0; }
+int32_t AudioFileReader::sample_rate() const { return impl_->r ? impl_->r->sample_rate : 0; }
+int64_t AudioFileReader::frames() const { return impl_->r ? impl_->r->frames : -1; }
+const std::string& AudioFileReader::format() const {
+  static const std::string none;
+  return impl_->r ? impl_->r->format : none;
+}
+
+int64_t AudioFileReader::Read(float* buf, int64_t max_frames, std::string* err) {
+  if (!impl_->r) return Fail(err, "audio reader is not open", ASR_ERR_INVALID_ARGUMENT) ? 0 : -1;
+  return impl_->r->Read(buf, max_frames, err);
 }
 
 }  // namespace sherpa_embed_asr

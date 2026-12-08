@@ -220,6 +220,37 @@ def load_audio(source: Source, sample_rate: Optional[int] = None) -> np.ndarray:
     return np.concatenate((head, tail))
 
 
+def _file_blocks(source: Source):  # noqa: ANN202
+    """A file path as 10 s blocks of mono 16 kHz audio, read block by block
+    (audio_io.AudioReader), or None when the native reader is not there or
+    the source is not a path. The file is opened here, so a missing or
+    unreadable file fails before any stream starts; a cut-off file fails at
+    its end, after the audio that was there."""
+    if not isinstance(source, (str, Path)):
+        return None
+    from . import audio_io
+
+    lib = audio_io._decoder()  # noqa: SLF001
+    if lib is None or not hasattr(lib, "asr_audio_reader_open"):
+        return None
+    reader = audio_io.AudioReader(source)
+
+    def gen():  # noqa: ANN202
+        with reader:
+            rs = None if reader.sample_rate == SAMPLE_RATE else Resampler(reader.sample_rate)
+            for b in reader.blocks(10 * reader.sample_rate):
+                mono = np.ascontiguousarray(b.mean(axis=1) if b.shape[1] > 1 else b[:, 0], dtype=np.float32)
+                out = mono if rs is None else rs(mono)
+                if out.size:
+                    yield out
+            if rs is not None:
+                tail = rs.flush()
+                if tail.size:
+                    yield tail
+
+    return gen()
+
+
 # ----------------------------------------------------------------------
 class _TextTimeout(TimeoutError):
     """finish(): text post-processing still running; the stream stays open."""
@@ -364,7 +395,10 @@ class Transcriber:
             raise RuntimeError("transcriber is closed")
         if self._active:
             raise RuntimeError("a stream is in progress: call finish() first")
-        pcm = load_audio(source, sample_rate)
+        blocks = _file_blocks(source)  # a file block by block: never whole in memory
+        if blocks is None:
+            pcm = load_audio(source, sample_rate)
+            blocks = (pcm[i: i + 10 * SAMPLE_RATE] for i in range(0, pcm.size, 10 * SAMPLE_RATE))
         cfg = self.engine.config
         keep = cfg.emit_partials
         cfg.emit_partials = False  # nobody watches interim text of a file
@@ -372,8 +406,8 @@ class Transcriber:
         try:
             self._begin()
             try:
-                for i in range(0, pcm.size, 10 * SAMPLE_RATE):
-                    self._push(pcm[i: i + 10 * SAMPLE_RATE])
+                for block in blocks:
+                    self._push(block)
             except BaseException:
                 self._fail_stream(self.engine)  # not left half-open
                 raise
