@@ -123,6 +123,25 @@ class SpillIntegrityTest(unittest.TestCase):
         self.assertEqual(buf.lost_samples, 50)
         self.assertEqual(buf.disk_samples, 0)
 
+    def test_held_chunks_refuses_a_part_cut_short(self) -> None:
+        # the salvage copy must not pass zeros off as audio: it fails, and
+        # nothing is consumed, so the spill stays for a retry
+        buf = self._buf()
+        buf.push(np.ones(50, np.float32))
+        buf.push(np.full(80, 5.0, np.float32))
+        path = buf._parts[0][0]
+        os.truncate(path, 30 * 4)
+        buf.close()
+        with self.assertRaises(OSError):
+            list(buf.held_chunks())
+        self.assertTrue(os.path.exists(path))
+        self.assertEqual(buf.disk_samples, 80)
+        os.truncate(path, 0)
+        with open(path, "r+b") as fh:  # restored from outside: the retry reads it all
+            fh.write(np.full(80, 5.0, np.float32).tobytes())
+        got = np.concatenate(list(buf.held_chunks()))
+        np.testing.assert_array_equal(got, np.concatenate([np.ones(50), np.full(80, 5.0)]).astype(np.float32))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -102,6 +102,25 @@ class TranscriberLifecycleReproductionTests(unittest.TestCase):
             asr.feed(np.array([0.1], dtype=np.float32))
         with self.assertRaisesRegex(RuntimeError, "transcriber is closed"):
             asr.finish()
+    def test_refused_close_leaves_the_stream_intact(self) -> None:
+        # close() from inside on_event is refused by the engine: nothing of
+        # the Python stream may be cleared then
+        asr = make_transcriber()
+        asr._begin()
+        asr._pcm_byte_remainder = b"\x01"
+        asr._final_text.append("kept")
+
+        def refuse() -> None:
+            raise RuntimeError("close() from inside on_event")
+
+        asr.engine.close = refuse
+        with self.assertRaises(RuntimeError):
+            asr.close()
+        self.assertTrue(asr._active)
+        self.assertFalse(asr.closed)
+        self.assertEqual(asr._pcm_byte_remainder, b"\x01")
+        self.assertEqual(asr._final_text, ["kept"])
+
     def test_odd_byte_chunks_are_carried_across_feed_calls(self) -> None:
         asr = make_transcriber()
         asr.feed(bytes((1,)), sample_rate=16000)

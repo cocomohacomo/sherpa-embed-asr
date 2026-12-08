@@ -220,3 +220,14 @@
 | enroll 境界 | 妥当 | ちょうど上限秒は許可（`>` 判定） |
 | Recorder fsync 失敗 | 妥当 | EINVAL/ENOTSUP 以外は呼び出し側へ例外 |
 | ファイル decode・SessionAudio 上限・逆位相・MF・soft cap | 対応済 | ブランチ 606f316 で対応（上表） |
+
+### 再々レビュー（9effaf1）
+
+| 指摘 | 判定 | 対応 |
+|---|---|---|
+| held_chunks の短い read | 妥当（P1） | 要求量に満たない read・パート不足は OSError。salvage は失敗扱いで spill を保持し、復元後の `retry_salvage()` で全量を書く（ライブ排出 `pop()` は従来どおり欠損を無音で時間軸維持） |
+| Transcriber.close の失敗時状態 | 妥当 | engine.close 成功後に Python 側状態をクリア（拒否時は全状態維持） |
+| 整数オプションの小数 | 保留 | 既存設定の互換を壊すため切り捨てのまま |
+| SessionStore の平文許可 | 設計どおり | bench 専用。製品 API の `write_sealed` は既定で暗号化必須 |
+| P2-29 逆位相 | 表現訂正 | 「検出のみ（防止はしない）」。対処は `input_mode=separate` |
+| Ogg/CAF/MF 全量読込・PCM 全量保持・Windows 実機・lost_head_sec の実入力検証 | 未対応 | チャンク API・実機検証が必要なため次段階 |

@@ -333,6 +333,10 @@ class Transcriber:
 
         Safe to call twice. A closed Transcriber cannot be reused.
         """
+        # nothing changes until the engine is closed: close() from inside
+        # on_event is refused by the engine (it is still running this
+        # callback), and the Transcriber then stays open with its stream intact
+        self.engine.close()
         with self._lock:
             self._active = False
             self._resampler = None
@@ -341,10 +345,6 @@ class Transcriber:
             self._queue.clear()
             self._finals.clear()
             self._final_text.clear()
-        # closed only once the engine is: close() from inside on_event is
-        # refused by the engine (it is still running this callback), and the
-        # Transcriber then stays open with it
-        self.engine.close()
         self._closed = True
 
     @property

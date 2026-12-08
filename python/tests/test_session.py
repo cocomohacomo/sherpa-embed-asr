@@ -376,6 +376,29 @@ class StreamingSessionTests(unittest.TestCase):
             with wave.open(info["salvage_path"]) as wf:
                 self.assertAlmostEqual(wf.getnframes() / 16000, info["unprocessed_seconds"])
 
+    def test_salvage_read_failure_keeps_the_spill(self) -> None:
+        # a spill that cannot be read in full is not salvaged as zeros: the
+        # attempt fails, the copy is removed, and the spill stays for a retry
+        real = SpillBuffer.held_chunks
+        calls = {"n": 0}
+
+        def failing(self, *a, **kw):  # noqa: ANN001, ANN002, ANN003, ANN202
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise OSError("spill part is short")
+            return real(self, *a, **kw)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(SpillBuffer, "held_chunks", failing):
+                live, ev = self._fail_session(tmp, max_backlog_seconds=0.2)
+                self.assertFalse(ev["recoverable"])
+                self.assertIn("short", ev["salvage_error"])
+                self.assertEqual(ev["salvage_paths"], [])
+                info = live.retry_salvage()
+            self.assertTrue(info["recoverable"])
+            with wave.open(info["salvage_path"]) as wf:
+                self.assertAlmostEqual(wf.getnframes() / 16000, info["unprocessed_seconds"])
+
     def test_lost_audio_is_silence_in_the_recording_too(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             eng = _Engine()

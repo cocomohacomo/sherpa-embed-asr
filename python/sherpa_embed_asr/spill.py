@@ -147,10 +147,13 @@ class SpillBuffer:
                     with open(part[0], "rb") as fh:  # an error is the caller's: nothing is consumed
                         fh.seek(part[2] * 4)
                         raw = fh.read(k * 4)
-                    have = len(raw) // 4
-                    out[got: got + have] = np.frombuffer(raw[: have * 4], dtype=np.float32)
+                    if len(raw) != k * 4:  # truncated spill: never pass zeros off as audio
+                        raise OSError(f"spill part {part[0]} is short: {len(raw)} of {k * 4} bytes")
+                    out[got: got + k] = np.frombuffer(raw, dtype=np.float32)
                     part[2] += k
                     got += k
+                if got < take:
+                    raise OSError(f"spill parts hold {got} of {take} samples")
                 yield out
 
     def close(self) -> None:
