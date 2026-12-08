@@ -194,6 +194,34 @@ class SessionCentredRelabelTests(unittest.TestCase):
                 self.assertLess(time.time() - t, 60.0)
 
     @unittest.skipUnless(TOOL.is_file(), "native parity tool not built")
+    def test_native_relabel_bound_counters_and_fallback(self) -> None:
+        """Micro cap boundary (3072): one micro a piece (random voices), so
+        the 3073rd piece is the first joined below the threshold. Consensus
+        with more atoms than the cap keeps the base run: the same labels as
+        consensus off, counted as skipped."""
+        import numpy as np
+
+        rng = np.random.default_rng(21)
+        emb = rng.standard_normal((3300, 32))
+
+        def run(n: int, consensus: int) -> tuple[list[str], list[int]]:
+            blob = "|".join(
+                f"{i * 2.5:.2f},{i * 2.5 + 2.2:.2f},live," + ";".join(f"{x:.5f}" for x in emb[i]) for i in range(n)
+            )
+            labels, counters = _run([f"relabel\t1\t0.5\t{blob}\t{consensus}\t0\tstats"])[0].split(" | ")
+            return labels.split(), [int(x) for x in counters.split()]
+
+        self.assertEqual(run(200, 1)[1], [0, 0, 0])  # under every bound
+        self.assertEqual(run(3072, 0)[1], [0, 0, 0])
+        self.assertEqual(run(3073, 0)[1], [1, 0, 0])
+        off, c_off = run(3300, 0)
+        on, c_on = run(3300, 1)
+        self.assertEqual(c_off, [228, 0, 0])
+        self.assertEqual(c_on[0], 228)
+        self.assertEqual(c_on[2], 1)  # consensus skipped: too many atoms
+        self.assertEqual(on, off)  # the reused base run is the single run
+
+    @unittest.skipUnless(TOOL.is_file(), "native parity tool not built")
     def test_native_relabel_equals_python(self) -> None:
         rows = _same_gender_history()
         for center in (False, True):

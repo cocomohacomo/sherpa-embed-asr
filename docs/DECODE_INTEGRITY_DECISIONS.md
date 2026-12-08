@@ -394,7 +394,15 @@ Measured on this container (no `perf`; RSS sampling + microbenchmarks). Baseline
 | Point | Verdict | Change |
 |---|---|---|
 | Consensus fallback re-clusters the base run | held | The base run (dm = dt = 0) is one of the 9 runs; the fallback now reuses its labels, count and k instead of clustering again (same inputs, same result). |
-| `relabel_micro_forced` missed consensus re-clusterings | held | Split: `relabel_record_forced` (pieces joined below the micro threshold when recorded), `relabel_consensus_forced` (the same in consensus re-clusterings at the stepped thresholds; counted per relabel, so it grows with every consensus relabel), `relabel_consensus_skipped`. |
+| `relabel_micro_forced` missed consensus re-clusterings | held | Split: `relabel_record_forced` (pieces joined below the micro threshold when recorded), `relabel_consensus_candidate_forced` (the same while building the consensus candidate runs at the stepped thresholds: per relabel and per threshold, also when the relabel then falls back, so not the count applied to the output), `relabel_consensus_skipped`. |
 | Best-partner merge is not a worst-case bound | held (wording) | Corrected above: it avoids the per-merge full rescan; the worst case stays O(A³) / O(m³). Measured near the cap below. |
 | Worker hold time | noted | Averages hide it: one relabel holds the finalization worker for its whole run (worst case measured: 9.6 s without, 25.5 s with consensus at 20000 pieces; finals wait that long). Moving relabel off the worker (snapshot + apply) is deferred. |
 | Real recordings, Windows 8 GB | not done here | Synthetic embeddings only; no target hardware in this container. |
+
+### Review of 19d2855 (follow-up)
+
+| Point | Verdict | Change |
+|---|---|---|
+| `relabel_consensus_forced` reads as applied joins | held | Renamed `relabel_consensus_candidate_forced`; header and doc say it counts candidate-run joins (per relabel, per stepped threshold, also on fallback). |
+| `EngineStats` comment on the wrong field | held | Fixed: each relabel counter has its own comment, `pool_asr_threads` its own. |
+| No tests for the fallback / counters | held | Parity tool `relabel ... stats` prints the counters. Tests: 3072 one-micro pieces → no forced join; 3073 → exactly 1; 3300 → 228; under the cap all counters 0; 3300 pieces with consensus → skipped once and the labels equal the consensus-off labels (the reused base run is the single run). Reset clears the three counters with `micro_` (diarization.cpp); not unit-tested (the unit test binary does not link the diarizer). |

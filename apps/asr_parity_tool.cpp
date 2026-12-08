@@ -119,6 +119,9 @@ int main() {
         c.RecordPiece(e, std::atof(p[0].c_str()), std::atof(p[1].c_str()), p[2]);
       }
       for (const auto& s : c.Relabel(speakers)) out += (out.empty() ? "" : " ") + s.to;
+      if (f.size() >= 7 && f[6] == "stats") /* the bound counters after the labels */
+        out += " | " + std::to_string(c.RelabelRecordForced()) + " " + std::to_string(c.RelabelConsensusCandidateForced()) +
+               " " + std::to_string(c.RelabelConsensusSkipped());
     } else if (!f.empty() && f[0] == "ngram" && f.size() >= 4) {
       auto& m = ngrams[f[1]];
       if (!m) {

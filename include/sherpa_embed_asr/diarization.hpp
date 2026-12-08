@@ -373,11 +373,12 @@ class OnlineSpeakerClusterer {
   /* relabel past its bounds (docs/DECODE_INTEGRITY_DECISIONS.md, PERF-25):
    * long pieces joined to their nearest micro cluster below the micro
    * threshold because the micro cap was reached (speakers may merge) — when
-   * recorded (Record) and in consensus re-clusterings (micro_at, counted
-   * per relabel) — and consensus relabels that kept the base run (too many
-   * atoms) */
+   * recorded (Record), and while building the consensus candidate runs
+   * (micro_at: counted per relabel and per stepped threshold, also when the
+   * relabel then falls back, so it is not what the output applied) — and
+   * consensus relabels that kept the base run (too many atoms) */
   int64_t RelabelRecordForced() const { return record_forced_.load(std::memory_order_relaxed); }
-  int64_t RelabelConsensusForced() const { return consensus_forced_.load(std::memory_order_relaxed); }
+  int64_t RelabelConsensusCandidateForced() const { return consensus_forced_.load(std::memory_order_relaxed); }
   int64_t RelabelConsensusSkipped() const { return consensus_skipped_.load(std::memory_order_relaxed); }
 
   /** Speakers the last LabelSegment created, with their use counts

@@ -99,10 +99,11 @@ struct EngineStats {
   int32_t pool_workers = 0;
   double pool_wait_sec = 0.0;
   /* added last: the members above keep their offsets */
-  int32_t pool_asr_threads = 0;
-  int64_t relabel_record_forced = 0;     /* see OnlineSpeakerClusterer::RelabelRecordForced */
-  int64_t relabel_consensus_forced = 0;
-  int64_t relabel_consensus_skipped = 0; /* ORT threads per pooled decode (pool_workers x this = decode threads) */
+  int32_t pool_asr_threads = 0; /* ORT threads per pooled decode (pool_workers x this = decode threads) */
+  /* relabel past its bounds (OnlineSpeakerClusterer::RelabelRecordForced ...) */
+  int64_t relabel_record_forced = 0;              /* pieces joined below the micro threshold when recorded (cap reached) */
+  int64_t relabel_consensus_candidate_forced = 0; /* the same while building consensus candidate runs (per relabel, not the output) */
+  int64_t relabel_consensus_skipped = 0;          /* consensus relabels that kept the base run (too many atoms) */
 };
 
 /*
