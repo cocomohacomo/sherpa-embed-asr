@@ -57,6 +57,8 @@ class StreamLinearResampler {
     if (out->size() > out_base + static_cast<size_t>(m)) out->resize(out_base + static_cast<size_t>(m));
   }
 
+ size_t held() const { return tail_.size(); } /* input samples kept between blocks */
+
  private:
   double At(int64_t k) const { return tail_[static_cast<size_t>(k - tail0_)]; }
 

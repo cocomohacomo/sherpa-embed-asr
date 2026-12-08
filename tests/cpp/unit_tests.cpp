@@ -7,6 +7,8 @@
 #include <limits>
 #include <cstdlib>
 #include "linear_resampler.hpp"
+#include "settings_apply.hpp"
+#include "settings_pack.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -354,6 +356,22 @@ static void TestSealedArchive() {
     for (const auto& f : fs::directory_iterator(dir)) files += f.path().filename().string().find(".tmp") != std::string::npos;
     CHECK(files == 0);
     fs::remove(blocker);
+    /* a write that fails over an existing archive leaves it as it was:
+     * refused for its size, or the name taken by a folder (the rename fails) */
+    const std::string keep = (dir / "keep.seases").string();
+    CHECK(WriteArchive(keep, kSessionMagic, Copy(in), &pass, &err));
+    const std::string before = Slurp(keep);
+    CHECK(!WriteArchive(keep, kSessionMagic, Copy(in), &pass, &err, 4096));
+    CHECK(Slurp(keep) == before);
+    const fs::path taken = dir / "taken.seases";
+    fs::create_directories(taken / "inside");
+    CHECK(!WriteArchive(taken.string(), kSessionMagic, Copy(in), &pass, &err));
+    CHECK(fs::is_directory(taken / "inside"));
+    files = 0;
+    for (const auto& f : fs::directory_iterator(dir)) files += f.path().filename().string().find(".tmp") != std::string::npos;
+    CHECK(files == 0);
+    fs::remove_all(taken);
+    fs::remove(keep);
   }
   CHECK(WriteArchive(path, kSessionMagic, Copy(in), &pass, &err));
   const std::string disk = Slurp(path);
@@ -833,6 +851,134 @@ static void TestQueueStartAllocationFailure() {
     CHECK(done == ok + 1);
     CHECK(q.PendingSamples() == 0);
   }
+}
+
+/* a settings target in memory that fails the step it is told to */
+struct FakeSettings final : SettingsTarget {
+  std::string dict = "[d0]", hot = "h0", homo = "m0", spk = "[s0]", vp = "v0", opt = "o0";
+  std::string fail; /* the step that fails: dict hot homo spk vp opt, or "read_vp" / "restore" */
+  bool ProbeDictionary(const std::string&, std::string*) const override { return true; }
+  bool TextStagesOn() const override { return true; }
+  bool ProbeVoiceprints(const std::string&, std::string*) const override { return true; }
+  std::string Dictionary() const override { return dict; }
+  std::string Hotwords() const override { return hot; }
+  std::string Homophone() const override { return homo; }
+  std::string Speakers() const override { return spk; }
+  bool Voiceprints(std::string* b, std::string* err) const override {
+    if (fail == "read_vp") {
+      *err = "unreadable";
+      return false;
+    }
+    *b = vp;
+    return true;
+  }
+  bool Set(std::string* field, const std::string& v, const char* step) {
+    if (fail == step || (fail == "restore" && v.find('1') == std::string::npos && std::string(step) == "hot")) return false;
+    *field = v;
+    if (fail == "restore" && std::string(step) == "opt") return false; /* opt fails, then restoring hot fails */
+    return true;
+  }
+  bool SetDictionary(const std::string& v, std::string*) override { return Set(&dict, v, "dict"); }
+  bool SetHotwords(const std::string& v, std::string*) override { return Set(&hot, v, "hot"); }
+  bool SetHomophone(const std::string& v, std::string*) override { return Set(&homo, v, "homo"); }
+  bool SetSpeakers(const std::string& v, std::string*) override { return Set(&spk, v, "spk"); }
+  bool SetVoiceprints(const std::string& v, std::string*) override { return Set(&vp, v, "vp"); }
+  bool SetOptions(const std::string& v, std::string*) override { return Set(&opt, v, "opt"); }
+};
+
+static void TestStreamLinearResamplerLong() {
+  /* a minute at the enroll range's ends, random blocks (some just over the
+   * reader's 8192): bit-identical to the whole resample, little held */
+  uint32_t seed = 12345;
+  auto rnd = [&]() { return seed = seed * 1664525u + 1013904223u; };
+  for (int32_t sr : {8000, 44100, 192000}) {
+    const int64_t n = static_cast<int64_t>(sr) * 60 + 7;
+    std::vector<float> x(static_cast<size_t>(n));
+    for (auto& v : x) v = static_cast<float>(static_cast<int32_t>(rnd() >> 8) - (1 << 23)) / (1 << 23);
+    StreamLinearResampler rs(sr, 16000);
+    std::vector<float> got;
+    size_t most = 0;
+    for (int64_t i = 0; i < n;) {
+      const int64_t k = std::min<int64_t>(n - i, rnd() % 3 == 0 ? 8191 + static_cast<int64_t>(rnd() % 3) : 1 + rnd() % 9000);
+      rs.Push(x.data() + i, k, &got);
+      most = std::max(most, rs.held());
+      i += k;
+    }
+    rs.Finish(&got, 0);
+    const std::vector<float> want = ResampleLinear(x.data(), n, sr, 16000);
+    CHECK(got == want);
+    CHECK(most <= 9000 + 16); /* a block and a sample or two, never the input */
+  }
+}
+
+static void TestQueueStopSubmitRace() {
+  /* Stop (from two threads) while others Submit: no hang, every accepted job
+   * processed once; a Submit during a Stop throws and the next one restarts */
+  FinalizeQueue q;
+  std::atomic<int> done{0};
+  auto configure = [&]() {
+    q.Configure(2, 4, [](PreDecode& p) { p.whole.text = "x"; },
+                [&](FinalJob& j) {
+                  if (j.pre) j.pre->Wait();
+                  ++done;
+                });
+  };
+  configure();
+  std::atomic<bool> stop{false};
+  std::atomic<int> accepted{0};
+  std::vector<std::thread> subs;
+  for (int t = 0; t < 3; ++t)
+    subs.emplace_back([&, t]() {
+      for (int i = 0; !stop; ++i) {
+        try {
+          q.Submit(Job(t * 1000 + i % 50), true);
+          ++accepted;
+        } catch (const std::runtime_error&) { /* stopping: retried */
+        }
+      }
+    });
+  std::thread other([&]() {
+    for (int r = 0; r < 20; ++r) q.Stop();
+  });
+  for (int r = 0; r < 20; ++r) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    q.Stop();
+  }
+  other.join();
+  stop = true;
+  for (auto& t : subs) t.join();
+  configure();
+  q.Submit(Job(1), true);
+  ++accepted;
+  q.WaitIdle();
+  CHECK(done == accepted);
+  CHECK(q.PendingSamples() == 0);
+}
+
+static void TestSettingsImportAllOrNothing() {
+  const std::vector<ArchiveEntry> pack = {{"dictionary.json", "[d1]"}, {"hotwords.txt", "h1"},
+                                          {"homophone_evidence.tsv", "m1"}, {"speakers.json", "[1]"},
+                                          {"voiceprints.oed", "v1"}, {"options.json", "{}"}};
+  std::string warn, err;
+  {
+    FakeSettings t;
+    CHECK(ApplySettingsTo(&t, pack, kSettingsAll, true, &warn, &err));
+    CHECK(t.dict == "[d1]" && t.hot == "h1" && t.homo == "m1" && t.spk == "[1]" && t.vp == "v1" && t.opt == "{}");
+  }
+  /* any step failing leaves every component as it was (options last: the voiceprints are put back too) */
+  for (const char* step : {"dict", "hot", "homo", "spk", "vp", "opt", "read_vp"}) {
+    FakeSettings t;
+    t.fail = step;
+    CHECK(!ApplySettingsTo(&t, pack, kSettingsAll, true, &warn, &err));
+    CHECK(t.dict == "[d0]" && t.hot == "h0" && t.homo == "m0" && t.spk == "[s0]" && t.vp == "v0" && t.opt == "o0");
+    CHECK(err.find("could not put back") == std::string::npos);
+  }
+  /* a component that cannot be put back is named, not hidden */
+  FakeSettings t;
+  t.fail = "restore";
+  CHECK(!ApplySettingsTo(&t, pack, kSettingsAll, true, &warn, &err));
+  CHECK(err.find("could not put back: hotwords") != std::string::npos);
+  CHECK(t.vp == "v0" && t.dict == "[d0]");
 }
 
 static void TestStreamLinearResampler() {
@@ -1660,6 +1806,9 @@ int main() {
   TestQueueSubmitAllocationFailure();
   TestQueueStartAllocationFailure();
   TestStreamLinearResampler();
+  TestSettingsImportAllOrNothing();
+  TestStreamLinearResamplerLong();
+  TestQueueStopSubmitRace();
   TestSplitTwoPieces();
   TestSplitShiftMovesBoundaryChar();
   TestSplitPunctuationAndTokenBoundary();

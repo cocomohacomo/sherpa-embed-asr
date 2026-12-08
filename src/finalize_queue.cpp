@@ -27,9 +27,12 @@ void FinalizeQueue::Configure(int32_t pool_size, int32_t max_pending, DecodeFn d
 
 void FinalizeQueue::StartLocked() {
   if (worker_.joinable()) return;
+  /* a Stop on another thread is still joining the threads it took */
+  if (stopping_ > 0) throw std::runtime_error("finalization queue is stopping");
   pool_.reserve(static_cast<size_t>(pool_size_)); /* may throw: nothing started yet */
   stop_ = false;
   worker_ = std::thread(&FinalizeQueue::WorkerMain, this); /* throws before anything started */
+  worker_id_ = worker_.get_id();
   try {
     for (int32_t i = 0; i < pool_size_; ++i) pool_.emplace_back(&FinalizeQueue::PoolMain, this);
   } catch (...) {
@@ -141,7 +144,7 @@ void FinalizeQueue::WorkerMain() {
 void FinalizeQueue::WaitIdle() {
   std::unique_lock<std::mutex> lk(mu_);
   /* a host callback on the worker thread must not wait for itself */
-  if (worker_.joinable() && worker_.get_id() == std::this_thread::get_id()) return;
+  if (worker_id_ == std::this_thread::get_id()) return;
   cv_.wait(lk, [&] { return inflight_ == 0; });
 }
 
@@ -163,20 +166,31 @@ int64_t FinalizeQueue::PendingSamples() const {
 }
 
 void FinalizeQueue::Stop() {
+  /* the threads are taken under the lock and joined outside it: two Stops
+   * never join one thread, and a Submit meanwhile throws (stopping_) rather
+   * than start threads beside the ones being joined */
+  std::thread worker;
+  std::vector<std::thread> pool;
   {
     std::lock_guard<std::mutex> lk(mu_);
     stop_ = true;
+    ++stopping_;
+    worker = std::move(worker_);
+    pool = std::move(pool_);
+    pool_.clear();
     cv_.notify_all();
     pool_cv_.notify_all();
   }
-  if (worker_.joinable()) {
-    if (worker_.get_id() == std::this_thread::get_id()) worker_.detach();
-    else worker_.join();
+  if (worker.joinable()) {
+    if (worker.get_id() == std::this_thread::get_id()) worker.detach();
+    else worker.join();
   }
   /* the pool exits once its queue is empty (the worker waited for all of it) */
-  for (auto& t : pool_)
+  for (auto& t : pool)
     if (t.joinable()) t.join();
-  pool_.clear();
+  std::lock_guard<std::mutex> lk(mu_);
+  --stopping_;
+  worker_id_ = std::thread::id();
 }
 
 }  // namespace sherpa_embed_asr

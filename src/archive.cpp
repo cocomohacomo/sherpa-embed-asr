@@ -114,7 +114,9 @@ bool WriteArchive(const std::string& path, const char magic[8], std::vector<Arch
   }
   if (size > static_cast<uint64_t>(SIZE_MAX)) return Fail(err, "too large to save", ASR_ERR_INVALID_ARGUMENT);
   constexpr uint64_t kSealOverhead = 4096; /* header, nonce, tag */
-  if (max_bytes > 0 && size + (seal ? kSealOverhead : 0) > max_bytes)
+  const uint64_t overhead = seal ? kSealOverhead : 0;
+  if (size > UINT64_MAX - overhead) return Fail(err, "too large to save", ASR_ERR_INVALID_ARGUMENT);
+  if (max_bytes > 0 && size + overhead > max_bytes)
     return Fail(err, "too large to save: " + std::to_string(size >> 20) + " MB (at most " +
                          std::to_string(max_bytes >> 20) + " MB)",
                 ASR_ERR_INVALID_ARGUMENT);

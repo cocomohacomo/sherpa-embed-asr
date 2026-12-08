@@ -8,6 +8,7 @@
  * sealed when it holds voiceprints or a passphrase is given (docs/STORAGE.md).
  */
 #include "settings_pack.hpp"
+#include "settings_apply.hpp"
 
 #include <chrono>
 
@@ -30,19 +31,6 @@ bool Fail(std::string* err, const std::string& m, int32_t code = ASR_ERR_FAILED)
   if (err) *err = m;
   NoteErrorCode(code);
   return false;
-}
-
-/* a voiceprint call's failure: off in this engine, or the bytes */
-int32_t VoiceprintCode(const std::string& why) {
-  return why.find("not enabled") != std::string::npos || why.find("no voiceprint store") != std::string::npos
-             ? ASR_ERR_UNSUPPORTED
-             : ASR_ERR_FORMAT;
-}
-
-void AddWarn(std::string* warn, const std::string& m) {
-  if (!warn || m.empty()) return;
-  if (!warn->empty()) *warn += "; ";
-  *warn += m;
 }
 
 bool IsModelPathKey(const std::string& k) {
@@ -69,30 +57,6 @@ std::string OptionsJson(const std::map<std::string, std::string>& dump) {
     o += JsonQuote(kv.first) + ":" + JsonQuote(kv.second);
   }
   return o + "}";
-}
-
-bool JsonArray(const std::string& text, std::string* err) {
-  using json::JsonReader;
-  using json::JsonValue;
-  JsonValue root;
-  std::string jerr;
-  if (!JsonReader(text).Parse(&root, &jerr) || root.kind != JsonValue::kArray) {
-    if (err) *err = jerr.empty() ? "not a JSON array" : jerr;
-    return false;
-  }
-  return true;
-}
-
-bool JsonObject(const std::string& text, std::string* err) {
-  using json::JsonReader;
-  using json::JsonValue;
-  JsonValue root;
-  std::string jerr;
-  if (!JsonReader(text).Parse(&root, &jerr) || root.kind != JsonValue::kObject) {
-    if (err) *err = jerr.empty() ? "not a JSON object" : jerr;
-    return false;
-  }
-  return true;
 }
 
 }  // namespace
@@ -149,97 +113,63 @@ bool CollectSettings(Engine* engine, int32_t flags, std::vector<ArchiveEntry>* e
   return true;
 }
 
+namespace {
+
+/* the engine as what an import changes */
+class EngineTarget final : public SettingsTarget {
+ public:
+  explicit EngineTarget(Engine* e) : e_(e) {}
+  bool ProbeDictionary(const std::string& json, std::string* err) const override {
+    TermDictionaryNative tmp;
+    return tmp.LoadFromString(json, err, "json");
+  }
+  bool TextStagesOn() const override { return e_->TextStagesOn(); }
+  bool ProbeVoiceprints(const std::string& bytes, std::string* err) const override {
+    return e_->ProbeVoiceprintBytes(bytes, err);
+  }
+  std::string Dictionary() const override { return e_->DictionaryJson(); }
+  std::string Hotwords() const override { return e_->HotwordsText(); }
+  std::string Homophone() const override { return e_->HomophoneEvidence(); }
+  std::string Speakers() const override { return e_->SpeakersJson(); }
+  bool Voiceprints(std::string* bytes, std::string* err) const override {
+    std::string e;
+    *bytes = e_->ExportVoiceprintBytes(&e);
+    if (!e.empty()) {
+      if (err) *err = e;
+      return false;
+    }
+    if (bytes->empty()) *bytes = oed::Store().SaveBytes(); /* nothing enrolled */
+    return true;
+  }
+  bool SetDictionary(const std::string& json, std::string* err) override { return e_->ReplaceDictionary(json, err); }
+  bool SetHotwords(const std::string& text, std::string* err) override {
+    if (e_->SetHotwords(text.c_str()) >= 0) return true;
+    if (err) *err = e_->LastError();
+    return false;
+  }
+  bool SetHomophone(const std::string& tsv, std::string* err) override {
+    if (e_->ReplaceHomophoneEvidence(tsv.c_str()) >= 0) return true;
+    if (err) *err = e_->LastError();
+    return false;
+  }
+  bool SetSpeakers(const std::string& json, std::string* warn) override { return e_->ApplySpeakersJson(json, warn); }
+  bool SetVoiceprints(const std::string& bytes, std::string* err) override {
+    return e_->ImportVoiceprintBytes(bytes, err);
+  }
+  bool SetOptions(const std::string& json, std::string* warn) override {
+    return e_->NoteImportedOptions(json, warn);
+  }
+
+ private:
+  Engine* e_;
+};
+
+}  // namespace
+
 bool ApplySettings(Engine* engine, const std::vector<ArchiveEntry>& entries, int32_t flags, bool apply,
                    std::string* warn, std::string* err) {
-  const ArchiveEntry* dict = (flags & kSettingsDictionary) ? FindEntry(entries, "dictionary.json") : nullptr;
-  const ArchiveEntry* hot = (flags & kSettingsHotwords) ? FindEntry(entries, "hotwords.txt") : nullptr;
-  const ArchiveEntry* homo = (flags & kSettingsHomophone) ? FindEntry(entries, "homophone_evidence.tsv") : nullptr;
-  const ArchiveEntry* spk = (flags & kSettingsSpeakers) ? FindEntry(entries, "speakers.json") : nullptr;
-  const ArchiveEntry* vp = (flags & kSettingsVoiceprints) ? FindEntry(entries, "voiceprints.oed") : nullptr;
-  const ArchiveEntry* opt = (flags & kSettingsOptions) ? FindEntry(entries, "options.json") : nullptr;
-
-  if (dict) {
-    TermDictionaryNative tmp;
-    std::string derr;
-    if (!tmp.LoadFromString(dict->data, &derr, "json")) return Fail(err, "dictionary: " + derr, ASR_ERR_FORMAT);
-  }
-  if (homo && !engine->TextStagesOn()) return Fail(err, "homophone: the text stages are off", ASR_ERR_UNSUPPORTED);
-  if (vp) {
-    std::string verr;
-    if (!engine->ProbeVoiceprintBytes(vp->data, &verr)) return Fail(err, "voiceprints: " + verr, VoiceprintCode(verr));
-  }
-  if (spk) {
-    std::string serr;
-    if (!JsonArray(spk->data, &serr)) return Fail(err, "speakers.json: " + serr, ASR_ERR_FORMAT);
-  }
-  if (opt) {
-    std::string oerr;
-    if (!JsonObject(opt->data, &oerr)) return Fail(err, "options.json: " + oerr, ASR_ERR_FORMAT);
-  }
-
-  if (!apply) return true;
-
-  /* All or nothing: everything replaced is kept first and put back when a
-   * later step fails, voiceprints included (a disk save that fails rolls the
-   * store back itself; a failure after it puts the previous store back). */
-  struct Undo {
-    Engine* e = nullptr;
-    bool dict = false, hot = false, homo = false, spk = false, vp = false;
-    std::string old_dict, old_hot, old_homo, old_spk, old_vp;
-    ~Undo() { WipeString(&old_vp); } /* voiceprints are biometric */
-    void Run() {
-      const int32_t code = detail::ThreadErrorCode(); /* the failure's code, not the restore's */
-      std::string ignore;
-      if (vp) e->ImportVoiceprintBytes(old_vp, &ignore);
-      if (spk) e->ApplySpeakersJson(old_spk, &ignore);
-      if (homo) e->ReplaceHomophoneEvidence(old_homo.c_str());
-      if (hot) e->SetHotwords(old_hot.c_str());
-      if (dict) e->ReplaceDictionary(old_dict, &ignore);
-      NoteErrorCode(code);
-    }
-  } undo;
-  undo.e = engine;
-  auto failed = [&](const std::string& m) {
-    Fail(err, m);
-    undo.Run();
-    return false;
-  };
-  if (dict) {
-    undo.old_dict = engine->DictionaryJson();
-    std::string derr;
-    if (!engine->ReplaceDictionary(dict->data, &derr)) return failed("dictionary: " + derr);
-    undo.dict = true;
-  }
-  if (hot) {
-    undo.old_hot = engine->HotwordsText();
-    if (engine->SetHotwords(hot->data.c_str()) < 0) return failed(engine->LastError());
-    undo.hot = true;
-  }
-  if (homo) {
-    undo.old_homo = engine->HomophoneEvidence();
-    if (engine->ReplaceHomophoneEvidence(homo->data.c_str()) < 0) return failed(engine->LastError());
-    undo.homo = true;
-  }
-  if (spk) {
-    undo.old_spk = engine->SpeakersJson();
-    std::string sw;
-    if (!engine->ApplySpeakersJson(spk->data, &sw)) return failed(sw.empty() ? "speakers.json" : sw);
-    undo.spk = true;
-    AddWarn(warn, sw);
-  }
-  if (vp) {
-    std::string verr;
-    undo.old_vp = engine->ExportVoiceprintBytes(&verr);
-    if (undo.old_vp.empty()) undo.old_vp = oed::Store().SaveBytes(); /* nothing enrolled: back to empty */
-    if (!engine->ImportVoiceprintBytes(vp->data, &verr)) return failed("voiceprints: " + verr);
-    undo.vp = true;
-  }
-  if (opt) {
-    std::string oerr;
-    if (!engine->NoteImportedOptions(opt->data, &oerr)) return failed(oerr.empty() ? "options.json" : oerr);
-    AddWarn(warn, oerr);
-  }
-  return true;
+  EngineTarget target(engine);
+  return ApplySettingsTo(&target, entries, flags, apply, warn, err);
 }
 
 bool ExportSettings(Engine* engine, const std::string& path, int32_t flags, const std::string& passphrase,

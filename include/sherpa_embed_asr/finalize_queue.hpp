@@ -73,7 +73,8 @@ class FinalizeQueue {
   FinalizeQueue(const FinalizeQueue&) = delete;
   FinalizeQueue& operator=(const FinalizeQueue&) = delete;
 
-  /** pool_size 0: no pool (Submit never pre-decodes). */
+  /** pool_size 0: no pool (Submit never pre-decodes). Not while another
+   *  thread may Submit (it replaces the callbacks); Stop may run any time. */
   void Configure(int32_t pool_size, int32_t max_pending, DecodeFn decode, ProcessFn process);
   /** Queue a job (blocks while max_pending jobs wait). Throws if Stop begins
    *  while this call is waiting for capacity. predecode starts whole decode
@@ -110,6 +111,8 @@ class FinalizeQueue {
   bool stop_ = false;
   std::string error_;
   std::thread worker_;
+  std::thread::id worker_id_;  /* the running worker (WaitIdle from its own callback returns) */
+  int32_t stopping_ = 0;       /* Stops joining threads they took */
   std::vector<std::thread> pool_;
 };
 

@@ -114,12 +114,22 @@ class VoiceprintDbTests(unittest.TestCase):
             w.setsampwidth(2)
             w.setframerate(16000)
             w.writeframes(b"\x01\x00" * 16000 * 3)
-        cut = self.dir / "cut.wav"
-        cut.write_bytes(whole.read_bytes()[:-1001])
+        sources = [whole]
+        import shutil as sh
+        import subprocess
+
+        if sh.which("ffmpeg"):  # containers that state their length (MP3 does not: a cut one just ends)
+            for ext, args in (("flac", []), ("caf", ["-c:a", "pcm_s16le"])):
+                f = self.dir / f"whole.{ext}"
+                subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(whole), *args, str(f)], check=True)
+                sources.append(f)
         with self.db() as db:
-            with self.assertRaises(NativeError) as cm:
-                db.enroll_file("p", cut)
-            self.assertEqual(cm.exception.code_name, "ASR_ERR_FORMAT")
+            for src in sources:
+                cut = self.dir / f"cut{src.suffix}"
+                cut.write_bytes(src.read_bytes()[:-1001])
+                with self.subTest(fmt=src.suffix), self.assertRaises(NativeError) as cm:
+                    db.enroll_file("p", cut)
+                self.assertEqual(cm.exception.code_name, "ASR_ERR_FORMAT")
             self.assertEqual(db.list(), [])
             self.assertFalse(Path(db.path).exists())
 
