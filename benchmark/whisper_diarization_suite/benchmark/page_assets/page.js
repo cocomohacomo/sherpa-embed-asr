@@ -656,6 +656,11 @@ function langBadge(s) {
   const lang = s.language || "";
   return lang ? el("span", {class: "lang", title: `${lang} のモデルで書き起こしました`}, lang.toUpperCase()) : null;
 }
+// The engine no longer held the start of this utterance: the text misses it.
+function lostBadge(s) {
+  const lost = Number(s.lost_head_sec || 0);
+  return lost > 0 ? el("span", {class: "lost", title: `発話の先頭 ${lost.toFixed(1)} 秒が欠落しています（文字起こしに含まれていません）`}, "先頭欠落") : null;
+}
 function speakerBadge(s) {
   if (s.speaker === "?" && !s.speaker_name) // 話者を聞いて決める: not decided yet
     return el("span", {class: "spk pending", title: "まだ誰か決まっていません（「この声は誰？」に答えると決まります）"}, "？");
@@ -915,7 +920,7 @@ function segmentLine(s, textMode, boxId) {
     "data-parts": JSON.stringify([{t0, t1, text: shownText(s, textMode) || ""}])},
     segMeta(playButton(s.start, s.end, s.speaker),
       el("span", {class: "time", title: lagTitle(s)}, `${clock(s.start)} – ${clock(s.end)}`),
-      speakerBadge(s), langBadge(s), stageTag(s)),
+      speakerBadge(s), langBadge(s), lostBadge(s), stageTag(s)),
     segBody(...textParts(s, textMode, [s.overlapped ? el("span", {class: "muted"}, "（重なり）") : null], spanKey(t0, t1))));
 }
 function turnLine(t, open, textMode, boxId) {
@@ -931,7 +936,7 @@ function turnLine(t, open, textMode, boxId) {
     }))},
     segMeta(playButton(t.start, t.end, t.speaker),
       el("span", {class: "time", title: lagTitle(t)}, `${clock(t.start)} – ${clock(t.end)}`),
-      speakerBadge(t), langBadge(t), stageTag(t)),
+      speakerBadge(t), langBadge(t), lostBadge(t), stageTag(t)),
     segBody(...textParts(t, textMode, [t.overlapped ? el("span", {class: "muted"}, "（重なり）") : null,
       parts > 1 ? el("span", {class: "parts"}, `${parts} 区間`) : null], spanKey(t0, t1))));
 }

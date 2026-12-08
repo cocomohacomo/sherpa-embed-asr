@@ -35,6 +35,7 @@ struct TranscriptSegmentNative {
   std::vector<TranscriptChar> chars; /* char, abs time */
   bool overlapped = false;
   bool backchannel = false;
+  double lost_head_sec = 0.0; /* the start the engine no longer held (JSON export only) */
 };
 
 class TranscriptNative {

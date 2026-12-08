@@ -249,3 +249,11 @@ WAV/FLAC/MP3/CAF はファイルから直接ブロック単位で読み、一括
 52 ファイル（WAV 40・FLAC/MP3/W64/ID3/AIFF/Ogg/ADPCM/24bit/float/途中切れ）でブロック長 7/4096/160000 とも一括デコードとサンプル・エラーが完全一致。
 1 時間 48 kHz ステレオ WAV のピーク RSS 1357 MB → 40 MB。`Transcriber.transcribe(path)` はこれで逐次処理（16 kHz・44.1 kHz ステレオで従来と同一テキスト）。
 途中切れファイルのエラーは末尾で発生する（それまでのイベントは出る）。
+
+### 残課題の対応（続き）
+
+| 項目 | 対応 |
+|---|---|
+| デコーダの故障注入（ASan/UBSan） | 実ファイル 15 本 × 破損・切り詰め 60 通り = 900 件で一括／ブロック読みを比較。不一致 0 |
+| stb_vorbis の不具合（ファジングで発見） | 開けない Ogg で一時メモリがリーク → 自前バッファ（`stb_vorbis_alloc`、最大 64 MB まで拡張）で解決。そのバッファ使用時に負のサイズが境界チェックを通る問題 → `setup_malloc` / `setup_temp_malloc` に 1 行ガード（third_party/audio_decoders/README.md に記録） |
+| lost_head_sec の表示・保存 | bench の行に「先頭欠落」バッジ、保存 JSON・エクスポートに `lost_head_sec`、Python `Segment.lost_head_sec`（transcript JSON にも出力。バイナリのセッション形式は互換のため変更なし） |

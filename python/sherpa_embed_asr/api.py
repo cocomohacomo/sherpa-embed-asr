@@ -68,6 +68,7 @@ class Segment:
     overlapped: bool = False
     backchannel: bool = False  # あいづち (diarization)
     language: Optional[str] = None  # set when another language's model decoded it
+    lost_head_sec: float = 0.0  # its start was no longer held: the text misses it (0 = complete)
 
     @property
     def label(self) -> str:
@@ -587,6 +588,7 @@ class Transcriber:
                 overlapped=bool(s.get("overlapped", False)),
                 backchannel=bool(s.get("backchannel", False)),
                 language=s.get("language") or None,
+                lost_head_sec=float(s.get("lost_head_sec") or 0.0),
             ))
         speakers = [x for x in doc.get("speakers", []) if x]
         return Transcript(segs, speakers, round(self._samples / SAMPLE_RATE, 3))

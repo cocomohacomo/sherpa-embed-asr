@@ -339,8 +339,18 @@ class Mp3Reader final : public Reader {
 
 bool DecodeOgg(const void* d, size_t n, DecodedAudio* out, std::string* err) {
   if (n > static_cast<size_t>(INT32_MAX)) return Fail(err, "Ogg file too large", ASR_ERR_FORMAT);
+  /* stb_vorbis allocates from a buffer of ours: its failed opens leave
+   * scratch allocations behind with malloc, never with the buffer, which is
+   * freed here whatever happens. Too small: retried larger (64 MB at most). */
   int e = 0;
-  stb_vorbis* v = stb_vorbis_open_memory(static_cast<const unsigned char*>(d), static_cast<int>(n), &e, nullptr);
+  stb_vorbis* v = nullptr;
+  std::vector<char> arena;
+  for (size_t cap = size_t{1} << 20; cap <= (size_t{64} << 20); cap *= 4) {
+    arena.assign(cap, 0);
+    stb_vorbis_alloc a{arena.data(), static_cast<int>(arena.size())};
+    v = stb_vorbis_open_memory(static_cast<const unsigned char*>(d), static_cast<int>(n), &e, &a);
+    if (v || e != VORBIS_outofmem) break;
+  }
   if (!v) return Fail(err, "not a readable Ogg Vorbis file", ASR_ERR_FORMAT);
   const stb_vorbis_info info = stb_vorbis_get_info(v);
   out->channels = info.channels;

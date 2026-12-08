@@ -59,6 +59,7 @@ def segment_from_final_event(ev: dict) -> TranscriptSegment:
         emitted_speaker=engine_spk,
         unix_t0=None if ev.get("t0_unix") is None else float(ev["t0_unix"]),
         language=str(ev.get("language") or ""),
+        lost_head_sec=float(ev.get("lost_head_sec") or 0.0),
     )
 
 

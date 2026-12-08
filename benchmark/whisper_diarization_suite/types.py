@@ -43,6 +43,9 @@ class TranscriptSegment:
     suggestions: list = field(default_factory=list)
     doubt: str = ""  # the text with 【】 around what the ASR doubted (no alternative)
     language: str = ""  # another language's model wrote it ("" = the main, Japanese)
+    # seconds of the utterance's start the engine no longer held: the text
+    # misses its beginning (0 = complete; docs/DECODE_INTEGRITY_DECISIONS.md)
+    lost_head_sec: float = 0.0
     # same-reading spellings the engine is not sure of (docs/HOMOPHONE.md):
     # [{"id", "at", "len", "reading", "current", "options": [{"text", "p"}]}],
     # at / len in characters of text; the screen shows [a/b/other] there
@@ -87,6 +90,7 @@ class TranscriptSegment:
             suggestions=list(data.get("suggestions") or []),
             choices=list(data.get("choices") or []),
             language=str(data.get("language") or ""),
+            lost_head_sec=float(data.get("lost_head_sec") or 0.0),
             unix_t0=data.get("unix_t0"),
             speech_t0=(
                 None

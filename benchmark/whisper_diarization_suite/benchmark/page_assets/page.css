@@ -256,6 +256,7 @@ section.tab.fit.active { display: flex; flex-direction: column; flex: 1 1 auto; 
 .ask-card .ask-why { font-size: 12px; margin-right: 4px; }
 .ask-card .ask-name { width: 9em; }
 .ask-card .ask-later { margin-left: auto; }
+.seg .lost { font-size: 11px; border: 1px solid var(--warn, #b45309); color: var(--warn, #b45309); border-radius: 3px; padding: 0 3px; margin-right: 6px; }
 .seg .lang { font-size: 11px; border: 1px solid var(--muted); color: var(--muted); border-radius: 3px; padding: 0 3px; margin-right: 6px; }
 
 .session-row { border-top: 1px solid var(--line); padding: 8px 0; }

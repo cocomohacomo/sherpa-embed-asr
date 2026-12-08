@@ -158,7 +158,8 @@ std::string TranscriptNative::Json() const {
             ",\"speaker_live\":" + JsonQuote(s.speaker_live) + ",\"text\":" + JsonQuote(s.text) +
             (s.has_normalized ? ",\"normalized\":" + JsonQuote(s.normalized) : std::string()) +
             ",\"overlapped\":" + (s.overlapped ? "true" : "false") +
-            ",\"backchannel\":" + (s.backchannel ? "true" : "false") + ",\"chars\":[" + chars + "]}";
+            ",\"backchannel\":" + (s.backchannel ? "true" : "false") +
+            (s.lost_head_sec > 0 ? ",\"lost_head_sec\":" + F3(s.lost_head_sec) : std::string()) + ",\"chars\":[" + chars + "]}";
   }
   std::string sp;
   for (size_t i = 0; i < spks.size(); ++i) sp += (i ? "," : "") + JsonQuote(spks[i]);
