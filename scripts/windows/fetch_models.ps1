@@ -15,6 +15,23 @@ $AsrUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sh
 $AsrDir = "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
 $AsrArchive = "$AsrDir.tar.bz2"
 
+# curl.exe / python.exe / tar.exe write progress to stderr. With
+# $ErrorActionPreference = Stop that stream becomes NativeCommandError and
+# aborts the script even when the exit code is 0. Judge the exit code only.
+function Invoke-Native {
+    param([Parameter(Mandatory = $true)][scriptblock]$Command)
+    # stdout and stderr stay on the console. A function that lets them fall
+    # through also returns that text, so the caller cannot see the exit code.
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Command *>&1 | Out-Host
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+    return $LASTEXITCODE
+}
+
 function Get-RemoteFile {
     param(
         [Parameter(Mandatory = $true)][string]$Uri,
@@ -22,9 +39,11 @@ function Get-RemoteFile {
     )
     $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
     if ($curl) {
-        & curl.exe -L --fail --retry 3 --retry-delay 2 -o $OutFile $Uri
-        if ($LASTEXITCODE -ne 0) {
-            throw "curl.exe failed downloading $Uri (exit $LASTEXITCODE)"
+        $code = Invoke-Native {
+            & curl.exe -L --silent --show-error --fail --retry 3 --retry-delay 2 -o $OutFile $Uri
+        }
+        if ($code -ne 0) {
+            throw "curl.exe failed downloading $Uri (exit $code)"
         }
     } else {
         Write-Warning "curl.exe not found; falling back to Invoke-WebRequest"
@@ -49,15 +68,15 @@ import tarfile
 tarfile.open(r'$archiveEsc', 'r:bz2').extractall(r'$destEsc')
 print('extracted', r'$archiveEsc')
 "@
-        & python -c $code
-        if ($LASTEXITCODE -ne 0) {
+        $codeExit = Invoke-Native { & python -c $code }
+        if ($codeExit -ne 0) {
             throw "Python tarfile extract failed for $ArchivePath"
         }
         return
     }
     # Fallback: system tar (may fail without bzip2 support)
-    tar -xjf $ArchivePath -C $Destination
-    if ($LASTEXITCODE -ne 0) {
+    $tarExit = Invoke-Native { & tar -xjf $ArchivePath -C $Destination }
+    if ($tarExit -ne 0) {
         throw "tar extract failed for $ArchivePath (install Python or bzip2-capable tar)"
     }
 }

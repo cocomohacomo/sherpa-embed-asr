@@ -69,6 +69,15 @@ def resolve(command: str) -> Callable[[Optional[list[str]]], int]:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    # Before a subcommand imports sherpa_onnx or loads the C++ library.
+    # Corpus fetch decodes audio (native DLL, older ORT on PATH) and run
+    # then imports the wheel, which needs that ORT's API.
+    try:
+        from .dll_guard import ensure_native_isolation
+
+        ensure_native_isolation()
+    except Exception:  # noqa: BLE001 — non-Windows, or the wheel is not installed
+        pass
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args[0] in ("-h", "--help", "help"):
         print(_usage())

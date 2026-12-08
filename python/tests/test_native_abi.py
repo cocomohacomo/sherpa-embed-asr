@@ -548,7 +548,10 @@ class DistroTests(unittest.TestCase):
 
 def _release_archives() -> list[Path]:
     """The packed archives of this version (bench / python / lib flavors, docs/BUILD.md)."""
-    pv = re.search(r"project\(sherpa_embed_asr VERSION ([0-9.]+)", (REPO / "CMakeLists.txt").read_text()).group(1)
+    pv = re.search(
+        r"project\(sherpa_embed_asr VERSION ([0-9.]+)",
+        (REPO / "CMakeLists.txt").read_text(encoding="utf-8"),
+    ).group(1)
     return sorted(p for p in (REPO / "dist").glob("sherpa-embed-asr*-linux-*.tar.gz") if f"-{pv}" in p.name)
 
 
@@ -567,7 +570,7 @@ class ReleaseArchiveTests(unittest.TestCase):
         import tarfile
         import tempfile
 
-        digest = (archive.parent / (archive.name + ".sha256")).read_text().split()[0]
+        digest = (archive.parent / (archive.name + ".sha256")).read_text(encoding="utf-8").split()[0]
         self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), digest)
         with tempfile.TemporaryDirectory() as tmp:
             with tarfile.open(archive) as tf:
@@ -588,7 +591,7 @@ class ReleaseArchiveTests(unittest.TestCase):
             run = subprocess.run([f"{tmp}/b/transcribe", str(WAVS[1]), "srt"], cwd="/", env=env,
                                  capture_output=True, text=True, encoding="utf-8", check=True)
             self.assertIn("-->", run.stdout)
-            pv = re.search(r"project\(sherpa_embed_asr VERSION ([0-9.]+)", (REPO / "CMakeLists.txt").read_text()).group(1)
+            pv = re.search(r"project\(sherpa_embed_asr VERSION ([0-9.]+)", (REPO / "CMakeLists.txt").read_text(encoding="utf-8")).group(1)
             self.assertIn(pv, run.stderr)
             js = subprocess.run([f"{tmp}/b/transcribe", str(WAVS[1]), "json"], cwd="/", env=env,
                                 capture_output=True, text=True, encoding="utf-8", check=True).stdout

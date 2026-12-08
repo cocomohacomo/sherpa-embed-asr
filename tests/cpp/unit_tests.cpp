@@ -545,12 +545,18 @@ static void TestSessionAudioSaveWhileAppending() {
   std::atomic<bool> run{true};
   std::atomic<long long> worst_us{0};
   std::thread feeder([&] {
+    /* Extent() is taken again for each save, and this thread appends the
+     * whole time. A tight loop on a slow CPU grows the buffer faster than
+     * the save can copy it (PC21T0075: std::bad_alloc, previously an
+     * uncaught terminate / 0xc0000409). A short pause keeps the overlap
+     * and bounds the audio. */
     while (run) {
       const auto t0 = std::chrono::steady_clock::now();
       a.Append(x.data(), 160);
       const long long us = std::chrono::duration_cast<std::chrono::microseconds>(
                                std::chrono::steady_clock::now() - t0).count();
       if (us > worst_us) worst_us = us;
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
   });
   std::vector<std::string> saves;
@@ -1764,8 +1770,12 @@ static void TestTextFormat() {
 static void TestFindTransducer() {
   using namespace sherpa_embed_asr;
   namespace fs = std::filesystem;
-  const fs::path d = fs::temp_directory_path() / "sea_find_transducer";
-  fs::remove_all(d);
+  /* Relative ASCII path. temp_directory_path() sits under the user profile;
+   * on a cp932 Windows account (管理者) path::string() / ofstream cannot
+   * encode that folder and throw. Same reason as TestSecureStore. */
+  const fs::path d = "sea_find_transducer";
+  std::error_code ec;
+  fs::remove_all(d, ec);
   fs::create_directories(d);
   for (const char* f : {"encoder-x.onnx", "encoder-x.int8.onnx", "decoder-x.onnx", "joiner-x.int8.onnx", "tokens.txt"})
     std::ofstream(d / f) << "x";
@@ -1780,9 +1790,9 @@ static void TestFindTransducer() {
   /* a named file that exists wins */
   want.encoder = "encoder-x.onnx";
   CHECK(fs::path(FindTransducer(dir, want).encoder).filename() == "encoder-x.onnx");
-  fs::remove(d / "joiner-x.int8.onnx");
+  fs::remove(d / "joiner-x.int8.onnx", ec);
   CHECK(FindTransducer(dir).Missing() == "joiner");
-  fs::remove_all(d);
+  fs::remove_all(d, ec);
 }
 
 /* A persistent replace failure must preserve the destination and clean
@@ -1926,63 +1936,84 @@ static void TestVoiceprintDbConcurrentCommit() {
   fs::remove_all(dir, ec);
 }
 
+static void Run(const char* name, void (*fn)()) {
+  /* ctest on Windows captured nothing: stdout is block-buffered when it is
+   * not a console, and a fastfail (0xc0000409) does not flush it. The last
+   * line on stderr is the test that was entered. */
+  std::fprintf(stderr, "unit_tests: %s\n", name);
+  std::fflush(stderr);
+  try {
+    fn();
+  } catch (const std::exception& ex) {
+    std::fprintf(stderr, "unit_tests: %s threw %s\n", name, ex.what());
+    std::fflush(stderr);
+    ++g_fail;
+  } catch (...) {
+    std::fprintf(stderr, "unit_tests: %s threw\n", name);
+    std::fflush(stderr);
+    ++g_fail;
+  }
+}
+
 int main() {
-  TestVoiceprintDbConcurrentCommit();
-  TestSampleBuffer();
-  TestAtomicWritePreservesDestinationOnReplaceFailure();
-  TestAtomicWriteConcurrent();
-  TestSessionAudioLongAppend();
-  TestTextFormat();
-  TestFindTransducer();
-  TestRealFft();
-  TestAuxIva();
-  TestSecureStore();
-  TestStoreSampleIdsAfterLoad();
-  TestSealedArchive();
-  TestUserDir();
-  TestReadModelFile();
-  TestByteIo();
-  TestSessionAudio();
-  TestTranscriptAndBookBytes();
-  TestTranscriptFinalRecordIsolation();
-  TestConditioningSplit();
-  TestTermsFromEdit();
-  TestLearnTerms();
-  TestPunctTidy();
-  TestHomophoneSession();
-  TestCrosstalkAlignment();
-  TestTermGraph();
-  TestSeibunkaRules();
-  TestSeibunkaWordBounds();
-  TestCorrectionHelpers();
-  TestQuietFrame();
-  TestLowestEnergyFrame();
-  TestSentenceGap();
-  TestQueueOrderAndPredecode();
-  TestQueueStickyError();
-  TestQueueDecodeErrorReachesWorker();
-  TestQueueSubmitAllocationFailure();
-  TestQueueStartAllocationFailure();
-  TestStreamLinearResampler();
-  TestSettingsImportAllOrNothing();
-  TestStreamLinearResamplerLong();
-  TestQueueStopSubmitRace();
-  TestSplitTwoPieces();
-  TestSplitShiftMovesBoundaryChar();
-  TestSplitPunctuationAndTokenBoundary();
-  TestSplitMissingAndShortTimesFallback();
-  TestSplitPunctuationPrefixAndUnicodeWhitespace();
-  TestSplitShiftExactBoundary();
-  TestSplitEmpty();
-  TestSettingsPackIo();
-  TestArchiveDecodeHostileNamesAndAtomicity();
-  TestEmbedCache();
-  TestSessionAudioDropped();
-  TestSessionAudioSaveExtent();
-  TestSeparatorsChunkInvariant();
-  TestSessionAudioSaveWhileAppending();
-  TestStreamedArchiveEntryFailures();
-  TestSessionAudioWavStreamed();
+  std::setvbuf(stderr, nullptr, _IONBF, 0);
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+  Run("TestVoiceprintDbConcurrentCommit", TestVoiceprintDbConcurrentCommit);
+  Run("TestSampleBuffer", TestSampleBuffer);
+  Run("TestAtomicWritePreservesDestinationOnReplaceFailure", TestAtomicWritePreservesDestinationOnReplaceFailure);
+  Run("TestAtomicWriteConcurrent", TestAtomicWriteConcurrent);
+  Run("TestSessionAudioLongAppend", TestSessionAudioLongAppend);
+  Run("TestTextFormat", TestTextFormat);
+  Run("TestFindTransducer", TestFindTransducer);
+  Run("TestRealFft", TestRealFft);
+  Run("TestAuxIva", TestAuxIva);
+  Run("TestSecureStore", TestSecureStore);
+  Run("TestStoreSampleIdsAfterLoad", TestStoreSampleIdsAfterLoad);
+  Run("TestSealedArchive", TestSealedArchive);
+  Run("TestUserDir", TestUserDir);
+  Run("TestReadModelFile", TestReadModelFile);
+  Run("TestByteIo", TestByteIo);
+  Run("TestSessionAudio", TestSessionAudio);
+  Run("TestTranscriptAndBookBytes", TestTranscriptAndBookBytes);
+  Run("TestTranscriptFinalRecordIsolation", TestTranscriptFinalRecordIsolation);
+  Run("TestConditioningSplit", TestConditioningSplit);
+  Run("TestTermsFromEdit", TestTermsFromEdit);
+  Run("TestLearnTerms", TestLearnTerms);
+  Run("TestPunctTidy", TestPunctTidy);
+  Run("TestHomophoneSession", TestHomophoneSession);
+  Run("TestCrosstalkAlignment", TestCrosstalkAlignment);
+  Run("TestTermGraph", TestTermGraph);
+  Run("TestSeibunkaRules", TestSeibunkaRules);
+  Run("TestSeibunkaWordBounds", TestSeibunkaWordBounds);
+  Run("TestCorrectionHelpers", TestCorrectionHelpers);
+  Run("TestQuietFrame", TestQuietFrame);
+  Run("TestLowestEnergyFrame", TestLowestEnergyFrame);
+  Run("TestSentenceGap", TestSentenceGap);
+  Run("TestQueueOrderAndPredecode", TestQueueOrderAndPredecode);
+  Run("TestQueueStickyError", TestQueueStickyError);
+  Run("TestQueueDecodeErrorReachesWorker", TestQueueDecodeErrorReachesWorker);
+  Run("TestQueueSubmitAllocationFailure", TestQueueSubmitAllocationFailure);
+  Run("TestQueueStartAllocationFailure", TestQueueStartAllocationFailure);
+  Run("TestStreamLinearResampler", TestStreamLinearResampler);
+  Run("TestSettingsImportAllOrNothing", TestSettingsImportAllOrNothing);
+  Run("TestStreamLinearResamplerLong", TestStreamLinearResamplerLong);
+  Run("TestQueueStopSubmitRace", TestQueueStopSubmitRace);
+  Run("TestSplitTwoPieces", TestSplitTwoPieces);
+  Run("TestSplitShiftMovesBoundaryChar", TestSplitShiftMovesBoundaryChar);
+  Run("TestSplitPunctuationAndTokenBoundary", TestSplitPunctuationAndTokenBoundary);
+  Run("TestSplitMissingAndShortTimesFallback", TestSplitMissingAndShortTimesFallback);
+  Run("TestSplitPunctuationPrefixAndUnicodeWhitespace", TestSplitPunctuationPrefixAndUnicodeWhitespace);
+  Run("TestSplitShiftExactBoundary", TestSplitShiftExactBoundary);
+  Run("TestSplitEmpty", TestSplitEmpty);
+  Run("TestSettingsPackIo", TestSettingsPackIo);
+  Run("TestArchiveDecodeHostileNamesAndAtomicity", TestArchiveDecodeHostileNamesAndAtomicity);
+  Run("TestEmbedCache", TestEmbedCache);
+  Run("TestSessionAudioDropped", TestSessionAudioDropped);
+  Run("TestSessionAudioSaveExtent", TestSessionAudioSaveExtent);
+  Run("TestSeparatorsChunkInvariant", TestSeparatorsChunkInvariant);
+  Run("TestSessionAudioSaveWhileAppending", TestSessionAudioSaveWhileAppending);
+  Run("TestStreamedArchiveEntryFailures", TestStreamedArchiveEntryFailures);
+  Run("TestSessionAudioWavStreamed", TestSessionAudioWavStreamed);
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);
     return 1;
