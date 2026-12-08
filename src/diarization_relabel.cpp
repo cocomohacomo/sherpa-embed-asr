@@ -47,6 +47,7 @@ void OnlineSpeakerClusterer::Record(const std::vector<float>& emb, double t0, do
       }
     }
     if (best_k >= 0 && (best >= opt_.relabel_micro_threshold || micro_.size() >= kRelabelMaxMicro)) {
+      if (best < opt_.relabel_micro_threshold) ++micro_forced_; /* the cap, not the voice, decided */
       for (size_t i = 0; i < e.size(); ++i) micro_[static_cast<size_t>(best_k)][i] += e[i];
       micro = best_k;
     } else {
@@ -505,6 +506,13 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
       atom_w[it->second] += std::max(1e-3, history_[i].t1 - history_[i].t0);
     }
     const size_t A = atom_lab.size();
+    if (A > kRelabelMaxMicro) {
+      /* the A x A matrix below would not be bounded (A can reach the
+       * history size: 20000 -> ~3 GB): keep the single run's labels, as
+       * relabel_consensus=0 gives (counted in ConsensusSkipped) */
+      ++consensus_skipped_;
+      k = one(base, base_thr, &assign, &n_cl);
+    } else {
     /* S[a][b] = sum of w_a w_b C(a, b) over the members (average linkage numerators) */
     std::vector<std::vector<double>> S(A, std::vector<double>(A, 0.0));
     for (size_t a = 0; a < A; ++a)
@@ -518,19 +526,35 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
     for (size_t a = 0; a < A; ++a) alive[a] = a;
     std::vector<size_t> top(A);
     for (size_t a = 0; a < A; ++a) top[a] = a;
+    /* each row keeps its best partner b > a (first max, as the full scan):
+     * a merge recomputes only the rows it touched (see cluster above) */
+    constexpr size_t kNoAtom = static_cast<size_t>(-1);
+    std::vector<char> live_atom(A, 1);
+    std::vector<size_t> sb(A, kNoAtom);
+    std::vector<double> sv(A, -1.0);
+    auto sval = [&](size_t a, size_t b) { return S[a][b] / (W[a] * W[b]); };
+    auto srow = [&](size_t a) {
+      sb[a] = kNoAtom;
+      sv[a] = -1.0;
+      for (size_t b = a + 1; b < A; ++b) {
+        if (!live_atom[b]) continue;
+        const double v = sval(a, b);
+        if (v > sv[a]) {
+          sv[a] = v;
+          sb[a] = b;
+        }
+      }
+    };
+    for (size_t a = 0; a < A; ++a) srow(a);
     for (;;) {
       if (alive.size() <= 1 || (k_used > 0 && alive.size() <= k_used)) break;
       double best = -1.0;
       size_t ba = 0, bb = 0;
-      for (size_t x = 0; x < alive.size(); ++x)
-        for (size_t y = x + 1; y < alive.size(); ++y) {
-          const size_t a = alive[x], b = alive[y];
-          const double v = S[a][b] / (W[a] * W[b]);
-          if (v > best) {
-            best = v;
-            ba = a;
-            bb = b;
-          }
+      for (size_t a : alive) /* ascending: the full scan's order */
+        if (sb[a] != kNoAtom && sv[a] > best) {
+          best = sv[a];
+          ba = a;
+          bb = sb[a];
         }
       if (k_used == 0 && best < 0.5) break;
       for (size_t q = 0; q < A; ++q) S[ba][q] += S[bb][q];
@@ -539,6 +563,19 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
       for (size_t& t : top)
         if (t == bb) t = ba;
       alive.erase(std::find(alive.begin(), alive.end(), bb));
+      live_atom[bb] = 0;
+      sb[bb] = kNoAtom;
+      for (size_t a : alive) {
+        if (a == ba || sb[a] == ba || sb[a] == bb) {
+          srow(a);
+        } else if (a < ba) {
+          const double v = sval(a, ba);
+          if (v > sv[a] || (v == sv[a] && ba < sb[a])) {
+            sv[a] = v;
+            sb[a] = ba;
+          }
+        }
+      }
     }
     /* small leftovers (rare label combinations) join the closest large one */
     if (k_used == 0 && !live && opt_.relabel_absorb_share > 0) {
@@ -572,6 +609,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
       assign[i] = static_cast<int32_t>(std::find(ids.begin(), ids.end(), top[atom[i]]) - ids.begin());
     n_cl = ids.size();
     k = k_used;
+    }
   } else {
     k = one(base, base_thr, &assign, &n_cl);
   }
@@ -585,9 +623,13 @@ bool OnlineSpeakerClusterer::MaybeLiveRelabel(double t_now, std::vector<RelabelS
   /* A relabel grows faster than linearly with the history (~1 s at 2880
    * pieces, ~11 s at 20000, measured worst case) and holds the finalization
    * worker: past 2880 pieces the interval grows with the history, so the
-   * share of the worker it takes stays about the same. Deterministic (no
+   * share of the worker it takes stays at a few % (measured worst case:
+   * <= ~6 %, docs/DECODE_INTEGRITY_DECISIONS.md). Deterministic (no
    * wall clock): the same input relabels at the same points. */
-  const double scale = std::max(1.0, static_cast<double>(history_.size()) / 2880.0);
+  const double grown = static_cast<double>(history_.size()) / 2880.0;
+  /* consensus clusters 9 times (~2.5-3x the time, measured): its interval
+   * grows 3x as fast once past 2880 pieces (shorter sessions unchanged) */
+  const double scale = grown > 1.0 ? grown * (opt_.relabel_consensus ? 3.0 : 1.0) : 1.0;
   if (opt_.live_relabel_sec <= 0 || t_now - last_live_relabel_ < opt_.live_relabel_sec * scale) return false;
   int32_t long_pieces = 0;
   for (const auto& h : history_) long_pieces += h.micro >= 0 ? 1 : 0;

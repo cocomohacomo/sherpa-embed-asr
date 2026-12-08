@@ -99,7 +99,9 @@ struct EngineStats {
   int32_t pool_workers = 0;
   double pool_wait_sec = 0.0;
   /* added last: the members above keep their offsets */
-  int32_t pool_asr_threads = 0; /* ORT threads per pooled decode (pool_workers x this = decode threads) */
+  int32_t pool_asr_threads = 0;
+  int64_t relabel_micro_forced = 0;      /* see OnlineSpeakerClusterer::RelabelMicroForced */
+  int64_t relabel_consensus_skipped = 0; /* ORT threads per pooled decode (pool_workers x this = decode threads) */
 };
 
 /*

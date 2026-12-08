@@ -778,6 +778,8 @@ EngineStats Engine::StatsSnapshot() const {
     out.embed_cache_hits = diarizer_->EmbedCacheHits();
     out.seg_calls = diarizer_->SegCalls();
     out.seg_skips = diarizer_->SegSkips();
+    out.relabel_micro_forced = diarizer_->RelabelMicroForced();
+    out.relabel_consensus_skipped = diarizer_->RelabelConsensusSkipped();
   }
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   out.pool_asr_threads = impl_ && pool_size_ > 0 ? impl_->asr_threads : 0;

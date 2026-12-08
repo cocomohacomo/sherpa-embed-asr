@@ -186,10 +186,12 @@ class SessionCentredRelabelTests(unittest.TestCase):
             f"{i * 2.5:.2f},{i * 2.5 + 2.2:.2f},live," + ";".join(f"{x:.5f}" for x in rng.standard_normal(32))
             for i in range(n)
         )
-        t = time.time()
-        out = _run([f"relabel\t1\t0.5\t{blob}"])[0].split()
-        self.assertEqual(len(out), n)
-        self.assertLess(time.time() - t, 60.0)
+        for consensus in (0, 1):  # consensus: more atoms than the cap -> the single run
+            t = time.time()
+            out = _run([f"relabel\t1\t0.5\t{blob}\t{consensus}\t0"])[0].split()
+            with self.subTest(consensus=consensus):
+                self.assertEqual(len(out), n)
+                self.assertLess(time.time() - t, 60.0)
 
     @unittest.skipUnless(TOOL.is_file(), "native parity tool not built")
     def test_native_relabel_equals_python(self) -> None:

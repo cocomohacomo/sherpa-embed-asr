@@ -103,11 +103,13 @@ int main() {
         out += (out.empty() ? "" : " ") + c.LabelEmbedding(e, std::atof(p[0].c_str()), std::atof(p[1].c_str()), false);
       }
     } else if (!f.empty() && f[0] == "relabel" && f.size() >= 4) {
-      /* relabel <center 0|1> <threshold> <t0,t1,spk,e1;e2;...|...> → new ids */
+      /* relabel <center 0|1> <threshold> <t0,t1,spk,e1;e2;...|...> [consensus 0|1] [speakers] → new ids */
       DiarizationOptions o;
       o.relabel_center = f[1] == "1";
       o.relabel_center_threshold = static_cast<float>(std::atof(f[2].c_str()));
       o.relabel_threshold = o.relabel_center_threshold;
+      if (f.size() >= 5) o.relabel_consensus = f[4] == "1";
+      const int32_t speakers = f.size() >= 6 ? std::atoi(f[5].c_str()) : 0;
       OnlineSpeakerClusterer c(o);
       for (const auto& piece : Split(f[3], '|')) {
         const std::vector<std::string> p = Split(piece, ',');
@@ -116,7 +118,7 @@ int main() {
         for (const auto& x : Split(p[3], ';')) e.push_back(static_cast<float>(std::atof(x.c_str())));
         c.RecordPiece(e, std::atof(p[0].c_str()), std::atof(p[1].c_str()), p[2]);
       }
-      for (const auto& s : c.Relabel()) out += (out.empty() ? "" : " ") + s.to;
+      for (const auto& s : c.Relabel(speakers)) out += (out.empty() ? "" : " ") + s.to;
     } else if (!f.empty() && f[0] == "ngram" && f.size() >= 4) {
       auto& m = ngrams[f[1]];
       if (!m) {
