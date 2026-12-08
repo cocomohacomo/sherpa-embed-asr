@@ -779,7 +779,9 @@ EngineStats Engine::StatsSnapshot() const {
     out.seg_calls = diarizer_->SegCalls();
     out.seg_skips = diarizer_->SegSkips();
   }
+#if SHERPA_EMBED_ASR_HAS_SHERPA
   out.pool_asr_threads = impl_ && pool_size_ > 0 ? impl_->asr_threads : 0;
+#endif
   out.language_decodes = stats_language_decodes_;
   out.head_restores = stats_head_restores_;
   out.punctuation_wall_sec += static_cast<double>(stats_text_post_us_.load()) / 1e6;
