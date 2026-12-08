@@ -162,8 +162,15 @@ static std::string Slurp(const std::string& p) {
   return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
+/* WriteArchive consumes its entries: a test's copy */
+static std::vector<ArchiveEntry>* Copy(const std::vector<ArchiveEntry>& v) {
+  static std::vector<ArchiveEntry> t;
+  t = v;
+  return &t;
+}
+
 static bool WriteSettingsPack(const std::string& path, const std::vector<ArchiveEntry>& entries, std::string* err) {
-  return WriteArchive(path, kSettingsMagic, entries, nullptr, err);
+  return WriteArchive(path, kSettingsMagic, Copy(entries), nullptr, err);
 }
 static bool ReadSettingsPack(const std::string& path, std::vector<ArchiveEntry>* entries, std::string* err) {
   return ReadArchive(path, kSettingsMagic, SealKey{}, 1u << 29, entries, nullptr, err);
@@ -335,7 +342,9 @@ static void TestSealedArchive() {
   SealKey pass;
   pass.passphrase = "correct horse";
   pass.label = "saved session";
-  CHECK(WriteArchive(path, kSessionMagic, in, &pass, &err));
+  CHECK(!WriteArchive(path, kSessionMagic, Copy(in), &pass, &err, 4096)); /* larger than it may be read back */
+  CHECK(!fs::exists(path) && err.find("too large") != std::string::npos);
+  CHECK(WriteArchive(path, kSessionMagic, Copy(in), &pass, &err));
   const std::string disk = Slurp(path);
   CHECK(disk.compare(0, 8, "SEASEC01") == 0);
   CHECK(disk.find("manifest") == std::string::npos && disk.find("山田") == std::string::npos);
@@ -362,7 +371,7 @@ static void TestSealedArchive() {
   CHECK(!ReadArchive(path, kSessionMagic, pass, 1u << 20, &out, nullptr, &err));
   /* device key (DPAPI on Windows; a key file elsewhere, made on first use) */
   const SealKey dev = ArchiveKey(dir.string(), "", "settings pack");
-  CHECK(WriteArchive(path, kSettingsMagic, in, &dev, &err));
+  CHECK(WriteArchive(path, kSettingsMagic, Copy(in), &dev, &err));
   CHECK(ReadArchive(path, kSettingsMagic, dev, 1u << 20, &out, &sealed, &err));
   CHECK(sealed && out.size() == 2);
 #ifndef _WIN32
@@ -450,9 +459,9 @@ static void TestSessionAudioWavStreamed() {
 }
 
 static void TestSessionAudioDropped() {
-  /* past what one WAV holds, audio is dropped and counted; the count follows
+  /* past what a saved session holds, audio is dropped and counted; the count follows
    * the held audio: reset by Clear(false) and LoadBytes, kept by Clear(true) */
-  const int64_t max = (0xffffffffll - 64) / 2;
+  const int64_t max = ((4ll << 30) - (256ll << 20)) / 2;
   SessionAudio a(16000);
   a.Begin(static_cast<double>(max - 10) / 16000.0);
   std::vector<float> x(100, 0.1f);
@@ -741,6 +750,51 @@ static void TestQueueDecodeErrorReachesWorker() {
   q.Submit(Job(0), true);
   q.WaitIdle();
   CHECK(q.Failed(&seen) && seen == "async finalization: decode failed");
+}
+
+/* allocation failure injection: the n-th allocation on the arming thread throws */
+static thread_local int g_fail_alloc_in = 0;
+void* operator new(std::size_t n) {
+  if (g_fail_alloc_in > 0 && --g_fail_alloc_in == 0) throw std::bad_alloc();
+  if (void* p = std::malloc(n ? n : 1)) return p;
+  throw std::bad_alloc();
+}
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+
+static void TestQueueSubmitAllocationFailure() {
+  /* an allocation failing anywhere in Submit leaves the queue consistent:
+   * nothing half-queued, the counters back, WaitIdle returns */
+  FinalizeQueue q;
+  std::atomic<int> done{0};
+  q.Configure(1, 4, [](PreDecode& p) { p.whole.text = "x"; },
+              [&](FinalJob& j) {
+                if (j.pre) j.pre->Wait();
+                ++done;
+              });
+  q.Submit(Job(0), true); /* threads started: the armed allocations are Submit's own */
+  q.WaitIdle();
+  int threw = 0, ok = 1;
+  for (int k = 1; k <= 12; ++k) {
+    FinalJob j = Job(k);
+    g_fail_alloc_in = k;
+    try {
+      q.Submit(std::move(j), true);
+      ++ok;
+    } catch (const std::bad_alloc&) {
+      ++threw;
+    }
+    g_fail_alloc_in = 0;
+  }
+  q.WaitIdle();
+  CHECK(threw > 0);
+  CHECK(done == ok);
+  CHECK(q.PendingSamples() == 0);
+  q.Submit(Job(99), true);
+  q.WaitIdle();
+  CHECK(done == ok + 1);
+  std::string err;
+  CHECK(!q.Failed(&err));
 }
 
 static std::vector<float> Tone(int frames_loud, int frames_quiet, int frames_loud2, int frame) {
@@ -1536,6 +1590,7 @@ int main() {
   TestQueueOrderAndPredecode();
   TestQueueStickyError();
   TestQueueDecodeErrorReachesWorker();
+  TestQueueSubmitAllocationFailure();
   TestSplitTwoPieces();
   TestSplitShiftMovesBoundaryChar();
   TestSplitPunctuationAndTokenBoundary();

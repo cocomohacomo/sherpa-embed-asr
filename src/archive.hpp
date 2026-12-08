@@ -46,9 +46,13 @@ bool EncodeArchive(const char magic[8], const std::vector<ArchiveEntry>& entries
 bool DecodeArchive(const char magic[8], const std::string& bytes, std::vector<ArchiveEntry>* entries,
                    std::string* err);
 
-/* seal == nullptr: plain. The file is written owner-only and atomically. */
-bool WriteArchive(const std::string& path, const char magic[8], const std::vector<ArchiveEntry>& entries,
-                  const SealKey* seal, std::string* err);
+/* seal == nullptr: plain. The file is written owner-only and atomically.
+ * The entries are consumed (each wiped and freed once encoded), so a large
+ * archive is held about twice at most (encoded + sealed), not three times.
+ * max_bytes > 0: refused before anything is written when the file would be
+ * larger (what ReadArchive would refuse to read back). */
+bool WriteArchive(const std::string& path, const char magic[8], std::vector<ArchiveEntry>* entries,
+                  const SealKey* seal, std::string* err, uint64_t max_bytes = 0);
 /* key opens a sealed file (unused for a plain one); *sealed = it was sealed */
 bool ReadArchive(const std::string& path, const char magic[8], const SealKey& key, uint64_t max_bytes,
                  std::vector<ArchiveEntry>* entries, bool* sealed, std::string* err);

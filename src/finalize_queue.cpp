@@ -60,18 +60,30 @@ void FinalizeQueue::Submit(FinalJob job, bool predecode) {
       std::memory_order_relaxed);
 #endif
   if (stop_) throw std::runtime_error("finalization queue is stopping");
-  /* back-pressure (python max_pending = 32): bounded RAM, nothing dropped */
-  ++inflight_;
-  inflight_samples_ += job.audio ? static_cast<int64_t>(job.audio->size()) : 0;
+  /* back-pressure (python max_pending = 32): bounded RAM, nothing dropped.
+   * Everything that allocates comes first, so an allocation failure (thrown
+   * to the caller) leaves the counters and both queues as they were. */
+  std::shared_ptr<PreDecode> pre;
   if (predecode && !pool_.empty() && job.audio) {
-    job.pre = std::make_shared<PreDecode>();
-    job.pre->audio = job.audio;
-    job.pre->cut_start = job.cut_start;
-    job.pre->before = job.before;
-    pool_q_.push_back(job.pre);
-    pool_cv_.notify_one();
+    pre = std::make_shared<PreDecode>();
+    pre->audio = job.audio;
+    pre->cut_start = job.cut_start;
+    pre->before = job.before;
   }
+  const int64_t samples = job.audio ? static_cast<int64_t>(job.audio->size()) : 0;
+  job.pre = pre;
   jobs_.push_back(std::move(job));
+  if (pre) {
+    try {
+      pool_q_.push_back(pre);
+    } catch (...) { /* the job stays, decoded by the final worker itself */
+      jobs_.back().pre.reset();
+      pre.reset();
+    }
+  }
+  ++inflight_;
+  inflight_samples_ += samples;
+  if (pre) pool_cv_.notify_one();
   cv_.notify_all();
 }
 

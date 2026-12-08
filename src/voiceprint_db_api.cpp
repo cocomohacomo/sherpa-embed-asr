@@ -230,20 +230,31 @@ ASR_API int asr_voiceprint_db_enroll_file(AsrVoiceprintDb* db, const char* path,
                                           const char* display_name) {
   return Run(db, [&]() -> int {
     if (!path || !*path) return Fail(db, "path required", ASR_ERR_INVALID_ARGUMENT);
-    DecodedAudio a;
+    /* read block by block: a file over the limit is refused from its stated
+     * length, or as soon as the read passes it, never decoded whole first */
+    AudioFileReader r;
     std::string err;
-    if (!DecodeAudioFile(path, &a, &err)) return Fail(db, err, TakeErrorCode());
-    const int32_t ch = std::max(1, a.channels);
-    const int64_t frames = static_cast<int64_t>(a.samples.size()) / ch;
-    if (a.sample_rate > 0 && frames > static_cast<int64_t>(a.sample_rate) * kMaxEnrollSec)
-      return Fail(db, "enroll: at most " + std::to_string(kMaxEnrollSec) + " s of audio per file", ASR_ERR_INVALID_ARGUMENT);
-    std::vector<float> mono(static_cast<size_t>(frames));
-    for (int64_t i = 0; i < frames; ++i) {
-      double acc = 0.0;
-      for (int32_t c = 0; c < ch; ++c) acc += a.samples[static_cast<size_t>(i * ch + c)];
-      mono[static_cast<size_t>(i)] = static_cast<float>(acc / ch);
+    if (!r.Open(path, &err)) return Fail(db, err, TakeErrorCode());
+    const int32_t ch = std::max(1, r.channels());
+    const int64_t limit = static_cast<int64_t>(r.sample_rate()) * kMaxEnrollSec;
+    const std::string too_long = "enroll: at most " + std::to_string(kMaxEnrollSec) + " s of audio per file";
+    if (r.frames() > limit) return Fail(db, too_long, ASR_ERR_INVALID_ARGUMENT);
+    std::vector<float> mono;
+    if (r.frames() > 0) mono.reserve(static_cast<size_t>(r.frames()));
+    std::vector<float> buf(static_cast<size_t>(8192) * static_cast<size_t>(ch));
+    for (;;) {
+      const int64_t n = r.Read(buf.data(), 8192, &err);
+      if (n < 0) return Fail(db, err, TakeErrorCode());
+      if (n == 0) break;
+      if (static_cast<int64_t>(mono.size()) + n > limit) return Fail(db, too_long, ASR_ERR_INVALID_ARGUMENT);
+      for (int64_t i = 0; i < n; ++i) {
+        double acc = 0.0;
+        for (int32_t c = 0; c < ch; ++c) acc += buf[static_cast<size_t>(i * ch + c)];
+        mono.push_back(static_cast<float>(acc / ch));
+      }
     }
-    return Enroll(db, mono.data(), frames, a.sample_rate, speaker_id, display_name);
+    const int64_t frames = static_cast<int64_t>(mono.size());
+    return Enroll(db, mono.data(), frames, r.sample_rate(), speaker_id, display_name);
   });
 }
 

@@ -73,6 +73,35 @@ class VoiceprintDbTests(unittest.TestCase):
                 db.enroll("", np.zeros(16000, np.float32))
             self.assertEqual(cm.exception.code_name, "ASR_ERR_INVALID_ARGUMENT")
 
+    def test_too_long_file_is_refused_before_it_is_decoded(self) -> None:
+        # over 30 min: refused from the stated length (WAV) or while reading
+        # (MP3, no stated length), not after decoding the whole file
+        import shutil as sh
+        import subprocess
+        import wave
+
+        from sherpa_embed_asr.errors import NativeError
+
+        files = []
+        wav = self.dir / "long.wav"
+        with wave.open(str(wav), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(1000)
+            w.writeframes(b"\x00\x00" * 1000 * 1801)
+        files.append(wav)
+        if sh.which("ffmpeg"):
+            mp3 = self.dir / "long.mp3"
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono",
+                            "-t", "1801", "-b:a", "8k", str(mp3)], check=True)
+            files.append(mp3)
+        with self.db() as db:
+            for f in files:
+                with self.subTest(f=f.suffix), self.assertRaises(NativeError) as cm:
+                    db.enroll_file("p", f)
+                self.assertEqual(cm.exception.code_name, "ASR_ERR_INVALID_ARGUMENT")
+                self.assertIn("at most", str(cm.exception))
+
     @unittest.skipUnless(HAVE_EMB, "speaker model / sherpa-onnx not available")
     def test_one_person_at_a_time(self) -> None:
         from sherpa_embed_asr.audio_io import read_wav

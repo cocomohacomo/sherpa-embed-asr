@@ -100,11 +100,40 @@ bool DecodeArchive(const char magic[8], const std::string& b, std::vector<Archiv
   return true;
 }
 
-bool WriteArchive(const std::string& path, const char magic[8], const std::vector<ArchiveEntry>& entries,
-                  const SealKey* seal, std::string* err) {
+bool WriteArchive(const std::string& path, const char magic[8], std::vector<ArchiveEntry>* entries,
+                  const SealKey* seal, std::string* err, uint64_t max_bytes) {
   if (path.empty()) return Fail(err, "path required", ASR_ERR_INVALID_ARGUMENT);
+  if (!entries) return Fail(err, "entries required", ASR_ERR_INVALID_ARGUMENT);
+  uint64_t size = 16;
+  for (const auto& e : *entries) size += 2 + e.name.size() + 8 + e.data.size();
+  constexpr uint64_t kSealOverhead = 4096; /* header, nonce, tag */
+  if (max_bytes > 0 && size + (seal ? kSealOverhead : 0) > max_bytes)
+    return Fail(err, "too large to save: " + std::to_string(size >> 20) + " MB (at most " +
+                         std::to_string(max_bytes >> 20) + " MB)",
+                ASR_ERR_INVALID_ARGUMENT);
   std::string plain;
-  if (!EncodeArchive(magic, entries, &plain, err)) return false;
+  {
+    /* encode one entry at a time, freeing each: never all entries + all bytes + growth */
+    ByteWriter w;
+    w.bytes().reserve(static_cast<size_t>(size));
+    w.Raw(magic, 8);
+    w.U32(kVersion);
+    w.U32(static_cast<uint32_t>(entries->size()));
+    std::unordered_set<std::string> seen;
+    if (entries->size() > 0xffffffffu) return Fail(err, "too many entries", ASR_ERR_INVALID_ARGUMENT);
+    for (auto& e : *entries) {
+      if (!EntryNameOk(e.name) || !seen.insert(e.name).second) {
+        WipeString(&w.bytes());
+        return Fail(err, "bad or duplicate entry: " + e.name, ASR_ERR_INVALID_ARGUMENT);
+      }
+      w.U16(static_cast<uint16_t>(e.name.size()));
+      w.Raw(e.name.data(), e.name.size());
+      w.Str(e.data);
+      WipeString(&e.data);
+      std::string().swap(e.data);
+    }
+    plain = std::move(w.bytes());
+  }
   if (!seal) {
     /* owner-only even in plain form (names, speakers' voices) */
     const bool ok = WritePrivateFileAtomic(path, plain, err);

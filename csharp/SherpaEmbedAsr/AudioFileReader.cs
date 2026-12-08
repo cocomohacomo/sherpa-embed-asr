@@ -5,7 +5,8 @@ namespace SherpaEmbedAsr;
 /// decoder, so a long recording is never held whole. Same kinds, samples and errors as
 /// <see cref="AudioFile.Decode"/>; a cut-off or damaged file throws at its end, after the frames
 /// that were there, and every later read throws the same. One reader, one thread; an M4A / AAC /
-/// WMA reader is opened, read and disposed on the same thread (a read from another throws). Ogg
+/// WMA reader is opened, read and disposed on the same thread (a read from another throws; one left
+/// to the finalizer is still released, but the opening thread's COM set-up stays). Ogg
 /// files up to 512 MB.</summary>
 public sealed class AudioFileReader : IDisposable
 {

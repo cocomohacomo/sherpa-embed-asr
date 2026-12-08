@@ -208,6 +208,8 @@ ASR_API int asr_optimize_model(const char* src, const char* dst, char* err, int3
     ok = src && dst && sherpa_embed_asr::OptimizeOnnxModel(src, dst, &e);
   } catch (const std::exception& ex) {
     e = ex.what();
+  } catch (...) {
+    e = "asr_optimize_model: unknown error";
   }
   if (!ok && err && err_len > 0) std::snprintf(err, static_cast<size_t>(err_len), "%s", e.c_str());
   return ok ? 0 : -1;
@@ -755,10 +757,13 @@ ASR_API int asr_file_seal(const char* user_dir, const char* path, const void* da
           {"data", n > 0 ? std::string(static_cast<const char*>(data), static_cast<size_t>(n)) : std::string()}};
       WipeEntriesOnExit wipe{&entries}; /* the plaintext copy, on every path */
       const SealKey key = ArchiveKey(dir, Pass(passphrase), "file");
-      if (WriteArchive(UserPath(dir, path), kFileMagic, entries, &key, &e)) return 0;
+      if (WriteArchive(UserPath(dir, path), kFileMagic, &entries, &key, &e)) return 0;
     }
   } catch (const std::exception& ex) {
     e = ex.what();
+    NoteErrorCode(ASR_ERR_INTERNAL);
+  } catch (...) {
+    e = "asr_file_seal: unknown error";
     NoteErrorCode(ASR_ERR_INTERNAL);
   }
   CopyOut(e, err, err_len);
@@ -802,6 +807,9 @@ ASR_API int asr_file_unseal(const char* user_dir, const char* path, const char* 
     }
   } catch (const std::exception& ex) {
     e = ex.what();
+    NoteErrorCode(ASR_ERR_INTERNAL);
+  } catch (...) {
+    e = "asr_file_unseal: unknown error";
     NoteErrorCode(ASR_ERR_INTERNAL);
   }
   CopyOut(e, err, err_len);
@@ -871,6 +879,9 @@ ASR_API int asr_audio_decode_file(const char* path, float** samples, int64_t* fr
   } catch (const std::exception& ex) {
     CopyOut(ex.what(), err, err_len);
     return ASR_ERR_INTERNAL;
+  } catch (...) {
+    CopyOut("asr_audio_decode_file: unknown error", err, err_len);
+    return ASR_ERR_INTERNAL;
   }
 }
 
@@ -891,6 +902,9 @@ ASR_API int asr_audio_decode_memory(const void* data, int64_t n, float** samples
     return DecodeOut(ok, d, e, samples, frames, channels, sample_rate, format, format_len, err, err_len);
   } catch (const std::exception& ex) {
     CopyOut(ex.what(), err, err_len);
+    return ASR_ERR_INTERNAL;
+  } catch (...) {
+    CopyOut("asr_audio_decode_memory: unknown error", err, err_len);
     return ASR_ERR_INTERNAL;
   }
 }
@@ -934,6 +948,9 @@ ASR_API int asr_audio_reader_open(const char* path, AsrAudioReader** reader, int
   } catch (const std::exception& ex) {
     CopyOut(ex.what(), err, err_len);
     return ASR_ERR_INTERNAL;
+  } catch (...) {
+    CopyOut("asr_audio_reader_open: unknown error", err, err_len);
+    return ASR_ERR_INTERNAL;
   }
 }
 
@@ -956,8 +973,11 @@ ASR_API int asr_audio_reader_read(AsrAudioReader* reader, float* buf, int64_t ma
     }
     *got = n;
     return ASR_OK;
-  } catch (const std::exception& ex) {
+  } catch (const std::exception& ex) { /* Read keeps its own failures: only a copy-out can land here */
     CopyOut(ex.what(), err, err_len);
+    return ASR_ERR_INTERNAL;
+  } catch (...) {
+    CopyOut("asr_audio_reader_read: unknown error", err, err_len);
     return ASR_ERR_INTERNAL;
   }
 }

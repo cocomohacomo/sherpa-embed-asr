@@ -52,6 +52,20 @@ class InputBoundaryReproductionTests(unittest.TestCase):
     def test_one_shot_audio_rejects_zero_sample_rate(self) -> None:
         with self.assertRaisesRegex(ValueError, "invalid sample_rate"):
             load_audio([0.0], sample_rate=0)
+
+    def test_sample_rate_range_is_the_decoders(self) -> None:
+        # a huge rate would size the anti-alias filter by it: refused first
+        from sherpa_embed_asr.audio_io import Resampler
+
+        for bad in (999, 768001, 10 ** 12, 16000.5, float("nan"), True, "16000"):
+            with self.subTest(rate=bad), self.assertRaisesRegex(ValueError, "invalid sample_rate"):
+                Resampler(bad)  # type: ignore[arg-type]
+            with self.subTest(rate=bad), self.assertRaisesRegex(ValueError, "invalid sample_rate"):
+                load_audio([0.0, 0.0], sample_rate=bad)  # type: ignore[arg-type]
+        for ok in (1000, 768000, 44100.0):
+            with self.subTest(rate=ok):
+                self.assertEqual(load_audio([0.0] * 64, sample_rate=ok).dtype.name, "float32")
+
     def test_odd_byte_pcm_input_is_rejected_instead_of_realigned(self) -> None:
         raw = bytes((1, 0))
         self.assertAlmostEqual(float(to_float32(raw)[0]), 1.0 / 32768.0)

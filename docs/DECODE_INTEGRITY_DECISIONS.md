@@ -201,7 +201,7 @@
 | P3-01 Stamp の長さ 0 | 妥当 | wipe 前に長さを保存 |
 | P2-08 spill 容量説明 | 妥当 | 3.84 MB/分（4 時間 ≈ 922 MB）に訂正 |
 | P2-05 close 前の参照解除 | 設計どおり | Python の close は失敗してもハンドルを閉じるため再試行対象がない |
-| P2-21 セッション音声上限 | 妥当 | `storage.session_audio_max_hours`（既定 12 h ≈ 1.4 GB、0 で従来の約 37 h）。超過分は `session_audio_dropped` に計上 |
+| P2-21 セッション音声上限 | 妥当 | `storage.session_audio_max_hours`（既定 12 h ≈ 1.4 GB、0 で上限約 35 h：保存セッション 4 GB に収まる長さ）。超過分は `session_audio_dropped` に計上 |
 | P2-29 mix の逆位相 | 妥当 | 動作は変えず、チャンネル平均が無相関時の 1/4 未満に落ちた区間を `stats_json.mix_cancelled_sec` に計上（同相 0 s／逆位相 5 s を確認） |
 | P2-31 MF タイムスタンプ | 妥当 | サンプル時刻の 50 ms 以上の欠落を無音で埋め、時間軸を保つ（Windows 実機未検証、構文確認のみ） |
 | P2-32 言語モデル数 | 対応済 | asr_languages 上限 8 |
@@ -295,3 +295,15 @@ WAV/FLAC/MP3/CAF はファイルから直接ブロック単位で読み、一括
 | P3 サンプルレート | 1 kHz〜768 kHz（0 以下は FORMAT、範囲外は UNSUPPORTED） |
 | P3 MemReader | 削除。開けないファイルは全量デコードのエラーをそのまま返す |
 | 自動比較テスト | `test_csharp_reader_parity.py`：.NET SDK と ffmpeg があれば C# と Python の 6 形式 SHA-256 一致を検査 |
+
+## 19dea4f 全域レビュー対応
+
+| ID | 対応 |
+|---|---|
+| F-01 FinalizeQueue | `Submit` は確保を先に済ませ、カウンタ増加は最後（例外なし）。`pool_q_` 投入失敗はジョブを残して自前デコードに戻す。operator new 失敗注入テスト（旧コードは WaitIdle で停止、修正後は正常） |
+| F-02 Voiceprint 登録 | `AudioFileReader` でブロック読み。長さが書かれた形式は開いた時点、無い形式（MP3 等）は読み込み中に 30 分超を検出して中止。全量デコードしない |
+| F-03 Session Archive | セッション音声上限を保存上限（4 GB − 256 MB）から逆算（約 35 h / 16 kHz、保持 ≈ 3.75 GB）。`WriteArchive` は書き込み前にサイズを検査（読み戻せない大きさは書かない）、エントリを 1 つずつ消費して解放（ピーク ≈ 符号化 + 暗号化の 2 倍）、`SaveBytes` は一括確保 |
+| F-04 Settings Import | 適用前に置き換える辞書・ホットワード・同音異義語・話者名を保存し、後続失敗時に戻す。声紋は失敗し得る最後の段（自身でロールバック）、options は検証済みで失敗しない最後に移動 |
+| F-05 Python レート | `check_sample_rate`：整数 1 kHz〜768 kHz（bool・小数・NaN・文字列・範囲外は ValueError）。`Resampler`・`load_audio`・`feed` 共通 |
+| F-06 MF 解放スレッド | 他スレッド（.NET ファイナライザ等）からの close でもデコーダは解放、開いたスレッドの COM 初期化のみ残る旨を C ヘッダ・C# に明記。Windows 実機は未検証 |
+| F-07 C API 例外境界 | Reader の open/read、decode_file/memory、file_seal/unseal、optimize_model に `catch (...)`。`AudioFileReader::Read` も非標準例外で Failed に固定 |

@@ -39,9 +39,10 @@ void SessionAudio::Put(float v, Span* s) {
 }
 
 namespace {
-/* the longest session one WAV holds (~37 h at 16 kHz): WriteWav refuses
- * more, so audio past it is not kept (bounds memory at ~4.3 GB) */
-constexpr int64_t kMaxSessionSamples = (0xffffffffll - 64) / 2;
+/* the longest session a saved session (4 GB archive, 256 MB left for the
+ * transcript / speakers / settings) holds: ~35 h at 16 kHz, also within one
+ * WAV. Audio past it is not kept (bounds memory at ~3.75 GB) */
+constexpr int64_t kMaxSessionSamples = ((4ll << 30) - (256ll << 20)) / 2;
 int32_t Room(int64_t limit, int64_t start, size_t held, int32_t n) {
   const int64_t room = std::min(limit, kMaxSessionSamples) - start - static_cast<int64_t>(held);
   return room <= 0 ? 0 : static_cast<int32_t>(std::min<int64_t>(n, room));
@@ -105,6 +106,9 @@ bool SessionAudio::Empty() const {
 std::string SessionAudio::SaveBytes() const {
   std::lock_guard<std::mutex> lock(mu_);
   ByteWriter w;
+  size_t need = 16;
+  for (const auto& s : spans_) need += 16 + 2 * s.pcm.size();
+  w.bytes().reserve(need); /* one allocation, not growth copies of gigabytes */
   w.U32(1);
   w.U32(static_cast<uint32_t>(sr_));
   w.U64(spans_.size());

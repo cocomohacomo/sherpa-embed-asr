@@ -116,7 +116,7 @@ bool Engine::ExportSession(const std::string& path_in, int32_t flags, const std:
                                ",\"components\":" + JsonStringArray(comps) + "}";
   entries.insert(entries.begin(), {"manifest.json", manifest});
   const SealKey key = ArchiveKey(UserDir(), passphrase, "saved session");
-  if (!WriteArchive(path, kSessionMagic, entries, plain ? nullptr : &key, &err)) {
+  if (!WriteArchive(path, kSessionMagic, &entries, plain ? nullptr : &key, &err, kMaxSession)) {
     SetLastError(err);
     return false;
   }

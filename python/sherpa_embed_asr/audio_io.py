@@ -336,15 +336,32 @@ def resample_linear(pcm: np.ndarray, src_sr: int, dst_sr: int, *, grid: str = "t
     return np.interp(x_new, x_old, x).astype(np.float32)
 
 
+MIN_SAMPLE_RATE, MAX_SAMPLE_RATE = 1000, 768000  # the native decoder's range
+
+
+def check_sample_rate(value: object, name: str = "sample_rate") -> int:
+    """An integral rate in 1 kHz to 768 kHz (what the native decoder reads);
+    anything else raises ValueError before a filter is sized by it."""
+    bad = ValueError(f"invalid {name} {value!r}; expected an integer from {MIN_SAMPLE_RATE} to {MAX_SAMPLE_RATE} Hz")
+    if isinstance(value, bool):
+        raise bad
+    try:
+        rate = int(value)  # type: ignore[call-overload]
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise bad from exc
+    if rate != value or not MIN_SAMPLE_RATE <= rate <= MAX_SAMPLE_RATE:
+        raise bad
+    return rate
+
+
 class Resampler:
     """Streaming resampler to 16 kHz: anti-alias low-pass (windowed sinc) and
     linear interpolation, with state carried between chunks so a stream cut
     into any chunk sizes gives the same samples (no clicks at chunk joins)."""
 
     def __init__(self, src_rate: int, dst_rate: int = SAMPLE_RATE) -> None:
-        if src_rate <= 0 or dst_rate <= 0:
-            raise ValueError(f"invalid sample rates {src_rate} -> {dst_rate}")
-        self.src_rate, self.dst_rate = int(src_rate), int(dst_rate)
+        self.src_rate = check_sample_rate(src_rate, "sample_rate")
+        self.dst_rate = check_sample_rate(dst_rate, "dst_rate")
         self._step = self.src_rate / self.dst_rate
         self._pos = 0.0
         self._last = np.zeros(0, dtype=np.float32)

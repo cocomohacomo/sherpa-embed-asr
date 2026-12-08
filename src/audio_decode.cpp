@@ -961,6 +961,8 @@ int64_t AudioFileReader::Read(float* buf, int64_t max_frames, std::string* err) 
     n = impl_->r->Read(buf, max_frames, &why);
   } catch (const std::exception& ex) { /* the decoder may have used up input: never read on */
     Fail(&why, std::string("audio decoding failed: ") + ex.what(), ASR_ERR_INTERNAL);
+  } catch (...) {
+    Fail(&why, "audio decoding failed: unknown error", ASR_ERR_INTERNAL);
   }
   if (n < 0) {
     impl_->state = State::kFailed;

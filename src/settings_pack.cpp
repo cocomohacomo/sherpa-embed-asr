@@ -177,30 +177,60 @@ bool ApplySettings(Engine* engine, const std::vector<ArchiveEntry>& entries, int
 
   if (!apply) return true;
 
-  /* Voiceprints first: a disk save that fails rolls the store back and no
-   * other component has been touched yet. */
-  if (vp) {
-    std::string verr;
-    if (!engine->ImportVoiceprintBytes(vp->data, &verr)) return Fail(err, "voiceprints: " + verr);
-  }
+  /* All or nothing: what is replaced is kept first and put back when a later
+   * step fails. Voiceprints come last of the steps that can fail (a disk save
+   * that fails rolls the store back itself); options last of all (checked
+   * above, only runtime keys are set, so they do not fail). */
+  struct Undo {
+    Engine* e = nullptr;
+    bool dict = false, hot = false, homo = false, spk = false;
+    std::string old_dict, old_hot, old_homo, old_spk;
+    void Run() {
+      const int32_t code = detail::ThreadErrorCode(); /* the failure's code, not the restore's */
+      std::string ignore;
+      if (spk) e->ApplySpeakersJson(old_spk, &ignore);
+      if (homo) e->ReplaceHomophoneEvidence(old_homo.c_str());
+      if (hot) e->SetHotwords(old_hot.c_str());
+      if (dict) e->ReplaceDictionary(old_dict, &ignore);
+      NoteErrorCode(code);
+    }
+  } undo;
+  undo.e = engine;
+  auto failed = [&](const std::string& m) {
+    Fail(err, m);
+    undo.Run();
+    return false;
+  };
   if (dict) {
+    undo.old_dict = engine->DictionaryJson();
     std::string derr;
-    if (!engine->ReplaceDictionary(dict->data, &derr)) return Fail(err, "dictionary: " + derr);
+    if (!engine->ReplaceDictionary(dict->data, &derr)) return failed("dictionary: " + derr);
+    undo.dict = true;
   }
   if (hot) {
-    if (engine->SetHotwords(hot->data.c_str()) < 0) return Fail(err, engine->LastError());
+    undo.old_hot = engine->HotwordsText();
+    if (engine->SetHotwords(hot->data.c_str()) < 0) return failed(engine->LastError());
+    undo.hot = true;
   }
   if (homo) {
-    if (engine->ReplaceHomophoneEvidence(homo->data.c_str()) < 0) return Fail(err, engine->LastError());
+    undo.old_homo = engine->HomophoneEvidence();
+    if (engine->ReplaceHomophoneEvidence(homo->data.c_str()) < 0) return failed(engine->LastError());
+    undo.homo = true;
   }
   if (spk) {
+    undo.old_spk = engine->SpeakersJson();
     std::string sw;
-    if (!engine->ApplySpeakersJson(spk->data, &sw)) return Fail(err, sw.empty() ? "speakers.json" : sw);
+    if (!engine->ApplySpeakersJson(spk->data, &sw)) return failed(sw.empty() ? "speakers.json" : sw);
+    undo.spk = true;
     AddWarn(warn, sw);
+  }
+  if (vp) {
+    std::string verr;
+    if (!engine->ImportVoiceprintBytes(vp->data, &verr)) return failed("voiceprints: " + verr);
   }
   if (opt) {
     std::string oerr;
-    if (!engine->NoteImportedOptions(opt->data, &oerr)) return Fail(err, oerr.empty() ? "options.json" : oerr);
+    if (!engine->NoteImportedOptions(opt->data, &oerr)) return failed(oerr.empty() ? "options.json" : oerr);
     AddWarn(warn, oerr);
   }
   return true;
@@ -227,9 +257,9 @@ bool ExportSettings(Engine* engine, const std::string& path, int32_t flags, cons
   /* voiceprints are biometric: sealed unless the host asks for plain */
   const bool has_vp = FindEntry(entries, "voiceprints.oed") != nullptr;
   const bool seal = !passphrase.empty() || (store & kStoreSeal) || (has_vp && !(store & kStorePlain));
-  if (!seal) return WriteArchive(path, kSettingsMagic, entries, nullptr, err);
+  if (!seal) return WriteArchive(path, kSettingsMagic, &entries, nullptr, err);
   const SealKey key = ArchiveKey(engine->UserDir(), passphrase, "settings pack");
-  return WriteArchive(path, kSettingsMagic, entries, &key, err);
+  return WriteArchive(path, kSettingsMagic, &entries, &key, err);
 }
 
 bool ImportSettings(Engine* engine, const std::string& path, int32_t flags, const std::string& passphrase,
