@@ -110,7 +110,8 @@ class TranscriberTests(unittest.TestCase):
         # nothing missing from a whole file: the integrity report says so
         self.assertTrue(b.integrity["complete"], b.integrity)
         self.assertEqual(b.integrity["inserted_silence_sec"], 0.0)
-        self.assertGreater(b.integrity["decoded_frames"], 0)
+        self.assertGreater(b.integrity["output_frames"], 0)
+        self.assertEqual(b.integrity["source_frames"], b.integrity["output_frames"])
         self.assertIn("integrity", b.to_dict())
 
     def test_stream_48k_int16_bytes(self) -> None:

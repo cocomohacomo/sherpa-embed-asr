@@ -43,7 +43,10 @@ constexpr uint64_t kMaxFile = 4ull << 30;
 constexpr uint64_t kMaxSamples = 1ull << 31; /* floats (8 GB): beyond is not a meeting recording */
 constexpr size_t kChunk = 4096;              /* frames per read */
 constexpr int32_t kMaxChannels = 64;         /* as the engine's input (Engine::kMaxInputChannels) */
-constexpr int32_t kMaxRate = 1000000;        /* Hz: beyond is not an audio recording */
+constexpr int32_t kMinRate = 1000;           /* Hz: the rates audio is recorded at (telephony 8 kHz ...) */
+constexpr int32_t kMaxRate = 768000;         /* ... to 768 kHz (twice DXD) */
+constexpr uint64_t kMaxOggBytes = 512ull << 20; /* Ogg is decoded from its bytes held in memory (~9 h at 128 kbit/s) */
+constexpr uint64_t kMaxStreamFrames = 1ull << 40; /* a reader's time axis (the whole decode is bounded by kMaxSamples) */
 
 enum class Kind { kUnknown, kWav, kFlac, kMp3, kOgg, kOpus, kCaf, kOs /* MP4 / ADTS AAC / ASF: the OS decoder */ };
 
@@ -209,8 +212,10 @@ bool CheckFormat(const Reader& r, std::string* err) {
   if (r.channels <= 0 || r.channels > kMaxChannels)
     return Fail(err, "audio: " + std::to_string(r.channels) + " channels (1 to " + std::to_string(kMaxChannels) + ")",
                 r.channels <= 0 ? ASR_ERR_FORMAT : ASR_ERR_UNSUPPORTED);
-  if (r.sample_rate <= 0 || r.sample_rate > kMaxRate)
-    return Fail(err, "audio: sample rate " + std::to_string(r.sample_rate) + " Hz", ASR_ERR_FORMAT);
+  if (r.sample_rate < kMinRate || r.sample_rate > kMaxRate)
+    return Fail(err, "audio: sample rate " + std::to_string(r.sample_rate) + " Hz (" + std::to_string(kMinRate) + " to " +
+                         std::to_string(kMaxRate) + ")",
+                r.sample_rate <= 0 ? ASR_ERR_FORMAT : ASR_ERR_UNSUPPORTED);
   return true;
 }
 
@@ -366,7 +371,9 @@ class OggReader final : public Reader {
   }
   /* the bytes are src.mem (memory) or read here from src.file */
   bool Open(std::string* err) override {
-    if (src.size > static_cast<uint64_t>(INT32_MAX)) return Fail(err, "Ogg file too large", ASR_ERR_FORMAT);
+    if (src.size > kMaxOggBytes) /* its bytes are held while it is decoded */
+      return Fail(err, "Ogg file larger than " + std::to_string(kMaxOggBytes >> 20) + " MB (convert to FLAC / WAV)",
+                  ASR_ERR_UNSUPPORTED);
     const unsigned char* d = src.mem;
     if (!d) {
       bytes_.resize(static_cast<size_t>(src.size));
@@ -474,12 +481,25 @@ class CafReader final : public Reader {
           return Fail(err, "CAF: only linear PCM is supported (" + std::string(reinterpret_cast<const char*>(d + 8), 4) + ")",
                       ASR_ERR_UNSUPPORTED);
         const uint32_t flags = static_cast<uint32_t>(Be(d + 12, 4));
-        /* kCAFLinearPCMFormatFlagIsFloat (1) and IsLittleEndian (2) only:
-         * any other flag (non-interleaved, aligned-high ...) changes how the
-         * bytes are laid out and is refused rather than read wrong */
-        if (flags & ~3u)
+        /* The CAF spec defines IsFloat (1) and IsLittleEndian (2); writers
+         * that copy a Core Audio description also set SignedInteger (4),
+         * Packed (8), AlignedHigh (16, meaningless when packed) and
+         * NonMixable (64). Read: float, or signed integers (implied by CAF,
+         * stated by a Core Audio style description), interleaved and packed
+         * (bytes per packet = bytes per sample x channels, checked below).
+         * Refused rather than read wrong: non-interleaved (32), any unknown
+         * flag, a float said to be a signed integer, and integers a Core
+         * Audio style description leaves unsigned. */
+        constexpr uint32_t kFloat = 1, kSigned = 4, kNonInterleaved = 32, kAsbd = 4 | 8 | 16 | 64;
+        if (flags & kNonInterleaved)
+          return Fail(err, "CAF: non-interleaved linear PCM is not supported", ASR_ERR_UNSUPPORTED);
+        if (flags & ~(3u | kAsbd))
           return Fail(err, "CAF: unsupported linear PCM flags " + std::to_string(flags), ASR_ERR_UNSUPPORTED);
-        is_float_ = flags & 1;
+        if ((flags & kFloat) && (flags & kSigned))
+          return Fail(err, "CAF: linear PCM flagged both float and signed integer", ASR_ERR_FORMAT);
+        if (!(flags & kFloat) && (flags & kAsbd) && !(flags & kSigned))
+          return Fail(err, "CAF: unsigned integer linear PCM is not supported", ASR_ERR_UNSUPPORTED);
+        is_float_ = flags & kFloat;
         little_ = flags & 2;
         bpp = static_cast<uint32_t>(Be(d + 16, 4));
         fpp = static_cast<uint32_t>(Be(d + 20, 4));
@@ -498,14 +518,13 @@ class CafReader final : public Reader {
     bytes_ = bits_ / 8;
     const bool ok_int = !is_float_ && (bits_ == 8 || bits_ == 16 || bits_ == 24 || bits_ == 32);
     const bool ok_float = is_float_ && (bits_ == 32 || bits_ == 64);
-    if (ch == 0 || ch > static_cast<uint32_t>(kMaxChannels) || !(rate > 0 && rate <= kMaxRate) ||
+    if (ch == 0 || ch > static_cast<uint32_t>(kMaxChannels) || !(rate >= kMinRate && rate <= kMaxRate) ||
         (!ok_int && !ok_float) || bpp != bytes_ * ch || fpp != 1)
       return Fail(err, "CAF: unsupported PCM layout", ASR_ERR_UNSUPPORTED);
     channels = static_cast<int32_t>(ch);
     sample_rate = static_cast<int32_t>(std::lround(rate));
     format = "CAF";
     if (data_n % bpp != 0) return Fail(err, "truncated CAF: the audio data ends inside a frame", ASR_ERR_FORMAT);
-    if (data_n / bytes_ > kMaxSamples) return Fail(err, "audio too long", ASR_ERR_FORMAT);
     left_ = data_n / bpp;
     frames = static_cast<int64_t>(left_);
     if (!src.Seek(static_cast<int64_t>(data_at), 0)) return Fail(err, "cannot read the CAF file", ASR_ERR_IO);
@@ -556,33 +575,6 @@ class CafReader final : public Reader {
   std::vector<unsigned char> blk_;
 };
 
-/* a whole decode served in blocks (Ogg Vorbis, the OS decoder) */
-class MemReader final : public Reader {
- public:
-  explicit MemReader(DecodedAudio&& d) : d_(std::move(d)) {
-    channels = d_.channels;
-    sample_rate = d_.sample_rate;
-    format = d_.format;
-    frames = channels > 0 ? static_cast<int64_t>(d_.samples.size() / static_cast<size_t>(channels)) : 0;
-  }
-  int64_t Read(float* buf, int64_t cap, std::string*) override {
-    const size_t ch = static_cast<size_t>(std::max(1, channels));
-    const size_t left = (d_.samples.size() - at_) / ch;
-    const size_t k = std::min<size_t>(left, static_cast<size_t>(cap));
-    if (k == 0) {
-      d_.samples = SampleBuffer{}; /* the end: the memory goes back now */
-      at_ = 0;
-      return 0;
-    }
-    std::memcpy(buf, d_.samples.data() + at_, k * ch * sizeof(float));
-    at_ += k * ch;
-    return static_cast<int64_t>(k);
-  }
-
- private:
-  DecodedAudio d_;
-  size_t at_ = 0;
-};
 
 #if defined(_WIN32)
 template <typename T>
@@ -694,6 +686,10 @@ class MfReader final : public Reader {
   }
   int64_t Read(float* buf, int64_t cap, std::string* err) override {
     if (done) return 0;
+    if (GetCurrentThreadId() != rt_.thread) { /* COM was set up on the opening thread */
+      Fail(err, "an M4A / AAC / WMA reader is read on the thread that opened it", ASR_ERR_INVALID_ARGUMENT);
+      return -1;
+    }
     const size_t ch = static_cast<size_t>(channels);
     for (;;) {
       if (silence_left_ > 0) { /* a gap: its length of silence first */
@@ -745,14 +741,24 @@ class MfReader final : public Reader {
     const size_t frame_bytes = sizeof(float) * ch;
     if (lock.len % frame_bytes != 0) return Fail(err, "decoded sample is not whole frames", ASR_ERR_FORMAT);
     const uint64_t frames_in = lock.len / frame_bytes;
+    /* the time axis: timestamps never go back, and a gap is filled only
+     * when its length is a sane number of frames (a wild timestamp fails
+     * the file instead of overflowing or moving the audio) */
     if (first_ts_ < 0) first_ts_ = ts;
+    if (ts < last_ts_) return Fail(err, "decoded sample timestamps go backwards", ASR_ERR_FORMAT);
+    last_ts_ = ts;
     const uint64_t held = emitted_ + silence_left_; /* frames on the time axis so far */
     const double gap_sec = static_cast<double>(ts - first_ts_) * 1e-7 - static_cast<double>(held) / sample_rate;
+    if (!std::isfinite(gap_sec)) return Fail(err, "decoded sample timestamp is not a number", ASR_ERR_FORMAT);
+    const uint64_t room = kMaxStreamFrames - std::min(kMaxStreamFrames, held + frames_in);
     uint64_t fill = 0;
-    if (gap_sec >= 0.05) fill = static_cast<uint64_t>(gap_sec * sample_rate);
-    if ((held + fill + frames_in) * ch > kMaxSamples)
-      return Fail(err, fill > 0 ? "audio too long to keep its time axis (a gap cannot be filled)" : "audio too long",
-                  ASR_ERR_FORMAT);
+    if (gap_sec >= 0.05) {
+      const double want = gap_sec * sample_rate;
+      if (!(want < static_cast<double>(room)))
+        return Fail(err, "decoded sample timestamp jumps past what the time axis can hold", ASR_ERR_FORMAT);
+      fill = static_cast<uint64_t>(want);
+    }
+    if (held + frames_in > kMaxStreamFrames) return Fail(err, "audio too long", ASR_ERR_FORMAT);
     silence_left_ += fill;
     silence_frames += fill;
     pending_.assign(reinterpret_cast<const float*>(lock.data),
@@ -768,7 +774,7 @@ class MfReader final : public Reader {
   std::vector<float> pending_;
   size_t at_ = 0;
   uint64_t silence_left_ = 0, emitted_ = 0;
-  LONGLONG first_ts_ = -1;
+  LONGLONG first_ts_ = -1, last_ts_ = 0;
   bool eos_ = false;
 };
 #endif
@@ -919,6 +925,7 @@ AudioFileReader::AudioFileReader() : impl_(new Impl) {}
 AudioFileReader::~AudioFileReader() = default;
 
 bool AudioFileReader::Open(const std::string& path, std::string* err) {
+  impl_.reset(new Impl); /* a reader opened again starts afresh */
   std::string why;
   impl_->r = OpenFileReader(path, &why);
   if (impl_->r) return true;
@@ -926,12 +933,11 @@ bool AudioFileReader::Open(const std::string& path, std::string* err) {
     if (err) *err = why;
     return false;
   }
-  /* a file that could not be opened in place: the whole decode gives its
-   * error (or, should it decode, its samples in blocks) */
+  /* not opened (no such file, unreadable, empty, too large, a kind with no
+   * decoder): the error is the one the whole decode gives */
   DecodedAudio d;
-  if (!DecodeAudioFile(path, &d, err)) return false;
-  impl_->r = std::make_unique<MemReader>(std::move(d));
-  return true;
+  if (DecodeAudioFile(path, &d, err)) return Fail(err, "audio reader: cannot open " + path, ASR_ERR_INTERNAL);
+  return false;
 }
 
 int32_t AudioFileReader::channels() const { return impl_->r ? impl_->r->channels : 0; }
@@ -950,7 +956,12 @@ int64_t AudioFileReader::Read(float* buf, int64_t max_frames, std::string* err) 
   if (impl_->state == State::kFailed) return Fail(err, impl_->fail, impl_->code) ? 0 : -1;
   if (impl_->state == State::kEnded) return 0;
   std::string why;
-  const int64_t n = impl_->r->Read(buf, max_frames, &why);
+  int64_t n = -1;
+  try {
+    n = impl_->r->Read(buf, max_frames, &why);
+  } catch (const std::exception& ex) { /* the decoder may have used up input: never read on */
+    Fail(&why, std::string("audio decoding failed: ") + ex.what(), ASR_ERR_INTERNAL);
+  }
   if (n < 0) {
     impl_->state = State::kFailed;
     impl_->fail = why;

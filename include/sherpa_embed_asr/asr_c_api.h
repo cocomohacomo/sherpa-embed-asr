@@ -742,9 +742,12 @@ ASR_API int asr_audio_decode_memory(const void* data, int64_t n, float** samples
  *        passed) / _FAILED, the frames read so far, and the frames of silence
  *        put in for gaps the OS decoder reported (the time axis kept).
  * Every output is set, also on an error. WAV / FLAC / MP3 / CAF are read in
- * place, Ogg Vorbis from its compressed bytes, M4A / AAC / WMA through the
- * OS decoder (Windows): the samples are never held whole.
- * One reader is used from one thread at a time. */
+ * place, Ogg Vorbis from its compressed bytes (files up to 512 MB), M4A /
+ * AAC / WMA through the OS decoder (Windows): the samples are never held whole.
+ * One reader is used from one thread at a time. An M4A / AAC / WMA reader is
+ * opened, read and closed on one thread (the OS decoder's COM set-up belongs
+ * to it): a read from another thread fails with ASR_ERR_INVALID_ARGUMENT.
+ * Sample rates 1 kHz to 768 kHz, 1 to 64 channels. */
 enum { ASR_AUDIO_READING = 0, ASR_AUDIO_ENDED = 1, ASR_AUDIO_FAILED = 2 };
 typedef struct AsrAudioReader AsrAudioReader;
 ASR_API int asr_audio_reader_open(const char* path, AsrAudioReader** reader, int32_t* channels,

@@ -129,10 +129,38 @@ class StrictFormatTests(unittest.TestCase):
 
     def test_caf_layouts_read_wrong_are_refused(self) -> None:
         self.assertEqual(audio_io.decode_audio(self._caf_desc())[0].shape, (10, 1))
-        for kw in ({"flags": 2 | 4}, {"flags": 1 << 31}, {"fpp": 2}, {"fpp": 0}, {"ch": 65}, {"rate": 2e6}):
+        # Core Audio style flags (signed 4, packed 8, aligned-high 16, non-mixable 64) are read
+        for flags in (2 | 4, 2 | 4 | 8, 4 | 8 | 16 | 64, 1 | 2 | 8):
+            with self.subTest(flags=flags):
+                self.assertEqual(audio_io.decode_audio(self._caf_desc(flags=flags, bits=32 if flags & 1 else 16))[0].shape,
+                                 (10, 1))
+        for kw in ({"flags": 2 | 32}, {"flags": 1 << 31}, {"flags": 1 | 4}, {"flags": 2 | 8}, {"fpp": 2}, {"fpp": 0},
+                   {"ch": 65}, {"rate": 2e6}, {"rate": 500.0}):
             with self.subTest(**kw), self.assertRaises(audio_io.AudioDecodeError) as cm:
                 audio_io.decode_audio(self._caf_desc(**kw))
             self.assertIn(cm.exception.code_name, ("ASR_ERR_UNSUPPORTED", "ASR_ERR_FORMAT"))
+
+    def test_caf_written_by_ffmpeg(self) -> None:
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg (to write CAF files) not installed")
+        with tempfile.TemporaryDirectory() as td:
+            src = os.path.join(td, "a.wav")
+            with open(src, "wb") as f:
+                f.write(_wav(4800))
+            ref = audio_io.decode_audio(src)[0]
+            for codec, tol in (("pcm_s16le", 0), ("pcm_s16be", 0), ("pcm_s24le", 1e-4), ("pcm_s32be", 1e-4),
+                               ("pcm_f32le", 1e-4), ("pcm_f64be", 1e-4)):
+                with self.subTest(codec=codec):
+                    caf = os.path.join(td, codec + ".caf")
+                    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", src, "-c:a", codec, caf], check=True)
+                    got = audio_io.decode_audio(caf)[0]
+                    self.assertEqual(got.shape, ref.shape)
+                    self.assertLessEqual(float(np.abs(got - ref).max()), tol)
 
     def test_wav_with_too_many_channels_is_refused(self) -> None:
         # a WAV header stating 1000 channels: refused before any buffer is sized by it

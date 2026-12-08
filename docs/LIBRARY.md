@@ -67,7 +67,7 @@ Python は `audio_io.AudioReader` / `iter_audio`）。PCM を全体で保持し�
 | M4A / AAC / WMA（Windows） | OS デコーダから 1 サンプルずつ | デコード済み 1 サンプル分 |
 
 一括デコード（`asr_audio_decode_file`）も同じリーダーを最後まで読む実装で、サンプル・エラーは一致する。
-入力は共通の検査を通る（1〜64 チャンネル、1 Hz〜1 MHz）。途中で切れた・壊れたファイルは末尾で ASR_ERR_FORMAT
+入力は共通の検査を通る（1〜64 チャンネル、1 kHz〜768 kHz）。途中で切れた・壊れたファイルは末尾で ASR_ERR_FORMAT
 （それまでのフレームは返る）。失敗と終端は保持され、以後の read は同じエラー／0 を返す。
 Ogg は最終ページの EOS・ファイル終端一致・granule 位置とのサンプル数一致を確かめる。
 
@@ -77,14 +77,15 @@ Ogg は最終ページの EOS・ファイル終端一致・granule 位置との�
 
 | キー | 意味 |
 |---|---|
-| `decoded_frames` | ファイル入力：デコードしたフレーム数 |
+| `output_frames` | ファイル入力：リーダーが出したフレーム数（補完した無音を含む） |
+| `source_frames` | ファイル入力：デコーダが出したフレーム数（`output_frames` − 補完無音） |
 | `inserted_silence_sec` | OS デコーダが報告した時間の欠落を無音で埋めた秒数（時間軸を保つため） |
 | `lost_head_sec` | エンジンが発話の先頭を保持できなかった秒数の合計（各 `Segment.lost_head_sec`） |
 | `span_head_lost_sec` | 同上のエンジン統計 |
 | `mix_cancelled_sec` | 複数チャンネルの平均で打ち消し合った秒数（`input_mode=separate` で回避） |
 | `input_repaired` | 修復した入力サンプル数（NaN など） |
 | `session_audio_dropped` | セッション音声の上限で保存しなかったサンプル数 |
-| `complete` | 上記（`decoded_frames` を除く）がすべて 0 |
+| `complete` | 上記（フレーム数を除く）がすべて 0。丸め前の値で判定（表示値は 3 桁に丸め） |
 
 `transcribe(path)` はファイルを 10 秒（最大 4 MB）ずつ読む。
 

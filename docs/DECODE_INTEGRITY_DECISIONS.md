@@ -264,7 +264,7 @@ WAV/FLAC/MP3/CAF はファイルから直接ブロック単位で読み、一括
 |---|---|
 | P1-01 CAF フラグ | Float/LittleEndian 以外のフラグ・framesPerPacket≠1 は ASR_ERR_UNSUPPORTED |
 | P1-02 MF の無音補完上限 | 埋められない欠落はデコード全体をエラー（時間軸を詰めない）。補完量は `silence_frames` / `inserted_silence_sec` |
-| P1-03 チャンネル上限 | 全デコーダ共通 `CheckFormat`（1〜64 ch、1 Hz〜1 MHz）をバッファ確保前に適用 |
+| P1-03 チャンネル上限 | 全デコーダ共通 `CheckFormat`（1〜64 ch、1 kHz〜768 kHz：923cb84 対応で変更）をバッファ確保前に適用 |
 | P1-04 Ogg の終端 | デコーダエラー・EOS 最終ページ・ファイル終端一致・granule とのサンプル数一致を検査。切れた Ogg は ASR_ERR_FORMAT |
 | P2-01 Reader のエラー保持 | 失敗・終端は保持（以後同じエラー／0）。`asr_audio_reader_status` で状態 |
 | P2-02 Python ブロック | 10 秒かつ最大 4 MB。`AudioReader.read` は 1 回 64 MB まで |
@@ -279,3 +279,19 @@ WAV/FLAC/MP3/CAF はファイルから直接ブロック単位で読み、一括
 | P3-09 | 破損状態の遷移テスト（Python）、ASan/UBSan 破損入力 960 件（stb 内の負数シフト警告のみ、無害） |
 | P3-10 | docs/LIBRARY.md に形式ごとの保持量を明記 |
 | Windows 実機 | MF は mingw 構文確認のみ（実機未検証） |
+
+## 923cb84 レビュー対応
+
+| 指摘 | 対応 |
+|---|---|
+| P1 CAF フラグ | Core Audio 形式の SignedInteger(4)/Packed(8)/AlignedHigh(16)/NonMixable(64) を受理。NonInterleaved(32)・未知ビット・符号なし整数は UNSUPPORTED、float かつ signed は FORMAT。ffmpeg 出力 CAF（s16le/s16be/s24le/s32be/f32le/f64be）の相互運用テスト |
+| P1 MF タイムスタンプ | 逆行・非有限は FORMAT。補完量は double で範囲確認後に整数化（2^40 フレームの時間軸上限、オーバーフローなし） |
+| P2 Reader 例外 | `Read` 内の例外（bad_alloc 等）は Failed に固定、ASR_ERR_INTERNAL |
+| P2 Integrity | `complete` は丸め前の値で判定、表示のみ 3 桁丸め。`decoded_frames` → `output_frames`（補完無音込み）/`source_frames` |
+| P2 再 Open | `Open` で内部状態・カウンタを全て初期化 |
+| P2 MF スレッド | open/read/close は同一スレッド（C ヘッダ・C#・Python に明記）。他スレッドの read は ASR_ERR_INVALID_ARGUMENT |
+| P2 上限分離 | 全量デコードは kMaxSamples、逐次リーダー（MF・CAF）は時間軸上限 2^40 フレームのみ |
+| P3 Ogg 保持量 | 圧縮データを保持してデコード、512 MB まで（超過は UNSUPPORTED、FLAC/WAV 変換を案内） |
+| P3 サンプルレート | 1 kHz〜768 kHz（0 以下は FORMAT、範囲外は UNSUPPORTED） |
+| P3 MemReader | 削除。開けないファイルは全量デコードのエラーをそのまま返す |
+| 自動比較テスト | `test_csharp_reader_parity.py`：.NET SDK と ffmpeg があれば C# と Python の 6 形式 SHA-256 一致を検査 |

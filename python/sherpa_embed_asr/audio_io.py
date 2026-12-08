@@ -138,6 +138,9 @@ class AudioReader:
     file raises :class:`AudioDecodeError` at its end, after the frames that
     were there. ``frames`` is the stated length, or -1 when the file has none.
     One read is at most ``max_block_frames`` frames (64 MB of samples).
+    Ogg Vorbis is decoded from its bytes held in memory (files up to 512 MB).
+    M4A / AAC / WMA (Windows OS decoder) are opened, read and closed on one
+    thread; a read from another thread raises.
 
         with AudioReader(path) as r:
             for block in r.blocks(16000):   # float32 frames × channels

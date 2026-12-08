@@ -254,8 +254,8 @@ def _file_blocks(source: Source):  # noqa: ANN202
                 if tail.size:
                     yield tail
             st = reader.status()
-            info.update(decoded_frames=st["frames_read"],
-                        inserted_silence_sec=round(st["silence_frames"] / reader.sample_rate, 3))
+            info.update(output_frames=st["frames_read"], source_frames=st["frames_read"] - st["silence_frames"],
+                        inserted_silence_sec=st["silence_frames"] / reader.sample_rate)
 
     info: dict = {}
     return _Blocks(gen(), info)
@@ -603,15 +603,19 @@ class Transcriber:
         silence (gaps the OS decoder reported), utterance starts the engine no
         longer held, channels that cancelled in the mix, repaired input."""
         now, before = self._loss_stats(), getattr(self, "_stats0", {}) or {}
-        out: dict = {}
+        raw: dict = {}
         for k in self._LOSS_KEYS:
             d = now[k] - before.get(k, 0.0)
-            out[k] = round(now[k] if d < 0 else d, 3)  # a reset in between: the count since it
-        out["lost_head_sec"] = round(sum(s.lost_head_sec for s in segments), 3)
+            raw[k] = now[k] if d < 0 else d  # a reset in between: the count since it
+        raw["lost_head_sec"] = sum(s.lost_head_sec for s in segments)
         info = getattr(self, "_decode_info", None) or {}
-        out.update(info)
-        out.setdefault("inserted_silence_sec", 0.0)
-        out["complete"] = not any(v for k, v in out.items() if k != "decoded_frames")
+        raw.update(info)
+        raw.setdefault("inserted_silence_sec", 0.0)
+        counts = ("output_frames", "source_frames")
+        # judged on the raw values: a loss that rounds to 0.000 s is still a loss
+        complete = not any(v for k, v in raw.items() if k not in counts)
+        out = {k: (v if k in counts or isinstance(v, (bool, int)) else round(v, 3)) for k, v in raw.items()}
+        out["complete"] = complete
         return out
 
     def _push(self, pcm: np.ndarray) -> None:
