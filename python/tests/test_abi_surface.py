@@ -192,6 +192,16 @@ class AudioDecodeTests(unittest.TestCase):
                         n += b.shape[0]
                 self.assertEqual(cm.exception.code_name, "ASR_ERR_FORMAT")
                 self.assertGreater(n, 0)
+                # the failure is kept: a later read is the same error, never a clean end
+                with self.assertRaises(AudioDecodeError) as cm2:
+                    r.read(10)
+                self.assertEqual(str(cm2.exception), str(cm.exception))
+                self.assertEqual(r.status()["state"], "failed")
+            with AudioReader(p) as r:
+                self.assertEqual(r.status()["state"], "reading")
+                list(r.blocks(10**5))
+                self.assertEqual(r.status(), {"state": "ended", "frames_read": 48017, "silence_frames": 0})
+            self.assertEqual(r.status()["state"], "ended")  # still answered after close
             with self.assertRaises(FileNotFoundError):
                 AudioReader(Path(td) / "missing.wav")
             (Path(td) / "t.wav").write_bytes(b"hello, not audio")

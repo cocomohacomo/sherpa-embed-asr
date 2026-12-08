@@ -57,12 +57,36 @@ sherpa-embed-asr を製品に組み込む人向けの約束ごと。ライセン
 `asr_audio_decode_file` / `asr_audio_decode_memory` がファイル（またはその中身）を float の PCM にする（エンジン不要。
 C# は `AudioFile.Decode`、Python は `sherpa_embed_asr.audio_io.decode_audio`）。種類は中身で見分ける。
 
-長い録音は `asr_audio_reader_open` / `_read` / `_close` でブロック単位に読む（C# は `AudioFileReader`、
-Python は `audio_io.AudioReader` / `iter_audio`）。WAV / FLAC / MP3 / CAF はファイルから直接読むので、
-ファイルも PCM も全体を保持しない（1 時間・48 kHz ステレオ WAV でピーク RSS 1357 MB → 40 MB）。
-Ogg Vorbis と OS デコーダの形式は全体をデコードしてからブロックで渡す。サンプル・エラーは一括デコードと同じで、
-途中で切れたファイルは末尾で ASR_ERR_FORMAT になる（それまでのフレームは返る）。
-Python の `Transcriber.transcribe(path)` はこの読み方を使う。
+長い録音は `asr_audio_reader_open` / `_read` / `_status` / `_close` でブロック単位に読む（C# は `AudioFileReader`、
+Python は `audio_io.AudioReader` / `iter_audio`）。PCM を全体で保持しない：
+
+| 形式 | 読み方 | 保持するもの |
+|---|---|---|
+| WAV / FLAC / MP3 / CAF | ファイルから直接 | 1 ブロック分の PCM だけ（1 時間・48 kHz ステレオ WAV でピーク RSS 1357 MB → 40 MB） |
+| Ogg Vorbis | 圧縮データからブロックごとにデコード | 圧縮データ（PCM の 1/10 以下）＋ 1 ブロック |
+| M4A / AAC / WMA（Windows） | OS デコーダから 1 サンプルずつ | デコード済み 1 サンプル分 |
+
+一括デコード（`asr_audio_decode_file`）も同じリーダーを最後まで読む実装で、サンプル・エラーは一致する。
+入力は共通の検査を通る（1〜64 チャンネル、1 Hz〜1 MHz）。途中で切れた・壊れたファイルは末尾で ASR_ERR_FORMAT
+（それまでのフレームは返る）。失敗と終端は保持され、以後の read は同じエラー／0 を返す。
+Ogg は最終ページの EOS・ファイル終端一致・granule 位置とのサンプル数一致を確かめる。
+
+### 音声の完全性（Audio integrity）
+
+`Transcriber.transcribe` / `finish` の `Transcript.integrity` が、そのストリームで文字起こしに欠けうるものをまとめる：
+
+| キー | 意味 |
+|---|---|
+| `decoded_frames` | ファイル入力：デコードしたフレーム数 |
+| `inserted_silence_sec` | OS デコーダが報告した時間の欠落を無音で埋めた秒数（時間軸を保つため） |
+| `lost_head_sec` | エンジンが発話の先頭を保持できなかった秒数の合計（各 `Segment.lost_head_sec`） |
+| `span_head_lost_sec` | 同上のエンジン統計 |
+| `mix_cancelled_sec` | 複数チャンネルの平均で打ち消し合った秒数（`input_mode=separate` で回避） |
+| `input_repaired` | 修復した入力サンプル数（NaN など） |
+| `session_audio_dropped` | セッション音声の上限で保存しなかったサンプル数 |
+| `complete` | 上記（`decoded_frames` を除く）がすべて 0 |
+
+`transcribe(path)` はファイルを 10 秒（最大 4 MB）ずつ読む。
 
 | 形式 | デコーダ |
 |---|---|

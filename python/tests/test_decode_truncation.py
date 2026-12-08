@@ -116,3 +116,52 @@ class CafFileTests(unittest.TestCase):
                         if unknown:
                             with self.assertRaises(audio_io.AudioDecodeError):
                                 audio_io.decode_audio(path)
+
+
+@unittest.skipUnless(audio_io.native_decoder_available(), "native decoder not built")
+class StrictFormatTests(unittest.TestCase):
+    def _caf_desc(self, flags: int = 2, fpp: int = 1, ch: int = 1, bits: int = 16, rate: float = 16000.0) -> bytes:
+        bpp = bits // 8 * ch
+        desc = struct.pack(">dIIIIII", rate, int.from_bytes(b"lpcm", "big"), flags, bpp, fpp, ch, bits)
+        body = b"\x00\x00\x00\x00" + b"\x00" * (bpp * 10)
+        return (b"caff" + struct.pack(">HH", 1, 0) + b"desc" + struct.pack(">q", len(desc)) + desc
+                + b"data" + struct.pack(">q", len(body)) + body)
+
+    def test_caf_layouts_read_wrong_are_refused(self) -> None:
+        self.assertEqual(audio_io.decode_audio(self._caf_desc())[0].shape, (10, 1))
+        for kw in ({"flags": 2 | 4}, {"flags": 1 << 31}, {"fpp": 2}, {"fpp": 0}, {"ch": 65}, {"rate": 2e6}):
+            with self.subTest(**kw), self.assertRaises(audio_io.AudioDecodeError) as cm:
+                audio_io.decode_audio(self._caf_desc(**kw))
+            self.assertIn(cm.exception.code_name, ("ASR_ERR_UNSUPPORTED", "ASR_ERR_FORMAT"))
+
+    def test_wav_with_too_many_channels_is_refused(self) -> None:
+        # a WAV header stating 1000 channels: refused before any buffer is sized by it
+        fmt = struct.pack("<HHIIHH", 1, 1000, 16000, 16000 * 2000, 2000, 16)
+        data = b"\x00" * 4000
+        wav = (b"RIFF" + struct.pack("<I", 4 + 8 + len(fmt) + 8 + len(data)) + b"WAVE" + b"fmt " + struct.pack("<I", len(fmt))
+               + fmt + b"data" + struct.pack("<I", len(data)) + data)
+        with self.assertRaises(audio_io.AudioDecodeError):
+            audio_io.decode_audio(wav)
+
+    def test_cut_ogg_is_refused(self) -> None:
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg (to make an Ogg Vorbis file) not installed")
+        with tempfile.TemporaryDirectory() as td:
+            src, ogg = os.path.join(td, "a.wav"), os.path.join(td, "a.ogg")
+            with open(src, "wb") as f:
+                f.write(_wav(48000))
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", src, "-c:a", "libvorbis", ogg], check=True)
+            whole = open(ogg, "rb").read()
+            self.assertEqual(audio_io.decode_audio(whole)[0].shape[0], 48000)
+            for cut in (1, 100, len(whole) // 2):
+                with self.subTest(cut=cut), self.assertRaises(audio_io.AudioDecodeError):
+                    audio_io.decode_audio(whole[:-cut])
+            with open(ogg, "wb") as f:
+                f.write(whole[:-100])
+            with audio_io.AudioReader(ogg) as r, self.assertRaises(audio_io.AudioDecodeError):
+                list(r.blocks(4096))

@@ -730,22 +730,30 @@ ASR_API int asr_audio_decode_memory(const void* data, int64_t n, float** samples
                                     char* err, int32_t err_len);
 
 /* An audio file block by block, for long recordings on a small machine:
- * WAV / W64 / RF64 / AIFF, FLAC, MP3 and CAF are read from the file in place,
- * so neither the file nor its samples are ever held whole (other kinds, as
- * asr_audio_decode_file, are decoded whole and served in blocks). Same kinds,
- * samples and errors as asr_audio_decode_file.
+ * the samples are never held whole (see below). Same kinds, samples and
+ * errors as asr_audio_decode_file.
  *  open: *frames = the length the file states, or -1 when it does not
  *        (MP3). format / err may be NULL. Close with asr_audio_reader_close.
  *  read: up to max_frames interleaved frames into buf (max_frames * channels
- *        floats); *got = 0 at the end. A cut-off file fails at its end
- *        (ASR_ERR_FORMAT), after the frames that were there.
+ *        floats); *got = 0 at the end. A cut-off or damaged file fails at
+ *        its end (ASR_ERR_FORMAT), after the frames that were there. The end
+ *        and a failure are kept: later reads give *got = 0, or the same error.
+ *  status: ASR_AUDIO_READING / _ENDED (the whole file, its end checks
+ *        passed) / _FAILED, the frames read so far, and the frames of silence
+ *        put in for gaps the OS decoder reported (the time axis kept).
+ * Every output is set, also on an error. WAV / FLAC / MP3 / CAF are read in
+ * place, Ogg Vorbis from its compressed bytes, M4A / AAC / WMA through the
+ * OS decoder (Windows): the samples are never held whole.
  * One reader is used from one thread at a time. */
+enum { ASR_AUDIO_READING = 0, ASR_AUDIO_ENDED = 1, ASR_AUDIO_FAILED = 2 };
 typedef struct AsrAudioReader AsrAudioReader;
 ASR_API int asr_audio_reader_open(const char* path, AsrAudioReader** reader, int32_t* channels,
                                   int32_t* sample_rate, int64_t* frames, char* format, int32_t format_len,
                                   char* err, int32_t err_len);
 ASR_API int asr_audio_reader_read(AsrAudioReader* reader, float* buf, int64_t max_frames, int64_t* got,
                                   char* err, int32_t err_len);
+ASR_API int asr_audio_reader_status(const AsrAudioReader* reader, int32_t* state, int64_t* frames_read,
+                                    int64_t* silence_frames);
 ASR_API void asr_audio_reader_close(AsrAudioReader* reader);
 
 /* How a file is written (or-ed into flags). Default: settings packs are

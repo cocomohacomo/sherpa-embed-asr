@@ -443,7 +443,7 @@ internal static class NativeMethods
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_audio_reader_open(
         [MarshalAs(UnmanagedType.LPUTF8Str)] string path,
-        out IntPtr reader,
+        out AsrAudioReaderHandle reader,
         out int channels,
         out int sampleRate,
         out long frames,
@@ -454,12 +454,19 @@ internal static class NativeMethods
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern int asr_audio_reader_read(
-        IntPtr reader,
+        AsrAudioReaderHandle reader,
         [Out] float[] buffer,
         long maxFrames,
         out long got,
         byte[]? error,
         int errorLength);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int asr_audio_reader_status(
+        AsrAudioReaderHandle reader,
+        out int state,
+        out long framesRead,
+        out long silenceFrames);
 
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern void asr_audio_reader_close(IntPtr reader);
@@ -530,6 +537,20 @@ public sealed class AsrEngineHandle : Microsoft.Win32.SafeHandles.SafeHandleZero
     {
         NativeMethods.asr_engine_clear_callback(handle, IntPtr.Zero, IntPtr.Zero);
         NativeMethods.asr_engine_destroy(handle);
+        return true;
+    }
+}
+
+/// <summary>An open asr_audio_reader_*, closed when released (no finalizer of our own).</summary>
+public sealed class AsrAudioReaderHandle : Microsoft.Win32.SafeHandles.SafeHandleZeroOrMinusOneIsInvalid
+{
+    public AsrAudioReaderHandle() : base(true)
+    {
+    }
+
+    protected override bool ReleaseHandle()
+    {
+        NativeMethods.asr_audio_reader_close(handle);
         return true;
     }
 }

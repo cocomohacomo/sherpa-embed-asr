@@ -337,6 +337,8 @@ def load_library(path: Path) -> ctypes.CDLL:
             lib.asr_audio_reader_read.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, i64p,
                                                   ctypes.c_char_p, ctypes.c_int32]
             lib.asr_audio_reader_read.restype = ctypes.c_int
+            lib.asr_audio_reader_status.argtypes = [ctypes.c_void_p, i32p, i64p, i64p]
+            lib.asr_audio_reader_status.restype = ctypes.c_int
             lib.asr_audio_reader_close.argtypes = [ctypes.c_void_p]
             lib.asr_audio_reader_close.restype = None
         if hasattr(lib, "asr_engine_last_error_code"):  # AsrErrorCode (asr_c_api.h)

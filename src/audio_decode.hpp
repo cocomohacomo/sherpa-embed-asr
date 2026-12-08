@@ -96,11 +96,12 @@ bool DecodeAudioFile(const std::string& path, DecodedAudio* out, std::string* er
 bool DecodeAudioMemory(const void* data, size_t n, DecodedAudio* out, std::string* err);
 
 /* A file decoded block by block (asr_audio_reader_*): WAV / FLAC / MP3 / CAF
- * are read in place, so neither the file nor its PCM is ever held whole;
- * other kinds (Ogg Vorbis, the OS decoder) are decoded whole and served in
- * blocks. Read: interleaved frames into buf (at most max_frames), 0 at the
- * end once the end checks passed (a cut-off file fails there), -1 on error
- * (*err, the code noted). Not thread-safe: one reader, one thread. */
+ * are read in place, Ogg Vorbis from its compressed bytes, M4A / AAC / WMA
+ * through the OS decoder; the PCM is never held whole. Read: interleaved
+ * frames into buf (at most max_frames), 0 at the end once the end checks
+ * passed (a cut-off file fails there), -1 on error (*err, the code noted).
+ * The end and a failure are kept: every later read gives 0, or the same
+ * error. Not thread-safe: one reader, one thread. */
 class AudioFileReader {
  public:
   AudioFileReader();
@@ -113,6 +114,10 @@ class AudioFileReader {
   int64_t frames() const; /* the stated length; -1 = not known */
   const std::string& format() const;
   int64_t Read(float* buf, int64_t max_frames, std::string* err);
+  enum class State { kReading, kEnded, kFailed }; /* kEnded: the whole file, its end checks passed */
+  State state() const;
+  uint64_t frames_read() const;
+  uint64_t silence_frames() const; /* inserted for gaps the OS decoder reported */
 
  private:
   struct Impl;

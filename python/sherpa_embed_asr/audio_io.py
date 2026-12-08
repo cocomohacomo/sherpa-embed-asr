@@ -137,11 +137,14 @@ class AudioReader:
     memory. Same kinds, samples and errors as :func:`decode_audio`; a cut-off
     file raises :class:`AudioDecodeError` at its end, after the frames that
     were there. ``frames`` is the stated length, or -1 when the file has none.
+    One read is at most ``max_block_frames`` frames (64 MB of samples).
 
         with AudioReader(path) as r:
             for block in r.blocks(16000):   # float32 frames × channels
                 ...
     """
+
+    _last_state, _last_counts = -1, (0, 0)
 
     def __init__(self, path: "str | Path") -> None:
         import ctypes
@@ -163,6 +166,22 @@ class AudioReader:
         self.sample_rate = int(sr.value)
         self.frames = int(n.value)
         self.format = fmt.value.decode("ascii")
+        self.max_block_frames = max(1, (64 << 20) // (4 * self.channels))
+
+    def status(self) -> dict:
+        """state "reading" / "ended" (the whole file, its end checks passed) /
+        "failed", frames read so far, frames of silence put in for gaps the
+        OS decoder reported."""
+        import ctypes
+
+        st, n, sil = ctypes.c_int32(), ctypes.c_int64(), ctypes.c_int64()
+        if self._h is not None:
+            self._lib.asr_audio_reader_status(self._h, ctypes.byref(st), ctypes.byref(n), ctypes.byref(sil))
+        else:
+            st.value = self._last_state
+            n.value, sil.value = self._last_counts
+        return {"state": {0: "reading", 1: "ended", 2: "failed"}.get(st.value, "closed"),
+                "frames_read": int(n.value), "silence_frames": int(sil.value)}
 
     def _raise(self, rc: int, err) -> None:  # noqa: ANN001
         text = err.value.decode("utf-8", "replace")
@@ -178,6 +197,7 @@ class AudioReader:
             raise ValueError("audio reader is closed")
         if max_frames <= 0:
             raise ValueError("max_frames must be positive")
+        max_frames = min(int(max_frames), self.max_block_frames)  # one read is at most 64 MB of samples
         out = np.empty((int(max_frames), self.channels), dtype=np.float32)
         got, err = ctypes.c_int64(), ctypes.create_string_buffer(512)
         rc = self._lib.asr_audio_reader_read(self._h, out.ctypes.data, int(max_frames), ctypes.byref(got), err,
@@ -196,8 +216,12 @@ class AudioReader:
             yield b
 
     def close(self) -> None:
-        h, self._h = getattr(self, "_h", None), None
+        h = getattr(self, "_h", None)
         if h is not None:
+            st = self.status()  # kept: status() still answers after close
+            self._last_state = {"reading": 0, "ended": 1, "failed": 2}[st["state"]]
+            self._last_counts = (st["frames_read"], st["silence_frames"])
+            self._h = None
             self._lib.asr_audio_reader_close(h)
 
     def __enter__(self) -> "AudioReader":

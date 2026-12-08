@@ -107,6 +107,11 @@ class TranscriberTests(unittest.TestCase):
         self.assertEqual(a.speakers, ["spk_0"])
         self.assertTrue(all(s.speaker == "spk_0" for s in a.segments))
         self.assertEqual(self.asr.poll(), [])  # transcribe(): events to on_event only
+        # nothing missing from a whole file: the integrity report says so
+        self.assertTrue(b.integrity["complete"], b.integrity)
+        self.assertEqual(b.integrity["inserted_silence_sec"], 0.0)
+        self.assertGreater(b.integrity["decoded_frames"], 0)
+        self.assertIn("integrity", b.to_dict())
 
     def test_stream_48k_int16_bytes(self) -> None:
         from sherpa_embed_asr.api import Resampler

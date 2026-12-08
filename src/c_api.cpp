@@ -904,11 +904,17 @@ ASR_API int asr_audio_reader_open(const char* path, AsrAudioReader** reader, int
                                   char* err, int32_t err_len) {
   using namespace sherpa_embed_asr;
   ClearErrorCode();
+  /* every output is set, also on an error */
+  if (reader) *reader = nullptr;
+  if (channels) *channels = 0;
+  if (sample_rate) *sample_rate = 0;
+  if (frames) *frames = -1;
+  if (format && format_len > 0) format[0] = '\0';
+  if (err && err_len > 0) err[0] = '\0';
   if (!path || !*path || !reader || !channels || !sample_rate || !frames) {
     CopyOut("asr_audio_reader_open: path / outputs required", err, err_len);
     return ASR_ERR_INVALID_ARGUMENT;
   }
-  *reader = nullptr;
   try {
     auto h = std::make_unique<AsrAudioReader>();
     std::string e;
@@ -936,6 +942,7 @@ ASR_API int asr_audio_reader_read(AsrAudioReader* reader, float* buf, int64_t ma
   using namespace sherpa_embed_asr;
   ClearErrorCode();
   if (got) *got = 0;
+  if (err && err_len > 0) err[0] = '\0';
   if (!reader || !buf || max_frames <= 0 || !got) {
     CopyOut("asr_audio_reader_read: reader / buf / max_frames > 0 / got required", err, err_len);
     return ASR_ERR_INVALID_ARGUMENT;
@@ -953,6 +960,20 @@ ASR_API int asr_audio_reader_read(AsrAudioReader* reader, float* buf, int64_t ma
     CopyOut(ex.what(), err, err_len);
     return ASR_ERR_INTERNAL;
   }
+}
+
+ASR_API int asr_audio_reader_status(const AsrAudioReader* reader, int32_t* state, int64_t* frames_read,
+                                    int64_t* silence_frames) {
+  if (state) *state = -1;
+  if (frames_read) *frames_read = 0;
+  if (silence_frames) *silence_frames = 0;
+  if (!reader) return ASR_ERR_INVALID_ARGUMENT;
+  using S = sherpa_embed_asr::AudioFileReader::State;
+  const S st = reader->r.state();
+  if (state) *state = st == S::kReading ? ASR_AUDIO_READING : (st == S::kEnded ? ASR_AUDIO_ENDED : ASR_AUDIO_FAILED);
+  if (frames_read) *frames_read = static_cast<int64_t>(reader->r.frames_read());
+  if (silence_frames) *silence_frames = static_cast<int64_t>(reader->r.silence_frames());
+  return ASR_OK;
 }
 
 ASR_API void asr_audio_reader_close(AsrAudioReader* reader) { delete reader; }

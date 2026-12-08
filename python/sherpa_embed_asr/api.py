@@ -81,6 +81,9 @@ class Transcript:
     segments: list[Segment] = field(default_factory=list)
     speakers: list[str] = field(default_factory=list)
     duration: float = 0.0  # seconds of audio in the stream
+    # what may be missing from the text, for a whole stream (docs/LIBRARY.md
+    # "Audio integrity"): complete is False when any of it is not zero
+    integrity: dict = field(default_factory=dict)
 
     @property
     def text(self) -> str:
@@ -88,7 +91,7 @@ class Transcript:
 
     def to_dict(self) -> dict[str, Any]:
         return {"duration": self.duration, "speakers": list(self.speakers),
-                "segments": [asdict(s) for s in self.segments]}
+                "segments": [asdict(s) for s in self.segments], "integrity": dict(self.integrity)}
 
     def to_json(self, **kw: Any) -> str:
         kw.setdefault("ensure_ascii", False)
@@ -235,11 +238,13 @@ def _file_blocks(source: Source):  # noqa: ANN202
     if lib is None or not hasattr(lib, "asr_audio_reader_open"):
         return None
     reader = audio_io.AudioReader(source)
+    # 10 s blocks, at most 4 MB of samples each (many channels / a high rate)
+    frames = min(10 * reader.sample_rate, max(1024, (4 << 20) // (4 * reader.channels)))
 
     def gen():  # noqa: ANN202
         with reader:
             rs = None if reader.sample_rate == SAMPLE_RATE else Resampler(reader.sample_rate)
-            for b in reader.blocks(10 * reader.sample_rate):
+            for b in reader.blocks(frames):
                 mono = np.ascontiguousarray(b.mean(axis=1) if b.shape[1] > 1 else b[:, 0], dtype=np.float32)
                 out = mono if rs is None else rs(mono)
                 if out.size:
@@ -248,8 +253,22 @@ def _file_blocks(source: Source):  # noqa: ANN202
                 tail = rs.flush()
                 if tail.size:
                     yield tail
+            st = reader.status()
+            info.update(decoded_frames=st["frames_read"],
+                        inserted_silence_sec=round(st["silence_frames"] / reader.sample_rate, 3))
 
-    return gen()
+    info: dict = {}
+    return _Blocks(gen(), info)
+
+
+class _Blocks:
+    """A file's blocks and, once they are all read, what the decoder reported."""
+
+    def __init__(self, it, info: dict) -> None:  # noqa: ANN001
+        self._it, self.info = it, info
+
+    def __iter__(self):  # noqa: ANN204
+        return self._it
 
 
 # ----------------------------------------------------------------------
@@ -397,6 +416,7 @@ class Transcriber:
         if self._active:
             raise RuntimeError("a stream is in progress: call finish() first")
         blocks = _file_blocks(source)  # a file block by block: never whole in memory
+        self._decode_info = blocks.info if blocks is not None else {}
         if blocks is None:
             pcm = load_audio(source, sample_rate)
             blocks = (pcm[i: i + 10 * SAMPLE_RATE] for i in range(0, pcm.size, 10 * SAMPLE_RATE))
@@ -499,6 +519,8 @@ class Transcriber:
             eng.drain()
             doc = json.loads(eng.export("json"))
             transcript = self._transcript(doc)
+            transcript.integrity = self._integrity(transcript.segments)
+            self._decode_info = {}
             eng.reset()
             if self.diarization:
                 eng.reset_diarization()
@@ -564,6 +586,33 @@ class Transcriber:
         self._resampler = None
         self._base = 0.0
         self._active = True
+        self._stats0 = self._loss_stats()
+
+    _LOSS_KEYS = ("span_head_lost_sec", "mix_cancelled_sec", "input_repaired", "session_audio_dropped")
+
+    def _loss_stats(self) -> dict:
+        try:
+            text = self.engine._read_text(self.engine._lib.asr_engine_stats_json)  # noqa: SLF001
+            st = json.loads(text) if text else {}
+        except Exception:  # noqa: BLE001 — an engine without the stats (tests' fakes)
+            st = {}
+        return {k: float(st.get(k, 0) or 0) for k in self._LOSS_KEYS}
+
+    def _integrity(self, segments: list) -> dict:
+        """What may be missing from this stream's text: the decoder's inserted
+        silence (gaps the OS decoder reported), utterance starts the engine no
+        longer held, channels that cancelled in the mix, repaired input."""
+        now, before = self._loss_stats(), getattr(self, "_stats0", {}) or {}
+        out: dict = {}
+        for k in self._LOSS_KEYS:
+            d = now[k] - before.get(k, 0.0)
+            out[k] = round(now[k] if d < 0 else d, 3)  # a reset in between: the count since it
+        out["lost_head_sec"] = round(sum(s.lost_head_sec for s in segments), 3)
+        info = getattr(self, "_decode_info", None) or {}
+        out.update(info)
+        out.setdefault("inserted_silence_sec", 0.0)
+        out["complete"] = not any(v for k, v in out.items() if k != "decoded_frames")
+        return out
 
     def _push(self, pcm: np.ndarray) -> None:
         if not pcm.size:

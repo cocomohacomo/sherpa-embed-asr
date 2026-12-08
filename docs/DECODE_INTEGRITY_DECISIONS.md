@@ -257,3 +257,25 @@ WAV/FLAC/MP3/CAF はファイルから直接ブロック単位で読み、一括
 | デコーダの故障注入（ASan/UBSan） | 実ファイル 15 本 × 破損・切り詰め 60 通り = 900 件で一括／ブロック読みを比較。不一致 0 |
 | stb_vorbis の不具合（ファジングで発見） | 開けない Ogg で一時メモリがリーク → 自前バッファ（`stb_vorbis_alloc`、最大 64 MB まで拡張）で解決。そのバッファ使用時に負のサイズが境界チェックを通る問題 → `setup_malloc` / `setup_temp_malloc` に 1 行ガード（third_party/audio_decoders/README.md に記録） |
 | lost_head_sec の表示・保存 | bench の行に「先頭欠落」バッジ、保存 JSON・エクスポートに `lost_head_sec`、Python `Segment.lost_head_sec`（transcript JSON にも出力。バイナリのセッション形式は互換のため変更なし） |
+
+### プロダクトレビュー（main 8f51bd8）
+
+| 指摘 | 対応 |
+|---|---|
+| P1-01 CAF フラグ | Float/LittleEndian 以外のフラグ・framesPerPacket≠1 は ASR_ERR_UNSUPPORTED |
+| P1-02 MF の無音補完上限 | 埋められない欠落はデコード全体をエラー（時間軸を詰めない）。補完量は `silence_frames` / `inserted_silence_sec` |
+| P1-03 チャンネル上限 | 全デコーダ共通 `CheckFormat`（1〜64 ch、1 Hz〜1 MHz）をバッファ確保前に適用 |
+| P1-04 Ogg の終端 | デコーダエラー・EOS 最終ページ・ファイル終端一致・granule とのサンプル数一致を検査。切れた Ogg は ASR_ERR_FORMAT |
+| P2-01 Reader のエラー保持 | 失敗・終端は保持（以後同じエラー／0）。`asr_audio_reader_status` で状態 |
+| P2-02 Python ブロック | 10 秒かつ最大 4 MB。`AudioReader.read` は 1 回 64 MB まで |
+| P2-03 Ogg/MF 全量 PCM | Ogg は圧縮データから逐次、MF は 1 サンプルずつ（`MemReader` は開けないファイルの予備経路のみ） |
+| P2-04 MF RAII | Lock/Unlock、COM・MFStartup、ComPtr（コピー禁止・Reset）を RAII 化 |
+| P2-05 AudioIntegrity | `Transcript.integrity`（デコーダ・エンジンの欠落情報、`complete`）。docs/LIBRARY.md |
+| P3-01/02 C API | 出力はエラー時も初期化、状態 ASR_AUDIO_READING/ENDED/FAILED |
+| P3-03 Python read 上限 | 上記 |
+| P3-04/05 C# | `AsrAudioReaderHandle`（SafeHandle）、エラーバッファ再利用、`Status()` |
+| P3-06/07 | Source/Reader（形式ごと）/MemReader（予備）に整理、MF の資源は RAII |
+| P3-08 | C# と Python で 6 形式（FLAC/MP3/Ogg/24bit WAV/CAF）の SHA-256 一致を確認 |
+| P3-09 | 破損状態の遷移テスト（Python）、ASan/UBSan 破損入力 960 件（stb 内の負数シフト警告のみ、無害） |
+| P3-10 | docs/LIBRARY.md に形式ごとの保持量を明記 |
+| Windows 実機 | MF は mingw 構文確認のみ（実機未検証） |
