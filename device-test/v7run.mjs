@@ -12,9 +12,10 @@ for (let i = 0; ; i++) {
   if (i > 720) { log("STOP 待ちきれない", left); process.exit(1); }
   await sleep(10000);
 }
-for (const s of scripts.split(",")) {
+for (const spec of scripts.split(",")) { // v7a または v7a:K+W1
+  const [s, only] = spec.split(":");
   await sleep(5000); log("開始", s);
-  const r = spawnSync(process.execPath, [`${s}.mjs`, zip, `${pre}-${s.slice(2)}`], { windowsHide: true, stdio: "ignore" });
+  const r = spawnSync(process.execPath, [`${s}.mjs`, zip, `${pre}-${s.slice(2)}`, ...(only ? [only.replaceAll("+", ",")] : [])], { windowsHide: true, stdio: "ignore" });
   log("終了", s, String(r.status));
 }
 log("全部終わり");
