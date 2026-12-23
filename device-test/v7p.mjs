@@ -1,0 +1,40 @@
+// 持ち運び版の確認: ホームでの失敗の理由 (PR 164)、フォルダーごとの移動、Windows の通知 (NOTIF-001)
+import { spawn, spawnSync } from "node:child_process";
+import { copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { A, DATA, EXE, R, WD, asrRunning, basename, btn, check, click, close, dismiss, ev, existsSync, finish, has, importWav, join, jsel, key, launch, notices, opened, path, ps, readDoc, ready, recognize, saved, say, seen, segs, shot, sleep, statSync, step, text, type, until, walk } from "./v7lib.mjs";
+const W = (n) => join(WD, n), CONV = join(A, "conv.wav"), AUMID = "app.desktop-asr.desktop", [ZIP, TAG] = process.argv.slice(2), MOVED = "持ち運び 別の場所 " + ZIP.replace(/^zip-/, "");
+const snap = (d) => { if (!existsSync(d)) return null; const f = walk(d); return { files: f.length, last: Math.max(0, ...f.map((x) => { try { return statSync(x).mtimeMs; } catch { return 0; } })) }; };
+const user = () => Object.fromEntries(["APPDATA", "LOCALAPPDATA"].map((k) => [k, snap(join(process.env[k], AUMID))])), reg = () => ps("@((Get-Item 'HKCU:\\Software\\Classes\\.vdoc' -EA 0),(Get-Item 'HKCU:\\Software\\Classes\\Applications\\desktop-asr.exe' -EA 0)|?{$_}).Count");
+const home = async () => { await click("ワークスペース", 4000).catch(() => 0); await sleep(1000); }, warn = async () => { await sleep(1500); return (await notices()).map((n) => n.text); };
+const items = () => ev("[...document.querySelectorAll('section[aria-label=バックアップ] li')].map(e=>e.innerText.trim().replace(/\\s+/g,' '))");
+const care = async () => { await home(); await ev("document.querySelectorAll('details').forEach(d=>{if(d.innerText.includes('保存履歴とバックアップ'))d.open=true})"); await until(() => ev("!!document.querySelector('section[aria-label=バックアップ]')"), 10000, "バックアップの欄"); await dismiss(); };
+const minutes = async () => { await home(); await click("設定"); await sleep(1000); await click("保存とバックアップ"); await until(() => ev("!!document.querySelector('#backup-minutes')"), 10000, "間隔"); return ev("document.querySelector('#backup-minutes').value"); };
+
+await step("HOME", async (r) => { // 開けない・復元できない理由がホームに出る
+  const doc = W("home.vdoc"), bad = W("壊れた文書.vdoc"); r.user0 = user(); r.reg0 = reg(); await launch(); await importWav(CONV, doc); r.sec = await recognize(600000); await saved(); await care(); await click("今すぐ作成"); await until(async () => (await items()).length > 0 && !(await seen("· 作成中")), 120000, "バックアップ"); await sleep(800);
+  const b = readFileSync(doc); writeFileSync(bad, b.subarray(0, Math.floor(b.length * 0.6))); await dismiss(); await click(".vdoc ファイルを開く"); await path(bad); r.open = await warn(); await shot("home-open-fail"); check({ "開けない理由が出る": r.open.some((t) => /開け|読め|壊れ/.test(t)), "ホームのまま": await seen("新規プロジェクト") });
+  const id = readDoc(doc).json["project.json"].projectId, dir = join(DATA, "backups", id); await care(); r.items = await items(); for (const f of readdirSync(dir).filter((f) => f.endsWith(".part"))) { const p = readFileSync(join(dir, f)); p.fill(0, Math.floor(p.length / 2), Math.floor(p.length / 2) + 64); writeFileSync(join(dir, f), p); }
+  const h0 = readFileSync(doc); await jsel("document.querySelector('section[aria-label=バックアップ] li button')"); r.restore = await warn(); await shot("home-restore-fail"); check({ "復元できない理由が出る": r.restore.some((t) => /復元できません/.test(t)), "元の文書は変わらない": readFileSync(doc).equals(h0) });
+  await dismiss(); r.min0 = await minutes(); await ev("(()=>{const i=document.querySelector('#backup-minutes');i.focus();i.select()})()"); await type("15"); await key("Enter"); await sleep(1000); r.min1 = await ev("document.querySelector('#backup-minutes').value"); check({ "設定を変えられる": r.min1 === "15" });
+});
+
+await step("MOVE", async (r) => { // フォルダーごと別の場所 (日本語と空白を含む) へ写して、そこから使う
+  const to = join(R, MOVED); if (existsSync(to)) throw new Error("移動先が既にある"); cpSync(join(R, ZIP), to, { recursive: true }); r.copied = walk(to).length; const own = snap(DATA), u = user();
+  const c = spawnSync(process.execPath, ["v7p.mjs", MOVED, TAG + "-moved", "MOVED"], { cwd: R, encoding: "utf8", windowsHide: true, timeout: 20 * 60000 }); const j = JSON.parse(readFileSync(join(R, "logs", TAG + "-moved.json"), "utf8")); r.moved = j.steps.MOVED; r.movedChecks = j.checks.MOVED;
+  check({ "移した先で動く": c.status === 0 && j.steps.MOVED?.ok === true, "元のフォルダーは変わらない": JSON.stringify(snap(DATA)) === JSON.stringify(own), "PC の側に何も書かない": JSON.stringify(user()) === JSON.stringify(u) }); r.user = [u, user()]; r.reg = reg();
+});
+if (process.argv[4] === "MOVED") await step("MOVED", async (r) => {
+  const old = join(R, "work", TAG.replace(/-moved$/, ""), "home.vdoc"), doc = W("移した先.vdoc"); r.exe = EXE; await launch(); await sleep(1500); r.recent = await seen("home.vdoc"); r.minutes = await minutes(); await home(); check({ "最近開いた文書が引き継がれる": r.recent, "設定が引き継がれる": r.minutes === "15" });
+  await importWav(CONV, doc); r.sec = await recognize(600000); await saved(); r.n = readDoc(doc).segs.length; r.before = readDoc(old).segs.length; check({ "移した先で文字起こしできる": r.n > 0 && Math.abs(r.n - r.before) <= 1 }); r.data = walk(DATA).length;
+});
+
+const HIST = (id) => ps(`[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]|Out-Null;$m=[Windows.UI.Notifications.ToastNotificationManager];try{'setting='+$m::CreateToastNotifier('${id}').Setting}catch{'setting-error='+$_.Exception.Message};try{$h=@($m::History.GetHistory('${id}'));'count='+$h.Count;$h|%{$_.Content.GetXml()}}catch{'history-error='+$_.Exception.Message}`);
+// 右下に出た Windows の通知を読む。ほかのアプリの通知は残さない
+function watch(re, sec) { const c = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `[Console]::OutputEncoding=[Text.Encoding]::UTF8;Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes;$A=[Windows.Automation.AutomationElement];$S=[Windows.Automation.TreeScope];$w=New-Object Windows.Automation.PropertyCondition($A::ClassNameProperty,'Windows.UI.Core.CoreWindow');$t=New-Object Windows.Automation.PropertyCondition($A::ControlTypeProperty,[Windows.Automation.ControlType]::Text);$end=(Get-Date).AddSeconds(${sec});while((Get-Date) -lt $end){foreach($x in $A::RootElement.FindAll($S::Children,$w)){try{$n=@($x.FindAll($S::Descendants,$t)|%{$_.Current.AutomationId+'='+$_.Current.Name});if(($n -join ' ') -match '${re}'){'WINDOW='+$x.Current.Name;$n;exit}}catch{}};Start-Sleep -Milliseconds 250};'NONE'`], { windowsHide: true }); let o = ""; c.stdout.on("data", (d) => (o += d)); c.stderr.on("data", (d) => (o += d)); return new Promise((ok) => c.on("close", () => ok(o.trim()))); }
+await step("NOTIF", async (r) => {
+  r.apps = ps("Get-StartApps|?{$_.AppID -eq '" + AUMID + "'}|%{$_.Name}"); const src = W("通知.wav"); copyFileSync(CONV, src); r.before = HIST(AUMID); await launch(); await sleep(1500); await click("ファイルを選ぶ"); await path(src); await has("まとめて作成（1 件"); const w = watch("バッチ文字起こし", 240); await sleep(3000); await click("バッチ処理に追加"); await until(async () => (await notices()).some((n) => n.text.includes("バッチ文字起こしが完了しました")), 240000, "画面の知らせ"); r.inApp = (await notices()).map((n) => n.text); await sleep(3000); r.after = HIST(AUMID); await shot("notif"); r.toast = await w;
+  check({ "画面の知らせが出る": true, "Windows の通知に届く": /バッチ文字起こしが完了しました/.test(r.after) || /バッチ文字起こし/.test(r.toast) });
+  // 比べるため: インストールしたことの無い PC と同じ、登録の無い差出人で出るか (この PC には旧名のショートカットが残っている)
+  const w2 = watch("VDOC-TEST", 20); await sleep(4000); r.unregShow = ps("[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]|Out-Null;[Windows.Data.Xml.Dom.XmlDocument,Windows.Data.Xml.Dom,ContentType=WindowsRuntime]|Out-Null;$x=New-Object Windows.Data.Xml.Dom.XmlDocument;$x.LoadXml('<toast><visual><binding template=\"ToastGeneric\"><text>VDOC-TEST</text></binding></visual></toast>');try{[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('vdoc-test.unregistered').Show((New-Object Windows.UI.Notifications.ToastNotification $x));'shown'}catch{$_.Exception.Message}"); r.unregToast = await w2; r.unregHist = HIST("vdoc-test.unregistered");
+});
+await finish();
