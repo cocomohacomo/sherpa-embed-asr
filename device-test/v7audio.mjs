@@ -3,23 +3,23 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync, openSync, writeSync, closeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-const R = dirname(fileURLToPath(import.meta.url)), A = join(R, "audio7"), P = join(A, "parts");
+const R = dirname(fileURLToPath(import.meta.url)), A = join(R, "audio7b"), P = join(A, "parts");
 mkdirSync(A); mkdirSync(P);
 const T = [
   ["Ichiro", "それでは定例会議を始めます。今日の議題は、来月の新製品の発表会についてです。会場と日程、それから担当者の分担を決めたいと思います。"],
   ["Ayumi", "会場は駅の近くのホールを予約しました。百五十人まで入れるので、今回の規模にはちょうどよいと思います。"],
-  ["Sayaka", "日程についてですが、お客様から金曜日の午後がよいという声が多くありました。二十日の午後二時からではいかがでしょうか。"],
+  ["Haruka", "日程についてですが、お客様から金曜日の午後がよいという声が多くありました。二十日の午後二時からではいかがでしょうか。"],
   ["Ichiro", "わかりました。では二十日の午後二時で進めましょう。資料の準備は、いつまでに終わりますか。"],
   ["Ayumi", "資料は十五日までに完成させる予定です。写真の撮影が明日終わるので、そのあとで印刷会社に送ります。"],
-  ["Sayaka", "受付の人数が少し心配です。前回は入り口で長い列ができてしまったので、今回は三人増やしたいと考えています。"],
+  ["Haruka", "受付の人数が少し心配です。前回は入り口で長い列ができてしまったので、今回は三人増やしたいと考えています。"],
   ["Ichiro", "よい考えだと思います。予算の中に入るかどうか、経理の担当者に確認しておいてください。"],
   ["Ayumi", "はい、今日中に連絡して、結果を皆さんにメールでお知らせします。"],
-  ["Sayaka", "最後にもう一つだけ、アンケートの内容を見直したいので、来週の月曜日に短い打ち合わせをお願いします。"],
+  ["Haruka", "最後にもう一つだけ、アンケートの内容を見直したいので、来週の月曜日に短い打ち合わせをお願いします。"],
   ["Ichiro", "それでは来週の月曜日、午前十時に集まりましょう。本日の会議はこれで終わります。お疲れさまでした。"],
 ];
 const V = [["Ichiro", "私は毎朝六時に起きて、近くの公園を三十分ほど歩いています。季節ごとに花が変わるので、とても楽しみです。冬は寒いですが、空気が澄んでいて気持ちがよいです。"],
   ["Ichiro", "先週の日曜日は、家族と一緒に海へ出かけました。天気がよくて、遠くの島までよく見えました。昼ごはんには新鮮な魚を食べて、夕方に帰りました。"],
-  ["Sayaka", "図書館で借りた本を読み終えたので、明日返しに行く予定です。次は歴史の本を借りようと思っています。おすすめがあれば教えてください。"]];
+  ["Haruka", "図書館で借りた本を読み終えたので、明日返しに行く予定です。次は歴史の本を借りようと思っています。おすすめがあれば教えてください。"]];
 const items = [...T.map(([voice, text], i) => ({ name: "t" + i, voice, text })), ...V.map(([voice, text], i) => ({ name: "v" + i, voice, text }))];
 const list = join(A, "tts.json"); writeFileSync(list, JSON.stringify(items), { flag: "wx" });
 const r = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(R, "v7tts.ps1"), list, P], { encoding: "utf8", windowsHide: true, timeout: 300000 });

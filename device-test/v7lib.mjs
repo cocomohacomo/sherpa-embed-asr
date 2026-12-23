@@ -7,7 +7,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateRawSync } from "node:zlib";
 
-export const R = dirname(fileURLToPath(import.meta.url)), A = join(R, "audio7"), S = JSON.stringify;
+export const R = dirname(fileURLToPath(import.meta.url)), A = join(R, "audio7b"), S = JSON.stringify;
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const META = existsSync(join(A, "meta.json")) ? JSON.parse(readFileSync(join(A, "meta.json"), "utf8")) : null;
 const walk = (d) => (existsSync(d) ? readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)])) : []);
