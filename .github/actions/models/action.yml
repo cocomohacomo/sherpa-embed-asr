@@ -1,0 +1,21 @@
+name: models
+description: >
+  The models and text assets of the real-model jobs (docs/CI.md), cached: Zipformer, Silero VAD,
+  CAM++ (whole and split for the shared trunk, the engine's default), segmentation, kana-kanji table.
+  Needs python with onnx.
+runs:
+  using: composite
+  steps:
+    - name: Cache models
+      uses: actions/cache@v4
+      with:
+        path: models
+        key: models-${{ hashFiles('scripts/fetch_models.sh', 'scripts/split_campplus_trunk.py', 'scripts/fetch_text_assets.py', 'scripts/build_kana_kanji_dict.py') }}-v2
+
+    - name: Fetch models
+      shell: bash
+      run: |
+        ASR_FETCH_EMBEDDING=1 bash scripts/fetch_models.sh
+        test -f models/campplus_split/campplus_trunk.onnx || python scripts/split_campplus_trunk.py \
+          --model models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx --out-dir models/campplus_split
+        python scripts/fetch_text_assets.py

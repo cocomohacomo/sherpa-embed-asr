@@ -12,14 +12,14 @@ ASR_DIR="sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
 
 if [[ ! -f silero_vad.int8.onnx ]]; then
   echo "Fetching Silero VAD int8..."
-  curl -L -o silero_vad.int8.onnx "$VAD_URL"
+  curl -fL --retry 3 -o silero_vad.int8.onnx "$VAD_URL"
 else
   echo "silero_vad.int8.onnx present"
 fi
 
 if [[ ! -d "$ASR_DIR" ]]; then
   echo "Fetching JA Zipformer..."
-  curl -L -o "${ASR_DIR}.tar.bz2" "$ASR_URL"
+  curl -fL --retry 3 -o "${ASR_DIR}.tar.bz2" "$ASR_URL"
   tar xjf "${ASR_DIR}.tar.bz2"
   rm -f "${ASR_DIR}.tar.bz2"
 else
@@ -35,7 +35,7 @@ FETCH_EMB="${ASR_FETCH_EMBEDDING:-0}"
 if [[ "$FETCH_EMB" == "1" || "$FETCH_EMB" == "true" || "$FETCH_EMB" == "yes" ]]; then
   if [[ ! -f "$EMB_NAME" ]]; then
     echo "Fetching speaker embedding (opt-in): $EMB_NAME"
-    curl -L -o "$EMB_NAME" "$EMB_URL"
+    curl -fL --retry 3 -o "$EMB_NAME" "$EMB_URL"
   else
     echo "$EMB_NAME present"
   fi
@@ -55,7 +55,7 @@ FETCH_SEG="${ASR_FETCH_SEGMENTATION:-$FETCH_EMB}"
 if [[ "$FETCH_SEG" == "1" || "$FETCH_SEG" == "true" || "$FETCH_SEG" == "yes" ]]; then
   if [[ ! -f "$SEG_DIR/model.onnx" ]]; then
     echo "Fetching pyannote segmentation-3.0 (overlap/aizuchi)..."
-    curl -L -o "${SEG_DIR}.tar.bz2" "$SEG_URL"
+    curl -fL --retry 3 -o "${SEG_DIR}.tar.bz2" "$SEG_URL"
     tar xjf "${SEG_DIR}.tar.bz2" "$SEG_DIR/model.onnx" "$SEG_DIR/LICENSE" "$SEG_DIR/README.md"
     rm -f "${SEG_DIR}.tar.bz2"
   else

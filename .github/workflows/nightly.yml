@@ -28,16 +28,10 @@ jobs:
           python-version: "3.11"
 
       - name: Python dependencies
-        run: python -m pip install -q "numpy>=1.24,<2.3" scipy pytest "sherpa-onnx==2.0.1"
+        run: python -m pip install -q "numpy>=1.24,<2.3" scipy pytest onnx pyarrow "sherpa-onnx==2.0.1"
 
-      - name: Cache models
-        uses: actions/cache@v4
-        with:
-          path: models
-          key: models-${{ hashFiles('scripts/fetch_models.sh') }}-v1
-
-      - name: Fetch models (Zipformer, Silero VAD, speaker embedding, segmentation)
-        run: ASR_FETCH_EMBEDDING=1 bash scripts/fetch_models.sh
+      - name: Models and text assets (cached)
+        uses: ./.github/actions/models
 
       - name: Build with sherpa-onnx (C API from the pip wheel)
         run: |
@@ -93,17 +87,8 @@ jobs:
       - name: Python dependencies
         run: python -m pip install -q "numpy>=1.24,<2.3" onnx "sherpa-onnx==2.0.1"
 
-      - name: Cache models
-        uses: actions/cache@v4
-        with:
-          path: models
-          key: models-${{ hashFiles('scripts/fetch_models.sh') }}-v1
-
-      - name: Fetch models
-        run: |
-          ASR_FETCH_EMBEDDING=1 bash scripts/fetch_models.sh
-          test -f models/campplus_split/campplus_trunk.onnx || python scripts/split_campplus_trunk.py \
-            --model models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx --out-dir models/campplus_split
+      - name: Models and text assets (cached)
+        uses: ./.github/actions/models
 
       - name: Build with -fsanitize=thread
         run: |
@@ -180,17 +165,8 @@ jobs:
       - name: Python dependencies
         run: python -m pip install -q "numpy>=1.24,<2.3" onnx "sherpa-onnx==2.0.1"
 
-      - name: Cache models
-        uses: actions/cache@v4
-        with:
-          path: models
-          key: models-${{ hashFiles('scripts/fetch_models.sh') }}-v1
-
-      - name: Fetch models
-        run: |
-          ASR_FETCH_EMBEDDING=1 bash scripts/fetch_models.sh
-          test -f models/campplus_split/campplus_trunk.onnx || python scripts/split_campplus_trunk.py \
-            --model models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx --out-dir models/campplus_split
+      - name: Models and text assets (cached)
+        uses: ./.github/actions/models
 
       - name: Build with -fsanitize=address,undefined
         run: |

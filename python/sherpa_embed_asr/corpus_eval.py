@@ -193,11 +193,13 @@ class _ParquetRows:
     (row_idx = position in the shards concatenated in name order, as datasets-server)."""
 
     def __init__(self, cache: Path, dataset: str, split: str) -> None:
+        cache.mkdir(parents=True, exist_ok=True)
+        info = json.loads(_get(f"https://huggingface.co/api/datasets/{dataset}"))
+        # after the first request: in an outage the caller gets the network
+        # error (and may go on with its cache), pyarrow installed or not
         import pyarrow.parquet as pq
 
         self._pq = pq
-        cache.mkdir(parents=True, exist_ok=True)
-        info = json.loads(_get(f"https://huggingface.co/api/datasets/{dataset}"))
         names = sorted(
             s["rfilename"] for s in info.get("siblings", [])
             if s["rfilename"].endswith(".parquet") and Path(s["rfilename"]).name.startswith(split + "-")

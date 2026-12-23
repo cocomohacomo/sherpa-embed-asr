@@ -7,7 +7,7 @@
 
 ## nightly-models
 1. pip で `sherpa-onnx==2.0.1` などを入れ、wheel に入っている C API（`sherpa_onnx/include`・`lib`）で C++ をビルド。
-2. `scripts/fetch_models.sh`（`ASR_FETCH_EMBEDDING=1`）で Zipformer・Silero VAD・話者埋め込み・pyannote segmentation を取得（キャッシュ）。
+2. `.github/actions/models`（3 つのジョブで共通、キャッシュ）で Zipformer・Silero VAD・話者埋め込み（分割した `campplus_split` も）・pyannote segmentation・かな漢字表を用意。
 3. `python/tests` 全件（実モデルでの Python / C++ の一致テストを含む: `test_native_abi`・`test_native_text_parity`・`test_config_parity`）。
 4. `benchmark/tests` 全件（wxPython・PortAudio が無いテストはスキップ）。
 5. ReazonSpeech テスト分割 60 発話（`eval corpus fetch --count 60 --block 20`、キャッシュ）を雑音なし・SNR 10 dB で評価し、

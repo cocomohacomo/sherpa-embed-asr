@@ -231,7 +231,12 @@ class NativeEngineTests(unittest.TestCase):
         self.assertGreater(m.diarization_wall_sec, 0.0)
         self.assertGreater(m.punctuation_wall_sec, 0.0)
         self.assertGreater(m.partial_calls, 0)
-        self.assertEqual(eng.diarizer.speaker_count, 2)
+        # every speaker of the finals is counted. Not "== 2": this clip is at the
+        # edge of the VAD threshold near 1.5 s, where one LSB decides whether its
+        # first 0.6 s are a piece (and a voice) of their own. How many voices are
+        # right is asked by test_phantom_speaker, C++ == Python there too.
+        self.assertEqual(eng.diarizer.speaker_count, len({e["spk_id"] for e in events if e["type"] == "final"}))
+        self.assertGreaterEqual(eng.diarizer.speaker_count, 2)
         segs = eng.relabel_speakers()
         self.assertTrue(segs and {"t0", "t1", "from", "to"} <= set(segs[0]))
         self.assertIn('"segments"', eng.export("json"))
@@ -260,8 +265,9 @@ class NativeEngineTests(unittest.TestCase):
     def test_reset_diarization_starts_a_new_meeting(self) -> None:
         cfg = _cfg("asr_diarization.json", emit_partials=False)
         first, eng = _run(NativeStreamingAsr, cfg, _burst(), root=REPO)
-        self.assertEqual(eng.diarizer.speaker_count, 2)
         ids = [e["spk_id"] for e in first if e["type"] == "final"]
+        self.assertGreaterEqual(len(set(ids)), 2)
+        self.assertEqual(eng.diarizer.speaker_count, len(set(ids)))
         eng.reset_diarization()
         self.assertEqual(eng.diarizer.speaker_count, 0)
         self.assertEqual(json.loads(eng.export("json"))["segments"], [])  # transcript cleared
