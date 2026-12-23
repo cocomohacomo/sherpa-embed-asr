@@ -1,5 +1,5 @@
 // 壊れた音声の知らせ (PR 161) と、壊れた所より後ろ・長さの記録がない MP3 の末尾 (PR 160)
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { R, WD, btn, check, click, dismiss, ev, existsSync, finish, has, importWav, join, launch, notices, path, readDoc, recognize, saved, seen, send, shot, sleep, step, text, until } from "./v7lib.mjs";
 const W = (n) => join(WD, n), F = ["ogg", "m4a", "mp3"], slim = (d) => d.segs.map((s) => [s.start, s.end, s.text]), WARN = "音声に壊れて読めない所があります";
 for (const e of [...F, "nox"]) await step("BAD-" + e, async (r) => {
@@ -12,5 +12,8 @@ for (const e of [...F, "nox"]) await step("BAD-" + e, async (r) => {
 await step("BAD-batch", async (r) => {
   const out = W("out"); mkdirSync(out); const fs = F.map((e) => { const p = W("一括-" + e + "." + e); copyFileSync(join(R, "v7bad." + e), p); return p; }); await launch(); await sleep(1500); await click("ファイルを選ぶ"); await path(fs.join(";")); await has("まとめて作成（3 件"); await click("別のフォルダを選ぶ"); await path(out); await sleep(500); await click("バッチ処理に追加"); const got = new Map();
   await until(async () => { for (const n of await notices()) if (n.text.includes(WARN)) got.set(n.text, (got.get(n.text) ?? 0) + 1); const b = await ev("[...document.querySelectorAll('section[aria-label=\"ファイル別の処理\"] tbody tr')].map(r=>r.children[1]?.innerText.trim())"); r.states = b; return b.length === 3 && b.every((x) => ["完了", "エラー"].includes(x)); }, 900000, "一括処理", 200); await sleep(2500); for (const n of await notices()) if (n.text.includes(WARN)) got.set(n.text, 1); r.warn = [...got.keys()]; await shot("bad-batch"); check({ "3 つとも完了": r.states.every((x) => x === "完了"), "ファイル名つきの警告が 3 つ": F.every((e) => r.warn.some((t) => t.includes(`一括-${e}.${e}`))) });
+});
+await step("BAD-cut", async (r) => { // 長さの見出しがある MP3 を途中で切ったもの
+  const b = readFileSync(join(R, "v7bad.mp3")), src = W("途中で切れた.mp3"); writeFileSync(src, b.subarray(0, Math.floor(b.length * 0.45))); await launch(); await sleep(1500); await click("音声を選ぶ"); await path(src); await until(() => seen("ファイルから作成"), 15000, "取り込みの画面"); await sleep(4000); r.screen = (await text()).match(/ファイルから作成 \|.{0,400}/)?.[0] ?? (await text()).slice(-1500); await shot("bad-cut"); check({ "途中で切れた理由が出る": (await text()).includes("ファイルが途中で切れている可能性があります"), "取り込みを始められない": (await btn("取り込んで編集を始める"))?.disabled === true }); await click("取り消す");
 });
 await finish();
