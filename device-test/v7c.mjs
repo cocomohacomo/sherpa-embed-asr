@@ -6,8 +6,8 @@ const CONV = join(A, "conv.wav"), HOUR = join(A, "hour.wav"), HD = W("hour.vdoc"
 const batch = () => ev("[...document.querySelectorAll('section[aria-label=\"ファイル別の処理\"] tbody tr')].map(r=>[...r.children].slice(0,4).map(c=>c.innerText.trim().replace(/\\s+/g,' ')))");
 
 await step("BATCH", async (r) => { // 6 本の一括処理。途中で ×、続き、完了の知らせ
-  const out = W("batch-out"); mkdirSync(out); const files = [1, 2, 3, 4, 5, 6].map((i) => join(A, `batch-${i}.wav`));
-  await launch(); await sleep(1500); await click("ファイルを選ぶ"); await path(files.join(";")); await has("まとめて作成（6 件"); await click("別のフォルダを選ぶ"); await path(out); await sleep(600); r.review = (await text()).slice(-500); const t0 = Date.now(); await click("バッチ処理に追加"); await has("ファイル別の処理", 20000);
+  const out = W("batch-out"); mkdirSync(out); const files = [1, 2, 3, 4, 5, 6].map((i) => join(out, `batch-${i}.wav`)); for (const f of files) copyFileSync(join(A, basename(f)), f);
+  await launch(); await sleep(1500); await click("ファイルを選ぶ"); await path(files.join(";")); await has("まとめて作成（6 件"); await sleep(600); r.review = (await text()).slice(-500); const t0 = Date.now(); await click("バッチ処理に追加"); await has("ファイル別の処理", 20000);
   const seenAt = {}; const watch = async (stop) => { for (const end = Date.now() + 900000; Date.now() < end; ) { const b = await batch(); for (const [n, s] of b) { const k = n.split(" ")[0]; (seenAt[k] ??= {})[s] ??= +((Date.now() - t0) / 1000).toFixed(1); } if (stop(b)) return b; await sleep(150); } throw new Error("一括処理が終わらない"); };
   await watch((b) => b.some((x) => x[1] === "完了") && b.some((x) => x[1] === "処理中")); await shot("batch-running");
   wmClose(); await has("アプリを終了しますか", 20000); r.dialog = await dlg(); check({ "処理中の × で理由が出る": /バッチ処理が \d+ 件残っています/.test(r.dialog) }); await click("キャンセル"); await sleep(800); check({ "キャンセルで続く": (await batch()).some((x) => x[1] === "処理中" || x[1] === "完了") });
@@ -20,8 +20,13 @@ await step("BATCH", async (r) => { // 6 本の一括処理。途中で ×、続�
   r.notices = await notices();
 });
 
+await step("FOLDER", async (r) => { // まとめて作るときの保存先のフォルダーを選び直す
+  const out = W("folder-out"); mkdirSync(out); await launch(); await sleep(1500); await click("ファイルを選ぶ"); await path([1, 2].map((i) => join(A, `batch-${i}.wav`)).join(";")); await has("まとめて作成（2 件"); await click("別のフォルダを選ぶ"); await path(out); await sleep(1000); r.screen2 = (await text()).slice(0, 1200); await shot("folder");
+  check({ 選んだフォルダーが保存先になる: r.screen2.includes("folder-out"), 上書きの確認が出ない: !(await seen("同じ名前のファイルがあります")) }); await click("バッチ処理に追加"); await has("ファイル別の処理", 20000); await until(async () => { const b = await batch(); return b.length > 0 && b.every((x) => ["完了", "エラー"].includes(x[1])); }, 300000, "一括処理の終わり"); check({ フォルダーに文書ができる: existsSync(join(out, "batch-1.vdoc")) && existsSync(join(out, "batch-2.vdoc")) });
+});
+
 await step("PERF05", async (r) => { // 続けて処理したときの時間、最小化しても遅くならないか
-  const go = async (dir, min) => { const out = W(dir); mkdirSync(out); await click("ホーム"); await sleep(800); await click("ファイルを選ぶ"); await path([1, 2, 3, 4, 5].map((i) => join(A, `batch-${i}.wav`)).join(";")); await has("まとめて作成（5 件"); await click("別のフォルダを選ぶ"); await path(out); await sleep(500); const t0 = Date.now(); await click("バッチ処理に追加");
+  const go = async (dir, min) => { const out = W(dir); mkdirSync(out); for (const i of [1, 2, 3, 4, 5]) copyFileSync(join(A, `batch-${i}.wav`), join(out, `batch-${i}.wav`)); await click("ホーム"); await sleep(800); await click("ファイルを選ぶ"); await path([1, 2, 3, 4, 5].map((i) => join(out, `batch-${i}.wav`)).join(";")); await has("まとめて作成（5 件"); await sleep(500); const t0 = Date.now(); await click("バッチ処理に追加");
     if (min) { await sleep(500); ps("Add-Type -Name U -Namespace N -MemberDefinition '[DllImport(\"user32.dll\")]public static extern bool ShowWindow(IntPtr h,int c);';$p=Get-Process desktop-asr|select -First 1;[void][N.U]::ShowWindow($p.MainWindowHandle,6)"); }
     const at = []; for (let n = 0; n < 5 && Date.now() - t0 < 900000; ) { const c = [1, 2, 3, 4, 5].filter((i) => existsSync(join(out, `batch-${i}.vdoc`))).length; while (n < c) { at.push(+((Date.now() - t0) / 1000).toFixed(1)); n++; } await sleep(200); } return at; };
   await launch(); await sleep(1500); r.front = await go("p1", false); await sleep(6000); r.min = await go("p2", true); ps("$p=Get-Process desktop-asr|select -First 1;[void][N.U]", {}); const d = (a) => a.map((x, i) => +(x - (a[i - 1] ?? 0)).toFixed(1)); r.frontEach = d(r.front); r.minEach = d(r.min);
