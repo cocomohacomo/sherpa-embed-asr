@@ -9,7 +9,7 @@ for (let i = 0; ; i++) {
   if (has(`logs/get-${ver}.txt`, /\] STOP/)) { log("STOP 取得に失敗"); process.exit(1); }
   const left = [ver === "-" || has(`logs/get-${ver}.txt`, /\] 完了/) ? null : ver, ...(waits === "-" ? [] : waits.split(",")).map((w) => (has(`logs/${w}.txt`, /\] (完了|想定外|STOP|全部終わり)/) ? null : w))].filter(Boolean);
   if (!left.length) break;
-  if (i > 720) { log("STOP 待ちきれない", left); process.exit(1); }
+  if (i > 4300) { log("STOP 待ちきれない", left); process.exit(1); }
   await sleep(10000);
 }
 for (const spec of scripts.split(",")) { // v7a または v7a:K+W1
