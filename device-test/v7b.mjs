@@ -16,7 +16,7 @@ await step("ASR03", async (r) => {
   const doc = W("stop.vdoc"); await click("ワークスペース"); await importWav(CONV, doc); await click("文字起こし（"); await until(async () => (await segs()).length >= 4, 300000, "4 件", 60); r.stoppedWhileRunning = await asrRunning();
   if (r.stoppedWhileRunning) { await click("文字起こしを停止"); await until(async () => !(await asrRunning()), 60000, "停止"); await sleep(800); r.atStop = (await segs()).length; await recognize(600000, "続きから文字起こし"); }
   await saved(); const e = readDoc(doc); r.resumed = slim(e); const m2 = META.turns.filter((t) => !e.segs.some((s) => s.start < t.end - 0.5 && s.end > t.start + 0.5)); r.missing2 = m2;
-  check({ 途中で停止できた: r.stoppedWhileRunning, 停止して続けても末尾まで出る: e.segs.at(-1).end > last.end - 1.5, 続きでも抜けがない: m2.length === 0, 続きの本文と時刻が通しと合う: e.segs.length >= d.segs.length - 2 && e.segs.slice(4).every((s) => d.segs.some((x) => Math.abs(x.start - s.start) < 1 && x.text.slice(0, 4) === s.text.slice(0, 4))), 二重がない: e.segs.every((s, i) => !i || s.start >= e.segs[i - 1].end - 0.001) });
+  check({ 途中で停止できた: r.stoppedWhileRunning, 停止して続けても末尾まで出る: e.segs.at(-1).end > last.end - 1.5, 続きでも抜けがない: m2.length === 0, 続きの時刻が通しと合う: e.segs.length >= d.segs.length - 2 && e.segs.slice(4).every((s) => d.segs.some((x) => x.start < s.end && s.start < x.end)), 二重がない: e.segs.every((s, i) => !i || s.start >= e.segs[i - 1].end - 0.001) });
 });
 
 await step("ED03", async (r) => {

@@ -75,7 +75,7 @@ export async function key(k, times = 1, repeat = false) {
 export const type = (t) => send("Input.insertText", { text: t });
 export async function path(p) { // DESKTOP_ASR_PATH_PROMPT の入力欄
   await until(() => ev("!!document.querySelector('[role=dialog] input')"), 15000, "パスの入力欄"); await sleep(300);
-  await ev("(()=>{const i=document.querySelector('[role=dialog] input');i.focus();i.select()})()"); await type(p); await sleep(200); await key("Enter");
+  await ev("(()=>{const i=[...document.querySelectorAll('[role=dialog]')].map(d=>d.querySelector('input:not([type=file])')).filter(Boolean).pop();i.focus();i.select()})()"); await type(p); await sleep(200); await key("Enter");
 }
 export async function setInput(sel, v) { await ev(`(()=>{const i=document.querySelector(${S(sel)});i.focus();i.select?.()})()`); await type(v); await sleep(100); }
 export const select = (sel, v) => ev(`(()=>{const e=document.querySelector(${S(sel)});if(!e)return false;const p=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set;p.call(e,${S(v)});e.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
