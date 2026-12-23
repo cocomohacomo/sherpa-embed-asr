@@ -76,6 +76,6 @@ await step("W4", async (r) => { // ミニウィンドウを開いたままの ×
 });
 await step("W4rec", async (r) => { // ミニウィンドウを開いて録音中の × → 保存して終了
   const doc = W("w4.vdoc"); await launch(); play(QUIET); await sleep(1000); await record(); await click("録音のミニウィンドウを開く"); await sleep(8000); r.windows = windows(); check({ ミニウィンドウが開いた: r.windows.includes("録音 —") });
-  await closeDialog(); await click("保存して終了"); await path(doc); check({ ミニも閉じて終わる: await exited(60000), 録音が残る: readDoc(doc).audioSec > 7 });
+  await closeDialog(); await click("保存して終了"); await path(doc); check({ ミニも閉じて終わる: await exited(60000), 録音が残る: readDoc(doc).audioSec > 7 }); const d = readDoc(doc); r.segs = d.segs.map((x) => [x.start, x.end, x.text]); await launch(); await sleep(2500); r.list = await recoveries(); r.lost = JSON.stringify(r).includes("秒分の音声を認識に渡せません"); check({ 最後の文字起こしが文書に入る: d.segs.length > 0 && d.segs.at(-1).end > 6, 次の起動で復旧の案内が出ない: !r.list.some((x) => x.includes("\\w4.vdoc")) }); await close();
 });
 await finish();
