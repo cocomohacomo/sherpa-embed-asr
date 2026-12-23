@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const R = dirname(fileURLToPath(import.meta.url)), [ref, ...list] = process.argv.slice(2);
 for (const a of list) {
-  const [name, want] = a.split(":"); if (!/^v7[\w-]+\.(mjs|ps1)$/.test(name)) throw new Error("名前 " + name);
+  const [name, want] = a.split(":"); if (!/^v7[\w-]+\.(mjs|ps1|mp4|mov|mkv)$/.test(name)) throw new Error("名前 " + name);
   const r = spawnSync("gh", ["api", "-H", "Accept: application/vnd.github.raw", `repos/cocomohacomo/sherpa-embed-asr/contents/device-test/${name}?ref=${ref}`], { windowsHide: true, maxBuffer: 1 << 26 });
   const h = createHash("sha256").update(r.stdout).digest("hex");
   if (!h.startsWith(want)) { console.log("不一致", name, h, String(r.stderr)); process.exitCode = 1; continue; }
