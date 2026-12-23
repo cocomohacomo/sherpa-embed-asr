@@ -47,7 +47,7 @@ for (const [k, delay] of [["R02a", 0], ["R02b", 60], ["R02c", 250]]) await step(
   if (k !== "R02a") return; // 続きから最後まで (ASR-DEVICE-03 の復旧後)
   if (!(await btn("続きから文字起こし"))) { r.noResume = await btn("文字起こし"); check({ 続きから文字起こしが出る: false }); return; }
   await recognize(600000, "続きから文字起こし"); await saved(); const e = readDoc(doc), last = META.turns.at(-1); r.final = e.segs.map((s) => [s.start, s.end, s.speaker, s.text]);
-  check({ "ASR-03 復旧して続けても末尾まで文字が出る": e.segs.at(-1).end > last.end - 1.5, "ASR-03 続きも二重なし": e.segs.every((s, i) => !i || s.start >= e.segs[i - 1].end - 0.001) });
+  check({ "ASR-03 復旧して続けても末尾まで文字が出る": e.segs.at(-1).end > last.end - 1.5, "ASR-03 続きの時刻が合う": META.turns.every((t) => e.segs.some((x) => Math.abs(x.start - t.start) < 1.2)), "ASR-03 続きも二重なし": e.segs.every((s, i) => !i || s.start >= e.segs[i - 1].end - 0.001) });
 });
 
 // 終了確認
