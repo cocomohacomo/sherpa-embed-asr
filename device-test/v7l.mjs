@@ -12,7 +12,7 @@ await step("LONG", async (r) => {
   }
   const t1 = await click("録音を止める"); await until(async () => !(await btn("録音を止める")), 120000, "停止", 50); r.stopMs = Date.now() - t1; r.recSec = (t1 - t0) / 1000; stopPlay(); note(r, "停止", t0); await shot("stopped"); await until(async () => !(await asrRunning()), 1800000, "残りの認識"); await sleep(5000); r.live = (await segs()).length;
   const t2 = Date.now(); await click("保存（"); await path(DOC); await stateIs("保存済み", 1800000); r.saveSec = (Date.now() - t2) / 1000; r.notices = await notices(); const d = readDoc(DOC); r.doc = { GB: GB(d.bytes), audio: d.audio, audioSec: d.audioSec, segs: d.segs.length, last: d.segs.at(-1) }; say("保存", r.doc);
-  check({ "3 時間 15 分の録音が残る": Math.abs(d.audioSec - r.recSec) < 3, "4 GB を超える文書を保存": MIN < 190 || d.bytes > 4294967296, "話した最後まで文字がある": d.segs.at(-1).end > d.audioSec - 20, "停止が 10 秒以内": r.stopMs < 10000 });
+  check({ "3 時間 15 分の録音が残る": Math.abs(d.audioSec - r.recSec) < 3, "16 kHz の FLAC で保存": d.audio.entry === "audio/original.flac" && d.audio.sampleRate === 16000, "文書が 1 GB より小さい": d.bytes < 1073741824, "話した最後まで文字がある": d.segs.at(-1).end > d.audioSec - 20, "停止が 10 秒以内": r.stopMs < 10000 });
   const at = (k) => r.mem.find((x) => x[0] === k), a = at("10分") ?? r.mem[0], z = r.mem.filter((x) => /^\d+分$/.test(x[0])).at(-1); r.growMBperHour = +(((z[2] - a[2]) / (z[1] - a[1])) * 3600).toFixed(1); r.close = await close(); check({ "普通に閉じる": r.close.startsWith("普通に終了") });
 });
 await step("REOPEN", async (r) => {
