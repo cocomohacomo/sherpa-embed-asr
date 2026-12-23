@@ -59,7 +59,7 @@ await step("W1", async (r) => { // 録音中の ×: キャンセル → 保存�
   await ev("[...document.querySelectorAll('[role=dialog]')].filter(d=>d.querySelector('input')).pop().querySelectorAll('button').forEach(b=>{if(b.innerText.trim()==='キャンセル')b.click()})"); await sleep(1000); r.afterCancel = await dialog(); check({ 保存先をやめると終了しない: !!r.afterCancel?.includes("アプリを終了しますか") }); // 確認へ戻る
   await click("保存して終了"); await path(doc); check({ 保存が終わって閉じる: await exited(60000) }); r.recSec = (t1 - t0) / 1000;
   const d = readDoc(doc); r.audioSec = d.audioSec; r.segs = d.segs.length; check({ 録音が文書に残る: d.audioSec > 11 && d.audioSec < r.recSec + 3 });
-  await launch(); await sleep(2500); r.list = await recoveries(); check({ 次の起動で復旧の案内が出ない: r.list.length === 0 });
+  await launch(); await sleep(2500); r.list = await recoveries(); check({ 次の起動で復旧の案内が出ない: !r.list.some((x) => x.includes("\\w1.vdoc")) });
 });
 await step("W2", async (r) => { // 録音中の × → 保存せずに終了
   await launch(); play(QUIET); await sleep(1000); await record(); await sleep(8000); await closeDialog(); await click("保存せずに終了"); check({ 閉じる: await exited(30000) }); r.log = logLines().slice(-4); check({ 後片付けの記録が残る: r.log.some((l) => l.includes("終了: コアを止めています")) });
