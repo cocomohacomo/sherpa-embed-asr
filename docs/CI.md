@@ -10,7 +10,7 @@
 2. `.github/actions/models`（3 つのジョブで共通、キャッシュ）で Zipformer・Silero VAD・話者埋め込み（分割した `campplus_split` も）・pyannote segmentation・かな漢字表を用意。
 3. `python/tests` 全件（実モデルでの Python / C++ の一致テストを含む: `test_native_abi`・`test_native_text_parity`・`test_config_parity`）。
 4. `benchmark/tests` 全件（wxPython・PortAudio が無いテストはスキップ）。
-5. ReazonSpeech テスト分割 60 発話（`eval corpus fetch --count 60 --block 20`、キャッシュ）を雑音なし・SNR 10 dB で評価し、
+5. ReazonSpeech テスト分割 60 発話（`eval corpus fetch --count 60 --block 20`、キャッシュ）を、句読点モデルを有効にして（`asr_default.json` は規則のみ）雑音なし・SNR 10 dB で評価し、
    `configs/ci_quality_gate.json` の基準（CER 上限・「。」 F1 下限・発話外の確定の上限）を下回ったら失敗。結果は artifact `reazon-ci-report`。
 
 ## tsan（`nightly.yml` の 2 つ目のジョブ）

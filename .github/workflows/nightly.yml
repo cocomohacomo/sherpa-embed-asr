@@ -53,11 +53,15 @@ jobs:
           path: .cache/reazon_ci
           key: reazon-ci-60-v1
 
+      # with the punctuation models (the schema defaults), as the limits were
+      # measured: asr_default.json is the permissive set, built-in rules only
       - name: ReazonSpeech quality eval (60 utterances, clean + SNR 10 dB)
         run: |
           python -m sherpa_embed_asr.eval corpus fetch --count 60 --block 20 --cache .cache/reazon_ci
           python -m sherpa_embed_asr.eval corpus run --cache .cache/reazon_ci --snr none,10 \
-            --per-session 20 --set num_threads_asr=1 --out reazon_ci_report.json
+            --per-session 20 --set num_threads_asr=1 --out reazon_ci_report.json \
+            --set punctuation=model --set punct_model_path=configs/punct_ja_conv.bin \
+            --set punct_nn_model_path=configs/punct_ja_gru.bin
 
       - name: Quality gate (configs/ci_quality_gate.json)
         run: python -m sherpa_embed_asr.eval corpus gate --report reazon_ci_report.json --limits configs/ci_quality_gate.json
