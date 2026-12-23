@@ -14,7 +14,6 @@ session) is under this folder. POSIX: folders 0700, files 0600.
 
 from __future__ import annotations
 
-from typing import Optional
 
 import os
 import sys

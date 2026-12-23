@@ -50,7 +50,6 @@ def _finals(options: str, chunk_sec: float) -> str:
     return "".join(out)
 
 
-@unittest.skipUnless(HAVE, "needs the built library, the Zipformer model and .cache/eval/ja_meet_tight")
 class SplitSegmentBoundaryTest(unittest.TestCase):
     def test_punctuation_stays_with_previous_character_and_tokens_follow_time(self) -> None:
         from types import SimpleNamespace
@@ -172,6 +171,7 @@ class SplitSegmentBoundaryTest(unittest.TestCase):
         self.assertEqual([p.text for p in job.pieces], ["あ", "い"])
 
 
+@unittest.skipUnless(HAVE, "needs the built library, the Zipformer model and .cache/eval/ja_meet_tight")
 class ChunkBoundaryTest(unittest.TestCase):
     def test_speech_starting_in_the_closing_chunk_is_kept(self) -> None:
         for chunk in (1.0, 0.5, 0.1):

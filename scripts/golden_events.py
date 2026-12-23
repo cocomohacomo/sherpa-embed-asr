@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import concurrent.futures as cf
 import difflib
-import os
 import re
 import subprocess
 import sys

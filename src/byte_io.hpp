@@ -59,6 +59,8 @@ class ByteWriter {
 class ByteReader {
  public:
   ByteReader(const std::string& b, size_t at = 0) : b_(b), i_(at) {}
+  /* it keeps a reference: a temporary would be gone at the first read */
+  ByteReader(std::string&&, size_t = 0) = delete;
   bool ok() const { return ok_; }
   size_t pos() const { return i_; }
   size_t left() const { return ok_ && i_ <= b_.size() ? b_.size() - i_ : 0; }

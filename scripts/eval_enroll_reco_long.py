@@ -30,7 +30,7 @@ from sherpa_embed_asr.der import parse_rttm  # noqa: E402
 from sherpa_embed_asr.der_eval import collect_hyp_turns  # noqa: E402
 from sherpa_embed_asr.der_fair import score_fair  # noqa: E402
 from sherpa_embed_asr.eval_common import load_harness_config  # noqa: E402
-from sherpa_embed_asr.meeting_eval import apply_relabel, cp_errors  # noqa: E402
+from sherpa_embed_asr.meeting_eval import apply_relabel  # noqa: E402
 from sherpa_embed_asr.pipeline import SimulateStreamingAsr  # noqa: E402
 
 SR = 16000

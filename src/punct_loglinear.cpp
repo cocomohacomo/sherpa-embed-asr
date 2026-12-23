@@ -6,6 +6,7 @@
  * python reference; python/tests/test_phase18_punct.py checks parity.
  */
 #include "sherpa_embed_asr/punct_loglinear.hpp"
+#include "dense.hpp"
 #include "file_io.hpp"
 #include "path_util.hpp"
 
@@ -211,16 +212,10 @@ void LogLinearPunct::GruRun(const std::u32string& s, std::vector<float>* fw, std
     std::fill(h.begin(), h.end(), 0.f);
     for (size_t k = 0; k < n; ++k) {
       const size_t t = d == 0 ? k : n - 1 - k;
-      const float* xt = x.data() + t * E;
-      for (size_t r = 0; r < 3 * H; ++r) {
-        float a = Wb[r], b = Rb[r];
-        const float* wr = W + r * E;
-        for (size_t c = 0; c < E; ++c) a += wr[c] * xt[c];
-        const float* rr = R + r * H;
-        for (size_t c = 0; c < H; ++c) b += rr[c] * h[c];
-        gx[r] = a;
-        gh[r] = b;
-      }
+      std::copy_n(Wb, 3 * H, gx.begin());
+      std::copy_n(Rb, 3 * H, gh.begin());
+      AddMatVec(W, 3 * H, x.data() + t * E, E, gx.data());
+      AddMatVec(R, 3 * H, h.data(), H, gh.data());
       for (size_t j = 0; j < H; ++j) {
         const float z = 1.f / (1.f + std::exp(-(gx[j] + gh[j])));
         const float rg = 1.f / (1.f + std::exp(-(gx[H + j] + gh[H + j])));
@@ -381,14 +376,17 @@ bool LogLinearPunct::LoadGru(const std::string& path, std::string* error) {
 bool LogLinearPunct::LoadGruBytes(const std::string& data, const std::string& path, std::string* error) {
   size_t off = 8;
   auto get = [&](void* dst, size_t bytes) {
-    if (off + bytes > data.size()) return false;
+    if (off > data.size() || bytes > data.size() - off) return false;
     std::memcpy(dst, data.data() + off, bytes);
     off += bytes;
     return true;
   };
   Gru g;
   uint32_t dims[3];
-  if (!get(dims, 12) || dims[0] == 0 || dims[1] == 0 || dims[2] == 0 || dims[2] > 4096) {
+  /* V > 1: id 1 is <unk>. The counts are checked against the bytes that are
+   * there before anything is allocated (a damaged file asked for gigabytes). */
+  if (!get(dims, 12) || dims[0] < 2 || dims[1] == 0 || dims[2] == 0 || dims[2] > 4096 ||
+      dims[0] > (data.size() - off) / 4) {
     if (error) *error = "bad BiGRU punctuation model: " + path;
     return false;
   }
@@ -404,19 +402,22 @@ bool LogLinearPunct::LoadGruBytes(const std::string& data, const std::string& pa
   for (uint32_t i = 0; i < g.V; ++i)
     if (cps[i]) g.stoi.emplace_back(static_cast<char32_t>(cps[i]), static_cast<int32_t>(i));
   std::sort(g.stoi.begin(), g.stoi.end());
-  auto half = [&](std::vector<float>* v, size_t count) {
-    std::vector<uint16_t> h(count);
+  auto half = [&](std::vector<float>* v, uint64_t count) {
+    if (count > (data.size() - off) / 2) return false;
+    std::vector<uint16_t> h(static_cast<size_t>(count));
     if (!get(h.data(), 2 * count)) return false;
     v->resize(count);
     for (size_t i = 0; i < count; ++i) (*v)[i] = FromHalf(h[i]);
     return true;
   };
-  if (!half(&g.emb, static_cast<size_t>(g.V) * g.E) || !half(&g.W, 2 * 3 * H * g.E) || !half(&g.R, 2 * 3 * H * H) ||
+  if (!half(&g.emb, static_cast<uint64_t>(g.V) * g.E) || !half(&g.W, uint64_t{6} * H * g.E) || !half(&g.R, 2 * 3 * H * H) ||
       !half(&g.B, 2 * 6 * H) || !half(&g.iw, 2 * H * kInner) || !half(&g.ib, kInner) || !half(&g.ew, H * kEnd) ||
       !half(&g.eb, kEnd)) {
     if (error) *error = "truncated BiGRU punctuation model: " + path;
     return false;
   }
+  ToColumns(&g.W, 2, 3 * H, g.E); /* column-major for AddMatVec */
+  ToColumns(&g.R, 2, 3 * H, H);
   g.H = static_cast<uint32_t>(H);
   gru_ = std::move(g);
   loaded_ = true;
@@ -435,7 +436,8 @@ bool LogLinearPunct::LoadBytes(const std::string& data, const std::string& path,
   char magic[8] = {0};
   uint32_t b = 0;
   if (!in || !in.read(magic, 8) || std::memcmp(magic, "PUNCTLL1", 8) != 0 ||
-      !in.read(reinterpret_cast<char*>(&b), 4) || b == 0 || (b & (b - 1)) != 0) {
+      !in.read(reinterpret_cast<char*>(&b), 4) || b == 0 || (b & (b - 1)) != 0 ||
+      b > data.size() / (2 * (kInner + kEnd))) {
     if (error) *error = "not a loglinear punctuation model: " + path;
     return false;
   }

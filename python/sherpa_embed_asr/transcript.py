@@ -68,6 +68,8 @@ class TranscriptSegmentRecord:
     overlapped: bool = False
     backchannel: bool = False
     normalized: Optional[str] = None
+    t0_unix: Optional[float] = None  # the final's wall-clock span: later text events carry only that
+    t1_unix: Optional[float] = None
 
 
 @dataclass
@@ -100,6 +102,8 @@ class TranscriptStore:
                     chars=[(c["c"], float(c["t"])) for c in ev.get("chars") or []],
                     overlapped=bool(ev.get("overlapped")),
                     backchannel=bool(ev.get("backchannel")),
+                    t0_unix=ev.get("t0_unix"),
+                    t1_unix=ev.get("t1_unix"),
                 )
             )
         elif t in ("normalized", "correction"):
@@ -111,14 +115,7 @@ class TranscriptStore:
             text = (ev.get("text") or "").strip()
             if not text and t != "normalized":
                 return
-            t0 = float(ev.get("speech_t0", ev.get("t0_unix", ev.get("t0", 0.0))))
-            t1 = float(ev.get("speech_t1", ev.get("t1_unix", ev.get("t1", 0.0))))
-            best = None
-            best_overlap = 0.0
-            for seg in self.segments:
-                overlap = min(seg.end, t1) - max(seg.start, t0)
-                if overlap > best_overlap:
-                    best, best_overlap = seg, overlap
+            best = self._find(ev)
             if best is not None:
                 if t == "normalized":
                     best.normalized = text
@@ -126,6 +123,23 @@ class TranscriptStore:
                     best.text = text
         elif t == "speaker_relabel":
             self.relabel = list(ev.get("segments") or [])
+
+    def _find(self, ev: dict) -> Optional[TranscriptSegmentRecord]:
+        """The final a text event is about: the largest overlap, epoch seconds
+        against epoch seconds when both sides have them (the native engine's
+        events carry ``t0_unix`` only), else on the session axis."""
+        unix = "speech_t0" not in ev and "t0_unix" in ev
+        t0 = float(ev.get("speech_t0", ev.get("t0_unix", ev.get("t0", 0.0))))
+        t1 = float(ev.get("speech_t1", ev.get("t1_unix", ev.get("t1", 0.0))))
+        best, best_overlap = None, 0.0
+        for seg in self.segments:
+            start, end = seg.start, seg.end
+            if unix and seg.t0_unix is not None and seg.t1_unix is not None:
+                start, end = float(seg.t0_unix), float(seg.t1_unix)
+            overlap = min(end, t1) - max(start, t0)
+            if overlap > best_overlap:
+                best, best_overlap = seg, overlap
+        return best
 
     # -- speakers ---------------------------------------------------------
     def speaker_of(self, seg: TranscriptSegmentRecord) -> str:

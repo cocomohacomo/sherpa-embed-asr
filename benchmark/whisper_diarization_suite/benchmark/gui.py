@@ -47,7 +47,6 @@ from whisper_diarization_suite.benchmark.console import (  # noqa: E402
     turn_line,
 )
 from whisper_diarization_suite.benchmark.engine import (  # noqa: E402
-    DEVICES,
     BusyError,
     EngineHost,
     exit_if_not_released,

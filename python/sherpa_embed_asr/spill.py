@@ -112,7 +112,6 @@ class SpillBuffer:
             if seg[1] == 0:
                 self._order.popleft()
             return chunk
-            return None
 
     def held_chunks(self, block: int = 16000):  # noqa: ANN201
         """What is still held, in FIFO order, without consuming it (a closed

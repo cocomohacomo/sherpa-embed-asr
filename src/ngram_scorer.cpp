@@ -34,12 +34,13 @@ class Reader {
   explicit Reader(std::string data) : d_(std::move(data)) {}
   template <typename T>
   bool Get(T* out, size_t n = 1) {
+    if (n > (d_.size() - off_) / sizeof(T)) return false;
     const size_t bytes = sizeof(T) * n;
-    if (off_ + bytes > d_.size()) return false;
     std::memcpy(out, d_.data() + off_, bytes); /* little endian hosts */
     off_ += bytes;
     return true;
   }
+  size_t Left() const { return d_.size() - off_; }
 
  private:
   std::string d_;
@@ -76,12 +77,16 @@ bool NgramScorer::Load(const std::string& path, std::string* err) {
   const int32_t order = static_cast<int32_t>(hdr[0]);
   vocab_ = hdr[1];
   discount_.assign(order + 1, 0.0);
-  if (!r.Get(discount_.data() + 1, order)) return false;
+  if (!r.Get(discount_.data() + 1, order)) {
+    if (err) *err = "truncated n-gram file: " + path;
+    return false;
+  }
   grams_.assign(order + 1, {});
   hists_.assign(order + 1, {});
   auto table = [&](Table* t, bool hist) {
     uint32_t n = 0;
     if (!r.Get(&n)) return false;
+    if (n > r.Left() / (sizeof(t->keys[0]) + 2 * (hist ? 2 : 1))) return false; /* before allocating by a damaged count */
     t->keys.resize(n);
     std::vector<uint16_t> q(n);
     if (!r.Get(t->keys.data(), n) || !r.Get(q.data(), n)) return false;

@@ -6,7 +6,9 @@
  *        runs the product's C++ instead of the Python reference
  *        (docs/HOMOPHONE.md).
  */
+#include <algorithm>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -50,8 +52,6 @@ int Out(const std::string& text, char* out, int32_t out_len) {
   return static_cast<int>(text.size());
 }
 
-
-/* "k=v;k=v" → the value of key (schema default when absent) */
 std::string UpdatesJson(const std::vector<HomophoneUpdate>& ups) {
   std::string js = "[";
   for (size_t i = 0; i < ups.size(); ++i) {
@@ -77,19 +77,19 @@ ASR_API AsrText* asr_text_create(const char* options) {
     ParseOptions(options, &o, &unknown);
     const std::string& root = o.root;
     auto R = [&](const std::string& p) { return p.empty() ? p : ResolveUnder(root, p); };
-    auto* t = new AsrText();
+    auto t = std::make_unique<AsrText>();
     std::string err;
     if (!t->dict.Load(R(o.seibunka_dict))) t->error = "kana-kanji table not found: " + R(o.seibunka_dict);
     else if (!t->ngram.Load(R(o.seibunka_lm.empty() ? "configs/seibunka_ngram.bin" : o.seibunka_lm), &err))
       t->error = "n-gram: " + err;
-    if (!t->error.empty()) return t;
+    if (!t->error.empty()) return t.release();
     if (!o.seibunka_keep.empty()) t->dict.LoadKeep(R(o.seibunka_keep));
     t->seibunka.Init(SeibunkaParamsFrom(o, true), &t->dict); /* as the engine's text worker */
     if (!o.seibunka_ranker.empty() && t->ranker.Load(R(o.seibunka_ranker), &err))
       t->seibunka.SetRanker(&t->ranker, o.seibunka_ranker_weight);
     const HomophoneParams hp = HomophoneParamsFrom(o);
     t->homo.Init(&t->ngram, hp);
-    return t;
+    return t.release();
   } catch (...) {
     return nullptr;
   }
@@ -137,14 +137,22 @@ ASR_API int asr_text_choose(AsrText* t, int64_t choice_id, const char* text, cha
 
 ASR_API int asr_text_pending(AsrText* t, char* out, int32_t out_len) {
   if (!t || !t->error.empty()) return -1;
-  std::lock_guard<std::mutex> lock(t->mu);
-  return Out(HomophoneSession::Json(t->homo.Pending()), out, out_len);
+  try {
+    std::lock_guard<std::mutex> lock(t->mu);
+    return Out(HomophoneSession::Json(t->homo.Pending()), out, out_len);
+  } catch (...) { /* never across the C ABI */
+    return -1;
+  }
 }
 
 ASR_API int asr_text_final(AsrText* t, int64_t final_id, int32_t marked, char* out, int32_t out_len) {
   if (!t || !t->error.empty()) return -1;
-  std::lock_guard<std::mutex> lock(t->mu);
-  return Out(marked ? t->homo.Marked(final_id) : t->homo.Text(final_id), out, out_len);
+  try {
+    std::lock_guard<std::mutex> lock(t->mu);
+    return Out(marked ? t->homo.Marked(final_id) : t->homo.Text(final_id), out, out_len);
+  } catch (...) {
+    return -1;
+  }
 }
 
 ASR_API int asr_text_mask_probs(AsrText* t, const char* left, const char* options, const char* right, char* out,
@@ -172,10 +180,13 @@ ASR_API int asr_text_mask_probs(AsrText* t, const char* left, const char* option
 
 ASR_API void asr_text_reset(AsrText* t) {
   if (!t) return;
-  std::lock_guard<std::mutex> lock(t->mu);
-  t->seibunka.ClearSession();
-  t->homo.Clear();
-  t->next_final = 0;
+  try {
+    std::lock_guard<std::mutex> lock(t->mu);
+    t->seibunka.ClearSession();
+    t->homo.Clear();
+    t->next_final = 0;
+  } catch (...) {
+  }
 }
 
 }  /* extern "C" */

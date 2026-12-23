@@ -42,7 +42,6 @@ class _RelabelMixin:
         keep the online id with the most shared speech (one-to-one), new
         clusters get fresh ids. Does not change the live prototypes.
         """
-        cfg = self.config
         hist = self._history
         if not hist:
             return []

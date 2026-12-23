@@ -107,7 +107,8 @@ class LogLinearPunct {
   uint32_t buckets_ = kDefaultBuckets;
   std::vector<float> inner_; /* buckets_ * kInner */
   std::vector<float> end_;   /* buckets_ * kEnd */
-  /* BiGRU (ONNX GRU layout: gates z, r, h; linear_before_reset) */
+  /* BiGRU (ONNX GRU layout: gates z, r, h; linear_before_reset). W and R are
+   * kept column-major per direction (dense.hpp AddMatVec) */
   struct Gru {
     uint32_t V = 0, E = 0, H = 0;
     std::vector<std::pair<char32_t, int32_t>> stoi; /* sorted code point -> id */

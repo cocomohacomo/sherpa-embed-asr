@@ -174,9 +174,6 @@ def main() -> int:
     }
     a_on = add("A_cache_on", {**base_knobs, "diarization_embed_cache": True})
     a_off = add("A_cache_off", {**base_knobs, "diarization_embed_cache": False})
-    use_cache = a_on["rtf_w"] <= a_off["rtf_w"] + 0.005 and (
-        a_on["embed_cache_hits"] > 0 or a_on["rtf_w"] <= a_off["rtf_w"]
-    )
     # Prefer ON when RTF within +0.005 and hits>0; else faster of the two
     if a_on["embed_cache_hits"] > 0 and a_on["rtf_w"] <= a_off["rtf_w"] + 0.005:
         best_cache = True

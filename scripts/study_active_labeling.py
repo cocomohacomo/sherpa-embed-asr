@@ -97,7 +97,6 @@ def simulate(m: dict, policy: str, margin: float, react: float, min_ask: float, 
     n = len(P)
     label: dict[int, str] = {}  # user's answers: piece -> person
     shown: list[str | None] = [None] * n  # None = "?" (deferred)
-    shown_since: list[float] = [0.0] * n
     named_at: list[float | None] = [None] * n
     questions = 0
     events: list[tuple[float, int, str | None]] = []  # (time, piece, shown) for screen accuracy
@@ -173,7 +172,6 @@ def simulate(m: dict, policy: str, margin: float, react: float, min_ask: float, 
                 events.append((t, i, s))
     # screen accuracy over time (line-time weighted), like eval_user_labeling
     state: list[str | None] = [None] * n
-    present = [False] * n
     ok = tot = named_tot = named_ok = 0.0
     ev = sorted(events, key=lambda e: e[0])
     j = 0

@@ -14,6 +14,13 @@ namespace sherpa_embed_asr {
 
 namespace {
 thread_local bool tl_speaker_piece = false;
+/* set for the pieces' own RunAsr, cleared however it ends (a decode can throw) */
+struct SpeakerPieceScope {
+  SpeakerPieceScope() { tl_speaker_piece = true; }
+  ~SpeakerPieceScope() { tl_speaker_piece = false; }
+  SpeakerPieceScope(const SpeakerPieceScope&) = delete;
+  SpeakerPieceScope& operator=(const SpeakerPieceScope&) = delete;
+};
 thread_local bool tl_partial_decode = false; /* audit_log: partial decodes are not logged */
 /* longest common subsequence of two short strings */
 size_t LcsLength(const std::u32string& a, const std::u32string& b) {
@@ -93,20 +100,23 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
       std::vector<int32_t> bounds{0};
       bounds.insert(bounds.end(), cuts.begin(), cuts.end());
       bounds.push_back(n);
-      tl_speaker_piece = true;
+      const SpeakerPieceScope scope;
+      double wall_sum = 0.0;
       for (size_t i = 0; i + 1 < bounds.size(); ++i) {
         const int32_t a = bounds[i], b = bounds[i + 1];
         std::vector<float> t;
         std::vector<AsrToken> k;
         std::string l;
-        std::string piece = RunAsr(audio + a, b - a, wall_sec, char_times ? &t : nullptr, tokens ? &k : nullptr,
+        double wall = 0.0; /* a decode sets it: added up here, not overwritten by the last piece */
+        std::string piece = RunAsr(audio + a, b - a, &wall, char_times ? &t : nullptr, tokens ? &k : nullptr,
                                    false, i == 0 ? lang : &l, i == 0 ? cut_start : true);
         const float off = static_cast<float>(a) / static_cast<float>(kSampleRate);
         if (char_times) for (float x : t) char_times->push_back(x + off);
         if (tokens) for (AsrToken& x : k) { x.t += off; tokens->push_back(std::move(x)); }
         all += piece;
+        wall_sum += wall;
       }
-      tl_speaker_piece = false;
+      *wall_sec = wall_sum;
       if (Auditing()) Audit("speaker_split", "\"pieces\":" + std::to_string(bounds.size() - 1));
       return all;
     }
@@ -265,9 +275,10 @@ void Engine::RestoreHoles(const float* audio, int32_t n, std::string* text, std:
   if (restored) *text = U32ToUtf8(chars);
 }
 
-void Engine::RouteLanguage(const float* audio, int32_t n, double main_lp, std::string* text,
-                           std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* wall_sec,
-                           std::string* lang) {
+void Engine::RouteLanguage([[maybe_unused]] const float* audio, int32_t n, double main_lp,
+                           [[maybe_unused]] std::string* text, [[maybe_unused]] std::vector<float>* char_times,
+                           [[maybe_unused]] std::vector<AsrToken>* tokens, [[maybe_unused]] double* wall_sec,
+                           [[maybe_unused]] std::string* lang) {
   /* the main model sure of itself (mean token log-prob): no other decode */
   /* short finals are mostly interjections the main model doubts (うわ -> WELL) */
   if (main_lp >= impl_->opt.language_route_logprob ||
@@ -351,6 +362,9 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
   (void)audio;
   (void)n;
   (void)char_times;
+  (void)lead_sec_opt;
+  (void)tail_sec;
+  (void)recognizer;
   *wall_sec = 0.0;
   return {};
 #else

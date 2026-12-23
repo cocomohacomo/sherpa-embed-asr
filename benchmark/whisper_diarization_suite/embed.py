@@ -29,7 +29,6 @@ def describe_bundle() -> dict:
 
 def validate_embed_bundle(config=None) -> list[str]:
     """Return missing Zipformer/VAD paths (empty = OK)."""
-    from pathlib import Path
 
     from whisper_diarization_suite.paths import install_root
 

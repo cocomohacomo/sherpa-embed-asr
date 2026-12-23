@@ -12,7 +12,7 @@ import platform
 import shutil
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 
 def _ort_providers() -> list[str]:

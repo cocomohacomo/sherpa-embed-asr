@@ -85,6 +85,14 @@ bool TakeEmbedding(const OrtApi* api, OrtValue* emb_val, std::vector<float>* emb
   return true;
 }
 
+struct OrtEnvHolder {
+  const OrtApi* api = nullptr;
+  OrtEnv* env = nullptr;
+  ~OrtEnvHolder() {
+    if (api && env) api->ReleaseEnv(env);
+  }
+};
+
 struct OrtSessionHolder {
   const OrtApi* api = nullptr;
   OrtSession* session = nullptr;
@@ -281,14 +289,13 @@ bool RunHeadOnFeat(const OrtApi* api, OrtSession* head, OrtAllocator* alloc,
 struct CampplusTrunkEmbedder::Impl {
 #if SHERPA_EMBED_ASR_HAS_TRUNK
   const OrtApi* api = nullptr;
-  OrtEnv* env = nullptr;
+  /* declared before the sessions: members go in reverse order and the env
+   * must outlive every session made with it */
+  OrtEnvHolder env;
   OrtAllocator* alloc = nullptr;
   OrtSessionHolder trunk;
   OrtSessionHolder head;
   CampplusTrunkOptions opt;
-  ~Impl() {
-    if (api && env) api->ReleaseEnv(env);
-  }
 #endif
 };
 
@@ -311,9 +318,10 @@ bool CampplusTrunkEmbedder::Load(const CampplusTrunkOptions& opt,
   }
   impl_ = std::make_unique<Impl>();
   impl_->api = api;
+  impl_->env.api = api;
   impl_->opt = opt;
   OrtStatus* st =
-      api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "campplus_trunk", &impl_->env);
+      api->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "campplus_trunk", &impl_->env.env);
   if (st) {
     if (err) *err = OrtErr(api, st);
     return false;
@@ -323,10 +331,10 @@ bool CampplusTrunkEmbedder::Load(const CampplusTrunkOptions& opt,
     if (err) *err = OrtErr(api, st);
     return false;
   }
-  if (!CreateOrtSession(api, impl_->env, opt.trunk_model, opt.num_threads,
+  if (!CreateOrtSession(api, impl_->env.env, opt.trunk_model, opt.num_threads,
                         &impl_->trunk, err))
     return false;
-  if (!CreateOrtSession(api, impl_->env, opt.head_model, opt.num_threads,
+  if (!CreateOrtSession(api, impl_->env.env, opt.head_model, opt.num_threads,
                         &impl_->head, err))
     return false;
   return true;
@@ -367,7 +375,7 @@ namespace {
 
 int32_t SampleToFrame(int32_t sample, int32_t sr) {
   /* 10 ms frame shift; snip_edges=false yields ~duration/shift frames. */
-  return sample * 100 / sr;
+  return static_cast<int32_t>(static_cast<int64_t>(sample) * 100 / sr); /* past 22 min an int32 overflows */
 }
 
 }  // namespace

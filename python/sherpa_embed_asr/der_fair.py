@@ -7,7 +7,7 @@ Used by ``scripts/eval_der_rtf_gate.py`` for the DER < 0.2 product gate.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable, Optional, Sequence
+from typing import Sequence
 
 import numpy as np
 

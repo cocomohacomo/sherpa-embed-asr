@@ -552,7 +552,7 @@ bool Engine::ContinuesAcrossVadCut() const {
  * outgrew its capacity on ~10 % of ReazonSpeech segments and grows without
  * bound in endless speech-like noise. Flush at max_speech_sec; the next
  * window starts a new segment exactly at the cut. */
-void Engine::LimitVadSegment(ChannelState& ch, bool detected) {
+void Engine::LimitVadSegment([[maybe_unused]] ChannelState& ch, bool detected) {
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   if (ch.vad_cut_watch) {
     ch.vad_cut_watch = false;

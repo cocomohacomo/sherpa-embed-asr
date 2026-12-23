@@ -355,14 +355,27 @@ public sealed class AsrEngine : IDisposable
     private string ReadJson(Func<AsrEngineHandle, byte[]?, int, int> read, string name)
     {
         ThrowIfDisposed();
-        var n = read(_handle, null, 0);
-        if (n < 0)
+        return ReadText((buf, len) => read(_handle, buf, len), () => Failure(name));
+    }
+
+    /// <summary>A text of the engine whole. A final (made on a worker thread) can change it between
+    /// the size query and the copy: read again until it fitted, and take the length of the copy.</summary>
+    private static string ReadText(Func<byte[]?, int, int> read, Func<Exception> failure)
+    {
+        var n = read(null, 0);
+        while (true)
         {
-            throw Failure(name);
+            if (n < 0)
+            {
+                throw failure();
+            }
+            var buf = new byte[n + 64]; // counters may grow by a digit: no second round for that
+            n = read(buf, buf.Length);
+            if (n >= 0 && n < buf.Length)
+            {
+                return Encoding.UTF8.GetString(buf, 0, n);
+            }
         }
-        var buf = new byte[n + 1];
-        read(_handle, buf, buf.Length);
-        return Encoding.UTF8.GetString(buf, 0, n);
     }
 
     /// <summary>Pre-enroll from mono PCM (engine sample rate). Returns samples added.</summary>
@@ -383,18 +396,8 @@ public sealed class AsrEngine : IDisposable
     }
 
     /// <summary>JSON suggestions for pieces whose label would help most.</summary>
-    public string VoiceprintSuggest(int k = 3)
-    {
-        ThrowIfDisposed();
-        var n = NativeMethods.asr_engine_voiceprint_suggest(_handle, k, null, 0);
-        if (n < 0)
-        {
-            throw Failure("asr_engine_voiceprint_suggest");
-        }
-        var buf = new byte[n + 1];
-        NativeMethods.asr_engine_voiceprint_suggest(_handle, k, buf, buf.Length);
-        return Encoding.UTF8.GetString(buf, 0, n);
-    }
+    public string VoiceprintSuggest(int k = 3) =>
+        ReadJson((h, buf, len) => NativeMethods.asr_engine_voiceprint_suggest(h, k, buf, len), "asr_engine_voiceprint_suggest");
 
     /// <summary>Persist the OEDSTOR2 store (empty path uses the configured store).</summary>
     public void SaveVoiceprint(string? path = null)
@@ -512,44 +515,15 @@ public sealed class AsrEngine : IDisposable
     }
 
     /// <summary>JSON array of enrolled profiles.</summary>
-    public string VoiceprintProfiles()
-    {
-        ThrowIfDisposed();
-        var n = NativeMethods.asr_engine_voiceprint_profiles(_handle, null, 0);
-        if (n < 0)
-        {
-            throw Failure("asr_engine_voiceprint_profiles");
-        }
-        var buf = new byte[n + 1];
-        NativeMethods.asr_engine_voiceprint_profiles(_handle, buf, buf.Length);
-        return Encoding.UTF8.GetString(buf, 0, n);
-    }
+    public string VoiceprintProfiles() =>
+        ReadJson(NativeMethods.asr_engine_voiceprint_profiles, "asr_engine_voiceprint_profiles");
 
     /// <summary>Session transcript: "json" (with char times), "srt", "vtt" or "txt".</summary>
     public string Export(string format = "json")
     {
         ThrowIfDisposed();
-        var n = NativeMethods.asr_engine_export(_handle, format, null, 0);
-        if (n < 0)
-        {
-            throw new ArgumentException($"unknown transcript format: {format}", nameof(format));
-        }
-        // A final can arrive between the size query and the copy: retry
-        // until the whole transcript fitted (never return a cut-off one).
-        while (true)
-        {
-            var buf = new byte[n + 1];
-            var m = NativeMethods.asr_engine_export(_handle, format, buf, buf.Length);
-            if (m < 0)
-            {
-                throw new ArgumentException($"unknown transcript format: {format}", nameof(format));
-            }
-            if (m < buf.Length)
-            {
-                return Encoding.UTF8.GetString(buf, 0, m);
-            }
-            n = m;
-        }
+        return ReadText((buf, len) => NativeMethods.asr_engine_export(_handle, format, buf, len),
+            () => new ArgumentException($"unknown transcript format: {format}", nameof(format)));
     }
 
     /// <summary>New meeting: speakers restart at spk_0; the session transcript and open
@@ -577,8 +551,6 @@ public sealed class AsrEngine : IDisposable
     /// <summary>Audio (s) queued for the finalization worker, not yet emitted.</summary>
     public double PendingSeconds => NativeMethods.asr_engine_pending_sec(_handle);
 
-    /// <summary>llm_session record (JSON: schema, language, ASR model, term
-    /// dictionary); send it once before the LlmContext events.</summary>
     /// <summary>Change the partial cadence at run time ("emit_partials=0;partial_interval_sec=0.3").
     /// Only emit_partials / partial_interval_sec / partial_clock / partial_max_duty /
     /// partial_growth may change; any other key throws and nothing changes.</summary>
@@ -593,31 +565,12 @@ public sealed class AsrEngine : IDisposable
 
     /// <summary>Cumulative counters as JSON: audio_sec, asr_wall_sec, diarization_wall_sec,
     /// punctuation_wall_sec, segments, embed_calls, embed_cache_hits, seg_calls, seg_skips.</summary>
-    public string StatsJson()
-    {
-        ThrowIfDisposed();
-        var n = NativeMethods.asr_engine_stats_json(_handle, null, 0);
-        if (n < 0)
-        {
-            throw Failure("asr_engine_stats_json");
-        }
-        var buf = new byte[n + 64]; // counters may grow between the two calls
-        var m = NativeMethods.asr_engine_stats_json(_handle, buf, buf.Length);
-        return Encoding.UTF8.GetString(buf, 0, Math.Min(m, buf.Length - 1));
-    }
+    public string StatsJson() => ReadJson(NativeMethods.asr_engine_stats_json, "asr_engine_stats_json");
 
-    public string LlmSessionJson()
-    {
-        ThrowIfDisposed();
-        var n = NativeMethods.asr_engine_llm_session_json(_handle, null, 0);
-        if (n < 0)
-        {
-            throw Failure("asr_engine_llm_session_json");
-        }
-        var buf = new byte[n + 1];
-        NativeMethods.asr_engine_llm_session_json(_handle, buf, buf.Length);
-        return Encoding.UTF8.GetString(buf, 0, n);
-    }
+    /// <summary>llm_session record (JSON: schema, language, ASR model, term
+    /// dictionary); send it once before the LlmContext events.</summary>
+    public string LlmSessionJson() =>
+        ReadJson(NativeMethods.asr_engine_llm_session_json, "asr_engine_llm_session_json");
 
     /// <summary>Forget the collected transcript (new meeting).</summary>
     public void ClearTranscript()

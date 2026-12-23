@@ -220,6 +220,7 @@ bool MasterKey(const SealKey& k, bool create, unsigned char* key, std::string* e
     size_t got = 0;
     while (got < kKey) {
       const ssize_t r = ::read(fd, key + got, kKey - got);
+      if (r < 0 && errno == EINTR) continue;
       if (r <= 0) break;
       got += static_cast<size_t>(r);
     }

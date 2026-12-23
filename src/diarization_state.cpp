@@ -115,9 +115,14 @@ bool OnlineSpeakerClusterer::LoadState(const std::string& bytes, std::string* er
   for (const auto& h : hist) {
     if (h.micro < -1 || h.micro >= static_cast<int32_t>(micro.size())) return fail("speakers: damaged state");
     if (dim && !h.emb.empty() && h.emb.size() != dim) return fail("speakers: damaged state");
-    if (h.micro >= 0 && micro[static_cast<size_t>(h.micro)].size() < h.emb.size())
-      return fail("speakers: damaged state");
   }
+  /* the relabel indexes every micro cluster by the embedding size, and counts
+   * on each having a member */
+  std::vector<char> used(micro.size(), 0);
+  for (const auto& h : hist)
+    if (h.micro >= 0) used[static_cast<size_t>(h.micro)] = 1;
+  for (size_t m = 0; m < micro.size(); ++m)
+    if (!used[m] || micro[m].size() != dim) return fail("speakers: damaged state");
   if (dim && !mu_sum.empty() && mu_sum.size() != dim) return fail("speakers: damaged state");
   for (const auto& p : protos)
     if (dim && p.centroid.size() != dim) return fail("speakers: damaged state");

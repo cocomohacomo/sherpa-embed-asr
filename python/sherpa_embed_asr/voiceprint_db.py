@@ -79,9 +79,10 @@ class VoiceprintDb:
         root: Optional[str | Path] = None,
         library: Optional[str | Path] = None,
     ) -> None:
+        from .install_root import default_root
         from .native_abi import find_library, load_library
 
-        root_path = Path(root).resolve() if root is not None else Path(__file__).resolve().parents[2]
+        root_path = default_root(root)
         lib_path = Path(library) if library else find_library(root_path)
         if lib_path is None:
             raise RuntimeError("native library not found (build it, or set SHERPA_EMBED_ASR_LIB)")

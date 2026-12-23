@@ -7,6 +7,7 @@
 #include "error_code.hpp"
 #include "text_format.hpp"
 #include "llm_context.hpp"
+#include "settings_pack.hpp"
 #include "sherpa_embed_asr/term_learner.hpp"
 
 namespace sherpa_embed_asr {
@@ -100,7 +101,8 @@ int32_t Engine::SetHotwords(const char* terms) {
 #endif
 }
 
-int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn, std::vector<std::string>* added) {
+int32_t Engine::EditFinal(double t0, double t1, const char* text, bool learn,
+                          [[maybe_unused]] std::vector<std::string>* added) {
   std::string before;
   const std::string after = text ? text : "";
   if (after.empty()) {
@@ -212,21 +214,9 @@ std::string Engine::HotwordsJson() const {
   return "{}";
 #else
   std::lock_guard<std::mutex> lock(impl_->asr_mu);
-  auto list = [](const std::vector<std::string>& v) {
-    std::string s = "[";
-    for (size_t i = 0; i < v.size(); ++i) {
-      s += i ? ",\"" : "\"";
-      for (char c : v[i]) {
-        if (c == '"' || c == '\\') s += '\\';
-        if (static_cast<unsigned char>(c) >= 0x20) s += c;
-      }
-      s += "\"";
-    }
-    return s + "]";
-  };
   /* active: finals decode with them now; pending: the beam-search recognizer is being made */
   const bool active = impl_->asr_beam && !impl_->live_terms.empty();
-  return "{\"terms\":" + list(impl_->live_terms) + ",\"rejected\":" + list(impl_->live_rejected) +
+  return "{\"terms\":" + JsonStringArray(impl_->live_terms) + ",\"rejected\":" + JsonStringArray(impl_->live_rejected) +
          ",\"active\":" + (active ? "true" : "false") + ",\"pending\":" + (impl_->asr_building ? "true" : "false") +
          ",\"dictionary\":" + (impl_->dict_hotwords.empty() ? "false" : "true") + "}";
 #endif

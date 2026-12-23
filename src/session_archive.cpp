@@ -82,8 +82,10 @@ bool Engine::ExportSession(const std::string& path_in, int32_t flags, const std:
   std::vector<std::string> comps;
   std::string err;
   double end = 0.0;
+  size_t segments = 0;
   {
     auto lock = WorkLock(); /* the speakers and the transcript as one moment */
+    segments = transcript_.size();
     end = session_end_;
     if (stream_open_) end = std::max(end, time_offset_ + static_cast<double>(impl_->Ch(0).vad_fed) / kSampleRate);
     if (flags & ASR_SESSION_TRANSCRIPT) {
@@ -118,7 +120,7 @@ bool Engine::ExportSession(const std::string& path_in, int32_t flags, const std:
                                ",\"created_unix\":" + FormatFixed(NowUnix(), 3) +
                                ",\"session_end_sec\":" + FormatFixed(end, 3) +
                                ",\"audio_sec\":" + FormatFixed(static_cast<double>(audio_x.samples) / kSampleRate, 3) +
-                               ",\"segments\":" + std::to_string(transcript_.size()) +
+                               ",\"segments\":" + std::to_string(segments) +
                                ",\"speaker_model\":" + JsonQuote(diarizer_ ? diarizer_->ModelTag() : std::string()) +
                                ",\"components\":" + JsonStringArray(comps) + "}";
   entries.insert(entries.begin(), {"manifest.json", manifest});

@@ -45,6 +45,19 @@ def discover_install_root(explicit: Optional[str | Path] = None) -> Path:
     return Path.cwd()
 
 
+def default_root(explicit: Optional[str | Path] = None) -> Path:
+    """The install root as an absolute path, for the classes that load the
+    native library: as :func:`discover_install_root`, and with neither an env
+    root nor a bundle around, the checkout this package is in (its ``build``
+    may hold the library before any model is there)."""
+    if explicit is not None:
+        return Path(explicit).resolve()
+    here = Path(__file__).resolve()
+    if os.environ.get("SHERPA_EMBED_ASR_ROOT", "").strip() or any(_looks_like_root(d) for d in here.parents):
+        return discover_install_root().resolve()
+    return here.parents[2]
+
+
 def validate_bundle(
     root: Optional[str | Path] = None, *, verify_hashes: bool = False
 ) -> list[str]:

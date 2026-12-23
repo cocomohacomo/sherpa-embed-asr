@@ -6,7 +6,6 @@ Eval-only (not on the product hot path). Segments are
 
 from __future__ import annotations
 
-import itertools
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path

@@ -42,21 +42,7 @@ from typing import Any, Callable, Optional
 import numpy as np
 
 from .config_schema import entries
-
-# Callbacks of engines that could not be destroyed (finalized from inside their
-# own callback): the native side still points at them, so they stay alive.
-_KEPT_CALLBACKS: list = []
-_IN_CALLBACK = threading.local()
 from .metrics import RtfAccumulator
-
-EVENT_NAMES = {
-    1: "partial", 2: "final", 3: "speaker", 4: "polished", 5: "metrics",
-    6: "error", 7: "turn", 8: "overlap", 9: "relabel", 10: "llm_context", 11: "correction", 12: "normalized",
-}
-POLISH_LEVELS = {"off": 0, "keba": 1, "a": 1, "filler": 2, "b": 2, "normalize": 3, "c": 3, "seibun": 3,
-                 "summarize": 4, "summary": 4, "clean": 5, "formal": 6}
-RUNTIME_KEYS = ("emit_partials", "partial_interval_sec", "partial_clock", "partial_max_duty", "partial_growth")
-
 from .native_abi import (  # noqa: F401  (re-exported: hosts and tests import them from here)
     ENGINES,
     LIB_NAMES,
@@ -73,6 +59,19 @@ from .native_abi import (  # noqa: F401  (re-exported: hosts and tests import th
     native_user_dir,
     resolve_engine,
 )
+
+# Callbacks of engines that could not be destroyed (finalized from inside their
+# own callback): the native side still points at them, so they stay alive.
+_KEPT_CALLBACKS: list = []
+_IN_CALLBACK = threading.local()
+
+EVENT_NAMES = {
+    1: "partial", 2: "final", 3: "speaker", 4: "polished", 5: "metrics",
+    6: "error", 7: "turn", 8: "overlap", 9: "relabel", 10: "llm_context", 11: "correction", 12: "normalized",
+}
+POLISH_LEVELS = {"off": 0, "keba": 1, "a": 1, "filler": 2, "b": 2, "normalize": 3, "c": 3, "seibun": 3,
+                 "summarize": 4, "summary": 4, "clean": 5, "formal": 6}
+RUNTIME_KEYS = ("emit_partials", "partial_interval_sec", "partial_clock", "partial_max_duty", "partial_growth")
 
 
 def _option_value(value: Any) -> str:
@@ -1080,8 +1079,6 @@ class NativeStreamingAsr:
                 self._emit(rec)
         elif kind == "partial":
             sample = self.metrics.add(audio_sec=e.audio_sec, wall_sec=e.wall_sec, text=_s(e.text), is_final=False)
-            self.metrics.partial_wall_sec += float(e.wall_sec)
-            self.metrics.partial_calls += 1
             pe = {"type": "partial", "text": _s(e.text), "t0": e.t0_sec, "t1": e.t1_sec,
                   "t0_unix": e.t0_unix, "t1_unix": e.t1_unix, "rtf": sample.rtf,
                   "audio_sec": e.audio_sec, "wall_sec": e.wall_sec, "provider_used": self.provider_used}

@@ -14,7 +14,7 @@ namespace sherpa_embed_asr {
 
 namespace {
 
-std::vector<std::string> SplitSpeakers(const std::string& s) {
+[[maybe_unused]] std::vector<std::string> SplitSpeakers(const std::string& s) {
   std::vector<std::string> out;
   std::string cur;
   for (char c : s) {
@@ -174,7 +174,7 @@ bool Engine::Impl::InitChannel(ChannelState& c) {
   return true;
 }
 
-bool Engine::SetupChannels(int32_t n_ch, bool xtc) {
+bool Engine::SetupChannels(int32_t n_ch, [[maybe_unused]] bool xtc) {
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   const std::vector<std::string> names = SplitSpeakers(impl_->opt.channel_speakers);
   while (static_cast<int32_t>(impl_->channels.size()) < n_ch) {

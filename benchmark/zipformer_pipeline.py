@@ -31,7 +31,6 @@ from whisper_diarization_suite.types import (
     TranscriptResult,
     TranscriptSegment,
     compact_speakers,
-    is_anonymous_speaker,
 )
 
 from partial_board import PartialBoard
@@ -742,6 +741,8 @@ class ZipformerRealtimePipeline:
         with self._live_lock:
             self._live_names = _SpeakerNames()
             self._live_track = []
+            self._live_by_unix.clear()  # the last session's segments
+            getattr(self, "_live_arrived", {}).clear()
         metrics = getattr(engine, "metrics", None)
         clear_run = getattr(metrics, "clear_run", None)
         if callable(clear_run):

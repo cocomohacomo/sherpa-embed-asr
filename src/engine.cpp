@@ -67,7 +67,7 @@ bool OptionKeySet(const std::string& opts, const std::string& key) {
 /* In-process LLM scoring is retired: LLM-Context is the only LLM interface
  * (docs/LLM_INTERFACE.md). Hosts that still ask for it (correction_lm=llm|lfm,
  * a GGUF in correction_model) get the n-gram and a warning. */
-bool CorrectionAskedForRetiredLlm(const std::string& lm, const std::string& user_opts) {
+[[maybe_unused]] bool CorrectionAskedForRetiredLlm(const std::string& lm, const std::string& user_opts) {
   if (lm == "llm" || lm == "lfm") return true;
   return OptionKeySet(user_opts, "correction_model") || OptionKeySet(user_opts, "correction_model_path");
 }
@@ -78,8 +78,12 @@ Engine::Engine() = default;
 
 void Engine::Audit(const char* kind, const std::string& fields) {
   if (!audit_) return;
+  /* the stream's offset, not job_.offset: that is the finalizer's own, and the
+   * push thread and the pool log too. No %f: it follows the host's locale. */
+  const std::string line = std::string("{\"k\":") + JsonQuote(kind) + ",\"offset\":" + FormatFixed(time_offset_, 3) + "," +
+                           fields + "}\n";
   std::lock_guard<std::mutex> lock(audit_mu_);
-  std::fprintf(audit_, "{\"k\":\"%s\",\"offset\":%.3f,%s}\n", kind, job_.offset, fields.c_str());
+  std::fwrite(line.data(), 1, line.size(), audit_);
   std::fflush(audit_);
 }
 
@@ -370,8 +374,8 @@ void Engine::SetCallback(AsrEventCallback callback, void* user_data) {
 }
 
 bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
-  const auto init_t0 = std::chrono::steady_clock::now();
-  auto since = [](std::chrono::steady_clock::time_point t) {
+  [[maybe_unused]] const auto init_t0 = std::chrono::steady_clock::now();
+  [[maybe_unused]] auto since = [](std::chrono::steady_clock::time_point t) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
   };
   ready_ = false;

@@ -64,14 +64,19 @@ def read_journal(path: str | Path) -> list[dict]:
     line elsewhere also ends the read: recover_segments() then transcribes
     again from the last good final, so nothing after it is lost."""
     out: list[dict] = []
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
+    # bytes, cut at "\n" only: a write torn inside a character is not UTF-8,
+    # and str.splitlines() would also cut at a U+2028 inside a text
+    for raw in Path(path).read_bytes().split(b"\n"):
+        raw = raw.strip()
+        if not raw:
             continue
         try:
-            out.append(json.loads(line))
-        except ValueError:
+            row = json.loads(raw.decode("utf-8"))
+        except ValueError:  # UnicodeDecodeError included
             break
+        if not isinstance(row, dict):  # a torn line can still be JSON (a number)
+            break
+        out.append(row)
     return out
 
 

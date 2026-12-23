@@ -62,6 +62,8 @@ class LiveTranscriber:
 
     def start(self) -> None:
         self.session.start()
+        self.capture_error = None
+        self.capture.rearm()  # after stop(): capture again
         self._thread = threading.Thread(target=self._pump, name="asr-capture", daemon=True)
         self._thread.start()
 

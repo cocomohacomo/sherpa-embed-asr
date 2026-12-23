@@ -21,6 +21,7 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <thread>
 
 #include "finalize_split.hpp"
@@ -51,6 +52,11 @@
 #include "file_io.hpp"
 #include "sherpa_embed_asr/speaker_book.hpp"
 #include "sherpa_embed_asr/transcript.hpp"
+#include "sherpa_embed_asr/ngram_scorer.hpp"
+#include "sherpa_embed_asr/punct_loglinear.hpp"
+#include "sherpa_embed_asr/seibunka_ranker.hpp"
+#include "sherpa_embed_asr/segmentation.hpp"
+#include "dense.hpp"
 
 using namespace sherpa_embed_asr;
 
@@ -460,7 +466,8 @@ static void TestByteIo() {
   h.U64(~0ull);
   ByteReader hr(h.bytes());
   CHECK(hr.F64s().empty() && !hr.ok());
-  ByteReader tr(std::string("\x01\x02"));
+  const std::string cut_off("\x01\x02");
+  ByteReader tr(cut_off);
   tr.U32();
   CHECK(!tr.ok());
 }
@@ -952,7 +959,14 @@ void* operator new(std::size_t n) {
   if (void* p = std::malloc(n ? n : 1)) return p;
   throw std::bad_alloc();
 }
+/* the nothrow form too: under ASan the default one is ASan's own, which does not
+ * pair with the free() below (std::stable_sort's buffer uses it) */
+void* operator new(std::size_t n, const std::nothrow_t&) noexcept {
+  if (g_fail_alloc_in > 0 && --g_fail_alloc_in == 0) return nullptr;
+  return std::malloc(n ? n : 1);
+}
 void operator delete(void* p) noexcept { std::free(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 static void TestQueueSubmitAllocationFailure() {
@@ -1936,6 +1950,115 @@ static void TestVoiceprintDbConcurrentCommit() {
   fs::remove_all(dir, ec);
 }
 
+/* AddMatVec: the same floats as the plain row loop, also past the 4-column blocks */
+static void TestDenseMatVec() {
+  for (size_t cols : {1u, 3u, 4u, 7u, 9u}) {
+    const size_t rows = 11;
+    std::vector<float> m(rows * cols), x(cols), want(rows), got(rows);
+    for (size_t i = 0; i < m.size(); ++i) m[i] = std::sin(static_cast<float>(i) * 1.7f);
+    for (size_t i = 0; i < cols; ++i) x[i] = std::cos(static_cast<float>(i) * 0.9f);
+    for (size_t r = 0; r < rows; ++r) {
+      float a = static_cast<float>(r) * 0.1f;
+      got[r] = a;
+      for (size_t c = 0; c < cols; ++c) a += m[r * cols + c] * x[c];
+      want[r] = a;
+    }
+    ToColumns(&m, 1, rows, cols);
+    AddMatVec(m.data(), rows, x.data(), cols, got.data());
+    for (size_t r = 0; r < rows; ++r) CHECK(std::fabs(got[r] - want[r]) <= 1e-6f);
+  }
+}
+
+/* damaged model files: an error message, not gigabytes or a read past the end */
+static void TestDamagedModelFiles() {
+  namespace fs = std::filesystem;
+  const fs::path dir = fs::temp_directory_path() / "sea_unit_damaged_models";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir);
+  const auto u32 = [](std::initializer_list<uint32_t> v) {
+    std::string b;
+    for (uint32_t x : v) b.append(reinterpret_cast<const char*>(&x), 4);
+    return b;
+  };
+  const auto file = [&](const std::string& bytes) {
+    const fs::path p = dir / "m.bin";
+    std::ofstream(p, std::ios::binary) << bytes;
+    return p.u8string();
+  };
+  const uint32_t big = 0xffffffffu;
+  for (const std::string& b : {std::string("SBRANK01") + u32({big, 8, 8, 4}), std::string("SBRANK01") + u32({3, big, 1024, 4, 0, 0, 65}),
+                               std::string("SBRANK01") + u32({1, 1, 1, 4, 65}) + std::string(4096, '\0'),
+                               std::string("SBRANK01") + u32({3, 1, 1, big, 0, 0, 65}) + std::string(4096, '\0')}) {
+    SeibunkaRanker r;
+    std::string err;
+    CHECK(!r.Load(file(b), &err));
+    CHECK(!err.empty() && !r.Loaded());
+  }
+  for (const std::string& b : {std::string("PUNCTGR1") + u32({big, 8, 8}), std::string("PUNCTGR1") + u32({1, 1, 1, 65}) + std::string(4096, '\0'),
+                               std::string("PUNCTGR1") + u32({2, big, 4096, 0, 65}) + std::string(64, '\0'),
+                               std::string("PUNCTLL1") + u32({1u << 31})}) {
+    LogLinearPunct p;
+    std::string err;
+    CHECK(!p.LoadBytes(b, "m", &err));
+    CHECK(!err.empty() && !p.Loaded());
+  }
+  {
+    NgramScorer n;
+    std::string err;
+    CHECK(!n.Load(file("SBNGRAM1" + u32({1, 10}) + std::string(16, '\0') + u32({big})), &err));
+    CHECK(!err.empty());
+  }
+  /* protobuf: an endless varint, float_data with a varint wire type, a cut-off length */
+  for (const std::string& b : {std::string(64, '\xff'), std::string("\x3a\x06\x2a\x04\x20\x05\x4a\x7f", 8), std::string("\x3a\x7f\x2a", 3)}) {
+    PyannoteSegmenter seg;
+    std::string err;
+    CHECK(!seg.Load(file(b), &err));
+    CHECK(!err.empty() && !seg.Loaded());
+  }
+  fs::remove_all(dir, ec);
+}
+
+/* saved speakers whose micro clusters do not fit the pieces are refused */
+static void TestDamagedSpeakerState() {
+  const auto state = [](uint64_t micro_len, uint64_t micro_count) {
+    ByteWriter w;
+    w.U32(1);
+    w.Str(OnlineSpeakerClusterer().ModelTag());
+    w.U64(0); /* prototypes */
+    w.U64(1);
+    w.F64(0.0);
+    w.F64(1.0);
+    w.F64s({1.0, 0.0, 0.0, 0.0});
+    w.Str("spk_0");
+    w.I32(0);
+    w.Str("spk_0");
+    w.Str("spk_0");
+    w.U64(micro_count);
+    for (uint64_t i = 0; i < micro_count; ++i) w.F64s(std::vector<double>(micro_len, 0.5));
+    w.Str(SpeakerBook().SaveBytes());
+    w.I32(1);
+    w.I64(1);
+    w.Str("spk_0");
+    w.F64(1.0);
+    w.U64(4);
+    w.F64s({});
+    w.F64(0.0);
+    w.I32(0);
+    w.F64(0.0);
+    w.Str("");
+    return std::move(w.bytes());
+  };
+  const auto loads = [](const std::string& b) {
+    OnlineSpeakerClusterer c;
+    std::string err;
+    return c.LoadState(b, &err);
+  };
+  CHECK(loads(state(4, 1)));
+  CHECK(!loads(state(9, 1))); /* longer than the pieces: read past their end at the next relabel */
+  CHECK(!loads(state(4, 2))); /* a micro cluster without a member */
+}
+
 static void Run(const char* name, void (*fn)()) {
   /* ctest on Windows captured nothing: stdout is block-buffered when it is
    * not a console, and a fastfail (0xc0000409) does not flush it. The last
@@ -2014,6 +2137,9 @@ int main() {
   Run("TestSessionAudioSaveWhileAppending", TestSessionAudioSaveWhileAppending);
   Run("TestStreamedArchiveEntryFailures", TestStreamedArchiveEntryFailures);
   Run("TestSessionAudioWavStreamed", TestSessionAudioWavStreamed);
+  Run("TestDenseMatVec", TestDenseMatVec);
+  Run("TestDamagedModelFiles", TestDamagedModelFiles);
+  Run("TestDamagedSpeakerState", TestDamagedSpeakerState);
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);
     return 1;

@@ -52,17 +52,34 @@ bool LoadBetaJson(const std::string& path, double beta[4], std::string* err) {
     if (err) *err = "calibration has no beta";
     return false;
   }
-  const char* s = std::strchr(t.c_str() + p, '[');
-  double a = 0, b = 0, c = 0, d = 0;
-  if (!s || std::sscanf(s, "[%lf ,%lf ,%lf ,%lf", &a, &b, &c, &d) != 4) {
+  /* not sscanf("%lf"): it reads by the host's decimal point */
+  size_t at = t.find('[', p);
+  double v[4] = {0, 0, 0, 0};
+  bool ok = at != std::string::npos;
+  for (int i = 0; ok && i < 4; ++i) {
+    const size_t from = at + 1;
+    at = t.find_first_of(",]", from);
+    ok = at != std::string::npos && (i == 3 || t[at] == ',') && ParseWholeDouble(t.substr(from, at - from), &v[i]);
+  }
+  if (!ok) {
     if (err) *err = "calibration beta is not 4 numbers";
     return false;
   }
-  beta[0] = a;
-  beta[1] = b;
-  beta[2] = c;
-  beta[3] = d;
+  std::copy_n(v, 4, beta);
   return true;
+}
+
+/* [{"speaker","llr","posterior"(,"name")}]; names: the store to look the display names up in */
+std::string CandidatesJson(const std::vector<oed::Candidate>& cands, const oed::Store* names = nullptr) {
+  std::string js = "[";
+  for (const auto& c : cands) {
+    if (js.size() > 1) js += ",";
+    js += "{\"speaker\":" + JsonQuote(c.speaker) + ",\"llr\":" + JsonNum(c.llr) + ",\"posterior\":" + JsonNum(c.posterior);
+    if (names)
+      if (const oed::Profile* p = names->Find(c.speaker)) js += ",\"name\":" + JsonQuote(p->name);
+    js += "}";
+  }
+  return js + "]";
 }
 
 std::vector<float> ToFloat(const std::vector<double>& v) {
@@ -279,20 +296,7 @@ std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
     info.confidence = d.confidence;
     if (const oed::Profile* p = impl_->store().Find(d.speaker))
       info.name = p->name;
-    {
-      std::string js = "[";
-      for (size_t i = 0; i < d.candidates.size(); ++i) {
-        const auto& c = d.candidates[i];
-        if (i) js += ",";
-        js += "{\"speaker\":\"" + JsonEscape(c.speaker) + "\",\"llr\":" +
-              JsonNum(c.llr) + ",\"posterior\":" + JsonNum(c.posterior);
-        if (const oed::Profile* p = impl_->store().Find(c.speaker))
-          js += ",\"name\":\"" + JsonEscape(p->name) + "\"";
-        js += "}";
-      }
-      js += "]";
-      info.candidates_json = std::move(js);
-    }
+    info.candidates_json = CandidatesJson(d.candidates, &impl_->store());
     Remember(t0, t1, d.speaker, info);
     return d.speaker;
   }
@@ -382,15 +386,7 @@ std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
     info.status = d.status;
     info.assignment = "cluster";
     info.confidence = d.confidence;
-    std::string js = "[";
-    for (size_t i = 0; i < d.candidates.size(); ++i) {
-      const auto& c = d.candidates[i];
-      if (i) js += ",";
-      js += "{\"speaker\":\"" + JsonEscape(c.speaker) + "\",\"llr\":" + JsonNum(c.llr) +
-            ",\"posterior\":" + JsonNum(c.posterior) + "}";
-    }
-    js += "]";
-    info.candidates_json = std::move(js);
+    info.candidates_json = CandidatesJson(d.candidates);
   }
   Remember(t0, t1, spk, info);
   return spk;
@@ -574,15 +570,7 @@ std::vector<RelabelSegment> IdentifyingClusterer::ToRows() {
     info.status = seg.decision.status;
     info.assignment = seg.assignment;
     info.confidence = seg.decision.confidence;
-    std::string js = "[";
-    for (size_t i = 0; i < seg.decision.candidates.size(); ++i) {
-      const auto& c = seg.decision.candidates[i];
-      if (i) js += ",";
-      js += "{\"speaker\":\"" + JsonEscape(c.speaker) + "\",\"llr\":" + JsonNum(c.llr) +
-            ",\"posterior\":" + JsonNum(c.posterior) + "}";
-    }
-    js += "]";
-    info.candidates_json = std::move(js);
+    info.candidates_json = CandidatesJson(seg.decision.candidates);
     if (seg.decision.status == "identified") {
       if (const oed::Profile* p = impl_->store().Find(neu)) info.name = p->name;
     }

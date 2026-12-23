@@ -3,14 +3,12 @@
  * @brief NumPy-equivalent pyannote segmentation-3.0 forward pass.
  */
 #include "sherpa_embed_asr/segmentation.hpp"
+#include "dense.hpp"
 #include "file_io.hpp"
-#include "path_util.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <fstream>
-#include <iterator>
 
 namespace sherpa_embed_asr {
 namespace {
@@ -37,7 +35,7 @@ struct Reader {
   uint64_t Varint() {
     uint64_t out = 0;
     int shift = 0;
-    while (p < end) {
+    while (p < end && shift < 64) { /* 10 bytes at most: a longer one is malformed */
       const uint8_t b = *p++;
       out |= static_cast<uint64_t>(b & 0x7F) << shift;
       if (b < 0x80) return out;
@@ -95,19 +93,20 @@ bool ParseTensor(const uint8_t* p, size_t n, std::string* name, Tensor* t) {
     } else if (num == 2) {
       dtype = static_cast<int32_t>(v);
     } else if (num == 4) {
+      if (wire != 2 && wire != 5) return; /* float_data: packed, or one float */
       const size_t cnt = wire == 2 ? len / 4 : 1;
       const size_t base = floats.size();
       floats.resize(base + cnt);
-      std::memcpy(floats.data() + base, q, cnt * 4);
-    } else if (num == 8) {
+      if (cnt) std::memcpy(floats.data() + base, q, cnt * 4);
+    } else if (num == 8 && wire == 2) {
       name->assign(reinterpret_cast<const char*>(q), len);
-    } else if (num == 9) {
+    } else if (num == 9 && wire == 2) {
       raw = q;
       raw_len = len;
     }
   });
   if (!ok || dtype != 1) return false;
-  if (raw) {
+  if (raw && raw_len >= 4) {
     t->data.resize(raw_len / 4);
     std::memcpy(t->data.data(), raw, (raw_len / 4) * 4);
   } else {
@@ -236,18 +235,22 @@ bool PyannoteSegmenter::Load(const std::string& model_path, std::string* error) 
     if (error) *error = model_path + ": not a pyannote segmentation-3.0 model";
     return false;
   }
+  auto unexpected = [&] {
+    if (error) *error = model_path + ": unexpected segmentation graph";
+    return false;
+  };
   sinc_ = sinc->data;
   for (int i = 0; i < 2; ++i) {
     const Tensor* w = find("sincnet.conv1d." + std::to_string(i + 1) + ".weight");
     const Tensor* b = find("sincnet.conv1d." + std::to_string(i + 1) + ".bias");
-    if (!w || !b) return false;
+    if (!w || !b) return unexpected();
     conv_w_[i] = w->data;
     conv_b_[i] = b->data;
   }
   for (int i = 0; i < 3; ++i) {
     const Tensor* w = find("sincnet.norm1d." + std::to_string(i) + ".weight");
     const Tensor* b = find("sincnet.norm1d." + std::to_string(i) + ".bias");
-    if (!w || !b) return false;
+    if (!w || !b) return unexpected();
     norm_w_[i] = w->data;
     norm_b_[i] = b->data;
   }
@@ -261,10 +264,11 @@ bool PyannoteSegmenter::Load(const std::string& model_path, std::string* error) 
   }
   std::sort(lstm.begin(), lstm.end());
   std::sort(mats.begin(), mats.end());
-  if (lstm.size() != 12 || mats.size() != 3 || cls_bias.empty()) {
-    if (error) *error = model_path + ": unexpected segmentation graph";
-    return false;
-  }
+  if (lstm.size() != 12 || mats.size() != 3 || cls_bias.empty()) return unexpected();
+  for (int l = 0; l < 4; ++l)
+    if (lstm[3 * l + 1].second->dims.size() != 3) return unexpected();
+  for (const auto& m : mats)
+    if (m.second->dims.size() != 2) return unexpected();
   for (int l = 0; l < 4; ++l) {
     lstm_[l].b = lstm[3 * l].second->data;      /* (2, 1024) */
     lstm_[l].w = lstm[3 * l + 1].second->data;  /* (2, 512, in) */
@@ -285,8 +289,26 @@ bool PyannoteSegmenter::Load(const std::string& model_path, std::string* error) 
     wav_w_ = scalars[0]->data[0];
     wav_b_ = scalars[1]->data[0];
   }
-  loaded_ = !lin_b_[0].empty() && !lin_b_[1].empty();
-  return loaded_;
+  /* every shape the forward pass indexes by (a damaged or other model would
+   * be read past its end) */
+  const auto is = [](const std::vector<float>& v, int64_t n) { return n > 0 && static_cast<int64_t>(v.size()) == n; };
+  bool ok = is(sinc_, 80 * 251) && is(conv_w_[0], 60 * 80 * 5) && is(conv_b_[0], 60) &&
+            is(conv_w_[1], 60 * 60 * 5) && is(conv_b_[1], 60);
+  for (int i = 0; i < 3; ++i) ok = ok && is(norm_w_[i], i ? 60 : 80) && is(norm_b_[i], i ? 60 : 80);
+  int64_t width = 60;
+  for (const Lstm& l : lstm_) {
+    ok = ok && l.in == width && is(l.b, 2 * 8 * kHidden) && is(l.w, 2 * 4 * kHidden * width) &&
+         is(l.r, 2 * 4 * kHidden * kHidden);
+    width = 2 * kHidden;
+  }
+  for (int i = 0; i < 2; ++i) {
+    ok = ok && lin_in_[i] == width && lin_out_[i] > 0 && is(lin_w_[i], width * lin_out_[i]) && is(lin_b_[i], lin_out_[i]);
+    width = lin_out_[i];
+  }
+  ok = ok && cls_in_ == width && is(cls_w_, width * 7) && is(cls_b_, 7);
+  if (!ok) return unexpected();
+  loaded_ = true;
+  return true;
 }
 
 std::vector<float> PyannoteSegmenter::LogProbs(const float* audio, int32_t n,
@@ -359,12 +381,11 @@ std::vector<float> PyannoteSegmenter::LogProbs(const float* audio, int32_t n,
     std::vector<float> o(static_cast<size_t>(steps) * lin_out_[i]);
     for (int32_t j = 0; j < steps; ++j) {
       const float* xi = seq.data() + static_cast<size_t>(j) * width;
-      for (int32_t q = 0; q < lin_out_[i]; ++q) {
-        float acc = lin_b_[i][q];
-        for (int32_t k = 0; k < lin_in_[i]; ++k) acc += xi[k] * lin_w_[i][static_cast<size_t>(k) * lin_out_[i] + q];
-        o[static_cast<size_t>(j) * lin_out_[i] + q] = acc >= 0.f ? acc : kLeaky * acc;
-      }
+      float* row = o.data() + static_cast<size_t>(j) * lin_out_[i];
+      std::copy(lin_b_[i].begin(), lin_b_[i].end(), row);
+      AddMatVec(lin_w_[i].data(), static_cast<size_t>(lin_out_[i]), xi, static_cast<size_t>(lin_in_[i]), row);
     }
+    Leaky(&o);
     seq.swap(o);
     width = lin_out_[i];
   }
@@ -372,13 +393,10 @@ std::vector<float> PyannoteSegmenter::LogProbs(const float* audio, int32_t n,
   for (int32_t j = 0; j < steps; ++j) {
     const float* xi = seq.data() + static_cast<size_t>(j) * width;
     float* row = lp.data() + static_cast<size_t>(j) * 7;
+    std::copy(cls_b_.begin(), cls_b_.end(), row);
+    AddMatVec(cls_w_.data(), 7, xi, static_cast<size_t>(cls_in_), row);
     float mx = -1e30f;
-    for (int32_t q = 0; q < 7; ++q) {
-      float acc = cls_b_[q];
-      for (int32_t k = 0; k < cls_in_; ++k) acc += xi[k] * cls_w_[static_cast<size_t>(k) * 7 + q];
-      row[q] = acc;
-      mx = std::max(mx, acc);
-    }
+    for (int32_t q = 0; q < 7; ++q) mx = std::max(mx, row[q]);
     double sum = 0.0;
     for (int32_t q = 0; q < 7; ++q) sum += std::exp(static_cast<double>(row[q] - mx));
     const float lse = static_cast<float>(std::log(sum));

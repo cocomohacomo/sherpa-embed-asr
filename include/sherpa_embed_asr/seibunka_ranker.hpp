@@ -27,10 +27,16 @@ class SeibunkaRanker {
 
  private:
   int32_t Id(char32_t c) const;
-  void Run(const std::vector<int32_t>& ids, int dir, std::vector<float>* out) const;
+  /* one GRU direction's hidden state and its scratch */
+  struct State {
+    explicit State(size_t H) : h(H, 0.f), gi(3 * H), gh(3 * H) {}
+    std::vector<float> h, gi, gh;
+  };
+  void Step(int32_t id, int dir, State* st) const;
 
   uint32_t v_ = 0, e_ = 0, h_ = 0, ctx_ = 0;
   std::vector<std::pair<char32_t, int32_t>> stoi_; /* sorted */
+  /* the weight matrices column-major (dense.hpp AddMatVec) */
   std::vector<float> emb_, w1_, b1_, w2_, b2_;
   std::vector<float> wih_[2], whh_[2], bih_[2], bhh_[2];
 };

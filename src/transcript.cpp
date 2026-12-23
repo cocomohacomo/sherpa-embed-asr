@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <string_view>
 
 namespace sherpa_embed_asr {
 namespace {
@@ -23,7 +24,7 @@ size_t PlainCount(const std::string& s) {
   for (size_t i = 0; i < s.size();) {
     const unsigned char c = static_cast<unsigned char>(s[i]);
     const size_t len = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : 4;
-    const std::string ch = s.substr(i, len);
+    const std::string_view ch = std::string_view(s).substr(i, len);
     if (ch != "\xe3\x80\x81" && ch != "\xe3\x80\x82" && ch != "\xef\xbc\x9f" && ch != "\xef\xbc\x81" &&
         ch != " ")
       ++n;

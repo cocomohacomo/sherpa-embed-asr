@@ -41,16 +41,16 @@ public sealed class AsrTextCore : IDisposable
         Read((buf, n) => NativeMethods.asr_text_choose(_handle, choiceId, choice, buf, n), "asr_text_choose");
 
     /// <summary>Every pending choice of the session.</summary>
-    public string Pending() => Read((buf, n) => NativeMethods.asr_text_pending(_handle, buf, n), "asr_text_pending");
+    public string Pending() => Read((buf, n) => NativeMethods.asr_text_pending(_handle, buf, n), "asr_text_pending", true);
 
     /// <summary>A final's current text; marked: pending points as [a/b/other].</summary>
     public string Final(long finalId, bool marked = false) =>
-        Read((buf, n) => NativeMethods.asr_text_final(_handle, finalId, marked ? 1 : 0, buf, n), "asr_text_final");
+        Read((buf, n) => NativeMethods.asr_text_final(_handle, finalId, marked ? 1 : 0, buf, n), "asr_text_final", true);
 
     /// <summary>Masked estimate: JSON [p, …] for the options (one per line) between left and right.</summary>
     public string MaskProbs(string left, IEnumerable<string> options, string right) =>
         Read((buf, n) => NativeMethods.asr_text_mask_probs(_handle, left, string.Join("\n", options), right, buf, n),
-            "asr_text_mask_probs");
+            "asr_text_mask_probs", true);
 
     /// <summary>New meeting: forget the window, the choices and the user's picks.</summary>
     public void Reset()
@@ -59,17 +59,29 @@ public sealed class AsrTextCore : IDisposable
         NativeMethods.asr_text_reset(_handle);
     }
 
-    // normalize / choose change the session: one call into a buffer that holds any result (64 KiB)
-    private string Read(Func<byte[], int, int> call, string name)
+    // normalize / choose change the session (repeatable false): one call only, into a buffer for
+    // any usual result. A longer one is an error, never a cut-off JSON; a plain query is asked again.
+    private string Read(Func<byte[], int, int> call, string name, bool repeatable = false)
     {
         ThrowIfDisposed();
         var buf = new byte[1 << 16];
-        var n = call(buf, buf.Length);
-        if (n < 0)
+        while (true)
         {
-            throw new InvalidOperationException($"{name} failed: {LastError}");
+            var n = call(buf, buf.Length);
+            if (n < 0)
+            {
+                throw new InvalidOperationException($"{name} failed: {LastError}");
+            }
+            if (n < buf.Length)
+            {
+                return Encoding.UTF8.GetString(buf, 0, n);
+            }
+            if (!repeatable)
+            {
+                throw new InvalidOperationException($"{name}: the result ({n} bytes) is longer than the buffer");
+            }
+            buf = new byte[n + 1];
         }
-        return Encoding.UTF8.GetString(buf, 0, Math.Min(n, buf.Length - 1));
     }
 
     private void ThrowIfDisposed()

@@ -309,6 +309,11 @@ class StreamingSession:
         with self._push_lock:
             self._buf.close()
         if self._thread is not None:
+            if threading.current_thread() is self._thread:
+                # from on_event on the worker (see stop()): it ends after this
+                # chunk and closes the buffer and the sinks itself
+                self._stop_in_worker = True
+                return
             self._thread.join()
             self._thread = None
         self._buf.cleanup()

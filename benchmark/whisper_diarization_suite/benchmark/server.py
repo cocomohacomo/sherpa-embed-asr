@@ -11,13 +11,13 @@ import json
 import logging
 import os
 import re
-import shutil
 import threading
+import uuid
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from whisper_diarization_suite.errors import SuiteError
@@ -214,6 +214,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             elif path == "/api/textproc":
                 self._json(host.set_text_options(body))
+                return
             elif path == "/api/der-profile":
                 self._json(host.set_der_profile(bool(body.get("on"))))
                 return
@@ -359,7 +360,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not payload:
             raise ValueError("音声が空です。")
         target = self.server.host.temp_dir / (
-            f"enroll-{threading.get_ident()}{_suffix(name)}"
+            f"enroll-{uuid.uuid4().hex}{_suffix(name)}"
         )
         target.write_bytes(payload)
         self._json(
@@ -371,62 +372,51 @@ class _Handler(BaseHTTPRequestHandler):
             )
         )
 
-    def _read_multipart_enroll(
-        self, length: int
-    ) -> tuple[str, bytes, dict[str, str]]:
-        """Parse one file part plus text fields from multipart/form-data."""
+    def _multipart(self, length: int) -> Iterator[tuple[str, str | None, bytes]]:
+        """The parts of a multipart/form-data body: (field, file name or None, bytes)."""
         raw = self.rfile.read(length)
         if len(raw) != length:
             raise ValueError("ファイルを最後まで受け取れませんでした。")
-        content_type = self.headers.get("Content-Type", "")
-        match = re.search(r'boundary=(?:"([^"]+)"|([^;\s]+))', content_type, re.I)
+        match = re.search(r'boundary=(?:"([^"]+)"|([^;\s]+))', self.headers.get("Content-Type", ""), re.I)
         if not match:
             raise ValueError("multipart の boundary がありません。")
-        boundary = (match.group(1) or match.group(2)).encode("ascii", "ignore")
-        delim = b"--" + boundary
-        fields: dict[str, str] = {}
-        filename = "enroll.wav"
-        payload = b""
+        delim = b"--" + (match.group(1) or match.group(2)).encode("ascii", "ignore")
         for part in raw.split(delim):
             if not part or part.startswith(b"--"):
                 continue
-            if part.startswith(b"\r\n"):
-                part = part[2:]
-            elif part.startswith(b"\n"):
-                part = part[1:]
-            if part.endswith(b"\r\n"):
-                part = part[:-2]
-            elif part.endswith(b"\n"):
-                part = part[:-1]
+            for eol in (b"\r\n", b"\n"):
+                if part.startswith(eol):
+                    part = part[len(eol):]
+                    break
+            for eol in (b"\r\n", b"\n"):
+                if part.endswith(eol):
+                    part = part[: -len(eol)]
+                    break
             header_blob, sep, body = part.partition(b"\r\n\r\n")
             if not sep:
                 header_blob, sep, body = part.partition(b"\n\n")
             if not sep:
                 continue
             headers = header_blob.decode("utf-8", "replace")
-            name_m = re.search(r'name="([^"]+)"', headers, re.I)
-            field = name_m.group(1) if name_m else ""
-            if "filename=" in headers.lower():
-                fname_m = re.search(
-                    r'filename\*=(?:UTF-8\'\')?([^;\r\n]+)|filename="([^"]*)"|filename=([^;\r\n]+)',
-                    headers,
-                    re.I,
-                )
-                if fname_m:
-                    filename = unquote(
-                        (
-                            fname_m.group(1)
-                            or fname_m.group(2)
-                            or fname_m.group(3)
-                            or "enroll.wav"
-                        ).strip()
-                    ) or "enroll.wav"
-                payload = body
+            field = re.search(r'(?<![\w*])name="([^"]+)"', headers, re.I)
+            filename = None
+            if "filename=" in headers.lower() or "filename*=" in headers.lower():
+                m = re.search(r'filename\*=(?:UTF-8\'\')?([^;\r\n]+)|filename="([^"]*)"|filename=([^;\r\n]+)', headers, re.I)
+                filename = unquote((m.group(1) or m.group(2) or m.group(3) or "").strip()) if m else ""
+            yield (field.group(1) if field else ""), filename, body
+
+    def _read_multipart_enroll(self, length: int) -> tuple[str, bytes, dict[str, str]]:
+        """One file part plus text fields."""
+        fields: dict[str, str] = {}
+        name, payload = "enroll.wav", b""
+        for field, filename, body in self._multipart(length):
+            if filename is not None:
+                name, payload = filename or name, body
             elif field:
                 fields[field] = body.decode("utf-8", "replace").strip()
         if not payload:
             raise ValueError("multipart にファイルがありません。")
-        return filename, payload, fields
+        return name, payload, fields
 
     def _upload(self) -> None:
         """Accept raw octet-stream (UI) or multipart/form-data (curl -F)."""
@@ -454,53 +444,19 @@ class _Handler(BaseHTTPRequestHandler):
         if not payload:
             self._error(HTTPStatus.BAD_REQUEST, "ファイルが空です。")
             return
-        target = self.server.host.temp_dir / f"upload-{threading.get_ident()}{_suffix(name)}"
+        # not the thread id: it is reused once a request's thread ended, and a
+        # second upload then wrote over (and, refused as busy, deleted) the file
+        # being transcribed
+        target = self.server.host.temp_dir / f"upload-{uuid.uuid4().hex}{_suffix(name)}"
         target.write_bytes(payload)
         self.server.host.start_file(target, Path(name).name)  # 失敗すれば一時ファイルは消える
         self._json({"ok": True}, HTTPStatus.ACCEPTED)
 
     def _read_multipart_file(self, length: int) -> tuple[str, bytes]:
-        """Parse one file part from multipart/form-data."""
-        raw = self.rfile.read(length)
-        if len(raw) != length:
-            raise ValueError("ファイルを最後まで受け取れませんでした。")
-        content_type = self.headers.get("Content-Type", "")
-        match = re.search(r'boundary=(?:"([^"]+)"|([^;\s]+))', content_type, re.I)
-        if not match:
-            raise ValueError("multipart の boundary がありません。")
-        boundary = (match.group(1) or match.group(2)).encode("ascii", "ignore")
-        delim = b"--" + boundary
-        for part in raw.split(delim):
-            if not part or part.startswith(b"--"):
-                continue
-            if part.startswith(b"\r\n"):
-                part = part[2:]
-            elif part.startswith(b"\n"):
-                part = part[1:]
-            if part.endswith(b"\r\n"):
-                part = part[:-2]
-            elif part.endswith(b"\n"):
-                part = part[:-1]
-            header_blob, sep, body = part.partition(b"\r\n\r\n")
-            if not sep:
-                header_blob, sep, body = part.partition(b"\n\n")
-            if not sep:
-                continue
-            headers = header_blob.decode("utf-8", "replace")
-            if "filename=" not in headers.lower():
-                continue
-            fname_m = re.search(
-                r'filename\*=(?:UTF-8\'\')?([^;\r\n]+)|filename="([^"]*)"|filename=([^;\r\n]+)',
-                headers,
-                re.I,
-            )
-            if not fname_m:
-                name = "audio"
-            else:
-                name = unquote(
-                    (fname_m.group(1) or fname_m.group(2) or fname_m.group(3) or "audio").strip()
-                )
-            return name or "audio", body
+        """The first file part."""
+        for _field, filename, body in self._multipart(length):
+            if filename is not None:
+                return filename or "audio", body
         raise ValueError("multipart にファイルがありません。")
 
     def _discard(self, length: int) -> None:
@@ -518,10 +474,17 @@ class _Handler(BaseHTTPRequestHandler):
             return
         path = Path(files[name])
         kind = "audio/wav" if path.suffix == ".wav" else "application/x-ndjson"
-        self.send_response(HTTPStatus.OK)
-        self._headers(kind, path.stat().st_size, attachment=path.name)
         with path.open("rb") as handle:
-            shutil.copyfileobj(handle, self.wfile, _CHUNK)
+            left = os.fstat(handle.fileno()).st_size
+            self.send_response(HTTPStatus.OK)
+            self._headers(kind, left, attachment=path.name)
+            while left > 0:  # a file still being recorded grows: no more than announced
+                chunk = handle.read(min(_CHUNK, left))
+                if not chunk:
+                    self.close_connection = True  # cut short: the client must not wait for the rest
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
 
     def _read_json(self, limit: int = 64 * 1024) -> dict[str, Any]:
         length = _int(self.headers.get("Content-Length", "0"))
