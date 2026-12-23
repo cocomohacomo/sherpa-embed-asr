@@ -1,5 +1,5 @@
 // 強制終了と復旧 (R-02・R-03・K-01・K-02・K-04・K-05・K-08)、終了確認の残り (WIN-DEVICE-04)
-import { A, META, DATA, WD, attach, basename, btn, check, click, close, editSeg, ev, exited, existsSync, finish, has, hasnt, importWav, join, kill, launch, logLines, mem, notice, notices, opened, path, play, readDoc, ready, recognize, record, recoveries, res, saveState, saved, say, seen, segs, shot, sleep, stateIs, step, stopPlay, text, until, walk, windows, wmClose, asrRunning } from "./v7lib.mjs";
+import { A, META, DATA, WD, attach, basename, btn, check, click, close, editSeg, ev, exited, existsSync, finish, has, hasnt, importWav, join, kill, launch, logLines, mem, notice, notices, opened, path, play, readDoc, ready, recognize, record, recoveries, recovery, res, saveState, saved, say, seen, segs, shot, sleep, stateIs, step, stopPlay, text, until, walk, windows, wmClose, asrRunning } from "./v7lib.mjs";
 const W = (n) => join(WD, n), CONV = join(A, "conv.wav"), QUIET = join(A, "quiet.wav"), norm = (t) => (t ?? "").replace(/\s+/g, "");
 const locks = () => walk(WD).filter((f) => f.endsWith(".lock")).map((f) => basename(f));
 const dialog = () => ev("[...document.querySelectorAll('[role=dialog],[role=alertdialog]')].map(e=>e.innerText.replace(/\\n+/g,' | ')).pop()??null");
@@ -19,19 +19,19 @@ for (const [k, wait] of [["R03a", 0], ["R03b", 1], ["R03c", 2]]) await step(k, a
 
 // 編集の復旧: 戻す途中の強制終了、占有印、削除
 await step("K", async (r) => {
-  const doc = W("k.vdoc"); await launch(); await importWav(CONV, doc); r.recognizeSec = await recognize(600000); await saved(); const base = readDoc(doc);
+  const mine = "\\k.vdoc", has1 = (l) => l.some((x) => x.includes(mine)); const doc = W("k.vdoc"); await launch(); await importWav(CONV, doc); r.recognizeSec = await recognize(600000); await saved(); const base = readDoc(doc);
   await editSeg(0, "【編集一】"); await saved(); await kill(); // K-04: 保存直後
   const d4 = readDoc(doc); r.k04 = { text0: d4.segs[0].text }; r.lock = locks(); check({ "K-04 保存した内容が残る": d4.segs[0].text.endsWith("【編集一】") && d4.segs.length === base.segs.length, "K-08 占有印が残る状態を作れた": r.lock.length > 0 });
   await launch(doc); await opened(doc); r.k08 = { screen: (await text()).slice(0, 500), save: await saveState() }; check({ "K-08 そのまま編集で開ける": !(await seen("読み取り専用")) && (await segs())[0].text.includes("【編集一】") });
   await editSeg(1, "【編集二】"); await sleep(12000); await kill(); // K-01
-  await launch(); await sleep(2500); r.list1 = await recoveries(); await shot("k-list"); check({ "K-01 一覧に出る": r.list1.length > 0 });
-  const t = await click("編集を戻す"); r.k02KillMs = (await kill()) - t; // K-02: 戻す途中
-  await launch(); await sleep(2500); r.list2 = await recoveries(); check({ "K-02 もう一度出る": r.list2.length > 0 });
-  await click("編集を戻す"); await until(async () => (await segs()).length > 0, 60000, "戻した本文"); await sleep(1000); const s = await segs(); r.back = { n: s.length, s1: s[1]?.text, save: await saveState() }; await shot("k-restored");
+  await launch(); await sleep(2500); r.list1 = await recoveries(); await shot("k-list"); check({ "K-01 一覧に出る": has1(r.list1) });
+  const t = await recovery(mine, "編集を戻す"); r.k02KillMs = (await kill()) - t; // K-02: 戻す途中
+  await launch(); await sleep(2500); r.list2 = await recoveries(); check({ "K-02 もう一度出る": has1(r.list2) });
+  await recovery(mine, "編集を戻す"); await until(async () => (await segs()).length > 0, 60000, "戻した本文"); await sleep(1000); const s = await segs(); r.back = { n: s.length, s1: s[1]?.text, save: await saveState() }; await shot("k-restored");
   check({ "K-02 やり直して編集が戻る": s[1]?.text.includes("【編集二】") && s.length === base.segs.length, "K-02 未保存になる": r.back.save === "未保存" });
-  await kill(); await launch(); await sleep(2500); r.list3 = await recoveries(); check({ "K-05 前提: 一覧に出る": r.list3.length > 0 });
-  for (let i = 0; i < r.list3.length; i++) { await click("削除"); await has("元に戻せません", 8000); await click("削除する"); await sleep(1200); }
-  r.after = await recoveries(); await kill(); await launch(); await sleep(3000); r.list4 = await recoveries(); check({ "K-05 削除後は出ない": r.after.length === 0 && r.list4.length === 0 });
+  await kill(); await launch(); await sleep(2500); r.list3 = await recoveries(); check({ "K-05 前提: 一覧に出る": has1(r.list3) });
+  await recovery(mine, "削除"); await has("元に戻せません", 8000); await click("削除する"); await sleep(1200);
+  r.after = await recoveries(); await kill(); await launch(); await sleep(3000); r.list4 = await recoveries(); check({ "K-05 削除後は出ない": !has1(r.after) && !has1(r.list4) && r.after.length === r.list3.length - 1 });
   const d = readDoc(doc); check({ "K-05 文書は変わらない": d.segs[1].text === base.segs[1].text && d.segs[0].text.endsWith("【編集一】") });
 });
 

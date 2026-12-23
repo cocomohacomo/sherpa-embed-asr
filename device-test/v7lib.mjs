@@ -127,6 +127,8 @@ export async function record() { // ホームから PC の音で録音を始め�
   await click("録音を開始"); await until(() => btn("録音を止める"), 30000, "録音の開始", 50); return Date.now();
 }
 export const recoveries = () => ev(`[...document.querySelectorAll('section[aria-label="残った録音と編集"] li')].map(e=>e.innerText.trim().replace(/\\s+/g,' '))`);
+// 残った録音・編集の一覧のうち、名前が一致する1件だけを押す (前の試験の残りには触れない)
+export const recovery = (name, label) => jsel(`[...document.querySelectorAll('section[aria-label="残った録音と編集"] li')].filter(e=>e.innerText.includes(${S(name)})).flatMap(e=>[...e.querySelectorAll('button')]).find(b=>b.innerText.trim()===${S(label)})`);
 export async function editSeg(i, add) { await jsel(`document.querySelectorAll('[data-segment]')[${i}]`); await key("End"); await type(add); await key("Enter"); await until(async () => (await segs())[i]?.text.includes(add), 10000, "編集の反映"); }
 export const logLines = () => { const f = join(DATA, "logs", "desktop-asr.log"); return existsSync(f) ? readFileSync(f, "utf8").split(/\r?\n/).filter(Boolean) : []; };
 export { walk, statSync, existsSync, join, basename };
