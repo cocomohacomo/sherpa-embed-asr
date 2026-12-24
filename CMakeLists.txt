@@ -124,6 +124,7 @@ add_library(sherpa_embed_asr_core OBJECT
   src/punct_loglinear.cpp
   src/transcript.cpp
   src/install_root.cpp
+  src/sherpa_runtime.cpp
   src/settings_pack.cpp
   src/settings_apply.cpp
   src/archive.cpp
@@ -221,7 +222,10 @@ if(SHERPA_EMBED_ASR_WITH_TRUNK AND SHERPA_EMBED_ASR_HAS_SHERPA)
     PATHS ${_ort_lib_dirs}
     NO_DEFAULT_PATH
     NO_CMAKE_FIND_ROOT_PATH)
-  if(SHERPA_EMBED_ASR_ONNXRUNTIME_LIB AND
+  if(WIN32)
+    set(SHERPA_EMBED_ASR_ONNXRUNTIME_LIB "") # taken from the loaded DLL (src/sherpa_runtime.cpp)
+  endif()
+  if((WIN32 OR SHERPA_EMBED_ASR_ONNXRUNTIME_LIB) AND
      EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ort_c_api/include/onnxruntime_c_api.h")
     include(FetchContent)
     set(KALDI_NATIVE_FBANK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -246,7 +250,7 @@ if(SHERPA_EMBED_ASR_WITH_TRUNK AND SHERPA_EMBED_ASR_HAS_SHERPA)
       "${kaldi_native_fbank_SOURCE_DIR}")
     list(APPEND SEA_LINK_DEPS kaldi-native-fbank-core ${SHERPA_EMBED_ASR_ONNXRUNTIME_LIB})
     set(SHERPA_EMBED_ASR_HAS_TRUNK 1)
-    message(STATUS "CAM++ trunk embedder: ON (ORT ${SHERPA_EMBED_ASR_ONNXRUNTIME_LIB})")
+    message(STATUS "CAM++ trunk embedder: ON ${SHERPA_EMBED_ASR_ONNXRUNTIME_LIB}")
   else()
     message(STATUS "CAM++ trunk embedder: OFF (need onnxruntime next to sherpa + vendored headers)")
   endif()
@@ -284,7 +288,7 @@ endif()
 # Internal functions are not exported from the DLL: compile them in.
 add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/asr_model.cpp src/term_learner.cpp src/punct_tidy.cpp src/homophone.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
   src/secure_store.cpp src/voiceprint_db.cpp src/secure_blob.cpp src/file_io.cpp src/user_dir.cpp src/aux_iva.cpp src/fft.cpp src/archive.cpp src/settings_apply.cpp src/session_audio.cpp src/speaker_book.cpp src/transcript.cpp third_party/oed/src/store.cpp
-  src/segmentation.cpp src/config.cpp src/campplus_trunk.cpp src/diarization.cpp src/diarization_relabel.cpp src/diarization_segment.cpp src/diarization_state.cpp src/diarization_turncut.cpp)
+  src/segmentation.cpp src/config.cpp src/campplus_trunk.cpp src/diarization.cpp src/diarization_relabel.cpp src/diarization_segment.cpp src/diarization_state.cpp src/diarization_turncut.cpp src/sherpa_runtime.cpp)
 target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include third_party/oed/include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if(OpenSSL_FOUND)
   target_link_libraries(sherpa_embed_asr_unit_tests PRIVATE OpenSSL::Crypto)
@@ -300,7 +304,7 @@ target_include_directories(sherpa_embed_asr_mutation_tests PRIVATE src include t
 target_link_libraries(sherpa_embed_asr_mutation_tests PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
 target_compile_definitions(sherpa_embed_asr_mutation_tests PRIVATE SHERPA_EMBED_ASR_BUILD)
 if(WIN32)
-  target_link_libraries(sherpa_embed_asr_mutation_tests PRIVATE bcrypt crypt32 mfplat mfreadwrite mfuuid ole32)
+  target_link_libraries(sherpa_embed_asr_mutation_tests PRIVATE bcrypt crypt32 mfplat mfreadwrite mfuuid ole32 version delayimp)
 endif()
 add_test(NAME mutation_tests COMMAND sherpa_embed_asr_mutation_tests)
 # The engine loads the full and the pruned kana-kanji table identically (pack_distro, docs/DOWNSIZING.md §6).
@@ -353,12 +357,16 @@ endif()
 if(WIN32)
   target_link_libraries(sherpa_embed_asr PRIVATE bcrypt crypt32)  # bcrypt/crypt32: encrypted voiceprint store (CNG AES-GCM + DPAPI)
   # Media Foundation: M4A / AAC / WMA file input (asr_audio_decode_file)
-  target_link_libraries(sherpa_embed_asr PRIVATE mfplat mfreadwrite mfuuid ole32)
+  target_link_libraries(sherpa_embed_asr PRIVATE mfplat mfreadwrite mfuuid ole32 version)
   if(MSVC)
     # Windows N / Server have no Media Foundation: only such a file fails there (audio_decode.cpp
     # looks for the DLLs first), not the whole library.
     target_link_libraries(sherpa_embed_asr PRIVATE delayimp)
     target_link_options(sherpa_embed_asr PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
+    if(SHERPA_EMBED_ASR_HAS_SHERPA)
+      # the one next to this library, not what PATH / System32 has (src/sherpa_runtime.hpp)
+      target_link_options(sherpa_embed_asr PRIVATE /DELAYLOAD:sherpa-onnx-c-api.dll)
+    endif()
   endif()
   if(MINGW)
     # Append after objects so -Bstatic wins over the earlier -Bdynamic from

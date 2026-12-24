@@ -3,6 +3,7 @@
  * @brief CAM++ trunk/head embedder: knf fbank + sherpa's ORT.
  */
 #include "sherpa_embed_asr/campplus_trunk.hpp"
+#include "sherpa_runtime.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -41,15 +42,6 @@ namespace {
 }
 
 #if SHERPA_EMBED_ASR_HAS_TRUNK
-
-const OrtApi* OrtApiOrNull() {
-  const OrtApiBase* base = OrtGetApiBase();
-  if (!base || !base->GetApi) return nullptr;
-  // Windows product DLL is ORT 1.24 (API 24). Ask for 24 first so GetApi
-  // does not log "requested API version [28]" when headers are newer.
-  if (const OrtApi* api = base->GetApi(24)) return api;
-  return base->GetApi(ORT_API_VERSION);
-}
 
 std::string OrtErr(const OrtApi* api, OrtStatus* st) {
   if (!st) return {};
@@ -311,9 +303,9 @@ bool CampplusTrunkEmbedder::Load(const CampplusTrunkOptions& opt,
   if (err) *err = "trunk embedder not built (SHERPA_EMBED_ASR_HAS_TRUNK=0)";
   return false;
 #else
-  const OrtApi* api = OrtApiOrNull();
+  const OrtApi* api = SherpaOrtApi();
   if (!api) {
-    if (err) *err = "OrtGetApiBase failed";
+    if (err) *err = "no usable onnxruntime (1.17 or later) next to sherpa-onnx";
     return false;
   }
   impl_ = std::make_unique<Impl>();
@@ -556,7 +548,7 @@ std::vector<std::vector<float>> CampplusTrunkEmbedder::EmbedWindows(
 
 bool OptimizeOnnxModel(const std::string& src, const std::string& dst, std::string* err) {
 #if SHERPA_EMBED_ASR_HAS_TRUNK
-  const OrtApi* api = OrtApiOrNull();
+  const OrtApi* api = SherpaOrtApi();
   if (!api) {
     if (err) *err = "onnxruntime not available";
     return false;

@@ -66,6 +66,7 @@ def main() -> int:
     print("the DLL needs:", ", ".join(sorted(needs)), flush=True)
     assert not {n for n in needs if n.startswith("mf")}, "Media Foundation must be delay-loaded (Windows N)"
     run([root / "bin/asr_bundle_check.exe"], env, win)
+    run([sys.executable, "-c", ENGINE], {**env, "PATH": f"{root / 'bin'};{env['PATH']}"}, win)
     if a.m4a:
         run([sys.executable, "-c", DECODE, dll, a.m4a.resolve()], env, win)
     wav = root / "testdata/fixtures/ja_synth_5s.wav"
@@ -113,6 +114,26 @@ fmt, err = ctypes.create_string_buffer(16), ctypes.create_string_buffer(256)
 rc = L.asr_audio_decode_file(sys.argv[2].encode(), ctypes.byref(x), ctypes.byref(n), ctypes.byref(ch), ctypes.byref(sr), fmt, 16, err, 256)
 print("m4a:", rc, fmt.value, n.value, ch.value, sr.value, err.value)
 sys.exit(0 if rc == 0 and n.value > sr.value else 1)
+"""
+
+
+# as a host that has only bin\\ on PATH: System32's onnxruntime.dll must not win, and
+# the speaker model must load
+ENGINE = """
+import ctypes, sys
+L = ctypes.CDLL("sherpa_embed_asr.dll", winmode=0)
+L.asr_engine_create_ex.restype = ctypes.c_void_p
+for f in (L.asr_engine_is_ready, L.asr_engine_last_error, L.asr_engine_init_warnings, L.asr_engine_destroy):
+    f.argtypes = [ctypes.c_void_p]
+L.asr_engine_last_error.restype = ctypes.c_char_p
+L.asr_engine_init_warnings.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
+e = L.asr_engine_create_ex(None, b"config=configs/asr_diarization.json")
+w = ctypes.create_string_buffer(4096)
+L.asr_engine_init_warnings(e, w, 4096)
+print("engine through PATH: ready", L.asr_engine_is_ready(e), L.asr_engine_last_error(e), "warnings", w.value)
+ok = L.asr_engine_is_ready(e) and b"missing" not in w.value and b"failed" not in w.value
+L.asr_engine_destroy(e)
+sys.exit(0 if ok else 1)
 """
 
 

@@ -8,6 +8,7 @@
  */
 #include "diarization_internal.hpp"
 #include "path_util.hpp"
+#include "sherpa_runtime.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -62,6 +63,10 @@ bool OnlineSpeakerClusterer::UseTrunk() const {
 }
 
 bool OnlineSpeakerClusterer::LoadModels(std::string* warning) {
+  if (std::string why; !PrepareSherpaRuntime(&why)) {
+    if (warning) *warning += "sherpa_runtime: " + why + "; ";
+    return false;
+  }
   bool ok = true;
   std::string backend = opt_.embed_backend;
   for (char& ch : backend)

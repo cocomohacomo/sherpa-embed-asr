@@ -125,7 +125,11 @@ const std::vector<std::string>& BundleRequiredFiles() {
       "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/joiner-epoch-99-avg-1.int8.onnx",
       "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt",
       /* speaker embedding: the split CAM++ (product default) or the whole model */
+#if SHERPA_EMBED_ASR_HAS_TRUNK
       "models/campplus_split/campplus_trunk.onnx|models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+#else /* this build cannot run the split model */
+      "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+#endif
       "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
   };
   return k;
