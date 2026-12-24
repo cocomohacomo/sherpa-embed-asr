@@ -8,7 +8,9 @@ if (-not (Test-Path (Join-Path $Root "CMakeLists.txt"))) {
 }
 $Models = Join-Path $Root "models"
 New-Item -ItemType Directory -Force -Path $Models | Out-Null
-Set-Location $Models
+# The caller's folder comes back at the end, also after an error.
+Push-Location $Models
+trap { Pop-Location; break }
 
 $VadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.int8.onnx"
 $AsrUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01.tar.bz2"
@@ -152,3 +154,4 @@ if ($FetchSeg) {
 
 Write-Host "Models ready under $Models"
 Get-ChildItem $Models
+Pop-Location
