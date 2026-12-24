@@ -307,6 +307,110 @@ class MultichannelTests(unittest.TestCase):
         self.assertTrue({e.get("speaker") for e in _finals(events)} <= {"ch_0", "ch_1"})
         self.assertTrue(_finals(events))
 
+    def test_input_mode_changes_between_streams(self) -> None:
+        from sherpa_embed_asr.errors import NativeError
+
+        x = np.stack([self.ch0, self.ch1], axis=1)
+
+        def stream(eng, events: list) -> list[dict]:
+            events.clear()
+            for i in range(0, x.shape[0], 1600):
+                eng.push_pcm_channels(x[i: i + 1600])
+            eng.flush()
+            return _finals(events)
+
+        events: list = []
+        eng = _engine(events, "input_mode=mix")
+        try:
+            self.assertTrue(all(not e.get("speaker") for e in stream(eng, events)))
+            eng.set_input_mode("separate")
+            got = stream(eng, events)
+            self.assertEqual({e["speaker"] for e in got}, {"ch_0", "ch_1"})
+            self.assertEqual(eng.input_status()["mode"], "separate")
+            with self.assertRaises(NativeError) as ctx:
+                eng.set_input_mode("stereo")
+            self.assertEqual(ctx.exception.code_name, "ASR_ERR_INVALID_ARGUMENT")
+            eng.push_pcm_channels(x[:16000])
+            with self.assertRaises(NativeError) as ctx:  # the open stream keeps its mode
+                eng.set_input_mode("mix")
+            self.assertEqual(ctx.exception.code_name, "ASR_ERR_BUSY")
+            eng.set_input_mode("separate")  # no change: fine
+            eng.reset()
+            eng.set_input_mode("auto")
+            eng.push_pcm_channels(x[:1600])  # held until auto decides
+            with self.assertRaises(NativeError):
+                eng.set_input_mode("mix")
+            eng.reset()
+            eng.set_input_mode("mix")
+            self.assertTrue(all(e["channel"] == 0 for e in stream(eng, events)))
+        finally:
+            eng.close()
+        fresh: list = []
+        eng = _engine(fresh, "input_mode=separate")
+        try:
+            self.assertEqual([(e["channel"], e["text"]) for e in stream(eng, fresh)],
+                             [(e["channel"], e["text"]) for e in got])
+        finally:
+            eng.close()
+
+    def test_relabel_changed_only_sends_the_same_speakers_once(self) -> None:
+        """relabel_changed_only=1: applied in order, the shorter batches end at
+        the speakers of the full ones, and an unchanged piece is not sent again."""
+        from sherpa_embed_asr.audio_io import read_wav
+
+        pause = np.zeros(8000, np.float32)
+        x = np.concatenate([p for k in (1, 2, 3, 4, 5, 1, 3) for p in (read_wav(WAVS / f"{k}.wav")[0], pause)])
+
+        def run(options: str) -> tuple[dict, list, object, list]:
+            events: list = []
+            eng = _engine(events, options, "configs/asr_diarization.json")
+            self.addCleanup(eng.close)
+            for i in range(0, x.size, 1600):
+                eng.push_pcm(x[i: i + 1600])
+            eng.flush()
+            batches = [e["segments"] for e in events if e["type"] == "speaker_relabel"]
+            return {(s["t0"], s["t1"]): s["to"] for b in batches for s in b}, batches, eng, events
+
+        full, every, _, _ = run("")
+        told, changed, eng, events = run("relabel_changed_only=1")
+        live = {(s["t0"], s["t1"]): s["from"] for b in every for s in b}
+        self.assertTrue(full)
+        self.assertEqual({**live, **told}, full)
+        self.assertLess(sum(map(len, changed)), sum(map(len, every)))
+        self.assertEqual(eng.relabel_speakers(), [])  # nothing new
+        # a rename changes only names: they go out, once
+        who = next(iter(full.values()))
+        for sent in (True, False):
+            events.clear()
+            eng.rename_speaker(who, "田中")
+            named = [s for e in events if e["type"] == "speaker_relabel" for s in e["segments"] if s["to"] == who]
+            self.assertEqual(bool(named), sent)
+            self.assertTrue(all(s["name"] == "田中" for s in named))
+
+    def test_text_events_carry_the_finals_channel(self) -> None:
+        from sherpa_embed_asr.native_engine import NativeStreamingAsr
+        from sherpa_embed_asr.pipeline import AsrHarnessConfig
+
+        cfg = AsrHarnessConfig.from_json(REPO / "configs/asr_default.json").resolve(REPO)
+        cfg.emit_partials = False
+        events: list = []
+        eng = NativeStreamingAsr(cfg, on_event=events.append, native_options="input_mode=separate")
+        eng.init()
+        try:
+            x = np.stack([self.ch0, self.ch1], axis=1)
+            for i in range(0, x.shape[0], 1600):
+                eng.push_pcm_channels(x[i: i + 1600])
+            eng.flush()
+        finally:
+            eng.close()
+        texts = [e for e in events if e["type"] in ("normalized", "correction")]
+        if not texts:
+            self.skipTest("the text stages are off (no table)")
+        channel = {(e["channel"], round(e["t0_unix"], 3)) for e in _finals(events)}
+        self.assertEqual({e["channel"] for e in texts}, {0, 1})
+        for e in texts:
+            self.assertIn((e["channel"], round(e["t0_unix"], 3)), channel)
+
 
 if __name__ == "__main__":
     unittest.main()

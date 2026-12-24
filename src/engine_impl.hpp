@@ -267,6 +267,8 @@ struct Engine::Impl {
   int32_t input_channels = 1;
   const char* input_mode_used = "";
   double input_level_diff_db = 0.0, input_coherence = 0.0, input_lag_ms = 0.0;
+  /* relabel_changed_only: the speaker and name last sent for a piece (WorkLock) */
+  std::map<SpeakerBook::Key, std::pair<std::string, std::string>> relabel_told;
   ChannelSpeakerBook channel_speakers; /* input_mode=separate speakers (WorkLock) */
   CrosstalkCanceller xtc;           /* separate + channel_xtc */
   /* input_mode=array: two microphones a few cm apart -> online AuxIVA ->

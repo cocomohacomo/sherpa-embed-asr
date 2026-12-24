@@ -242,6 +242,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   tseg.overlapped = !ov_t.empty();
   tseg.backchannel = bc;
   tseg.lost_head_sec = lost_head;
+  tseg.channel = ev.channel;
   transcript_.AddFinal(std::move(tseg));
   if (ChannelSpeakerJob() && !spk.empty())
     impl_->channel_speakers.AddFinal(spk, job_.offset + speech_t0, job_.offset + speech_t1);
@@ -273,6 +274,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     job.t1_unix = ev.t1_unix;
     job.session_t0 = job_.offset + speech_t0;
     job.session_t1 = job_.offset + speech_t1;
+    job.channel = ev.channel;
     correction_job = std::move(job);
   }
   if (llm) {

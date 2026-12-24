@@ -151,7 +151,8 @@ struct EngineOptionsNative {
   bool audio_asr_filter{};         /* split mode: false = ASR / diarization get the raw input */       /* extra high-pass on the VAD feed (split mode) */
   /* multichannel input (docs/MULTICHANNEL_PLAN.md): "mix" (sum to one
    * channel, today's path) | "separate" (one microphone per speaker) |
-   * "auto" (decided on the first ~3 s of speech; unsure = mix) */
+   * "auto" (decided on the first ~3 s of speech; unsure = mix). May change
+   * between streams (SetRuntimeOptions, under audio_stats_mu) */
   std::string input_mode{};
   double channel_gate_db{};    /* own voice: this far above the leak expected from the others */
   double channel_hold_sec{};   /* gate held open after the own voice */
@@ -215,6 +216,9 @@ struct EngineOptionsNative {
   /* symbols kept around the model + TidyMarks (docs/POSTPROCESS.md); off = the model's text as is */
   bool punct_tidy{};
   bool relabel_on_flush{};
+  /* RELABEL events only for pieces whose speaker (or its name) is not what
+   * the host was last told; false: every piece of the session each time */
+  bool relabel_changed_only{};
   /* same-reading spellings the 正文化 stage is not sure of: pending choices
    * for the user, re-estimated after every pick (docs/HOMOPHONE.md) */
   bool homophone_choices{};

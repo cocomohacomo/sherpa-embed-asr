@@ -38,7 +38,9 @@ jobs:
           - {flavor: lib, sherpa: sherpa-onnx-v2.0.1-win-x64-shared-MD-Release-no-tts, folder: "配布 テスト"}
           - {flavor: python, sherpa: sherpa-onnx-v2.0.1-win-x64-shared-MD-Release-no-tts, folder: "配布 テスト"}
           - {flavor: bench, sherpa: sherpa-onnx-v2.0.1-win-x64-shared-MD-Release-no-tts, folder: "配布 テスト"}
-          # sherpa-onnx 1.x opens ANSI paths only: a name this runner's code page (1252) has,
+          # the build VDoc Studio bundles
+          - {flavor: lib, sherpa: sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-no-tts, folder: "配布 テスト"}
+          # sherpa-onnx before 1.13.4 opens ANSI paths only: a name this runner's code page (1252) has,
           # as cp932 has Japanese
           - {flavor: lib, sherpa: sherpa-onnx-v1.12.23-win-x64-shared-no-tts, folder: "Téléchargé test"}
     env:
