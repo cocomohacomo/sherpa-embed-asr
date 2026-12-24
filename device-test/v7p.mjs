@@ -25,7 +25,7 @@ await step("MOVE", async (r) => { // フォルダーごと別の場所 (日本�
 });
 if (process.argv[4] === "MOVED") await step("MOVED", async (r) => {
   const old = join(R, "work", TAG.replace(/-moved$/, ""), "home.vdoc"), doc = W("移した先.vdoc"); r.exe = EXE; await launch(); await sleep(1500); r.recent = await seen("home.vdoc"); r.minutes = await minutes(); await home(); check({ "最近開いた文書が引き継がれる": r.recent, "設定が引き継がれる": r.minutes === "20" });
-  await importWav(CONV, doc); r.sec = await recognize(600000); await saved(); r.n = readDoc(doc).segs.length; r.before = readDoc(old).segs.length; check({ "移した先で文字起こしできる": r.n > 0 && Math.abs(r.n - r.before) <= 1 }); r.data = walk(DATA).length;
+  await importWav(CONV, doc); r.sec = await recognize(600000); await saved(); { const d = readDoc(doc); r.n = d.segs.length; r.speakers = new Set(d.segs.map((x) => x.speaker).filter(Boolean)).size; check({ "話者も分かれる": r.speakers >= 2 }); } r.before = readDoc(old).segs.length; check({ "移した先で文字起こしできる": r.n > 0 && Math.abs(r.n - r.before) <= 1 }); r.data = walk(DATA).length;
 });
 
 const HIST = (id) => ps(`[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]|Out-Null;$m=[Windows.UI.Notifications.ToastNotificationManager];try{'setting='+$m::CreateToastNotifier('${id}').Setting}catch{'setting-error='+$_.Exception.Message};try{$h=@($m::History.GetHistory('${id}'));'count='+$h.Count;$h|%{$_.Content.GetXml()}}catch{'history-error='+$_.Exception.Message}`);
