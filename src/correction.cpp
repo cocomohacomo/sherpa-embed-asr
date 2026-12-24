@@ -75,7 +75,7 @@ bool CorrectionRuntime::Init(CorrectionParams params, CorrectionHooks hooks, std
   }
   /* the correction scores with the character n-gram (the in-process LLM is
    * retired: an external LLM reads llm_context, docs/LLM_INTERFACE.md).
-   * Without 正文化 正文化: the table still gives the session terms'
+   * Without 正文化 the table still gives the session terms'
    * readings. Without it the term filter below cannot tell and every final
    * with a session term is heard again (~4x the correction's CPU, e2e RTF
    * 0.034 -> 0.062 on the JVNV meetings; docs/LIGHT_CORRECTION.md §3) */

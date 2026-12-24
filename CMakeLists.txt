@@ -85,7 +85,9 @@ add_library(sherpa_embed_asr_core OBJECT
   src/channel_speakers.cpp
   src/own_voice.cpp
   src/crosstalk.cpp
+  src/engine_init.cpp
   src/engine_finalize.cpp
+  src/engine_final.cpp
   src/engine_decode.cpp
   src/engine_events.cpp
   src/finalize_split.cpp
@@ -100,10 +102,13 @@ add_library(sherpa_embed_asr_core OBJECT
   src/diarization.cpp
   src/diarization_turncut.cpp
   src/diarization_relabel.cpp
+  src/diarization_recluster.cpp
   src/diarization_state.cpp
   src/speaker_book.cpp
   src/diarization_segment.cpp
   src/campplus_trunk.cpp
+  src/fbank.cpp
+  src/ort_session.cpp
   src/voiceprint.cpp
   src/voiceprint_db.cpp
   src/voiceprint_db_api.cpp
@@ -245,11 +250,14 @@ if(SHERPA_EMBED_ASR_WITH_TRUNK AND SHERPA_EMBED_ASR_HAS_SHERPA)
                        EXCLUDE_FROM_ALL)
     endif()
     set(BUILD_SHARED_LIBS ${_saved_build_shared_libs})
-    target_compile_definitions(sherpa_embed_asr_core PRIVATE SHERPA_EMBED_ASR_HAS_TRUNK=1)
+    # kissfft (part of kaldi-native-fbank): src/fbank.cpp calls it too, by the names it is built with
+    target_compile_definitions(sherpa_embed_asr_core PRIVATE SHERPA_EMBED_ASR_HAS_TRUNK=1
+      $<TARGET_PROPERTY:kissfft,INTERFACE_COMPILE_DEFINITIONS>)
     # SYSTEM: third-party headers, their warnings are not ours
     target_include_directories(sherpa_embed_asr_core SYSTEM PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ort_c_api/include"
-      "${kaldi_native_fbank_SOURCE_DIR}")
+      "${kaldi_native_fbank_SOURCE_DIR}"
+      $<TARGET_PROPERTY:kissfft,INTERFACE_INCLUDE_DIRECTORIES>)
     list(APPEND SEA_LINK_DEPS kaldi-native-fbank-core ${SHERPA_EMBED_ASR_ONNXRUNTIME_LIB})
     set(SHERPA_EMBED_ASR_HAS_TRUNK 1)
     message(STATUS "CAM++ trunk embedder: ON ${SHERPA_EMBED_ASR_ONNXRUNTIME_LIB}")
@@ -290,7 +298,7 @@ endif()
 # Internal functions are not exported from the DLL: compile them in.
 add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/asr_model.cpp src/term_learner.cpp src/punct_tidy.cpp src/homophone.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
   src/secure_store.cpp src/voiceprint_db.cpp src/secure_blob.cpp src/file_io.cpp src/user_dir.cpp src/aux_iva.cpp src/fft.cpp src/archive.cpp src/settings_apply.cpp src/session_audio.cpp src/speaker_book.cpp src/transcript.cpp third_party/oed/src/store.cpp
-  src/segmentation.cpp src/config.cpp src/campplus_trunk.cpp src/diarization.cpp src/diarization_relabel.cpp src/diarization_segment.cpp src/diarization_state.cpp src/diarization_turncut.cpp src/sherpa_runtime.cpp src/swoosh_fusion.cpp src/transducer.cpp)
+  src/segmentation.cpp src/config.cpp src/campplus_trunk.cpp src/diarization.cpp src/diarization_relabel.cpp src/diarization_recluster.cpp src/diarization_segment.cpp src/diarization_state.cpp src/diarization_turncut.cpp src/sherpa_runtime.cpp src/swoosh_fusion.cpp src/transducer.cpp)
 target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include third_party/oed/include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if(OpenSSL_FOUND)
   target_link_libraries(sherpa_embed_asr_unit_tests PRIVATE OpenSSL::Crypto)
@@ -340,6 +348,12 @@ if(SHERPA_EMBED_ASR_BUILD_APPS)
     target_link_libraries(embed_cache_smoke PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
     add_executable(campplus_trunk_smoke apps/campplus_trunk_smoke.cpp $<TARGET_OBJECTS:sherpa_embed_asr_core>)
     target_link_libraries(campplus_trunk_smoke PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
+    if(SHERPA_EMBED_ASR_HAS_TRUNK)
+      target_include_directories(campplus_trunk_smoke PRIVATE src)
+      target_include_directories(campplus_trunk_smoke SYSTEM PRIVATE "${kaldi_native_fbank_SOURCE_DIR}")
+      target_compile_definitions(campplus_trunk_smoke PRIVATE SHERPA_EMBED_ASR_HAS_TRUNK=1)
+      add_test(NAME fbank COMMAND campplus_trunk_smoke --fbank)
+    endif()
     if(SHERPA_EMBED_ASR_HAS_SHERPA)
       add_executable(asr_native_check apps/asr_native_check.cpp $<TARGET_OBJECTS:sherpa_embed_asr_core>)
       target_include_directories(asr_native_check PRIVATE src "${_sherpa_inc}")

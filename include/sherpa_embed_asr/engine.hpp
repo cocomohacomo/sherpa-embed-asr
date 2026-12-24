@@ -24,6 +24,7 @@
 #include <memory>
 #include <cstdio>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -341,7 +342,18 @@ class Engine {
   std::atomic<int64_t> stats_text_post_us_{0};
   std::atomic<int64_t> stats_redecodes_{0}; /* low-density finals decoded again */
   bool WantTokens() const;
+  /** The steps of Init, in this order (engine_init.cpp). false: last error set. */
+  struct Startup;
+  bool InitOptions(const AsrConfig& config, const char* options, Startup* s);
+  void InitWorkers();
+  bool InitFiles(Startup* s);
+  void InitText(Startup* s);
+  void InitDiarizer(Startup* s);
+  bool InitModels(Startup* s);
+  bool InitVad(const Startup& s);
+  bool InitRecognizer();
   bool InitCorrection(std::string* why);
+  void CheckCorrection(bool ok, const std::string& why, Startup* s);
 
   void Emit(const AsrEvent& event);
   int32_t EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch); /* the events sent */
@@ -380,11 +392,29 @@ class Engine {
                      PreDecode* pre = nullptr, bool cut_start = false,
                      const std::vector<float>* before = nullptr);
   using Decoded = DecodedUtterance;
-  void EmitFinal(const float* audio, int32_t n, double t0, double t1,
-                 double speech_t0, double speech_t1, const std::string& spk,
-                 const std::vector<OverlapRange>& overlaps, double base_t0,
-                 int32_t speaker_count, const Decoded* pre = nullptr,
-                 bool cut_end = false, bool cut_start = false);
+  /** One final before its text: a piece of a finalized utterance with its speaker. */
+  struct FinalPiece {
+    const std::string& speaker;
+    const std::vector<OverlapRange>& overlaps; /* samples from base_t0 */
+    const float* audio = nullptr;
+    int32_t n = 0;
+    double t0 = 0.0, t1 = 0.0, speech_t0 = 0.0, speech_t1 = 0.0, base_t0 = 0.0;
+    int32_t speaker_count = 0;
+    const Decoded* decoded = nullptr; /* nullptr: decode it now */
+    bool cut_end = false, cut_start = false;
+  };
+  struct FinalDraft;
+  /** The steps, in this order (engine_final.cpp). */
+  void EmitFinal(const FinalPiece& in);
+  void FinalText(FinalDraft* f);
+  void AccountFinal(FinalDraft& f);
+  void FinalSpeech(FinalDraft* f) const;
+  AsrEvent FinalEvent(FinalDraft* f);
+  void KeepFinal(const FinalDraft& f, const AsrEvent& ev);
+  std::optional<CorrectionJob> FinalCorrection(const FinalDraft& f, const AsrEvent& ev, int64_t llm_id);
+  AsrEvent LlmEvent(FinalDraft* f, const AsrEvent& ev, int64_t id);
+  void AddSpeakerEvents(const FinalDraft& f, const AsrEvent& ev, std::vector<AsrEvent>* group) const;
+  void EmitMetrics();
   /** The final's text pipeline on a raw ASR text: punctuation, dictionary,
    *  numerals (const; also from the correction worker). */
   std::string PostprocessText(const std::string& raw, const std::vector<float>& times, bool cut_end,
@@ -406,7 +436,7 @@ class Engine {
                          const void* recognizer = nullptr /* a language's (AsrRecognizer); null = the main */);
   /* Language routing (docs/MULTILINGUAL.md): a final the main model is unsure
    * of is decoded by the other languages' models too; the surest wins. */
-  bool LoadLanguages(std::string* warn);
+  bool LoadLanguages();
   void RouteLanguage(const float* audio, int32_t n, double main_lp, std::string* text, std::vector<float>* char_times,
                      std::vector<AsrToken>* tokens, double* wall_sec, std::string* lang);
   /* the final's text after the post-processing set of its language */

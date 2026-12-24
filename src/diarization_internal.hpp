@@ -31,6 +31,14 @@
 namespace sherpa_embed_asr {
 namespace diar_detail {
 
+/* Relabel clusters micro clusters with an m x m matrix of doubles (8 m^2
+ * bytes, per clustering run): m is capped so a long session cannot ask for
+ * gigabytes (20000 items, one micro each: ~3 GB). Past the cap a long piece
+ * joins its nearest micro cluster even below relabel_micro_threshold; up to
+ * the cap (~2 h of 2.5 s pieces in the worst case, one micro a piece) the
+ * result is unchanged. 3072: <= 72 MB a matrix. */
+constexpr size_t kRelabelMaxMicro = 3072;
+
 inline bool AnyNonZero(const std::vector<float>& v) {
   for (float x : v)
     if (x != 0.f) return true;

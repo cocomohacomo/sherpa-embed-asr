@@ -20,6 +20,8 @@
 #include <utility>
 #include <vector>
 
+#include "fbank.hpp"
+#include "ort_session.hpp"
 #include "path_util.hpp"
 #include "sherpa_runtime.hpp"
 #include "swoosh_fusion.hpp"
@@ -27,7 +29,6 @@
 #include "sherpa_embed_asr/textpost.hpp"
 
 #if SHERPA_EMBED_ASR_HAS_TRUNK
-#include "kaldi-native-fbank/csrc/online-feature.h"
 #include "onnxruntime_c_api.h"
 #endif
 
@@ -219,195 +220,28 @@ std::string JoinCjk(const std::string& text) {
   return U32ToUtf8(out);
 }
 
-/* ---- onnxruntime ---- */
-
-void Check(const OrtApi* api, OrtStatus* s) {
-  if (!s) return;
-  const std::string msg = api->GetErrorMessage(s);
-  api->ReleaseStatus(s);
-  throw std::runtime_error("onnxruntime: " + msg);
-}
-
-/* tensors over the caller's memory, released together */
-class Tensors {
- public:
-  explicit Tensors(const OrtApi* api) : api_(api) {
-    Check(api, api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &mem_));
-  }
-  ~Tensors() {
-    for (OrtValue* v : values_) api_->ReleaseValue(v);
-    api_->ReleaseMemoryInfo(mem_);
-  }
-  Tensors(const Tensors&) = delete;
-  Tensors& operator=(const Tensors&) = delete;
-  template <typename T>
-  OrtValue* Of(T* data, std::initializer_list<int64_t> shape) {
-    int64_t n = 1;
-    for (int64_t d : shape) n *= d;
-    OrtValue* v = nullptr;
-    Check(api_, api_->CreateTensorWithDataAsOrtValue(
-                    mem_, const_cast<void*>(static_cast<const void*>(data)), static_cast<size_t>(n) * sizeof(T), shape.begin(),
-                    shape.size(), sizeof(T) == 8 ? ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64 : ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &v));
-    values_.push_back(v);
-    return v;
-  }
-  /* an output onnxruntime allocates */
-  OrtValue** Slot() {
-    values_.push_back(nullptr);
-    return &values_.back();
-  }
-
- private:
-  const OrtApi* api_;
-  OrtMemoryInfo* mem_ = nullptr;
-  std::deque<OrtValue*> values_;
-};
-
-struct Session {
-  const OrtApi* api = nullptr;
-  OrtSession* s = nullptr;
-  std::vector<std::string> in, out;
-  ~Session() {
-    if (s) api->ReleaseSession(s);
-  }
-
-  void Names() {
-    OrtAllocator* alloc = nullptr;
-    Check(api, api->GetAllocatorWithDefaultOptions(&alloc));
-    size_t n = 0;
-    Check(api, api->SessionGetInputCount(s, &n));
-    for (size_t i = 0; i < n; ++i) {
-      char* name = nullptr;
-      Check(api, api->SessionGetInputName(s, i, alloc, &name));
-      in.emplace_back(name);
-      alloc->Free(alloc, name);
-    }
-    Check(api, api->SessionGetOutputCount(s, &n));
-    for (size_t i = 0; i < n; ++i) {
-      char* name = nullptr;
-      Check(api, api->SessionGetOutputName(s, i, alloc, &name));
-      out.emplace_back(name);
-      alloc->Free(alloc, name);
-    }
-  }
-
-  /* "f3" = a float tensor of rank 3, "i1" = int64 of rank 1, "" = something else; *last = its last dimension */
-  std::string Type(bool input, size_t i, int64_t* last = nullptr) const {
-    OrtTypeInfo* ti = nullptr;
-    Check(api, input ? api->SessionGetInputTypeInfo(s, i, &ti) : api->SessionGetOutputTypeInfo(s, i, &ti));
-    const OrtTensorTypeAndShapeInfo* tensor = nullptr;
-    std::string r;
-    OrtStatus* st = api->CastTypeInfoToTensorInfo(ti, &tensor);
-    if (!st && tensor) {
-      ONNXTensorElementDataType e = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
-      size_t rank = 0;
-      int64_t dims[8] = {};
-      st = api->GetTensorElementType(tensor, &e);
-      if (!st) st = api->GetDimensionsCount(tensor, &rank);
-      if (!st && rank > 0 && rank <= 8) st = api->GetDimensions(tensor, dims, rank);
-      if (e == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) r = "f" + std::to_string(rank);
-      if (e == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64) r = "i" + std::to_string(rank);
-      if (last && rank > 0 && rank <= 8) *last = dims[rank - 1];
-    }
-    api->ReleaseTypeInfo(ti);
-    Check(api, st);
-    return r;
-  }
-
-  int64_t MetaInt(const char* key) const {
-    OrtAllocator* alloc = nullptr;
-    Check(api, api->GetAllocatorWithDefaultOptions(&alloc));
-    OrtModelMetadata* meta = nullptr;
-    Check(api, api->SessionGetModelMetadata(s, &meta));
-    char* v = nullptr;
-    OrtStatus* st = api->ModelMetadataLookupCustomMetadataMap(meta, alloc, key, &v);
-    int64_t n = 0;
-    if (!st && v) {
-      if (!ParseWholeInt(v, &n)) n = 0;
-      alloc->Free(alloc, v);
-    }
-    api->ReleaseModelMetadata(meta);
-    Check(api, st);
-    return n;
-  }
-
-  void Run(const OrtValue* const* inputs, OrtValue** outputs) const {
-    const char* in_names[2] = {in[0].c_str(), in.size() > 1 ? in[1].c_str() : nullptr};
-    const char* out_names[2] = {out[0].c_str(), out.size() > 1 ? out[1].c_str() : nullptr};
-    Check(api, api->Run(s, nullptr, in_names, inputs, in.size(), out_names, out.size(), outputs));
-  }
-};
-
 }  // namespace
 
 struct Transducer::Impl {
   const OrtApi* api = nullptr;
-  OrtEnv* env = nullptr;
-  OrtCustomOpDomain* domain = nullptr;
+  /* in this order: the sessions go before the operator domain and the environment they use */
+  OrtHandle<OrtEnv> env;
+  OrtHandle<OrtCustomOpDomain> domain;
   Tokens tokens;
-  Session encoder, decoder, joiner;
+  OrtModel encoder, decoder, joiner;
   int fused = 0;
   int64_t vocab = 0, context = 0, enc_dim = 0, dec_dim = 0;
-  knf::FbankOptions fbank;
+  const Fbank fbank{kAsrSampleRate};
 
-  ~Impl() {
-    /* sessions before the domain and the environment they use */
-    for (Session* s : {&encoder, &decoder, &joiner})
-      if (s->s) {
-        api->ReleaseSession(s->s);
-        s->s = nullptr;
-      }
-    if (domain) api->ReleaseCustomOpDomain(domain);
-    if (env) api->ReleaseEnv(env);
-  }
-
-  void Open(Session* out, const std::string& path, int32_t threads, bool fuse) {
-    struct Options {
-      const OrtApi* api;
-      OrtSessionOptions* o = nullptr;
-      ~Options() {
-        if (o) api->ReleaseSessionOptions(o);
-      }
-    } opts{api};
-    Check(api, api->CreateSessionOptions(&opts.o));
-    Check(api, api->SetIntraOpNumThreads(opts.o, std::max(1, threads)));
-    Check(api, api->SetInterOpNumThreads(opts.o, 1));
-    Check(api, api->SetSessionGraphOptimizationLevel(opts.o, ORT_ENABLE_ALL));
-    /* the pool's threads spin between two operators, not on after the run: this decode's search and
-     * the other decodes need the cores */
-    if (threads > 1) Check(api, api->AddSessionConfigEntry(opts.o, "session.force_spinning_stop", "1"));
-    out->api = api;
-    if (fuse) {
-      MappedModel file;
-      if (file.Open(path) && (fused = FuseSwoosh(file.data(), file.size())) > 0) {
-        Check(api, RegisterSwoosh(api, opts.o, &domain));
-        if (OrtStatus* s = api->CreateSessionFromArray(env, file.data(), file.size(), opts.o, &out->s)) {
-          /* this onnxruntime does not take the edited graph: as exported */
-          api->ReleaseStatus(s);
-          out->s = nullptr;
-          fused = 0;
-        }
-      }
+  void OpenEncoder(const std::string& path, int32_t threads) {
+    MappedModel file;
+    if (file.Open(path) && (fused = FuseSwoosh(file.data(), file.size())) > 0) {
+      const auto options = OrtOptions(api, threads);
+      OrtCheck(api, RegisterSwoosh(api, options.get(), domain.Out(api)));
+      if (encoder.TryOpen(api, env.get(), file.data(), file.size(), options.get())) return;
+      fused = 0; /* this onnxruntime does not take the edited graph: as exported */
     }
-    if (!out->s) {
-#if defined(_WIN32)
-      Check(api, api->CreateSession(env, FsPath(path).c_str(), opts.o, &out->s));
-#else
-      Check(api, api->CreateSession(env, path.c_str(), opts.o, &out->s));
-#endif
-    }
-    out->Names();
-  }
-
-  std::vector<float> Features(const float* audio, int32_t n, int64_t* frames) const {
-    knf::OnlineFbank f(fbank);
-    f.AcceptWaveform(static_cast<float>(kAsrSampleRate), audio, n);
-    f.InputFinished();
-    *frames = f.NumFramesReady();
-    std::vector<float> x(static_cast<size_t>(*frames) * kAsrFeatureDim);
-    for (int32_t i = 0; i < *frames; ++i)
-      std::memcpy(x.data() + static_cast<size_t>(i) * kAsrFeatureDim, f.GetFrame(i), kAsrFeatureDim * sizeof(float));
-    return x;
+    encoder.Open(api, env.get(), path, OrtOptions(api, threads).get());
   }
 
   /* the graph of the last list: partials and finals ask for the same one again and again */
@@ -465,7 +299,7 @@ struct Transducer::Impl {
 struct Transducer::Impl::Search {
   const Impl& m;
   int32_t rows_max;
-  Tensors tensors;
+  OrtTensors tensors;
   std::vector<float> enc, dec, logits;
   std::vector<OrtValue*> enc_in, dec_in, logit_out; /* by the number of rows */
   std::vector<int64_t> ctx;
@@ -560,22 +394,23 @@ std::shared_ptr<const Transducer> Transducer::Load(const TransducerFiles& files,
   }
   try {
     if (!ReadTokens(files.tokens, &m.tokens, why)) return nullptr;
-    Check(m.api, m.api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "sherpa_embed_asr", &m.env));
+    OrtCheck(m.api, m.api->CreateEnv(ORT_LOGGING_LEVEL_ERROR, "sherpa_embed_asr", m.env.Out(m.api)));
     /* the small ones first: an unsupported model is known before the encoder is read */
-    m.Open(&m.decoder, files.decoder, 1, false);
-    m.Open(&m.joiner, files.joiner, 1, false);
+    const auto small = OrtOptions(m.api, 1);
+    m.decoder.Open(m.api, m.env.get(), files.decoder, small.get());
+    m.joiner.Open(m.api, m.env.get(), files.joiner, small.get());
     m.vocab = m.decoder.MetaInt("vocab_size");
     m.context = m.decoder.MetaInt("context_size");
-    const bool shapes = m.decoder.in.size() == 1 && m.decoder.out.size() == 1 && m.joiner.in.size() == 2 &&
-                        m.joiner.out.size() == 1 && m.decoder.Type(true, 0) == "i2" && m.joiner.Type(true, 0, &m.enc_dim) == "f2" &&
+    const bool shapes = m.decoder.in().size() == 1 && m.decoder.out().size() == 1 && m.joiner.in().size() == 2 &&
+                        m.joiner.out().size() == 1 && m.decoder.Type(true, 0) == "i2" && m.joiner.Type(true, 0, &m.enc_dim) == "f2" &&
                         m.joiner.Type(true, 1, &m.dec_dim) == "f2" && m.joiner.Type(false, 0) == "f2";
     if (!shapes || m.vocab < 2 || m.context < 1 || m.context > 8 || m.enc_dim < 1 || m.dec_dim < 1 ||
         m.tokens.text.size() < static_cast<size_t>(m.vocab)) {
       *why = "not a stateless transducer with the usual inputs";
       return nullptr;
     }
-    m.Open(&m.encoder, files.encoder, threads, true);
-    if (m.encoder.in.size() != 2 || m.encoder.out.size() != 2 || m.encoder.Type(true, 0) != "f3" ||
+    m.OpenEncoder(files.encoder, threads);
+    if (m.encoder.in().size() != 2 || m.encoder.out().size() != 2 || m.encoder.Type(true, 0) != "f3" ||
         m.encoder.Type(true, 1) != "i1" || m.encoder.Type(false, 0) != "f3" || m.encoder.Type(false, 1) != "i1") {
       *why = "not an encoder with (features, lengths)";
       return nullptr;
@@ -584,46 +419,28 @@ std::shared_ptr<const Transducer> Transducer::Load(const TransducerFiles& files,
     *why = e.what();
     return nullptr;
   }
-  m.fbank.frame_opts.samp_freq = static_cast<float>(kAsrSampleRate);
-  m.fbank.frame_opts.dither = 0.f;
-  m.fbank.frame_opts.snip_edges = false;
-  m.fbank.mel_opts.num_bins = kAsrFeatureDim;
-  m.fbank.mel_opts.low_freq = 20.f;
-  m.fbank.mel_opts.high_freq = -400.f;
   return t;
 }
 
 void Transducer::Decode(const float* audio, int32_t n, const DecodeSpec& spec, const std::string& hotwords, RawDecode* out) const {
   const Impl& m = *impl_;
   *out = RawDecode{};
-  int64_t frames = 0;
-  std::vector<float> x = m.Features(audio, n, &frames);
+  int32_t frames = 0;
+  const std::vector<float> x = m.fbank.Compute(audio, n, &frames);
   if (frames <= 0) return;
 
-  Tensors io(m.api);
-  int64_t length = frames;
+  const int64_t length = frames;
+  OrtTensors io(m.api);
   const OrtValue* in[2] = {io.Of(x.data(), {1, frames, kAsrFeatureDim}), io.Of(&length, {1})};
-  OrtValue** slots[2] = {io.Slot(), io.Slot()};
-  {
-    OrtValue* res[2] = {nullptr, nullptr};
-    m.encoder.Run(in, res);
-    *slots[0] = res[0];
-    *slots[1] = res[1];
-  }
-  void* data = nullptr;
-  Check(m.api, m.api->GetTensorMutableData(*slots[1], &data));
-  int64_t T = *static_cast<const int64_t*>(data);
-  Check(m.api, m.api->GetTensorMutableData(*slots[0], &data));
-  const float* enc = static_cast<const float*>(data);
-  {
-    OrtTensorTypeAndShapeInfo* info = nullptr;
-    Check(m.api, m.api->GetTensorTypeAndShape(*slots[0], &info));
-    size_t count = 0;
-    OrtStatus* s = m.api->GetTensorShapeElementCount(info, &count);
-    m.api->ReleaseTensorTypeAndShapeInfo(info);
-    Check(m.api, s);
-    T = std::min<int64_t>(T, static_cast<int64_t>(count) / m.enc_dim);
-  }
+  OrtValue* res[2] = {nullptr, nullptr};
+  m.encoder.Run(in, res);
+  OrtHandle<OrtValue> encoded, encoded_length;
+  *encoded.Out(m.api) = res[0];
+  *encoded_length.Out(m.api) = res[1];
+  const OrtView e = ViewOf(m.api, encoded.get());
+  const float* enc = static_cast<const float*>(e.data);
+  const int64_t T = std::min(*static_cast<const int64_t*>(ViewOf(m.api, encoded_length.get()).data),
+                             static_cast<int64_t>(e.count) / m.enc_dim);
 
   const int32_t rows_max = spec.beam ? std::max(1, spec.max_active_paths) : 1;
   Impl::Search search(m, rows_max);

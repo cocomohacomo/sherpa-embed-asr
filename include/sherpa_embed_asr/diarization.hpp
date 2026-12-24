@@ -478,11 +478,7 @@ class OnlineSpeakerClusterer {
   SpeakerBook book_;
   static std::pair<int64_t, int64_t> PieceKey(double t0, double t1) { return SpeakerBook::PieceKey(t0, t1); }
   std::vector<RelabelSegment> RelabelAuto(int32_t num_speakers, bool live);
-  void MergeSameVoice(const std::vector<std::vector<size_t>>& groups, std::vector<size_t>* alive,
-                      std::vector<std::vector<size_t>>* members) const;
-  std::vector<std::vector<double>> ClusterVoices(const std::vector<int32_t>& assign, size_t n_cl) const;
-  void AddDistinctVoices(const std::vector<int32_t>& assign, const std::vector<double>& total,
-                         std::vector<char>* known) const;
+  struct Recluster; /* diarization_recluster.cpp */
   /** Rows of the history as it stands (emitted id -> current id). */
   std::vector<RelabelSegment> CurrentRows() const;
   /** Merges and pinned pieces over an automatic relabel result. */

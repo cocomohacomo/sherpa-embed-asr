@@ -4,6 +4,7 @@
  * (python scripts/split_campplus_trunk.py --check).
  *
  *   campplus_trunk_smoke [trunk.onnx head.onnx] [--threads N]
+ *   campplus_trunk_smoke --fbank     (no model: src/fbank.cpp = kaldi-native-fbank, bit for bit)
  *
  * --threads N (REFACTOR B14): N threads call Embed / EmbedWindows on one
  * embedder at once, as the push thread (turn-cut search) and the
@@ -12,6 +13,7 @@
  */
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <atomic>
 #include <iostream>
 #include <string>
@@ -20,6 +22,10 @@
 
 #include "sherpa_embed_asr/campplus_trunk.hpp"
 #include "sherpa_embed_asr/diarization.hpp"
+#if SHERPA_EMBED_ASR_HAS_TRUNK
+#include "fbank.hpp"
+#include "kaldi-native-fbank/csrc/online-feature.h"
+#endif
 
 using namespace sherpa_embed_asr;
 
@@ -55,6 +61,41 @@ float Cosine(const std::vector<float>& a, const std::vector<float>& b) {
   for (size_t i = 0; i < a.size(); ++i)
     s += static_cast<double>(a[i]) * b[i];
   return static_cast<float>(s);
+}
+
+/* the shared features against kaldi-native-fbank's own OnlineFbank */
+int CheckFbank() {
+#if SHERPA_EMBED_ASR_HAS_TRUNK
+  for (const int32_t sr : {16000, 8000}) {
+    knf::FbankOptions o;
+    o.frame_opts.samp_freq = static_cast<float>(sr);
+    o.frame_opts.dither = 0.f;
+    o.frame_opts.snip_edges = false;
+    o.mel_opts.num_bins = Fbank::kBins;
+    o.mel_opts.low_freq = 20.f;
+    o.mel_opts.high_freq = -400.f;
+    const Fbank ours(sr);
+    for (const int32_t n : {1, 79, 80, 200, 400, 401, 3999, 16000, 33333}) {
+      std::vector<float> x = Noise(3.f, 16000, static_cast<uint32_t>(n));
+      x.resize(static_cast<size_t>(n));
+      if (n == 3999) std::fill(x.begin(), x.end(), 0.f); /* silence: the log's floor */
+      knf::OnlineFbank theirs(o);
+      theirs.AcceptWaveform(static_cast<float>(sr), x.data(), n);
+      theirs.InputFinished();
+      int32_t frames = 0;
+      const std::vector<float> y = ours.Compute(x.data(), n, &frames);
+      bool same = frames == theirs.NumFramesReady() && y.size() == static_cast<size_t>(frames) * Fbank::kBins;
+      for (int32_t f = 0; same && f < frames; ++f)
+        same = std::memcmp(y.data() + static_cast<size_t>(f) * Fbank::kBins, theirs.GetFrame(f), Fbank::kBins * sizeof(float)) == 0;
+      if (!same) {
+        std::cerr << "fbank differs from kaldi-native-fbank: " << sr << " Hz, " << n << " samples, " << frames << " frames\n";
+        return 10;
+      }
+    }
+  }
+  std::cout << "ok fbank\n";
+#endif
+  return 0;
 }
 
 }  // namespace
@@ -106,6 +147,7 @@ int main(int argc, char** argv) {
     if (std::string(argv[i]) == "--threads" && i + 1 < argc) threads = std::atoi(argv[++i]);
     else pos.push_back(argv[i]);
   }
+  if (const int bad = CheckFbank(); bad || (argc == 2 && std::string(argv[1]) == "--fbank")) return bad;
   if (pos.size() >= 2) {
     trunk_path = pos[0];
     head_path = pos[1];
