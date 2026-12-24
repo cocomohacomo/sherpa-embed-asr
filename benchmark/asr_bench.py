@@ -15,6 +15,11 @@ import tempfile
 import sys
 from pathlib import Path
 
+# A console or log whose code page has no Japanese must not end the app at its first message.
+for _s in (sys.stdout, sys.stderr):
+    if hasattr(_s, "reconfigure"):
+        _s.reconfigure(errors="replace")
+
 _BENCH = Path(__file__).resolve().parent
 _ROOT = _BENCH.parent
 # Prefer this repo's suite embed over any other whisper_diarization_suite on path.
