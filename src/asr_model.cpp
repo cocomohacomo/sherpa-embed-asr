@@ -4,12 +4,15 @@
  */
 #include "asr_model.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <system_error>
 
 #include "path_util.hpp"
+#include "transducer.hpp"
 
 namespace sherpa_embed_asr {
 namespace {
@@ -72,7 +75,9 @@ double MeanLogprob(const RawDecode& d, double none) {
 }
 
 #if SHERPA_EMBED_ASR_HAS_SHERPA
-const SherpaOnnxOfflineRecognizer* CreateRecognizer(const TransducerFiles& files, const DecodeSpec& spec) {
+namespace {
+
+const SherpaOnnxOfflineRecognizer* CreateSherpa(const TransducerFiles& files, const DecodeSpec& spec) {
   SherpaOnnxOfflineRecognizerConfig c;
   std::memset(&c, 0, sizeof(c));
   const std::string enc = NativeModelPath(files.encoder), dec = NativeModelPath(files.decoder),
@@ -90,19 +95,16 @@ const SherpaOnnxOfflineRecognizer* CreateRecognizer(const TransducerFiles& files
   /* sherpa-onnx cannot switch the decoder of a made recognizer (SetConfig
    * keeps greedy search; checked), so beam search needs its own */
   c.decoding_method = spec.beam ? "modified_beam_search" : "greedy_search";
-  c.max_active_paths = spec.max_active_paths > 0 ? spec.max_active_paths : 1;
+  c.max_active_paths = spec.max_active_paths;
   c.hotwords_score = spec.hotwords_score;
-  c.blank_penalty = spec.beam ? 0.f : (spec.blank_penalty > 0.f ? spec.blank_penalty : 0.f);
+  c.blank_penalty = spec.blank_penalty;
   c.feat_config.sample_rate = kAsrSampleRate;
   c.feat_config.feature_dim = kAsrFeatureDim;
   return SherpaOnnxCreateOfflineRecognizer(&c);
 }
 
-bool DecodeOnce(const SherpaOnnxOfflineRecognizer* rec, const float* audio, int32_t n, const std::string& hotwords,
-                RawDecode* out) {
-  *out = RawDecode{};
-  if (!rec) return false;
-  const auto w0 = std::chrono::steady_clock::now();
+bool DecodeSherpa(const SherpaOnnxOfflineRecognizer* rec, const float* audio, int32_t n, const std::string& hotwords,
+                  RawDecode* out) {
   const SherpaOnnxOfflineStream* stream = hotwords.empty()
                                               ? SherpaOnnxCreateOfflineStream(rec)
                                               : SherpaOnnxCreateOfflineStreamWithHotwords(rec, hotwords.c_str());
@@ -122,8 +124,51 @@ bool DecodeOnce(const SherpaOnnxOfflineRecognizer* rec, const float* audio, int3
     SherpaOnnxDestroyOfflineRecognizerResult(r);
   }
   SherpaOnnxDestroyOfflineStream(stream);
-  out->wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
   return true;
+}
+
+/* the blank penalty is for greedy search only (docs/COVERAGE.md §12) */
+DecodeSpec Normal(DecodeSpec s) {
+  s.max_active_paths = std::max(1, s.max_active_paths);
+  s.blank_penalty = s.beam ? 0.f : std::max(0.f, s.blank_penalty);
+  return s;
+}
+
+}  // namespace
+
+std::shared_ptr<const AsrRecognizer> AsrRecognizer::Create(const TransducerFiles& files, const DecodeSpec& spec) {
+  std::shared_ptr<AsrRecognizer> r(new AsrRecognizer());
+  r->spec_ = Normal(spec);
+  if (spec.native && spec.provider == "cpu") {
+    std::string why;
+    r->model_ = Transducer::Load(files, spec.threads, &why);
+    if (r->model_) return r;
+    if (spec.debug) std::fprintf(stderr, "asr: sherpa-onnx recognizer used (%s)\n", why.c_str());
+  }
+  r->sherpa_ = CreateSherpa(files, r->spec_);
+  return r->sherpa_ ? r : nullptr;
+}
+
+AsrRecognizer::~AsrRecognizer() {
+  if (sherpa_) SherpaOnnxDestroyOfflineRecognizer(sherpa_);
+}
+
+std::shared_ptr<const AsrRecognizer> AsrRecognizer::With(const DecodeSpec& spec) const {
+  if (!model_) return nullptr;
+  std::shared_ptr<AsrRecognizer> r(new AsrRecognizer());
+  r->spec_ = Normal(spec);
+  r->model_ = model_;
+  return r;
+}
+
+bool AsrRecognizer::Decode(const float* audio, int32_t n, const std::string& hotwords, RawDecode* out) const {
+  *out = RawDecode{};
+  const auto w0 = std::chrono::steady_clock::now();
+  bool ok = true;
+  if (model_) model_->Decode(audio, n, spec_, hotwords, out);
+  else ok = DecodeSherpa(sherpa_, audio, n, hotwords, out);
+  out->wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
+  return ok;
 }
 #endif
 

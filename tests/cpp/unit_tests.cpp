@@ -57,6 +57,8 @@
 #include "sherpa_embed_asr/seibunka_ranker.hpp"
 #include "sherpa_embed_asr/segmentation.hpp"
 #include "dense.hpp"
+#include "onnx_writer.hpp"
+#include "swoosh_fusion.hpp"
 
 using namespace sherpa_embed_asr;
 
@@ -2078,6 +2080,65 @@ static void Run(const char* name, void (*fn)()) {
   }
 }
 
+static void TestSwooshArithmetic() {
+  using namespace sherpa_embed_asr;
+  for (const SwooshParams p : {SwooshParams{1.f, 0.08f, 0.313261687f}, SwooshParams{4.f, 0.08f, 0.035f}}) {
+    std::vector<float> x;
+    for (int i = -4000; i <= 4000; ++i) x.push_back(static_cast<float>(i) * 0.01f);
+    x.insert(x.end(), {-1e30f, -200.f, 200.f, p.off, 1e5f}); /* and a length that is not a multiple of 8 */
+    std::vector<float> y(x.size()), one(1);
+    Swoosh(x.data(), y.data(), x.size(), p);
+    double worst = 0.0;
+    for (size_t i = 0; i < x.size(); ++i) {
+      const double t = static_cast<double>(x[i]) - p.off;
+      const double want = std::max(t, 0.0) + std::log1p(std::exp(-std::fabs(t))) - static_cast<double>(p.slope) * x[i] - p.c;
+      worst = std::max(worst, std::fabs(y[i] - want) / std::max(1.0, std::fabs(want)));
+      Swoosh(&x[i], one.data(), 1, p); /* a value does not depend on its place */
+      CHECK(one[0] == y[i]);
+    }
+    CHECK(worst < 2e-6);
+    std::vector<float> same = x;
+    Swoosh(same.data(), same.data(), same.size(), p);
+    CHECK(same == y);
+  }
+  std::vector<float> v;
+  for (int i = 0; i < 5224; ++i) v.push_back(static_cast<float>((i * 7919) % 1000) * -0.03f);
+  double sum = 0.0;
+  for (float f : v) sum += std::exp(static_cast<double>(f));
+  CHECK(std::fabs(LogSumExp(v.data(), v.size()) - std::log(sum)) < 1e-5);
+  CHECK(LogSumExp(v.data(), 1) == v[0]);
+  for (size_t at : {size_t{0}, size_t{7}, size_t{8}, size_t{5223}}) {
+    std::vector<float> w(5224, -1.f);
+    w[at] = 1.f;
+    CHECK(NextAbove(w.data(), 0, w.size(), 0.f) == at);
+    CHECK(NextAbove(w.data(), at + 1, w.size(), 0.f) == w.size());
+  }
+}
+
+static void TestSwooshFusion() {
+  using sherpa_embed_asr::FuseSwoosh;
+  for (const bool max_form : {false, true}) {
+    const std::string before = onnx_writer::SwooshModel(max_form);
+    std::string m = before;
+    CHECK(FuseSwoosh(reinterpret_cast<uint8_t*>(m.data()), m.size()) == 1);
+    CHECK(m.size() == before.size());
+    CHECK(m.find("Swoosh") != std::string::npos && m.find("sherpa_embed_asr") != std::string::npos);
+    CHECK(m.find("Log") == std::string::npos); /* the group is gone, */
+    CHECK(m.find(std::string(4096, 'w')) == before.find(std::string(4096, 'w'))); /* the weights did not move */
+    CHECK(FuseSwoosh(reinterpret_cast<uint8_t*>(m.data()), m.size()) == 0); /* and it is done once */
+  }
+  std::string other = onnx_writer::SwooshModel(false);
+  const size_t at = other.find("Mul");
+  CHECK(at != std::string::npos);
+  other.replace(at, 3, "Div"); /* not the same formula: nothing changes */
+  std::string m = other;
+  CHECK(FuseSwoosh(reinterpret_cast<uint8_t*>(m.data()), m.size()) == 0 && m == other);
+  std::string cut = onnx_writer::SwooshModel(true);
+  cut.resize(cut.size() / 2);
+  m = cut;
+  CHECK(FuseSwoosh(reinterpret_cast<uint8_t*>(m.data()), m.size()) == 0 && m == cut);
+}
+
 int main() {
   std::setvbuf(stderr, nullptr, _IONBF, 0);
   std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -2140,6 +2201,8 @@ int main() {
   Run("TestDenseMatVec", TestDenseMatVec);
   Run("TestDamagedModelFiles", TestDamagedModelFiles);
   Run("TestDamagedSpeakerState", TestDamagedSpeakerState);
+  Run("TestSwooshArithmetic", TestSwooshArithmetic);
+  Run("TestSwooshFusion", TestSwooshFusion);
   if (g_fail) {
     std::fprintf(stderr, "%d check(s) failed\n", g_fail);
     return 1;

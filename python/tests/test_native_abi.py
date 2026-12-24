@@ -73,7 +73,9 @@ def _rows_native(wav: Path, extra: str = "") -> list[tuple]:
         f"embedding_model={EMB};segmentation_model={SEG};emit_partials=0;audio_conditioning=0;punct_tidy=0;"
         # nor the deletion guard (asr_redecode_gap_sec: with beam-search finals it restores a dropped
         # phrase in the noisy session, "およそ100億円と…", which the Python engine keeps dropped)
-        "asr_cut_lead_sec=0;asr_hole_sec=0;vad_rescue_db=0;asr_redecode_gap_sec=0;" + extra
+        "asr_cut_lead_sec=0;asr_hole_sec=0;vad_rescue_db=0;asr_redecode_gap_sec=0;"
+        # and one recognizer for both: the C++ decoder's rounding flips near-ties (test_native_decoder.py compares it)
+        "asr_native_decode=0;" + extra
     )
     out = subprocess.run(
         [str(BIN), str(wav), "--diarization", "--options", opts,

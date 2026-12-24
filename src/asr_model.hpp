@@ -8,13 +8,18 @@
  * sherpa-onnx offline transducer folder (Zipformer: encoder / decoder / joiner
  * ONNX + tokens.txt). Named files are used when present; otherwise the folder's
  * own encoder* / decoder* / joiner* files are found (int8 first), so a model
- * with other file names needs no configuration. Another model family (CTC,
- * Paraformer, ...) is a new branch in CreateRecognizer only.
+ * with other file names needs no configuration.
+ *
+ * The model runs on onnxruntime directly (transducer.hpp: same text, less work);
+ * sherpa-onnx's own recognizer stays for what that does not cover and for
+ * asr_native_decode=0. Another model family (CTC, Paraformer, ...) is a new
+ * branch in AsrRecognizer only.
  */
 #ifndef SHERPA_EMBED_ASR_ASR_MODEL_HPP_
 #define SHERPA_EMBED_ASR_ASR_MODEL_HPP_
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -53,6 +58,7 @@ struct DecodeSpec {
   float hotwords_score = 0.f;
   float blank_penalty = 0.f; /* greedy only: the beam is not short of characters */
   bool debug = false;
+  bool native = true; /* transducer.hpp when it can run the model */
 };
 
 /* One decode's raw result: text, tokens with start times (s, on the decoded
@@ -66,13 +72,33 @@ struct RawDecode {
 };
 
 #if SHERPA_EMBED_ASR_HAS_SHERPA
-/* nullptr when sherpa-onnx cannot load the model. The caller destroys it. */
-const SherpaOnnxOfflineRecognizer* CreateRecognizer(const TransducerFiles& files, const DecodeSpec& spec);
+class Transducer;
 
-/* Decode 16 kHz mono audio once (hotwords: sherpa's per-stream list, "" =
- * none). False when no stream could be made. */
-bool DecodeOnce(const SherpaOnnxOfflineRecognizer* rec, const float* audio, int32_t n, const std::string& hotwords,
-                RawDecode* out);
+/* A model with a way to decode it. Decode() may run on several threads. */
+class AsrRecognizer {
+ public:
+  /* nullptr when the model cannot be loaded */
+  static std::shared_ptr<const AsrRecognizer> Create(const TransducerFiles& files, const DecodeSpec& spec);
+  ~AsrRecognizer();
+  AsrRecognizer(const AsrRecognizer&) = delete;
+  AsrRecognizer& operator=(const AsrRecognizer&) = delete;
+
+  /* The same loaded model with another search (greedy / beam, its scores): no
+   * time, no memory. nullptr with sherpa-onnx's recognizer, which cannot. */
+  std::shared_ptr<const AsrRecognizer> With(const DecodeSpec& spec) const;
+
+  /* Decode 16 kHz mono audio once (hotwords: "phrase :score" lines, "" =
+   * none). False when no stream could be made. */
+  bool Decode(const float* audio, int32_t n, const std::string& hotwords, RawDecode* out) const;
+
+  bool Native() const { return model_ != nullptr; }
+
+ private:
+  AsrRecognizer() = default;
+  DecodeSpec spec_;
+  std::shared_ptr<const Transducer> model_;
+  const SherpaOnnxOfflineRecognizer* sherpa_ = nullptr;
+};
 #endif
 
 /* Mean of the token log-probs, or `none` without any. */

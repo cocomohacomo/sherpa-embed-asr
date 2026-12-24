@@ -401,7 +401,7 @@ class Engine {
   std::string RunAsrOnce(const float* audio, int32_t n, double lead_sec, double tail_sec, double* wall_sec,
                          std::vector<float>* char_times, std::vector<AsrToken>* tokens, double* max_gap,
                          double* first_token = nullptr, double* mean_logprob = nullptr,
-                         const void* recognizer = nullptr /* a language's (SherpaOnnxOfflineRecognizer); null = the main */);
+                         const void* recognizer = nullptr /* a language's (AsrRecognizer); null = the main */);
   /* Language routing (docs/MULTILINGUAL.md): a final the main model is unsure
    * of is decoded by the other languages' models too; the surest wins. */
   bool LoadLanguages(std::string* warn);

@@ -105,6 +105,7 @@ struct EngineOptionsNative {
    * (sherpa-onnx blank_penalty) — the decoder emits a character where it
    * would keep silent: fewer dropped phrases, the extra fillers go in 正文化
    * (docs/COVERAGE.md §12). 0 = off */
+  bool asr_native_decode{true}; /* transducer.hpp: the ASR model on onnxruntime directly; false = sherpa-onnx's recognizer */
   double asr_blank_penalty{0.3};
   bool emit_partials{};
   /* Phase 16: partial cadence + sentence-boundary commit (python

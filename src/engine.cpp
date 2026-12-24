@@ -107,8 +107,7 @@ Engine::~Engine() {
     }
     if (impl_->asr_builder.joinable()) impl_->asr_builder.join();
     impl_->asr.reset();
-    if (impl_->recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
-    if (impl_->verify_recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->verify_recognizer);
+    impl_->verify_recognizer.reset();
   }
 #endif
 }
@@ -225,13 +224,12 @@ bool Engine::LoadLanguages(std::string* warn) {
 #if SHERPA_EMBED_ASR_HAS_SHERPA
     DecodeSpec spec;
     spec.threads = impl_->asr_threads;
-    const SherpaOnnxOfflineRecognizer* r = CreateRecognizer(L.files, spec);
-    if (!r) {
+    spec.native = impl_->opt.asr_native_decode;
+    L.rec = AsrRecognizer::Create(L.files, spec);
+    if (!L.rec) {
       SetLastError("asr_languages: cannot load the " + L.lang + " model in " + dir);
       return false;
     }
-    L.rec = std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
-        r, [](const SherpaOnnxOfflineRecognizer* x) { SherpaOnnxDestroyOfflineRecognizer(x); });
 #endif
     impl_->langs.push_back(std::move(L));
   }
@@ -631,6 +629,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     });
   }
 #endif
+  std::shared_ptr<const AsrRecognizer> made;
   auto try_create = [&](const std::string& provider) -> bool {
     SherpaOnnxVadModelConfig vad_config;
     memset(&vad_config, 0, sizeof(vad_config));
@@ -660,13 +659,12 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     const int32_t asr_threads = config.num_threads_asr > 0 ? config.num_threads_asr : 2;
     impl_->asr_threads = pool_size_ > 1 ? PoolAsrThreads(asr_threads) : asr_threads;
     impl_->asr_debug = config.debug != 0;
-    if (impl_->recognizer) SherpaOnnxDestroyOfflineRecognizer(impl_->recognizer);
     /* modified_beam_search by default (asr_beam_search): live hotwords /
      * edit_final learning apply on the next decode with no background rebuild
      * (sherpa cannot switch a made recognizer from greedy). greedy_search
      * otherwise, unless the dictionary already gives hotwords. */
-    impl_->recognizer = impl_->CreateAsr(provider, impl_->opt.asr_beam_search || !impl_->hotwords.empty());
-    if (!impl_->recognizer) {
+    made = impl_->CreateAsr(provider, impl_->opt.asr_beam_search || !impl_->hotwords.empty());
+    if (!made) {
       SetLastError("Failed to create OfflineRecognizer with provider=" + provider);
       return false;
     }
@@ -688,9 +686,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     impl_->asr_provider = impl_->provider_used;
     impl_->asr_beam = impl_->opt.asr_beam_search || !impl_->hotwords.empty();
     impl_->dict_hotwords = impl_->hotwords;
-    impl_->asr = std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
-        impl_->recognizer, [](const SherpaOnnxOfflineRecognizer* r) { SherpaOnnxDestroyOfflineRecognizer(r); });
-    impl_->recognizer = nullptr;
+    impl_->asr = made;
   }
   if (!LoadLanguages(&warn)) return false;
   init_asr_sec_ = since(asr_t0);

@@ -72,7 +72,7 @@ std::string Engine::PostprocessText(const std::string& raw, const std::vector<fl
 }
 
 #if SHERPA_EMBED_ASR_HAS_SHERPA
-const SherpaOnnxOfflineRecognizer* Engine::Impl::CreateAsr(const std::string& provider_name, bool beam) const {
+std::shared_ptr<const AsrRecognizer> Engine::Impl::CreateAsr(const std::string& provider_name, bool beam) const {
   DecodeSpec spec;
   spec.threads = asr_threads;
   spec.debug = asr_debug;
@@ -81,14 +81,15 @@ const SherpaOnnxOfflineRecognizer* Engine::Impl::CreateAsr(const std::string& pr
   spec.max_active_paths = opt.max_active_paths;
   spec.hotwords_score = opt.hotwords_score;
   spec.blank_penalty = static_cast<float>(opt.asr_blank_penalty); /* greedy only (docs/COVERAGE.md §12) */
-  return CreateRecognizer(asr_files, spec);
+  spec.native = opt.asr_native_decode;
+  return AsrRecognizer::Create(asr_files, spec);
 }
 
-const SherpaOnnxOfflineRecognizer* Engine::Impl::VerifyRecognizer() {
+std::shared_ptr<const AsrRecognizer> Engine::Impl::VerifyRecognizer() {
   if (!verify_wanted) return nullptr;
   std::call_once(verify_once, [this] {
     /* the re-decode recognizer: same model, beam search for hotwords, 1 thread
-     * (~246 MB). Only when the finals' recognizer cannot be shared: greedy
+     * (~246 MB with sherpa-onnx's; the native one shares the loaded model). Only when the finals' recognizer cannot be shared: greedy
      * search (asr_beam_search=0) or correction_share_asr=0. Created here, on
      * the first re-decode (the text worker's lowest-priority thread), so the
      * engine is ready without waiting for it. */
@@ -96,7 +97,9 @@ const SherpaOnnxOfflineRecognizer* Engine::Impl::VerifyRecognizer() {
     spec.beam = true;
     spec.max_active_paths = 4;
     spec.hotwords_score = opt.correction_hotword_score;
-    verify_recognizer = CreateRecognizer(asr_files, spec);
+    spec.native = opt.asr_native_decode;
+    if (const auto main = Asr(nullptr)) verify_recognizer = main->With(spec); /* the loaded model, another search */
+    if (!verify_recognizer) verify_recognizer = AsrRecognizer::Create(asr_files, spec);
     std::lock_guard<std::mutex> lock(asr_mu);
     verify_made = verify_recognizer != nullptr;
   });

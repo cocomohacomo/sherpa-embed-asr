@@ -283,11 +283,10 @@ struct Engine::Impl {
   /* AsrConfig strings read from config=<json> (config points into these) */
   std::map<std::string, std::string> owned_config;
 #if SHERPA_EMBED_ASR_HAS_SHERPA
-  const SherpaOnnxOfflineRecognizer* recognizer = nullptr; /* the one Init made (null once wrapped) */
   /* The recognizer finals decode with. Shared so a swap (greedy -> beam search
    * when the host adds hotwords during the session) never frees one a
    * worker is decoding with. Read with Asr(). */
-  std::shared_ptr<const SherpaOnnxOfflineRecognizer> asr;
+  std::shared_ptr<const AsrRecognizer> asr;
   bool asr_beam = false;          /* asr runs modified_beam_search (hotwords work) */
   bool asr_building = false;      /* a beam-search recognizer is being made */
   std::thread asr_builder;
@@ -299,7 +298,7 @@ struct Engine::Impl {
   std::vector<std::string> live_terms, live_rejected;
   std::map<std::string, double> learned_scores; /* strength of terms learned from edits */
   std::string live_hotwords, live_hotwords_corr; /* sherpa lines (finals / correction re-decode) */
-  std::shared_ptr<const SherpaOnnxOfflineRecognizer> Asr(std::string* hotwords) {
+  std::shared_ptr<const AsrRecognizer> Asr(std::string* hotwords) {
     std::lock_guard<std::mutex> lock(asr_mu);
     if (hotwords) {
       *hotwords = asr_beam ? dict_hotwords : std::string();
@@ -307,16 +306,16 @@ struct Engine::Impl {
     }
     return asr;
   }
-  const SherpaOnnxOfflineRecognizer* CreateAsr(const std::string& provider_name, bool beam) const;
+  std::shared_ptr<const AsrRecognizer> CreateAsr(const std::string& provider_name, bool beam) const;
   /* correction: modified_beam_search with hotwords, 1 thread (its worker) */
   /* the correction's re-decode recognizer: created on first use, on the
    * text worker's side (engine creation does not wait for it) */
-  const SherpaOnnxOfflineRecognizer* verify_recognizer = nullptr;
+  std::shared_ptr<const AsrRecognizer> verify_recognizer;
   bool verify_wanted = false;
   bool verify_made = false; /* (asr_mu) once made, the re-decodes keep it */
   std::once_flag verify_once;
   /** verify_recognizer, created on the first call (nullptr when not wanted / failed). */
-  const SherpaOnnxOfflineRecognizer* VerifyRecognizer();
+  std::shared_ptr<const AsrRecognizer> VerifyRecognizer();
 #endif
   AsrConfig config{};
   EngineOptionsNative opt;
@@ -329,7 +328,7 @@ struct Engine::Impl {
     TransducerFiles files;
     bool sentence_case = false, period = false; /* the post-processing set */
 #if SHERPA_EMBED_ASR_HAS_SHERPA
-    std::shared_ptr<const SherpaOnnxOfflineRecognizer> rec;
+    std::shared_ptr<const AsrRecognizer> rec;
 #endif
   };
   std::vector<LangModel> langs;

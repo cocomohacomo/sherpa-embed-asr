@@ -18,7 +18,9 @@
 #include <vector>
 
 #include "archive.hpp"
+#include "onnx_writer.hpp"
 #include "secure_store.hpp"
+#include "swoosh_fusion.hpp"
 #include "oed/store.hpp"
 #include "sherpa_embed_asr/asr_c_api.h"
 
@@ -166,7 +168,12 @@ int main(int argc, char** argv) {
   const auto audio = [&](const std::string& b) { DecodeAudio(b, file); };
 
   struct Case { const char* name; std::string seed; std::function<void(const std::string&)> run; };
+  const auto onnx = [](const std::string& b) {
+    std::string m = b;
+    sherpa_embed_asr::FuseSwoosh(reinterpret_cast<uint8_t*>(m.data()), m.size());
+  };
   std::vector<Case> cases = {
+      {"onnx", onnx_writer::SwooshModel(false, "w"), onnx}, {"onnx-max", onnx_writer::SwooshModel(true, "w"), onnx},
       {"wav16", Wav(1, 1, 16, 900), audio},   {"wav24x2", Wav(1, 2, 24, 400), audio},
       {"wavfloat", Wav(3, 1, 32, 400), audio}, {"mp3", Mp3(6), audio},
       {"caf", Caf(500), audio},               {"archive", plain, archive},

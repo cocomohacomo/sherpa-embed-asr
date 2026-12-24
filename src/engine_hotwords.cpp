@@ -75,22 +75,20 @@ int32_t Engine::SetHotwords(const char* terms) {
      * WASM is single-threaded here, so rebuild inline instead of creating a
      * native thread; desktop keeps the background rebuild behavior. */
 #if defined(__EMSCRIPTEN__)
-    const SherpaOnnxOfflineRecognizer* r = impl_->CreateAsr(impl_->asr_provider, true);
+    auto r = impl_->CreateAsr(impl_->asr_provider, true);
     std::lock_guard<std::mutex> lock(impl_->asr_mu);
     if (r) {
-      impl_->asr = std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
-          r, [](const SherpaOnnxOfflineRecognizer* p) { SherpaOnnxDestroyOfflineRecognizer(p); });
+      impl_->asr = std::move(r);
       impl_->asr_beam = true;
     }
     impl_->asr_building = false;
 #else
     if (impl_->asr_builder.joinable()) impl_->asr_builder.join();
     impl_->asr_builder = std::thread([this] {
-      const SherpaOnnxOfflineRecognizer* r = impl_->CreateAsr(impl_->asr_provider, true);
+      auto r = impl_->CreateAsr(impl_->asr_provider, true);
       std::lock_guard<std::mutex> lock(impl_->asr_mu);
       if (r) {
-        impl_->asr = std::shared_ptr<const SherpaOnnxOfflineRecognizer>(
-            r, [](const SherpaOnnxOfflineRecognizer* p) { SherpaOnnxDestroyOfflineRecognizer(p); });
+        impl_->asr = std::move(r);
         impl_->asr_beam = true;
       }
       impl_->asr_building = false;

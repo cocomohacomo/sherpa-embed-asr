@@ -125,6 +125,8 @@ add_library(sherpa_embed_asr_core OBJECT
   src/transcript.cpp
   src/install_root.cpp
   src/sherpa_runtime.cpp
+  src/swoosh_fusion.cpp
+  src/transducer.cpp
   src/settings_pack.cpp
   src/settings_apply.cpp
   src/archive.cpp
@@ -288,7 +290,7 @@ endif()
 # Internal functions are not exported from the DLL: compile them in.
 add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/asr_model.cpp src/term_learner.cpp src/punct_tidy.cpp src/homophone.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
   src/secure_store.cpp src/voiceprint_db.cpp src/secure_blob.cpp src/file_io.cpp src/user_dir.cpp src/aux_iva.cpp src/fft.cpp src/archive.cpp src/settings_apply.cpp src/session_audio.cpp src/speaker_book.cpp src/transcript.cpp third_party/oed/src/store.cpp
-  src/segmentation.cpp src/config.cpp src/campplus_trunk.cpp src/diarization.cpp src/diarization_relabel.cpp src/diarization_segment.cpp src/diarization_state.cpp src/diarization_turncut.cpp src/sherpa_runtime.cpp)
+  src/segmentation.cpp src/config.cpp src/campplus_trunk.cpp src/diarization.cpp src/diarization_relabel.cpp src/diarization_segment.cpp src/diarization_state.cpp src/diarization_turncut.cpp src/sherpa_runtime.cpp src/swoosh_fusion.cpp src/transducer.cpp)
 target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include third_party/oed/include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if(OpenSSL_FOUND)
   target_link_libraries(sherpa_embed_asr_unit_tests PRIVATE OpenSSL::Crypto)
@@ -338,6 +340,12 @@ if(SHERPA_EMBED_ASR_BUILD_APPS)
     target_link_libraries(embed_cache_smoke PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
     add_executable(campplus_trunk_smoke apps/campplus_trunk_smoke.cpp $<TARGET_OBJECTS:sherpa_embed_asr_core>)
     target_link_libraries(campplus_trunk_smoke PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
+    if(SHERPA_EMBED_ASR_HAS_SHERPA)
+      add_executable(asr_native_check apps/asr_native_check.cpp $<TARGET_OBJECTS:sherpa_embed_asr_core>)
+      target_include_directories(asr_native_check PRIVATE src "${_sherpa_inc}")
+      target_compile_definitions(asr_native_check PRIVATE SHERPA_EMBED_ASR_HAS_SHERPA=1)
+      target_link_libraries(asr_native_check PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
+    endif()
     add_executable(seg_skip_smoke apps/seg_skip_smoke.cpp $<TARGET_OBJECTS:sherpa_embed_asr_core>)
     target_link_libraries(seg_skip_smoke PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
   endif()

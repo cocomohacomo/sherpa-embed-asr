@@ -389,15 +389,15 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
     n += lead_n + tail_n;
   }
   std::string hot;
-  std::shared_ptr<const SherpaOnnxOfflineRecognizer> main_rec;
-  const SherpaOnnxOfflineRecognizer* rec = static_cast<const SherpaOnnxOfflineRecognizer*>(recognizer);
+  std::shared_ptr<const AsrRecognizer> main_rec;
+  const AsrRecognizer* rec = static_cast<const AsrRecognizer*>(recognizer);
   if (!rec) {
     main_rec = impl_->Asr(&hot); /* held for the decode: a swap cannot free it */
     rec = main_rec.get();
   }
   if (!rec) throw std::runtime_error("sherpa-onnx: no recognizer");
   RawDecode d;
-  if (!DecodeOnce(rec, audio, n, hot, &d)) throw std::runtime_error("sherpa-onnx: cannot create an offline stream");
+  if (!rec->Decode(audio, n, hot, &d)) throw std::runtime_error("sherpa-onnx: cannot create an offline stream");
   *wall_sec = d.wall;
   std::string text = d.text;
   const size_t count = d.times.size();
@@ -470,12 +470,12 @@ std::vector<AsrToken> Engine::Redecode(const std::vector<float>& audio, const st
    * hotwords): hear the final again on it instead of making a second one
    * (correction_share_asr). The hotwords are per stream with their own score,
    * so the recognizers' hotwords_score does not matter here. */
-  std::shared_ptr<const SherpaOnnxOfflineRecognizer> shared;
+  std::shared_ptr<const AsrRecognizer> shared;
   if (impl_->opt.correction_share_asr) {
     std::lock_guard<std::mutex> lock(impl_->asr_mu);
     if (impl_->asr_beam && !impl_->verify_made) shared = impl_->asr;
   }
-  const SherpaOnnxOfflineRecognizer* rec = shared ? shared.get() : impl_->VerifyRecognizer();
+  const std::shared_ptr<const AsrRecognizer> rec = shared ? shared : impl_->VerifyRecognizer();
   if (!rec) return {};
   /* same padding as RunAsr: lead pad, minimum length */
   const int32_t lead_n = static_cast<int32_t>(impl_->opt.asr_lead_pad_sec * kSampleRate + 0.5);
@@ -502,7 +502,7 @@ std::vector<AsrToken> Engine::Redecode(const std::vector<float>& audio, const st
   /* no hotwords: a plain beam search (the light correction hears the
    * flagged final again without candidates: docs/LIGHT_CORRECTION.md) */
   RawDecode d;
-  if (!DecodeOnce(rec, x.data(), static_cast<int32_t>(x.size()), hot, &d)) return {};
+  if (!rec->Decode(x.data(), static_cast<int32_t>(x.size()), hot, &d)) return {};
   std::vector<AsrToken> out;
   for (size_t i = 0; i < d.tokens.size(); ++i) {
     AsrToken t;

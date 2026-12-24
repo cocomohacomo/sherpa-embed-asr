@@ -160,6 +160,7 @@
     {"key": "learned_hotword_max", "json": ["hotwords.learned_max"], "native": "learned_hotword_max", "default": 2.5, "python": false, "cxx": "learned_hotword_max", "cxx_type": "float"},
     {"key": "max_active_paths", "json": ["max_active_paths"], "native": "max_active_paths", "default": 8, "cxx": "max_active_paths", "cxx_type": "int32"},
     {"key": "asr_beam_search", "json": ["asr.beam_search"], "native": "asr_beam_search", "default": true, "cxx": "asr_beam_search", "cxx_type": "bool"},
+    {"key": "asr_native_decode", "json": ["asr.native_decode"], "native": "asr_native_decode", "default": true, "python": false, "cxx": "asr_native_decode", "cxx_type": "bool"},
     {"key": "asr_blank_penalty", "json": ["asr.blank_penalty"], "native": "asr_blank_penalty", "default": 0.3, "python": false, "cxx": "asr_blank_penalty", "cxx_type": "double"},
     {"key": "debug", "json": ["debug"], "struct": "debug", "default": false},
     {"key": "llm_context", "json": ["llm.context"], "native": "llm_context", "default": false, "cxx": "llm_context", "cxx_type": "bool"},
