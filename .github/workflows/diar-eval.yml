@@ -27,7 +27,7 @@ jobs:
     env:
       PYTHONPATH: python
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
-      REPLAY: "new=;old=relabel_alike_share=0,min_update_sec=0.8;alike=min_update_sec=0.8;upd=relabel_alike_share=0;al15=relabel_alike_share=0.15;s55=relabel_alike_similarity=0.55;s65=relabel_alike_similarity=0.65;s70=relabel_alike_similarity=0.7;mu2=min_update_sec=2"
+      REPLAY: "new=;old=relabel_alike_share=0"
       VARIANTS: ${{ inputs.variants || 'new=;old=relabel_alike_share=0' }}
     steps:
       - uses: actions/checkout@v4

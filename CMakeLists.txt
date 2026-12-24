@@ -299,6 +299,9 @@ add_executable(sherpa_embed_asr_mutation_tests tests/cpp/mutation_tests.cpp)
 target_include_directories(sherpa_embed_asr_mutation_tests PRIVATE src include third_party/oed/include "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(sherpa_embed_asr_mutation_tests PRIVATE sherpa_embed_asr_core ${SEA_LINK_DEPS} ${CMAKE_DL_LIBS})
 target_compile_definitions(sherpa_embed_asr_mutation_tests PRIVATE SHERPA_EMBED_ASR_BUILD)
+if(WIN32)
+  target_link_libraries(sherpa_embed_asr_mutation_tests PRIVATE bcrypt crypt32 mfplat mfreadwrite mfuuid ole32)
+endif()
 add_test(NAME mutation_tests COMMAND sherpa_embed_asr_mutation_tests)
 # The engine loads the full and the pruned kana-kanji table identically (pack_distro, docs/DOWNSIZING.md §6).
 add_executable(kana_kanji_check apps/kana_kanji_check.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp
