@@ -239,8 +239,13 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
   transcript_.AddFinal(std::move(tseg));
   if (ChannelSpeakerJob() && !spk.empty())
     impl_->channel_speakers.AddFinal(spk, job_.offset + speech_t0, job_.offset + speech_t1);
-  Emit(ev);
-  /* queued after the final's llm_context record (below): the worker's
+  /* The final and what belongs to it (llm_context record, speaker, overlaps)
+   * go out in one batch: the text worker's events of an earlier final must
+   * not come between them (docs/LLM_INTERFACE.md: the record right after its
+   * final; the python binding regroups the overlaps the same way). */
+  std::vector<AsrEvent> group{ev};
+  std::string llm_json; /* le.text, until the delivery */
+  /* queued after the delivery (below): the worker's
    * llm_update finds the final's id even when it finishes at once */
   const int64_t llm_id = llm ? ++llm_final_id_ : 0;
   std::optional<CorrectionJob> correction_job;
@@ -335,10 +340,10 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
       llm_refs_.push_back({f.id, job_.offset + speech_t0, job_.offset + speech_t1, ev.t0_unix, spk_on ? spk : std::string()});
       if (llm_refs_.size() > 4096) llm_refs_.pop_front();
     }
-    const std::string json = LlmContextJson(f);
+    llm_json = LlmContextJson(f);
     AsrEvent le{};
     le.type = ASR_EVENT_LLM_CONTEXT;
-    le.text = json.c_str();
+    le.text = llm_json.c_str();
     le.t0_sec = t0;
     le.t1_sec = t1;
     le.speech_t0_sec = speech_t0;
@@ -347,10 +352,8 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     le.turn_index = -1;
     le.speaker_count = speaker_count;
     StampUnix(&le, job_.offset);
-    Emit(le);
+    group.push_back(le);
   }
-  if (correction_job) correction_->Enqueue(std::move(*correction_job));
-
   if (spk_on) {
     AsrEvent se = ev;
     se.type = ASR_EVENT_SPEAKER;
@@ -358,7 +361,7 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
     se.t1_sec = se.speech_t1_sec = speech_t1;
     se.raw_text = nullptr;
     StampUnix(&se, job_.offset);
-    Emit(se);
+    group.push_back(se);
     for (size_t i = 0; i < ov_t.size(); ++i) {
       AsrEvent oe{};
       oe.type = ASR_EVENT_OVERLAP;
@@ -370,8 +373,15 @@ void Engine::EmitFinal(const float* audio, int32_t n, double t0, double t1, doub
       oe.turn_index = -1;
       oe.speaker_count = speaker_count;
       StampUnix(&oe, job_.offset);
-      Emit(oe);
+      group.push_back(oe);
     }
+  }
+  sink_.Batch([&](const EventSink::Deliver& deliver) {
+    for (const AsrEvent& e : group) deliver(e);
+  });
+  if (correction_job) correction_->Enqueue(std::move(*correction_job));
+
+  if (spk_on) {
     SegmentNative seg{speech_t0, speech_t1, text, spk, !ov_t.empty(), bc};
     EmitTurns(impl_->merger.Add(seg)); /* channel speakers: turns across the channels, in finalize order */
   }

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 import unittest
 from pathlib import Path
 
@@ -59,6 +60,52 @@ class LlmContextEventTests(unittest.TestCase):
         for options in ("", "parallel_workers=0;final_postprocess=0"):
             with self.subTest(options=options):
                 self._check(options)
+
+    def test_nothing_comes_between_a_final_and_its_record(self) -> None:
+        """A host slow in its FINAL callback: the text worker's events of the
+        final before are waiting for that callback to return."""
+        from sherpa_embed_asr.der_eval import _read_wav_f32
+        from sherpa_embed_asr.native_engine import EVENT_NAMES, NativeStreamingAsr
+        from sherpa_embed_asr.pipeline import AsrHarnessConfig
+
+        cfg = AsrHarnessConfig.from_json(REPO / "configs/asr_diarization.json")
+        cfg.emit_partials = False
+        cfg.llm_context = True
+        cfg.correction_suggest = True
+        order: list[str] = []
+
+        def host(ev: dict) -> None:
+            order.append(ev["type"])
+
+        eng = NativeStreamingAsr(cfg.resolve(REPO), on_event=host)
+        # below the binding's own regrouping: the events as the C API sends them
+        native = eng._handle_event
+        raw: list[str] = []
+
+        def record(e) -> None:  # noqa: ANN001
+            kind = EVENT_NAMES[int(e.type)]
+            if kind == "llm_context":
+                kind = json.loads(e.text)["type"]
+            raw.append(kind)
+            if kind == "final":
+                time.sleep(0.1)
+            native(e)
+
+        eng._handle_event = record
+        eng.init()
+        try:
+            pcm, _ = _read_wav_f32(WAV)
+            for i in range(0, pcm.size, 1600):
+                eng.push_pcm(pcm[i : i + 1600])
+            eng.flush()
+        finally:
+            eng.close()
+        self.assertGreater(raw.count("final"), 1, raw)
+        self.assertIn("llm_update", raw)
+        for events in (raw, order):
+            for i, kind in enumerate(events):
+                if kind == "final":
+                    self.assertEqual(events[i + 1 : i + 3], ["llm_context", "speaker"], events)
 
 
 if __name__ == "__main__":
