@@ -1835,6 +1835,10 @@ static void TestFindTransducer() {
   /* a named file that exists wins */
   want.encoder = "encoder-x.onnx";
   CHECK(fs::path(FindTransducer(dir, want).encoder).filename() == "encoder-x.onnx");
+  /* ".q8." is 8-bit too: not the FP32 file beside it */
+  fs::remove(d / "encoder-x.int8.onnx", ec);
+  std::ofstream(d / "encoder-x.q8.onnx") << "x";
+  CHECK(fs::path(FindTransducer(dir).encoder).filename() == "encoder-x.q8.onnx");
   fs::remove(d / "joiner-x.int8.onnx", ec);
   CHECK(FindTransducer(dir).Missing() == "joiner");
   fs::remove_all(d, ec);

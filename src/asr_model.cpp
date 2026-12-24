@@ -22,6 +22,11 @@ bool Exists(const std::string& p) {
   return !p.empty() && std::filesystem::is_regular_file(FsPath(p), ec);
 }
 
+/* 8-bit weights by the usual names: encoder.int8.onnx, encoder.q8.onnx */
+bool EightBit(const std::string& name) {
+  return name.find(".int8.") != std::string::npos || name.find(".q8.") != std::string::npos;
+}
+
 /* the folder's <part>*.onnx, int8 first ("" when there is none) */
 std::string FindPart(const std::string& dir, const std::string& part) {
   std::string best;
@@ -29,9 +34,9 @@ std::string FindPart(const std::string& dir, const std::string& part) {
   for (const auto& f : std::filesystem::directory_iterator(FsPath(dir), ec)) {
     const std::string name = f.path().filename().u8string();
     if (name.rfind(part, 0) != 0 || f.path().extension() != ".onnx") continue;
-    const bool int8 = name.find(".int8.") != std::string::npos;
+    const bool int8 = EightBit(name);
     /* sorted choice: the same file whatever order the folder lists */
-    const bool best_int8 = best.find(".int8.") != std::string::npos;
+    const bool best_int8 = EightBit(best);
     if (best.empty() || (int8 && !best_int8) || (int8 == best_int8 && name < best)) best = name;
   }
   return best.empty() ? std::string() : JoinPath(dir, best);

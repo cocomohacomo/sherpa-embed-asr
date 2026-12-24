@@ -21,11 +21,11 @@ def provider_base(provider: str) -> str:
 
 def find_model_part(model_dir: str, wanted: str, part: str) -> str:
     """A transducer file: ``wanted`` when it exists, else the folder's own
-    ``<part>*.onnx`` (int8 first) — the same rule as the C++ engine
+    ``<part>*.onnx`` (int8 / q8 first) — the same rule as the C++ engine
     (src/asr_model.cpp), so another sherpa-onnx model drops in by model_dir."""
     if wanted and Path(wanted).is_file():
         return wanted
-    found = sorted(Path(model_dir).glob(f"{part}*.onnx"), key=lambda f: (".int8." not in f.name, f.name))
+    found = sorted(Path(model_dir).glob(f"{part}*.onnx"), key=lambda f: (not any(q in f.name for q in (".int8.", ".q8.")), f.name))
     return str(found[0]) if found else wanted
 
 
