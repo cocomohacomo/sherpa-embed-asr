@@ -210,6 +210,10 @@ class _RelabelMixin:
         B = M @ M.T
         merge_thr = cfg.relabel_center_threshold if self._relabel_centred(hist) else cfg.relabel_threshold
         m = len(groups)
+        raw = None
+        if cfg.relabel_raw_merge > 0 and self._relabel_centred(hist):
+            R = np.stack([np.sum([hist[i][2] for i in g], axis=0) for g in groups])
+            raw = R @ R.T
         alive = list(range(m))
         members = {a: [a] for a in range(m)}
         while len(alive) > 1:
@@ -222,7 +226,17 @@ class _RelabelMixin:
                     if v > best:
                         best, ba, bb = v, a, b
             if best < merge_thr:
-                break
+                if raw is None:
+                    break
+                # plainly the same voice as recorded: centring has no say
+                pairs = [(raw[a, b] / np.sqrt(raw[a, a] * raw[b, b]), a, b)
+                         for x, a in enumerate(alive) for b in alive[x + 1:]]
+                best, ba, bb = max(pairs, key=lambda t: (t[0], -t[1], -t[2]))
+                if best < cfg.relabel_raw_merge:
+                    break
+            if raw is not None:
+                raw[ba, :] += raw[bb, :]
+                raw[:, ba] += raw[:, bb]
             B[ba, :] += B[bb, :]
             B[:, ba] += B[:, bb]
             sizes[ba] += sizes[bb]

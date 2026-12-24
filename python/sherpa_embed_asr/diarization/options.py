@@ -60,6 +60,8 @@ class DiarizationConfig:
     relabel_new_similarity: float = 0.0
     live_relabel_first_sec: float = 0.0
     warmup_similarity: float = 0.0
+    live_raw_join: float = 0.0
+    relabel_raw_merge: float = 0.0
     # Final re-labeling: clusters with less than this share of the session's
     # speech go to the nearest larger one (0 = off).
     relabel_absorb_share: float = _default("diarization_relabel_absorb_share")

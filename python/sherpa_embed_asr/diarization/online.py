@@ -137,7 +137,10 @@ class OnlineSpeakerClusterer(
             thr = max(thr, cfg.warmup_similarity)
         joinable = sims >= thr
         if centred is not None:
-            joinable &= centred >= cfg.live_center_threshold
+            alike = centred >= cfg.live_center_threshold
+            if cfg.live_raw_join > 0:  # plainly the same voice: centring has no say
+                alike |= sims >= cfg.live_raw_join
+            joinable &= alike
             cand = np.where(joinable)[0]
             if cand.size:
                 best_i = int(cand[np.argmax(centred[cand])])
