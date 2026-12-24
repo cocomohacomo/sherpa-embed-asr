@@ -104,6 +104,10 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `diarization.live_center_threshold` | diarization_live_center_threshold | live_center_threshold | `0.2` |
 | `diarization.live_center_sticky` | diarization_live_center_sticky | live_center_sticky | `0.1` |
 | `diarization.live_center_min_pieces` | diarization_live_center_min_pieces | live_center_min_pieces | `6` |
+| `diarization.warmup_similarity` | diarization_warmup_similarity | warmup_similarity | `0.5` |
+| `diarization.live_raw_join` | diarization_live_raw_join | live_raw_join | `0.7` |
+| `diarization.relabel_raw_merge` | diarization_relabel_raw_merge | relabel_raw_merge | `0.8` |
+| `diarization.relabel_new_similarity` | diarization_relabel_new_similarity | relabel_new_similarity | `0.5` |
 | `diarization.relabel_threshold` | diarization_relabel_threshold | relabel_threshold | `0.55` |
 | `diarization.relabel_consensus` | — | relabel_consensus | `false` |
 | `diarization.relabel_micro_threshold` | diarization_relabel_micro_threshold | relabel_micro_threshold | `0.75` |

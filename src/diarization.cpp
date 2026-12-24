@@ -287,12 +287,16 @@ std::vector<double> OnlineSpeakerClusterer::CentredSimilarities(const std::vecto
 
 std::pair<int, bool> OnlineSpeakerClusterer::NearestMatch(const std::vector<float>& sims,
                                                           const std::vector<double>& centred) const {
+  /* no session mean yet: only the raw cosine speaks, so it must say more */
+  const bool warmup = opt_.live_center && centred.empty();
+  const float floor = warmup ? std::max(opt_.similarity_threshold, opt_.warmup_similarity) : opt_.similarity_threshold;
   int near = -1, join = -1;
   for (size_t i = 0; i < sims.size(); ++i) {
     if (near < 0 || sims[i] > sims[static_cast<size_t>(near)]) near = static_cast<int>(i);
-    /* live_center: join only when the raw AND the centred cosine pass */
-    if (sims[i] < opt_.similarity_threshold) continue;
-    if (!centred.empty() && centred[i] < opt_.live_center_threshold) continue;
+    /* live_center: join when the raw AND the centred cosine pass, or plainly the same voice */
+    if (sims[i] < floor) continue;
+    const bool same_voice = opt_.live_raw_join > 0.f && sims[i] >= opt_.live_raw_join;
+    if (!centred.empty() && !same_voice && centred[i] < opt_.live_center_threshold) continue;
     const bool better = join < 0 || (centred.empty() ? sims[i] > sims[static_cast<size_t>(join)]
                                                      : centred[i] > centred[static_cast<size_t>(join)]);
     if (better) join = static_cast<int>(i);

@@ -56,12 +56,17 @@ class DiarizationConfig:
     relabel_max_items: int = 20000
     relabel_short_follow: bool = True
     relabel_min_cluster_sec: float = _default("diarization_relabel_min_cluster_sec")
-    relabel_new_min_sec: float = 3.0
-    relabel_new_similarity: float = 0.0
-    live_relabel_first_sec: float = 0.0
-    warmup_similarity: float = 0.0
-    live_raw_join: float = 0.0
-    relabel_raw_merge: float = 0.0
+    # ... or fewer, when its voice is unlike (cosine below this) every other
+    # cluster's (0 = off: only relabel_min_cluster_sec counts).
+    relabel_new_similarity: float = _default("diarization_relabel_new_similarity")
+    # Clusters whose voices as recorded are this close are one speaker,
+    # whatever the centred cosine says (0 = off).
+    relabel_raw_merge: float = _default("diarization_relabel_raw_merge")
+    # live_center: the join threshold until the session mean is known (the
+    # higher of it and similarity_threshold), and the raw cosine from which a
+    # piece joins whatever the centred one says (0 = off).
+    warmup_similarity: float = _default("diarization_warmup_similarity")
+    live_raw_join: float = _default("diarization_live_raw_join")
     # Final re-labeling: clusters with less than this share of the session's
     # speech go to the nearest larger one (0 = off).
     relabel_absorb_share: float = _default("diarization_relabel_absorb_share")

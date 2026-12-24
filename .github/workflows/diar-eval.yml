@@ -7,7 +7,7 @@ on:
     inputs:
       variants:
         description: "name=key=value,key=value;name2=..."
-        default: "new=;old=unsettled_similarity=0;u40=unsettled_similarity=0.4"
+        default: "new=;old=warmup_similarity=0,live_raw_join=0,relabel_raw_merge=0,relabel_new_similarity=0"
   push:
     paths:
       - "src/diarization*.cpp"
@@ -23,12 +23,12 @@ concurrency:
 jobs:
   jvnv-meetings:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       PYTHONPATH: python
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
-      REPLAY: "new=;w0j0.7m0.75=relabel_new_similarity=0.5,warmup_similarity=0,live_raw_join=0.7,relabel_raw_merge=0.75;w0.5j0.7m0.75=relabel_new_similarity=0.5,warmup_similarity=0.5,live_raw_join=0.7,relabel_raw_merge=0.75;w0.55j0.7m0.75=relabel_new_similarity=0.5,warmup_similarity=0.55,live_raw_join=0.7,relabel_raw_merge=0.75;w0.6j0.7m0.75=relabel_new_similarity=0.5,warmup_similarity=0.6,live_raw_join=0.7,relabel_raw_merge=0.75;w0.5j0.7m0.72=relabel_new_similarity=0.5,warmup_similarity=0.5,live_raw_join=0.7,relabel_raw_merge=0.72;w0.5j0.7m0.78=relabel_new_similarity=0.5,warmup_similarity=0.5,live_raw_join=0.7,relabel_raw_merge=0.78;w0.5j0.7m0.8=relabel_new_similarity=0.5,warmup_similarity=0.5,live_raw_join=0.7,relabel_raw_merge=0.8;w0.5j0.7m0.85=relabel_new_similarity=0.5,warmup_similarity=0.5,live_raw_join=0.7,relabel_raw_merge=0.85;w0.5j0.6m0.75=relabel_new_similarity=0.5,warmup_similarity=0.5,live_raw_join=0.6,relabel_raw_merge=0.75;w0.5j0.65m0.75=relabel_new_similarity=0.5,warmup_similarity=0.5,live_raw_join=0.65,relabel_raw_merge=0.75;w0.5j0.75m0.75=relabel_new_similarity=0.5,warmup_similarity=0.5,live_raw_join=0.75,relabel_raw_merge=0.75;w.5 rct15=relabel_new_similarity=0.5,warmup_similarity=0.5,live_raw_join=0.7,relabel_raw_merge=0.75,relabel_center_threshold=0.15;w.55 rct15=relabel_new_similarity=0.5,warmup_similarity=0.55,live_raw_join=0.7,relabel_raw_merge=0.75,relabel_center_threshold=0.15;w.5 rct25=relabel_new_similarity=0.5,warmup_similarity=0.5,live_raw_join=0.7,relabel_raw_merge=0.75,relabel_center_threshold=0.25;w.5 f10=relabel_new_similarity=0.5,warmup_similarity=0.5,live_raw_join=0.7,relabel_raw_merge=0.75,live_relabel_first_sec=10;w.55 f10=relabel_new_similarity=0.5,warmup_similarity=0.55,live_raw_join=0.7,relabel_raw_merge=0.75,live_relabel_first_sec=10;w.55 e15=relabel_new_similarity=0.5,warmup_similarity=0.55,live_raw_join=0.7,relabel_raw_merge=0.75,live_relabel_sec=15;w.5 n55=relabel_new_similarity=0.5,warmup_similarity=0.5,live_raw_join=0.7,relabel_raw_merge=0.75,relabel_new_similarity=0.55;w.55 n60=relabel_new_similarity=0.5,warmup_similarity=0.55,live_raw_join=0.7,relabel_raw_merge=0.75,relabel_new_similarity=0.6;w.55 un40=relabel_new_similarity=0.5,warmup_similarity=0.55,live_raw_join=0.7,relabel_raw_merge=0.75,unsettled_similarity=0.4;w.55 un30=relabel_new_similarity=0.5,warmup_similarity=0.55,live_raw_join=0.7,relabel_raw_merge=0.75,unsettled_similarity=0.3;w.55 un45=relabel_new_similarity=0.5,warmup_similarity=0.55,live_raw_join=0.7,relabel_raw_merge=0.75,unsettled_similarity=0.45"
-      VARIANTS: ${{ inputs.variants || 'new=;old=unsettled_similarity=0;u40=unsettled_similarity=0.4' }}
+      REPLAY: "new=;old=warmup_similarity=0,live_raw_join=0,relabel_raw_merge=0,relabel_new_similarity=0;no_warmup=warmup_similarity=0;no_raw_join=live_raw_join=0;no_raw_merge=relabel_raw_merge=0;no_new=relabel_new_similarity=0"
+      VARIANTS: ${{ inputs.variants || 'new=;old=warmup_similarity=0,live_raw_join=0,relabel_raw_merge=0,relabel_new_similarity=0' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -85,6 +85,7 @@ jobs:
         run: |
           python scripts/eval_native_meeting.py --dir .cache/eval/ja_meet --dir .cache/eval/ja_meet_open \
             --dir .cache/eval/ja_meet_b --dir .cache/eval/ja_meet_open_b \
+            --dir .cache/eval/ja_short --dir .cache/eval/ja_mono --dir .cache/eval/ja_long \
             --variants "$VARIANTS" --jobs 4 --out diar_eval.json
 
       - uses: actions/upload-artifact@v4

@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
-import dataclasses
 import pickle
 import sys
 from pathlib import Path
@@ -54,7 +53,7 @@ def record(wav: Path, out: Path, config: str) -> str:
         eng.push_pcm(x[i: i + 1600])
     eng.flush()
     dst.write_bytes(pickle.dumps({"set": wav.parent.name, "name": wav.stem, "ref": parse_rttm(wav.with_suffix(".rttm")),
-                                  "calls": calls, "diar": dataclasses.asdict(eng.diarizer.config)}))
+                                  "calls": calls}))
     return f"{dst.name}: {len(calls)} utterances"
 
 
@@ -68,15 +67,16 @@ def options(text: str) -> dict:
     return out
 
 
-def replay(path: Path, over: dict) -> dict:
+def replay(path: Path, over: dict, config: str) -> dict:
     import numpy as np
 
     from sherpa_embed_asr.der_eval import score_diarization
-    from sherpa_embed_asr.diarization import DiarizationConfig, OnlineSpeakerClusterer
+    from sherpa_embed_asr.diarization import OnlineSpeakerClusterer
     from sherpa_embed_asr.diarization.options import SegmentAnalysis
+    from sherpa_embed_asr.pipeline import AsrHarnessConfig
 
     d = pickle.loads(path.read_bytes())
-    cfg = DiarizationConfig(**d["diar"])
+    cfg = AsrHarnessConfig.from_json(REPO / config).diarization_config()
     for k, v in over.items():
         setattr(cfg, k, type(getattr(cfg, k))(v))
     c = OnlineSpeakerClusterer(cfg)
@@ -127,7 +127,7 @@ def main() -> int:
         rows = []
         for v in a.variants.split(";"):
             name, _, opts = v.partition("=")
-            got = list(ex.map(_job, [(f, options(opts)) for f in files]))
+            got = list(ex.map(_job, [(f, options(opts), a.config) for f in files]))
             rows += [(name, r) for r in got]
     names = list(dict.fromkeys(n for n, _ in rows))
     sets = list(dict.fromkeys(r["set"] for _, r in rows))

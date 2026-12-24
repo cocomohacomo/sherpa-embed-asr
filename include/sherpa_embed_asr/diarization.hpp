@@ -68,6 +68,14 @@ struct DiarizationOptions {
   float relabel_min_sec = 1.0f;
   bool relabel_short_follow = true;
   float relabel_min_cluster_sec = SchemaFloat("relabel_min_cluster_sec");
+  /** ... or less, when its voice is unlike (cosine below this) every other cluster's; 0 = off */
+  float relabel_new_similarity = SchemaFloat("relabel_new_similarity");
+  /** clusters whose voices as recorded are this close are one speaker, whatever the centred cosine; 0 = off */
+  float relabel_raw_merge = SchemaFloat("relabel_raw_merge");
+  /** live_center: the join threshold until the session mean is known (when above similarity_threshold) */
+  float warmup_similarity = SchemaFloat("warmup_similarity");
+  /** live_center: the raw cosine from which a piece joins whatever the centred one; 0 = off */
+  float live_raw_join = SchemaFloat("live_raw_join");
   /* python relabel_absorb_share: in the final re-labeling, clusters with
    * less than this share of the session's speech go to the nearest larger
    * one (0 = off; not with a speaker count). */
@@ -467,6 +475,10 @@ class OnlineSpeakerClusterer {
   SpeakerBook book_;
   static std::pair<int64_t, int64_t> PieceKey(double t0, double t1) { return SpeakerBook::PieceKey(t0, t1); }
   std::vector<RelabelSegment> RelabelAuto(int32_t num_speakers, bool live);
+  void MergeSameVoice(const std::vector<std::vector<size_t>>& groups, std::vector<size_t>* alive,
+                      std::vector<std::vector<size_t>>* members) const;
+  void AddDistinctVoices(const std::vector<int32_t>& assign, const std::vector<double>& total,
+                         std::vector<char>* known) const;
   /** Rows of the history as it stands (emitted id -> current id). */
   std::vector<RelabelSegment> CurrentRows() const;
   /** Merges and pinned pieces over an automatic relabel result. */

@@ -101,7 +101,7 @@ class _RelabelMixin:
         self, hist: list, assign: list[int], n_cl: int, total: dict[int, float], names: dict[int, str]
     ) -> set[int]:
         """Unnamed clusters below ``relabel_min_cluster_sec`` that are speakers
-        all the same: ``relabel_new_min_sec`` of speech and a voice (as
+        all the same: RELABEL_K_MIN_SEC of speech and a voice (as
         recorded, not centred) unlike every named cluster's. Without it a
         short meeting could never get a speaker the live labels had merged."""
         cfg = self.config
@@ -115,7 +115,7 @@ class _RelabelMixin:
         known = [c for c in range(n_cl) if c in voice and (c in names or total[c] >= cfg.relabel_min_cluster_sec)]
         out: set[int] = set()
         for c in range(n_cl):
-            if c in known or c not in voice or total[c] < cfg.relabel_new_min_sec:
+            if c in known or c not in voice or total[c] < RELABEL_K_MIN_SEC:
                 continue
             if all(voice[c].size == voice[o].size and float(voice[c] @ voice[o]) < cfg.relabel_new_similarity
                    for o in known):
@@ -210,10 +210,6 @@ class _RelabelMixin:
         B = M @ M.T
         merge_thr = cfg.relabel_center_threshold if self._relabel_centred(hist) else cfg.relabel_threshold
         m = len(groups)
-        raw = None
-        if cfg.relabel_raw_merge > 0 and self._relabel_centred(hist):
-            R = np.stack([np.sum([hist[i][2] for i in g], axis=0) for g in groups])
-            raw = R @ R.T
         alive = list(range(m))
         members = {a: [a] for a in range(m)}
         while len(alive) > 1:
@@ -226,27 +222,41 @@ class _RelabelMixin:
                     if v > best:
                         best, ba, bb = v, a, b
             if best < merge_thr:
-                if raw is None:
-                    break
-                # plainly the same voice as recorded: centring has no say
-                pairs = [(raw[a, b] / np.sqrt(raw[a, a] * raw[b, b]), a, b)
-                         for x, a in enumerate(alive) for b in alive[x + 1:]]
-                best, ba, bb = max(pairs, key=lambda t: (t[0], -t[1], -t[2]))
-                if best < cfg.relabel_raw_merge:
-                    break
-            if raw is not None:
-                raw[ba, :] += raw[bb, :]
-                raw[:, ba] += raw[:, bb]
+                break
             B[ba, :] += B[bb, :]
             B[:, ba] += B[:, bb]
             sizes[ba] += sizes[bb]
             members[ba] += members.pop(bb)
             alive.remove(bb)
+        if cfg.relabel_raw_merge > 0 and self._relabel_centred(hist):
+            self._merge_same_voice(groups, hist, alive, members)
         cluster_of_group = [0] * m
         for c, a in enumerate(alive):
             for g in members[a]:
                 cluster_of_group[g] = c
         return cluster_of_group, len(alive)
+
+    def _merge_same_voice(self, groups: list[list[int]], hist: list, alive: list[int], members: dict) -> None:
+        """Merge clusters whose voices as recorded are plainly the same
+        (centroid cosine >= ``relabel_raw_merge``), closest first.
+
+        Centring compares voices with the session's mean voice. With one
+        speaker that mean is the speaker, and what is left (mood, distance)
+        would split them (docs/DIAR_OVERCOUNT.md)."""
+        voice = {a: np.sum([hist[i][2] for g in members[a] for i in groups[g]], axis=0) for a in alive}
+        while len(alive) > 1:
+            unit = {a: voice[a] / np.linalg.norm(voice[a]) for a in alive}
+            best, ba, bb = -9.0, -1, -1
+            for x, a in enumerate(alive):
+                for b in alive[x + 1:]:
+                    v = float(unit[a] @ unit[b])
+                    if v > best:
+                        best, ba, bb = v, a, b
+            if best < self.config.relabel_raw_merge:
+                break
+            voice[ba] = voice[ba] + voice.pop(bb)
+            members[ba] += members.pop(bb)
+            alive.remove(bb)
 
     def _relabel_merge_k(
         self, groups: list[list[int]], M: np.ndarray, hist: list, k: int
@@ -341,10 +351,7 @@ class _RelabelMixin:
         Returns the relabel segments (emitted id → corrected id), else None.
         """
         cfg = self.config
-        every = cfg.live_relabel_sec
-        if cfg.live_relabel_first_sec > 0:  # sooner while the meeting is young
-            every = min(every, max(cfg.live_relabel_first_sec, 0.2 * t_now))
-        if every <= 0 or t_now - self._last_live_relabel < every:
+        if cfg.live_relabel_sec <= 0 or t_now - self._last_live_relabel < cfg.live_relabel_sec:
             return None
         if sum(1 for h in self._history if h[4] >= 0) < cfg.live_relabel_min_pieces:
             return None

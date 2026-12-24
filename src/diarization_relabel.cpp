@@ -81,6 +81,85 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::Relabel(int32_t num_speakers
   return rows;
 }
 
+namespace {
+/* a += b, sized on first use */
+void AddTo(std::vector<double>* a, const std::vector<double>& b) {
+  if (a->empty()) a->assign(b.size(), 0.0);
+  for (size_t d = 0; d < b.size() && d < a->size(); ++d) (*a)[d] += b[d];
+}
+
+double Cosine(const std::vector<double>& a, const std::vector<double>& b) {
+  double ab = 0.0, aa = 0.0, bb = 0.0;
+  for (size_t d = 0; d < a.size() && d < b.size(); ++d) {
+    ab += a[d] * b[d];
+    aa += a[d] * a[d];
+    bb += b[d] * b[d];
+  }
+  return ab / (std::sqrt(aa) * std::sqrt(bb) + 1e-12);
+}
+}  // namespace
+
+/* Clusters whose voices as recorded are plainly the same become one, closest
+ * first (python _merge_same_voice). Centring compares voices with the
+ * session's mean voice: with one speaker that mean is the speaker, and what
+ * is left (mood, distance) would split them. */
+void OnlineSpeakerClusterer::MergeSameVoice(const std::vector<std::vector<size_t>>& groups, std::vector<size_t>* alive,
+                                            std::vector<std::vector<size_t>>* members) const {
+  std::vector<std::vector<double>> voice; /* parallel to *alive */
+  for (size_t a : *alive) {
+    voice.emplace_back();
+    for (size_t g : (*members)[a])
+      for (size_t i : groups[g]) AddTo(&voice.back(), history_[i].emb);
+  }
+  const size_t n = alive->size();
+  std::vector<std::vector<double>> sim(n, std::vector<double>(n, -9.0)); /* x < y */
+  for (size_t x = 0; x < n; ++x)
+    for (size_t y = x + 1; y < n; ++y) sim[x][y] = Cosine(voice[x], voice[y]);
+  while (alive->size() > 1) {
+    double best = -9.0;
+    size_t bx = 0, by = 0;
+    for (size_t x = 0; x < alive->size(); ++x)
+      for (size_t y = x + 1; y < alive->size(); ++y)
+        if (sim[x][y] > best) {
+          best = sim[x][y];
+          bx = x;
+          by = y;
+        }
+    if (best < opt_.relabel_raw_merge) break;
+    AddTo(&voice[bx], voice[by]);
+    auto& into = (*members)[(*alive)[bx]];
+    auto& from = (*members)[(*alive)[by]];
+    into.insert(into.end(), from.begin(), from.end());
+    from.clear();
+    const auto at = static_cast<std::ptrdiff_t>(by);
+    alive->erase(alive->begin() + at);
+    voice.erase(voice.begin() + at);
+    sim.erase(sim.begin() + at);
+    for (auto& r : sim) r.erase(r.begin() + at);
+    for (size_t o = 0; o < alive->size(); ++o)
+      if (o != bx) sim[std::min(o, bx)][std::max(o, bx)] = Cosine(voice[o], voice[bx]);
+  }
+}
+
+/* Clusters too small for a new speaker by relabel_min_cluster_sec alone are
+ * one all the same with a few seconds of a voice unlike every known cluster's
+ * (python _relabel_distinct): a short meeting could otherwise never get back
+ * a speaker the live labels had merged. */
+void OnlineSpeakerClusterer::AddDistinctVoices(const std::vector<int32_t>& assign, const std::vector<double>& total,
+                                               std::vector<char>* known) const {
+  std::vector<std::vector<double>> voice(total.size());
+  for (size_t i = 0; i < history_.size(); ++i)
+    if (history_[i].micro >= 0) AddTo(&voice[static_cast<size_t>(assign[i])], history_[i].emb);
+  for (size_t c = 0; c < total.size(); ++c) {
+    if ((*known)[c] || voice[c].empty() || total[c] < kRelabelKMinSec) continue;
+    bool distinct = true;
+    for (size_t o = 0; o < total.size() && distinct; ++o)
+      if ((*known)[o] && !voice[o].empty())
+        distinct = voice[o].size() == voice[c].size() && Cosine(voice[c], voice[o]) < opt_.relabel_new_similarity;
+    if (distinct) (*known)[c] = 1;
+  }
+}
+
 std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_speakers, bool live) {
   size_t k = num_speakers > 0 ? static_cast<size_t>(num_speakers) : 0;
   std::vector<RelabelSegment> out;
@@ -294,6 +373,7 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
         }
       }
     }
+    if (k == 0 && center && opt_.relabel_raw_merge > 0.f) MergeSameVoice(groups, &alive, &members);
     std::vector<int32_t> cluster_of(m, 0);
     if (k > 0) {
       /* the k largest clusters keep a slot; the others join the most similar */
@@ -448,8 +528,12 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
     std::vector<double> total(n_cl, 0.0);
     for (size_t i = 0; i < history_.size(); ++i)
       total[static_cast<size_t>(assign[i])] += history_[i].t1 - history_[i].t0;
+    std::vector<char> known(n_cl, 0);
     for (size_t c = 0; c < n_cl; ++c)
-      if (names[c].empty() && (k > 0 || total[c] >= opt_.relabel_min_cluster_sec))
+      known[c] = !names[c].empty() || k > 0 || total[c] >= opt_.relabel_min_cluster_sec;
+    if (k == 0 && opt_.relabel_new_similarity > 0.f) AddDistinctVoices(assign, total, &known);
+    for (size_t c = 0; c < n_cl; ++c)
+      if (names[c].empty() && known[c])
         names[c] = commit ? "spk_" + std::to_string(next_id_++) : std::string(1, '\0') + "new" + std::to_string(c);
     std::vector<std::string> labels(history_.size());
     for (size_t i = 0; i < history_.size(); ++i) {

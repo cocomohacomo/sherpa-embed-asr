@@ -257,7 +257,8 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   similarity_threshold=0.45 sticky_similarity=0.3 change_threshold=0.35
  *   sticky_max_sec=2
  *   asr_unit=segment|piece  relabel_on_flush=1  relabel_threshold=0.55
- *   relabel_micro_threshold=0.7  relabel_min_cluster_sec=15
+ *   relabel_micro_threshold=0.75  relabel_min_cluster_sec=15
+ *   warmup_similarity=0.5 live_raw_join=0.7 relabel_raw_merge=0.8 relabel_new_similarity=0.5
  *   live_relabel_sec=30 (0 = off)
  *   config=<configs/NAME.json>  (settings file via the shared schema; the other
  *   options override it; canonical python names are accepted too)
