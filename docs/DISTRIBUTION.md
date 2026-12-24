@@ -17,6 +17,7 @@
 - **System32 の古い `onnxruntime.dll` で落ちない**: `bin\` を PATH に足しただけのホストは Windows 付属の 1.17 を読み込み、
   作成時に異常終了していた。ライブラリの隣の DLL を先に読み込む。ホストが先に古い版を読み込んでいるときは、エラーで理由を返す
   （どちらも MSVC でのビルド。クロスビルドは起動せずエラーになるだけなので、DLL は exe と同じフォルダに置く）
+- **gcc の入った PC でも bench 版を作れる**: 同梱する numpy のビルドに MinGW が選ばれ、動かない numpy になっていた。Visual C++ に固定
 - `scripts\windows\fetch_models.ps1` のあと、作業フォルダが `models\` のままになっていたのを直した
 - **エンジン内の LLM を完全にやめた**。外部 LLM との受け渡しは **LLM-Context だけ**（[LLM_INTERFACE.md](LLM_INTERFACE.md)）。
   文脈補正・正文化の採点は文字 n-gram だけ（[LIGHT_CORRECTION.md](LIGHT_CORRECTION.md)）。llama.cpp / ggml / GGUF / libgomp は

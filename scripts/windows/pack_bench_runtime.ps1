@@ -150,9 +150,13 @@ if (-not (Get-ChildItem $noblas -Filter "numpy-*-cp311-*win_amd64.whl" -ErrorAct
     }
     Write-Host "Building numpy without BLAS (once; a few minutes) → $noblas"
     $np = @("wheel", "--no-deps", "--no-binary", "numpy", "-w", $noblas,
-            "-Csetup-args=-Dallow-noblas=true", "-Csetup-args=-Dblas=none", "-Csetup-args=-Dlapack=none",
+            "-Csetup-args=--vsenv", "-Csetup-args=-Dallow-noblas=true", "-Csetup-args=-Dblas=none", "-Csetup-args=-Dlapack=none",
             "numpy>=1.24,<2.3")
-    if (-not (Invoke-Pip $np)) {
+    # MSVC only: with a gcc on PATH meson takes that, and numpy built by MinGW crashes
+    $savedCc = $env:CC; $savedCxx = $env:CXX
+    $env:CC = "cl"; $env:CXX = "cl"
+    try { $built = Invoke-Pip $np } finally { $env:CC = $savedCc; $env:CXX = $savedCxx }
+    if (-not $built) {
         throw ("numpy build without BLAS failed: it needs the network (numpy source and build tools; with -Offline, " +
                "pack once online so the wheel is kept in $noblas) and the Visual Studio C++ tools")
     }
