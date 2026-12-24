@@ -47,6 +47,69 @@ class DecodeTruncationTests(unittest.TestCase):
         full[at:at + 4] = struct.pack("<I", 0xFFFFFFFF)
         self.assertEqual(audio_io.decode_audio(bytes(full))[0].shape[0], 1600)
 
+    def test_wav_of_a_recorder_that_died_is_not_empty(self) -> None:
+        """Data size 0 with audio behind it: a header never completed."""
+        full = bytearray(_wav())
+        at = full.index(b"data") + 4
+        full[at:at + 4] = bytes(4)
+        for riff in (bytes(full[4:8]), bytes(4)):
+            full[4:8] = riff
+            np.testing.assert_array_equal(audio_io.decode_audio(bytes(full))[0], audio_io.decode_audio(_wav())[0])
+        head = bytes(full[:at + 4])  # truly empty: nothing behind, or whole chunks
+        for tail in (b"", b"LIST" + struct.pack("<I", 4) + b"INFO"):
+            with self.subTest(tail=tail):
+                self.assertEqual(audio_io.decode_audio(head + tail)[0].shape[0], 0)
+
+    def test_joined_files_are_read_to_the_end(self) -> None:
+        """MP3s / Ogg Vorbis files end to end: the rest was dropped without a word."""
+        import shutil
+        import subprocess
+        import tempfile
+
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg (to make the files) not installed")
+
+        def make(kind: str, n: int, ch: int = 1, rate: int = 16000) -> bytes:
+            with tempfile.TemporaryDirectory() as td:
+                with open(f"{td}/a.wav", "wb") as f:
+                    f.write(_wav(n))
+                subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", f"{td}/a.wav", "-ac", str(ch), "-ar",
+                                str(rate), f"{td}/a.{kind}"], check=True)
+                with open(f"{td}/a.{kind}", "rb") as f:
+                    return f.read()
+
+        one, two, stereo = make("mp3", 32000), make("mp3", 48000), make("mp3", 48000, 2)
+        self.assertEqual(audio_io.decode_audio(one)[0].shape, (32000, 1))
+        for other, name in ((two, "mono"), (stereo, "stereo")):
+            with self.subTest(second=name):
+                x = audio_io.decode_audio(one + other)[0]
+                self.assertEqual(x.shape[1], 1)
+                self.assertTrue(80000 <= x.shape[0] < 80000 + 4 * 1152, x.shape)
+        with self.assertRaisesRegex(audio_io.AudioDecodeError, "sample rate"):
+            audio_io.decode_audio(one + make("mp3", 48000, rate=44100))
+        a, b = make("ogg", 32000), make("ogg", 48000)
+        whole = audio_io.decode_audio(a + b)[0]
+        np.testing.assert_array_equal(whole, np.concatenate([audio_io.decode_audio(a)[0], audio_io.decode_audio(b)[0]]))
+        with self.assertRaises(audio_io.AudioDecodeError):
+            audio_io.decode_audio(a + b[:-100])
+
+    def test_a_large_file_of_another_kind_is_not_read(self) -> None:
+        import tempfile
+        import time
+
+        with tempfile.TemporaryDirectory() as td:
+            with open(f"{td}/v.mkv", "wb") as f:
+                f.write(b"\x1a\x45\xdf\xa3")
+                f.truncate(3 << 30)  # sparse
+            t = time.perf_counter()
+            with self.assertRaisesRegex(audio_io.AudioDecodeError, "not an audio file"):
+                audio_io.decode_audio(f"{td}/v.mkv")
+            self.assertLess(time.perf_counter() - t, 1.0)
+
+    def test_aac_behind_an_id3_tag_is_named(self) -> None:
+        with self.assertRaisesRegex(audio_io.AudioDecodeError, "AAC"):
+            audio_io.decode_audio(b"ID3\x04" + bytes(6) + b"\xff\xf1" + bytes(64))
+
     def test_caf_whole_unknown_and_cut(self) -> None:
         self.assertEqual(audio_io.decode_audio(_caf())[0].shape, (160, 1))
         self.assertEqual(audio_io.decode_audio(_caf(data_size=-1))[0].shape, (160, 1))
@@ -189,6 +252,14 @@ class StrictFormatTests(unittest.TestCase):
             for cut in (1, 100, len(whole) // 2):
                 with self.subTest(cut=cut), self.assertRaises(audio_io.AudioDecodeError):
                     audio_io.decode_audio(whole[:-cut])
+            # a damaged comment count: its table's size overflowed an int, and the
+            # decoder read (or wrote) past its memory
+            at = whole.index(b"\x03vorbis") + 7
+            at += 4 + struct.unpack_from("<I", whole, at)[0]
+            for count in (0x20000001, 0x10000000, 0x7FFFFFFF, 0xFFFFFFFF):
+                bad = whole[:at] + struct.pack("<I", count) + whole[at + 4:]
+                with self.subTest(comments=count), self.assertRaises(audio_io.AudioDecodeError):
+                    audio_io.decode_audio(bad)
             with open(ogg, "wb") as f:
                 f.write(whole[:-100])
             with audio_io.AudioReader(ogg) as r, self.assertRaises(audio_io.AudioDecodeError):

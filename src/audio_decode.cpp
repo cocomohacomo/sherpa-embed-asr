@@ -68,6 +68,15 @@ size_t Id3Size(const unsigned char* p, size_t n) {
   return 10 + sz + ((p[5] & 0x10) ? 10 : 0);
 }
 
+/* an ADTS AAC frame: the MPEG audio sync with layer bits 00 (MP1/2/3 have others) */
+bool IsAdts(const unsigned char* p) { return p[0] == 0xFF && (p[1] & 0xF6) == 0xF0; }
+
+/* what follows an ID3v2 tag (its first 4 bytes) */
+Kind AfterId3(const unsigned char* p) {
+  if (std::memcmp(p, "fLaC", 4) == 0) return Kind::kFlac;
+  return IsAdts(p) ? Kind::kOs : Kind::kMp3;
+}
+
 Kind Detect(const unsigned char* p, size_t n) {
   if (Is(p, n, 0, "RIFF") || Is(p, n, 0, "RIFX") || Is(p, n, 0, "RF64") || Is(p, n, 0, "riff") ||
       (Is(p, n, 0, "FORM") && (Is(p, n, 8, "AIFF") || Is(p, n, 8, "AIFC"))))
@@ -83,14 +92,8 @@ Kind Detect(const unsigned char* p, size_t n) {
   static const unsigned char kAsf[4] = {0x30, 0x26, 0xB2, 0x75};
   if (n >= 4 && std::memcmp(p, kAsf, 4) == 0) return Kind::kOs; /* WMA */
   const size_t id3 = Id3Size(p, n);
-  if (id3 > 0 && id3 < n) {
-    if (Is(p, n, id3, "fLaC")) return Kind::kFlac;
-    return Kind::kMp3;
-  }
-  if (n >= 2 && p[0] == 0xFF && (p[1] & 0xE0) == 0xE0) {
-    /* MPEG audio frame sync: layer bits 00 = ADTS AAC, else MP1/2/3 */
-    return ((p[1] >> 1) & 3) == 0 ? Kind::kOs : Kind::kMp3;
-  }
+  if (id3 > 0 && id3 < n) return n - id3 >= 4 ? AfterId3(p + id3) : Kind::kMp3;
+  if (n >= 2 && p[0] == 0xFF && (p[1] & 0xE0) == 0xE0) return ((p[1] >> 1) & 3) == 0 ? Kind::kOs : Kind::kMp3;
   return Kind::kUnknown;
 }
 
@@ -102,6 +105,7 @@ struct Source {
   uint64_t size = 0;
   uint64_t pos = 0;
   bool owns = false; /* a reader's file: closed with it */
+  uint64_t unsized_at = UINT64_MAX; /* a 32-bit size field read as 0xFFFFFFFF (WavReader: a header never completed) */
   Source() = default;
   Source(const Source&) = delete;
   Source& operator=(const Source&) = delete;
@@ -112,10 +116,14 @@ struct Source {
     if (mem) {
       const size_t k = static_cast<size_t>(std::min<uint64_t>(n, size - pos));
       std::memcpy(buf, mem + pos, k);
-      pos += k;
-      return k;
+      return Took(buf, k);
     }
-    const size_t k = std::fread(buf, 1, n, file);
+    return Took(buf, std::fread(buf, 1, n, file));
+  }
+  size_t Took(void* buf, size_t k) {
+    if (unsized_at != UINT64_MAX)
+      for (uint64_t at = unsized_at; at < unsized_at + 4; ++at)
+        if (at >= pos && at - pos < k) static_cast<unsigned char*>(buf)[at - pos] = 0xFF;
     pos += k;
     return k;
   }
@@ -230,6 +238,14 @@ class WavReader final : public Reader {
     if (!drwav_init(&w_, SrcRead, WavSeek, WavTell, &src, nullptr))
       return Fail(err, "not a readable WAV / AIFF file", ASR_ERR_FORMAT);
     open_ = true;
+    if (Unfinished()) { /* the audio is there, its length is not: read to the end of the file */
+      src.unsized_at = w_.dataChunkDataPos - 4;
+      drwav_uninit(&w_);
+      open_ = false;
+      if (!src.Seek(0, 0) || !drwav_init(&w_, SrcRead, WavSeek, WavTell, &src, nullptr))
+        return Fail(err, "not a readable WAV file", ASR_ERR_FORMAT);
+      open_ = true;
+    }
     channels = static_cast<int32_t>(w_.channels);
     sample_rate = static_cast<int32_t>(w_.sampleRate);
     switch (w_.container) {
@@ -254,6 +270,30 @@ class WavReader final : public Reader {
   }
 
  private:
+  /* A recorder that died writes no data size (0): what follows is audio, not
+   * an empty recording. An empty data chunk is told by what follows it:
+   * nothing, or whole chunks up to the end of the file. */
+  bool Unfinished() {
+    const uint64_t n = src.size;
+    const uint64_t pos = w_.dataChunkDataPos;
+    const bool riff = w_.container == drwav_container_riff || w_.container == drwav_container_rifx;
+    unsigned char h[8];
+    if (!riff || w_.totalPCMFrameCount > 0 || pos < 8 || pos >= n || !src.ReadAt(pos - 8, h, 8) ||
+        std::memcmp(h, "data\0\0\0\0", 8) != 0)
+      return false;
+    const bool be = w_.container == drwav_container_rifx;
+    uint64_t at = pos;
+    while (n - at >= 8) {
+      if (!src.ReadAt(at, h, 8)) return false;
+      for (int i = 0; i < 4; ++i)
+        if (h[i] < 0x20 || h[i] > 0x7E) return true; /* no chunk id */
+      uint64_t size = 0;
+      for (int i = 0; i < 4; ++i) size = size << 8 | h[be ? 4 + i : 7 - i];
+      if (size > n - at - 8) return true;
+      at = std::min(n, at + 8 + size + (size & 1));
+    }
+    return false;
+  }
   bool End(std::string* err) {
     const uint64_t n = src.size;
     const uint64_t declared = w_.totalPCMFrameCount;
@@ -263,7 +303,7 @@ class WavReader final : public Reader {
     const bool w64 = w_.container == drwav_container_w64;
     /* fewer frames than dr_wav set out to read */
     if (declared > 0 && read_ < declared)
-      return Fail(err, "truncated WAV: fewer frames than the header states", ASR_ERR_FORMAT);
+      return Fail(err, "truncated " + format + ": fewer frames than the header states", ASR_ERR_FORMAT);
     /* dr_wav trims a data chunk that runs past the end of the file to what is
      * there, so its frame count cannot tell a cut-off file: check the size the
      * RIFF data chunk declares against the bytes present (0 and 0xFFFFFFFF are
@@ -341,10 +381,14 @@ class Mp3Reader final : public Reader {
   }
   int64_t Read(float* buf, int64_t cap, std::string* err) override {
     if (done) return 0;
-    const drmp3_uint64 got = drmp3_read_pcm_frames_f32(&m_, static_cast<drmp3_uint64>(cap), buf);
+    const int64_t got = Take(buf, cap);
+    if (got < 0) {
+      done = true;
+      return Fail(err, "MP3: the sample rate changes within the file (convert to WAV / FLAC)", ASR_ERR_UNSUPPORTED) ? 0 : -1;
+    }
     if (got > 0) {
-      read_ += got;
-      return static_cast<int64_t>(got);
+      read_ += static_cast<uint64_t>(got);
+      return got;
     }
     done = true;
     if (read_ == 0) return Fail(err, "no MP3 frames", ASR_ERR_FORMAT) ? 0 : -1;
@@ -352,6 +396,58 @@ class Mp3Reader final : public Reader {
   }
 
  private:
+  /* Files joined end to end are one MP3 to a player. dr_mp3 stops where the
+   * first one's Xing / Info tag says, and copies a frame as if it had the
+   * first frame's channels; so frames are taken one by one here: past that
+   * end when more follow, and in the file's channel count. -1: a frame of
+   * another sample rate. */
+  int64_t Take(float* buf, int64_t cap) {
+    int64_t out = 0;
+    while (out < cap) {
+      const bool in_frame = m_.pcmFramesRemainingInMP3Frame > 0 && m_.currentPCMFrame >= m_.delayInPCMFrames;
+      const drmp3_uint64 want =
+          in_frame ? std::min<drmp3_uint64>(m_.pcmFramesRemainingInMP3Frame, static_cast<drmp3_uint64>(cap - out)) : 1;
+      float* to = buf + out * channels;
+      const drmp3_uint64 got = drmp3_read_pcm_frames_f32(&m_, want, to);
+      if (got == 0) {
+        if (!PastTagEnd()) break;
+        continue;
+      }
+      if (static_cast<int32_t>(m_.mp3FrameSampleRate) != sample_rate) return -1;
+      if (static_cast<int32_t>(m_.mp3FrameChannels) != channels) Convert(static_cast<size_t>(got), to);
+      out += static_cast<int64_t>(got);
+    }
+    return out;
+  }
+  /* at the end the tag states: the padding skipped, does another frame follow? */
+  bool PastTagEnd() {
+    if (m_.totalPCMFrameCount == DRMP3_UINT64_MAX) return false; /* no tag: the end of the data */
+    drmp3_uint64 pad = m_.paddingInPCMFrames;
+    m_.totalPCMFrameCount = DRMP3_UINT64_MAX;
+    m_.paddingInPCMFrames = 0;
+    std::vector<float> skip(static_cast<size_t>(1152) * static_cast<size_t>(channels));
+    while (pad > 0) {
+      const drmp3_uint64 got = drmp3_read_pcm_frames_f32(&m_, std::min<drmp3_uint64>(pad, 1152), skip.data());
+      if (got == 0) return false;
+      pad -= got;
+    }
+    return true;
+  }
+  /* the got frames just read, from the decoder's frame (16 bit) in its own channel count */
+  void Convert(size_t got, float* to) const {
+    const size_t c = m_.mp3FrameChannels;
+    const drmp3_int16* x = reinterpret_cast<const drmp3_int16*>(m_.pcmFrames) + (m_.pcmFramesConsumedInMP3Frame - got) * c;
+    for (size_t i = 0; i < got; ++i, x += c) {
+      const float l = static_cast<float>(x[0]) / 32768.f;
+      const float r = c > 1 ? static_cast<float>(x[1]) / 32768.f : l;
+      if (channels == 1) {
+        to[i] = 0.5f * (l + r);
+      } else {
+        to[2 * i] = l;
+        to[2 * i + 1] = r;
+      }
+    }
+  }
   drmp3 m_{};
   bool open_ = false;
   uint64_t read_ = 0;
@@ -363,7 +459,8 @@ class Mp3Reader final : public Reader {
  * malloc, never with the buffer, which is freed with the reader. The end is
  * checked: a decoder error, a last page that is not the stream's end (EOS)
  * or does not end the file, or fewer samples than its granule position
- * states is a damaged / cut-off file, not a short one. */
+ * states is a damaged / cut-off file, not a short one. A chained file
+ * (streams end to end) is decoded and checked link by link. */
 class OggReader final : public Reader {
  public:
   ~OggReader() override {
@@ -381,15 +478,9 @@ class OggReader final : public Reader {
         return Fail(err, "cannot read the Ogg file", ASR_ERR_IO);
       d = reinterpret_cast<const unsigned char*>(bytes_.data());
     }
-    data_ = d;
-    int e = 0;
-    for (size_t cap = size_t{1} << 20; cap <= (size_t{64} << 20); cap *= 4) {
-      arena_.assign(cap, 0);
-      stb_vorbis_alloc a{arena_.data(), static_cast<int>(arena_.size())};
-      v_ = stb_vorbis_open_memory(d, static_cast<int>(src.size), &e, &a);
-      if (v_ || e != VORBIS_outofmem) break;
-    }
-    if (!v_) return Fail(err, "not a readable Ogg Vorbis file", ASR_ERR_FORMAT);
+    all_ = d;
+    FindLinks();
+    if (!OpenLink(0)) return Fail(err, "not a readable Ogg Vorbis file", ASR_ERR_FORMAT);
     const stb_vorbis_info info = stb_vorbis_get_info(v_);
     channels = info.channels;
     sample_rate = static_cast<int32_t>(info.sample_rate);
@@ -399,16 +490,67 @@ class OggReader final : public Reader {
   int64_t Read(float* buf, int64_t cap, std::string* err) override {
     if (done) return 0;
     const int64_t want = std::min<int64_t>(cap, int64_t{1} << 20);
-    const int got = stb_vorbis_get_samples_float_interleaved(v_, channels, buf, static_cast<int>(want * channels));
-    if (got > 0) {
-      read_ += static_cast<uint64_t>(got);
-      return got;
+    for (;;) {
+      const int got = stb_vorbis_get_samples_float_interleaved(v_, channels, buf, static_cast<int>(want * channels));
+      if (got > 0) {
+        read_ += static_cast<uint64_t>(got);
+        return got;
+      }
+      if (!End(err)) break;
+      if (++link_ + 1 >= links_.size()) {
+        done = true;
+        return 0;
+      }
+      if (!OpenLink(link_)) {
+        Fail(err, "damaged Ogg Vorbis: a chained stream cannot be read", ASR_ERR_FORMAT);
+        break;
+      }
+      const stb_vorbis_info info = stb_vorbis_get_info(v_);
+      if (info.channels != channels || static_cast<int32_t>(info.sample_rate) != sample_rate) {
+        Fail(err, "Ogg: the format changes within the file (convert to WAV / FLAC)", ASR_ERR_UNSUPPORTED);
+        break;
+      }
     }
     done = true;
-    return End(err) ? 0 : -1;
+    return -1;
   }
 
  private:
+  /* where the chained streams start (and the end of the file, last): a page
+   * that begins a stream after pages that did not. Bytes that are no page end
+   * the walk; they belong to the last stream, whose decode judges them. */
+  void FindLinks() {
+    const size_t n = static_cast<size_t>(src.size);
+    links_.assign(1, 0);
+    bool begun = true; /* still at the first pages of a stream */
+    for (size_t at = 0; n - at >= 27 && std::memcmp(all_ + at, "OggS", 4) == 0;) {
+      const size_t segs = all_[at + 26];
+      if (segs > n - at - 27) break;
+      size_t len = 27 + segs;
+      for (size_t k = 0; k < segs; ++k) len += all_[at + 27 + k];
+      const bool bos = (all_[at + 5] & 2) != 0;
+      if (bos && !begun) links_.push_back(at);
+      begun = bos;
+      if (len > n - at) break;
+      at += len;
+    }
+    links_.push_back(n);
+  }
+  bool OpenLink(size_t i) {
+    if (v_) stb_vorbis_close(v_);
+    v_ = nullptr;
+    read_ = 0;
+    data_ = all_ + links_[i];
+    size_ = links_[i + 1] - links_[i];
+    int e = 0;
+    for (size_t cap = size_t{1} << 20; cap <= (size_t{64} << 20); cap *= 4) {
+      arena_.assign(cap, 0);
+      stb_vorbis_alloc a{arena_.data(), static_cast<int>(arena_.size())};
+      v_ = stb_vorbis_open_memory(data_, static_cast<int>(size_), &e, &a);
+      if (v_ || e != VORBIS_outofmem) break;
+    }
+    return v_ != nullptr;
+  }
   bool End(std::string* err) {
     const int e = stb_vorbis_get_error(v_);
     if (e != VORBIS__no_error) return Fail(err, "damaged Ogg Vorbis (decoder error " + std::to_string(e) + ")", ASR_ERR_FORMAT);
@@ -419,9 +561,9 @@ class OggReader final : public Reader {
                   ASR_ERR_FORMAT);
     return true;
   }
-  /* the last page carries the end-of-stream flag and ends the file */
+  /* the last page carries the end-of-stream flag and ends the stream's bytes */
   bool LastPageEnds() const {
-    const size_t n = static_cast<size_t>(src.size);
+    const size_t n = size_;
     const size_t from = n > (size_t{1} << 17) ? n - (size_t{1} << 17) : 0; /* a page is < 64 KB */
     for (size_t at = n >= 27 ? n - 27 : 0;; --at) {
       if (std::memcmp(data_ + at, "OggS", 4) == 0 && at + 27 <= n) {
@@ -436,7 +578,11 @@ class OggReader final : public Reader {
     }
   }
   std::string bytes_;
-  const unsigned char* data_ = nullptr;
+  const unsigned char* all_ = nullptr;
+  std::vector<size_t> links_; /* offsets of the streams, then the file's end */
+  size_t link_ = 0;
+  const unsigned char* data_ = nullptr; /* the stream being read */
+  size_t size_ = 0;
   std::vector<char> arena_;
   stb_vorbis* v_ = nullptr;
   uint64_t read_ = 0;
@@ -741,6 +887,17 @@ class MfReader final : public Reader {
     ComPtr<IMFSample> sample;
     HRESULT hr = reader_->ReadSample(kAudio, 0, nullptr, &flags, &ts, &sample);
     if (FAILED(hr)) return Fail(err, "decoding failed" + Hr(hr), ASR_ERR_FORMAT);
+    if (flags & MF_SOURCE_READERF_ERROR) return Fail(err, "decoding failed", ASR_ERR_FORMAT);
+    if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) { /* the host was told the format at open */
+      ComPtr<IMFMediaType> cur;
+      UINT32 c = 0, rate = 0;
+      if (FAILED(hr = reader_->GetCurrentMediaType(kAudio, &cur)) ||
+          FAILED(hr = cur->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &c)) ||
+          FAILED(hr = cur->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate)))
+        return Fail(err, "cannot read the audio format" + Hr(hr), ASR_ERR_FORMAT);
+      if (static_cast<int32_t>(c) != channels || static_cast<int32_t>(rate) != sample_rate)
+        return Fail(err, "the audio format changes within the file (convert to WAV / FLAC)", ASR_ERR_UNSUPPORTED);
+    }
     eos_ = (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0; /* the last sample can come with the end flag */
     if (!sample.p) return true; /* a stream tick / gap event carries no audio */
     /* a sample that cannot be read fails the file: it is never skipped */
@@ -757,7 +914,8 @@ class MfReader final : public Reader {
     /* the time axis: timestamps never go back, and a gap is filled only
      * when its length is a sane number of frames (a wild timestamp fails
      * the file instead of overflowing or moving the audio) */
-    if (first_ts_ < 0) first_ts_ = ts;
+    if (!timed_) first_ts_ = last_ts_ = ts; /* below 0 with an encoder delay before the edit list's start */
+    timed_ = true;
     if (ts < last_ts_) return Fail(err, "decoded sample timestamps go backwards", ASR_ERR_FORMAT);
     last_ts_ = ts;
     const uint64_t held = emitted_ + silence_left_; /* frames on the time axis so far */
@@ -787,7 +945,8 @@ class MfReader final : public Reader {
   std::vector<float> pending_;
   size_t at_ = 0;
   uint64_t silence_left_ = 0, emitted_ = 0;
-  LONGLONG first_ts_ = -1, last_ts_ = 0;
+  LONGLONG first_ts_ = 0, last_ts_ = 0;
+  bool timed_ = false;
   bool eos_ = false;
 };
 #endif
@@ -857,9 +1016,8 @@ bool DecodeBytes(const unsigned char* p, size_t n, const std::string* path, Deco
 /* Every kind with a decoder is read from the file block by block: WAV /
  * FLAC / MP3 / CAF in place, Ogg Vorbis from its (compressed) bytes, the OS
  * decoder from the path. nullptr + *err (code noted) when it cannot be;
- * nullptr and an empty *err: a file that cannot be opened here or a kind
- * with no decoder (the caller reads its bytes, which gives the not-found /
- * IO / kind errors). */
+ * nullptr and an empty *err: a file that cannot be opened here (the caller
+ * reads its bytes, which gives the not-found / IO / size errors). */
 std::unique_ptr<Reader> OpenFileReader(const std::string& path, std::string* err) {
   err->clear();
   std::error_code ec;
@@ -881,11 +1039,12 @@ std::unique_ptr<Reader> OpenFileReader(const std::string& path, std::string* err
     Source probe;
     probe.file = f;
     probe.size = size;
-    k = probe.ReadAt(id3, tag, 4) && std::memcmp(tag, "fLaC", 4) == 0 ? Kind::kFlac : Kind::kMp3;
+    k = probe.ReadAt(id3, tag, 4) ? AfterId3(tag) : Kind::kMp3;
   }
   auto r = NewReader(k, &path);
-  if (!r) {
+  if (!r) { /* refused by its first bytes: a video of gigabytes is not read for that */
     std::fclose(f);
+    NoDecoder(k, err);
     return nullptr;
   }
   if (k == Kind::kOs) {
@@ -946,8 +1105,7 @@ bool AudioFileReader::Open(const std::string& path, std::string* err) {
     if (err) *err = why;
     return false;
   }
-  /* not opened (no such file, unreadable, empty, too large, a kind with no
-   * decoder): the error is the one the whole decode gives */
+  /* not opened (no such file, unreadable, empty, too large): the error is the one the whole decode gives */
   DecodedAudio d;
   if (DecodeAudioFile(path, &d, err)) return Fail(err, "audio reader: cannot open " + path, ASR_ERR_INTERNAL);
   return false;

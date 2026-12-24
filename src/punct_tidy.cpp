@@ -53,7 +53,7 @@ PunctInput PreparePunctInput(const std::string& raw, const std::vector<float>& t
       /* stripped by the model: keep the ones that carry meaning */
       const char32_t prev = text.empty() ? 0 : text.back();
       const char32_t next = i + 1 < u.size() ? u[i + 1] : 0;
-      if ((c == U'．' || c == U'.') && Numeral(prev) && Numeral(next)) in.kept.push_back({plain, U"．"});
+      if ((c == U'．' || c == U'.') && Numeral(prev) && Numeral(next)) in.kept.push_back({plain, std::u32string(1, c)});
       else if (c == U'・' && prev && next && !IsPunctOrSpace(next)) in.kept.push_back({plain, U"・"});
       else if ((c == U'？' || c == U'?') && prev) in.kept.push_back({plain, U"？"});
       else if ((c == U'！' || c == U'!') && prev) in.kept.push_back({plain, U"！"});

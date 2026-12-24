@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <thread>
 
@@ -258,8 +259,14 @@ void Engine::InitText(Startup* s) {
   if (impl_->opt.punctuation == 2) {
     std::string perr;
     if (!impl_->punct.Load(impl_->opt.punct_model, &perr)) s->warn += "punct_model_missing: " + perr + "; ";
-    /* BiGRU of the ensemble: quietly off when its file is missing */
-    if (!impl_->opt.punct_nn_model.empty()) impl_->punct.LoadNn(ResolveUnder(impl_->root, impl_->opt.punct_nn_model), &perr);
+    /* BiGRU of the ensemble: quietly off when its file is missing, not when it is damaged */
+    if (!impl_->opt.punct_nn_model.empty() && impl_->punct.Loaded()) {
+      const std::string nn = ResolveUnder(impl_->root, impl_->opt.punct_nn_model);
+      std::string nerr;
+      std::error_code ec;
+      if (!impl_->punct.LoadNn(nn, &nerr) && !nerr.empty() && std::filesystem::exists(FsPath(nn), ec))
+        s->warn += "punct_nn_model_failed: " + nerr + "; ";
+    }
     impl_->punct.cut_end_threshold = impl_->opt.punct_cut_end_threshold;
     impl_->punct.loglinear_params.cut_end_threshold = impl_->opt.punct_cut_end_threshold;
   }
