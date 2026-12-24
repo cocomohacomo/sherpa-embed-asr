@@ -8,6 +8,7 @@
  *                    [--chunk 1600] [--model-dir DIR] [--vad PATH]
  */
 #include "sherpa_embed_asr/asr_c_api.h"
+#include "utf8_args.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -27,7 +28,7 @@ bool LoadWavPcm16Mono(const std::string& path,
                       std::vector<float>* out,
                       int32_t* sample_rate,
                       uint16_t* channels = nullptr) {
-  std::ifstream ifs(path, std::ios::binary);
+  std::ifstream ifs(Utf8Path(path), std::ios::binary);
   if (!ifs) {
     return false;
   }
@@ -137,6 +138,7 @@ void OnEvent(const AsrEvent* e, void*) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  const Utf8Args utf8(&argc, &argv);
   if (argc < 2) {
     std::cerr << "usage: asr_events_jsonl <wav> [--diarization] [--options k=v;..] [--chunk N] [--threads N] [--export-dir DIR]\n";
     return 2;
@@ -206,7 +208,7 @@ int main(int argc, char** argv) {
       std::string buf(static_cast<size_t>(n) + 1, '\0');
       asr_engine_export(eng, fmt, &buf[0], n + 1);
       buf.resize(static_cast<size_t>(n));
-      std::ofstream(export_dir + "/transcript." + fmt, std::ios::binary) << buf;
+      std::ofstream(Utf8Path(export_dir + "/transcript." + fmt), std::ios::binary) << buf;
     }
   }
   std::fprintf(stderr, "segments=%lld rtf=%.4f\n", static_cast<long long>(asr_engine_segment_count(eng)), asr_engine_rtf(eng));

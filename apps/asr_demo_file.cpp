@@ -6,6 +6,7 @@
  * Measures aggregate RTF via the C ABI.
  */
 #include "sherpa_embed_asr/asr_c_api.h"
+#include "utf8_args.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -47,7 +48,7 @@ void OnEvent(const AsrEvent* ev, void* /*user*/) {
 bool LoadWavPcm16Mono(const std::string& path,
                       std::vector<float>* out,
                       int32_t* sample_rate) {
-  std::ifstream ifs(path, std::ios::binary);
+  std::ifstream ifs(Utf8Path(path), std::ios::binary);
   if (!ifs) {
     return false;
   }
@@ -106,6 +107,7 @@ bool LoadWavPcm16Mono(const std::string& path,
 }  // namespace
 
 int main(int argc, char** argv) {
+  const Utf8Args utf8(&argc, &argv);
   if (argc < 2) {
     std::cerr << "Usage: " << argv[0]
               << " <wav16mono.wav> [--provider cpu] [--low-mem]\n";

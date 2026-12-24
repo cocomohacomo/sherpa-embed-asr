@@ -4,10 +4,12 @@
  *        (docs/DOWNSIZING.md §5).  asr_optimize_model <in.onnx> <out.onnx>
  */
 #include "sherpa_embed_asr/asr_c_api.h"
+#include "utf8_args.hpp"
 
 #include <cstdio>
 
 int main(int argc, char** argv) {
+  const Utf8Args utf8(&argc, &argv);
   if (argc != 3) {
     std::fprintf(stderr, "usage: asr_optimize_model <in.onnx> <out.onnx>\n");
     return 2;

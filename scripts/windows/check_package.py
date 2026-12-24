@@ -1,8 +1,8 @@
 """Run a packed Windows zip the way a user's PC would.
 
-    python scripts/windows/check_package.py --dist dist --flavor bench --work %TEMP%
+    python scripts/windows/check_package.py --dist dist --flavor bench --work "%TEMP%\\配布 テスト"
 
-Checks the .sha256, unzips to a folder whose name has spaces and Japanese, and with nothing but
+Checks the .sha256, unzips below --work (give a name with spaces and Japanese), and with nothing but
 Windows itself on PATH runs: the bundle check, a transcription (default and low-memory settings)
 and, for the bench package, the browser app until it answers. Standard library only.
 """
@@ -48,7 +48,7 @@ def main() -> int:
     assert len(zips) == 1, zips
     want = Path(f"{zips[0]}.sha256").read_text(encoding="ascii").split()[0]
     assert hashlib.sha256(zips[0].read_bytes()).hexdigest() == want, "sha256 differs"
-    place = a.work / "配布 テスト" / a.flavor
+    place = a.work / a.flavor
     with zipfile.ZipFile(zips[0]) as z:
         z.extractall(place)
     (root,) = place.iterdir()

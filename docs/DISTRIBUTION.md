@@ -2,6 +2,17 @@
 
 ## 0.20.0 の変更（0.18.0 から。0.19.0 の「LLM を既定で同梱」は取りやめ）
 
+- **話者分離**（[DIAR_OVERCOUNT.md](DIAR_OVERCOUNT.md)）: 3 人の会議が 2 人になる・1 人が何人にも割れる問題を減らした。
+  オプション `diarization_warmup_similarity`・`diarization_unsettled_similarity`・`diarization_live_raw_join`・
+  `diarization_relabel_raw_merge`・`diarization_relabel_new_similarity`・`diarization_relabel_alike_share`・
+  `diarization_relabel_alike_similarity` を追加（既定で有効。[CONFIG.md](CONFIG.md)）
+- **句読点モデルを配布物に含めた**（`configs/punct_ja_conv.bin`・`punct_ja_gru.bin`、CC BY-SA 4.0。表記は
+  `licenses/punct_ja_conv.NOTICE.txt`）。正文化のモデルと IPAdic / Mozc 由来の表は、どの配布物にも入れない（正文化は既定で切。
+  クロスビルドの Windows 版だけに入っていたのをやめた）
+- **確定の時刻の重なりを直した**: 途中で新しいストリームになると、前の確定と最大 32 ms 重なることがあった
+- **メディア機能の無い Windows（N エディション・Server）でも DLL が読み込める**: Media Foundation は M4A / AAC / WMA を
+  読むときだけ使い、無ければそのファイルだけが `ASR_ERR_UNSUPPORTED` になる
+- `scripts\windows\fetch_models.ps1` のあと、作業フォルダが `models\` のままになっていたのを直した
 - **エンジン内の LLM を完全にやめた**。外部 LLM との受け渡しは **LLM-Context だけ**（[LLM_INTERFACE.md](LLM_INTERFACE.md)）。
   文脈補正・正文化の採点は文字 n-gram だけ（[LIGHT_CORRECTION.md](LIGHT_CORRECTION.md)）。llama.cpp / ggml / GGUF / libgomp は
   ビルドにも配布物にも入らない（`SHERPA_EMBED_ASR_WITH_LLAMA`、`--with-llm` / `-WithLlm`、`build_llama_sdk.ps1`、

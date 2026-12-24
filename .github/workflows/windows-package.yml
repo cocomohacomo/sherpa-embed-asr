@@ -34,15 +34,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flavor: [lib, python, bench]
+        include:
+          - {flavor: lib, sherpa: sherpa-onnx-v2.0.1-win-x64-shared-MD-Release-no-tts, folder: "配布 テスト"}
+          - {flavor: python, sherpa: sherpa-onnx-v2.0.1-win-x64-shared-MD-Release-no-tts, folder: "配布 テスト"}
+          - {flavor: bench, sherpa: sherpa-onnx-v2.0.1-win-x64-shared-MD-Release-no-tts, folder: "配布 テスト"}
+          # sherpa-onnx 1.x opens ANSI paths only: a name this runner's code page (1252) has,
+          # as cp932 has Japanese
+          - {flavor: lib, sherpa: sherpa-onnx-v1.12.23-win-x64-shared-no-tts, folder: "Téléchargé test"}
     env:
-      SHERPA_VER: "1.12.23"
+      SHERPA: ${{ matrix.sherpa }}
+      FOLDER: ${{ matrix.folder }}
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11" # as the embedded one: numpy is built for it
       - run: python -m pip install -q "numpy>=1.24,<2.3" onnx imageio-ffmpeg
       - name: Cache models and sherpa-onnx
         uses: actions/cache@v4
@@ -50,7 +57,7 @@ jobs:
           path: |
             models
             third_party/sherpa-onnx-*
-          key: win-models-${{ env.SHERPA_VER }}-${{ hashFiles('scripts/windows/fetch_models.ps1', 'scripts/split_campplus_trunk.py') }}
+          key: win-models-${{ matrix.sherpa }}-${{ hashFiles('scripts/windows/fetch_models.ps1', 'scripts/split_campplus_trunk.py') }}
       - name: Fetch models and sherpa-onnx (no TTS)
         shell: powershell
         run: |
@@ -61,20 +68,42 @@ jobs:
             python scripts\split_campplus_trunk.py --model models\3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx --out-dir models\campplus_split
             if ($LASTEXITCODE -ne 0) { throw "split_campplus_trunk failed" }
           }
-          $name = "sherpa-onnx-v$env:SHERPA_VER-win-x64-shared-no-tts"
+          $name = $env:SHERPA
+          $ver = $name.Split("-")[2]
           if (-not (Test-Path "third_party\$name\include")) {
-            curl.exe -sSL --fail --retry 4 -o "$env:RUNNER_TEMP\sherpa.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$env:SHERPA_VER/$name.tar.bz2"
+            curl.exe -sSL --fail --retry 4 -o "$env:RUNNER_TEMP\sherpa.tar.bz2" "https://github.com/k2-fsa/sherpa-onnx/releases/download/$ver/$name.tar.bz2"
             if ($LASTEXITCODE -ne 0) { throw "download failed" }
             python -c "import sys, tarfile; tarfile.open(sys.argv[1]).extractall('third_party', filter='data')" "$env:RUNNER_TEMP\sherpa.tar.bz2"
             if ($LASTEXITCODE -ne 0) { throw "extract failed" }
           }
+      - name: Cache the numpy wheel built without BLAS
+        if: matrix.flavor == 'bench'
+        uses: actions/cache@v4
+        with:
+          path: .cache/python-embed
+          key: win-embed-${{ hashFiles('scripts/windows/pack_bench_runtime.ps1') }}
       - name: Pack (with its own smoke and licence checks)
         shell: powershell
         run: |
-          .\scripts\windows\pack_distro.ps1 -Flavor ${{ matrix.flavor }} -SherpaOnnxRoot "$PWD\third_party\sherpa-onnx-v$env:SHERPA_VER-win-x64-shared-no-tts"
+          .\scripts\windows\pack_distro.ps1 -Flavor ${{ matrix.flavor }} -SherpaOnnxRoot "$PWD\third_party\$env:SHERPA"
       - name: Unzip to a folder with spaces and Japanese, run from there
         shell: powershell
         run: |
           & (python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())") -loglevel error -y -i testdata\fixtures\ja_synth_5s.wav "$env:RUNNER_TEMP\test.m4a"
-          python scripts\windows\check_package.py --dist dist --flavor ${{ matrix.flavor }} --work "$env:RUNNER_TEMP" --m4a "$env:RUNNER_TEMP\test.m4a"
+          python scripts\windows\check_package.py --dist dist --flavor ${{ matrix.flavor }} --work "$env:RUNNER_TEMP\$env:FOLDER" --m4a "$env:RUNNER_TEMP\test.m4a"
           exit $LASTEXITCODE
+      - name: C# demo on the packed library
+        if: matrix.flavor == 'lib'
+        shell: powershell
+        env:
+          DOTNET_ROLL_FORWARD: Major
+        run: |
+          dotnet build csharp\AsrDemo -c Release -v quiet -o "$env:RUNNER_TEMP\demo"
+          if ($LASTEXITCODE -ne 0) { throw "dotnet build failed" }
+          $env:PATH = "$PWD\dist\sherpa-embed-asr-lib\bin;$env:PATH"
+          $wav = "$PWD\testdata\fixtures\ja_synth_5s.wav"
+          Set-Location $env:RUNNER_TEMP
+          $out = & "$env:RUNNER_TEMP\demo\AsrDemo.exe" $wav
+          $rc = $LASTEXITCODE
+          $out
+          if ($rc -ne 0 -or -not ($out | Select-String "\[final\]")) { throw "C# demo: exit $rc or no text" }

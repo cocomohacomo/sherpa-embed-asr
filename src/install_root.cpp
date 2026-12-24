@@ -10,6 +10,9 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+#include "sherpa-onnx/c-api/c-api.h"
+#endif
 #else
 #include <dlfcn.h>
 #include <limits.h>
@@ -128,27 +131,75 @@ const std::vector<std::string>& BundleRequiredFiles() {
   return k;
 }
 
-std::string NativeModelPath(const std::string& utf8) {
 #if defined(_WIN32)
-  bool ascii = true;
-  for (unsigned char c : utf8) ascii = ascii && c < 0x80;
-  if (ascii) return utf8;
-  const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
-  if (n <= 0) return utf8;
-  std::wstring w(static_cast<size_t>(n), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, &w[0], n);
-  const DWORD m = GetShortPathNameW(w.c_str(), nullptr, 0);
-  if (m == 0) return utf8; /* missing file: keep it so the error names it */
-  std::wstring s(m, L'\0');
-  const DWORD got = GetShortPathNameW(w.c_str(), &s[0], m);
-  if (got == 0 || got >= m) return utf8;
-  s.resize(got);
-  for (wchar_t c : s)
-    if (c >= 0x80) return utf8; /* no 8.3 names on this volume */
-  return Utf8FromWide(s.c_str(), static_cast<int>(s.size()));
+namespace {
+
+bool IsAscii(const std::string& s) {
+  for (unsigned char c : s)
+    if (c >= 0x80) return false;
+  return true;
+}
+
+/* sherpa-onnx 2.x opens UTF-8 paths itself */
+bool SherpaTakesUtf8() {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  static const bool yes = std::atoi(SherpaOnnxGetVersionStr()) >= 2;
+  return yes;
 #else
-  return utf8;
+  return true;
 #endif
 }
+
+/* the 8.3 name; empty when the volume has none (usual on drives other than C:) */
+std::string ShortPath(const std::wstring& w) {
+  const DWORD m = GetShortPathNameW(w.c_str(), nullptr, 0);
+  if (m == 0) return {};
+  std::wstring s(m, L'\0');
+  const DWORD got = GetShortPathNameW(w.c_str(), &s[0], m);
+  if (got == 0 || got >= m) return {};
+  s.resize(got);
+  const std::string out = Utf8FromWide(s.c_str(), static_cast<int>(s.size()));
+  return IsAscii(out) ? out : std::string();
+}
+
+/* in the process' ANSI code page; empty when it lacks a character */
+std::string AnsiPath(const std::wstring& w) {
+  if (GetACP() == CP_UTF8) return Utf8FromWide(w.c_str());
+  BOOL lost = FALSE;
+  const int n = WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, w.c_str(), -1, nullptr, 0, nullptr, &lost);
+  if (n <= 0 || lost) return {};
+  std::string out(static_cast<size_t>(n), '\0');
+  WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, w.c_str(), -1, &out[0], n, nullptr, nullptr);
+  out.pop_back();
+  return out;
+}
+
+/* what sherpa-onnx can open; empty = nothing it can */
+std::string OpenablePath(const std::string& utf8) {
+  if (IsAscii(utf8) || SherpaTakesUtf8()) return utf8;
+  const int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
+  if (n <= 0) return {};
+  std::wstring w(static_cast<size_t>(n), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, &w[0], n);
+  const std::string s = ShortPath(w);
+  return s.empty() ? AnsiPath(w) : s;
+}
+
+}  // namespace
+
+std::string NativeModelPath(const std::string& utf8) {
+  const std::string p = OpenablePath(utf8);
+  return p.empty() ? utf8 : p; /* the error then names it */
+}
+
+std::string ModelPathHint(const std::string& utf8) {
+  if (!OpenablePath(utf8).empty()) return {};
+  return " (this sherpa-onnx 1.x cannot open the folder's name on this Windows: move it to a folder with an ASCII "
+         "name, or use sherpa-onnx 2.x)";
+}
+#else
+std::string NativeModelPath(const std::string& utf8) { return utf8; }
+std::string ModelPathHint(const std::string&) { return {}; }
+#endif
 
 }  // namespace sherpa_embed_asr
