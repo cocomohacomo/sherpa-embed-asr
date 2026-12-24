@@ -35,6 +35,10 @@ class Transducer {
    * with a character the model does not have is left out. Throws std::runtime_error. */
   void Decode(const float* audio, int32_t n, const DecodeSpec& spec, const std::string& hotwords, RawDecode* out) const;
 
+  /** Give the memory the encoder's longest pieces needed back to the system (onnxruntime keeps it
+   * otherwise). Between decodes or beside them; costs one decode of half a second of silence. */
+  void ReleaseMemory() const;
+
   /** Activations fused in the encoder (0: it runs as exported). */
   int FusedActivations() const;
 

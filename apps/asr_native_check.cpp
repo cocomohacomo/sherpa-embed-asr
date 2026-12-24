@@ -168,6 +168,7 @@ int main(int argc, char** argv) {
     pool.emplace_back([&, k] {
       const auto rec = mine->With(spec);
       for (size_t i = 0; i < texts.size(); ++i) {
+        if (k == 0) rec->ReleaseMemory(); /* beside the other threads' decodes: no result may change */
         const size_t p = (i + static_cast<size_t>(k)) % texts.size();
         RawDecode d;
         rec->Decode(x.data() + p * step, static_cast<int32_t>(std::min(step, x.size() - p * step)), hot, &d);

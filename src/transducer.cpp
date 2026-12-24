@@ -422,6 +422,21 @@ std::shared_ptr<const Transducer> Transducer::Load(const TransducerFiles& files,
   return t;
 }
 
+void Transducer::ReleaseMemory() const {
+  const Impl& m = *impl_;
+  const int64_t frames = 50;
+  const std::vector<float> x(static_cast<size_t>(frames) * kAsrFeatureDim, 0.f);
+  try {
+    OrtTensors io(m.api);
+    const OrtValue* in[2] = {io.Of(x.data(), {1, frames, kAsrFeatureDim}), io.Of(&frames, {1})};
+    OrtValue* res[2] = {nullptr, nullptr};
+    m.encoder.Run(in, res, true);
+    for (OrtValue* v : res) OrtRelease(m.api, v);
+  } catch (const std::exception&) {
+    /* the memory stays, as before: no decode depends on it */
+  }
+}
+
 void Transducer::Decode(const float* audio, int32_t n, const DecodeSpec& spec, const std::string& hotwords, RawDecode* out) const {
   const Impl& m = *impl_;
   *out = RawDecode{};
@@ -567,6 +582,7 @@ struct Transducer::Impl {};
 Transducer::Transducer() = default;
 Transducer::~Transducer() = default;
 int Transducer::FusedActivations() const { return 0; }
+void Transducer::ReleaseMemory() const {}
 std::shared_ptr<const Transducer> Transducer::Load(const TransducerFiles&, int32_t, std::string* why) {
   if (why) *why = "built without onnxruntime access (SHERPA_EMBED_ASR_WITH_TRUNK)";
   return nullptr;
