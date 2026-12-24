@@ -12,6 +12,11 @@
 - **確定の時刻の重なりを直した**: 途中で新しいストリームになると、前の確定と最大 32 ms 重なることがあった
 - **メディア機能の無い Windows（N エディション・Server）でも DLL が読み込める**: Media Foundation は M4A / AAC / WMA を
   読むときだけ使い、無ければそのファイルだけが `ASR_ERR_UNSUPPORTED` になる
+- **Windows で日本語名のフォルダに置いても動く**: sherpa-onnx 1.x はパスを ANSI で開くため、短い名前（8.3）の無いドライブでは
+  「Failed to create Silero VAD」で起動しなかった。コードページのパス（2.x には UTF-8）を渡す。同梱ツールの引数も UTF-8 で読む
+- **System32 の古い `onnxruntime.dll` で落ちない**: `bin\` を PATH に足しただけのホストは Windows 付属の 1.17 を読み込み、
+  作成時に異常終了していた。ライブラリの隣の DLL を先に読み込む。ホストが先に古い版を読み込んでいるときは、エラーで理由を返す
+  （どちらも MSVC でのビルド。クロスビルドは起動せずエラーになるだけなので、DLL は exe と同じフォルダに置く）
 - `scripts\windows\fetch_models.ps1` のあと、作業フォルダが `models\` のままになっていたのを直した
 - **エンジン内の LLM を完全にやめた**。外部 LLM との受け渡しは **LLM-Context だけ**（[LLM_INTERFACE.md](LLM_INTERFACE.md)）。
   文脈補正・正文化の採点は文字 n-gram だけ（[LIGHT_CORRECTION.md](LIGHT_CORRECTION.md)）。llama.cpp / ggml / GGUF / libgomp は
