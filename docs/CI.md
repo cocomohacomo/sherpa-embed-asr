@@ -5,6 +5,10 @@
 | `smoke.yml` | push / PR | sherpa 無しの C ABI ビルド、Python の構文チェック、モデル不要の単体テスト |
 | `nightly-models`（`nightly.yml`） | 毎晩 02:23 JST・手動・`main` への push | 下記 |
 
+## asr-eval（`asr-eval.yml`）
+認識の誤り（CER）を C++ エンジンで測る。手動か、このファイルの変更で動く。放送（ReazonSpeech）・読み上げ（JSUT）・演技（JVNV）の
+音声を実行時に取得し、そのまま・背景の話し声・雑音の 9 組で、オプションの組ごとに置換・挿入・脱落を出す。結果は [ASR_SEARCH.md](ASR_SEARCH.md)。
+
 ## nightly-models
 1. pip で `sherpa-onnx==2.0.1` などを入れ、wheel に入っている C API（`sherpa_onnx/include`・`lib`）で C++ をビルド。
 2. `.github/actions/models`（3 つのジョブで共通、キャッシュ）で Zipformer・Silero VAD・話者埋め込み（分割した `campplus_split` も）・pyannote segmentation・かな漢字表を用意。
@@ -21,6 +25,7 @@
 onnxruntime / sherpa-onnx は計装されていないので、その内部は `.github/tsan.supp` で除外している。
 REFACTOR_PLAN の B1（埋め込みキャッシュの競合）は、この入力の 6 回繰り返し版でリファクタ前のビルドが 70 件検出し、修正後は 0 件。
 続けて `campplus_trunk_smoke --threads 4` で、共有トランクの埋め込み器を 4 スレッドから同時に呼ぶ（B14。結果が 1 スレッドと同一で、競合 0 件が条件）。
+最後に `asr_native_check --parallel 3` で、1 つの認識モデルを 3 スレッドから同時に使う（結果が 1 スレッドと同一で、競合 0 件が条件）。
 
 ## asan（`nightly.yml` の 3 つ目のジョブ）
 `-fsanitize=address,undefined` で C++ 単体テストと、話者分離・途中経過・llm_context をすべて有効にした

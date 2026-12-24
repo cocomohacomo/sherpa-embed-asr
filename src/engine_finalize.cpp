@@ -92,7 +92,8 @@ std::shared_ptr<const AsrRecognizer> Engine::Impl::VerifyRecognizer() {
   if (!verify_wanted) return nullptr;
   std::call_once(verify_once, [this] {
     /* the re-decode recognizer: same model, beam search for hotwords, 1 thread
-     * (~246 MB with sherpa-onnx's; the native one shares the loaded model). Only when the finals' recognizer cannot be shared: greedy
+     * (the native one shares the loaded model; sherpa-onnx loads it again,
+     * ~246 MB). Only when the finals' recognizer cannot be shared: greedy
      * search (asr_beam_search=0) or correction_share_asr=0. Created here, on
      * the first re-decode (the text worker's lowest-priority thread), so the
      * engine is ready without waiting for it. */

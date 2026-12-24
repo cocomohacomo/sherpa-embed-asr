@@ -398,9 +398,9 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
     main_rec = impl_->Asr(&hot); /* held for the decode: a swap cannot free it */
     rec = main_rec.get();
   }
-  if (!rec) throw std::runtime_error("sherpa-onnx: no recognizer");
+  if (!rec) throw std::runtime_error("no speech recognizer");
   RawDecode d;
-  if (!rec->Decode(audio, n, hot, &d)) throw std::runtime_error("sherpa-onnx: cannot create an offline stream");
+  if (!rec->Decode(audio, n, hot, &d)) throw std::runtime_error("the speech recognizer could not decode this audio");
   *wall_sec = d.wall;
   std::string text = d.text;
   const size_t count = d.times.size();
