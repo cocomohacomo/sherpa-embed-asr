@@ -48,6 +48,8 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=17)
     ap.add_argument("--short-opening", action="store_true",
                     help="the first turn is 0.7-1.6 s of a clip: an uncertain voice opens the meeting")
+    ap.add_argument("--turns", type=int, default=0, help="turns per file (0 = all clips shared out)")
+    ap.add_argument("--speakers", type=int, default=0, help="voices per file (0 = 4 and 3 in turn)")
     args = ap.parse_args()
     rng = random.Random(args.seed)
     clips = [m for m in json.loads(Path(args.manifest).read_text(encoding="utf-8")) if m.get("ok", True)]
@@ -58,17 +60,19 @@ def main() -> int:
         rng.shuffle(v)
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    per_file = max(4, len(clips) // args.files)
+    per_file = args.turns or max(4, len(clips) // args.files)
     for f in range(args.files):
         spks = sorted(by_spk)
-        if f % 2:  # odd files: 3 speakers
+        if args.speakers:
+            spks = [spks[(f + i) % len(spks)] for i in range(args.speakers)]
+        elif f % 2:  # odd files: 3 speakers
             spks = rng.sample(spks, 3)
         pcm = [np.zeros(int(0.5 * SR), np.float32)]
         t = 0.5
         turns = []
         prev = None
         for n in range(per_file):
-            choices = [s for s in spks if s != prev and by_spk[s]]
+            choices = [s for s in spks if (s != prev or len(spks) == 1) and by_spk[s]]
             if not choices:
                 break
             spk = rng.choice(choices)

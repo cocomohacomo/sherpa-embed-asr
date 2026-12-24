@@ -11,6 +11,8 @@ on:
   push:
     paths:
       - "src/diarization*.cpp"
+      - "python/sherpa_embed_asr/diarization/**"
+      - "scripts/diar_replay.py"
       - "python/sherpa_embed_asr/config_schema.json"
       - ".github/workflows/diar-eval.yml"
 
@@ -25,6 +27,7 @@ jobs:
     env:
       PYTHONPATH: python
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      REPLAY: "new=;n50=relabel_new_similarity=0.5;n60=relabel_new_similarity=0.6;n70=relabel_new_similarity=0.7;minc3=relabel_min_cluster_sec=3;n60f10=relabel_new_similarity=0.6,live_relabel_first_sec=10;n60f10p3=relabel_new_similarity=0.6,live_relabel_first_sec=10,live_relabel_min_pieces=3;every10=relabel_new_similarity=0.6,live_relabel_sec=10;w50=relabel_new_similarity=0.6,warmup_similarity=0.5;w55=relabel_new_similarity=0.6,warmup_similarity=0.55;w50f10=relabel_new_similarity=0.6,warmup_similarity=0.5,live_relabel_first_sec=10;w50e10=relabel_new_similarity=0.6,warmup_similarity=0.5,live_relabel_sec=10;t50=similarity_threshold=0.5;t40=similarity_threshold=0.4;c3=live_center_min_pieces=3;c10=live_center_min_pieces=10;ct15=live_center_threshold=0.15;ct25=live_center_threshold=0.25;ct10=live_center_threshold=0.1;rct15=relabel_center_threshold=0.15;rct25=relabel_center_threshold=0.25"
       VARIANTS: ${{ inputs.variants || 'new=;old=unsettled_similarity=0;u40=unsettled_similarity=0.4' }}
     steps:
       - uses: actions/checkout@v4
@@ -60,7 +63,25 @@ jobs:
           python scripts/make_ja_meeting_jvnv.py --files 10 --seed 99 --out-dir .cache/eval/ja_meet_b
           python scripts/make_ja_meeting_jvnv.py --files 10 --seed 7 --short-opening --out-dir .cache/eval/ja_meet_open_b
 
-      - name: Diarization of the meetings
+          python scripts/make_ja_meeting_jvnv.py --files 20 --turns 7 --seed 3 --speakers 3 --out-dir .cache/eval/ja_short
+          python scripts/make_ja_meeting_jvnv.py --files 8 --turns 16 --seed 5 --speakers 1 --out-dir .cache/eval/ja_mono
+          python scripts/make_ja_meeting_jvnv.py --files 4 --turns 40 --seed 8 --speakers 4 --gap-max 0.4 --out-dir .cache/eval/ja_long
+
+      - name: Cache recorded embeddings (the recording depends on the audio side only)
+        uses: actions/cache@v4
+        with:
+          path: .cache/eval/replay
+          key: diar-replay-v1
+
+      - name: Clustering rules on recorded embeddings
+        run: |
+          export OMP_NUM_THREADS=1
+          D=""; for s in ja_meet ja_meet_open ja_meet_b ja_meet_open_b ja_short ja_mono ja_long; do D="$D --dir .cache/eval/$s"; done
+          python scripts/diar_replay.py record $D --out .cache/eval/replay | tail -3
+          python scripts/diar_replay.py replay --in .cache/eval/replay --variants "$REPLAY"
+
+      - name: Diarization of the meetings (C++ engine)
+        if: "!contains(github.event.head_commit.message, '[replay only]')"
         run: |
           python scripts/eval_native_meeting.py --dir .cache/eval/ja_meet --dir .cache/eval/ja_meet_open \
             --dir .cache/eval/ja_meet_b --dir .cache/eval/ja_meet_open_b \

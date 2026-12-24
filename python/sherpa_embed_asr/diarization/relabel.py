@@ -65,7 +65,9 @@ class _RelabelMixin:
         labels = self._relabel_names(hist, assign, n_cl, k, commit=True)
         return [(h[0], h[1], h[3], lab) for h, lab in zip(hist, labels)]
 
-    def _relabel_names(self, hist: list, assign: list[int], n_cl: int, k: int, *, commit: bool) -> list[str]:
+    def _relabel_names(
+        self, hist: list, assign: list[int], n_cl: int, k: int, *, commit: bool
+    ) -> list[str]:
         """Label per history item. ``commit`` False: count only (new clusters
         get placeholders, no id is used up)."""
         cfg = self.config
@@ -85,14 +87,41 @@ class _RelabelMixin:
         total: dict[int, float] = {}
         for h, c in zip(hist, assign):
             total[c] = total.get(c, 0.0) + (h[1] - h[0])
+        distinct = self._relabel_distinct(hist, assign, n_cl, total, names) if k == 0 else set()
         for c in range(n_cl):
-            if c not in names and (k > 0 or total.get(c, 0.0) >= cfg.relabel_min_cluster_sec):
+            if c not in names and (k > 0 or c in distinct or total.get(c, 0.0) >= cfg.relabel_min_cluster_sec):
                 if commit:
                     names[c] = f"spk_{self._next_id}"
                     self._next_id += 1
                 else:
                     names[c] = f"\x00new{c}"
         return [names.get(c, h[5]) for h, c in zip(hist, assign)]
+
+    def _relabel_distinct(
+        self, hist: list, assign: list[int], n_cl: int, total: dict[int, float], names: dict[int, str]
+    ) -> set[int]:
+        """Unnamed clusters below ``relabel_min_cluster_sec`` that are speakers
+        all the same: ``relabel_new_min_sec`` of speech and a voice (as
+        recorded, not centred) unlike every named cluster's. Without it a
+        short meeting could never get a speaker the live labels had merged."""
+        cfg = self.config
+        if cfg.relabel_new_similarity <= 0:
+            return set()
+        sums: dict[int, np.ndarray] = {}
+        for h, c in zip(hist, assign):
+            if h[4] >= 0:
+                sums[c] = sums.get(c, 0.0) + h[2]
+        voice = {c: v / (np.linalg.norm(v) + 1e-12) for c, v in sums.items()}
+        known = [c for c in range(n_cl) if c in voice and (c in names or total[c] >= cfg.relabel_min_cluster_sec)]
+        out: set[int] = set()
+        for c in range(n_cl):
+            if c in known or c not in voice or total[c] < cfg.relabel_new_min_sec:
+                continue
+            if all(voice[c].size == voice[o].size and float(voice[c] @ voice[o]) < cfg.relabel_new_similarity
+                   for o in known):
+                known.append(c)
+                out.add(c)
+        return out
 
     def _relabel_assign(
         self, hist: list, vec: list, groups: list[list[int]], sums: np.ndarray, gid: list[int],
@@ -298,7 +327,10 @@ class _RelabelMixin:
         Returns the relabel segments (emitted id → corrected id), else None.
         """
         cfg = self.config
-        if cfg.live_relabel_sec <= 0 or t_now - self._last_live_relabel < cfg.live_relabel_sec:
+        every = cfg.live_relabel_sec
+        if cfg.live_relabel_first_sec > 0:  # sooner while the meeting is young
+            every = min(every, max(cfg.live_relabel_first_sec, 0.2 * t_now))
+        if every <= 0 or t_now - self._last_live_relabel < every:
             return None
         if sum(1 for h in self._history if h[4] >= 0) < cfg.live_relabel_min_pieces:
             return None

@@ -132,7 +132,10 @@ class OnlineSpeakerClusterer(
         # centring merged two English voices in a Chinese-majority meeting
         # (it amplifies traits shared by a subgroup only).
         centred = self._centred_similarities(emb)
-        joinable = sims >= cfg.similarity_threshold
+        thr = cfg.similarity_threshold
+        if centred is None and cfg.live_center:
+            thr = max(thr, cfg.warmup_similarity)
+        joinable = sims >= thr
         if centred is not None:
             joinable &= centred >= cfg.live_center_threshold
             cand = np.where(joinable)[0]
