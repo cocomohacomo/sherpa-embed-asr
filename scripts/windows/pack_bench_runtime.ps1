@@ -82,7 +82,7 @@ foreach ($wav in @("README.md", "sample_16k.wav", "ja_synth_5s.wav")) {
     "動作確認（画面なし）: ``python\python.exe benchmark\smoke_engine.py``",
     "サンプル音声: ``testdata\fixtures\ja_synth_5s.wav``",
     "",
-    "正文化（既定 ON、文字 n-gram）・文脈補正（LFM2.5-230M）・語の再投入・欠落ガードは「環境」タブの「テキスト処理」で切り替え。",
+    "文脈補正（文字 n-gram）・語の再投入・欠落ガードは「環境」タブの「テキスト処理」で切り替え。",
     "文字起こしは「正文 / 原文」を切り替えて表示し、コピー / TXT / SRT で保存できます。",
     "",
     "suite の CC BY-NC samples は同梱していません。",
@@ -149,10 +149,33 @@ if (-not (Get-ChildItem $noblas -Filter "numpy-*-cp311-*win_amd64.whl" -ErrorAct
         throw "numpy is built without BLAS by the host Python, which must be 3.11 like the embed (C:\py311\python.exe or ASR_PYTHON); got $hostVer"
     }
     Write-Host "Building numpy without BLAS (once; a few minutes) → $noblas"
-    $np = @("wheel", "--no-deps", "--no-binary", "numpy", "-w", $noblas,
-            "-Csetup-args=-Dallow-noblas=true", "-Csetup-args=-Dblas=none", "-Csetup-args=-Dlapack=none",
-            "numpy>=1.24,<2.3")
-    if (-not (Invoke-Pip $np)) {
+    # MSVC only: with a gcc on PATH meson takes that, and numpy built by MinGW crashes. pip runs
+    # inside the Visual Studio environment; meson's own --vsenv fails on non-ASCII variables.
+    # The .cmd is ASCII and gets the paths as variables (they may have Japanese names).
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not (Test-Path $vswhere)) { throw "numpy is built from source: install the Visual Studio C++ tools (vswhere.exe not found)" }
+    $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath -utf8 |
+        Select-Object -First 1
+    if (-not $vs) { throw "numpy is built from source: install the Visual Studio C++ tools (x64)" }
+    $npCmd = Join-Path $asciiTemp "build_numpy.cmd"
+    Set-Content -Path $npCmd -Encoding ascii -Value @(
+        '@echo off',
+        'call "%SEA_VCVARS%" >nul || exit /b 1',
+        'set CC=cl',
+        'set CXX=cl',
+        ('"%SEA_PY%" -m pip wheel --no-deps --no-binary numpy -w "%SEA_WHEELS%" -Csetup-args=-Dallow-noblas=true ' +
+         '-Csetup-args=-Dblas=none -Csetup-args=-Dlapack=none "numpy>=1.24,<2.3"'))
+    $env:SEA_VCVARS = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+    $env:SEA_PY = $hostPy
+    $env:SEA_WHEELS = $noblas
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try { & $env:ComSpec /d /c $npCmd 2>&1 | Out-Host } finally {
+        $ErrorActionPreference = $prev
+        Remove-Item Env:SEA_VCVARS, Env:SEA_PY, Env:SEA_WHEELS -ErrorAction SilentlyContinue
+    }
+    $built = $LASTEXITCODE -eq 0
+    if (-not $built) {
         throw ("numpy build without BLAS failed: it needs the network (numpy source and build tools; with -Offline, " +
                "pack once online so the wheel is kept in $noblas) and the Visual Studio C++ tools")
     }

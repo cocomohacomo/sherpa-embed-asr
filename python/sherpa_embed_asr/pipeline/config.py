@@ -96,6 +96,8 @@ class AsrHarnessConfig:
     diarization_live_raw_join: float
     diarization_relabel_raw_merge: float
     diarization_relabel_new_similarity: float
+    diarization_relabel_alike_share: float
+    diarization_relabel_alike_similarity: float
     diarization_relabel_micro_threshold: float
     diarization_live_relabel_sec: float
     # Over-count guards (docs/DIAR_OVERCOUNT.md): pieces shorter than
@@ -370,6 +372,8 @@ class AsrHarnessConfig:
             live_center_sticky=self.diarization_live_center_sticky,
             live_center_min_pieces=self.diarization_live_center_min_pieces,
             relabel_micro_threshold=self.diarization_relabel_micro_threshold,
+            relabel_alike_share=self.diarization_relabel_alike_share,
+            relabel_alike_similarity=self.diarization_relabel_alike_similarity,
             warmup_similarity=self.diarization_warmup_similarity,
             live_raw_join=self.diarization_live_raw_join,
             relabel_raw_merge=self.diarization_relabel_raw_merge,

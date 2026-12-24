@@ -27,8 +27,8 @@ jobs:
     env:
       PYTHONPATH: python
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
-      REPLAY: "new=;old=warmup_similarity=0,live_raw_join=0,relabel_raw_merge=0,relabel_new_similarity=0;no_warmup=warmup_similarity=0;no_raw_join=live_raw_join=0;no_raw_merge=relabel_raw_merge=0;no_new=relabel_new_similarity=0"
-      VARIANTS: ${{ inputs.variants || 'new=;old=warmup_similarity=0,live_raw_join=0,relabel_raw_merge=0,relabel_new_similarity=0' }}
+      REPLAY: "new=;old=relabel_alike_share=0"
+      VARIANTS: ${{ inputs.variants || 'new=;old=relabel_alike_share=0' }}
     steps:
       - uses: actions/checkout@v4
 

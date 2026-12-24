@@ -175,12 +175,13 @@ jobs:
           cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" \
             -DCMAKE_CXX_FLAGS="$F -g -O1" -DCMAKE_C_FLAGS="$F" \
             -DCMAKE_EXE_LINKER_FLAGS="$F" -DCMAKE_SHARED_LINKER_FLAGS="$F"
-          cmake --build build-asan --parallel "$(nproc)" --target asr_events_jsonl sherpa_embed_asr_unit_tests
+          cmake --build build-asan --parallel "$(nproc)" --target asr_events_jsonl sherpa_embed_asr_unit_tests sherpa_embed_asr_mutation_tests
 
       - name: Unit tests and a diarized run (partials, llm_context) under ASan / UBSan
         run: |
           export ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
           ./build-asan/sherpa_embed_asr_unit_tests
+          ./build-asan/sherpa_embed_asr_mutation_tests 5000
           ./build-asan/asr_events_jsonl testdata/fixtures/ja_meeting_synth_16k.wav --diarization \
             --options "config=configs/asr_diarization_der.json;emit_partials=1;llm_context=1" > events.jsonl 2> asan.log
           grep -c '"final"' events.jsonl

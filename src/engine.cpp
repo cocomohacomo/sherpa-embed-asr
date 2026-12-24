@@ -8,6 +8,7 @@
 #include "sherpa_embed_asr/engine.hpp"
 #include "error_code.hpp"
 #include "path_util.hpp"
+#include "sherpa_runtime.hpp"
 #include "sherpa_embed_asr/install_root.hpp"
 #include "sherpa_embed_asr/config.hpp"
 #include "engine_options.hpp"
@@ -383,6 +384,10 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   };
   ready_ = false;
   init_warnings_.clear();
+  if (std::string why; !PrepareSherpaRuntime(&why)) {
+    SetLastError(why, ASR_ERR_INTERNAL);
+    return false;
+  }
   impl_ = std::make_unique<Impl>();
   PreparedConfig prep;
   if (!PrepareConfig(config_in, options_in, &prep)) {
@@ -647,7 +652,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
     impl_->vad_config = vad_config;
     impl_->vad_buffer_sec = std::max(30.f, max_speech + 10.f);
     if (!impl_->InitChannel(impl_->Ch(0))) { /* channel 0: the single-channel path */
-      SetLastError("Failed to create Silero VAD");
+      SetLastError("Failed to create Silero VAD: " + impl_->vad_path + ModelPathHint(impl_->vad_path));
       return false;
     }
     /* python: num_threads=1 when workers > 1 — N concurrent decodes with

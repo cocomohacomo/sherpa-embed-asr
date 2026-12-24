@@ -117,6 +117,8 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `diarization.expected_speakers` | diarization_expected_speakers | expected_speakers | `0` |
 | `diarization.extra_speaker_min_sec` | diarization_extra_speaker_min_sec | extra_speaker_min_sec | `4.0` |
 | `diarization.relabel_absorb_share` | diarization_relabel_absorb_share | relabel_absorb_share | `0.05` |
+| `diarization.relabel_alike_share` | diarization_relabel_alike_share | relabel_alike_share | `0.12` |
+| `diarization.relabel_alike_similarity` | diarization_relabel_alike_similarity | relabel_alike_similarity | `0.6` |
 | `diarization.change_detection` | diarization_change_detection | change_detection | `true` |
 | `diarization.change_threshold` | diarization_change_threshold | change_threshold | `0.35` |
 | `diarization.change_window_sec` | diarization_change_window_sec | change_window_sec | `1.5` |

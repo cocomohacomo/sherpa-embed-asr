@@ -8,6 +8,7 @@
  */
 #include "diarization_internal.hpp"
 #include "path_util.hpp"
+#include "sherpa_runtime.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -62,6 +63,10 @@ bool OnlineSpeakerClusterer::UseTrunk() const {
 }
 
 bool OnlineSpeakerClusterer::LoadModels(std::string* warning) {
+  if (std::string why; !PrepareSherpaRuntime(&why)) {
+    if (warning) *warning += "sherpa_runtime: " + why + "; ";
+    return false;
+  }
   bool ok = true;
   std::string backend = opt_.embed_backend;
   for (char& ch : backend)
@@ -349,7 +354,8 @@ std::string OnlineSpeakerClusterer::TouchProto(int index, double t1) {
 std::string OnlineSpeakerClusterer::UpdateProto(int index, const std::vector<float>& emb,
                                                 double t1, double dur) {
   Prototype& p = prototypes_[static_cast<size_t>(index)];
-  if (dur >= opt_.min_update_sec) {
+  /* a speaker without a voice yet (fail-open seed) takes the first one, however short */
+  if (dur >= opt_.min_update_sec || !AnyNonZero(p.centroid)) {
     const float mem = static_cast<float>(std::max(1, opt_.speaker_memory));
     const float w = std::min(p.weight, mem);
     const float add = static_cast<float>(std::max(dur, 1e-3));

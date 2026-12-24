@@ -97,8 +97,26 @@ def replay(path: Path, over: dict, config: str) -> dict:
         return s.confusion, len({t[2] for t in turns})
 
     (cl, nl), (cr, nr) = score(live), score(done)
+    # where the wrong seconds are: by length of the piece, after one-to-one naming by overlap
+    from scipy.optimize import linear_sum_assignment
+
+    lens = [0.0] * 8
+    for off, turns in ((0, live), (4, done)):
+        hs, rs = sorted({t[2] for t in turns}), sorted({t[2] for t in ref})
+        ov = [(t, {r: 0.0 for r in rs}) for t in turns]
+        for t, o in ov:
+            for a, b, s in ref:
+                o[s] += max(0.0, min(b, t[1]) - max(a, t[0]))
+        M = np.zeros((len(hs), len(rs)))
+        for t, o in ov:
+            for s, x in o.items():
+                M[hs.index(t[2]), rs.index(s)] += x
+        name = {hs[i]: rs[j] for i, j in zip(*linear_sum_assignment(-M))}
+        for t, o in ov:
+            b = sum(t[1] - t[0] >= x for x in (1.0, 2.0, 4.0))
+            lens[off + b] += sum(x for s, x in o.items() if s != name.get(t[2]))
     sec = sum(b - a for a, b, _s in ref)
-    return {"set": d["set"], "name": d["name"], "sec": sec, "ref": n_ref, "cl": cl, "cr": cr, "nl": nl, "nr": nr}
+    return {"set": d["set"], "name": d["name"], "sec": sec, "ref": n_ref, "cl": cl, "cr": cr, "nl": nl, "nr": nr, "lens": lens}
 
 
 def _job(a: tuple) -> dict:
@@ -139,6 +157,12 @@ def main() -> int:
             print(f"{n:24} {sum(r['cl'] for r in rs) / sec:.4f} / {sum(r['cr'] for r in rs) / sec:.4f}      "
                   f"{sum(r['ref'] for r in rs):4} / {sum(r['nl'] for r in rs):4} / {sum(r['nr'] for r in rs):4}"
                   f"               {sum(abs(r['nl'] - r['ref']) for r in rs):4} / {sum(abs(r['nr'] - r['ref']) for r in rs):4}")
+    print("\nwrong seconds by piece length <1 / 1-2 / 2-4 / 4+ s, live | relabel (share of speech)")
+    for n in names:
+        rs = [r for m, r in rows if m == n]
+        sec = sum(r["sec"] for r in rs)
+        v = [sum(r["lens"][i] for r in rs) / sec for i in range(8)]
+        print(f"{n:24} " + " ".join(f"{x:.4f}" for x in v[:4]) + " | " + " ".join(f"{x:.4f}" for x in v[4:]))
     if a.files:
         for n, r in rows:
             print(n, r["set"], r["name"], r["ref"], r["nl"], r["nr"], f"{r['cl'] / r['sec']:.3f} {r['cr'] / r['sec']:.3f}")

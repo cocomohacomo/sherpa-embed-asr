@@ -192,7 +192,8 @@ Windows: `scripts/windows/pack_distro.ps1 [-Flavor bench|python|lib]`（bench �
 同じモデル一式、エンコーダの事前最適化。zip の名前は Linux と同じ規則）。Linux からのクロス（`scripts/pack_distro_windows_cross.sh`）は
 埋め込み CPython とエンコーダの事前最適化を含まない（Windows の実行ファイルを動かせないため）。
 sherpa-onnx は TTS なしの版を使う（1.x の標準版は espeak-ng（GPL-3.0）を静的に含む。クロスは `-no-tts` のアーカイブを取得する。
-`pack_distro.ps1` の `-SherpaOnnxRoot` も `-no-tts` 版か `-DSHERPA_ONNX_ENABLE_TTS=OFF` のビルド）。VC++ ランタイムの DLL は
+`pack_distro.ps1` の `-SherpaOnnxRoot` も `-no-tts` 版か `-DSHERPA_ONNX_ENABLE_TTS=OFF` のビルド。CI で確かめているのは
+`sherpa-onnx-v2.0.1-win-x64-shared-MD-Release-no-tts` と `sherpa-onnx-v1.12.23-win-x64-shared-no-tts`）。VC++ ランタイムの DLL は
 Visual Studio の `VC\Redist\MSVC` から入れる（`scripts/windows/vc_redist.ps1`。System32 のものは再配布できない）。
 入れられないパッケージ（Linux からのクロスなど）では、起動用 `.cmd` が VC++ ランタイムの有無を調べ、無ければ Microsoft の
 インストーラ（`https://aka.ms/vs/17/release/vc_redist.x64.exe`）へ案内する。Python パッケージもライブラリを読めないときにそれを示す。

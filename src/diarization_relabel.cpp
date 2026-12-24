@@ -141,15 +141,22 @@ void OnlineSpeakerClusterer::MergeSameVoice(const std::vector<std::vector<size_t
   }
 }
 
+/* Sum of each cluster's long pieces as recorded, not centred (python _cluster_voices); empty = none. */
+std::vector<std::vector<double>> OnlineSpeakerClusterer::ClusterVoices(const std::vector<int32_t>& assign,
+                                                                       size_t n_cl) const {
+  std::vector<std::vector<double>> voice(n_cl);
+  for (size_t i = 0; i < history_.size(); ++i)
+    if (history_[i].micro >= 0) AddTo(&voice[static_cast<size_t>(assign[i])], history_[i].emb);
+  return voice;
+}
+
 /* Clusters too small for a new speaker by relabel_min_cluster_sec alone are
  * one all the same with a few seconds of a voice unlike every known cluster's
  * (python _relabel_distinct): a short meeting could otherwise never get back
  * a speaker the live labels had merged. */
 void OnlineSpeakerClusterer::AddDistinctVoices(const std::vector<int32_t>& assign, const std::vector<double>& total,
                                                std::vector<char>* known) const {
-  std::vector<std::vector<double>> voice(total.size());
-  for (size_t i = 0; i < history_.size(); ++i)
-    if (history_[i].micro >= 0) AddTo(&voice[static_cast<size_t>(assign[i])], history_[i].emb);
+  const std::vector<std::vector<double>> voice = ClusterVoices(assign, total.size());
   for (size_t c = 0; c < total.size(); ++c) {
     if ((*known)[c] || voice[c].empty() || total[c] < kRelabelKMinSec) continue;
     bool distinct = true;
@@ -475,6 +482,19 @@ std::vector<RelabelSegment> OnlineSpeakerClusterer::RelabelAuto(int32_t num_spea
       std::vector<size_t> major;
       for (size_t c = 0; c < n_cl; ++c)
         if (size[c] >= floor_sec) major.push_back(c);
+      if (opt_.relabel_alike_share > opt_.relabel_absorb_share) {
+        /* a smaller cluster that sounds like a large one is that person in another mood */
+        const std::vector<std::vector<double>> voice = ClusterVoices(assign, n_cl);
+        const double large_sec = opt_.relabel_alike_share * all;
+        const std::vector<size_t> all_major = major;
+        major.erase(std::remove_if(major.begin(), major.end(), [&](size_t c) {
+          if (size[c] >= large_sec || voice[c].empty()) return false;
+          return std::any_of(all_major.begin(), all_major.end(), [&](size_t o) {
+            return size[o] >= large_sec && voice[o].size() == voice[c].size() &&
+                   Cosine(voice[c], voice[o]) >= opt_.relabel_alike_similarity;
+          });
+        }), major.end());
+      }
       if (!major.empty()) {
         std::vector<int32_t> into(n_cl);
         for (size_t c = 0; c < n_cl; ++c) {

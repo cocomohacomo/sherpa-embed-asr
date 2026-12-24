@@ -97,6 +97,15 @@ class _RelabelMixin:
                     names[c] = f"\x00new{c}"
         return [names.get(c, h[5]) for h, c in zip(hist, assign)]
 
+    @staticmethod
+    def _cluster_voices(hist: list, assign: list[int]) -> dict[int, np.ndarray]:
+        """Unit centroid of each cluster's long pieces, as recorded (not centred)."""
+        sums: dict[int, np.ndarray] = {}
+        for h, c in zip(hist, assign):
+            if h[4] >= 0:
+                sums[c] = sums.get(c, 0.0) + h[2]
+        return {c: v / (np.linalg.norm(v) + 1e-12) for c, v in sums.items()}
+
     def _relabel_distinct(
         self, hist: list, assign: list[int], n_cl: int, total: dict[int, float], names: dict[int, str]
     ) -> set[int]:
@@ -107,11 +116,7 @@ class _RelabelMixin:
         cfg = self.config
         if cfg.relabel_new_similarity <= 0:
             return set()
-        sums: dict[int, np.ndarray] = {}
-        for h, c in zip(hist, assign):
-            if h[4] >= 0:
-                sums[c] = sums.get(c, 0.0) + h[2]
-        voice = {c: v / (np.linalg.norm(v) + 1e-12) for c, v in sums.items()}
+        voice = self._cluster_voices(hist, assign)
         known = [c for c in range(n_cl) if c in voice and (c in names or total[c] >= cfg.relabel_min_cluster_sec)]
         out: set[int] = set()
         for c in range(n_cl):
@@ -166,8 +171,14 @@ class _RelabelMixin:
             size: dict[int, float] = {}
             for h, c in zip(hist, assign):
                 size[c] = size.get(c, 0.0) + (h[1] - h[0])
-            floor = cfg.relabel_absorb_share * sum(size.values())
-            major = [c for c in range(n_cl) if size.get(c, 0.0) >= floor]
+            speech = sum(size.values())
+            major = [c for c in range(n_cl) if size.get(c, 0.0) >= cfg.relabel_absorb_share * speech]
+            if cfg.relabel_alike_share > cfg.relabel_absorb_share:
+                large = [c for c in major if size[c] >= cfg.relabel_alike_share * speech]
+                voice = self._cluster_voices(hist, assign)
+                major = [c for c in major if c in large or c not in voice or all(
+                    o not in voice or voice[c].size != voice[o].size
+                    or float(voice[c] @ voice[o]) < cfg.relabel_alike_similarity for o in large)]
             if major:
                 into = {c: c if c in major else max(major, key=lambda m: (float(cent[c] @ cent[m]), -m))
                         for c in range(n_cl)}

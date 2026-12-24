@@ -4,7 +4,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 
 | | |
 |--|--|
-| Product path | `D:\DX\sherpa-embed-asr` ↔ GitHub repo currently **`sherpa-embed-asr`** (product rename target still `sherpa-embed-asr`) |
+| Product path | `D:\DX\sherpa-embed-asr` ↔ GitHub repo `sherpa-embed-asr` |
 | Targets | RTF ≤ 0.2 · CER < 0.1 · ~3.8 GB laptop (i5-10310U) |
 | Baseline compare | [whisper-diarization-suite](https://github.com/cocomohacomo/whisper-diarization-suite) |
 
@@ -81,7 +81,8 @@ Swapping the ASR model (another sherpa-onnx Zipformer: change `model_dir`) and t
 
 ```text
 include/sherpa_embed_asr/   C ABI
-src/                      engine + Phase 3/4 stubs
+src/                      C++ engine (recognition, speakers, punctuation, storage)
+tests/cpp/                C++ unit tests and damaged-file tests
 apps/                     file demo
 python/                   Python engine (sherpa_embed_asr/pipeline/) + eval commands (docs/EVAL.md)
 benchmark/                bench app (suite UI + Zipformer pipeline), run_benchmark.py, offline viewer
@@ -132,11 +133,11 @@ Phase 10 結論: [docs/PHASE10_COMMUNITY1_DEFAULT.md](docs/PHASE10_COMMUNITY1_DE
 
 ## Known gaps (next phases)
 
-- Phase 2 gate (target PC, JSUT n=20, int8-fp32 + VAD speech_pad): **CER 0.057 / RTF 0.25 — both gates pass**
+- Phase 2 gate (target PC, JSUT n=20, int8-fp32 + VAD speech_pad): CER 0.057 / RTF 0.25. Later measurements on the
+  target PC (0.20.0, 2026-12-08): RTF 0.150, with speakers 0.193 ([docs/RELEASE_CHECK.md](docs/RELEASE_CHECK.md))
 - OpenVINO is not a product provider. `provider` must be `cpu`
   ([docs/PHASE6_OPENVINO_EP.md](docs/PHASE6_OPENVINO_EP.md))
 - Phase 4–6: landed（C# low_mem。polish と OpenVINO は退役）
-- Further GitHub rename to product name `sherpa-embed-asr` (ops follow-up; repo is already `sherpa-embed-asr`)
 
 ## License
 
