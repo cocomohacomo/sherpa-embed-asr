@@ -40,7 +40,7 @@ def main() -> int:
     ap.add_argument("--dist", type=Path, required=True)
     ap.add_argument("--flavor", choices=NAMES, required=True)
     ap.add_argument("--work", type=Path, required=True)
-    ap.add_argument("--m4a", type=Path, help="an AAC file the packed library must decode (Media Foundation)")
+    ap.add_argument("--m4a", type=Path, help="testdata/fixtures/ja_synth_5s.wav as AAC: the packed library must decode it (Media Foundation)")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     name = NAMES[a.flavor]
@@ -112,8 +112,11 @@ L = ctypes.CDLL(sys.argv[1])
 x, n, ch, sr = ctypes.POINTER(ctypes.c_float)(), ctypes.c_int64(), ctypes.c_int32(), ctypes.c_int32()
 fmt, err = ctypes.create_string_buffer(16), ctypes.create_string_buffer(256)
 rc = L.asr_audio_decode_file(sys.argv[2].encode(), ctypes.byref(x), ctypes.byref(n), ctypes.byref(ch), ctypes.byref(sr), fmt, 16, err, 256)
-print("m4a:", rc, fmt.value, n.value, ch.value, sr.value, err.value)
-sys.exit(0 if rc == 0 and n.value > sr.value else 1)
+total = n.value * ch.value
+zeros = sum(x[i] == 0.0 for i in range(total)) / max(1, total)
+print("m4a:", rc, fmt.value, n.value, ch.value, sr.value, err.value, "zeros", round(zeros, 3))
+# ja_synth_5s.wav: 16 kHz mono, 4.7 s. A wrong format shows as another length or as silence between the pieces
+sys.exit(0 if rc == 0 and 4.4 < n.value / sr.value < 5.0 and zeros < 0.3 else 1)
 """
 
 

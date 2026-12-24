@@ -841,6 +841,11 @@ class MfReader final : public Reader {
     channels = static_cast<int32_t>(ch);
     sample_rate = static_cast<int32_t>(rate);
     format = MfFormat(sub);
+    /* What the decoder says before it has decoded anything can be a guess: AAC of 16 kHz mono is
+     * announced as 32 kHz stereo (as if with SBR / PS) and corrected with the first sample. The
+     * first sample is therefore decoded here, before the host is told the format. */
+    while (!timed_ && !eos_)
+      if (!Next(err)) return false;
     return true;
   }
   int64_t Read(float* buf, int64_t cap, std::string* err) override {
@@ -888,15 +893,20 @@ class MfReader final : public Reader {
     HRESULT hr = reader_->ReadSample(kAudio, 0, nullptr, &flags, &ts, &sample);
     if (FAILED(hr)) return Fail(err, "decoding failed" + Hr(hr), ASR_ERR_FORMAT);
     if (flags & MF_SOURCE_READERF_ERROR) return Fail(err, "decoding failed", ASR_ERR_FORMAT);
-    if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) { /* the host was told the format at open */
+    if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
       ComPtr<IMFMediaType> cur;
       UINT32 c = 0, rate = 0;
       if (FAILED(hr = reader_->GetCurrentMediaType(kAudio, &cur)) ||
           FAILED(hr = cur->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &c)) ||
           FAILED(hr = cur->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate)))
         return Fail(err, "cannot read the audio format" + Hr(hr), ASR_ERR_FORMAT);
-      if (static_cast<int32_t>(c) != channels || static_cast<int32_t>(rate) != sample_rate)
+      if (!timed_) { /* no audio yet: the real format (Open) */
+        if (c < 1 || rate < 1) return Fail(err, "cannot read the audio format", ASR_ERR_FORMAT);
+        channels = static_cast<int32_t>(c);
+        sample_rate = static_cast<int32_t>(rate);
+      } else if (static_cast<int32_t>(c) != channels || static_cast<int32_t>(rate) != sample_rate) {
         return Fail(err, "the audio format changes within the file (convert to WAV / FLAC)", ASR_ERR_UNSUPPORTED);
+      }
     }
     eos_ = (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0; /* the last sample can come with the end flag */
     if (!sample.p) return true; /* a stream tick / gap event carries no audio */
