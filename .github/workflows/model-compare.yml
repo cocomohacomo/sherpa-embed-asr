@@ -1,0 +1,117 @@
+name: model-compare
+# Japanese ASR models on the same speech: the recognizers alone (scripts/compare_asr_models.py),
+# and the whole engine for the models it can load by model_dir. docs/MODELS.md
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/model-compare.yml"
+
+concurrency:
+  group: model-compare-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [tv, read, acted]
+    env:
+      PYTHONPATH: python
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      SEED: "3"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python dependencies
+        run: |
+          python -m pip install "numpy>=1.24,<2.3" scipy onnx pyarrow "sherpa-onnx==2.0.1"
+          python -m venv --system-site-packages .cache/cmp
+          .cache/cmp/bin/pip install "sherpa-onnx==2.0.4" "jacer @ git+https://github.com/third-intelligence/jacer@v1.2.0"
+
+      - name: Models and text assets (cached)
+        uses: ./.github/actions/models
+
+      - name: Candidate models
+        run: |
+          mkdir -p .cache/cand/kanaria && cd .cache/cand
+          for n in sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8 sherpa-onnx-nemo-haas-ja-v1.0-int8 \
+                   sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09; do
+            curl -fsSL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$n.tar.bz2" | tar xj
+          done
+          for f in encoder.q8.onnx decoder.onnx joiner.onnx tokens.txt; do
+            curl -fsSL --retry 3 -o "kanaria/$f" "https://huggingface.co/Parakeet-Inc/kanaria/resolve/v1.0/onnx/v1_0/$f"
+          done
+          python - <<'EOF'
+          import onnx
+          m = onnx.load("kanaria/decoder.onnx")
+          have = {p.key: p.value for p in m.metadata_props}
+          print("kanaria decoder metadata:", have)
+          for k, v in (("vocab_size", "5238"), ("context_size", "2")):
+              if k not in have:
+                  p = m.metadata_props.add()
+                  p.key, p.value = k, v
+                  print("added", k, v)
+          onnx.save(m, "kanaria/decoder.onnx")
+          EOF
+          du -sh *
+
+      - name: Build with sherpa-onnx (C API from the pip wheel)
+        run: |
+          SHERPA_ROOT="$(python -c 'import os, sherpa_onnx; print(os.path.dirname(sherpa_onnx.__file__))')"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSHERPA_ONNX_ROOT="$SHERPA_ROOT"
+          cmake --build build --parallel "$(nproc)" --target asr_events_jsonl
+
+      - name: Fetch the speech
+        run: |
+          which ffmpeg || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; }
+          D=.cache/eval/src
+          case "${{ matrix.source }}" in
+            tv) python scripts/fetch_eval_ds_server.py --dataset japanese-asr/ja_asr.reazonspeech_test --n 300 --seed "$SEED" --out $D; M=$D/manifest.jsonl ;;
+            read) python scripts/fetch_eval_ds_server.py --dataset japanese-asr/ja_asr.jsut_basic5000 --n 200 --seed "$SEED" --out $D; M=$D/manifest.jsonl ;;
+            acted) python scripts/fetch_jvnv_manifest.py --per-speaker 50 --seed "$SEED" --out $D; M=$D/manifest.json ;;
+          esac
+          python scripts/eval_asr_sets.py make --out .cache/eval/asr --source "${{ matrix.source }}=$M"
+
+      - name: Recognizers alone
+        run: |
+          C=.cache/cand
+          .cache/cmp/bin/python scripts/compare_asr_models.py --in .cache/eval/asr --report compare.json \
+            --model current=transducer:models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01 \
+            --model kanaria=transducer:$C/kanaria \
+            --model parakeet=ctc:$C/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8 \
+            --model haas1.0=nemo:$C/sherpa-onnx-nemo-haas-ja-v1.0-int8 \
+            --model sense=sense:$C/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09
+
+      - name: Whole engine
+        if: always()
+        run: |
+          K="$PWD/.cache/cand/kanaria"
+          W=$(ls .cache/eval/asr/*/*.wav | head -1)
+          for o in "" "model_dir=$K;"; do
+            echo "== options: $o"
+            /usr/bin/time -v build/asr_events_jsonl "$W" --options "root=$PWD;config=$PWD/configs/asr_diarization.json;emit_partials=0;debug=1;$o" \
+              2>err.txt | grep '"final"' | head -3 | cut -c1-300
+            grep -i "asr:\|not found\|Maximum resident\|Elapsed" err.txt || true
+          done
+          python scripts/eval_asr_sets.py run --in .cache/eval/asr --jobs 1 --report engine.json \
+            --variants "current=;kanaria=model_dir=$K;kanaria_ln1=model_dir=$K,asr_length_norm=1"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: model-compare-${{ matrix.source }}
+          path: |
+            compare.json
+            engine.json
+          if-no-files-found: ignore
