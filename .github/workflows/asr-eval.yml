@@ -1,0 +1,71 @@
+name: asr-eval
+# CER of the C++ engine on Japanese speech fetched at run time (never stored in the repository):
+# broadcast (ReazonSpeech test), read (JSUT), acted (JVNV), clean, in babble and in noise.
+# docs/ASR_SEARCH.md
+on:
+  workflow_dispatch:
+    inputs:
+      variants:
+        description: "name=key=value,key=value;name2=..."
+        default: "new=;sherpa=asr_native_decode=0"
+  push:
+    paths:
+      - ".github/workflows/asr-eval.yml"
+
+concurrency:
+  group: asr-eval-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: python
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      VARIANTS: ${{ inputs.variants || 'new=;sherpa=asr_native_decode=0;p4=max_active_paths=4;p16=max_active_paths=16;ln05=asr_length_norm=0.5;ln0=asr_length_norm=0;tp05=asr_token_penalty=0.5;tp1=asr_token_penalty=1;sc08=asr_logit_scale=0.8;sc12=asr_logit_scale=1.2;greedy=asr_beam_search=0' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python dependencies
+        run: python -m pip install "numpy>=1.24,<2.3" scipy onnx pyarrow "sherpa-onnx==2.0.1"
+
+      - name: Models and text assets (cached)
+        uses: ./.github/actions/models
+
+      - name: Build with sherpa-onnx (C API from the pip wheel)
+        run: |
+          SHERPA_ROOT="$(python -c 'import os, sherpa_onnx; print(os.path.dirname(sherpa_onnx.__file__))')"
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSHERPA_ONNX_ROOT="$SHERPA_ROOT"
+          cmake --build build --parallel "$(nproc)" --target asr_events_jsonl
+
+      - name: Cache the speech
+        id: speech
+        uses: actions/cache@v4
+        with:
+          path: .cache/eval/asr
+          key: asr-eval-sets-${{ hashFiles('scripts/eval_asr_sets.py') }}
+
+      - name: Fetch the speech
+        if: steps.speech.outputs.cache-hit != 'true'
+        run: |
+          which ffmpeg || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; }
+          python scripts/fetch_jvnv_manifest.py --per-speaker 40
+          python scripts/fetch_eval_ds_server.py --dataset japanese-asr/ja_asr.reazonspeech_test --n 200 --out .cache/eval/reazon
+          python scripts/fetch_eval_ds_server.py --dataset japanese-asr/ja_asr.jsut_basic5000 --n 150 --out .cache/eval/jsut
+          python scripts/eval_asr_sets.py make --out .cache/eval/asr --source tv=.cache/eval/reazon/manifest.jsonl \
+            --source read=.cache/eval/jsut/manifest.jsonl --source acted=.cache/eval/jvnv/manifest.json
+
+      - name: CER
+        run: python scripts/eval_asr_sets.py run --in .cache/eval/asr --variants "$VARIANTS" --jobs 3 --report asr_eval.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: asr-eval
+          path: asr_eval.json
+          if-no-files-found: ignore

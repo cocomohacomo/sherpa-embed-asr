@@ -107,6 +107,9 @@ struct EngineOptionsNative {
    * (docs/COVERAGE.md §12). 0 = off */
   bool asr_native_decode{true}; /* transducer.hpp: the ASR model on onnxruntime directly; false = sherpa-onnx's recognizer */
   double asr_blank_penalty{0.3};
+  double asr_length_norm{1.0};
+  double asr_token_penalty{0.0};
+  double asr_logit_scale{1.0};
   bool emit_partials{};
   /* Phase 16: partial cadence + sentence-boundary commit (python
    * AsrHarnessConfig.partial_* / sentence_commit_*). */

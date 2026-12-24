@@ -82,6 +82,9 @@ std::shared_ptr<const AsrRecognizer> Engine::Impl::CreateAsr(const std::string& 
   spec.hotwords_score = opt.hotwords_score;
   spec.blank_penalty = static_cast<float>(opt.asr_blank_penalty); /* greedy only (docs/COVERAGE.md §12) */
   spec.native = opt.asr_native_decode;
+  spec.length_norm = opt.asr_length_norm;
+  spec.token_penalty = opt.asr_token_penalty;
+  spec.logit_scale = opt.asr_logit_scale;
   return AsrRecognizer::Create(asr_files, spec);
 }
 
