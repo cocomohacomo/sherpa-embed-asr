@@ -640,6 +640,17 @@ struct MfLock {
   ~MfLock() { Unlock(); }
 };
 
+/* The Media Foundation DLLs are loaded on first use (/DELAYLOAD): Windows N and Server without the
+ * media feature have none, and a delay-loaded call would end the process. */
+bool HasMediaFoundation() {
+  static const bool found = [] {
+    for (const wchar_t* dll : {L"mfplat.dll", L"mfreadwrite.dll"})
+      if (!LoadLibraryExW(dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) return false;
+    return true;
+  }();
+  return found;
+}
+
 /* M4A / AAC / WMA through the OS, block by block. The time axis follows the
  * samples' timestamps: a gap the decoder reports (stream tick /
  * discontinuity) becomes silence of its length instead of joining the audio
@@ -653,6 +664,8 @@ class MfReader final : public Reader {
     reader_.Reset(); /* before MFShutdown (rt_ goes after) */
   }
   bool Open(std::string* err) override {
+    if (!HasMediaFoundation())
+      return Fail(err, "this Windows has no Media Foundation (N edition: install the Media Feature Pack)", ASR_ERR_UNSUPPORTED);
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     rt_.co_owned = SUCCEEDED(co); /* RPC_E_CHANGED_MODE: the host's COM, leave it */
     rt_.thread = GetCurrentThreadId();

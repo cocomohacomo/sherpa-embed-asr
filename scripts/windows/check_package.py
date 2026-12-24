@@ -12,6 +12,8 @@ import argparse
 import hashlib
 import json
 import os
+import re
+import struct
 import subprocess
 import sys
 import time
@@ -38,6 +40,7 @@ def main() -> int:
     ap.add_argument("--dist", type=Path, required=True)
     ap.add_argument("--flavor", choices=NAMES, required=True)
     ap.add_argument("--work", type=Path, required=True)
+    ap.add_argument("--m4a", type=Path, help="an AAC file the packed library must decode (Media Foundation)")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     name = NAMES[a.flavor]
@@ -58,7 +61,13 @@ def main() -> int:
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith(("PYTHON", "ASR_", "SHERPA")) and k.upper() != "PATH"}
     env["PATH"] = f"{win / 'System32'};{win}"
+    dll = root / "bin/sherpa_embed_asr.dll"
+    needs = imports(dll)
+    print("the DLL needs:", ", ".join(sorted(needs)), flush=True)
+    assert not {n for n in needs if n.startswith("mf")}, "Media Foundation must be delay-loaded (Windows N)"
     run([root / "bin/asr_bundle_check.exe"], env, win)
+    if a.m4a:
+        run([sys.executable, "-c", DECODE, dll, a.m4a.resolve()], env, win)
     wav = root / "testdata/fixtures/ja_synth_5s.wav"
     if a.flavor == "lib":
         out = run([root / "bin/asr_events_jsonl.exe", wav, "--options", "emit_partials=0"], env, win)
@@ -96,9 +105,36 @@ def main() -> int:
     return 0
 
 
-def ports_in(log: Path) -> list[str]:
-    import re
+DECODE = """
+import ctypes, sys
+L = ctypes.CDLL(sys.argv[1])
+x, n, ch, sr = ctypes.POINTER(ctypes.c_float)(), ctypes.c_int64(), ctypes.c_int32(), ctypes.c_int32()
+fmt, err = ctypes.create_string_buffer(16), ctypes.create_string_buffer(256)
+rc = L.asr_audio_decode_file(sys.argv[2].encode(), ctypes.byref(x), ctypes.byref(n), ctypes.byref(ch), ctypes.byref(sr), fmt, 16, err, 256)
+print("m4a:", rc, fmt.value, n.value, ch.value, sr.value, err.value)
+sys.exit(0 if rc == 0 and n.value > sr.value else 1)
+"""
 
+
+def imports(dll: Path) -> set[str]:
+    """DLL names of the import table (needed to load; delay-loaded ones are in another table)."""
+    b = dll.read_bytes()
+    pe = struct.unpack_from("<I", b, 0x3C)[0]
+    sections, opt_size = struct.unpack_from("<H", b, pe + 6)[0], struct.unpack_from("<H", b, pe + 20)[0]
+    table = [struct.unpack_from("<4I", b, pe + 24 + opt_size + 40 * i + 8) for i in range(sections)]
+
+    def at(rva: int) -> int:
+        return next(rva - va + raw for size, va, raw_size, raw in table if va <= rva < va + max(size, raw_size))
+
+    out, p = set(), at(struct.unpack_from("<I", b, pe + 24 + 112 + 8)[0])
+    while (name := struct.unpack_from("<I", b, p + 12)[0]) != 0:
+        o = at(name)
+        out.add(b[o : b.index(0, o)].decode("ascii").lower())
+        p += 20
+    return out
+
+
+def ports_in(log: Path) -> list[str]:
     return re.findall(r"127\.0\.0\.1:(\d+)", log.read_text(encoding="utf-8", errors="replace"))
 
 

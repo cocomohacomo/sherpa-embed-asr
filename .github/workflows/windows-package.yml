@@ -43,7 +43,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install -q "numpy>=1.24,<2.3" onnx
+      - run: python -m pip install -q "numpy>=1.24,<2.3" onnx imageio-ffmpeg
       - name: Cache models and sherpa-onnx
         uses: actions/cache@v4
         with:
@@ -74,4 +74,7 @@ jobs:
           .\scripts\windows\pack_distro.ps1 -Flavor ${{ matrix.flavor }} -SherpaOnnxRoot "$PWD\third_party\sherpa-onnx-v$env:SHERPA_VER-win-x64-shared-no-tts"
       - name: Unzip to a folder with spaces and Japanese, run from there
         shell: powershell
-        run: python scripts\windows\check_package.py --dist dist --flavor ${{ matrix.flavor }} --work "$env:RUNNER_TEMP"
+        run: |
+          & (python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())") -loglevel error -y -i testdata\fixtures\ja_synth_5s.wav "$env:RUNNER_TEMP\test.m4a"
+          python scripts\windows\check_package.py --dist dist --flavor ${{ matrix.flavor }} --work "$env:RUNNER_TEMP" --m4a "$env:RUNNER_TEMP\test.m4a"
+          exit $LASTEXITCODE

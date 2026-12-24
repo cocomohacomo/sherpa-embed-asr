@@ -354,6 +354,12 @@ if(WIN32)
   target_link_libraries(sherpa_embed_asr PRIVATE bcrypt crypt32)  # bcrypt/crypt32: encrypted voiceprint store (CNG AES-GCM + DPAPI)
   # Media Foundation: M4A / AAC / WMA file input (asr_audio_decode_file)
   target_link_libraries(sherpa_embed_asr PRIVATE mfplat mfreadwrite mfuuid ole32)
+  if(MSVC)
+    # Windows N / Server have no Media Foundation: only such a file fails there (audio_decode.cpp
+    # looks for the DLLs first), not the whole library.
+    target_link_libraries(sherpa_embed_asr PRIVATE delayimp)
+    target_link_options(sherpa_embed_asr PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
+  endif()
   if(MINGW)
     # Append after objects so -Bstatic wins over the earlier -Bdynamic from
     # toolchain INIT flags; avoids a runtime dep on libwinpthread-1.dll.
