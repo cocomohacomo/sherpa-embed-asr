@@ -1,0 +1,7 @@
+// 比較の表: node v7qc.mjs <回の頭A> <回の頭B>。文は同じ周・同じ位置の違いだけを出す
+import { existsSync, readFileSync } from "node:fs";
+const [a, b] = process.argv.slice(2), J = (n) => (existsSync(`logs/${n}.json`) ? JSON.parse(readFileSync(`logs/${n}.json`, "utf8")).steps : {});
+const x = J(a + "-q"), y = J(b + "-q"), n = (t) => t.normalize("NFKC").replace(/[\s\p{P}\p{S}]/gu, "");
+for (const k of ["T10ON", "T10OFF", "H1ON", "H1OFF"]) { for (const [v, s] of [[a, x[k]], [b, y[k]]]) if (s) console.log(k, v, "ok", s.ok, "秒", s.runs?.map((r) => r.sec).join("/"), "発話", s.runs?.at(-1)?.n, "話者", s.runs?.[0]?.speakers, "誤り率%", s.cer, "抜け", s.miss?.length, "最大メモリ(実/専用)", s.after?.peakWsMB, s.after?.peakPrivateMB, "CPU秒", s.after && s.after.cpuSec - s.before.cpuSec, s.error ?? ""); }
+const u = x.T10ON?.segs ?? [], w = y.T10ON?.segs ?? []; for (let i = 0; i < Math.max(u.length, w.length); i++) if (n(u[i]?.[3] ?? "") !== n(w[i]?.[3] ?? "")) console.log("文の違い", JSON.stringify(u[i]), JSON.stringify(w[i]));
+const o = J(a + "-o"), p = J(b + "-o"); for (const k of ["OV2S", "OV2A", "OV4S", "OV2M", "FIX1"]) { const c = o[k]?.segs ?? [], d = p[k]?.segs ?? []; if (c.length && d.length) { console.log("==", k, c.length, d.length); const C = c.map((s) => s[3]), D = d.map((s) => s[3]); C.filter((t) => !D.some((z) => n(z) === n(t))).forEach((t) => console.log(" -", t)); D.filter((t) => !C.some((z) => n(z) === n(t))).forEach((t) => console.log(" +", t)); } }
