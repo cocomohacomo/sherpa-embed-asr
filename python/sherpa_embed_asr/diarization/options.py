@@ -52,6 +52,11 @@ class DiarizationConfig:
     live_center_threshold: float = _default("diarization_live_center_threshold")
     live_center_sticky: float = _default("diarization_live_center_sticky")
     live_center_min_pieces: int = _default("diarization_live_center_min_pieces")
+    x_short_center: float = 0.0
+    x_micro: float = 0.0
+    x_refine: float = 0.0
+    x_refine_margin: float = 0.0
+    x_short_last: float = 0.0
     relabel_min_sec: float = 1.0
     relabel_max_items: int = 20000
     relabel_short_follow: bool = True

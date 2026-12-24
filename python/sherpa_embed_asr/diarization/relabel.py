@@ -158,6 +158,19 @@ class _RelabelMixin:
                 assign.append(target[h[5]])
             else:
                 assign.append(int(np.argmax(cent @ vec[i])))
+        for _ in range(int(cfg.x_refine)):
+            C = np.zeros_like(cent)
+            for i, h in enumerate(hist):
+                if gid[i] >= 0:
+                    C[assign[i]] += vec[i] * (h[1] - h[0])
+            C /= np.linalg.norm(C, axis=1, keepdims=True) + 1e-12
+            cent = C
+            for i in range(len(hist)):
+                if gid[i] >= 0:
+                    v = C @ vec[i]
+                    j = int(np.argmax(v))
+                    if v[j] > v[assign[i]] + cfg.x_refine_margin:
+                        assign[i] = j
         # Small clusters (less than relabel_absorb_share of the speech) are not
         # speakers of their own once larger ones exist: their pieces go to
         # the nearest large cluster (spurious voices from short / noisy

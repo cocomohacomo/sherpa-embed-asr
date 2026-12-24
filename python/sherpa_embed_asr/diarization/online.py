@@ -125,6 +125,8 @@ class OnlineSpeakerClusterer(
         cfg = self.config
 
         sims = self._similarities(emb)
+        if cfg.x_micro > 0 and sims.size:
+            sims = self._micro_similarities(emb, sims)
         best_i = int(np.argmax(sims)) if sims.size else -1
         sticky_thr = min(cfg.sticky_similarity, cfg.similarity_threshold)
         # live_center: the session-centred cosine may only *split* — a voice
@@ -152,6 +154,12 @@ class OnlineSpeakerClusterer(
         # voice by similarity — *not* sticky, which would hand a listener's
         # 「はい」 to the speaker who was just talking.
         short = best_i >= 0 and dur < cfg.min_new_speaker_sec
+        if short and cfg.x_short_center > 0 and centred is not None:
+            best_i = int(np.argmax(sims + cfg.x_short_center * centred))
+        if short and cfg.x_short_last > 0 and self._last_spk is not None and t0 - self._last_end <= cfg.speaker_gap_seconds:
+            li = self._index_of(self._last_spk)
+            if li >= 0 and sims[li] + cfg.x_short_last >= sims[best_i]:
+                best_i = li
         if short and not cfg.short_piece_sticky:
             return self._touch_proto(best_i, t1), None
 
@@ -187,6 +195,24 @@ class OnlineSpeakerClusterer(
         ):
             return self._touch_proto(best_i, t1), None
         return self._new_speaker(emb, t1, dur), None
+
+    def _micro_similarities(self, emb: np.ndarray, sims: np.ndarray) -> np.ndarray:
+        votes: dict = {}
+        n: dict = {}
+        for h in self._history:
+            if h[4] >= 0:
+                n[h[4]] = n.get(h[4], 0) + 1
+                votes.setdefault(h[4], {}).setdefault(h[5], 0.0)
+                votes[h[4]][h[5]] += h[1] - h[0]
+        out = sims.copy()
+        for k, v in votes.items():
+            if n[k] < self.config.x_micro:
+                continue
+            i = self._index_of(max(v, key=v.get))
+            m = self._micro[k]
+            if i >= 0:
+                out[i] = max(out[i], float(emb @ m) / float(np.linalg.norm(m)))
+        return out
 
     def _unsettled_match(self, sims: np.ndarray, centred: Optional[np.ndarray]) -> int:
         """The nearest speaker known from less than ``min_new_speaker_sec``
