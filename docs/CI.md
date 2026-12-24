@@ -9,6 +9,9 @@
 認識の誤り（CER）を C++ エンジンで測る。手動か、このファイルの変更で動く。放送（ReazonSpeech）・読み上げ（JSUT）・演技（JVNV）の
 音声を実行時に取得し、そのまま・背景の話し声・雑音の 9 組で、オプションの組ごとに置換・挿入・脱落を出す。結果は [ASR_SEARCH.md](ASR_SEARCH.md)。
 
+## model-compare（`model-compare.yml`）
+日本語の認識モデルを同じ音声で比べる（認識器だけと、`model_dir` で読めるモデルはエンジン全体）。手動か、このファイルの変更で動く。結果は [MODELS.md](MODELS.md)。
+
 ## nightly-models
 1. pip で `sherpa-onnx==2.0.1` などを入れ、wheel に入っている C API（`sherpa_onnx/include`・`lib`）で C++ をビルド。
 2. `.github/actions/models`（3 つのジョブで共通、キャッシュ）で Zipformer・Silero VAD・話者埋め込み（分割した `campplus_split` も）・pyannote segmentation・かな漢字表を用意。
