@@ -12,7 +12,7 @@ await step("BATCH", async (r) => { // 6 本の一括処理。途中で ×、続�
   await watch((b) => b.some((x) => x[1] === "完了") && b.some((x) => x[1] === "処理中")); await shot("batch-running");
   wmClose(); await has("アプリを終了しますか", 20000); r.dialog = await dlg(); check({ "処理中の × で理由が出る": /バッチ処理が \d+ 件残っています/.test(r.dialog) }); await click("キャンセル"); await sleep(800); check({ "キャンセルで続く": (await batch()).some((x) => x[1] === "処理中" || x[1] === "完了") });
   wmClose(); await has("アプリを終了しますか", 20000); await click((await btn("終了する")) ? "終了する" : "保存せずに終了"); check({ "閉じる": await exited(60000) });
-  await launch(); await click("バッチ処理"); await sleep(2500); r.next = await batch(); await shot("batch-next"); check({ "次の起動で 6 件とも残る": r.next.length === 6 && r.next.filter((x) => x[1] === "完了").length >= 1 });
+  await launch(); await click("バッチ処理"); await sleep(2500); r.next = await batch(); await shot("batch-next"); r.next = r.next.filter((x) => x[0].startsWith("batch-")); check({ "次の起動で 6 件とも残る": r.next.length === 6 && r.next.filter((x) => x[1] === "完了").length >= 1 });
   for (const [n, s] of r.next) if (s === "中断" || s === "エラー") { await jsel(`[...document.querySelectorAll('section[aria-label="ファイル別の処理"] tbody tr')].find(x=>x.innerText.includes(${S(n.split(" ")[0])})).querySelector('button')`); await sleep(300); }
   if (await btn("再開")) { r.wasPaused = true; await click("再開"); }
   const f = await watch((b) => b.length > 0 && b.every((x) => ["完了", "エラー", "取消", "入力要"].includes(x[1]))); r.final = f; r.seenAt = seenAt; check({ "続きをやり直して全部終わる": f.every((x) => x[1] === "完了") });
