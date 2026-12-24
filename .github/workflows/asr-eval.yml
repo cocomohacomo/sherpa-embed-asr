@@ -8,6 +8,9 @@ on:
       variants:
         description: "name=key=value,key=value;name2=..."
         default: "new=;sherpa=asr_native_decode=0"
+      seed:
+        description: "which utterances"
+        default: "1"
   push:
     paths:
       - ".github/workflows/asr-eval.yml"
@@ -20,10 +23,15 @@ jobs:
   cer:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        source: [tv, read, acted]
     env:
       PYTHONPATH: python
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
-      VARIANTS: ${{ inputs.variants || 'new=;sherpa=asr_native_decode=0;p4=max_active_paths=4;p16=max_active_paths=16;ln05=asr_length_norm=0.5;ln0=asr_length_norm=0;tp05=asr_token_penalty=0.5;tp1=asr_token_penalty=1;sc08=asr_logit_scale=0.8;sc12=asr_logit_scale=1.2;greedy=asr_beam_search=0' }}
+      VARIANTS: ${{ inputs.variants || 'new=;ln0=asr_length_norm=0;ln0p4=asr_length_norm=0,max_active_paths=4;ln0tp05=asr_length_norm=0,asr_token_penalty=0.5;ln0tp1=asr_length_norm=0,asr_token_penalty=1;ln0p4tp05=asr_length_norm=0,max_active_paths=4,asr_token_penalty=0.5' }}
+      SEED: ${{ inputs.seed || '1' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -48,17 +56,19 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/eval/asr
-          key: asr-eval-sets-${{ hashFiles('scripts/eval_asr_sets.py') }}
+          key: asr-eval-${{ matrix.source }}-${{ inputs.seed || '1' }}-${{ hashFiles('scripts/eval_asr_sets.py') }}
 
       - name: Fetch the speech
         if: steps.speech.outputs.cache-hit != 'true'
         run: |
           which ffmpeg || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; }
-          python scripts/fetch_jvnv_manifest.py --per-speaker 40
-          python scripts/fetch_eval_ds_server.py --dataset japanese-asr/ja_asr.reazonspeech_test --n 200 --out .cache/eval/reazon
-          python scripts/fetch_eval_ds_server.py --dataset japanese-asr/ja_asr.jsut_basic5000 --n 150 --out .cache/eval/jsut
-          python scripts/eval_asr_sets.py make --out .cache/eval/asr --source tv=.cache/eval/reazon/manifest.jsonl \
-            --source read=.cache/eval/jsut/manifest.jsonl --source acted=.cache/eval/jvnv/manifest.json
+          D=.cache/eval/src
+          case "${{ matrix.source }}" in
+            tv) python scripts/fetch_eval_ds_server.py --dataset japanese-asr/ja_asr.reazonspeech_test --n 300 --seed "$SEED" --out $D; M=$D/manifest.jsonl ;;
+            read) python scripts/fetch_eval_ds_server.py --dataset japanese-asr/ja_asr.jsut_basic5000 --n 200 --seed "$SEED" --out $D; M=$D/manifest.jsonl ;;
+            acted) python scripts/fetch_jvnv_manifest.py --per-speaker 50 --seed "$SEED" --out $D; M=$D/manifest.json ;;
+          esac
+          python scripts/eval_asr_sets.py make --out .cache/eval/asr --source "${{ matrix.source }}=$M"
 
       - name: CER
         run: python scripts/eval_asr_sets.py run --in .cache/eval/asr --variants "$VARIANTS" --jobs 3 --report asr_eval.json
@@ -66,6 +76,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: asr-eval
+          name: asr-eval-${{ matrix.source }}
           path: asr_eval.json
           if-no-files-found: ignore
