@@ -177,13 +177,19 @@ class _ParallelFinalizer:
         self._emit_q.put(("partial", fut, audio.size, t0, t1, start))
         return True
 
+    def _refuse_in_event(self) -> None:
+        if threading.current_thread() in self._threads:
+            raise RuntimeError("not allowed from inside on_event: the finals being emitted are not done")
+
     def drain(self) -> None:
         """Block until every submitted job has been emitted (or failed).
 
         Jobs already queued still run after a failure (their finals are
         delivered: zero-loss); every job ends in ``_job_done`` either way,
-        so this cannot hang on the failed one.
+        so this cannot hang on the failed one. Called from an event (a stage
+        thread) it could only wait for itself: refused.
         """
+        self._refuse_in_event()
         with self._cond:
             while self._pending or self._partial_inflight:
                 self._cond.wait(0.05)
@@ -193,6 +199,7 @@ class _ParallelFinalizer:
         """Stop the stage threads after the queued jobs (idempotent)."""
         if self._closed:
             return
+        self._refuse_in_event()
         self._closed = True
         self._label_q.put(_SENTINEL)
         for t in self._threads:

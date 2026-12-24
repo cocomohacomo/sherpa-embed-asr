@@ -188,6 +188,7 @@ class StreamingSession:
         self._abort = False
         self._error = None
         self._paused = False
+        self._processed = 0  # the engine is reset below: its clock starts at 0 again
         self._unprocessed = 0
         self._salvage_paths = []
         self._salvage_error = None

@@ -48,6 +48,8 @@ int32_t HomophoneSession::AddEvidence(const std::string& lines) {
     x = std::min(p_.max_bonus, std::max(x, v));
     ++n;
   }
+  if (n > 0)
+    for (Item& it : items_) it.stale = true;
   return n;
 }
 
@@ -87,8 +89,11 @@ void HomophoneSession::Apply(Item* it, const std::u32string& text) {
   std::u32string& t = texts_[it->final_id];
   t = t.substr(0, it->at) + text + t.substr(it->at + it->len);
   const int64_t delta = static_cast<int64_t>(text.size()) - static_cast<int64_t>(it->len);
-  for (Item& o : items_)
-    if (o.final_id == it->final_id && o.at > it->at) o.at = static_cast<size_t>(static_cast<int64_t>(o.at) + delta);
+  for (Item& o : items_) {
+    if (o.final_id != it->final_id) continue;
+    o.stale = true;
+    if (o.at > it->at) o.at = static_cast<size_t>(static_cast<int64_t>(o.at) + delta);
+  }
   it->len = text.size();
   it->current = text;
   if (std::find(it->options.begin(), it->options.end(), text) == it->options.end()) it->options.push_back(text);
@@ -110,11 +115,14 @@ HomophoneChoice HomophoneSession::View(const Item& it) const {
 }
 
 void HomophoneSession::Settle(std::map<int64_t, HomophoneUpdate>* updates) {
-  /* a decision changes the context of its neighbours: repeat until stable */
+  /* a decision changes the context of its neighbours: repeat until stable.
+   * Only points whose text or evidence changed are estimated again: a long
+   * meeting's waiting points would otherwise all be scored for every final */
   for (int round = 0; round < 8; ++round) {
     bool changed = false;
     for (Item& it : items_) {
-      if (!it.pending) continue;
+      if (!it.pending || !it.stale) continue;
+      it.stale = false;
       const std::vector<double> p = Probs(it);
       const size_t top = static_cast<size_t>(std::max_element(p.begin(), p.end()) - p.begin());
       /* the user's picks for this reading back the top spelling? */
@@ -199,6 +207,8 @@ std::vector<HomophoneUpdate> HomophoneSession::Choose(int64_t choice_id, const s
   pos->pending = false;
   double& b = bonus_[pos->reading][pick];
   b = std::min(p_.max_bonus, b + p_.user_bonus);
+  for (Item& it : items_)
+    if (it.reading == pos->reading) it.stale = true;
   const int64_t first_final = first.final_id;
   std::map<int64_t, HomophoneUpdate> updates;
   Settle(&updates);

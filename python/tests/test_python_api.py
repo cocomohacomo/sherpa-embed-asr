@@ -170,5 +170,19 @@ class TranscriberTests(unittest.TestCase):
         self.assertGreater(int(self.asr.stats()["input_repaired"]), n)
 
 
+class CommandLineTests(unittest.TestCase):
+    def test_two_inputs_never_write_one_file(self) -> None:
+        import contextlib
+        import io
+
+        from sherpa_embed_asr.__main__ import main
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+            main(["day1/meeting.wav", "day2/meeting.wav", "-o", "out"])
+        self.assertEqual(stop.exception.code, 2)
+        self.assertIn("meeting.txt", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

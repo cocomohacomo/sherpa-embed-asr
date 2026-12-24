@@ -71,7 +71,10 @@ class HomophoneSession {
   /* a new meeting: the finals go, the user's picks (evidence) stay */
   void ClearKeepEvidence() { texts_.clear(); items_.clear(); }
   /** Drop the user's picks only (a settings pack replaces them). */
-  void ClearEvidence() { bonus_.clear(); }
+  void ClearEvidence() {
+    bonus_.clear();
+    for (Item& it : items_) it.stale = true;
+  }
   /* the evidence as "reading\tspelling\tnats" lines (to keep across runs) */
   std::string Evidence() const;
   /* adds lines of Evidence() (bonus capped as a pick's); returns how many */
@@ -103,6 +106,7 @@ class HomophoneSession {
     std::u32string reading, current;
     std::vector<std::u32string> options;
     bool pending = true;
+    bool stale = true; /* its text or evidence changed since the last estimate */
   };
   std::vector<double> Probs(const Item& it) const;
   void Apply(Item* it, const std::u32string& text);

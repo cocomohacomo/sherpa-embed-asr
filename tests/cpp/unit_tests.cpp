@@ -1534,6 +1534,13 @@ static void TestHomophoneSession() {
   CHECK(h.AddFinal(4, final_of("げんかはやめよう", 0, 3, "げんか")) == "喧嘩はやめよう"); /* later finals start from the evidence */
   h.Clear();
   CHECK(h.AddFinal(5, final_of("げんかはやめよう", 0, 3, "げんか")) == "げんかはやめよう");
+  /* a waiting point is estimated again when evidence arrives from elsewhere (a loaded file) */
+  h.AddFinal(6, final_of("またげんかした", 2, 3, "げんか"));
+  CHECK(h.Pending().size() == 2);
+  CHECK(h.AddEvidence("げんか\t喧嘩\t3\n") == 1);
+  h.AddFinal(7, final_of("げんかの話", 0, 3, "げんか"));
+  CHECK(h.Text(5) == "喧嘩はやめよう" && h.Text(6) == "また喧嘩した" && h.Text(7) == "喧嘩の話");
+  CHECK(h.Pending().empty());
 }
 
 /* Symbols kept around the punctuation model; wrong commas out (docs/POSTPROCESS.md). */
@@ -1695,6 +1702,40 @@ static void TestSecureStore() {
   CHECK(LoadSecureStore((dir / "none.oed").string(), opt, &plain, &err) == StoreLoad::kMissing);
   fs::remove_all(dir);
 }
+
+#ifndef _WIN32
+/* the first seals on a machine, several at once (two programs, two threads):
+ * they share one key, none fails, and no half-written key is ever read */
+static void TestDeviceKeyFirstUseConcurrent() {
+  namespace fs = std::filesystem;
+  using namespace sherpa_embed_asr;
+  if (!SealAvailable()) return;
+  const fs::path dir = "sea_key_unit";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  const char magic[8] = {'U', 'N', 'I', 'T', 'K', 'E', 'Y', '1'};
+  int failed = 0;
+  for (int round = 0; round < 40; ++round) {
+    SealKey key;
+    key.key_file = (dir / std::to_string(round) / "device.key").string();
+    std::atomic<int> ready{0}, bad{0};
+    std::vector<std::thread> ts;
+    for (int k = 0; k < 6; ++k)
+      ts.emplace_back([&] {
+        std::string sealed, plain, err;
+        ready.fetch_add(1);
+        while (ready.load() < 6) std::this_thread::yield();
+        if (!SealBytes(magic, "text", key, &sealed, &err) || !OpenBytes(magic, sealed, key, &plain, &err) ||
+            plain != "text")
+          bad.fetch_add(1);
+      });
+    for (auto& t : ts) t.join();
+    failed += bad.load();
+  }
+  CHECK(failed == 0);
+  fs::remove_all(dir, ec);
+}
+#endif
 
 static void TestStoreSampleIdsAfterLoad() {
   /* a sample added after a load never takes a loaded sample's id: removing
@@ -2196,6 +2237,9 @@ int main() {
   std::setvbuf(stderr, nullptr, _IONBF, 0);
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   Run("TestSherpaVersionTakesUtf8", TestSherpaVersionTakesUtf8);
+#ifndef _WIN32
+  Run("TestDeviceKeyFirstUseConcurrent", TestDeviceKeyFirstUseConcurrent);
+#endif
   Run("TestVoiceprintDbConcurrentCommit", TestVoiceprintDbConcurrentCommit);
   Run("TestSampleBuffer", TestSampleBuffer);
   Run("TestAtomicWritePreservesDestinationOnReplaceFailure", TestAtomicWritePreservesDestinationOnReplaceFailure);

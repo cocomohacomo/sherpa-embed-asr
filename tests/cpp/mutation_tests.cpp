@@ -23,6 +23,7 @@
 #include "swoosh_fusion.hpp"
 #include "oed/store.hpp"
 #include "sherpa_embed_asr/asr_c_api.h"
+#include "sherpa_embed_asr/voiceprint.hpp"
 
 namespace fs = std::filesystem;
 
@@ -116,10 +117,48 @@ void DecodeAudio(const std::string& bytes, const fs::path& file) {
 
 }  // namespace
 
+#ifndef _WIN32
+/* A label whose write failed right after another program's change was read in
+ * stays pending: a later change of that program must not drop it. */
+bool PendingLabelSurvives(const fs::path& dir) {
+  const std::string path = (dir / "labels.oed").string(), key = (dir / "labels.key").string();
+  std::string err;
+  oed::Store other("campplus", "campplus"); /* the other program's store, not encrypted */
+  const auto add = [&](const char* id, size_t axis) {
+    std::vector<double> e(192, 0.0);
+    e[axis] = 1.0;
+    other.AddUserSample(id, e, 5.0, "enroll", 1.0, "default", id, "");
+    return other.Save(path, &err);
+  };
+  if (!add("alice", 1)) return false;
+  Spill(key, std::string(32, 'k')); /* readable by others: refused, so every encrypted write fails */
+  fs::permissions(key, fs::perms::group_read | fs::perms::others_read, fs::perm_options::add);
+  sherpa_embed_asr::VoiceprintOptions vp;
+  vp.store = path;
+  vp.key_file = key;
+  std::string warn;
+  sherpa_embed_asr::IdentifyingClusterer c(sherpa_embed_asr::DiarizationOptions{}, vp, &warn);
+  std::vector<float> voice(192, 0.f);
+  voice[7] = 1.f;
+  c.LabelEmbedding(voice, 0.0, 4.0, false);
+  if (!add("carol", 2)) return false;
+  (void)c.LabelSpeaker(0.0, 4.0, "bob", "Bob", &err);
+  if (!add("dave", 3)) return false;
+  (void)c.ReloadVoiceprint(&err);
+  const std::string js = c.ProfilesJson();
+  if (js.find("carol") != std::string::npos && js.find("bob") != std::string::npos) return true;
+  std::fprintf(stderr, "pending label lost: %s (%s)\n", js.c_str(), warn.c_str());
+  return false;
+}
+#endif
+
 int main(int argc, char** argv) {
   const int rounds = argc > 1 ? std::atoi(argv[1]) : 300;
   const fs::path dir = fs::temp_directory_path() / ("asr_mutation_" + std::to_string(std::random_device{}()));
   fs::create_directories(dir);
+#ifndef _WIN32
+  if (sherpa_embed_asr::SecureStoreAvailable() && !PendingLabelSurvives(dir)) return 1;
+#endif
   using sherpa_embed_asr::ArchiveEntry;
   using sherpa_embed_asr::kSettingsMagic;
   std::string err, plain;

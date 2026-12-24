@@ -180,6 +180,7 @@ bool ExportSettings(Engine* engine, const std::string& path, int32_t flags, cons
   flags &= kSettingsAll;
   if (flags == 0) flags = kSettingsAll;
   std::vector<ArchiveEntry> entries;
+  WipeEntriesOnExit wipe{&entries}; /* voiceprints: plaintext wiped on every return */
   std::vector<std::string> comps;
   if (!CollectSettings(engine, flags, &entries, &comps, err)) return false;
   const auto now = std::chrono::duration_cast<std::chrono::seconds>(
@@ -205,6 +206,7 @@ bool ImportSettings(Engine* engine, const std::string& path, int32_t flags, cons
   flags &= kSettingsAll;
   if (flags == 0) flags = kSettingsAll;
   std::vector<ArchiveEntry> entries;
+  WipeEntriesOnExit wipe{&entries}; /* voiceprints: plaintext wiped on every return */
   if (!ReadArchive(path, kSettingsMagic, ArchiveKey(engine->UserDir(), passphrase, "settings pack"), kMaxPack, &entries,
                    nullptr, err))
     return false;

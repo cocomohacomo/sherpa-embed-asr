@@ -21,6 +21,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -338,6 +339,29 @@ class NativeEngineTests(unittest.TestCase):
         self.assertIsNotNone(eng._handle)  # still owned, closed below
         eng.close()
         self.assertIsNone(eng._handle)
+
+    @_isolated
+    def test_engine_call_from_a_worker_event_is_refused(self) -> None:
+        """Events come from the finalization worker while flush() holds the
+        engine lock: a call back into the engine must fail, not wait forever."""
+        eng = NativeStreamingAsr(_cfg("asr_diarization.json", parallel_workers=3), root=REPO)
+        eng.init()
+        seen: list = []
+
+        def on_event(ev: dict) -> None:
+            if ev.get("type") == "final" and not seen:
+                try:
+                    eng.rename_speaker(ev["spk_id"], "A")
+                except RuntimeError as exc:
+                    seen.append(str(exc))
+
+        eng.on_event = on_event
+        runner = threading.Thread(target=lambda: ([eng.push_pcm(c) for c in _burst()], eng.flush()), daemon=True)
+        runner.start()
+        runner.join(120)
+        self.assertFalse(runner.is_alive(), "deadlock")
+        self.assertTrue(seen and "event callback" in seen[0], seen)
+        eng.close()
 
     @_isolated
     def test_library_handle_is_shared(self) -> None:

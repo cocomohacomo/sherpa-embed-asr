@@ -31,13 +31,14 @@ Differences from the Python engine (C ABI as of this version):
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import os
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import numpy as np
 
@@ -63,7 +64,41 @@ from .native_abi import (  # noqa: F401  (re-exported: hosts and tests import th
 # Callbacks of engines that could not be destroyed (finalized from inside their
 # own callback): the native side still points at them, so they stay alive.
 _KEPT_CALLBACKS: list = []
-_IN_CALLBACK = threading.local()
+
+
+class _WorkLock:
+    """Serialises the calls that change the engine; refuses them from inside this
+    engine's event callback, as the library does (ASR_ERR_BUSY). Waiting there
+    would hang for good: the callback can run on the finalization worker while
+    another thread holds the lock in flush() / drain(), waiting for that worker."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._local = threading.local()
+
+    @property
+    def in_callback(self) -> bool:
+        return getattr(self._local, "depth", 0) > 0
+
+    @contextlib.contextmanager
+    def callback(self) -> Iterator[None]:
+        """Marks the calling thread as inside the event callback."""
+        self._local.depth = getattr(self._local, "depth", 0) + 1
+        try:
+            yield
+        finally:
+            self._local.depth -= 1
+
+    def __enter__(self) -> None:
+        if self.in_callback:
+            from .errors import NativeError
+
+            raise NativeError("not allowed from inside the event callback", -4, "ASR_ERR_BUSY")
+        self._lock.acquire()
+
+    def __exit__(self, *exc: Any) -> None:
+        self._lock.release()
+
 
 EVENT_NAMES = {
     1: "partial", 2: "final", 3: "speaker", 4: "polished", 5: "metrics",
@@ -250,9 +285,11 @@ class NativeStreamingAsr:
         self._ev_lock = threading.RLock()
         self._async = int(getattr(self.config, "parallel_workers", 1)) != 1
         self._llm_reading: Optional[Callable[[str], str]] = None
-        self._relabel: list[dict] = []
+        # rows of the relabel batches a call returns; None = nobody asked (the live
+        # pass sends every piece of the meeting again each time: not kept)
+        self._relabel: Optional[list[dict]] = None
         self._runtime: dict[str, Any] = {}
-        self._lock = threading.RLock()
+        self._lock = _WorkLock()
         self._owned: list[bytes] = []
 
     # ------------------------------------------------------------------
@@ -604,7 +641,6 @@ class NativeStreamingAsr:
         with self._lock:
             rc = self._lib.asr_engine_reset_diarization(self._handle)
             self._flush_pending()
-            self._relabel = []
             self._relabel_batch = []
             self._check(rc, "reset_diarization")
 
@@ -619,49 +655,52 @@ class NativeStreamingAsr:
         if self._handle is None:
             raise RuntimeError("engine is closed")
         name = (display_name or "").encode("utf-8")
-        with self._lock:
-            before = len(self._relabel)
+        with self._relabel_rows() as rows:
             n = self._lib.asr_engine_label_speaker(
                 self._handle, float(t0), float(t1), str(speaker_id).encode("utf-8"),
                 name if display_name else None,
             )
             self._check(-1 if n < 0 else 0, "label_speaker")
-            rows = self._relabel[before:]
         return {"relabel": [(r["t0"], r["t1"], r["from"], r["to"]) for r in rows], "warning": None}
 
     def reject_speaker(self, t0: float, t1: float, speaker_id: str) -> dict[str, Any]:
         if self._handle is None:
             raise RuntimeError("engine is closed")
-        with self._lock:
-            before = len(self._relabel)
+        with self._relabel_rows() as rows:
             n = self._lib.asr_engine_reject_speaker(
                 self._handle, float(t0), float(t1), str(speaker_id).encode("utf-8"),
             )
             self._check(-1 if n < 0 else 0, "reject_speaker")
-            rows = self._relabel[before:]
         return {"relabel": [(r["t0"], r["t1"], r["from"], r["to"]) for r in rows], "warning": None}
 
     def unlabel_speaker(self, t0: float, t1: float) -> dict[str, Any]:
         if self._handle is None:
             raise RuntimeError("engine is closed")
-        with self._lock:
-            before = len(self._relabel)
+        with self._relabel_rows() as rows:
             n = self._lib.asr_engine_unlabel_speaker(self._handle, float(t0), float(t1))
             self._check(-1 if n < 0 else 0, "unlabel_speaker")
-            rows = self._relabel[before:]
         return {"relabel": [(r["t0"], r["t1"], r["from"], r["to"]) for r in rows], "warning": None}
 
     # ---- realtime feedback (docs/REALTIME_FEEDBACK.md) ----------------------
+    @contextlib.contextmanager
+    def _relabel_rows(self) -> Iterator[list[dict]]:
+        """The work lock, with the relabel rows that arrive while it is held."""
+        with self._lock:
+            before, self._relabel = self._relabel, []
+            try:
+                yield self._relabel
+            finally:
+                self._relabel = before
+
     def _user_edit(self, what: str, call) -> list[dict]:  # noqa: ANN001
         if self._handle is None:
             raise RuntimeError("engine is closed")
         if getattr(self._lib, what, None) is None:
             raise RuntimeError(f"{what}: the native library is too old")
-        with self._lock:
-            before = len(self._relabel)
+        with self._relabel_rows() as rows:
             n = call()
             self._check(-1 if n < 0 else 0, what)
-            return self._relabel[before:]
+            return rows
 
     def merge_speakers(self, from_id: str, into_id: str) -> list[dict]:
         """One person was split in two: every piece of ``from_id`` becomes ``into_id``.
@@ -933,11 +972,10 @@ class NativeStreamingAsr:
     def relabel_speakers(self, num_speakers: int = 0) -> list[dict]:
         if self._handle is None:
             return []
-        with self._lock:
-            before = len(self._relabel)
+        with self._relabel_rows() as rows:
             n = self._lib.asr_engine_relabel_speakers(self._handle, int(num_speakers or 0))  # events, -1 = error
             self._check(-1 if n < 0 else 0, "relabel")
-            return self._relabel[before:]
+            return rows
 
     def export(self, fmt: str = "json") -> str:
         """Transcript of the session (json / srt / vtt / txt; C++ transcript)."""
@@ -951,7 +989,7 @@ class NativeStreamingAsr:
         (parallel_workers != 1). At interpreter exit (``__del__``) the
         callback is cleared first: the worker thread could not take the GIL
         any more, and destroy waits for it."""
-        if self._handle is not None and getattr(_IN_CALLBACK, "depth", 0):
+        if self._handle is not None and self._lock.in_callback:
             # The native side refuses destroy from inside a callback; forgetting
             # the handle here would leave the engine alive with a dangling
             # callback. Refuse explicitly (the engine stays usable).
@@ -990,16 +1028,12 @@ class NativeStreamingAsr:
                 self._emit(ev)
 
     def _on_native_event(self, ptr, _user) -> None:  # noqa: ANN001
-        depth = getattr(_IN_CALLBACK, "depth", 0)
-        _IN_CALLBACK.depth = depth + 1
         try:
-            with self._ev_lock:
+            with self._lock.callback(), self._ev_lock:
                 self._handle_event(ptr.contents)
         except BaseException as exc:  # noqa: BLE001 — never unwind into C
             if self._error is None:
                 self._error = exc
-        finally:
-            _IN_CALLBACK.depth = depth
 
     def _handle_event(self, e: _AsrEvent) -> None:
         kind = EVENT_NAMES.get(int(e.type), "unknown")
@@ -1129,7 +1163,8 @@ class NativeStreamingAsr:
             batch.append(seg)
             if int(e.turn_index) >= int(e.speaker_count) - 1:
                 self._relabel_batch = []
-                self._relabel.extend(batch)
+                if self._relabel is not None:
+                    self._relabel.extend(batch)
                 # kind: "live" (automatic, during the meeting), "final" (end),
                 # "user" (merge / move / rename by the user)
                 self._emit({"type": "speaker_relabel", "segments": batch,

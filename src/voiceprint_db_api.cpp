@@ -147,7 +147,7 @@ ASR_API AsrVoiceprintDb* asr_voiceprint_db_open(const char* options) {
     std::string unknown;
     ParseOptions(options, &o, &unknown);
     const std::string root = DiscoverInstallRoot(o.root);
-    auto* d = new AsrVoiceprintDb();
+    auto d = std::make_unique<AsrVoiceprintDb>();
     d->dia.sample_rate = kEmbedRate;
     d->dia.embedding_model = ResolveUnder(root, o.embedding_model);
     d->dia.embed_backend = o.dia.embed_backend;
@@ -164,7 +164,7 @@ ASR_API AsrVoiceprintDb* asr_voiceprint_db_open(const char* options) {
     d->db.Open(UserPath(o.user_dir, store), so, &note);
     ClearErrorCode();
     d->note = note.warning;
-    return d;
+    return d.release();
   } catch (...) {
     return nullptr;
   }
