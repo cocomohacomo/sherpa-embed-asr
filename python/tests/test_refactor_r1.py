@@ -17,9 +17,10 @@ from pathlib import Path
 import numpy as np
 
 from native_build import has_sherpa, library, load_library
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
-ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
+ASR = asr_model_dir(REPO) / "tokens.txt"
 EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 WAV_A = REPO / "testdata/fixtures/ja_meeting_synth_16k.wav"
 WAV_B = REPO / "testdata/fixtures/multi_spk_synth_16k.wav"
@@ -130,7 +131,7 @@ class EngineTests(unittest.TestCase):
         lib.asr_engine_set_callback.argtypes = [ctypes.c_void_p, _CALLBACK, ctypes.c_void_p]
         lib.asr_engine_set_callback(h, keep, None)
         try:
-            pcm, _sr = read_wav(REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs/1.wav")
+            pcm, _sr = read_wav(asr_model_dir(REPO) / "test_wavs/1.wav")
             _push(lib, h, pcm)
             self.assertTrue(seen, "no event")
             self.assertIn(b"event callback", seen[0])  # transcript_clear rejected too

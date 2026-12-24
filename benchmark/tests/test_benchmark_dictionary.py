@@ -25,8 +25,9 @@ os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
 import zipformer_pipeline as zp  # noqa: E402
+from sherpa_embed_asr.install_root import asr_model_dir  # noqa: E402
 
-_TOKENS = _ROOT / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
+_TOKENS = asr_model_dir(_ROOT) / "tokens.txt"
 _TERMS = [
     {"term": "クバネティス", "reading": "くばねてぃす", "aliases": ["クーバネティス"]},
     {"term": "高田馬場", "reading": "たかだのばば"},

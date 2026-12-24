@@ -13,6 +13,7 @@ import numpy as np
 from native_build import binary, subprocess_env
 from sherpa_embed_asr.diarization import DiarizationConfig, OnlineSpeakerClusterer
 from sherpa_embed_asr.transcript import TranscriptStore
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -199,7 +200,7 @@ class LiveRelabelTests(unittest.TestCase):
 
 BIN = binary("asr_events_jsonl") or REPO / "build" / "asr_events_jsonl"
 EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
-ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
+ASR = asr_model_dir(REPO) / "tokens.txt"
 
 
 def _native_asr() -> bool:

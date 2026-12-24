@@ -2,6 +2,7 @@
  * @file install_root.cpp
  */
 #include "sherpa_embed_asr/install_root.hpp"
+#include "sherpa_embed_asr/config.hpp"
 #include "path_util.hpp"
 
 #include <cstdlib>
@@ -118,12 +119,13 @@ std::string DiscoverInstallRoot(const std::string& explicit_root) {
 }
 
 const std::vector<std::string>& BundleRequiredFiles() {
+  static const std::string asr = SchemaDefault("model_dir") + "/";
   static const std::vector<std::string> k = {
       "models/silero_vad.int8.onnx",
-      "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/encoder-epoch-99-avg-1.int8.onnx",
-      "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/decoder-epoch-99-avg-1.onnx",
-      "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/joiner-epoch-99-avg-1.int8.onnx",
-      "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt",
+      asr + SchemaDefault("encoder"),
+      asr + SchemaDefault("decoder"),
+      asr + SchemaDefault("joiner"),
+      asr + SchemaDefault("tokens"),
       /* speaker embedding: the split CAM++ (product default) or the whole model */
 #if SHERPA_EMBED_ASR_HAS_TRUNK
       "models/campplus_split/campplus_trunk.onnx|models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",

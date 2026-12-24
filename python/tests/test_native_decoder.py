@@ -12,11 +12,12 @@ import subprocess
 import unittest
 
 from native_build import REPO, binary, has_sherpa, subprocess_env
+from sherpa_embed_asr.install_root import ASR_MODEL_FILES, asr_model_dir
 
-MODEL = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+MODEL = asr_model_dir(REPO)
 WAV = REPO / "testdata/fixtures/ja_meeting_synth_16k.wav"
 CHECK = binary("asr_native_check")
-READY = CHECK is not None and has_sherpa() and (MODEL / "decoder-epoch-99-avg-1.onnx").is_file()
+READY = CHECK is not None and has_sherpa() and (MODEL / ASR_MODEL_FILES[1]).is_file()
 
 
 @unittest.skipUnless(READY, "asr_native_check not built or model missing")
@@ -24,7 +25,7 @@ class NativeDecoderTests(unittest.TestCase):
     def _check(self, *args: str) -> str:
         p = subprocess.run(
             [str(CHECK), str(MODEL), str(WAV), "--sec", "6", "--threads", "2",
-             "--decoder", str(MODEL / "decoder-epoch-99-avg-1.onnx"), *args],
+             "--decoder", str(MODEL / ASR_MODEL_FILES[1]), *args],
             capture_output=True, text=True, encoding="utf-8", errors="replace", env=subprocess_env(), timeout=600,
         )
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr[-2000:])

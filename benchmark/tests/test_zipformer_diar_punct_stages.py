@@ -22,17 +22,13 @@ for _p in (_BENCH, _PY, _ROOT):
         sys.path.remove(text)
     sys.path.insert(0, text)
 
+from sherpa_embed_asr.install_root import asr_model_dir  # noqa: E402
+
 os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
 _WAV = _ROOT / "testdata" / "fixtures" / "multi_spk_synth_16k.wav"
-_JA = (
-    _ROOT
-    / "models"
-    / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
-    / "test_wavs"
-    / "1.wav"
-)
+_JA = asr_model_dir(_ROOT) / "test_wavs" / "1.wav"
 _MIC = _ROOT / "testdata" / "fixtures" / "ja_synth_5s.wav"
 
 

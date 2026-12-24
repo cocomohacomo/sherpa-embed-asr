@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "benchmark"))
 sys.path.insert(0, str(ROOT / "python"))
+from sherpa_embed_asr.install_root import asr_model_dir  # noqa: E402
 
 
 def test_native_text_options_languages_and_ask(tmp_path, monkeypatch) -> None:
@@ -16,8 +17,8 @@ def test_native_text_options_languages_and_ask(tmp_path, monkeypatch) -> None:
 
     (tmp_path / "models" / "sherpa-onnx-zipformer-en-2023-06-26").mkdir(parents=True)
     (tmp_path / "models" / "sherpa-onnx-zipformer-en-2023-06-26" / "tokens.txt").write_text("x 0\n")
-    (tmp_path / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01").mkdir()
-    (tmp_path / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01" / "tokens.txt").write_text("x 0\n")
+    asr_model_dir(tmp_path).mkdir()
+    (asr_model_dir(tmp_path) / "tokens.txt").write_text("x 0\n")
     assert zp.other_language_models(tmp_path) == [("en", "models/sherpa-onnx-zipformer-en-2023-06-26")]
     monkeypatch.setattr(zp, "other_language_models", lambda root=None: [("en", "models/en")])
     opts = zp.resolve_text_options({"other_languages": True, "speaker_ask": True})

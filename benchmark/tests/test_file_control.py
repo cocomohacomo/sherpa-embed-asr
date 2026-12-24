@@ -26,9 +26,10 @@ from whisper_diarization_suite.types import (  # noqa: E402
     TranscriptSegment,
     compact_speakers,
 )
+from sherpa_embed_asr.install_root import asr_model_dir  # noqa: E402
 
 _MEETING = _ROOT / "testdata" / "fixtures" / "ja_meeting_synth_16k.wav"
-_MODELS = (_ROOT / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt").is_file()
+_MODELS = (asr_model_dir(_ROOT) / "tokens.txt").is_file()
 
 
 class _ControlledPipeline(_FakePipeline):

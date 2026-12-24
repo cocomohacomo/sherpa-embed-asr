@@ -14,9 +14,10 @@ from pathlib import Path
 import numpy as np
 
 from native_build import has_sherpa, library
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
-ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
+ASR = asr_model_dir(REPO) / "tokens.txt"
 WAV = Path(__file__).parent / "data" / "head_drop_12s.wav"
 HAVE_MODELS = library() is not None and has_sherpa() and ASR.is_file()
 

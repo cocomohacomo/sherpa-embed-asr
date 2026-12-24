@@ -145,13 +145,15 @@ cat > "$OUT/BENCH_README.md" <<'EOF'
 および `pip install --no-deps` で配布内の harness（またはリポジトリの `python/`）が必要です。
 
 認識モデルのエンコーダは事前最適化していません（エンジンの起動が約 3 割長い）。Windows で
-`bin\asr_optimize_model.exe models\...\encoder-epoch-99-avg-1.int8.onnx enc.opt` を実行し、
+`bin\asr_optimize_model.exe models\<モデル名>\<エンコーダ>.onnx enc.opt` を実行し、
 できたファイルで置き換えると短くなります（出力は同じ）。
 EOF
 
 if [[ "$WITH_MODELS" == 1 ]]; then
   M="$ROOT/models"
-  ASR="sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+  ASR="$(python3 "$ROOT/scripts/default_model.py" name)"
+  mapfile -t ASR_FILES < <(python3 "$ROOT/scripts/default_model.py" files)
+  [[ ${#ASR_FILES[@]} == 4 ]] || { echo "no default speech model" >&2; exit 1; }
   SEG="sherpa-onnx-pyannote-segmentation-3-0"
   mkdir -p "$OUT/models/$ASR" "$OUT/models/$SEG"
   cp "$M/silero_vad.int8.onnx" "$OUT/models/"
@@ -162,8 +164,7 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   else
     cp "$M/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$OUT/models/"
   fi
-  for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.onnx \
-           joiner-epoch-99-avg-1.int8.onnx tokens.txt README.md; do
+  for f in "${ASR_FILES[@]}" README.md; do
     cp "$M/$ASR/$f" "$OUT/models/$ASR/"
   done
   for f in model.onnx LICENSE README.md; do

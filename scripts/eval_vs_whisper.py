@@ -48,8 +48,7 @@ def main() -> int:
         if name == "zipformer":
             asr = nr.make_asr("zipformer", a.threads)
             run = lambda x: nr.recognize(asr, "zipformer", x)  # noqa: E731
-            size = sum(f.stat().st_size for f in nr.ZIP.glob("*-epoch-99-avg-1*onnx")
-                       if "int8" in f.name or f.name.startswith("decoder-epoch-99-avg-1.onnx"))
+            size = sum((nr.ZIP / f).stat().st_size for f in nr.ASR_MODEL_FILES[:3])
         else:
             from faster_whisper import WhisperModel
 

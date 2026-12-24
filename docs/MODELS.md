@@ -23,6 +23,11 @@
 指定の名前が見つからずにフォルダのファイルを使ったときは、初期化の警告に `asr_model_file: <指定> not found, using <使ったファイル>` が出る。
 4 つのどれかが無ければ初期化が失敗し、エラーに足りない部分（`encoder decoder` など）が出る。
 
+**製品の既定モデルを換えるとき**は `python/sherpa_embed_asr/config_schema.json` の `model_dir` / `encoder` / `decoder` / `joiner` /
+`tokens` の既定値を書き換える。コード・テスト・取得／パックのスクリプト・CI はここから読む（Python は `install_root.asr_model_dir`、
+シェルは `scripts/default_model.py`、PowerShell は `scripts/windows/default_model.ps1`）。ほかに手で直すのは、
+sherpa-onnx の `asr-models` リリースに無いモデルの取得元（`fetch_models.sh` / `.ps1`）、ライセンス表記、文書。
+
 前提（変えるならコードの 1 か所）:
 
 - 16 kHz、80 次元 fbank（`kAsrSampleRate` / `kAsrFeatureDim`）。sherpa-onnx の Zipformer はこれ。

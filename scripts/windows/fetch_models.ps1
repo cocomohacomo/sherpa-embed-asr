@@ -13,9 +13,10 @@ Push-Location $Models
 trap { Pop-Location; break }
 
 $VadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.int8.onnx"
-$AsrUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01.tar.bz2"
-$AsrDir = "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+. (Join-Path $PSScriptRoot "default_model.ps1")
+$AsrDir = $AsrModelName
 $AsrArchive = "$AsrDir.tar.bz2"
+$AsrUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$AsrArchive"
 
 # curl.exe / python.exe / tar.exe write progress to stderr. With
 # $ErrorActionPreference = Stop that stream becomes NativeCommandError and

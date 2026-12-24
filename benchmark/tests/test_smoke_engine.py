@@ -13,8 +13,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "python"))
 
 from sherpa_embed_asr.native_engine import find_library  # noqa: E402
+from sherpa_embed_asr.install_root import asr_model_dir  # noqa: E402
 
-MODELS = (ROOT / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt").is_file()
+MODELS = (asr_model_dir(ROOT) / "tokens.txt").is_file()
 
 
 def _smoke(*args: str) -> tuple[int, dict]:

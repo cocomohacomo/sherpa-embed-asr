@@ -20,8 +20,9 @@ os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
 from sherpa_embed_asr.audio_io import native_decoder_available, write_wav  # noqa: E402
+from sherpa_embed_asr.install_root import asr_model_dir  # noqa: E402
 
-_MODEL = _ROOT / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+_MODEL = asr_model_dir(_ROOT)
 _FFMPEG = shutil.which("ffmpeg")
 needs_native = pytest.mark.skipif(not native_decoder_available(), reason="native library not built")
 needs_ffmpeg = pytest.mark.skipif(_FFMPEG is None, reason="ffmpeg (test fixture encoder) not on PATH")

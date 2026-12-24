@@ -19,10 +19,11 @@ from pathlib import Path
 import numpy as np
 
 from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 SR = 16000
-ASR_DIR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+ASR_DIR = asr_model_dir(REPO)
 
 
 class _EndlessVad:

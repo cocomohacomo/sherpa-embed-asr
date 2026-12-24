@@ -13,7 +13,8 @@ from native_build import has_sherpa, library
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "python"))
-WAVS = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs"
+from sherpa_embed_asr.install_root import asr_model_dir  # noqa: E402
+WAVS = asr_model_dir(REPO) / "test_wavs"
 
 
 def _engine(events: list, options: str = "", config: str = "configs/asr_default.json"):

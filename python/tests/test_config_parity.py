@@ -12,6 +12,8 @@ from __future__ import annotations
 import ctypes
 import dataclasses
 import json
+import subprocess
+import sys
 import typing
 import unittest
 from pathlib import Path
@@ -25,6 +27,7 @@ from sherpa_embed_asr.pipeline import AsrHarnessConfig
 REPO = Path(__file__).resolve().parents[2]
 LIB = library() or REPO / "build" / "libsherpa_embed_asr.so"
 CONFIGS = sorted((REPO / "configs").glob("asr_*.json"))
+_CODE = {".py", ".sh", ".ps1", ".cmd", ".bat", ".yml", ".yaml", ".json", ".toml", ".c", ".h", ".cpp", ".hpp", ".cc", ".cs", ".inc"}
 MODEL_FILES = ("encoder", "decoder", "joiner", "tokens")
 # Python-only knobs (no C++ counterpart); adding a field forces a choice.
 PYTHON_ONLY = {
@@ -115,6 +118,33 @@ class DefaultsTests(unittest.TestCase):
                 want = coerce(e["default"], hints[e["key"]], e["key"])
                 got = getattr(cfg, e["key"])
                 self.assertEqual((e["key"], got, type(got)), (e["key"], want, type(want)))
+
+    def test_speech_model_is_named_once(self) -> None:
+        """Code, scripts and workflows read the default model's name from the
+        schema; only documents may repeat it."""
+        d = {e["key"]: e["default"] for e in entries()}
+        folder = d["model_dir"].rsplit("/", 1)[-1]
+        names = [folder, *(d[k] for k in ("encoder", "decoder", "joiner"))]
+        from sherpa_embed_asr.install_root import REQUIRED_FILES, asr_model_dir
+
+        self.assertEqual(asr_model_dir("x"), Path("x") / d["model_dir"])
+        for k in MODEL_FILES:
+            self.assertIn(f"{d['model_dir']}/{d[k]}", REQUIRED_FILES)
+        script = REPO / "scripts" / "default_model.py"
+        if not script.is_file():
+            self.skipTest("package layout, no scripts")
+        for what, want in (("dir", [d["model_dir"]]), ("name", [folder]), ("files", [d[k] for k in MODEL_FILES])):
+            out = subprocess.run([sys.executable, str(script), what], capture_output=True, text=True, check=True)
+            self.assertEqual(out.stdout.split(), want)
+        hits = []
+        for top in (".github", "apps", "benchmark", "colab", "configs", "csharp", "examples", "include", "python", "scripts",
+                    "src", "tests"):
+            for p in (REPO / top).rglob("*"):
+                if p.suffix.lower() not in _CODE or not p.is_file() or p.name == "config_schema.json":
+                    continue
+                text = p.read_text(encoding="utf-8", errors="replace")
+                hits += [f"{p.relative_to(REPO)}: {n}" for n in names if n in text]
+        self.assertEqual(hits, [])
 
     def test_components_start_at_the_product_default(self) -> None:
         cfg = AsrHarnessConfig()

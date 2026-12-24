@@ -92,7 +92,7 @@ jobs:
         run: |
           C=.cache/cand
           .cache/cmp/bin/python scripts/compare_asr_models.py --in .cache/eval/asr --report compare.json \
-            --model current=transducer:models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01 \
+            --model "current=transducer:$(python scripts/default_model.py dir)" \
             --model kanaria=transducer:$C/kanaria \
             --model parakeet=ctc:$C/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8 \
             --model haas1.0=nemo:$C/sherpa-onnx-nemo-haas-ja-v1.0-int8

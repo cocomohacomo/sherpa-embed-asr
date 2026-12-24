@@ -17,10 +17,11 @@ for _p in (_ROOT / "benchmark", _ROOT / "python", _ROOT):
         sys.path.insert(0, str(_p))
 
 from sherpa_embed_asr.audio_io import read_audio, write_wav  # noqa: E402
+from sherpa_embed_asr.install_root import asr_model_dir  # noqa: E402
 os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
-_WAVS = _ROOT / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01" / "test_wavs"
+_WAVS = asr_model_dir(_ROOT) / "test_wavs"
 
 
 def _two_mics(sr_out: int = 16000) -> np.ndarray:

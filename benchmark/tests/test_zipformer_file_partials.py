@@ -22,16 +22,13 @@ for _p in (_BENCH, _PY, _ROOT):
         sys.path.remove(text)
     sys.path.insert(0, text)
 
+from sherpa_embed_asr.install_root import ASR_MODEL_FILES, asr_model_dir  # noqa: E402
+
 os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
 _WAV = _ROOT / "testdata" / "fixtures" / "ja_synth_5s.wav"
-_MODEL = (
-    _ROOT
-    / "models"
-    / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
-    / "encoder-epoch-99-avg-1.int8.onnx"
-)
+_MODEL = asr_model_dir(_ROOT) / ASR_MODEL_FILES[0]
 
 
 @pytest.mark.skipif(not _WAV.is_file(), reason="fixture wav missing")

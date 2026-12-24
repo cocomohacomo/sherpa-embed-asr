@@ -48,7 +48,6 @@ exit /b 1
 :_vc_ok
 set "SHERPA_EMBED_ASR_ROOT=%ASR_ROOT%"
 set "WDS_INSTALL_ROOT=%ASR_ROOT%"
-set "ASR_ZIPFORMER_MODEL_DIR=%ASR_ROOT%models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
 set "ASR_VAD_MODEL=%ASR_ROOT%models\silero_vad.int8.onnx"
 REM 話者分離はライブラリ既定 OFF。ON にするときだけ set ASR_ENABLE_DIARIZATION=1
 REM Bundled embeddable Python first (distro), else python on PATH.

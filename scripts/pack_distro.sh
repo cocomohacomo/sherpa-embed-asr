@@ -160,7 +160,9 @@ done
 
 if [[ "$WITH_MODELS" == 1 ]]; then
   M="$ROOT/models"
-  ASR="sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+  ASR="$(python3 "$ROOT/scripts/default_model.py" name)"
+  mapfile -t ASR_FILES < <(python3 "$ROOT/scripts/default_model.py" files)
+  [[ ${#ASR_FILES[@]} == 4 ]] || { echo "no default speech model" >&2; exit 1; }
   if [[ "$FETCH" == 1 ]]; then
     [[ -f "$M/$ASR/tokens.txt" && -f "$M/silero_vad.int8.onnx" ]] || "$ROOT/scripts/fetch_models.sh"
   fi
@@ -172,7 +174,7 @@ if [[ "$WITH_MODELS" == 1 ]]; then
     cp "$M/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$OUT/models/"
   fi
   # FP32 decoder (default since 0.18: the int8 one caused the deletions, docs/COVERAGE.md §9)
-  for f in encoder-epoch-99-avg-1.int8.onnx decoder-epoch-99-avg-1.onnx joiner-epoch-99-avg-1.int8.onnx tokens.txt README.md; do
+  for f in "${ASR_FILES[@]}" README.md; do
     cp "$M/$ASR/$f" "$OUT/models/$ASR/"
   done
   for f in model.onnx LICENSE README.md; do
@@ -226,7 +228,7 @@ fi
 # Encoder optimized once by the shipped onnxruntime (same outputs, engine start
 # about 30 % shorter: docs/DOWNSIZING.md §5). The file replaces the original;
 # on any failure the original stays. The smoke below loads what is shipped.
-ENC="$OUT/models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/encoder-epoch-99-avg-1.int8.onnx"
+ENC="$OUT/$(python3 "$ROOT/scripts/default_model.py" dir)/$(python3 "$ROOT/scripts/default_model.py" files | head -1)"
 if [[ "$WITH_MODELS" == 1 && -x "$OUT/bin/asr_optimize_model" && -f "$ENC" ]]; then
   if "$OUT/bin/asr_optimize_model" "$ENC" "$ENC.opt" && [[ -s "$ENC.opt" ]]; then
     mv "$ENC.opt" "$ENC"

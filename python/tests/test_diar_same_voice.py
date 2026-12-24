@@ -13,11 +13,12 @@ import numpy as np
 
 from native_build import binary, has_sherpa, subprocess_env
 from sherpa_embed_asr.diarization import DiarizationConfig, OnlineSpeakerClusterer
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = binary("asr_events_jsonl")
 WAV = REPO / "testdata/fixtures/ja_meeting_synth_16k.wav"
-ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
+ASR = asr_model_dir(REPO) / "tokens.txt"
 EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 OFF = dict(warmup_similarity=0.0, live_raw_join=0.0, relabel_raw_merge=0.0, relabel_new_similarity=0.0)
 

@@ -7,8 +7,8 @@ mkdir -p "$MODELS"
 cd "$MODELS"
 
 VAD_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.int8.onnx"
-ASR_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01.tar.bz2"
-ASR_DIR="sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+ASR_DIR="$(python3 "$ROOT/scripts/default_model.py" name)"
+ASR_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${ASR_DIR}.tar.bz2"
 
 if [[ ! -f silero_vad.int8.onnx ]]; then
   echo "Fetching Silero VAD int8..."

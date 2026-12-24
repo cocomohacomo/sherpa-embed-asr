@@ -20,15 +20,16 @@ import unittest
 from pathlib import Path
 
 from native_build import binary, has_sherpa, library, load_library, sherpa_wheel_lib, subprocess_env
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = binary("asr_events_jsonl") or REPO / "build" / "asr_events_jsonl"
 EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 SEG = REPO / "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
-ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
+ASR = asr_model_dir(REPO) / "tokens.txt"
 WAVS = [
     REPO / "testdata/fixtures/ja_synth_5s.wav",
-    REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs/1.wav",
+    asr_model_dir(REPO) / "test_wavs/1.wav",
     REPO / "testdata/fixtures/multi_spk_synth_16k.wav",
 ]
 

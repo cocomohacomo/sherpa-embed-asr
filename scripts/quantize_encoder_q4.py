@@ -5,7 +5,7 @@ Zipformer encoder, and the 4-bit -> int8 expansion ("4-bit to store, int8 to run
   python scripts/quantize_encoder_q4.py q4 out.onnx          # RTN asymmetric, block 128 (MatMulNBits)
   python scripts/quantize_encoder_q4.py q4-to-int8 in.onnx out.onnx
 
-Needs the fp32 encoder (models/.../encoder-epoch-99-avg-1.onnx), onnx and
+Needs the fp32 encoder (models/.../encoder-*.onnx, not int8), onnx and
 onnxruntime (quantization tools). Not used by the package: on x86 the 4-bit
 kernels decode 1.4x slower than int8 (ORT 1.28/1.29); to re-check on ARM.
 """
@@ -17,7 +17,10 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-FP32 = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/encoder-epoch-99-avg-1.onnx"
+sys.path.insert(0, str(REPO / "python"))
+from sherpa_embed_asr.install_root import ASR_MODEL_FILES, asr_model_dir  # noqa: E402
+
+FP32 = asr_model_dir(REPO) / ASR_MODEL_FILES[0].replace(".int8.", ".")
 
 
 def q4(dst: str, block: int = 128) -> None:

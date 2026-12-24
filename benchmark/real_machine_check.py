@@ -49,6 +49,8 @@ for _p in (_ROOT / "python", _BENCH):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from sherpa_embed_asr.install_root import asr_model_dir  # noqa: E402
+
 CASES = {
     "base": ("configs/asr_default.json", "seibunka=0;correction_suggest=0;punct_nn_model="),
     "default": ("configs/asr_default.json", ""),  # full spec: 正文化 + light correction + session terms
@@ -150,7 +152,7 @@ def load_audio(root: Path, wav: Path | None, repeat: int, sr: int):  # noqa: ANN
 
     if wav is not None:
         return read_wav_mono(wav, sr), wav.name
-    clips = sorted((root / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs").glob("*.wav"))
+    clips = sorted((asr_model_dir(root) / "test_wavs").glob("*.wav"))
     if not clips:
         w = root / "testdata/fixtures/ja_synth_5s.wav"
         return read_wav_mono(w, sr), w.name

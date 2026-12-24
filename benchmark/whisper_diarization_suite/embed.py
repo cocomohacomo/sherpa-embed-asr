@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from sherpa_embed_asr.install_root import asr_model_dir
 
 
 def create_pipeline(config) -> Any:
@@ -16,7 +17,7 @@ def describe_bundle() -> dict:
     from whisper_diarization_suite.paths import install_root
 
     root = install_root()
-    model = root / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+    model = asr_model_dir(root)
     vad = root / "models" / "silero_vad.int8.onnx"
     return {
         "product": "sherpa-embed-asr",
@@ -35,7 +36,7 @@ def validate_embed_bundle(config=None) -> list[str]:
     root = install_root()
     missing: list[str] = []
     vad = root / "models" / "silero_vad.int8.onnx"
-    model = root / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+    model = asr_model_dir(root)
     if not vad.is_file():
         missing.append(str(vad))
     if not model.is_dir():

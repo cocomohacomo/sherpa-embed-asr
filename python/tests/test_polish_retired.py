@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
-ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
+ASR = asr_model_dir(REPO) / "tokens.txt"
 
 
 class PolishRetiredTests(unittest.TestCase):

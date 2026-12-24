@@ -6,11 +6,16 @@ description: >
 runs:
   using: composite
   steps:
+    - name: Default speech model
+      id: asr
+      shell: bash
+      run: echo "name=$(python scripts/default_model.py name)" >> "$GITHUB_OUTPUT"
+
     - name: Cache models
       uses: actions/cache@v4
       with:
         path: models
-        key: models-${{ hashFiles('scripts/fetch_models.sh', 'scripts/split_campplus_trunk.py', 'scripts/fetch_text_assets.py', 'scripts/build_kana_kanji_dict.py') }}-v2
+        key: models-${{ steps.asr.outputs.name }}-${{ hashFiles('scripts/fetch_models.sh', 'scripts/split_campplus_trunk.py', 'scripts/fetch_text_assets.py', 'scripts/build_kana_kanji_dict.py') }}-v2
 
     - name: Fetch models
       shell: bash

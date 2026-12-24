@@ -15,8 +15,9 @@ from native_build import has_sherpa, library
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "python"))
+from sherpa_embed_asr.install_root import asr_model_dir  # noqa: E402
 MEET = REPO / ".cache" / "eval" / "ja_meet" / "meet00.wav"
-WAV1 = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs/1.wav"
+WAV1 = asr_model_dir(REPO) / "test_wavs/1.wav"
 
 
 def _engine(diarization: bool, events: list):

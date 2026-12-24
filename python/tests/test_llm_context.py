@@ -8,9 +8,10 @@ from pathlib import Path
 
 from sherpa_embed_asr.llm_context import SCHEMA, check_correction, confidence_summary, session_record
 from sherpa_embed_asr.textpost import TermDictionary
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
-ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+ASR = asr_model_dir(REPO)
 DICT = "用語,読み,別名\nクバネティス,くばねてぃす,kube\n高田馬場,たかだのばば\n"
 
 

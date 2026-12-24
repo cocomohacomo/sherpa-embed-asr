@@ -24,6 +24,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "python" / "tests"))
+from sherpa_embed_asr.install_root import asr_model_dir  # noqa: E402
 MEET = REPO / ".cache" / "eval" / "ja_meet_gate"
 DER = "config=configs/asr_diarization_der.json;emit_partials=0"
 
@@ -31,7 +32,7 @@ DER = "config=configs/asr_diarization_der.json;emit_partials=0"
 def cases() -> list[tuple[str, Path, bool, str]]:
     out = []
     fx = REPO / "testdata" / "fixtures"
-    zip_wav = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs/1.wav"
+    zip_wav = asr_model_dir(REPO) / "test_wavs/1.wav"
     out += [
         ("fx_meeting_diar", fx / "ja_meeting_synth_16k.wav", True, DER),
         ("fx_multi_diar_llm", fx / "multi_spk_synth_16k.wav", True, DER + ";llm_context=1"),

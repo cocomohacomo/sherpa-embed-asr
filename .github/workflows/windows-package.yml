@@ -53,13 +53,17 @@ jobs:
         with:
           python-version: "3.11" # as the embedded one: numpy is built for it
       - run: python -m pip install -q "numpy>=1.24,<2.3" onnx imageio-ffmpeg
+      - name: Default speech model
+        id: asr
+        shell: bash
+        run: echo "name=$(python scripts/default_model.py name)" >> "$GITHUB_OUTPUT"
       - name: Cache models and sherpa-onnx
         uses: actions/cache@v4
         with:
           path: |
             models
             third_party/sherpa-onnx-*
-          key: win-models-${{ matrix.sherpa }}-${{ hashFiles('scripts/windows/fetch_models.ps1', 'scripts/split_campplus_trunk.py') }}
+          key: win-models-${{ matrix.sherpa }}-${{ steps.asr.outputs.name }}-${{ hashFiles('scripts/windows/fetch_models.ps1', 'scripts/split_campplus_trunk.py') }}
       - name: Fetch models and sherpa-onnx (no TTS)
         shell: powershell
         run: |

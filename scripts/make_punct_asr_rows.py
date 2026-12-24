@@ -17,13 +17,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import wave
 from pathlib import Path
 
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[1]
-ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+sys.path.insert(0, str(REPO / "python"))
+from sherpa_embed_asr.install_root import ASR_MODEL_FILES, asr_model_dir  # noqa: E402
+
+ASR = asr_model_dir(REPO)
 
 
 def _manifest(path: Path) -> list[dict]:
@@ -46,8 +50,8 @@ def main() -> int:
     import sherpa_onnx
 
     rec = sherpa_onnx.OfflineRecognizer.from_transducer(
-        tokens=str(ASR / "tokens.txt"), encoder=str(ASR / "encoder-epoch-99-avg-1.int8.onnx"),
-        decoder=str(ASR / "decoder-epoch-99-avg-1.onnx"), joiner=str(ASR / "joiner-epoch-99-avg-1.int8.onnx"),
+        tokens=str(ASR / "tokens.txt"), encoder=str(ASR / ASR_MODEL_FILES[0]),
+        decoder=str(ASR / ASR_MODEL_FILES[1]), joiner=str(ASR / ASR_MODEL_FILES[2]),
         num_threads=4, sample_rate=16000, feature_dim=80, decoding_method="greedy_search")
     rows = []
     for spec in a.sets:

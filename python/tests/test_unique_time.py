@@ -16,9 +16,10 @@ import unittest
 from pathlib import Path
 
 from native_build import has_sherpa, library
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
-ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
+ASR = asr_model_dir(REPO) / "tokens.txt"
 EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 WAV_A = REPO / "testdata/fixtures/ja_meeting_synth_16k.wav"
 WAV_B = REPO / "testdata/fixtures/multi_spk_synth_16k.wav"

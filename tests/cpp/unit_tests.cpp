@@ -1827,7 +1827,7 @@ static void TestFindTransducer() {
   const std::string dir = d.u8string();
   /* named files missing: the folder's own (int8 first) */
   TransducerFiles want;
-  want.encoder = "encoder-epoch-99-avg-1.int8.onnx";
+  want.encoder = SchemaDefault("encoder");
   TransducerFiles f = FindTransducer(dir, want);
   CHECK(f.Missing().empty());
   CHECK(fs::path(f.encoder).filename() == "encoder-x.int8.onnx");

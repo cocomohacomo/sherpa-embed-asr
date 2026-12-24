@@ -128,9 +128,10 @@ if ($Flavor -ne "lib") {
     Copy-Item "$Root\scripts\eval_user_recordings.py", "$Root\benchmark\smoke_engine.py" "$Out\scripts\"
 }
 
+. (Join-Path $PSScriptRoot "default_model.ps1")
 if (-not $NoModels) {
     $M = Join-Path $Root "models"
-    $Asr = "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+    $Asr = $AsrModelName
     $Seg = "sherpa-onnx-pyannote-segmentation-3-0"
     New-Item -ItemType Directory -Force -Path @("$Out\models\$Asr", "$Out\models\$Seg", "$Out\models\campplus_split") | Out-Null
     Copy-Item "$M\silero_vad.int8.onnx" "$Out\models\"
@@ -138,7 +139,7 @@ if (-not $NoModels) {
     if (-not (Test-Path (Join-Path $M "campplus_split\campplus_trunk.onnx"))) {
         Copy-Item "$M\3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$Out\models\"
     }
-    foreach ($f in @("encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt", "README.md")) {
+    foreach ($f in @($AsrModelFiles + "README.md")) {
         Copy-Item "$M\$Asr\$f" "$Out\models\$Asr\"
     }
     foreach ($f in @("model.onnx", "LICENSE", "README.md")) { Copy-Item "$M\$Seg\$f" "$Out\models\$Seg\" }
@@ -177,7 +178,7 @@ Invoke-Native { & $hostPy (Join-Path $Root "scripts\check_licenses.py") --packag
 # Encoder optimized once by the shipped onnxruntime (same outputs, engine start
 # about 30 % shorter: docs/DOWNSIZING.md section 5). Replaces the original; on any
 # failure the original stays. The smoke below loads what is shipped.
-$enc = "$Out\models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01\encoder-epoch-99-avg-1.int8.onnx"
+$enc = "$Out\models\$AsrModelName\$($AsrModelFiles[0])"
 if (-not $NoModels -and (Test-Path "$Out\bin\asr_optimize_model.exe") -and (Test-Path $enc)) {
     $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     try { & "$Out\bin\asr_optimize_model.exe" $enc "$enc.opt" } finally { $ErrorActionPreference = $prevEap }

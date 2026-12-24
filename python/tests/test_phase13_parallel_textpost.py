@@ -16,6 +16,7 @@ from sherpa_embed_asr.diarization import OnlineSpeakerClusterer
 from sherpa_embed_asr.errors import SherpaEmbedAsrError, ModelNotReadyError
 from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr, _ParallelFinalizer
 from sherpa_embed_asr.textpost import DictionaryFormatError, TermDictionary, punctuate_rule
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 SR = 16000
@@ -171,7 +172,7 @@ class ParallelDeterminismTests(unittest.TestCase):
 
 @unittest.skipUnless(
     __import__("importlib.util").util.find_spec("sherpa_onnx") is not None
-    and (REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt").is_file()
+    and (asr_model_dir(REPO) / "tokens.txt").is_file()
     and (REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx").is_file(),
     "ASR / embedding models not fetched",
 )
@@ -266,9 +267,7 @@ class TextPostTests(unittest.TestCase):
     def test_hotwords_follow_dictionary_and_vocab(self) -> None:
         from sherpa_embed_asr.pipeline import AsrHarnessConfig, SimulateStreamingAsr
 
-        tokens = Path(__file__).resolve().parents[2] / (
-            "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
-        )
+        tokens = asr_model_dir(Path(__file__).resolve().parents[2]) / "tokens.txt"
         if not tokens.is_file():
             self.skipTest("ASR tokens missing")
         eng = SimulateStreamingAsr(AsrHarnessConfig(tokens=str(tokens)))

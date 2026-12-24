@@ -14,12 +14,11 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 TOKENS = (
-    REPO
-    / "models"
-    / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+    asr_model_dir(REPO)
     / "tokens.txt"
 )
 EMB = REPO / "models" / "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"

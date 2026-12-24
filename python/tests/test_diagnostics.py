@@ -17,10 +17,11 @@ import numpy as np
 
 from sherpa_embed_asr import eval as eval_cli
 from sherpa_embed_asr.diagnostics import boundaries, cluster, consistency, errors, speakers
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 MODELS = (
-    (REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt").is_file()
+    (asr_model_dir(REPO) / "tokens.txt").is_file()
     and (REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx").is_file()
     and importlib.util.find_spec("sherpa_onnx") is not None
 )

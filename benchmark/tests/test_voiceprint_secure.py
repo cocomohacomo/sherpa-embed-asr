@@ -10,9 +10,10 @@ import numpy as np
 import pytest
 
 from sherpa_embed_asr.audio_io import read_audio, write_wav  # noqa: E402
+from sherpa_embed_asr.install_root import asr_model_dir
 
 _ROOT = Path(__file__).resolve().parents[2]
-_WAVS = _ROOT / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01" / "test_wavs"
+_WAVS = asr_model_dir(_ROOT) / "test_wavs"
 
 
 def _pipe():  # noqa: ANN202

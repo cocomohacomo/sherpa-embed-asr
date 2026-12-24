@@ -148,7 +148,7 @@ modified_beam_search）、読みがかなで出たとき・別名・カタカナ
 | 変数 | 意味 |
 |------|------|
 | `SHERPA_EMBED_ASR_ROOT` / `WDS_INSTALL_ROOT` | 配布ルート |
-| `ASR_ZIPFORMER_MODEL_DIR` | Zipformer モデル dir |
+| `ASR_ZIPFORMER_MODEL_DIR` | Zipformer モデル dir（省略時は設定ファイル／既定のモデル） |
 | `ASR_VAD_MODEL` | Silero VAD onnx |
 | `ASR_CONFIG` | 明示 ASR JSON（例: `configs/asr_diarization.json`） |
 | `ASR_ENABLE_DIARIZATION` | `1` で話者ラベル ON（`asr_diarization.json`）。**既定 OFF**（ライブラリ仕様） |

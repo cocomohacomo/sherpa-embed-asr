@@ -21,10 +21,11 @@ import threading
 from pathlib import Path
 
 import numpy as np
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 SR = 16000
-WAVS = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs"
+WAVS = asr_model_dir(REPO) / "test_wavs"
 
 
 def burst() -> np.ndarray:

@@ -142,7 +142,8 @@ $OutDirFull = (Resolve-Path $OutDir).Path
 # --- Models ---
 if (-not $SkipFetchModels) {
     $vad = Join-Path $Root "models\silero_vad.int8.onnx"
-    $asrDir = Join-Path $Root "models\sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+    . (Join-Path $Root "scripts\windows\default_model.ps1")
+    $asrDir = Join-Path $Root "models\$AsrModelName"
     if (-not (Test-Path $vad) -or -not (Test-Path $asrDir)) {
         Write-Host "Fetching ASR models..."
         & (Join-Path $Root "scripts\windows\fetch_models.ps1")

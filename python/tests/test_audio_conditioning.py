@@ -17,8 +17,9 @@ from native_build import binary, has_sherpa, library, subprocess_env
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "python"))
+from sherpa_embed_asr.install_root import asr_model_dir  # noqa: E402
 TOOL = binary("asr_parity_tool") or REPO / "build" / "asr_parity_tool"
-WAV = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs/1.wav"
+WAV = asr_model_dir(REPO) / "test_wavs/1.wav"
 SR = 16000
 
 

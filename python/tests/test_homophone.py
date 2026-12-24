@@ -14,10 +14,11 @@ import unittest
 from pathlib import Path
 
 from native_build import has_sherpa, library
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 TABLE = REPO / "models/seibunka/kana_kanji.tsv"
-ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
+ASR = asr_model_dir(REPO) / "tokens.txt"
 
 
 @unittest.skipUnless(library() is not None and TABLE.is_file(), "native library and the kana-kanji table required")

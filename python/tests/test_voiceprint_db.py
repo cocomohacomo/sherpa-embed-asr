@@ -21,9 +21,10 @@ from pathlib import Path
 import numpy as np
 
 from native_build import has_sherpa, library, load_library
+from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
-ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
+ASR = asr_model_dir(REPO) / "tokens.txt"
 EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 WAV = REPO / "testdata/fixtures/ja_synth_5s.wav"
 WAV2 = REPO / "testdata/fixtures/ja_meeting_synth_16k.wav"

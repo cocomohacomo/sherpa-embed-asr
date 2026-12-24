@@ -43,9 +43,10 @@ import numpy as np
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "python"))
+from sherpa_embed_asr.install_root import ASR_MODEL_FILES, asr_model_dir  # noqa: E402
 CACHE = REPO / ".cache" / "noise_eval"
 SR = 16000
-ZIP = REPO / "models" / "sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01"
+ZIP = asr_model_dir(REPO)
 SV = REPO / "models" / "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
 DEN = REPO / "models" / "denoise"
 
@@ -166,9 +167,9 @@ def make_asr(name: str, threads: int):
 
     if name == "zipformer":
         return so.OfflineRecognizer.from_transducer(
-            encoder=str(ZIP / "encoder-epoch-99-avg-1.int8.onnx"),
-            decoder=str(ZIP / "decoder-epoch-99-avg-1.onnx"),
-            joiner=str(ZIP / "joiner-epoch-99-avg-1.int8.onnx"),
+            encoder=str(ZIP / ASR_MODEL_FILES[0]),
+            decoder=str(ZIP / ASR_MODEL_FILES[1]),
+            joiner=str(ZIP / ASR_MODEL_FILES[2]),
             tokens=str(ZIP / "tokens.txt"), num_threads=threads)
     if name == "sensevoice":
         return so.OfflineRecognizer.from_sense_voice(

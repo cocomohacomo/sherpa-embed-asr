@@ -29,11 +29,12 @@ import numpy as np
 
 from native_build import has_sherpa, library, subprocess_env
 from sherpa_embed_asr.errors import ModelNotReadyError
+from sherpa_embed_asr.install_root import asr_model_dir
 from sherpa_embed_asr.native_engine import NativeStreamingAsr, dll_dirs, find_library, load_library, resolve_engine
 
 REPO = Path(__file__).resolve().parents[2]
 SR = 16000
-WAVS = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs"
+WAVS = asr_model_dir(REPO) / "test_wavs"
 READY = (
     library() is not None
     and has_sherpa()

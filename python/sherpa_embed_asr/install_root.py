@@ -15,18 +15,24 @@ import os
 from pathlib import Path
 from typing import Optional
 
+from .config_schema import default as _default
+
 MANIFEST = "sherpa_embed_asr_manifest.json"
+# the default speech model (config_schema.json names it, nothing else does)
+ASR_MODEL_FILES = tuple(str(_default(k)) for k in ("encoder", "decoder", "joiner", "tokens"))
 REQUIRED_FILES = (
     "models/silero_vad.int8.onnx",
-    "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/encoder-epoch-99-avg-1.int8.onnx",
-    "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/decoder-epoch-99-avg-1.onnx",
-    "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/joiner-epoch-99-avg-1.int8.onnx",
-    "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt",
+    *(f"{_default('model_dir')}/{f}" for f in ASR_MODEL_FILES),
     # speaker embedding: the split CAM++ (C++ default) or the whole model ("a|b": either)
     "models/campplus_split/campplus_trunk.onnx|models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
     "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
     "configs/punct_ja_conv.bin",
 )
+
+
+def asr_model_dir(root: str | Path) -> Path:
+    """The folder of the default speech model under an install root."""
+    return Path(root) / str(_default("model_dir"))
 
 
 def _looks_like_root(d: Path) -> bool:
