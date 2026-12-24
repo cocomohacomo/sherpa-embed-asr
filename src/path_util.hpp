@@ -11,6 +11,7 @@
 #ifndef SHERPA_EMBED_ASR_PATH_UTIL_HPP_
 #define SHERPA_EMBED_ASR_PATH_UTIL_HPP_
 
+#include <cstdio>
 #include <filesystem>
 #include <string>
 
@@ -25,10 +26,22 @@ inline std::filesystem::path FsPath(const std::string& utf8) {
 }
 
 /**
- * A model path for sherpa-onnx's C API. sherpa-onnx 2.x takes UTF-8 paths;
- * 1.x opens files with narrow (ANSI code page) paths on Windows: a UTF-8
+ * Does sherpa-onnx of this version ("1.13.8") open UTF-8 paths on Windows?
+ * From 1.13.4 on it widens them itself (csrc/file-utils.cc) and an ANSI path
+ * no longer opens; older ones open narrow paths. Unreadable: taken as new.
+ */
+inline bool SherpaVersionTakesUtf8(const char* version) {
+  int major = 0, minor = 0, patch = 0;
+  if (!version || std::sscanf(version, "%d.%d.%d", &major, &minor, &patch) < 1) return true;
+  if (major != 1) return major > 1;
+  return minor != 13 ? minor > 13 : patch >= 4;
+}
+
+/**
+ * A model path for sherpa-onnx's C API. sherpa-onnx 1.13.4 and later takes UTF-8
+ * paths; older ones open files with narrow (ANSI code page) paths on Windows: a UTF-8
  * path with non-ASCII characters (a Japanese user name, "C:/モデル/...")
- * would not open there. For 1.x on Windows such a path is returned as its
+ * would not open there. For those on Windows such a path is returned as its
  * 8.3 short form (ASCII) when the volume has short names, else in the ANSI
  * code page when that has every character (cp932: Japanese). Otherwise, and
  * on every other platform, it is returned unchanged. Defined in

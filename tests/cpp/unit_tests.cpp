@@ -6,6 +6,7 @@
 #include <cstring>
 #include <limits>
 #include <cstdlib>
+#include "path_util.hpp"
 #include "linear_resampler.hpp"
 #include "settings_apply.hpp"
 #include "settings_pack.hpp"
@@ -2092,9 +2093,17 @@ static void Run(const char* name, void (*fn)()) {
   }
 }
 
+static void TestSherpaVersionTakesUtf8() {
+  for (const char* v : {"1.13.4", "1.13.8", "1.13.10", "1.14.0", "2.0.1", "10.0.0", "", "unknown"})
+    CHECK(SherpaVersionTakesUtf8(v));
+  for (const char* v : {"1.13.3", "1.13.0", "1.12.39", "1.12.23", "0.9.9"}) CHECK(!SherpaVersionTakesUtf8(v));
+  CHECK(SherpaVersionTakesUtf8(nullptr));
+}
+
 int main() {
   std::setvbuf(stderr, nullptr, _IONBF, 0);
   std::setvbuf(stdout, nullptr, _IONBF, 0);
+  Run("TestSherpaVersionTakesUtf8", TestSherpaVersionTakesUtf8);
   Run("TestVoiceprintDbConcurrentCommit", TestVoiceprintDbConcurrentCommit);
   Run("TestSampleBuffer", TestSampleBuffer);
   Run("TestAtomicWritePreservesDestinationOnReplaceFailure", TestAtomicWritePreservesDestinationOnReplaceFailure);

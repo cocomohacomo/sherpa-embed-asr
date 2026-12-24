@@ -144,10 +144,9 @@ bool IsAscii(const std::string& s) {
   return true;
 }
 
-/* sherpa-onnx 2.x opens UTF-8 paths itself */
 bool SherpaTakesUtf8() {
 #if SHERPA_EMBED_ASR_HAS_SHERPA
-  static const bool yes = std::atoi(SherpaOnnxGetVersionStr()) >= 2;
+  static const bool yes = SherpaVersionTakesUtf8(SherpaOnnxGetVersionStr());
   return yes;
 #else
   return true;
@@ -198,8 +197,8 @@ std::string NativeModelPath(const std::string& utf8) {
 
 std::string ModelPathHint(const std::string& utf8) {
   if (!OpenablePath(utf8).empty()) return {};
-  return " (this sherpa-onnx 1.x cannot open the folder's name on this Windows: move it to a folder with an ASCII "
-         "name, or use sherpa-onnx 2.x)";
+  return " (this sherpa-onnx, older than 1.13.4, cannot open the folder's name on this Windows: move it to a folder with an ASCII "
+         "name, or use a newer sherpa-onnx)";
 }
 #else
 std::string NativeModelPath(const std::string& utf8) { return utf8; }
