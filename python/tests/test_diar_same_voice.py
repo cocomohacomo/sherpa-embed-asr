@@ -71,6 +71,20 @@ class SameVoiceRules(unittest.TestCase):
                 _live, final = _run([(a, 4.0), (a, 4.0), (voice, sec), (a, 4.0)], warmup_similarity=0.0)
                 self.assertEqual(len(set(final)), n)
 
+    def test_a_small_cluster_that_sounds_like_a_large_one_is_absorbed(self) -> None:
+        a, b, c = (_voice(0.47, k) for k in range(3))
+        mood = _voice(0.47, 0, 3, 0.5)  # a in another mood
+        self.assertGreater(float(mood @ a), 0.6)
+        self.assertLess(float(mood @ a), 0.8)
+        turns = [(a, 5.0), (b, 5.0), (c, 5.0)] * 4 + [(mood, 3.5), (a, 5.0), (b, 5.0), (mood, 3.5)]
+        # thresholds at which clustering itself keeps the mood apart
+        apart = dict(live_raw_join=0.0, warmup_similarity=0.0, relabel_center_threshold=0.95, relabel_min_cluster_sec=3.0)
+        without = _run(turns, relabel_alike_share=0.0, **apart)[1]
+        final = _run(turns, **apart)[1]
+        self.assertEqual(len(set(without)), 4)
+        self.assertEqual(final[:3] * 4 + [final[0], final[0], final[1], final[0]], final)
+        self.assertEqual(len(set(final)), 3)
+
 
 @unittest.skipUnless(BIN is not None and has_sherpa() and ASR.is_file() and EMB.is_file(),
                      "native build with sherpa-onnx, the JA models and the speaker model required")

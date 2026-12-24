@@ -455,7 +455,8 @@ class OnlineSpeakerClusterer(
         dur: float = 1.0,
     ) -> str:
         proto = self._prototypes[index]
-        if dur >= self.config.min_update_sec:
+        # A speaker without a voice yet (fail-open seed) takes the first one, however short.
+        if dur >= self.config.min_update_sec or not np.any(proto.centroid):
             mem = float(max(1, self.config.speaker_memory))
             # Duration-weighted running mean capped by speaker_memory.
             w = min(proto.weight, mem)

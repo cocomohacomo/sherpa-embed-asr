@@ -80,6 +80,9 @@ struct DiarizationOptions {
    * less than this share of the session's speech go to the nearest larger
    * one (0 = off; not with a speaker count). */
   float relabel_absorb_share = SchemaFloat("relabel_absorb_share");
+  /** ... and those below this share whose voice as recorded is like (cosine >= the next) a larger one's */
+  float relabel_alike_share = SchemaFloat("relabel_alike_share");
+  float relabel_alike_similarity = SchemaFloat("relabel_alike_similarity");
   /* Phase 19: periodic re-clustering fed back into live prototypes. */
   float live_relabel_sec = SchemaFloat("live_relabel_sec");
   int32_t live_relabel_min_pieces = 6;
@@ -123,7 +126,7 @@ struct DiarizationOptions {
    * extra_speaker_min_sec (0 = no prior). */
   int32_t expected_speakers = SchemaInt("expected_speakers");
   float extra_speaker_min_sec = SchemaFloat("extra_speaker_min_sec");
-  float min_update_sec = 0.8f;
+  float min_update_sec = 1.5f;
   float trim_silence_db = SchemaFloat("trim_silence_db");
   /* segmentation-3.0 */
   bool seg_overlap = SchemaBool("seg_overlap");
@@ -477,6 +480,7 @@ class OnlineSpeakerClusterer {
   std::vector<RelabelSegment> RelabelAuto(int32_t num_speakers, bool live);
   void MergeSameVoice(const std::vector<std::vector<size_t>>& groups, std::vector<size_t>* alive,
                       std::vector<std::vector<size_t>>* members) const;
+  std::vector<std::vector<double>> ClusterVoices(const std::vector<int32_t>& assign, size_t n_cl) const;
   void AddDistinctVoices(const std::vector<int32_t>& assign, const std::vector<double>& total,
                          std::vector<char>* known) const;
   /** Rows of the history as it stands (emitted id -> current id). */

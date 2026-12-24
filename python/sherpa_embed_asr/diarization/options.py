@@ -52,8 +52,6 @@ class DiarizationConfig:
     live_center_threshold: float = _default("diarization_live_center_threshold")
     live_center_sticky: float = _default("diarization_live_center_sticky")
     live_center_min_pieces: int = _default("diarization_live_center_min_pieces")
-    relabel_alike_share: float = 0.0
-    relabel_alike_similarity: float = 0.5
     relabel_min_sec: float = 1.0
     relabel_max_items: int = 20000
     relabel_short_follow: bool = True
@@ -72,6 +70,10 @@ class DiarizationConfig:
     # Final re-labeling: clusters with less than this share of the session's
     # speech go to the nearest larger one (0 = off).
     relabel_absorb_share: float = _default("diarization_relabel_absorb_share")
+    # ... and those with less than this share when their voice as recorded is
+    # like (cosine at least this) a larger cluster's: one person's other mood.
+    relabel_alike_share: float = _default("diarization_relabel_alike_share")
+    relabel_alike_similarity: float = _default("diarization_relabel_alike_similarity")
     # Phase 19: every live_relabel_sec of stream, re-cluster the session and
     # rebuild the live prototypes from the corrected clusters (0 = off).
     live_relabel_sec: float = _default("diarization_live_relabel_sec")
@@ -125,7 +127,7 @@ class DiarizationConfig:
     expected_speakers: int = _default("diarization_expected_speakers")
     extra_speaker_min_sec: float = _default("diarization_extra_speaker_min_sec")
     # Pieces shorter than this do not update centroids.
-    min_update_sec: float = 0.8
+    min_update_sec: float = 1.5
     # Short pieces: True = Phase 11 order (sticky to last speaker first),
     # False = nearest established voice (aizuchi-friendly).
     short_piece_sticky: bool = False

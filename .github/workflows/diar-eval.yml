@@ -27,8 +27,8 @@ jobs:
     env:
       PYTHONPATH: python
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
-      REPLAY: "new=;al0.08s0.5=relabel_alike_share=0.08,relabel_alike_similarity=0.5;al0.08s0.55=relabel_alike_share=0.08,relabel_alike_similarity=0.55;al0.08s0.6=relabel_alike_share=0.08,relabel_alike_similarity=0.6;al0.1s0.5=relabel_alike_share=0.1,relabel_alike_similarity=0.5;al0.1s0.55=relabel_alike_share=0.1,relabel_alike_similarity=0.55;al0.1s0.6=relabel_alike_share=0.1,relabel_alike_similarity=0.6;al0.12s0.5=relabel_alike_share=0.12,relabel_alike_similarity=0.5;al0.12s0.55=relabel_alike_share=0.12,relabel_alike_similarity=0.55;al0.12s0.6=relabel_alike_share=0.12,relabel_alike_similarity=0.6;al0.15s0.5=relabel_alike_share=0.15,relabel_alike_similarity=0.5;al0.15s0.55=relabel_alike_share=0.15,relabel_alike_similarity=0.55;al0.15s0.6=relabel_alike_share=0.15,relabel_alike_similarity=0.6;al0.1s0.45=relabel_alike_share=0.1,relabel_alike_similarity=0.45;mu15=min_update_sec=1.5;mu2=min_update_sec=2;mu25=min_update_sec=2.5;mu3=min_update_sec=3;mix=relabel_alike_share=0.1,min_update_sec=2"
-      VARIANTS: ${{ inputs.variants || 'new=;old=warmup_similarity=0,live_raw_join=0,relabel_raw_merge=0,relabel_new_similarity=0' }}
+      REPLAY: "new=;old=relabel_alike_share=0,min_update_sec=0.8;alike=min_update_sec=0.8;upd=relabel_alike_share=0;al15=relabel_alike_share=0.15;s55=relabel_alike_similarity=0.55;s65=relabel_alike_similarity=0.65;s70=relabel_alike_similarity=0.7;mu2=min_update_sec=2"
+      VARIANTS: ${{ inputs.variants || 'new=;old=relabel_alike_share=0' }}
     steps:
       - uses: actions/checkout@v4
 

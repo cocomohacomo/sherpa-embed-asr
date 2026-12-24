@@ -349,7 +349,8 @@ std::string OnlineSpeakerClusterer::TouchProto(int index, double t1) {
 std::string OnlineSpeakerClusterer::UpdateProto(int index, const std::vector<float>& emb,
                                                 double t1, double dur) {
   Prototype& p = prototypes_[static_cast<size_t>(index)];
-  if (dur >= opt_.min_update_sec) {
+  /* a speaker without a voice yet (fail-open seed) takes the first one, however short */
+  if (dur >= opt_.min_update_sec || !AnyNonZero(p.centroid)) {
     const float mem = static_cast<float>(std::max(1, opt_.speaker_memory));
     const float w = std::min(p.weight, mem);
     const float add = static_cast<float>(std::max(dur, 1e-3));

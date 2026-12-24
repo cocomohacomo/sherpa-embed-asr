@@ -112,10 +112,10 @@ copied next to this folder automatically.
 EOF
 
 mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs" "$OUT/benchmark"
-cp "$ROOT"/configs/*.json \
-  "$ROOT/configs/punct_ja_cv.tsv" "$ROOT/configs/punct_ja_conv.bin" "$ROOT/configs/punct_ja_gru.bin" \
-  "$ROOT/configs/seibunka_ngram.bin" "$ROOT/configs/seibunka_keep.tsv" "$ROOT/configs/seibunka_ranker.bin" "$OUT/configs/"
+cp "$ROOT"/configs/*.json "$ROOT/configs/punct_ja_conv.bin" "$ROOT/configs/punct_ja_gru.bin" "$OUT/configs/"
 cp -a "$ROOT/licenses/." "$OUT/licenses/"
+# Same contents as the native packs: no 正文化 models, no IPAdic/Mozc-derived tables
+rm -f "$OUT/licenses/seibunka_ngram.NOTICE.txt" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt" "$OUT/licenses/punct_ja_cv.NOTICE.txt"
 cp "$ROOT/LICENSE" "$OUT/LICENSE"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$ROOT/docs/QUICKSTART.md" "$OUT/"
@@ -169,30 +169,12 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   for f in model.onnx LICENSE README.md; do
     cp "$M/$SEG/$f" "$OUT/models/$SEG/"
   done
-  # 正文化 (default on): Mozc-derived kana-kanji table (the n-gram is in configs/)
-  if [[ -f "$M/seibunka/kana_kanji.tsv" ]]; then
-    mkdir -p "$OUT/models/seibunka"
-    # only what the engine reads (10.5 -> 7.1 MB) as the native packs do, checked with a
-    # Linux build of kana_kanji_check (the cross build's is a Windows .exe); without one,
-    # the full table (same results, 3 MB larger)
-    CHECK="$ROOT/build/kana_kanji_check"
-    if [[ -x "$CHECK" ]] && python3 "$ROOT/scripts/prune_kana_kanji.py" "$M/seibunka/kana_kanji.tsv" "$OUT/models/seibunka/kana_kanji.tsv" \
-        && "$CHECK" "$M/seibunka/kana_kanji.tsv" "$OUT/models/seibunka/kana_kanji.tsv" "$ROOT/configs/seibunka_keep.tsv"; then
-      :
-    else
-      echo "note: kana-kanji table not pruned (no Linux build/kana_kanji_check, or the check failed): full table packed" >&2
-      cp "$M/seibunka/kana_kanji.tsv" "$OUT/models/seibunka/"
-    fi
-    cp "$M/seibunka/NOTICE" "$OUT/models/seibunka/"
-    cp "$M/seibunka/NOTICE" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt"
-  else
-    echo "warning: kana-kanji table missing (python3 scripts/fetch_text_assets.py --only seibunka) — 正文化 off in the package" >&2
-  fi
   # The encoder is not pre-optimized here (bin\asr_optimize_model.exe runs on Windows only):
   # pack on Windows with scripts/windows/pack_distro.ps1 for the shorter engine start.
   echo "note: encoder not pre-optimized in a cross pack (docs/DOWNSIZING.md §5)" >&2
 fi
 
+python3 "$ROOT/scripts/check_licenses.py" --package "$OUT"
 # What is actually in the folder: notice-only components only (no GPL / LGPL / espeak-ng).
 python3 -I "$ROOT/scripts/check_distro_licenses.py" "$OUT"
 
