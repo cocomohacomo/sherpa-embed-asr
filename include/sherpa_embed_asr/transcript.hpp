@@ -35,6 +35,7 @@ struct TranscriptSegmentNative {
   std::vector<TranscriptChar> chars; /* char, abs time */
   bool overlapped = false;
   bool backchannel = false;
+  bool edited = false; /* the user's text (EditText): a 正文 that comes later does not replace it */
   double lost_head_sec = 0.0; /* the start the engine no longer held (JSON export only) */
 };
 
@@ -55,7 +56,8 @@ class TranscriptNative {
    *  the text and the 正文 (exports use it). *before = what it showed.
    *  false when no segment overlaps. */
   bool EditText(double start, double end, const std::string& text, std::string* before);
-  /** The 正文 of the segment [start, end]: SRT / VTT / TXT use it, JSON keeps both. */
+  /** The 正文 of the segment [start, end]: SRT / VTT / TXT use it, JSON keeps both.
+   *  A segment the user edited keeps the user's text (true all the same). */
   bool SetNormalized(double start, double end, const std::string& text);
   std::string SpeakerOf(const TranscriptSegmentNative& s) const;
   /** fmt: json | srt | vtt | txt (text). false for an unknown format. */

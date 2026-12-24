@@ -52,4 +52,33 @@ std::vector<DecodedUtterance> SplitByPieces(const DecodedUtterance& whole,
   return split;
 }
 
+void TrimDecoded(size_t front, size_t back, std::vector<float>* times, std::vector<AsrToken>* tokens) {
+  if (times) {
+    const size_t b = std::min(back, times->size());
+    times->resize(times->size() - b);
+    times->erase(times->begin(), times->begin() + static_cast<std::ptrdiff_t>(std::min(front, times->size())));
+  }
+  if (!tokens) return;
+  const auto trim = [](std::string* text, size_t n, bool from_front) { /* characters still to take */
+    std::u32string u = Utf8ToU32(*text);
+    while (n > 0 && !u.empty()) {
+      const size_t at = from_front ? 0 : u.size() - 1;
+      if (!IsPunctOrSpace(u[at])) --n;
+      u.erase(at, 1);
+    }
+    *text = U32ToUtf8(u);
+    return n;
+  };
+  while (back > 0 && !tokens->empty()) {
+    back = trim(&tokens->back().text, back, false);
+    if (tokens->back().text.empty()) tokens->pop_back();
+  }
+  size_t gone = 0;
+  while (front > 0 && gone < tokens->size()) {
+    front = trim(&(*tokens)[gone].text, front, true);
+    if ((*tokens)[gone].text.empty()) ++gone;
+  }
+  tokens->erase(tokens->begin(), tokens->begin() + static_cast<std::ptrdiff_t>(gone));
+}
+
 }  // namespace sherpa_embed_asr

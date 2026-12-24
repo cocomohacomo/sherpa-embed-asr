@@ -236,6 +236,13 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
     }
     return true;
   }
+  /* before the canceller, the demixer and the gate: a NaN / Inf would stay in their adaptive state */
+  impl_->sanitized.resize(static_cast<size_t>(n_ch));
+  std::vector<const float*> clean(static_cast<size_t>(n_ch));
+  for (int32_t k = 0; k < n_ch; ++k)
+    clean[static_cast<size_t>(k)] =
+        RepairSamples(channels[k], n, &impl_->sanitized[static_cast<size_t>(k)], &stats_input_repaired_);
+  channels = clean.data();
   if (impl_->opt.input_mode == "auto" && impl_->auto_mode.empty()) {
     if (!impl_->auto_buf.empty() && static_cast<int32_t>(impl_->auto_buf.size()) != n_ch) {
       SetLastError("PushChannels: the channel count changed; reset first", ASR_ERR_BUSY);

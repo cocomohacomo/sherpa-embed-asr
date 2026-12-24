@@ -66,6 +66,26 @@ std::string Trim(const std::string& s) {
   return s.substr(a, b - a);
 }
 
+/* a cue's text: one line (an empty line would end the cue); WebVTT: & < >
+ * as entities, or a player reads them as markup */
+std::string CueText(const std::string& s, bool vtt) {
+  std::string out;
+  for (char c : s) {
+    if (c == '\r' || c == '\n') {
+      if (!out.empty() && out.back() != ' ') out += ' ';
+    } else if (vtt && c == '&') {
+      out += "&amp;";
+    } else if (vtt && c == '<') {
+      out += "&lt;";
+    } else if (vtt && c == '>') {
+      out += "&gt;";
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
 }  // namespace
 
 void TranscriptNative::Clear() {
@@ -113,6 +133,7 @@ bool TranscriptNative::EditText(double start, double end, const std::string& tex
   best->text = t;
   best->normalized = t;
   best->has_normalized = true;
+  best->edited = true;
   return true;
 }
 
@@ -135,6 +156,7 @@ bool TranscriptNative::SetNormalized(double start, double end, const std::string
   std::lock_guard<std::mutex> lock(mu_);
   for (auto it = segments_.rbegin(); it != segments_.rend(); ++it) {
     if (std::fabs(it->start - start) > 1e-6 || std::fabs(it->end - end) > 1e-6) continue;
+    if (it->edited) return true; /* made from the text before the edit */
     it->normalized = t;
     it->has_normalized = true;
     return true;
@@ -174,13 +196,12 @@ std::string TranscriptNative::Cues(char sep, bool voice) const {
     const auto& s = segments_[i];
     if (Shown(s).empty()) continue; /* 正文化 dropped it (only an interjection) */
     ++cue;
-    const std::string spk = SpeakerOf(s);
+    const std::string spk = CueText(SpeakerOf(s), voice), text = CueText(Shown(s), voice);
     const std::string times = Clock(s.start, sep) + " --> " + Clock(s.end, sep);
     if (voice) {
-      out += times + "\n" + (spk.empty() ? Shown(s) : "<v " + spk + ">" + Shown(s)) + "\n\n";
+      out += times + "\n" + (spk.empty() ? text : "<v " + spk + ">" + text) + "\n\n";
     } else {
-      out += std::to_string(cue) + "\n" + times + "\n" + (spk.empty() ? Shown(s) : "[" + spk + "] " + Shown(s)) +
-             "\n\n";
+      out += std::to_string(cue) + "\n" + times + "\n" + (spk.empty() ? text : "[" + spk + "] " + text) + "\n\n";
     }
   }
   return out;

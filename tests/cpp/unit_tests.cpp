@@ -779,6 +779,20 @@ static void TestTranscriptAndBookBytes() {
   CHECK(t.Export("txt", &txt));
   CHECK(txt == "[00:00:01] spk_2: 今日は\n");
 
+  { /* the user's edit stays when the 正文 of the text before it comes late; cues stay one line */
+    TranscriptNative e;
+    TranscriptSegmentNative one;
+    one.start = 0.0;
+    one.end = 1.0;
+    one.text = "あーるあんどでぃー";
+    e.AddFinal(one);
+    CHECK(e.EditText(0.0, 1.0, "R&D <甲>\n\n乙", nullptr));
+    CHECK(e.SetNormalized(0.0, 1.0, "アールアンドディー。"));
+    std::string out;
+    CHECK(e.Export("srt", &out) && out == "1\n00:00:00,000 --> 00:00:01,000\nR&D <甲> 乙\n\n");
+    CHECK(e.Export("vtt", &out) && out == "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nR&amp;D &lt;甲&gt; 乙\n\n");
+  }
+
   const std::string bytes = t.SaveBytes();
   TranscriptNative u;
   std::string err;
@@ -2080,6 +2094,19 @@ static void Run(const char* name, void (*fn)()) {
   }
 }
 
+static void TestTrimDecoded() {
+  using namespace sherpa_embed_asr;
+  const auto token = [](const char* t, double at) { AsrToken a; a.text = t; a.t = at; return a; };
+  std::vector<float> times{0.f, 0.1f, 0.2f, 0.3f, 0.4f};
+  std::vector<AsrToken> toks{token("そ", 0.0), token("れで", 0.1), token("、", 0.3), token("は、", 0.3), token("い", 0.4)};
+  TrimDecoded(2, 2, &times, &toks); /* それ|で|はい: a token cut in the middle, marks without a time */
+  CHECK(times.size() == 1 && times[0] == 0.2f);
+  CHECK(toks.size() == 2 && toks[0].text == "で" && toks[1].text == "、");
+  TrimDecoded(9, 9, &times, &toks); /* more than there is */
+  CHECK(times.empty() && toks.empty());
+  TrimDecoded(1, 1, nullptr, nullptr);
+}
+
 static void TestSwooshArithmetic() {
   using namespace sherpa_embed_asr;
   for (const SwooshParams p : {SwooshParams{1.f, 0.08f, 0.313261687f}, SwooshParams{4.f, 0.08f, 0.035f}}) {
@@ -2201,6 +2228,7 @@ int main() {
   Run("TestDenseMatVec", TestDenseMatVec);
   Run("TestDamagedModelFiles", TestDamagedModelFiles);
   Run("TestDamagedSpeakerState", TestDamagedSpeakerState);
+  Run("TestTrimDecoded", TestTrimDecoded);
   Run("TestSwooshArithmetic", TestSwooshArithmetic);
   Run("TestSwooshFusion", TestSwooshFusion);
   if (g_fail) {

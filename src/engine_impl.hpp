@@ -54,6 +54,10 @@
 #endif
 
 namespace sherpa_embed_asr {
+/** samples as they are when all are in [-1, 1]; else a repaired copy in *copy (NaN / Inf -> 0, beyond
+ * +-1 -> +-1) and *repaired + 1. */
+const float* RepairSamples(const float* samples, int32_t n, std::vector<float>* copy, std::atomic<int64_t>* repaired);
+
 namespace engine_detail {
 
 constexpr int32_t kSampleRate = 16000;
@@ -257,6 +261,7 @@ struct Engine::Impl {
    * is decided (docs/MULTICHANNEL_PLAN.md stage 3), then replayed */
   std::string auto_mode;            /* "" undecided, "mix", "separate" */
   std::vector<std::vector<float>> auto_buf;
+  std::vector<std::vector<float>> sanitized; /* PushChannels: per channel, a repaired chunk */
   size_t auto_checked = 0;          /* buffer length at the last check */
   /* under audio_stats_mu (StatsSnapshot) */
   int32_t input_channels = 1;

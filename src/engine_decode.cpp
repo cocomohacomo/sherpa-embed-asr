@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <optional>
 #include "engine_impl.hpp"
+#include "finalize_split.hpp"
 #include "text_format.hpp"
 #include "path_util.hpp"
 #include "sherpa_embed_asr/punct_tidy.hpp"
@@ -255,11 +256,10 @@ void Engine::RestoreHoles(const float* audio, int32_t n, std::string* text, std:
       const size_t whi = std::min(chars.size(), at + ins.size() + 4);
       if (LcsLength(ins, chars.substr(wlo, whi - wlo)) * 10 >= ins.size() * 6) continue;
     }
-    std::vector<float> ins_t(times.begin() + static_cast<std::ptrdiff_t>(cut_l),
-                             times.begin() + static_cast<std::ptrdiff_t>(p.size() - cut_r));
-    for (float& t : ins_t) t += static_cast<float>(w0);
+    TrimDecoded(cut_l, cut_r, &times, &toks);
+    for (float& t : times) t += static_cast<float>(w0);
     chars.insert(at, ins);
-    char_times->insert(char_times->begin() + static_cast<std::ptrdiff_t>(at), ins_t.begin(), ins_t.end());
+    char_times->insert(char_times->begin() + static_cast<std::ptrdiff_t>(at), times.begin(), times.end());
     if (tokens) {
       size_t ta = 0;
       while (ta < tokens->size() && (*tokens)[ta].t < s) ++ta;
@@ -345,7 +345,10 @@ void Engine::RestoreDroppedHead(const float* audio, int32_t n, double first_toke
   size_t ov = 0;
   for (size_t k = std::min<size_t>({3, h.size(), m.size()}); k >= 1 && !ov; --k)
     if (h.compare(h.size() - k, k, m, 0, k) == 0) ov = k;
-  if (ov) head = U32ToUtf8(h.substr(0, h.size() - ov));
+  if (ov) {
+    TrimDecoded(0, PlainChars(U32ToUtf8(h.substr(h.size() - ov))).size(), &times, &toks);
+    head = U32ToUtf8(h.substr(0, h.size() - ov));
+  }
   *text = head + *text;
   if (char_times) char_times->insert(char_times->begin(), times.begin(), times.end());
   if (tokens) tokens->insert(tokens->begin(), toks.begin(), toks.end());

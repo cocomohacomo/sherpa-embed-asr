@@ -46,6 +46,16 @@ void Engine::DecodePartial(ChannelState& ch, const float* pcm, size_t n, double 
   Emit(ev);
 }
 
+const float* RepairSamples(const float* samples, int32_t n, std::vector<float>* copy, std::atomic<int64_t>* repaired) {
+  bool bad = false;
+  for (int32_t i = 0; i < n && !bad; ++i) bad = !(samples[i] >= -1.0f && samples[i] <= 1.0f); /* also true for NaN */
+  if (!bad) return samples;
+  copy->assign(samples, samples + n);
+  for (float& v : *copy) v = std::isfinite(v) ? std::max(-1.0f, std::min(1.0f, v)) : 0.0f;
+  ++*repaired;
+  return copy->data();
+}
+
 void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end, int64_t pad_start,
                           int64_t pad_end, const std::vector<float>* fallback, bool cut_end, const char* why) {
   const double sr = kSampleRate;
@@ -190,9 +200,12 @@ void Engine::RescueGap(ChannelState& ch, int64_t upto) {
     f = b + 1;
     const int64_t ca = g0 + static_cast<int64_t>(a) * fr, cb = g0 + static_cast<int64_t>(b) * fr;
     if (cb - ca < min_len) continue;
-    ch.rescuing = true;
+    struct Rescuing { /* off again also when the decode throws */
+      bool& on;
+      explicit Rescuing(bool& flag) : on(flag) { on = true; }
+      ~Rescuing() { on = false; }
+    } rescuing(ch.rescuing);
     FinalizeSpan(ch, ca, cb, std::max(g0, ca - pad), std::min(g1, cb + pad), nullptr, false, "rescue");
-    ch.rescuing = false;
   }
 }
 
@@ -353,21 +366,7 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
    * energy is nan"), and the session with it; far out-of-range values made
    * the VAD hear nothing. Scan; only a bad chunk is copied and repaired:
    * non-finite -> 0, beyond +-1 -> +-1. */
-  {
-    bool bad = false;
-    for (int32_t i = 0; i < num_samples && !bad; ++i)
-      bad = !(samples[i] >= -1.0f && samples[i] <= 1.0f); /* also true for NaN */
-    if (bad) {
-      ch.sanitized.assign(samples, samples + num_samples);
-      for (float& v : ch.sanitized) {
-        if (!std::isfinite(v)) v = 0.0f;
-        else if (v > 1.0f) v = 1.0f;
-        else if (v < -1.0f) v = -1.0f;
-      }
-      samples = ch.sanitized.data();
-      ++stats_input_repaired_;
-    }
-  }
+  samples = RepairSamples(samples, num_samples, &ch.sanitized, &stats_input_repaired_);
   if (ch.conditioner.Enabled() && ch.vad_split) {
     /* ASR and diarization: high-pass only; the VAD: + gain (+ its high-pass) */
     ch.conditioned.resize(static_cast<size_t>(num_samples));

@@ -14,6 +14,7 @@ JSON segment per line, minimal JSON escaping (UTF-8 kept).
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -56,6 +57,12 @@ def _clock(t: float, sep: str) -> str:
 def _hms(t: float) -> str:
     s = int(math.floor(max(0.0, t)))
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
+
+
+def _cue_text(s: str, vtt: bool) -> str:
+    """A cue's text: one line (an empty line would end the cue); WebVTT: & < > as entities."""
+    s = re.sub(r"( ?)[\r\n]+", " ", s)
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") if vtt else s
 
 
 @dataclass
@@ -180,11 +187,11 @@ class TranscriptStore:
         out = []
         cue = 0
         for s in self.segments:
-            text = self._shown(s)
-            if not text:
+            if not self._shown(s):
                 continue
             cue += 1
-            spk = self.speaker_of(s)
+            text = _cue_text(self._shown(s), voice)
+            spk = _cue_text(self.speaker_of(s), voice)
             if voice:
                 body = f"<v {spk}>{text}" if spk else text
                 out.append(f"{_clock(s.start, sep)} --> {_clock(s.end, sep)}\n{body}\n\n")

@@ -13,6 +13,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
@@ -53,6 +54,8 @@ struct HotwordState {
 class HotwordGraph {
  public:
   HotwordGraph() { root_ = New(-1); root_->fail = root_; }
+  HotwordGraph(const HotwordGraph&) = delete; /* states point at each other */
+  HotwordGraph& operator=(const HotwordGraph&) = delete;
 
   void Add(const std::vector<int32_t>& tokens, float score) {
     HotwordState* node = root_;
@@ -407,8 +410,19 @@ struct Transducer::Impl {
     return x;
   }
 
-  HotwordGraph Hotwords(const std::string& lines, float default_score) const {
-    HotwordGraph g;
+  /* the graph of the last list: partials and finals ask for the same one again and again */
+  mutable std::mutex hot_mu;
+  mutable std::string hot_lines;
+  mutable float hot_score = 0.f;
+  mutable std::shared_ptr<const HotwordGraph> hot_graph;
+
+  std::shared_ptr<const HotwordGraph> Hotwords(const std::string& lines, float default_score) const {
+    {
+      std::lock_guard<std::mutex> lock(hot_mu);
+      if (hot_graph && hot_score == default_score && hot_lines == lines) return hot_graph;
+    }
+    const auto graph = std::make_shared<HotwordGraph>();
+    HotwordGraph& g = *graph;
     size_t pos = 0;
     while (pos < lines.size()) {
       size_t end = lines.find_first_of("\n/", pos); /* sherpa-onnx takes both */
@@ -437,7 +451,11 @@ struct Transducer::Impl {
       if (ok && !ids.empty()) g.Add(ids, score != 0.0 ? static_cast<float>(score) : default_score);
     }
     g.Finish();
-    return g;
+    std::lock_guard<std::mutex> lock(hot_mu);
+    hot_lines = lines;
+    hot_score = default_score;
+    hot_graph = graph;
+    return graph;
   }
 
   struct Search;
@@ -634,7 +652,8 @@ void Transducer::Decode(const float* audio, int32_t n, const DecodeSpec& spec, c
       search.SetRow(0, search.Predict(start));
     }
   } else {
-    const HotwordGraph graph = m.Hotwords(hotwords, spec.hotwords_score);
+    const std::shared_ptr<const HotwordGraph> hot_graph = m.Hotwords(hotwords, spec.hotwords_score);
+    const HotwordGraph& graph = *hot_graph;
     const bool hot = !graph.Empty();
     std::unordered_map<uint64_t, int32_t> sequences; /* (sequence, token) -> sequence */
     std::vector<Path> cur(1), next;

@@ -26,6 +26,13 @@ std::vector<DecodedUtterance> SplitByPieces(const DecodedUtterance& whole,
                                             const std::vector<std::pair<int32_t, int32_t>>& pieces,
                                             double sample_rate, double shift_sec);
 
+/**
+ * Take the first `front` and the last `back` characters (punctuation and
+ * spaces not counted: they have no time) off a decode's times and tokens,
+ * as the caller does with its text. Either may be null.
+ */
+void TrimDecoded(size_t front, size_t back, std::vector<float>* times, std::vector<AsrToken>* tokens);
+
 }  // namespace sherpa_embed_asr
 
 #endif /* SHERPA_EMBED_ASR_FINALIZE_SPLIT_HPP_ */

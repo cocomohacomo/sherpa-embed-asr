@@ -120,6 +120,12 @@ class NormalizedTranscriptTests(unittest.TestCase):
         self.assertEqual(t.to_text(), "[00:00:01] spk_0: 今日は晴天です。\n")
         self.assertEqual(t.to_vtt(), "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v spk_0>今日は晴天です。\n\n")
 
+    def test_cue_text_is_one_escaped_line(self) -> None:
+        t = TranscriptStore()
+        t.add_event(_final(0.0, 1.0, "", "R&D <甲>\n\n乙"))
+        self.assertEqual(t.to_srt(), "1\n00:00:00,000 --> 00:00:01,000\nR&D <甲> 乙\n\n")
+        self.assertEqual(t.to_vtt(), "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nR&amp;D &lt;甲&gt; 乙\n\n")
+
     def test_applied_correction_updates_original_without_erasing_normalized(self) -> None:
         t = TranscriptStore()
         t.add_event(_final(2.0, 3.0, "spk_1", "旧表記"))

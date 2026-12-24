@@ -104,6 +104,21 @@ class MultichannelTests(unittest.TestCase):
         self.assertLess(character_error_ops(_plain(ref_a), _plain(by["田中"])).cer, 0.25, by)
         self.assertLess(character_error_ops(_plain(ref_b), _plain(by["佐藤"])).cer, 0.35, by)
 
+    def test_bad_samples_do_not_stay_in_the_filters(self) -> None:
+        """NaN / Inf from a glitching driver, while someone speaks: the canceller's and the demixer's
+        adaptive filters would keep them for the rest of the stream."""
+        for x, options, config in (
+            (np.stack([self.ch0, self.ch1], axis=1), "input_mode=separate;channel_xtc=1", "configs/asr_default.json"),
+            (self._close_pair(), "input_mode=array", "configs/asr_diarization.json"),
+        ):
+            with self.subTest(options=options):
+                bad = x.copy()
+                bad[2 * 16000, 0], bad[2 * 16000 + 1, 0], bad[5 * 16000, 1] = np.nan, np.inf, np.nan
+                good, repaired = (_plain("".join(f["text"] for f in self._run_cfg(v, options, config)[1]))
+                                  for v in (x, bad))
+                self.assertGreater(len(good), 20)
+                self.assertGreater(len(repaired), 0.9 * len(good), f"{good} | {repaired}")
+
     def test_quieter_speaker_kept_in_overlap(self) -> None:
         """A microphone 10 dB lower (gain, or a soft voice): the gate learns
         what each channel hears of the others, not raw levels."""
