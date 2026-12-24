@@ -103,7 +103,7 @@ class TranscriberTests(unittest.TestCase):
         self.assertIn("点検のため", a.text)
         self.assertEqual([(s.start, s.end, s.text) for s in a.segments], [(s.start, s.end, s.text) for s in b.segments])
         self.assertLess(a.segments[0].start, 1.0)
-        self.assertAlmostEqual(a.duration, 12.0, places=1)
+        self.assertAlmostEqual(a.duration, len(self.pcm) / 16000, places=1)
         self.assertEqual(a.speakers, ["spk_0"])
         self.assertTrue(all(s.speaker == "spk_0" for s in a.segments))
         self.assertEqual(self.asr.poll(), [])  # transcribe(): events to on_event only
@@ -133,7 +133,7 @@ class TranscriberTests(unittest.TestCase):
         self.assertIn("点検のため", tr.text)
         self.assertEqual(len(tr.segments), len(finals))
         self.assertLess(tr.segments[0].start, 1.0)
-        self.assertAlmostEqual(tr.duration, 12.0, places=1)
+        self.assertAlmostEqual(tr.duration, len(self.pcm) / 16000, places=1)
         with self.assertRaises(RuntimeError):  # a stream in progress
             self.asr.feed(self.pcm[:1600])
             self.asr.transcribe(WAV)

@@ -311,7 +311,9 @@ void Engine::OpenStream(int32_t first_samples) {
     restart_axis_ = false;
     impl_->session_audio.Clear(); /* the new meeting's axis */
   } else {
-    time_offset_ = std::max(now - session_epoch_unix_, session_end_);
+    /* on a whole ms (up: never into the last stream): events carry ms, so
+     * the same audio gives the same stream times wherever it starts */
+    time_offset_ = std::ceil(std::max(now - session_epoch_unix_, session_end_) * 1000.0 - 1e-6) / 1000.0;
   }
   stream_open_ = true;
   if (impl_->opt.session_audio) {

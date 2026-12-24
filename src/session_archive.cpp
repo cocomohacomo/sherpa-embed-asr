@@ -87,7 +87,7 @@ bool Engine::ExportSession(const std::string& path_in, int32_t flags, const std:
     auto lock = WorkLock(); /* the speakers and the transcript as one moment */
     segments = transcript_.size();
     end = session_end_;
-    if (stream_open_) end = std::max(end, time_offset_ + static_cast<double>(impl_->Ch(0).vad_fed) / kSampleRate);
+    if (stream_open_) end = std::max(end, time_offset_ + static_cast<double>(impl_->Ch(0).ring.End()) / kSampleRate);
     if (flags & ASR_SESSION_TRANSCRIPT) {
       entries.push_back({"transcript.bin", transcript_.SaveBytes()});
       comps.push_back("transcript");

@@ -7,7 +7,7 @@ on:
     inputs:
       variants:
         description: "name=key=value,key=value;name2=..."
-        default: "new=;old=unsettled_similarity=0"
+        default: "new=;old=unsettled_similarity=0;u40=unsettled_similarity=0.4"
   push:
     paths:
       - "src/diarization*.cpp"
@@ -25,7 +25,7 @@ jobs:
     env:
       PYTHONPATH: python
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
-      VARIANTS: ${{ inputs.variants || 'new=;old=unsettled_similarity=0' }}
+      VARIANTS: ${{ inputs.variants || 'new=;old=unsettled_similarity=0;u40=unsettled_similarity=0.4' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -57,11 +57,14 @@ jobs:
           test -f .cache/eval/jvnv/manifest.json || python scripts/fetch_jvnv_manifest.py --per-speaker 40
           python scripts/make_ja_meeting_jvnv.py --files 10
           python scripts/make_ja_meeting_jvnv.py --files 10 --seed 42 --short-opening --out-dir .cache/eval/ja_meet_open
+          python scripts/make_ja_meeting_jvnv.py --files 10 --seed 99 --out-dir .cache/eval/ja_meet_b
+          python scripts/make_ja_meeting_jvnv.py --files 10 --seed 7 --short-opening --out-dir .cache/eval/ja_meet_open_b
 
       - name: Diarization of the meetings
         run: |
           python scripts/eval_native_meeting.py --dir .cache/eval/ja_meet --dir .cache/eval/ja_meet_open \
-            --variants "$VARIANTS" --jobs 2 --out diar_eval.json
+            --dir .cache/eval/ja_meet_b --dir .cache/eval/ja_meet_open_b \
+            --variants "$VARIANTS" --jobs 4 --out diar_eval.json
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -40,8 +40,10 @@ def _events(options: str, diarization: bool) -> list[str]:
 class AsrPoolTests(unittest.TestCase):
     def _same(self, base: str, diarization: bool) -> None:
         # 正文化 events come from the text worker, asynchronously to the ASR
-        # path under test: their place in the stream depends on timing
-        base += ";seibunka=0"
+        # path under test: their place in the stream depends on timing.
+        # The same ORT threads per decode on both sides: another
+        # count rounds the floats differently (a confidence at a threshold can flip)
+        base += ";seibunka=0;asr_pool_threads=2"
         serial = _events(base + ";parallel_workers=1", diarization)
         self.assertTrue(any('"type":"final"' in e for e in serial), "no final at all")
         for workers in (2, 4):

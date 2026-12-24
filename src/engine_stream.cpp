@@ -627,9 +627,10 @@ bool Engine::Reset() {
     std::string verr;
     diarizer_->ReloadVoiceprint(&verr);
   }
-  /* the next stream starts after this one on the session axis (A3) */
+  /* the next stream starts after this one on the session axis (A3): after its
+   * last sample, not its last whole VAD window (up to 32 ms earlier) */
   if (stream_open_) {
-    session_end_ = std::max(session_end_, time_offset_ + static_cast<double>(impl_->Ch(0).vad_fed) / kSampleRate);
+    session_end_ = std::max(session_end_, time_offset_ + static_cast<double>(impl_->Ch(0).ring.End()) / kSampleRate);
     stream_open_ = false;
   }
   /* a new stream may come with another channel count (or one channel) */
