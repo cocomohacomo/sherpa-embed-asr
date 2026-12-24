@@ -40,4 +40,12 @@ await step("LIVEKILL", async (r) => {
   if (edit) { await open(edit, "編集を戻す"); await until(async () => (await segs()).length > 0, 60000, "戻した本文"); await sleep(1500); const s = await segs(); r.back = s.map((x) => x.text); r.notices = await notices(); r.undo = await undoLabel(); await shot("livekill-back"); const doc = W("edit.vdoc"); if ((await saveState()) !== "保存済み") { await click("保存（"); if (await until(() => ev("!!document.querySelector('[role=dialog] input')"), 6000, "保存先").catch(() => 0)) await path(doc); await stateIs("保存済み", 60000); } if (existsSync(doc)) { const d = readDoc(doc); r.edit = slim(d); check({ "戻した発話も開始の順": sorted(d) }); }
     const lost = got.slice(0, -2).filter((x) => !s.some((y) => norm(y.text) === norm(x.text))); r.lost = lost.map((x) => x.text); check({ "見えていた発話が戻る (直前の 2 件を除く)": lost.length === 0 }); }
 });
+// 話者の自動修正を 1 回戻す → 文字と時刻は同じで話者だけ前に戻る → やり直すと直した話者に戻る (保存した文書で比べる)
+for (const [k, live] of [["FIXIMP", false], ["FIXREC", true]]) await step(k, async (r) => {
+  const wav = W(k + ".wav"), doc = W(k + ".vdoc"); await launch();
+  if (live) { play(join(A, "conv.wav")); await sleep(800); await record(); await sleep(70000); await click("録音を止める"); await until(async () => !(await btn("録音を止める")), 60000, "停止"); stopPlay(); await until(async () => !(await asrRunning()), 300000, "残りの認識"); await sleep(4000); await click("保存（"); await path(doc); await stateIs("保存済み", 120000); }
+  else { copyFileSync(join(A, "conv.wav"), wav); await importWav(wav, doc); await recognize(600000); await sleep(1500); await saved(); }
+  const a = slim(readDoc(doc)); r.speakers = readDoc(doc).speakers; r.steps = []; let l; for (let i = 0; i < 10 && (l = await undoLabel()); i++) { const p = slim(readDoc(doc)); await click("元に戻す"); await sleep(600); await saved(); const q = slim(readDoc(doc)); r.steps.push([l, p.filter((x, j) => x[2] !== q[j]?.[2]).length, S(p.map((x) => [x[0], x[1], x[3]])) === S(q.map((x) => [x[0], x[1], x[3]]))]); if (l.includes("話者の自動修正")) break; }
+  const f = r.steps.at(-1); check({ "話者の自動修正がある": !!f?.[0].includes("話者の自動修正"), "1 回で話者だけが戻る": f?.[1] > 0 && f[2] === true }); for (let i = 0; i < r.steps.length; i++) { await click("やり直し"); await sleep(600); } await saved(); r.again = slim(readDoc(doc)); check({ "やり直すと直した話者に戻る": S(r.again) === S(a) }); r.segs = a;
+});
 await finish();
