@@ -38,7 +38,7 @@ jobs:
           SHERPA_ROOT="$(python -c 'import os, sherpa_onnx; print(os.path.dirname(sherpa_onnx.__file__))')"
           test -f "$SHERPA_ROOT/include/sherpa-onnx/c-api/c-api.h"
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSHERPA_ONNX_ROOT="$SHERPA_ROOT"
-          cmake --build build --parallel
+          cmake --build build --parallel "$(nproc)"
 
       - name: Python tests (incl. Python/C++ parity on real models)
         run: python -m unittest discover -s python/tests -v
@@ -100,7 +100,7 @@ jobs:
           cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" \
             -DCMAKE_CXX_FLAGS="-fsanitize=thread -g -O1" -DCMAKE_C_FLAGS="-fsanitize=thread" \
             -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread
-          cmake --build build-tsan --parallel --target asr_events_jsonl campplus_trunk_smoke
+          cmake --build build-tsan --parallel "$(nproc)" --target asr_events_jsonl campplus_trunk_smoke
 
       - name: Back-to-back speech input (turn-cut search runs only on long VAD segments)
         run: |
@@ -179,7 +179,7 @@ jobs:
           cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSHERPA_ONNX_ROOT="$SHERPA_ROOT" \
             -DCMAKE_CXX_FLAGS="$F -g -O1" -DCMAKE_C_FLAGS="$F" \
             -DCMAKE_EXE_LINKER_FLAGS="$F" -DCMAKE_SHARED_LINKER_FLAGS="$F"
-          cmake --build build-asan --parallel --target asr_events_jsonl sherpa_embed_asr_unit_tests
+          cmake --build build-asan --parallel "$(nproc)" --target asr_events_jsonl sherpa_embed_asr_unit_tests
 
       - name: Unit tests and a diarized run (partials, llm_context) under ASan / UBSan
         run: |
