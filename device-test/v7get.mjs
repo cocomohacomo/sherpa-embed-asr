@@ -4,14 +4,16 @@ import { createHash } from "node:crypto";
 import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-const R = dirname(fileURLToPath(import.meta.url)), [RUN, SHA, V] = process.argv.slice(2), REPO = "cocomohacomo/desktop-asr-app";
+const R = dirname(fileURLToPath(import.meta.url)), [RUN, SHA, V, AFTER] = process.argv.slice(2), REPO = "cocomohacomo/desktop-asr-app";
 const dl = join(R, "release-" + V), ex = join(R, "zip-" + V), LOG = join(R, "logs", `get-${V}.txt`);
 if ([dl, ex, LOG].some(existsSync)) { console.log("STOP 既にある"); process.exit(2); }
 const say = (...a) => appendFileSync(LOG, `[${new Date().toISOString().slice(11, 19)}Z] ${a.join(" ")}\n`), stop = (m) => { say("STOP", m); process.exit(2); };
 const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
 const sha = (f) => new Promise((ok, ng) => { const h = createHash("sha256"); createReadStream(f).on("data", (d) => h.update(d)).on("end", () => ok(h.digest("hex"))).on("error", ng); });
 const run = (c, a, env) => spawnSync(c, a, { encoding: "utf8", windowsHide: true, timeout: 90 * 60000, env: { ...process.env, ...env } });
-say("待ち", RUN);
+say("待ち", RUN, AFTER ?? "");
+// 進行中の試験に回線と CPU を使わせない: logs\<AFTER>.txt が終わるまで待つ
+while (AFTER && !(existsSync(`logs/${AFTER}.txt`) && /\] (全部終わり|STOP)/.test(readFileSync(`logs/${AFTER}.txt`, "utf8")))) await new Promise((r) => setTimeout(r, 15000));
 for (let i = 0, last = "", err = 0; ; i++) {
   if (i > 240) stop("120 分待っても終わらない");
   let v; try { v = JSON.parse(run("gh", ["run", "view", RUN, "-R", REPO, "--json", "status,conclusion,headSha"]).stdout); } catch { if (++err > 10) stop("gh に失敗"); }
