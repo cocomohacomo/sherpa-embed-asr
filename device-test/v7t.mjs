@@ -12,4 +12,15 @@ await step("STOP", async (r) => {
   }
   r.notices = await notices(); check({ "途中で止めた回が 8 回以上": r.runs.filter((x) => x.running).length >= 8, "どの回も発話が抜けない": r.runs.every((x) => !x.miss.length), "3 秒を超える空きがない": r.runs.every((x) => x.gap < 3), "二重にならない": r.runs.every((x) => !x.lap) });
 });
+// 止めた直後に、保存を挟まずに続きから始める。r36 で 4 発話が抜けたときと同じ順序
+await step("QUICK", async (r) => {
+  await launch(); r.runs = []; const miss = (d) => META.turns.filter((t) => !d.segs.some((s) => s.start < t.end - 0.5 && s.end > t.start + 0.5)).map((t) => t.start);
+  for (let i = 0; i < N; i++) {
+    const wav = join(WD, `q${i}.wav`), doc = wav.replace(/wav$/, "vdoc"); copyFileSync(join(A, "conv.wav"), wav); if (i) { await click("ワークスペース"); await sleep(600); } await importWav(wav, doc); await click("文字起こし（");
+    await until(async () => (await segs()).length >= 4, 300000, "4 件", 60); await sleep((i * 70) % 500); const x = { running: await asrRunning() }; r.runs.push(x);
+    if (x.running) { await click("文字起こしを停止"); await until(async () => !(await asrRunning()), 60000, "停止"); await sleep(i % 2 ? 100 : 800); x.stop = (await segs()).slice(-2).map((s) => s.text.slice(0, 12)); x.atStop = (await segs()).length; await recognize(600000, "続きから文字起こし"); }
+    await saved(); const d = readDoc(doc); x.n = d.segs.length; x.miss = miss(d); x.gap = +Math.max(0, ...d.segs.map((s, k) => (k ? s.start - d.segs[k - 1].end : 0))).toFixed(2); x.lap = d.segs.some((s, k) => k && s.start < d.segs[k - 1].end - 0.001); x.end = d.segs.at(-1).end;
+  }
+  r.notices = await notices(); check({ "途中で止めた回が 8 回以上": r.runs.filter((x) => x.running).length >= 8, "どの回も発話が抜けない": r.runs.every((x) => !x.miss.length), "3 秒を超える空きがない": r.runs.every((x) => x.gap < 3), "二重にならない": r.runs.every((x) => !x.lap) });
+});
 await finish();
