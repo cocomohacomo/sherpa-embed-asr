@@ -82,12 +82,13 @@ void TranscriptNative::AddFinal(TranscriptSegmentNative seg) {
 }
 
 bool TranscriptNative::ReplaceText(double start, double end, const std::string& original,
-                                   const std::string& text) {
+                                   const std::string& text, int32_t channel) {
   const std::string t = Trim(text), o = Trim(original);
   if (t.empty()) return false;
   std::lock_guard<std::mutex> lock(mu_);
   for (auto it = segments_.rbegin(); it != segments_.rend(); ++it) {
-    if (std::fabs(it->start - start) > 1e-6 || std::fabs(it->end - end) > 1e-6 || it->text != o) continue;
+    if (std::fabs(it->start - start) > 1e-6 || std::fabs(it->end - end) > 1e-6 || it->text != o ||
+        it->channel != channel) continue;
     if (it->chars.size() != PlainCount(t)) it->chars.clear();
     it->text = t;
     return true;
@@ -130,11 +131,11 @@ std::string TranscriptNative::SpeakerOf(const TranscriptSegmentNative& s) const 
   return best;
 }
 
-bool TranscriptNative::SetNormalized(double start, double end, const std::string& text) {
+bool TranscriptNative::SetNormalized(double start, double end, const std::string& text, int32_t channel) {
   const std::string t = Trim(text);
   std::lock_guard<std::mutex> lock(mu_);
   for (auto it = segments_.rbegin(); it != segments_.rend(); ++it) {
-    if (std::fabs(it->start - start) > 1e-6 || std::fabs(it->end - end) > 1e-6) continue;
+    if (std::fabs(it->start - start) > 1e-6 || std::fabs(it->end - end) > 1e-6 || it->channel != channel) continue;
     it->normalized = t;
     it->has_normalized = true;
     return true;

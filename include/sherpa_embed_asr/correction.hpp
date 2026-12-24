@@ -130,7 +130,8 @@ struct CorrectionJob {
    * first (final_postprocess=false), and a NORMALIZED event always follows */
   bool postprocess = false;
   double t0_unix = 0.0, t1_unix = 0.0;
-  double session_t0 = 0.0, session_t1 = 0.0; /* transcript key */
+  double session_t0 = 0.0, session_t1 = 0.0; /* transcript key, with the channel */
+  int32_t channel = 0;           /* the final's input channel */
   /* backlog: the correction stage is skipped (audio / tokens freed), 正文化 still runs */
   bool degraded = false;
   std::string asr_text;          /* the ASR's own text (the NORMALIZED original) */
@@ -145,6 +146,7 @@ struct CorrectionResult {
   double prob = 0.0;
   std::string options_json;
   double t0_unix = 0.0, t1_unix = 0.0, session_t0 = 0.0, session_t1 = 0.0;
+  int32_t channel = 0; /* the final's input channel */
   bool normalized = false; /* 正文化 of the final (ASR_EVENT_NORMALIZED), not a correction */
   bool update = false;     /* a second NORMALIZED of a final: its 正文 after an applied correction */
 };
@@ -262,6 +264,7 @@ class CorrectionRuntime {
   struct FinalMeta {
     double t0_unix, t1_unix, session_t0, session_t1;
     int64_t llm_id;
+    int32_t channel;
   };
   std::map<int64_t, FinalMeta> homo_meta_;
   std::atomic<bool> clear_window_{false};

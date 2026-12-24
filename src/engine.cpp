@@ -242,8 +242,8 @@ bool Engine::LoadLanguages(std::string* warn) {
 bool Engine::WantTokens() const { return impl_->opt.llm_context || impl_->opt.correction_suggest; }
 
 void Engine::EmitCorrection(const CorrectionResult& r) {
-  if (r.normalized) transcript_.SetNormalized(r.session_t0, r.session_t1, r.text);
-  else if (r.applied) transcript_.ReplaceText(r.session_t0, r.session_t1, r.original, r.text);
+  if (r.normalized) transcript_.SetNormalized(r.session_t0, r.session_t1, r.text, r.channel);
+  else if (r.applied) transcript_.ReplaceText(r.session_t0, r.session_t1, r.original, r.text, r.channel);
   sink_.Batch([&](const EventSink::Deliver& deliver) {
     AsrEvent ev{};
     ev.type = r.normalized ? ASR_EVENT_NORMALIZED : ASR_EVENT_CORRECTION;
@@ -252,6 +252,7 @@ void Engine::EmitCorrection(const CorrectionResult& r) {
     ev.turn_index = static_cast<int32_t>(r.id);
     ev.t0_unix = r.t0_unix;
     ev.t1_unix = r.t1_unix;
+    ev.channel = r.channel;
     ev.correction_applied = r.applied ? 1 : 0;
     ev.correction_prob = r.prob;
     ev.correction_options = r.options_json.empty() ? nullptr : r.options_json.c_str();
@@ -863,6 +864,13 @@ bool Engine::ExportTranscript(const std::string& fmt, std::string* out) const {
   return transcript_.Export(fmt, out);
 }
 
+int32_t Engine::InputModeError(const std::string& mode) const {
+  if (mode != "mix" && mode != "separate" && mode != "array" && mode != "auto") return ASR_ERR_INVALID_ARGUMENT;
+  /* the open stream's channels are set up (or held, auto) for its mode */
+  const bool open = stream_open_ || impl_->separate || !impl_->auto_buf.empty();
+  return open && mode != impl_->opt.input_mode ? ASR_ERR_BUSY : ASR_OK;
+}
+
 bool Engine::SetRuntimeOptions(const char* options) {
   if (!impl_) return false;
   const std::string text = options ? options : "";
@@ -880,8 +888,18 @@ bool Engine::SetRuntimeOptions(const char* options) {
       SetLastError("set_options: '" + key + "' cannot change at run time", ASR_ERR_UNSUPPORTED);
       return false;
     }
+    if (key == "input_mode") {
+      const std::string mode = TrimAscii(item.substr(item.find('=') + 1));
+      if (const int32_t code = InputModeError(mode)) {
+        SetLastError(code == ASR_ERR_BUSY ? "set_options: input_mode changes between streams; flush or reset first"
+                                          : "set_options: input_mode is mix, separate, array or auto, not '" + mode + "'",
+                     code);
+        return false;
+      }
+    }
   }
   std::string unknown;
+  std::lock_guard<std::mutex> lock(impl_->audio_stats_mu); /* input_mode is read by LlmSessionJson */
   ParseOptions(text.c_str(), &impl_->opt, &unknown);
   return true;
 }
@@ -915,9 +933,10 @@ std::string Engine::LlmSessionJson() const {
     correction = correction_->CorrectionOn();
   }
   int32_t channels = 1;
-  std::string mode;
+  std::string mode, configured;
   {
     std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
+    configured = impl_->opt.input_mode;
     channels = impl_->input_channels;
     mode = impl_->input_mode_used ? impl_->input_mode_used : "";
   }
@@ -925,7 +944,7 @@ std::string Engine::LlmSessionJson() const {
                       ",\"session_terms\":" + list(session_terms) + ",\"speakers\":" + SpeakersJson() +
                       ",\"input\":{\"channels\":" + std::to_string(channels) + ",\"mode\":" +
                       (mode.empty() ? std::string("null") : JsonQuote(mode)) + ",\"configured\":" +
-                      JsonQuote(impl_->opt.input_mode) + "}" + ",\"text_processing\":{\"seibunka\":" +
+                      JsonQuote(configured) + "}" + ",\"text_processing\":{\"seibunka\":" +
                       (seibunka ? "true" : "false") + ",\"correction\":" + (correction ? "true" : "false") +
                       ",\"punctuation\":" +
                       JsonQuote(impl_->opt.punctuation == 2 ? "model" : (impl_->opt.punctuation == 1 ? "rule" : "off")) +

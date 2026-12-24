@@ -194,6 +194,7 @@ std::vector<CorrectionResult> CorrectionRuntime::ChooseHomophone(int64_t choice_
     r.t1_unix = m->second.t1_unix;
     r.session_t0 = m->second.session_t0;
     r.session_t1 = m->second.session_t1;
+    r.channel = m->second.channel;
     r.options_json = std::string("{\"applied\":[],\"suggestions\":[],\"by\":\"") + (u.by_user ? "user" : "auto") +
                      "\",\"choices\":" + HomophoneSession::Json(homo_.PendingOf(u.final_id)) + "}";
     out.push_back(std::move(r));
@@ -475,6 +476,7 @@ CorrectionResult CorrectionRuntime::Normalize(const CorrectionJob& job, const st
   r.t1_unix = job.t1_unix;
   r.session_t0 = job.session_t0;
   r.session_t1 = job.session_t1;
+  r.channel = job.channel;
   r.options_json = SeibunkaEditsJson(s);
   if (homo_on_) {
     /* the session's evidence decides what it can; the rest is pending
@@ -482,7 +484,7 @@ CorrectionResult CorrectionRuntime::Normalize(const CorrectionJob& job, const st
     std::lock_guard<std::mutex> hl(homo_mu_);
     if (update) homo_.Forget(job.id);
     r.text = homo_.AddFinal(job.id, s);
-    homo_meta_[job.id] = FinalMeta{job.t0_unix, job.t1_unix, job.session_t0, job.session_t1, job.llm_id};
+    homo_meta_[job.id] = FinalMeta{job.t0_unix, job.t1_unix, job.session_t0, job.session_t1, job.llm_id, job.channel};
     if (homo_meta_.size() > 4096) homo_meta_.erase(homo_meta_.begin());
     r.options_json.pop_back();
     r.options_json += ",\"choices\":" + HomophoneSession::Json(homo_.PendingOf(job.id)) + "}";
@@ -511,6 +513,7 @@ std::vector<CorrectionResult> CorrectionRuntime::Process(CorrectionJob& job) {
     r.t1_unix = job.t1_unix;
     r.session_t0 = job.session_t0;
     r.session_t1 = job.session_t1;
+    r.channel = job.channel;
     r.options_json = "{}";
     out.push_back(std::move(r));
   }
@@ -538,6 +541,7 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessLater(CorrectionJob& job
       r.t1_unix = job.t1_unix;
       r.session_t0 = job.session_t0;
       r.session_t1 = job.session_t1;
+      r.channel = job.channel;
       r.options_json = "{}";
       out.push_back(std::move(r));
     }
@@ -660,6 +664,7 @@ std::vector<CorrectionResult> CorrectionRuntime::ProcessCorrection(const Correct
     r.t1_unix = job.t1_unix;
     r.session_t0 = job.session_t0;
     r.session_t1 = job.session_t1;
+    r.channel = job.channel;
     return r;
   };
   auto text_of = [&](const std::u32string& raw) {

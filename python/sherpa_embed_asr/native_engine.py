@@ -517,6 +517,12 @@ class NativeStreamingAsr:
             self._check(rc, "push_pcm_channels", sync=self._stats_due())
         return None
 
+    def set_input_mode(self, mode: str) -> None:
+        """Change input_mode (mix / separate / array / auto) without a new engine.
+        Between streams only: after flush() or reset()."""
+        self._check(self._lib.asr_engine_set_options(self._handle, f"input_mode={mode}".encode("utf-8")),
+                    "set_input_mode")
+
     def input_status(self) -> dict:
         """Multichannel input: channels, the mode in use ("" while input_mode=auto
         is still listening) and what auto decided on (level gap dB, coherence)."""
@@ -1053,7 +1059,7 @@ class NativeStreamingAsr:
             self._emit({"type": "correction", "id": int(e.turn_index), "text": _s(e.text),
                         "original": _s(e.raw_text), "applied": bool(e.correction_applied),
                         "prob": float(e.correction_prob), "options": json.loads(opts) if opts else [],
-                        "t0_unix": e.t0_unix, "t1_unix": e.t1_unix})
+                        "t0_unix": e.t0_unix, "t1_unix": e.t1_unix, "channel": int(e.channel)})
         elif kind == "normalized":
             # 正文化 of a final (C++ only, docs/SEIBUNKA.md)
             edits = _s(e.correction_options)
@@ -1061,7 +1067,7 @@ class NativeStreamingAsr:
                         "original": _s(e.raw_text), "edits": json.loads(edits) if edits else {},
                         # homophone choices of this final: [原価/喧嘩/other] (docs/HOMOPHONE.md)
                         "choices": (json.loads(edits) if edits else {}).get("choices", []),
-                        "t0_unix": e.t0_unix, "t1_unix": e.t1_unix})
+                        "t0_unix": e.t0_unix, "t1_unix": e.t1_unix, "channel": int(e.channel)})
         elif kind == "llm_context":
             rec = json.loads(_s(e.text))
             if rec.get("type") == "llm_update":  # schema /2: a later change to an earlier final

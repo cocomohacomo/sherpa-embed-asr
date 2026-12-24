@@ -1402,6 +1402,20 @@ static void TestTranscriptFinalRecordIsolation() {
   std::string before;
   CHECK(t.EditText(2.0, 3.0, "edited1", &before) && before == "raw1");
   CHECK(!t.SetNormalized(8.0, 9.0, "orphan"));
+
+  /* two channels' finals of the same times: the text goes to its own */
+  TranscriptNative two;
+  a.channel = 0;
+  two.AddFinal(a);
+  a.channel = 1; a.text = "other";
+  two.AddFinal(a);
+  CHECK(two.SetNormalized(0.0, 1.0, "first.", 0));
+  CHECK(two.SetNormalized(0.0, 1.0, "second.", 1));
+  CHECK(!two.SetNormalized(0.0, 1.0, "none", 2));
+  CHECK(!two.ReplaceText(0.0, 1.0, "raw0", "x", 1));
+  std::string both;
+  CHECK(two.Export("json", &both));
+  CHECK(both.find("first.") != std::string::npos && both.find("second.") != std::string::npos);
   CHECK(!t.EditText(8.0, 9.0, "orphan", nullptr));
 
   TranscriptSegmentNative c;

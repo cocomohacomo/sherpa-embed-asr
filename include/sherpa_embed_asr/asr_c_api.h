@@ -54,7 +54,12 @@ typedef enum AsrEventType {
                               spk_id = corrected
                               id, other_spk_id = live id, turn_index = piece
                               index, speaker_count = pieces in this batch,
-                              text = "live" (periodic, Phase 19) or "final" */
+                              text = "live" (periodic, Phase 19) or "final".
+                              Every piece of the session each time; option
+                              relabel_changed_only=1: only those whose
+                              speaker or name changed since last sent (the
+                              index and count are then of the pieces sent;
+                              none changed = no event) */
   ASR_EVENT_LLM_CONTEXT = 10, /* option llm_context=1: right after each final,
                               text = llm_context JSON record (schema
                               sherpa-embed-asr.llm-context/2, docs/
@@ -186,8 +191,9 @@ typedef struct AsrEvent {
   double correction_prob;
   const char* correction_options; /* JSON [{"text":..,"prob":..}] or NULL */
   /* ---- Multichannel input (appended; docs/MULTICHANNEL_PLAN.md) -------
-   *  FINAL / SPEAKER / PARTIAL: the input channel (0 for single-channel
-   *  input and input_mode=mix). */
+   *  FINAL / SPEAKER / PARTIAL, and the final's for CORRECTION / NORMALIZED
+   *  (finals of two channels may have the same times): the input channel
+   *  (0 for single-channel input and input_mode=mix). */
   int32_t channel;
   /* ---- Language profiles (appended; docs/MULTILINGUAL.md) -------------
    *  FINAL: the language whose model decoded it (option `language` for the
@@ -257,6 +263,7 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   similarity_threshold=0.45 sticky_similarity=0.3 change_threshold=0.35
  *   sticky_max_sec=2
  *   asr_unit=segment|piece  relabel_on_flush=1  relabel_threshold=0.55
+ *   relabel_changed_only=0
  *   relabel_micro_threshold=0.75  relabel_min_cluster_sec=15
  *   warmup_similarity=0.5 live_raw_join=0.7 relabel_raw_merge=0.8 relabel_new_similarity=0.5
  *   live_relabel_sec=30 (0 = off)
@@ -430,11 +437,15 @@ ASR_API int asr_engine_reset_diarization(AsrEngine* engine);
 /** Reset VAD/ASR buffers; keeps loaded models (waits for queued finals). */
 ASR_API int asr_engine_reset(AsrEngine* engine);
 
-/** Change options of a created engine ("k=v;..."). Only the partial
- *  cadence may change at run time: emit_partials, partial_interval_sec,
+/** Change options of a created engine ("k=v;..."). At run time only
+ *  the partial cadence may change: emit_partials, partial_interval_sec,
  *  partial_clock, partial_max_duty, partial_growth (e.g. partials off for live capture,
- *  on for files). Any other key: -1, nothing changes, last_error says
- *  which. 0 on success. */
+ *  on for files), and between streams input_mode (mix | separate | array | auto;
+ *  e.g. the mode auto found, for a short part decoded again). With a stream
+ *  open (before flush / reset) another input_mode is -1, ASR_ERR_BUSY. Call it
+ *  on the thread that pushes. After separate the speakers stay the channels'
+ *  until asr_engine_reset_diarization.
+ *  Any other key: -1, nothing changes, last_error says which. 0 on success. */
 ASR_API int asr_engine_set_options(AsrEngine* engine, const char* options);
 
 ASR_API const char* asr_engine_last_error(const AsrEngine* engine);
