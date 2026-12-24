@@ -70,17 +70,35 @@ bool Engine::SpeakersByVoice() const {
 
 bool Engine::ChannelSpeakerJob() const { return job_.channel >= 0 && !SpeakersByVoice(); }
 
-void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch) {
-  EmitRelabel(segs, final_batch ? "final" : "live");
+int32_t Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch) {
+  return EmitRelabel(segs, final_batch ? "final" : "live");
 }
 
-void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, const char* kind) {
-  if (segs.empty()) return;
+int32_t Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, const char* kind) {
+  if (segs.empty()) return 0;
   EmitLlmSpeakerUpdates(segs, kind);
   transcript_.SetRelabel(segs);
   std::vector<std::string> names(segs.size());
   for (size_t i = 0; i < segs.size(); ++i) names[i] = SpeakerDisplayName(segs[i].to);
+  std::vector<size_t> send; /* the pieces to send, in batch order */
+  send.reserve(segs.size());
+  const bool by_user = std::string(kind) == "user";
   for (size_t i = 0; i < segs.size(); ++i) {
+    if (impl_->opt.relabel_changed_only) {
+      const auto [it, first] = impl_->relabel_told.try_emplace(SpeakerBook::PieceKey(segs[i].t0, segs[i].t1),
+                                                               segs[i].to, names[i]);
+      /* first: the host has the live id from the final; whether it has the
+       * name is not known, so a named piece goes out, and the user's own edit
+       * in any case (it may have cleared a name) */
+      const bool changed = first ? by_user || !names[i].empty() || segs[i].to != segs[i].from
+                                 : it->second.first != segs[i].to || it->second.second != names[i];
+      if (!changed) continue;
+      it->second = {segs[i].to, names[i]};
+    }
+    send.push_back(i);
+  }
+  for (size_t k = 0; k < send.size(); ++k) {
+    const size_t i = send[k];
     AsrEvent ev{};
     ev.type = ASR_EVENT_RELABEL;
     /* pieces are in session time: StampUnix puts them back on the session
@@ -91,16 +109,16 @@ void Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, const char* ki
     ev.t1_sec = ev.speech_t1_sec = segs[i].t1 - off;
     ev.spk_id = segs[i].to.c_str();
     ev.other_spk_id = segs[i].from.c_str();
-    ev.turn_index = static_cast<int32_t>(i);
-    ev.speaker_count = static_cast<int32_t>(segs.size());
+    ev.turn_index = static_cast<int32_t>(k);
+    ev.speaker_count = static_cast<int32_t>(send.size());
     ev.provider_used = impl_->provider_used.c_str();
     ev.text = kind;
     if (!names[i].empty()) ev.speaker_name = names[i].c_str(); /* user-given display name */
     StampUnix(&ev, off);
     Emit(ev);
   }
+  return static_cast<int32_t>(send.size());
 }
-
 
 /* llm_context schema /2: a final's speaker changed (relabel live / final /
  * the user's correction) -> llm_update kind=speaker for its id */

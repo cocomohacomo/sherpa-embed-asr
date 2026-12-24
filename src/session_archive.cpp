@@ -193,6 +193,7 @@ bool Engine::ImportSession(const std::string& path_in, int32_t flags, const std:
   Drain();
   auto lock = WorkLock();
   if (spk && !diarizer_->LoadState(spk->data, &err)) return fail(err, ASR_ERR_FORMAT); /* changes nothing on failure */
+  impl_->relabel_told.clear(); /* the loaded pieces have not been sent */
   if (!spk && diarizer_ && tr) diarizer_->Reset(); /* the transcript's speakers are not these */
   if (tr) {
     transcript_.LoadBytes(tr->data, &err);

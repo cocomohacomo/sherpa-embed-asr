@@ -36,6 +36,7 @@ struct TranscriptSegmentNative {
   bool overlapped = false;
   bool backchannel = false;
   double lost_head_sec = 0.0; /* the start the engine no longer held (JSON export only) */
+  int32_t channel = 0; /* input channel: two channels may have a final of the same times (not saved) */
 };
 
 class TranscriptNative {
@@ -50,13 +51,14 @@ class TranscriptNative {
   }
   /** An applied correction: the segment [start, end] whose text is @p original
    *  takes @p text (char times are dropped when the length changed). */
-  bool ReplaceText(double start, double end, const std::string& original, const std::string& text);
+  bool ReplaceText(double start, double end, const std::string& original, const std::string& text,
+                   int32_t channel = 0);
   /** The user's edit of the segment overlapping [start, end] most: it becomes
    *  the text and the 正文 (exports use it). *before = what it showed.
    *  false when no segment overlaps. */
   bool EditText(double start, double end, const std::string& text, std::string* before);
   /** The 正文 of the segment [start, end]: SRT / VTT / TXT use it, JSON keeps both. */
-  bool SetNormalized(double start, double end, const std::string& text);
+  bool SetNormalized(double start, double end, const std::string& text, int32_t channel = 0);
   std::string SpeakerOf(const TranscriptSegmentNative& s) const;
   /** fmt: json | srt | vtt | txt (text). false for an unknown format. */
   bool Export(const std::string& fmt, std::string* out) const;

@@ -31,6 +31,7 @@ bool Engine::ResetDiarization() {
   if (correction_) correction_->ClearSession();
   if (diarizer_) diarizer_->Reset();
   impl_->channel_speakers.Clear();
+  impl_->relabel_told.clear();
   impl_->merger.Clear();
   impl_->session_audio.Clear(true); /* the transcript's audio goes with it */
   /* continuous_time (B13): a new meeting, called between streams as
@@ -63,8 +64,7 @@ int32_t Engine::Relabel(int32_t num_speakers) {
   Drain(); /* python relabel_speakers: after the queued finals */
   auto lock = WorkLock();
   const std::vector<RelabelSegment> segs = diarizer_->Relabel(num_speakers);
-  EmitRelabel(segs, true);
-  return static_cast<int32_t>(segs.size());
+  return EmitRelabel(segs, true);
 }
 
 bool Engine::VoiceprintAvailable() const {
@@ -88,8 +88,7 @@ int32_t Engine::LabelSpeaker(double t0, double t1, const char* speaker_id,
     SetLastError(err, SpeakerErrCode(err));
     return -1;
   }
-  EmitRelabel(segs, false);
-  return static_cast<int32_t>(segs.size());
+  return EmitRelabel(segs, false);
 }
 
 int32_t Engine::RejectSpeaker(double t0, double t1, const char* speaker_id) {
@@ -106,8 +105,7 @@ int32_t Engine::RejectSpeaker(double t0, double t1, const char* speaker_id) {
     SetLastError(err, SpeakerErrCode(err));
     return -1;
   }
-  EmitRelabel(segs, false);
-  return static_cast<int32_t>(segs.size());
+  return EmitRelabel(segs, false);
 }
 
 int32_t Engine::UnlabelSpeaker(double t0, double t1) {
@@ -123,8 +121,7 @@ int32_t Engine::UnlabelSpeaker(double t0, double t1) {
     SetLastError(err, SpeakerErrCode(err));
     return -1;
   }
-  EmitRelabel(segs, false);
-  return static_cast<int32_t>(segs.size());
+  return EmitRelabel(segs, false);
 }
 
 int32_t Engine::MergeSpeakers(const char* from, const char* into) {
@@ -144,8 +141,7 @@ int32_t Engine::MergeSpeakers(const char* from, const char* into) {
     SetLastError(err.empty() ? "nothing to merge" : err, SpeakerErrCode(err));
     return -1;
   }
-  EmitRelabel(segs, "user");
-  return static_cast<int32_t>(segs.size());
+  return EmitRelabel(segs, "user");
 }
 
 int32_t Engine::MoveSegment(double t0, double t1, const char* speaker_id, std::string* new_id) {
@@ -166,8 +162,7 @@ int32_t Engine::MoveSegment(double t0, double t1, const char* speaker_id, std::s
     SetLastError(err.empty() ? "no piece at that time" : err, SpeakerErrCode(err));
     return -1;
   }
-  EmitRelabel(segs, "user");
-  return static_cast<int32_t>(segs.size());
+  return EmitRelabel(segs, "user");
 }
 
 std::string Engine::LabelRequestsJson(int32_t k, double min_sec) {
@@ -188,8 +183,7 @@ int32_t Engine::RenameSpeaker(const char* speaker_id, const char* display_name) 
     if (channel) {
       const auto segs = impl_->channel_speakers.Rename(speaker_id, display_name ? display_name : "");
       if (segs.empty()) return 0;
-      EmitRelabel(segs, "user");
-      return static_cast<int32_t>(segs.size());
+      return EmitRelabel(segs, "user");
     }
   }
   if (!diarizer_) {
@@ -205,8 +199,7 @@ int32_t Engine::RenameSpeaker(const char* speaker_id, const char* display_name) 
   diarizer_->RenameSpeaker(speaker_id, display_name ? display_name : "");
   /* hosts redraw from the relabel events, which now carry the name */
   const auto segs = diarizer_->HistoryRows(); /* unchanged ids, now with the name */
-  EmitRelabel(segs, "user");
-  return static_cast<int32_t>(segs.size());
+  return EmitRelabel(segs, "user");
 }
 
 std::string Engine::SpeakersJson() const {

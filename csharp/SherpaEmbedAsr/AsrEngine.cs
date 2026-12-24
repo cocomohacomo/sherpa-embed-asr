@@ -553,7 +553,8 @@ public sealed class AsrEngine : IDisposable
 
     /// <summary>Change the partial cadence at run time ("emit_partials=0;partial_interval_sec=0.3").
     /// Only emit_partials / partial_interval_sec / partial_clock / partial_max_duty /
-    /// partial_growth may change; any other key throws and nothing changes.</summary>
+    /// partial_growth may change, and between streams (after a flush or reset) input_mode;
+    /// any other key throws and nothing changes.</summary>
     public void SetOptions(string options)
     {
         ThrowIfDisposed();

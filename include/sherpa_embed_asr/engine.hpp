@@ -158,8 +158,10 @@ class Engine {
     return std::unique_lock<std::recursive_mutex>(work_mu_);
   }
   bool Reset();
-  /* asr_engine_set_options: run-time partial cadence only. */
+  /* asr_engine_set_options: the partial cadence; input_mode between streams. */
   bool SetRuntimeOptions(const char* options);
+  /** ASR_OK when input_mode may become @p mode now, else why not. */
+  int32_t InputModeError(const std::string& mode) const;
 
   void SetDiarizationSoftCap(int32_t max_prototypes);
   int32_t DiarizationSpeakerCount() const;
@@ -342,10 +344,10 @@ class Engine {
   bool InitCorrection(std::string* why);
 
   void Emit(const AsrEvent& event);
-  void EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch);
+  int32_t EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch); /* the events sent */
   /* kind: "live" (automatic, during the meeting), "final" (end of meeting),
    * "user" (the user's correction) */
-  void EmitRelabel(const std::vector<RelabelSegment>& segs, const char* kind);
+  int32_t EmitRelabel(const std::vector<RelabelSegment>& segs, const char* kind);
   std::string ev_rel_names_; /* speaker_name of relabel events (packed) */
   /* llm_context schema /2: finals by id (session span, unix start, speaker)
    * for the llm_update records that follow them */

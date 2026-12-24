@@ -276,10 +276,11 @@
 | 設定 `input.channel_min_share` | 保険: 確定の区間で本人の声の割合がこれ未満なら捨てる（既定 0.2。0.4 では本人の発言も落ちた） |
 | 設定 `input.channel_xtc` | 回り込みの除去（既定 true） |
 | 設定 `input.channel_speakers` | チャンネルの話者 id（カンマ区切り、既定 `ch_0`, `ch_1`, …） |
-| `AsrEvent` の末尾に `int32_t channel` | FINAL / SPEAKER / PARTIAL のチャンネル番号（1 チャンネル・mix では 0）。構造体の末尾に足すので、古いホストはそのまま動く |
+| `AsrEvent` の末尾に `int32_t channel` | FINAL / SPEAKER / PARTIAL と、その確定文の CORRECTION / NORMALIZED のチャンネル番号（1 チャンネル・mix では 0）。構造体の末尾に足すので、古いホストはそのまま動く |
 | Python `push_pcm_channels(array(frames, channels))`、C# `PushPcmInterleaved(frames, channels)` | イベントに `channel`、`speaker`（= チャンネルの話者 id） |
 
 - チャンネル数はストリームの最初の呼び出しで決まり、reset / flush まで変えられない。1 チャンネルの `push_pcm` と混ぜるのも reset が必要（エラーになる）。
+- `input_mode` はエンジンを作り直さずに `asr_engine_set_options("input_mode=separate")`（Python `set_input_mode`）で変えられる。ストリームの間（flush / reset の後）だけで、途中は `ASR_ERR_BUSY`。短い区間の再認識は話し声が約 1 秒に満たないと `auto` では mix になるので、前に決まったモード（統計の `input_mode_used`）を指定する。`separate` の後の話者の一覧は、`reset_diarization` までチャンネルのまま。
 - イベント・書き出し・確定文の修正・用語は今の API がそのまま使える。`separate` では話者分離は使わない（話者 = チャンネル）。
 - チャンネルの話者: `rename_speaker("ch_1", "佐藤")` で名前（確定・relabel イベントに出る）、`speakers_json` で一覧、TURN イベントはチャンネルをまたいで確定順にまとめる。`merge` / `move` はエラー（話者 = マイクなので）。
 - `input.channel_diarization=1`（話者分離 ON のとき）: チャンネルで重なりを分けたうえで、話者は声で決める（1 本のマイクを 2 人で使う場合）。
