@@ -285,6 +285,33 @@ std::vector<double> OnlineSpeakerClusterer::CentredSimilarities(const std::vecto
   return out;
 }
 
+std::pair<int, bool> OnlineSpeakerClusterer::NearestMatch(const std::vector<float>& sims,
+                                                          const std::vector<double>& centred) const {
+  int near = -1, join = -1;
+  for (size_t i = 0; i < sims.size(); ++i) {
+    if (near < 0 || sims[i] > sims[static_cast<size_t>(near)]) near = static_cast<int>(i);
+    /* live_center: join only when the raw AND the centred cosine pass */
+    if (sims[i] < opt_.similarity_threshold) continue;
+    if (!centred.empty() && centred[i] < opt_.live_center_threshold) continue;
+    const bool better = join < 0 || (centred.empty() ? sims[i] > sims[static_cast<size_t>(join)]
+                                                     : centred[i] > centred[static_cast<size_t>(join)]);
+    if (better) join = static_cast<int>(i);
+  }
+  return join >= 0 ? std::make_pair(join, true) : std::make_pair(near, false);
+}
+
+int OnlineSpeakerClusterer::StickyMatch(const std::vector<float>& sims, const std::vector<double>& centred,
+                                        double t0) const {
+  if (last_spk_.empty() || t0 - last_end_ > opt_.speaker_gap_seconds) return -1;
+  const int last = IndexOf(last_spk_);
+  if (last < 0) return -1;
+  const size_t li = static_cast<size_t>(last);
+  if (!AnyNonZero(prototypes_[li].centroid)) return last; /* a fail-open seed adopts its first voice */
+  if (sims[li] < std::min(opt_.sticky_similarity, opt_.similarity_threshold)) return -1;
+  if (!centred.empty() && centred[li] < std::min(opt_.live_center_sticky, opt_.live_center_threshold)) return -1;
+  return last;
+}
+
 int OnlineSpeakerClusterer::UnsettledMatch(const std::vector<float>& sims,
                                            const std::vector<double>& centred) const {
   if (opt_.unsettled_similarity <= 0.f) return -1;
@@ -503,47 +530,22 @@ std::string OnlineSpeakerClusterer::AssignEmbedding(const std::vector<float>& in
   if (dim_ && emb.size() != dim_) return GapOrNew(t0, t1);
   const double dur = std::max(0.0, t1 - t0);
   const std::vector<float> sims = Similarities(emb);
-  int best_i = -1;
-  float best_sim = -1.f;
-  for (size_t i = 0; i < sims.size(); ++i)
-    if (best_i < 0 || sims[i] > best_sim) {
-      best_i = static_cast<int>(i);
-      best_sim = sims[i];
-    }
-  /* live_center: join only when the raw AND the centred cosine pass */
   const std::vector<double> centred = CentredSimilarities(emb);
-  std::vector<bool> joinable(sims.size());
-  for (size_t i = 0; i < sims.size(); ++i)
-    joinable[i] = sims[i] >= opt_.similarity_threshold &&
-                  (centred.empty() || centred[i] >= opt_.live_center_threshold);
-  if (!centred.empty()) {
-    int bc = -1;
-    for (size_t i = 0; i < sims.size(); ++i)
-      if (joinable[i] && (bc < 0 || centred[i] > centred[static_cast<size_t>(bc)])) bc = static_cast<int>(i);
-    if (bc >= 0) best_i = bc;
-  }
-  (void)best_sim;
-  if (best_i >= 0 && joinable[static_cast<size_t>(best_i)]) return UpdateProto(best_i, emb, t1, dur);
-  const bool short_piece = best_i >= 0 && dur < opt_.min_new_speaker_sec;
-  if (short_piece) return TouchProto(best_i, t1); /* nearest, not sticky */
-  if (allow_sticky && dur < opt_.sticky_max_sec && !last_spk_.empty() &&
-      (t0 - last_end_) <= opt_.speaker_gap_seconds) {
-    const int li = IndexOf(last_spk_);
-    if (li >= 0) {
-      const float sticky = std::min(opt_.sticky_similarity, opt_.similarity_threshold);
-      const bool seed = !AnyNonZero(prototypes_[static_cast<size_t>(li)].centroid);
-      bool ok = sims[static_cast<size_t>(li)] >= sticky;
-      if (ok && !centred.empty())
-        ok = centred[static_cast<size_t>(li)] >= std::min(opt_.live_center_sticky, opt_.live_center_threshold);
-      if (seed || ok) return UpdateProto(li, emb, t1, dur);
-    }
+  /* the rules in order; the first that applies labels the piece (python _assign) */
+  const auto [near, joins] = NearestMatch(sims, centred);
+  if (joins) return UpdateProto(near, emb, t1, dur);
+  /* too short to trust: the nearest voice, not the one that just talked */
+  if (near >= 0 && dur < opt_.min_new_speaker_sec) return TouchProto(near, t1);
+  if (allow_sticky && dur < opt_.sticky_max_sec) {
+    const int last = StickyMatch(sims, centred, t0);
+    if (last >= 0) return UpdateProto(last, emb, t1, dur);
   }
   const int young = UnsettledMatch(sims, centred);
   if (young >= 0) return UpdateProto(young, emb, t1, dur);
-  /* python expected_speakers: past it, a further voice needs a longer piece */
-  if (opt_.expected_speakers > 0 && best_i >= 0 &&
+  /* expected_speakers: past it, a further voice needs a longer piece */
+  if (opt_.expected_speakers > 0 && near >= 0 &&
       static_cast<int32_t>(prototypes_.size()) >= opt_.expected_speakers && dur < opt_.extra_speaker_min_sec)
-    return TouchProto(best_i, t1);
+    return TouchProto(near, t1);
   return NewSpeaker(emb, t1, dur);
 }
 

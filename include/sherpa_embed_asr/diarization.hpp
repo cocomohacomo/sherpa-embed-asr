@@ -515,10 +515,14 @@ class OnlineSpeakerClusterer {
   std::vector<double> mu_sum_;
   double mu_w_ = 0.0;
   int32_t mu_n_ = 0;
-  /* cosines to the prototypes after removing the session mean; empty when
-   * live_center is off / not warmed up / dimension mismatch */
+  /** The voice a piece joins and true, else the nearest one (-1: none yet) and false. */
+  std::pair<int, bool> NearestMatch(const std::vector<float>& sims, const std::vector<double>& centred) const;
+  /** The last speaker's index when a short pause and a near voice continue it, or -1. */
+  int StickyMatch(const std::vector<float>& sims, const std::vector<double>& centred, double t0) const;
   /** python _unsettled_match: index of the nearest barely known speaker, or -1. */
   int UnsettledMatch(const std::vector<float>& sims, const std::vector<double>& centred) const;
+  /* cosines to the prototypes after removing the session mean; empty when
+   * live_center is off / not warmed up / dimension mismatch */
   std::vector<double> CentredSimilarities(const std::vector<float>& emb) const;
   std::unique_ptr<Extractor> extractor_;
   struct TrunkEmbedder;
