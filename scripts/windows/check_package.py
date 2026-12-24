@@ -67,9 +67,9 @@ def main() -> int:
     assert not {n for n in needs if n.startswith("mf")}, "Media Foundation must be delay-loaded (Windows N)"
     run([root / "bin/asr_bundle_check.exe"], env, win)
     run([sys.executable, "-c", ENGINE], {**env, "PATH": f"{root / 'bin'};{env['PATH']}"}, win)
-    if a.m4a:
-        run([sys.executable, "-c", DECODE, dll, a.m4a.resolve()], env, win)
     wav = root / "testdata/fixtures/ja_synth_5s.wav"
+    if a.m4a:
+        run([sys.executable, "-c", DECODE, dll, a.m4a.resolve(), wav], env, win)
     if a.flavor == "lib":
         out = run([root / "bin/asr_events_jsonl.exe", wav, "--options", "emit_partials=0"], env, win)
         finals = [e["text"] for e in map(json.loads, filter(None, out.splitlines())) if e.get("type") == "final"]
@@ -106,14 +106,28 @@ def main() -> int:
     return 0
 
 
+# the AAC file against the WAV it was made from: the length, and the loudness
+# in 50 ms steps (a wrong format read gave pieces of speech with silence between)
 DECODE = """
 import ctypes, sys
 L = ctypes.CDLL(sys.argv[1])
-x, n, ch, sr = ctypes.POINTER(ctypes.c_float)(), ctypes.c_int64(), ctypes.c_int32(), ctypes.c_int32()
-fmt, err = ctypes.create_string_buffer(16), ctypes.create_string_buffer(256)
-rc = L.asr_audio_decode_file(sys.argv[2].encode(), ctypes.byref(x), ctypes.byref(n), ctypes.byref(ch), ctypes.byref(sr), fmt, 16, err, 256)
-print("m4a:", rc, fmt.value, n.value, ch.value, sr.value, err.value)
-sys.exit(0 if rc == 0 and n.value > sr.value else 1)
+def decode(path):
+    x, n, ch, sr = ctypes.POINTER(ctypes.c_float)(), ctypes.c_int64(), ctypes.c_int32(), ctypes.c_int32()
+    fmt, err = ctypes.create_string_buffer(16), ctypes.create_string_buffer(256)
+    rc = L.asr_audio_decode_file(path.encode(), ctypes.byref(x), ctypes.byref(n), ctypes.byref(ch), ctypes.byref(sr), fmt, 16, err, 256)
+    print(path, rc, fmt.value, n.value, ch.value, sr.value, err.value)
+    if rc != 0:
+        sys.exit(1)
+    step = sr.value // 20 * ch.value
+    v = x[: n.value * ch.value]
+    return n.value / sr.value, [(sum(s * s for s in v[i : i + step]) / step) ** 0.5 for i in range(0, len(v) - step, step)]
+def corr(a, b):
+    k = min(len(a), len(b)); a, b = a[:k], b[:k]; ma, mb = sum(a) / k, sum(b) / k
+    return sum((p - ma) * (q - mb) for p, q in zip(a, b)) / (sum((p - ma) ** 2 for p in a) * sum((q - mb) ** 2 for q in b) + 1e-30) ** 0.5
+(ta, a), (tb, b) = decode(sys.argv[2]), decode(sys.argv[3])
+like = max(max(corr(a[d:], b), corr(a, b[d:])) for d in range(4))  # up to 150 ms of codec delay
+print("seconds", round(ta, 3), round(tb, 3), "alike", round(like, 3))
+sys.exit(0 if abs(ta - tb) < 0.2 and like > 0.9 else 1)
 """
 
 

@@ -841,6 +841,11 @@ class MfReader final : public Reader {
     channels = static_cast<int32_t>(ch);
     sample_rate = static_cast<int32_t>(rate);
     format = MfFormat(sub);
+    /* What the decoder said so far is a guess (16 kHz mono AAC: "32 kHz
+     * stereo", in case it is HE-AAC); the real format comes with the first
+     * audio. Read that much before the host is told. */
+    while (pending_.empty() && !eos_)
+      if (!Next(err)) return false;
     return true;
   }
   int64_t Read(float* buf, int64_t cap, std::string* err) override {
@@ -888,15 +893,18 @@ class MfReader final : public Reader {
     HRESULT hr = reader_->ReadSample(kAudio, 0, nullptr, &flags, &ts, &sample);
     if (FAILED(hr)) return Fail(err, "decoding failed" + Hr(hr), ASR_ERR_FORMAT);
     if (flags & MF_SOURCE_READERF_ERROR) return Fail(err, "decoding failed", ASR_ERR_FORMAT);
-    if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) { /* the host was told the format at open */
+    if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) { /* holds from this sample on */
       ComPtr<IMFMediaType> cur;
       UINT32 c = 0, rate = 0;
       if (FAILED(hr = reader_->GetCurrentMediaType(kAudio, &cur)) ||
           FAILED(hr = cur->GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &c)) ||
           FAILED(hr = cur->GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &rate)))
         return Fail(err, "cannot read the audio format" + Hr(hr), ASR_ERR_FORMAT);
-      if (static_cast<int32_t>(c) != channels || static_cast<int32_t>(rate) != sample_rate)
+      const bool same = static_cast<int32_t>(c) == channels && static_cast<int32_t>(rate) == sample_rate;
+      if (!same && timed_) /* the host was told the format */
         return Fail(err, "the audio format changes within the file (convert to WAV / FLAC)", ASR_ERR_UNSUPPORTED);
+      channels = static_cast<int32_t>(c);
+      sample_rate = static_cast<int32_t>(rate);
     }
     eos_ = (flags & MF_SOURCE_READERF_ENDOFSTREAM) != 0; /* the last sample can come with the end flag */
     if (!sample.p) return true; /* a stream tick / gap event carries no audio */
@@ -904,6 +912,7 @@ class MfReader final : public Reader {
     ComPtr<IMFMediaBuffer> mb;
     hr = sample->ConvertToContiguousBuffer(&mb);
     if (FAILED(hr)) return Fail(err, "cannot read a decoded sample" + Hr(hr), ASR_ERR_FORMAT);
+    if (!CheckFormat(*this, err)) return false; /* sizes the frames below */
     MfLock lock;
     hr = lock.Lock(mb.p);
     if (FAILED(hr)) return Fail(err, "cannot lock a decoded sample" + Hr(hr), ASR_ERR_FORMAT);
