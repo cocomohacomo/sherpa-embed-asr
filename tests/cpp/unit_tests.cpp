@@ -1555,6 +1555,8 @@ static void TestPunctTidy() {
   /* a decimal point and a middle dot come back; the model's mark there gives way */
   in = PreparePunctInput("一．五センチ", {});
   CHECK(RestoreKeptMarks("一、五センチ", in.kept) == "一．五センチ");
+  in = PreparePunctInput("約3.5倍", {});
+  CHECK(ConvertNumerals(RestoreKeptMarks("約35倍。", in.kept)) == "約3.5倍。");
   in = PreparePunctInput("東京・府中市", {});
   CHECK(RestoreKeptMarks("東京府中市。", in.kept) == "東京・府中市。");
   CHECK(ConvertNumerals("厚さ一．五cm") == "厚さ1.5cm");

@@ -70,6 +70,8 @@ Python は `audio_io.AudioReader` / `iter_audio`）。PCM を全体で保持し�
 入力は共通の検査を通る（1〜64 チャンネル、1 kHz〜768 kHz）。途中で切れた・壊れたファイルは末尾で ASR_ERR_FORMAT
 （それまでのフレームは返る）。失敗と終端は保持され、以後の read は同じエラー／0 を返す。
 Ogg は最終ページの EOS・ファイル終端一致・granule 位置とのサンプル数一致を確かめる。
+つないだファイル（MP3 同士、Ogg Vorbis 同士）は最後まで読む。途中でサンプルレートが変わるものは `ASR_ERR_UNSUPPORTED`
+（MP3 のチャンネル数の変化は先頭に合わせる）。data の長さが 0 のまま残った WAV（録音ソフトの異常終了）はファイルの終わりまで読む。
 
 ### 音声の完全性（Audio integrity）
 

@@ -3660,6 +3660,10 @@ static int start_decoder(vorb *f)
    f->vendor[len] = (char)'\0';
    //user comments
    f->comment_list_length = get32_packet(f);
+   if (f->comment_list_length < 0 || f->comment_list_length > 0x7ffffff0 / (int) sizeof(char*)) { // sherpa-embed-asr: the list's size does not fit an int (see README)
+      f->comment_list_length = 0;
+      return error(f, VORBIS_invalid_setup);
+   }
    f->comment_list = NULL;
    if (f->comment_list_length > 0)
    {
@@ -4212,7 +4216,7 @@ static void vorbis_deinit(stb_vorbis *p)
    int i,j;
 
    setup_free(p, p->vendor);
-   for (i=0; i < p->comment_list_length; ++i) {
+   for (i=0; p->comment_list && i < p->comment_list_length; ++i) { // sherpa-embed-asr: the list may have failed to allocate (see README)
       setup_free(p, p->comment_list[i]);
    }
    setup_free(p, p->comment_list);

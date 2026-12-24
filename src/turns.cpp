@@ -136,7 +136,11 @@ void PunctModelNative::Probs(const std::u32string& left, const std::u32string& r
 bool PunctModelNative::LoadNn(const std::string& path, std::string* error) {
   if (!loglinear_.Loaded() || loglinear_.IsGru()) return false;
   LogLinearPunct nn;
-  if (!nn.Load(path, error) || !nn.IsGru()) return false;
+  if (!nn.Load(path, error)) return false;
+  if (!nn.IsGru()) {
+    if (error) *error = "not a BiGRU punctuation model: " + path;
+    return false;
+  }
   nn_ = std::move(nn);
   nn_.ApplyGruParams(&loglinear_params); /* thresholds tuned for the ensemble */
   loglinear_params.period_min_logodds = -3.0; /* a pause alone does not end a sentence after は */
