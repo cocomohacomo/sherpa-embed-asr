@@ -99,6 +99,8 @@ def one(job: tuple[str, str, Path]) -> tuple[str, str, list[int], float, float]:
     p = subprocess.run([str(tool()), str(wav), "--options", f"root={REPO};config={REPO / 'configs/asr_diarization.json'};emit_partials=0;{options}"],
                        capture_output=True, text=True, encoding="utf-8", check=True)
     wall = time.time() - t
+    if "unknown options ignored" in p.stderr + p.stdout:  # the variant would silently be the default
+        raise SystemExit(f"{variant}: {next(x for x in (p.stderr + p.stdout).splitlines() if 'unknown options' in x)}")
     ev = [json.loads(x) for x in p.stdout.splitlines() if x.startswith("{")]
     hyp = "".join(e.get("text") or "" for e in ev if e["type"] == "final")
     ref = "".join(x["text"] for x in json.loads(wav.with_suffix(".json").read_text(encoding="utf-8")))

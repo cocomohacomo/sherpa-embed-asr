@@ -3,6 +3,11 @@ name: model-compare
 # and the whole engine for the models it can load by model_dir. docs/MODELS.md
 on:
   workflow_dispatch:
+    inputs:
+      recognizers:
+        description: "also compare the recognizers alone (about 25 minutes)"
+        type: boolean
+        default: true
   push:
     paths:
       - ".github/workflows/model-compare.yml"
@@ -45,8 +50,7 @@ jobs:
       - name: Candidate models
         run: |
           mkdir -p .cache/cand/kanaria && cd .cache/cand
-          for n in sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8 sherpa-onnx-nemo-haas-ja-v1.0-int8 \
-                   sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09; do
+          for n in sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8 sherpa-onnx-nemo-haas-ja-v1.0-int8; do
             curl -fsSL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$n.tar.bz2" | tar xj
           done
           for f in encoder.q8.onnx decoder.onnx joiner.onnx tokens.txt; do
@@ -84,28 +88,36 @@ jobs:
           python scripts/eval_asr_sets.py make --out .cache/eval/asr --source "${{ matrix.source }}=$M"
 
       - name: Recognizers alone
+        if: inputs.recognizers
         run: |
           C=.cache/cand
           .cache/cmp/bin/python scripts/compare_asr_models.py --in .cache/eval/asr --report compare.json \
             --model current=transducer:models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01 \
             --model kanaria=transducer:$C/kanaria \
             --model parakeet=ctc:$C/sherpa-onnx-nemo-parakeet-tdt_ctc-0.6b-ja-35000-int8 \
-            --model haas1.0=nemo:$C/sherpa-onnx-nemo-haas-ja-v1.0-int8 \
-            --model sense=sense:$C/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09
+            --model haas1.0=nemo:$C/sherpa-onnx-nemo-haas-ja-v1.0-int8
 
       - name: Whole engine
         if: always()
         run: |
-          K="$PWD/.cache/cand/kanaria"
+          # model_dir is a field of the settings file, not an --options key
+          python - <<'EOF'
+          import json, os
+          d = json.load(open("configs/asr_diarization.json"))
+          d["asr"] = {"model_dir": os.path.abspath(".cache/cand/kanaria")}
+          json.dump(d, open(".cache/kanaria.json", "w"))
+          EOF
+          K="config=$PWD/.cache/kanaria.json"
           W=$(ls .cache/eval/asr/*/*.wav | head -1)
-          for o in "" "model_dir=$K;"; do
+          for o in "" "$K;"; do
             echo "== options: $o"
-            /usr/bin/time -v build/asr_events_jsonl "$W" --options "root=$PWD;config=$PWD/configs/asr_diarization.json;emit_partials=0;debug=1;$o" \
-              2>err.txt | grep '"final"' | head -3 | cut -c1-300
-            grep -i "asr:\|not found\|Maximum resident\|Elapsed" err.txt || true
+            /usr/bin/time -v build/asr_events_jsonl "$W" --options "root=$PWD;config=$PWD/configs/asr_diarization.json;emit_partials=1;$o" \
+              >out.txt 2>err.txt
+            grep '"final"' out.txt | head -3 | cut -c1-300
+            grep -hi "asr_model_file\|unknown\|rtf=\|Maximum resident\|Elapsed" out.txt err.txt | cut -c1-300
           done
-          python scripts/eval_asr_sets.py run --in .cache/eval/asr --jobs 1 --report engine.json \
-            --variants "current=;kanaria=model_dir=$K;kanaria_ln1=model_dir=$K,asr_length_norm=1"
+          python scripts/eval_asr_sets.py run --in .cache/eval/asr --jobs 2 --report engine.json \
+            --variants "current=;kanaria=$K;kanaria_ln1=$K,asr_length_norm=1;kanaria_greedy=$K,asr_beam_search=0"
 
       - uses: actions/upload-artifact@v4
         if: always()
