@@ -8,6 +8,7 @@ import json
 import os
 import stat
 import sys
+import threading
 import time
 import wave
 from pathlib import Path
@@ -153,6 +154,80 @@ def test_finished_file_is_saved_and_opens_after_a_restart(tmp_path: Path) -> Non
         host.close()
 
 
+class _SlowStore(SessionStore):
+    """``create`` waits for ``go`` (a slow disk / a long recording to seal)."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.saving, self.go = threading.Event(), threading.Event()
+
+    def create(self, *args, **kw) -> str:
+        self.saving.set()
+        assert self.go.wait(10)
+        return super().create(*args, **kw)
+
+
+def _until(condition) -> None:  # noqa: ANN001
+    deadline = time.monotonic() + 10
+    while not condition():
+        assert time.monotonic() < deadline, "timeout"
+        time.sleep(0.01)
+
+
+def test_file_is_done_only_when_it_is_saved(tmp_path: Path) -> None:
+    """"done" came before the save: the list was still empty, a correction made
+    in between was not saved, and a run started in between took over the saved one."""
+    from sherpa_embed_asr.audio_io import write_wav
+    from whisper_diarization_suite.types import TranscriptSegment
+
+    store = _SlowStore(tmp_path / "sessions")
+    host = EngineHost(pipeline_factory=_Pipe, system_info=dict, sessions=store)
+    try:
+        host.load("CPU")
+        _until(lambda: host.state()["engine"]["ready"])
+        src = tmp_path / "upload.wav"
+        write_wav(src, np.zeros(32000, np.float32), 16000)
+        host.start_file(src, "会議A.wav")
+        assert store.saving.wait(10)
+        st = host.state()["file"]
+        assert st["state"] == "running" and "result" not in st
+        assert [s["text"] for s in st["segments"]] == ["あ"]  # the text itself is already there
+        with pytest.raises(BusyError):
+            host.start_file(tmp_path / "next.wav", "会議B.wav")
+        # a correction while it is being saved
+        host._pipeline.file_segments = lambda: [TranscriptSegment(start=0.5, end=1.0, text="ああ", speaker=None)]
+        with host._lock:
+            host._refresh_file_from_pipeline(host._pipeline)
+        store.go.set()
+        _until(lambda: host.state()["file"]["state"] == "done")
+        sid = host.state()["file"]["result"]["session_id"]
+        assert [x["id"] for x in host.sessions()["sessions"]] == [sid]
+        host.flush_sessions()
+        assert store.load(sid)["segments"][0]["text"] == "ああ"
+    finally:
+        store.go.set()
+        host.close()
+
+
+def test_live_is_done_only_when_it_is_saved(tmp_path: Path) -> None:
+    from tests.test_benchmark import _FakeStream, _host, _ready, _wait
+
+    store = _SlowStore(tmp_path / "sessions")
+    host = _ready(_host(live_stream_factory=lambda device: _FakeStream(seconds=3.0), sessions=store))
+    try:
+        host.start_live()
+        _wait(lambda: host.live_state(0, 0).get("segments"))
+        host.stop_live()
+        assert store.saving.wait(20)
+        assert host.live_state(0, 0)["state"] == "stopping"
+        store.go.set()
+        _wait(lambda: host.live_state(0, 0)["state"] in ("done", "failed"))
+        assert len(host.sessions()["sessions"]) == 1
+    finally:
+        store.go.set()
+        host.close()
+
+
 def test_speaker_changes_on_a_reopened_transcript(tmp_path: Path) -> None:
     store = SessionStore(tmp_path / "sessions")
     sid = store.create("live", "リアルタイム", [_seg(0, 1, "一"), _seg(1, 2, "二", "spk_1"), _seg(2, 3, "三")], None)
@@ -195,7 +270,7 @@ def test_live_run_is_saved_with_its_recording(tmp_path: Path) -> None:
         _wait(lambda: host.live_state(0, 0).get("segments"))
         host.stop_live()
         _wait(lambda: host.live_state(0, 0)["state"] in ("done", "failed"))
-        rows = _wait(lambda: host.sessions()["sessions"])
+        rows = host.sessions()["sessions"]  # there as soon as it is done
         assert rows[0]["kind"] == "live" and rows[0]["lines"] >= 1 and rows[0]["audio"]
         assert rows[0]["audio_seconds"] > 1.0
     finally:

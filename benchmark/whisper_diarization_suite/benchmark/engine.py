@@ -935,7 +935,6 @@ class EngineHost:
                 path.unlink(missing_ok=True)
         stats = pipeline.stats
         with self._lock:
-            job.state = "done"
             job.partial_text = ""
             job.partials = []
             job.partial_t0 = None
@@ -961,38 +960,41 @@ class EngineHost:
             }
             _attach_identification(job.run, result.segments)
             job.run["latency"] = latency_summary(result.segments)
-            self._add_run(job.run)
+            rows = [dict(row) for row in job.run["segments"]]
             audio = self._playback.get("file")
-        self._session_new("file", job.name, job, audio)
+        # Saved before the job is "done": until then no other run or saved
+        # transcript can take its place, so the save belongs to this result.
+        sid = self._session_create("file", job.name, rows, audio)
+        with self._lock:
+            job.state = "done"
+            self._add_run(job.run)
+            self._session_ids["file"] = sid
+            if sid is not None:
+                job.run["session_id"] = sid
+            if job.run["segments"] != rows:  # corrected while it was being saved
+                self._save_session_later("file")
 
     # --- 保存した文字起こし（sessions.py） --------------------------------------------
 
-    def _session_new(self, kind: str, name: str, owner: Any, audio: Path | None) -> None:
-        """Save a finished run (``owner``: the file job or the live run)."""
+    def _session_create(self, kind: str, name: str, rows: list[dict], audio: Path | None) -> str | None:
+        """Save a finished run (call without ``_lock``); its id, None when not saved."""
         store = self._sessions
-        if store is None:
-            return
-        segs = self._session_rows(kind, owner)
-        if not segs:
-            return
+        if store is None or not rows:
+            return None
         try:
-            sid = store.create(kind, name, segs, audio)
+            return store.create(kind, name, rows, audio)
         except Exception as exc:  # noqa: BLE001 - 保存できなくても結果は画面にある
             self._event("session_error", f"文字起こしを保存できませんでした: {exc}", "benchmark")
-            return
-        with self._lock:
-            self._session_ids[kind] = sid
-            if kind == "file" and getattr(owner, "run", None) is not None:
-                owner.run["session_id"] = sid
+            return None
 
-    def _session_rows(self, kind: str, owner: Any = None) -> list[dict]:
+    def _session_rows(self, kind: str) -> list[dict]:
         with self._lock:
             if kind == "file":
-                job = owner if owner is not None else self._file
+                job = self._file
                 if job is None or job.run is None:
                     return []
                 return [dict(r) for r in job.run.get("segments") or []]
-            live = owner if owner is not None else self._live
+            live = self._live
             if live is None:
                 return []
             return [seg.to_dict() for seg in live.segments]
@@ -1799,9 +1801,15 @@ class EngineHost:
             result = None
         stats = None if pipeline is None else pipeline.stats
         with self._lock:
+            rows = [segment.to_dict() for segment in live.segments]
+            audio = self._playback.get("live")
+        # saved before the run counts as stopped, as in _run_file
+        sid = self._session_create("live", "リアルタイム " + time.strftime("%Y-%m-%d %H:%M"), rows, audio)
+        with self._lock:
             if live.ended is None:
                 live.ended = time.monotonic()
             live.state, live.error = ("failed" if error else "done"), error
+            self._session_ids["live"] = sid
             heard = live.transcriber.heard_seconds
             compute_rtf = None if stats is None else round(stats.rtf, 3)
             dropped = 0.0 if pipeline is None else round(pipeline.dropped_audio_seconds, 2)
@@ -1835,11 +1843,8 @@ class EngineHost:
                 }
             )
             _attach_identification(self._runs[-1], live.segments)
-            audio = self._playback.get("live")
-        if live.segments:
-            self._session_new("live", "リアルタイム " + time.strftime("%Y-%m-%d %H:%M"), live, audio)
             # 正文 / corrections of the last finals come from the text worker
-            # after the stop: save them too
+            # after the stop: save them too (nothing when the run was not saved)
             self._save_session_later("live", delay=5.0)
 
     def live_state(self, since: int = 0, turn_since: int = 0) -> dict[str, Any]:
@@ -2143,6 +2148,7 @@ class EngineHost:
         # Live preview of committed finals + current partial (also useful mid-run).
         segs = list(job.segments)
         run = job.run
+        finished = run is not None and job.state != "running"  # a run being saved is not shown as the result yet
         if run is not None:
             seg_rows, turn_rows = list(run.get("segments") or []), list(run.get("turns") or [])
         else:
@@ -2168,15 +2174,15 @@ class EngineHost:
                 "segments": job.seg_rows.patch(int(have.get("segments") or 0) if mine else 0),
                 "turns": job.turn_rows.patch(int(have.get("turns") or 0) if mine else 0),
             }
-            if run is not None:
+            if finished:
                 data["result"] = {k: v for k, v in run.items() if k not in ("segments", "turns", "text")}
             return data
         # the whole transcript (pages and tools that do not send ``have``)
-        if run is not None:
+        if finished:
             data["result"] = run
         data["segments"] = [segment.to_dict() for segment in segs]
         data["text"] = "".join(s.text for s in segs) + (job.partial_text or "")
-        if run is None:
+        if not finished:
             data["turns"] = turn_rows
         return data
 
