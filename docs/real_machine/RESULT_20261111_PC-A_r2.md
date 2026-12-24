@@ -1,6 +1,6 @@
-# 実機テスト結果 2026-11-11 PC21T0075（r2）
+# 実機テスト結果 2026-11-11 PC-A（r2）
 - CPU / コア / RAM / OS: Intel(R) Core(TM) i5-10310U CPU @ 1.70GHz / 8 論理コア / 7.8 GB / Microsoft Windows 10 Enterprise LTSC
-- コミット: `8ba7c0a MSVC build fixes from the real-machine test (PC21T0075, VS 2022 / MSVC 19.43).`
+- コミット: `8ba7c0a MSVC build fixes from the real-machine test (PC-A, VS 2022 / MSVC 19.43).`
 - llama.cpp: なし（`$env:LLAMA_CPP_ROOT` 未設定 → LFM 関連はスキップ）
 - 備考: 前回（RESULT_20261110）のビルド失敗を受け、`build` を削除して cmake からやり直し。`SHERPA_ONNX_ROOT=D:/DX/sherpa-embed-asr/third_party/sherpa-onnx/install-openvino` を設定して構成（削除後は CMakeCache が無いため必須）。
 

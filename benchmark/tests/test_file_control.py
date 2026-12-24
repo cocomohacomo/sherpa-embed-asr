@@ -190,10 +190,9 @@ def test_real_cancel_then_next_file_starts_a_new_meeting(pipeline) -> None:  # n
     again, _ = _run(pipeline)
     # The main sentence again. Not the same cut: in a file run the partials (whose
     # sentence ends cut utterances) follow the wall clock and are skipped while
-    # finals wait, so a busy machine can write the clip's 5 characters as
-    # "何？" + "うん。今月。" or as "うん、今月。" (the short "何？" merged away).
+    # finals wait, so a busy machine can cut the clip elsewhere.
     text = "".join(s.text for s in again.segments)
-    assert "今月" in text and "今月" in "".join(s.text for s in first.segments), text
+    assert "定例会議" in text and "定例会議" in "".join(s.text for s in first.segments), text
     speakers = [s.speaker for s in again.segments if s.speaker]
     if speakers:
         assert speakers[0] == "spk_0"

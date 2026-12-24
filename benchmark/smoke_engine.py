@@ -6,7 +6,7 @@ transcribes a short fixture. Exit 0 = the engine loaded and produced text.
 
   python benchmark/smoke_engine.py [--root DIR] [--engine auto|native|python]
                                    [--config configs/asr_default.json]
-                                   [--wav testdata/fixtures/mic_clip_5s.wav]
+                                   [--wav testdata/fixtures/ja_synth_5s.wav]
                                    [--load-only]
 
 Used by scripts/windows/pack_distro.ps1 on the packed folder (embedded
@@ -34,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--root", type=Path, default=_ROOT)
     ap.add_argument("--engine", default=os.environ.get("ASR_ENGINE", "auto"))
     ap.add_argument("--config", default="configs/asr_default.json")
-    ap.add_argument("--wav", default="testdata/fixtures/mic_clip_5s.wav")
+    ap.add_argument("--wav", default="testdata/fixtures/ja_synth_5s.wav")
     ap.add_argument("--expect-seibunka", action="store_true",
                     help="fail unless the 正文化 stage is active and normalizes every final (native engine)")
     ap.add_argument("--expect-textcore", action="store_true",

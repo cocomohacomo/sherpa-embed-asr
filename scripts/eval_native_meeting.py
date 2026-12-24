@@ -177,7 +177,7 @@ def run_one(args) -> dict:
 
 def summarize(rows: list[dict]) -> dict:
     sec = sum(r["ref_sec"] for r in rows)
-    ch = sum(r["chars"] for r in rows)
+    ch = max(1, sum(r["chars"] for r in rows))  # sets without a transcript: DER only
     return {
         "files": len(rows),
         "der": sum(r["der"] * r["ref_sec"] for r in rows) / sec,

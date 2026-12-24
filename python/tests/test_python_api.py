@@ -100,7 +100,7 @@ class TranscriberTests(unittest.TestCase):
     def test_file_twice_same_times(self) -> None:
         a = self.asr.transcribe(WAV)
         b = self.asr.transcribe(str(WAV))
-        self.assertIn("研修のため", a.text)
+        self.assertIn("点検のため", a.text)
         self.assertEqual([(s.start, s.end, s.text) for s in a.segments], [(s.start, s.end, s.text) for s in b.segments])
         self.assertLess(a.segments[0].start, 1.0)
         self.assertAlmostEqual(a.duration, 12.0, places=1)
@@ -130,7 +130,7 @@ class TranscriberTests(unittest.TestCase):
         updates = [e for e in evs if e.kind == "update"]
         self.assertTrue(updates)
         self.assertTrue(all(e.segment is not None and e.segment < len(finals) for e in updates))
-        self.assertIn("研修のため", tr.text)
+        self.assertIn("点検のため", tr.text)
         self.assertEqual(len(tr.segments), len(finals))
         self.assertLess(tr.segments[0].start, 1.0)
         self.assertAlmostEqual(tr.duration, 12.0, places=1)
@@ -143,7 +143,7 @@ class TranscriberTests(unittest.TestCase):
         chunks = (self.pcm[i: i + 3200] for i in range(0, self.pcm.size, 3200))
         evs = list(self.asr.stream(chunks))
         self.assertEqual(evs[-1].kind, "end")
-        self.assertIn("研修のため", evs[-1].transcript.text)
+        self.assertIn("点検のため", evs[-1].transcript.text)
         self.assertTrue(any(e.kind == "final" for e in evs))
 
     def test_bad_input_does_not_begin_a_stream(self) -> None:
@@ -163,7 +163,7 @@ class TranscriberTests(unittest.TestCase):
         before = int(self.asr.stats().get("input_repaired", 0))
         tr = self.asr.transcribe(bad)
         self.assertGreater(int(self.asr.stats()["input_repaired"]), before)
-        self.assertIn("研修のため", tr.text)
+        self.assertIn("点検のため", tr.text)
         n = int(self.asr.stats()["input_repaired"])
         self.asr.transcribe(self.pcm * 32768)  # a wrong scale: clipped, no failure (text not guaranteed)
         self.assertGreater(int(self.asr.stats()["input_repaired"]), n)

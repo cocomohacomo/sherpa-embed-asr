@@ -74,7 +74,7 @@ bin/asr_bundle_check          # "bundle: OK" なら同梱物はそろってい�
 話者分離を試す: `set ASR_ENABLE_DIARIZATION=1` のうえ起動、または `python benchmark\asr_bench.py --web --diarization`。
 認識は CPU の ONNX Runtime だけです。OpenVINO は使いません。
 
-サンプル音声: `testdata\fixtures\mic_clip_5s.wav`。suite の CC BY-NC `samples/` は入れていません。
+サンプル音声: `testdata\fixtures\ja_synth_5s.wav`。suite の CC BY-NC `samples/` は入れていません。
 詳細は `benchmark/README.md`。
 
 ## C から使う
@@ -175,4 +175,4 @@ eng.transcript.save("meeting.srt")      # .json / .vtt / .txt も
 
 - **ライブラリのコード**: リポジトリのライセンスに従う
 - **同梱モデル・データ**: `licenses/` を参照
-- **句読点モデル**: `configs/punct_ja_conv.bin` は **CC BY-SA 4.0**。CC0 で構成したい場合は `punct_model=configs/punct_ja_cv.tsv` を指定する
+- **句読点モデル**: `configs/punct_ja_conv.bin`・`punct_ja_gru.bin`（既定で使う）は **CC BY-SA 4.0**。再配布するときは `licenses/punct_ja_conv.NOTICE.txt` を付ける。使わない場合は `punctuation=rule` にして 2 ファイルを外す

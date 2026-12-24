@@ -1,26 +1,29 @@
 # Fixtures
 
+No recording of a person: the speech is synthetic (Open JTalk).
+
 | File | Role |
 |------|------|
-| `sample_16k.wav` | Short 1 s smoke clip |
-| `mic_clip_5s.wav` | ~5 s mic clip (CER/RTF / live regression) |
-| `multi_spk_synth_16k.wav` | Phase 7 synthetic 2-speaker (pitch + gap) |
-| `multi_spk_synth_16k.rttm` | Reference RTTM for `der_eval` |
-| `multi_spk_synth_16k.reference.json` | Suite-compatible `turns[]` |
-| `ja_meeting_synth_16k.wav` | Phase 9 meeting-like 3-speaker synth |
-| `ja_meeting_synth_16k.rttm` | Reference RTTM |
-| `ja_meeting_synth_16k.reference.json` | Suite-compatible `turns[]` |
+| `sample_16k.wav` | 1 s 440 Hz tone (smoke: no speech) |
+| `ja_synth_5s.wav` | one sentence, one voice (package smoke, live regression) |
+| `multi_spk_synth_16k.wav` | 2 voices, 3 turns |
+| `ja_meeting_synth_16k.wav` | meeting-like, 3 voices, 6 turns |
+| `*.rttm` | reference for `der_eval` |
+| `*.reference.json` | suite-compatible `turns[]` with the spoken text |
+| `../../python/tests/data/head_drop_12s.wav` | a long utterance whose first phrase the plain decode loses |
 
-## Regenerate multi-speaker
+Regenerate: `python scripts/make_synth_fixtures.py --voices <folder>` (the script names the packages).
 
-```bash
-C:/py311/python.exe scripts/make_multispeaker_fixture.py --root .
-# Longer turns (tile source):
-C:/py311/python.exe scripts/make_multispeaker_fixture.py --root . --repeats 2 --gap-sec 0.6
+## Voice credits (CC BY 3.0, https://creativecommons.org/licenses/by/3.0/)
 
-# Phase 9 meeting-like (3 speakers / 6 turns):
-C:/py311/python.exe scripts/make_ja_meeting_synth_fixture.py --root .
-```
+- HTS Voice "Mei" and HTS Voice "Takumi", released by MMDAgent Project Team (http://www.mmdagent.jp/),
+  Copyright (c) 2009-2018 Nagoya Institute of Technology, Department of Computer Science
+- HTS Voice "NIT ATR503 M001", released by HTS Working Group (http://open-jtalk.sourceforge.net/),
+  Copyright (c) 2003-2012 Nagoya Institute of Technology, Department of Computer Science;
+  2003-2008 Tokyo Institute of Technology, Interdisciplinary Graduate School of Science and Engineering
+
+Changes: the clips are speech synthesised with these voices, resampled to 16 kHz, levelled, joined with
+pauses and a faint noise.
 
 ## Real JA / suite samples (do not commit)
 

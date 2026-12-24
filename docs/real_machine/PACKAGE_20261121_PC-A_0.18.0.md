@@ -1,4 +1,4 @@
-﻿# 配布パッケージ作成 2026-11-21 PC21T0075（0.18.0）
+﻿# 配布パッケージ作成 2026-11-21 PC-A（0.18.0）
 - CPU / RAM / OS: Intel(R) Core(TM) i5-10310U CPU @ 1.70GHz / 7.8 GB / Microsoft Windows 10 Enterprise LTSC
 - コミット: `d9094f9 Merge branch 'claude/modest-hypatia-939e4o'`（`## main...origin/main`、VERSION 0.18.0）
 - sherpa-onnx: `D:/DX/sherpa-embed-asr/third_party/sherpa-onnx/install-openvino`（手順中に環境変数を設定）
@@ -11,8 +11,8 @@
 | 1 モデル | OK | **FP32** デコーダ `decoder-epoch-99-avg-1.onnx`（11,767,836）あり。campplus_split / kana_kanji（10,738,195）あり。リポジトリには int8 デコーダも残存（パッケージには入れない）。`1.log` |
 | 2 作成 | OK（1 回リトライ） | 初回はビルド中にシェルが途切れ zip 未生成（DLL は 09:14 頃リンク済）。再実行で成功。zip **244,390,028** bytes、sha256 `9f9d17a33e35ebadf1c0484b79a135b4e68bfddb5eb00ecd52554ec9a780d674`。staged **393,857,989**。kana_kanji_check **identical**。`optimized: …encoder….opt`。engine smoke `"ok": true`、**load_sec 7.3**、textcore OK。bundle **0.18.0** OK。staged デコーダ **FP32 あり / INT8 なし**。子 PowerShell **不要**。pip 警告なし。0.17.0（本機 235,084,347）比 **+9,305,681**（FP32 デコーダ分）。`2.log` |
 | 3 中身 | OK | asr_optimize_model.exe あり。エンコーダハッシュ pkg≠repo。llama/lfm/分割前 CAM++/英語 Zipformer なし。**FP32 デコーダあり（11,767,836）・INT8 デコーダなし**。kana **7,305,031**。HOMOPHONE/POSTPROCESS/MULTILINGUAL/AsrTextCore あり。`import sherpa_onnx` → ModuleNotFoundError。`3.log` |
-| 4 展開後の動作 | OK | bundle OK、final「うん。今月10日。」、llm-context/2 OK。textcore・数字（1.5cm/30分）OK。continuous_time: **`[0.0, 6.33, 20.0, 26.33]`**（FP32 で final が増え、2 本目は +20 s）。ch_0/ch_1 OK。**2段**: final=`うん今月` → normalized=`うん。今月。`。homophone 持ち越し OK。EN `language":"en"` OK。先頭「研修のため」あり（gap=0/default とも）。起動時間は下表。`4.log` |
-| 5 ベンチ | API+HTML（画面目視なし） | **M**: chunk 16000/1600 とも `うん。今月。`（差分なし）。**Q**: head_drop に「研修のため」あり（欠落無し）。**P**: `audit_log` に vad/job/final のみ（gap/drop/hole 無し）。LIVE asr median **1.3** / text **0.0**。H/I/J/K/L/N/O 資産あり。**N**: `/api/segment/edit` で文末に「校正」反映 OK。E `showSuggestions=false`。B 目視未。C/D/1〜4/6〜7/11〜12/18 GUI 未。16 audio 100,844。17 `SEAVPE01`。14: `/api/bye` 後 **7.39 s** で終了。`5.log` / `5_api.log` / `5_bench.log` |
+| 4 展開後の動作 | OK | bundle OK、final「うん。今月10日。」、llm-context/2 OK。textcore・数字（1.5cm/30分）OK。continuous_time: **`[0.0, 6.33, 20.0, 26.33]`**（FP32 で final が増え、2 本目は +20 s）。ch_0/ch_1 OK。**2段**: final=`うん今月` → normalized=`うん。今月。`。homophone 持ち越し OK。EN `language":"en"` OK。先頭「（冒頭の句）」あり（gap=0/default とも）。起動時間は下表。`4.log` |
+| 5 ベンチ | API+HTML（画面目視なし） | **M**: chunk 16000/1600 とも `うん。今月。`（差分なし）。**Q**: head_drop に「（冒頭の句）」あり（欠落無し）。**P**: `audit_log` に vad/job/final のみ（gap/drop/hole 無し）。LIVE asr median **1.3** / text **0.0**。H/I/J/K/L/N/O 資産あり。**N**: `/api/segment/edit` で文末に「校正」反映 OK。E `showSuggestions=false`。B 目視未。C/D/1〜4/6〜7/11〜12/18 GUI 未。16 audio 100,844。17 `SEAVPE01`。14: `/api/bye` 後 **7.39 s** で終了。`5.log` / `5_api.log` / `5_bench.log` |
 
 ### 手順 2 必須行
 - `kana_kanji_check: 247646 readings, 344276 spellings, 0 differ, live 163572 / 163572: identical`
@@ -54,7 +54,7 @@ sha256: `9f9d17a33e35ebadf1c0484b79a135b4e68bfddb5eb00ecd52554ec9a780d674`
 パス: `D:\DX\sherpa-embed-asr\dist\sherpa-embed-asr-0.18.0-windows-x64.zip`（コミットしていない）
 
 気づいたこと:
-- 0.18.0 は FP32 デコーダ同梱で zip が約 +9.3 MB。欠落監査では head_drop に「研修のため」が出た
+- 0.18.0 は FP32 デコーダ同梱で zip が約 +9.3 MB。欠落監査では head_drop に「（冒頭の句）」が出た
 - continuous_time は期待の 2 final ではなく 4 final（+20 s オフセットは維持）
 - 手順2の初回シェル途切れあり（リトライで完走）。コード未変更
 - ベンチは API+HTML 代替。zip 未コミット。main 未マージ

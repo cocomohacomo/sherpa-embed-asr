@@ -125,7 +125,7 @@ Expected skips on Windows: the Linux distro / release archive / `cc` + `pkg-conf
 
 作成の最後に、詰めたフォルダで次の確認が通らないと zip を作らない:
 `bin\asr_bundle_check.exe` と、埋め込み Python での `benchmark\smoke_engine.py --engine native`
-（`bin\` の C++ エンジンを読み、`testdata\fixtures\mic_clip_5s.wav` を書き起こす）。
+（`bin\` の C++ エンジンを読み、`testdata\fixtures\ja_synth_5s.wav` を書き起こす）。
 受け取った PC でも同じ確認ができる: `python\python.exe benchmark\smoke_engine.py`。
 
 ## ベンチの認識エンジン

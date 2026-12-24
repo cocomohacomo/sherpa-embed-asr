@@ -17,7 +17,7 @@ Zipformer（JA ReazonSpeech）が **ORT OpenVINO Execution Provider** で実走�
 |---|------|
 | S1 | `SHERPA_ONNX_OPENVINO=1` + `switch_sherpa_ort -Mode OpenVino` 後、`OfflineRecognizer` が `openvino:configs/openvino-cpu.config` で初期化成功 |
 | S2 | 同一ランで `Fallback to cpu` / dynamic-rank 例外なし |
-| S3 | `mic_clip_5s`（必要なら静的 T へ pad）で非空 text、RTF 記録 |
+| S3 | `ja_synth_5s`（必要なら静的 T へ pad）で非空 text、RTF 記録 |
 | S4 | 混在禁止: 同一プロセスで pip OpenVINO 2026.x preload と NuGet OV EP を併用しない（`dll_guard` + 公式手順） |
 | S5 | CPU 既定パスの CER/RTF を壊さない（最低 `mic_clip` / 小セット） |
 
@@ -87,7 +87,7 @@ Probe: `C:\py311\python.exe scripts\windows\_probe_loaded_dlls.py`
 | OfflineRecognizer INIT | **FAIL** — OV 部分グラフ境界で `/encoder/Concat_1_output_0` が dynamic rank（onnxsim 後も `value_info` が空） |
 | `ov.convert_model` COMPILE_OK | 別プロセス・pip OpenVINO Core では再現済み（IR。sherpa OfflineRecognizer は ONNX 前提のため未配線） |
 | 本番 UX | 静的 T=3000 は ≈30s pad が必要 → **C2** |
-| CPU 回帰 `mic_clip_5s` | **OK** — transcript `えうん今月`, RTF ≈ 0.17, `fell_back_to_cpu=false` |
+| CPU 回帰 `ja_synth_5s` | **OK** — transcript `えうん今月`, RTF ≈ 0.17, `fell_back_to_cpu=false` |
 | 製品 default | **CPU 維持 + OV opt-in** |
 | 打ち切り | **C1**（ORT OV EP session 失敗）+ **C2**（固定 T / pad） |
 

@@ -3,11 +3,11 @@
 #   .\scripts\windows\pack_distro.ps1 [-Flavor bench|python|lib] [-SherpaOnnxRoot C:\sherpa-onnx] [-NoModels] [-NoFetch] [-Out dist\sherpa-embed-asr]
 #
 # Three packages (docs/DISTRIBUTION.md):
-#   lib     sherpa_embed_asr.dll + tools, headers, C# bindings, the C example, models, permissive configs (no Python)
+#   lib     sherpa_embed_asr.dll + tools, headers, C# bindings, the C example, models, configs (no Python)
 #   python  lib + the sherpa_embed_asr Python package (python\: source and wheel) for one's own Python
 #   bench   the benchmark app with an embedded CPython (python\), double-clickable (default; the
 #           package of earlier versions)
-# Default packages use built-in rule punctuation and omit CC BY-SA / IPAdic-derived text assets. No in-process LLM: an external LLM reads llm_context (docs/LLM_INTERFACE.md).
+# Default packages include the punctuation models (CC BY-SA 4.0) and omit the 正文化 models and IPAdic-derived text assets. No in-process LLM: an external LLM reads llm_context (docs/LLM_INTERFACE.md).
 #
 # -SherpaOnnxRoot: the sherpa-onnx C API folder (include\sherpa-onnx\c-api\c-api.h
 # + lib\ / bin\ *.dll). Default: $env:SHERPA_ONNX_ROOT, else the one the dev
@@ -109,12 +109,13 @@ Remove-Item -Force -ErrorAction SilentlyContinue @(
 Copy-VcRuntime -Dest "$Out\bin" | Out-Null
 
 New-Item -ItemType Directory -Force -Path @("$Out\configs", "$Out\licenses", "$Out\csharp", "$Out\docs") | Out-Null
-Copy-Item "$Root\configs\*.json" "$Out\configs\"
+Copy-Item "$Root\configs\*.json", "$Root\configs\punct_ja_conv.bin", "$Root\configs\punct_ja_gru.bin" "$Out\configs\"
 # CPU ONNX Runtime only: OpenVINO EP DLLs of a sherpa-onnx install are not packed
 Remove-Item -Force -ErrorAction SilentlyContinue @(
     "$Out\bin\openvino*.dll", "$Out\bin\onnxruntime_providers_openvino.dll", "$Out\bin\tbb*.dll")
 Copy-Item -Recurse "$Root\licenses\*" "$Out\licenses\"
-Remove-Item -Force -ErrorAction SilentlyContinue @("$Out\licenses\punct_ja_conv.NOTICE.txt", "$Out\licenses\seibunka_ngram.NOTICE.txt", "$Out\licenses\mozc_dictionary_oss.NOTICE.txt", "$Out\licenses\punct_ja_cv.NOTICE.txt")
+# The punctuation models are CC BY-SA 4.0: their notice stays
+Remove-Item -Force -ErrorAction SilentlyContinue @("$Out\licenses\seibunka_ngram.NOTICE.txt", "$Out\licenses\mozc_dictionary_oss.NOTICE.txt", "$Out\licenses\punct_ja_cv.NOTICE.txt")
 Copy-Item "$Root\LICENSE" "$Out\LICENSE"
 Copy-Item -Recurse "$Root\csharp\SherpaEmbedAsr" "$Out\csharp\"
 Copy-Item "$Root\README.md", "$Root\docs\QUICKSTART.md" "$Out\"
@@ -157,7 +158,7 @@ if ($Flavor -eq "bench") {
 } else {
     # short redistributable fixtures for the smoke and a first run
     New-Item -ItemType Directory -Force -Path "$Out\testdata\fixtures" | Out-Null
-    foreach ($wav in @("sample_16k.wav", "mic_clip_5s.wav")) {
+    foreach ($wav in @("README.md", "sample_16k.wav", "ja_synth_5s.wav")) {
         $p = Join-Path $Root "testdata\fixtures\$wav"
         if (Test-Path $p) { Copy-Item $p "$Out\testdata\fixtures\" }
     }
@@ -171,7 +172,7 @@ if ($Flavor -eq "python") {
     if (Test-Path "$Root\python\build") { Remove-Item -Recurse -Force "$Root\python\build" }
 }
 
-Invoke-Native { & $hostPy (Join-Path $Root "scripts\check_licenses.py") --package $Out } "staged permissive package license audit"
+Invoke-Native { & $hostPy (Join-Path $Root "scripts\check_licenses.py") --package $Out } "staged package license audit"
 
 # Encoder optimized once by the shipped onnxruntime (same outputs, engine start
 # about 30 % shorter: docs/DOWNSIZING.md section 5). Replaces the original; on any
@@ -199,7 +200,7 @@ if ($Flavor -eq "lib") {
     try {
         Push-Location $env:SystemRoot  # outside the tree: the tool finds its install root by itself
         $smoke = if ($NoModels) { & "$Out\bin\asr_bundle_check.exe" } else {
-            & "$Out\bin\asr_events_jsonl.exe" "$Out\testdata\fixtures\mic_clip_5s.wav" --options "emit_partials=0" 2>$null
+            & "$Out\bin\asr_events_jsonl.exe" "$Out\testdata\fixtures\ja_synth_5s.wav" --options "emit_partials=0" 2>$null
         }
         $smokeRc = $LASTEXITCODE
     } finally { Pop-Location; $ErrorActionPreference = $prevEap }

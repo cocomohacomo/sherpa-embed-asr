@@ -14,6 +14,7 @@
 | 設定 | 既定 | 内容 |
 |---|---|---|
 | `diarization.min_new_speaker_sec` | 2.0（旧 0.6） | これより短い発話では新しい話者を作らない（いちばん近い話者へ） |
+| `diarization.unsettled_similarity` | 0.35 | それまでの発話が `min_new_speaker_sec` 未満の話者（会議の最初の一言など）は、声の特徴量がまだ不安定。次の長い発話がこの類似度以上なら同じ話者とみなす（通常の基準は 0.45）。0 = 無効 |
 | `diarization.relabel_absorb_share` | 0.05 | 会議終了時の振り直しで、会議全体の発話の 5% 未満の話者を、声が最も近い話者へまとめる（30 秒ごとの途中の振り直しには効かせない。途中のラベルが不安定になったため） |
 | `diarization.expected_speakers` / `extra_speaker_min_sec` | 0（オフ）/ 4.0 | 想定話者数（上限ではない）。設定すると、これを超えて新しい話者を作るには extra_speaker_min_sec 以上の発話が必要。**既定はオフ**（下記） |
 

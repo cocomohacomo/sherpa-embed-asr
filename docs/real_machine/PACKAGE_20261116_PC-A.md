@@ -1,4 +1,4 @@
-# 配布パッケージ作成 2026-11-16 PC21T0075（0.15.0）
+# 配布パッケージ作成 2026-11-16 PC-A（0.15.0）
 - CPU / RAM / OS: Intel(R) Core(TM) i5-10310U CPU @ 1.70GHz / 7.8 GB / Microsoft Windows 10 Enterprise LTSC
 - コミット: `c70764f docs: Cursor packaging prompt for 0.15.0`（main、`project(... VERSION 0.15.0)`）
 - sherpa-onnx: `D:/DX/sherpa-embed-asr/third_party/sherpa-onnx/install-openvino`

@@ -1,9 +1,9 @@
-# 実機テスト結果 2026-12-08 PC21T0075
+# 実機テスト結果 2026-12-08 PC-A
 
 - CPU / コア / RAM / OS: Intel(R) Core(TM) i5-10310U CPU @ 1.70GHz / 4 コア・8 スレッド / 7.8 GB（8413392896 バイト）/ Microsoft Windows 10 Enterprise LTSC 10.0.17763 64-bit
 - 作業ディレクトリ: `C:\tmp\sherpa-embed-asr-real-machine`（`D:\DX\sherpa-embed-asr` は別リモートの汚れた作業ツリーだったため未使用。`D:\DX\ai-asr` の未コミット変更には触れていない）
 - コミット: e301809 Relabel: shared B per micro set, cached micro norms; plain live interval without consensus; Reset counter test; corrected relabel timings
-- ブランチ: `cursor/real-machine-report-20261208-pc21t0075-1cc2`（`574dbcb` の子孫。main へは push していない）
+- ブランチ: `cursor/real-machine-report-20261208-pc-a-1cc2`（`574dbcb` の子孫。main へは push していない）
 - Python: `C:\py311\python.exe` 3.11.3。収集時の cp932 失敗を避けるため、テスト実行ではプロセス環境 `PYTHONUTF8=1` を付けた
 - sherpa-onnx: プロセス環境は空だった。既存の `D:\DX\sherpa-embed-asr\third_party\sherpa-onnx\install-openvino`（`include\sherpa-onnx\c-api\c-api.h` あり）を `SHERPA_ONNX_ROOT` にして構成した。新規インストールはしていない
 - 前提: Visual Studio Community 2022、CMake 4.0.1、curl 8.13.0。足りないツールのインストールはしていない
@@ -160,7 +160,7 @@ The requested API version [28] is not available, only API versions [1, 24] are s
 
 コマンド: `.\scripts\windows\pack_distro.ps1`（`ASR_PYTHON=C:\py311\python.exe`、`SHERPA_ONNX_ROOT` は上記）
 
-1 回目は numpy を BLAS 無しでソースビルドする途中、`C:\Users\管理者\AppData\Local\Temp` が文字化けしたパスになり meson が `meson.py` を開けなかった。
+1 回目は numpy を BLAS 無しでソースビルドする途中、`C:\Users\<ユーザー名>\AppData\Local\Temp` が文字化けしたパスになり meson が `meson.py` を開けなかった。
 
 ```
 C:\py311\python.exe: can't open file 'C:\\Users\\<mojibake>\\AppData\\Local\\Temp\\pip-wheel-...\\meson.py': [Errno 2] No such file or directory

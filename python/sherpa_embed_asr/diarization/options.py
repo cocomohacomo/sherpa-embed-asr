@@ -102,6 +102,11 @@ class DiarizationConfig:
     embed_trunk_share: bool = _default("diarization_embed_trunk_share")
     # Pieces shorter than this cannot open a new speaker (noisy emb).
     min_new_speaker_sec: float = _default("diarization_min_new_speaker_sec")
+    # A speaker with less than min_new_speaker_sec of speech so far (the first
+    # voice of a session may be a word) is not settled: its embedding is as
+    # unsure as such a piece's, so a longer piece this close to it is that
+    # speaker, not a new one (0 = off; docs/DIAR_OVERCOUNT.md).
+    unsettled_similarity: float = _default("diarization_unsettled_similarity")
     # Expected number of speakers (0 = none): a prior, not a cap. Past it a
     # new speaker needs a piece of at least extra_speaker_min_sec.
     expected_speakers: int = _default("diarization_expected_speakers")

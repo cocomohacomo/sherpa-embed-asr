@@ -37,19 +37,19 @@
   （`export_session` / `import_session`）、ベンチの保存した文字起こしと音声も暗号化。パスフレーズを付けると別の PC でも開ける
 - pip のパッケージ名は `sherpa_embed_asr`（wheel は `sherpa_embed_asr-0.20.0-*.whl`）。ライブラリは `OED_PROFILES` / `OED_CALIBRATION` を読まない
 
-前回の確認（ブランチ `package-report-20261121-PC21T0075-0.19.0`、0.19.0）への対応:
+前回の確認（ブランチ `package-report-20261121-PC-A-0.19.0`、0.19.0）への対応:
 
 - llama.cpp の SDK 組み立て・GGUF 変換の不具合（UTF-8 の再試行など）→ LLM ごと削除したので該当しない
 - 手順 4 の `continuous_time`: 期待値は「1 本目と 2 本目の final の数が同じで、差がすべて 20.0」（数は問わない）
 - 手順 2 の初回にシェルが途切れたら、同じ手順 2 をもう一度実行し、回数を報告に書く
 
-前回の実機確認（ブランチ `package-report-20261118-PC21T0075`、0.16.0）の指摘への対応:
+前回の実機確認（ブランチ `package-report-20261118-PC-A`、0.16.0）の指摘への対応:
 
 - `pack_distro.ps1` が cmake の警告（標準エラー）で止まり、子の PowerShell で回避していた → 外部コマンドは終了コードだけで判定するようにした。
   手順 2 は **そのまま** `2>&1 | Tee-Object` で実行する（子の PowerShell は不要。必要だったら報告に書く）
 - ホストの Python に SSL が無く pip がダウンロードできなかった → 失敗したら `.cache\python-embed\wheelhouse` の wheel で続ける（`-Offline` で明示も可）。
   前回のように `PIP_NO_INDEX` などの環境変数を自分で設定しない
-- 手順 4 の「先頭の欠落」で `asr_head_gap_sec=0` でも欠落が再現しなかった → 再現は PC により出ないことがある。default 側に「研修のため」があれば合格
+- 手順 4 の「先頭の欠落」で `asr_head_gap_sec=0` でも欠落が再現しなかった → 再現は PC により出ないことがある。default 側に「点検のため」があれば合格
 
 ---
 
@@ -190,14 +190,14 @@ if (Test-Path $X) { Remove-Item -Recurse -Force $X }
 Expand-Archive dist\sherpa-embed-asr-0.20.0-windows-x64.zip -DestinationPath $X
 $P = Join-Path $X "sherpa-embed-asr"
 & $P\bin\asr_bundle_check.exe 2>&1 | Tee-Object benchmark_out\package\logs\4.log
-& $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0" 2>&1 |
+& $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\ja_synth_5s.wav --options "emit_partials=0" 2>&1 |
     Select-Object -First 5 | Tee-Object -Append benchmark_out\package\logs\4.log
 ```
 
 LLM インターフェース /2 の確認（`llm_context` に `t0_unix`・`channel`・`char_times`・`audio` がある）:
 
 ```powershell
-& $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0;llm_context=1" 2>&1 |
+& $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\ja_synth_5s.wav --options "emit_partials=0;llm_context=1" 2>&1 |
     Select-String "llm-context/2" | Select-Object -First 1 | Tee-Object -Append benchmark_out\package\logs\4.log
 ```
 
@@ -261,7 +261,7 @@ print(n('厚さ一．五cm'), n('三十分後に十分注意'), n('二日酔い�
 ```
 
 イベント時刻の軸（`continuous_time`）の確認 — 同じ音声を 2 回続けて流すと、2 本目の時刻が 1 本目の長さだけ後ろになる。
-パッケージ内の WAV（`mic_clip_5s.wav` は無音に近く final が出ない）ではなく、リポジトリの会議用フィクスチャの先頭 20 秒を使う:
+パッケージ内の WAV（`ja_synth_5s.wav`）は短いので、リポジトリの会議用フィクスチャの先頭 20 秒を使う:
 
 ```powershell
 & $P\python\python.exe -c @"
@@ -293,7 +293,7 @@ print(t, [round(b - a, 2) for a, b in zip(t[0], t[1])])
 & $P\python\python.exe -c @"
 import numpy as np
 from sherpa_embed_asr.audio_io import read_audio, write_wav
-a, sr = read_audio(r'$P\testdata\fixtures\mic_clip_5s.wav')
+a, sr = read_audio(r'$P\testdata\fixtures\ja_synth_5s.wav')
 n = len(a) * 2 + sr
 x = np.zeros((n, 2), np.float32)
 x[:len(a), 0] = a; x[len(a)//2:len(a)//2+len(a), 1] += a * 0.9
@@ -314,7 +314,7 @@ if (Test-Path $P0) { Remove-Item -Recurse -Force $P0 }
 Copy-Item -Recurse $P $P0
 Copy-Item -Force $E (Join-Path $P0 $E)                 # 元の（最適化前の）エンコーダ（$E は手順 3）
 foreach ($dir in @($P, $P0, $P, $P0, $P, $P0)) {
-  $t = Measure-Command { & $dir\bin\asr_events_jsonl.exe $dir\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0" | Out-Null }
+  $t = Measure-Command { & $dir\bin\asr_events_jsonl.exe $dir\testdata\fixtures\ja_synth_5s.wav --options "emit_partials=0" | Out-Null }
   "{0}  {1:N2} s" -f $dir, $t.TotalSeconds | Tee-Object -Append benchmark_out\package\logs\4.log
 }
 Remove-Item -Recurse -Force $P0
@@ -322,7 +322,7 @@ Remove-Item -Recurse -Force $P0
 
 期待: 最適化版（`sea_pkg_017`）の方が短い（開発機ではエンジンの起動 1.43 → 1.11 秒。1 回目はディスクの読み込みで長くてよい）。
 
-先頭の欠落の修正（0.16.0）— リポジトリのテスト用の 12 秒（実機の会議の冒頭）で、2 つ目の確定が「研修のため」で始まること:
+先頭の欠落の修正（0.16.0）— リポジトリのテスト用の 12 秒（合成音声）で、2 つ目の確定が「点検のため」で始まること:
 
 ```powershell
 & $P\python\python.exe -c @"
@@ -341,7 +341,7 @@ for opt in ('asr_head_gap_sec=0', ''):
 "@ 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
 ```
 
-期待: `default` の行に「研修のため」がある（合格の条件）。`asr_head_gap_sec=0` の行は、開発機では 2 つ目が「それ以外の皆さんは…」（欠落を再現）だが、
+期待: `default` の行に「点検のため」がある（合格の条件）。`asr_head_gap_sec=0` の行は、開発機では 2 つ目が「それ以外の皆さんは…」（欠落を再現）だが、
 PC によっては再現しない（前回の実機）。どちらだったか書く。
 
 同音異義の選択の持ち越し（0.16.0）:
@@ -382,7 +382,7 @@ if (-not (Test-Path $EN)) {
 **ビームサーチと LLM の退役（0.20.0）** — 起動時の警告とビームの有無:
 
 ```powershell
-& $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0;correction_lm=llm" 2>&1 |
+& $P\bin\asr_events_jsonl.exe $P\testdata\fixtures\ja_synth_5s.wav --options "emit_partials=0;correction_lm=llm" 2>&1 |
     Select-String "correction_llm_retired|engine_ready" | Select-Object -First 2 | Tee-Object -Append benchmark_out\package\logs\4.log
 & $P\python\python.exe -c @"
 import sys, json, time; sys.path.insert(0, r'$P\python')
@@ -430,7 +430,7 @@ foreach ($n in @("sherpa-embed-asr-python", "sherpa-embed-asr-lib")) {
   Expand-Archive "dist\$n-0.20.0-windows-x64.zip" -DestinationPath $Y
   $Q = Join-Path $Y $n
   & $Q\bin\asr_bundle_check.exe 2>&1 | Select-Object -Last 1
-  & $Q\bin\asr_events_jsonl.exe $Q\testdata\fixtures\mic_clip_5s.wav --options "emit_partials=0" 2>&1 | Select-String '"type":"final"'
+  & $Q\bin\asr_events_jsonl.exe $Q\testdata\fixtures\ja_synth_5s.wav --options "emit_partials=0" 2>&1 | Select-String '"type":"final"'
 } 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
 $Q = "C:\tmp\sea_sherpa-embed-asr-python\sherpa-embed-asr-python"
 & $PY -I $Q\scripts\smoke_engine.py --root $Q --engine native --expect-seibunka 2>&1 | Tee-Object -Append benchmark_out\package\logs\4.log
@@ -489,9 +489,9 @@ K. **話者ごとのまとめ**: 「発話（話者ごと）」で、同じ話�
 L. **2 カラム表示**: 各行が「▶・時刻・話者・名前」と「文字起こし」の 2 列に分かれ、長い文が折り返しても 2 行目以降が左の列の下に回り込まない（左端がそろう）。
    話者の名前が長いとき・ウィンドウの幅を縮めたときの見え方を書く（幅 600 px 以下では 1 列に並ぶ）。文の ✎ で直すときの入力欄も文字起こしの列に出る
 
-**前回までの指摘の確認（0.16.0）** — 前々回（ブランチ package-report-20261116-PC21T0075）の 5 件。前回は B〜D を目視で確かめていない。前回と同じ録音（冒頭が欠落した会議の録音。手元に無ければ `testdata\fixtures` のいちばん長い WAV）で確かめる。
+**前回までの指摘の確認（0.16.0）** — 前々回（ブランチ package-report-20261116-PC-A）の 5 件。前回は B〜D を目視で確かめていない。前回と同じ録音（冒頭が欠落した会議の録音。手元に無ければ `testdata\fixtures` のいちばん長い WAV）で確かめる。
 
-A. **冒頭の欠落**: ファイルタブで文字起こしし、冒頭（最初の 10 秒）に抜けが無いこと。前回抜けた文（「研修のため不在です」）が出るか書く
+A. **冒頭の欠落**: ファイルタブで文字起こしし、冒頭（最初の 10 秒）に抜けが無いこと。前回抜けた文（「点検のため停止中です」）が出るか書く
 B. **最初の文字までの待ち**: 「文字起こし」を押してから最初の文字が出るまでの秒数（ストップウォッチで概算）。前回の体感と比べてどうか
 C. **表示の伸び方**: 文字が数十秒分ずつまとめて出るのではなく、確定ごとに少しずつ増えるか（0.17.0 から読む速さの打ち出しはやめ、届いたらすぐ出す）
 D. **もっさり感**: 処理中にスクロール・タブ切り替えが引っかからないか
@@ -525,7 +525,7 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
     注意書きに「2 チャンネルを話者ごとのマイクとして文字起こししました」（自動判定が mix を選んだ場合は「混合しました」でもよい。どちらだったか書く）
 11. 「話者を直す」で名前を付けると表示が変わる。「移す」「まとめる」が出ない（この 2 チャンネルの場合）
 12. 確定文の末尾の印（✎、提案 N、（重なり））が、文の最後の行で改行されずに並ぶ
-13. `testdata\fixtures\mic_clip_5s.wav`（1 チャンネル）は従来どおり（spk_0 など、「移す」「まとめる」が出る）
+13. `testdata\fixtures\ja_synth_5s.wav`（1 チャンネル）は従来どおり（spk_0 など、「移す」「まとめる」が出る）
 14. 起動時にコンソール（黒い画面）が出ない。ブラウザのタブを ✗ で閉じると、数秒（約 6 秒）でアプリが終わる（タスクマネージャーで pythonw.exe が消える）。再読み込み（F5）では終わらない
 15. 設定タブでテキスト処理（例: 正文化 OFF）と会議中の用語を変えて終了し、もう一度起動すると同じ設定で始まる。
     `%LOCALAPPDATA%\sherpa-embed-asr\` に `settings.json` がある
@@ -552,7 +552,7 @@ E. **【】の提案**: 文字起こしに「提案 N」が出ない（既定で
 | 1 モデル | | int8 デコーダ / campplus_split / kana_kanji の有無 |
 | 2 作成 | | 3 種類（bench / python / lib）それぞれの zip の大きさ・sha256、展開前の大きさ、kana_kanji_check（identical）、`optimized:` の行、engine smoke（bench / python の textcore と `load_sec`、lib の final）、bundle check（0.20.0）、子の PowerShell が要ったか、pip を手元の wheel で続けたか |
 | 3 中身 | | 3 種類とも: asr_optimize_model.exe、最適化版エンコーダ、llama.dll・ggml*.dll・models\llm・models\lfm・llm-jp / llama.cpp の表記が**無い**こと、Apache-2.0.txt があること、manifest の flavor。LICENSE と licenses\ の 4 つ（THIRD_PARTY_NOTICES・onnxruntime・sherpa-onnx・oed）、include は asr_c_api.h だけ、manifest の license が MIT、bench の Python で soundfile / av が import できないこと。python / benchmark / scripts\smoke_engine.py の有無が種類どおりか。分割前 CAM++ / INT8 デコーダが無いこと、kana_kanji.tsv が 7.1 MB 前後、SETTINGS_PACK.md、AsrTextCore.cs、sherpa_onnx が import できないこと |
-| 4 展開後の動作 | | bundle check、final、llm-context/2、LLM-Context の数（final = llm_context、normalized・correction = 各 upd）、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択・節単位のフィラー除去）、数字（1.5cm・30分）、時刻軸（1 本目と 2 本目の t0 の差がすべて 20.0）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（研修のため）、2 段（final に句読点なし・normalized にあり。同じ確定の normalized が 2 回来たらその件数）、選択の持ち越し、（できれば）英語の振り分け、`correction_llm_retired`、ビームの pending（既定 False / greedy True）、設定パック（SEASET01・用語の読み戻し）、python 版・lib 版の展開（bundle・final・smoke・wheel の版）、CURSOR_VERIFY の W1〜W4（M4A / WMA / WAV / MP3 の読み込み・DPAPI の封印・パスフレーズ・保存セッション・日本語パス） |
+| 4 展開後の動作 | | bundle check、final、llm-context/2、LLM-Context の数（final = llm_context、normalized・correction = 各 upd）、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]・選択・節単位のフィラー除去）、数字（1.5cm・30分）、時刻軸（1 本目と 2 本目の t0 の差がすべて 20.0）、複数チャンネル（ch_0 / ch_1）、起動時間（最適化版 / 元、各 3 回）、先頭の欠落（点検のため）、2 段（final に句読点なし・normalized にあり。同じ確定の normalized が 2 回来たらその件数）、選択の持ち越し、（できれば）英語の振り分け、`correction_llm_retired`、ビームの pending（既定 False / greedy True）、設定パック（SEASET01・用語の読み戻し）、python 版・lib 版の展開（bundle・final・smoke・wheel の版）、CURSOR_VERIFY の W1〜W4（M4A / WMA / WAV / MP3 の読み込み・DPAPI の封印・パスフレーズ・保存セッション・日本語パス） |
 | 5 ベンチ | | F〜S（0.20.0。H は値、M は欠けた区間の時刻と内容、P はその監査ログ）、A〜E（前回までの指摘。B は秒数）と 1〜18 の確認結果（選択肢が出たか・出なかったかも書く）。画面で見たか API で代えたか |
 
 気づいたこと:

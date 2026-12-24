@@ -1,8 +1,9 @@
 """The decoder drops the first phrase of a long final (a hole at its start):
 ``asr_head_gap_sec`` decodes that head alone and puts it in front (CER_TARGET.md §3).
 
-The clip is the start of a real meeting recording: the final at 2.78 s begins
-with 「研修のため不在です。」, which the single decode of the whole final lost."""
+The clip is synthetic speech (scripts/make_synth_fixtures.py): its second final
+begins with 「点検のため停止中です。」, which the single decode of the whole final loses,
+as first seen in a real meeting."""
 
 from __future__ import annotations
 
@@ -45,9 +46,9 @@ def _texts(options: str) -> list[str]:
 @unittest.skipUnless(HAVE_MODELS, "needs the built library and the Zipformer model")
 class HeadDropTest(unittest.TestCase):
     def test_dropped_head_comes_back(self) -> None:
-        self.assertNotIn("研修のため", "".join(_texts("asr_head_gap_sec=0;asr_hole_sec=0")))  # the bug, guard off
+        self.assertNotIn("点検のため", "".join(_texts("asr_head_gap_sec=0;asr_hole_sec=0")))  # the bug, guard off
         text = "".join(_texts(""))
-        self.assertIn("研修のため", text)
+        self.assertIn("点検のため", text)
         self.assertIn("それ以外の皆さん", text)
         self.assertEqual(text.count("それ以外"), 1)
 
@@ -55,13 +56,13 @@ class HeadDropTest(unittest.TestCase):
         # head guard off: the hole re-decode finds the same phrase; the stray
         # 「そ」 the decoder left before it belongs to 「それ以外」 after it
         text = "".join(_texts("asr_head_gap_sec=0"))
-        self.assertIn("研修のため", text)
+        self.assertIn("点検のため", text)
         self.assertIn("それ以外の皆さん", text)
 
     def test_speaker_split_keeps_the_text(self) -> None:
         # asr_speaker_split_sec decodes per speaker piece: the same words come out
         text = "".join(_texts("asr_speaker_split_sec=1.5"))
-        self.assertIn("研修のため", text)
+        self.assertIn("点検のため", text)
         self.assertIn("それ以外の皆さん", text)
         self.assertEqual(text.count("それ以外"), 1)
 

@@ -15,7 +15,8 @@
 | `models/silero_vad.int8.onnx` | 音声区間検出 | Silero VAD v4（Silero Team）。k2-fsa が 16 kHz 分岐のみ ONNX 化・INT8 量子化 | **MIT**（© 2020-present Silero Team） | ONNX メタデータ `license` / `comment`、上流 LICENSE | `silero_vad.LICENSE.txt` |
 | `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` | 重なり発話・相づち検出 | pyannote `segmentation-3.0`（CNRS）。k2-fsa が ONNX 化 | **MIT**（© 2022 CNRS） | HF モデルカード `license: mit`、モデル同梱 `LICENSE`、ONNX メタデータ | `pyannote_segmentation3.LICENSE.txt`、モデル同梱 `LICENSE` |
 | `models/campplus_split/campplus_{trunk,head}.onnx`（無い場合は `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`） | 話者埋め込み（話者分離・声紋） | 3D-Speaker CAM++ `iic/speech_campplus_sv_zh-cn_16k-common`（Alibaba / ModelScope）。k2-fsa が ONNX 化。trunk / head は本リポジトリの `scripts/split_campplus_trunk.py` で統計プーリング位置で 2 分割した**改変物** | **Apache-2.0** | 3D-Speaker リポジトリ LICENSE（Apache-2.0）、メンテナ回答（下記「3D-Speaker のモデル重み」）、ONNX メタデータの出典 URL | `3dspeaker.NOTICE.txt`、`Apache-2.0.txt` |
-| ルールベース句読点 | 句読点付与 | sherpa-embed-asr 本体 | **MIT** | 外部モデル・学習データを使用しない | — |
+| `configs/punct_ja_conv.bin`, `configs/punct_ja_gru.bin` | 句読点付与（既定） | 本リポジトリで学習（nu-dialogue の対話コーパス、日本語 Wikipedia ほか） | **CC BY-SA 4.0** | 学習元のライセンス | `punct_ja_conv.NOTICE.txt` |
+| ルールベース句読点（`punctuation=rule`） | 句読点付与（モデルを使わない場合） | sherpa-embed-asr 本体 | **MIT** | 外部モデル・学習データを使用しない | — |
 
 ## 2. 任意機能・既定パッケージに含めないデータ
 
@@ -23,7 +24,7 @@
 |---|---|---|---|
 | `models/seibunka/kana_kanji.tsv` | 正文化（任意機能。既定パッケージには非同梱） | **IPAdic ライセンス** + 沖縄辞書は**パブリックドメイン** | Mozc `dictionary_oss/README.txt`。既定パッケージには同梱しない |
 | `configs/punct_ja_cv.tsv` | 句読点付与（任意のCC0代替。既定パッケージには非同梱） | **CC0 1.0** | Common Voice 8.0 日本語文から集計 |
-| `configs/punct_ja_conv.bin`, `configs/punct_ja_gru.bin`, `configs/seibunka_ngram.bin`, `configs/seibunka_keep.tsv`, `configs/seibunka_ranker.bin` | 任意の句読点・正文化機能 | **CC BY-SA 4.0** | 既定パッケージには同梱しない。個別配布時は各 NOTICE を同梱 |
+| `configs/seibunka_ngram.bin`, `configs/seibunka_keep.tsv`, `configs/seibunka_ranker.bin` | 任意の正文化機能 | **CC BY-SA 4.0** | 既定パッケージには同梱しない。個別配布時は各 NOTICE を同梱 |
 | `models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx` | `configs/asr_diarization_accurate.json` | **Apache-2.0**（3D-Speaker） | `ASR_FETCH_EMBEDDING=1` と `ASR_EMB_URL` で取得。根拠は CAM++ と同じ |
 | `models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.int8.onnx` | `embedding_model` で指定 | **Apache-2.0** | `scripts/quantize_campplus_int8.py` で作る改変物（INT8 量子化） |
 | Zipformer の fp32 encoder / joiner | `configs/asr_int8_fp32.json` など | **Apache-2.0** | 上の ReazonSpeech と同じモデル |
@@ -45,10 +46,10 @@
    `3dspeaker.NOTICE.txt` に記載済み（Apache-2.0 第 4 条 (b)）。
 2. **MIT**（Silero VAD、pyannote segmentation-3.0）: 著作権表示と許諾文を同梱する。
 3. **IPAdic / Mozc 辞書（任意機能）**: 既定パッケージには含めない。個別に再配布する場合は NAIST の著作権表示と無保証条項（NOTICE 全文）を同梱する。
-4. **CC BY-SA 4.0**（任意の句読点・正文化モデル）: 既定パッケージには含めない。個別に再配布する場合はクレジット（学習元）、ライセンス名と URL、変更点を表示する
+4. **CC BY-SA 4.0**（句読点モデル、任意の正文化モデル）: 句読点モデルは既定パッケージに含める。再配布する場合はクレジット（学習元）、ライセンス名と URL、変更点を表示する
    （各 NOTICE に記載済み）。これらのファイルを改変して配布する場合も CC BY-SA 4.0 で提供する。
    ライブラリのコード（MIT）や、利用者のアプリ・出力テキストにはこの条件は及ばない。
-   既定パッケージでは外部句読点モデルを使わずルール方式を選び、正文化を無効にして `seibunka_*` を同梱しない。
+   CC BY-SA を避ける場合は `punctuation=rule` にして 2 ファイルを外す。正文化は無効で、`seibunka_*` は同梱しない。
    CC BY-SA を含まないテキストで学習し直す検討と結果は [PERMISSIVE_TEXT_MODELS.md](PERMISSIVE_TEXT_MODELS.md)。
 5. **学習データについての注意**: ReazonSpeech コーパス自体は CDLA-Sharing-1.0 で「著作権法 30 条の 4 の
    目的に限る」条件付きだが、本ライブラリが配布するのはコーパスではなく Apache-2.0 で公開された学習済み

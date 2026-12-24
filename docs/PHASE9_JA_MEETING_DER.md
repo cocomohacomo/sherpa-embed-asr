@@ -54,7 +54,7 @@ ASR provider 既定は引き続き **CPU**。OpenVINO は default-on にしな�
 
 ```powershell
 cd D:\DX\sherpa-embed-asr
-C:\py311\python.exe scripts\make_ja_meeting_synth_fixture.py --root .
+C:\py311\python.exe scripts\make_synth_fixtures.py --voices <声モデルのフォルダ>
 # 任意: --repeats 2 --gap-sec 0.7
 ```
 

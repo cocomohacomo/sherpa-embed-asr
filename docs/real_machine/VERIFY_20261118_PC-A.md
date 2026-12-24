@@ -1,4 +1,4 @@
-# 実機検証 2026-11-18 PC21T0075（2026-11-18 版）
+# 実機検証 2026-11-18 PC-A（2026-11-18 版）
 - CPU / RAM / OS: Intel(R) Core(TM) i5-10310U CPU @ 1.70GHz / 7.8 GB / Microsoft Windows 10 Enterprise LTSC
 - コミット: `e30f83a Merge claude/eloquent-cerf-jy68w7: Cursor verification prompt for 2cabed5 and later`（`main`、2cabed5 以降）
 - sherpa-onnx: `D:/DX/sherpa-embed-asr/third_party/sherpa-onnx/install-openvino`
@@ -13,7 +13,7 @@
 | 1 モデル | OK | int8 / campplus_split / kana_kanji。`benchmark_out/package/logs/1.log` |
 | 2 作成 | OK | zip **234,090,871** bytes、sha256 `982b4b353165a69c6ef2cef054241a034dd34172887fb0a8f8a7eb1861566b99`。staged **381,694,875**。bundle `0.16.0`。`2_meta.log` |
 | 3 中身 | OK | llama/lfm/分割前 CAM++/fp32 デコーダなし。kana **7,305,031**。`PYTHON_API.md=True`、`api.py` は site-packages にあり（`python\sherpa_embed_asr\api.py` 経路は無し）。`import sherpa_onnx` → ModuleNotFoundError（同梱 Python 想定どおり）。`3.log` |
-| 4 展開後 | OK | bundle OK、テキストコア・`continuous_time [0.0, 20.0]`、先頭に「研修のため」。**homophone_evidence()** は OverflowError なし（`1 'うちわ\t団扇\t3.000\n'`）。`4.log` / `verify2/logs/V0.log` |
+| 4 展開後 | OK | bundle OK、テキストコア・`continuous_time [0.0, 20.0]`、先頭に「（冒頭の句）」。**homophone_evidence()** は OverflowError なし（`1 'うちわ\t団扇\t3.000\n'`）。`4.log` / `verify2/logs/V0.log` |
 
 - homophone_evidence(): **OK**（前回 NG の ctypes OverflowError は解消）
 - PYTHON_API.md・api.py 同梱: **PYTHON_API.md あり**。`api.py` は `python\Lib\site-packages\sherpa_embed_asr\api.py` のみ（手順書の `python\sherpa_embed_asr\api.py` は **False**）
@@ -26,7 +26,7 @@
 | load_sec / file_sec | load_sec **7.44** / file_sec 未計測（wav 欠落で停止） |
 | same_times | 未 |
 | stream_events | 未 |
-| stream_text に「研修のため」 | 未 |
+| stream_text に「（冒頭の句）」 | 未 |
 
 コマンド:
 ```text
@@ -96,7 +96,7 @@ DER が下がった会議の数: **1**（meet03 のみ） / 判断: noshare の�
 
 | 項目 | 結果 | 備考 |
 |---|---|---|
-| A 冒頭 | OK | 「研修のため、不在です。」あり（API） |
+| A 冒頭 | OK | 「（冒頭の句）。」あり（API） |
 | B 最初の文字まで（秒、3 回） | 概算のみ | head_drop で first_text ≈ **0.57 s**（1 回・API）。GUI ストップウォッチ 3 回は未。読み直し含む 1 回目は未分離 |
 | C 増え方・終了時 | OK寄り | 処理中に segments が増える。完了 `state=done`。ファイル用の人工 PACE_* は無し（エンジン速度表示） |
 | D 引っかかり | 未（GUI） | |

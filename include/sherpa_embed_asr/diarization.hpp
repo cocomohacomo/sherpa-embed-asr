@@ -107,6 +107,9 @@ struct DiarizationOptions {
   /* One trunk forward over the utterance inside Plan (RTF). */
   bool embed_trunk_share = SchemaBool("embed_trunk_share");
   float min_new_speaker_sec = SchemaFloat("min_new_speaker_sec");
+  /* python unsettled_similarity: a speaker with less than min_new_speaker_sec
+   * of speech so far takes a longer piece this close to it (0 = off) */
+  float unsettled_similarity = SchemaFloat("unsettled_similarity");
   /* python expected_speakers / extra_speaker_min_sec: a prior, not a cap —
    * past expected_speakers a new speaker needs a piece of at least
    * extra_speaker_min_sec (0 = no prior). */
@@ -514,6 +517,8 @@ class OnlineSpeakerClusterer {
   int32_t mu_n_ = 0;
   /* cosines to the prototypes after removing the session mean; empty when
    * live_center is off / not warmed up / dimension mismatch */
+  /** python _unsettled_match: index of the nearest barely known speaker, or -1. */
+  int UnsettledMatch(const std::vector<float>& sims, const std::vector<double>& centred) const;
   std::vector<double> CentredSimilarities(const std::vector<float>& emb) const;
   std::unique_ptr<Extractor> extractor_;
   struct TrunkEmbedder;

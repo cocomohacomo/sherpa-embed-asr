@@ -1,9 +1,6 @@
 {
-  "_note": "Permissive redistribution defaults. built-in rule punctuation only; CC0 and CC BY-SA punctuation weights and IPAdic/Mozc-derived normalization dictionary are not required or loaded.",
+  "_note": "Defaults of the distribution. Punctuation: the bundled models (CC BY-SA 4.0, licenses/punct_ja_conv.NOTICE.txt); for rules only set punctuation=rule and leave the two files out. The IPAdic/Mozc-derived normalization (seibunka) is off and not bundled.",
   "provider_fallback": "cpu",
-  "punctuation": "rule",
-  "punct_model_path": "",
-  "punct_nn_model_path": "",
   "seibunka": {
     "enabled": false
   },

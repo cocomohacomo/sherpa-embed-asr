@@ -46,6 +46,8 @@ def main() -> int:
     ap.add_argument("--gap-min", type=float, default=0.12)
     ap.add_argument("--gap-max", type=float, default=0.9)
     ap.add_argument("--seed", type=int, default=17)
+    ap.add_argument("--short-opening", action="store_true",
+                    help="the first turn is 0.7-1.6 s of a clip: an uncertain voice opens the meeting")
     args = ap.parse_args()
     rng = random.Random(args.seed)
     clips = [m for m in json.loads(Path(args.manifest).read_text(encoding="utf-8")) if m.get("ok", True)]
@@ -65,7 +67,7 @@ def main() -> int:
         t = 0.5
         turns = []
         prev = None
-        for _ in range(per_file):
+        for n in range(per_file):
             choices = [s for s in spks if s != prev and by_spk[s]]
             if not choices:
                 break
@@ -75,13 +77,17 @@ def main() -> int:
             if not wav.is_absolute() and not wav.is_file():  # relative to the manifest
                 wav = Path(args.manifest).parent / wav
             a = _trim(_read_wav_f32(wav)[0])
-            turns.append({"start": round(t, 3), "end": round(t + a.size / SR, 3), "spk": spk, "text": m["text"]})
+            text = m["text"]
+            short = args.short_opening and n == 0
+            if short:
+                a, text = a[: int(rng.uniform(0.7, 1.6) * SR)], ""  # the words of the cut are unknown
+            turns.append({"start": round(t, 3), "end": round(t + a.size / SR, 3), "spk": spk, "text": text})
             pcm.append(a)
             t += a.size / SR
-            gap = rng.uniform(args.gap_min, args.gap_max)
+            gap = 0.7 if short else rng.uniform(args.gap_min, args.gap_max)
             pcm.append(np.zeros(int(gap * SR), np.float32))
             t += int(gap * SR) / SR
-            prev = spk
+            prev = None if short else spk  # the same voice or another goes on
         pcm.append(np.zeros(SR, np.float32))
         x = np.concatenate(pcm)
         name = f"meet{f:02d}"

@@ -188,16 +188,7 @@ def main(argv: list[str] | None = None) -> int:
     synth_rttm = fixtures / "ja_meeting_synth_16k.rttm"
     synth_ref = fixtures / "ja_meeting_synth_16k.reference.json"
     if not synth_wav.is_file():
-        py = Path(os.environ.get("PYTHON", r"C:\py311\python.exe"))
-        subprocess.check_call(
-            [
-                str(py),
-                str(root / "scripts" / "make_ja_meeting_synth_fixture.py"),
-                "--root",
-                str(root),
-            ],
-            cwd=str(root),
-        )
+        raise SystemExit(f"{synth_wav} is missing: restore it, or scripts/make_synth_fixtures.py")
 
     rows: list[dict[str, Any]] = []
     gates: dict[str, Any] = {}

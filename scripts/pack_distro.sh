@@ -10,7 +10,7 @@
 #   python  lib + the sherpa_embed_asr Python package (source and wheel) for a Python of one's own
 #   bench   python + the benchmark app and a relocatable CPython (runtime/) so ./asr-bench.sh starts
 #           the browser UI without a system Python (the default, the package of earlier versions)
-# Standalone: ASR, VAD and diarization models are collected by fetch_models.sh and bundled. Default packages use built-in rule punctuation and omit external punctuation and IPAdic-derived text assets.
+# Standalone: ASR, VAD and diarization models are collected by fetch_models.sh and bundled. Default packages include the punctuation models (CC BY-SA 4.0) and omit the 正文化 models and IPAdic-derived text assets.
 # No in-process LLM: an external LLM reads llm_context (docs/LLM_INTERFACE.md).
 # PACK_CMAKE_ARGS: extra cmake configure arguments.
 #
@@ -24,8 +24,7 @@
 #   <out>/bin/        asr_bundle_check, asr_events_jsonl, asr_demo_file, asr_optimize_model
 #   <out>/include/    asr_c_api.h (+ internal headers)
 #   <out>/models/     only the files the default configuration loads
-#   <out>/configs/    product configs + built-in rule punctuation (no external punctuation model).
-#   Default redistribution profile excludes CC BY-SA punctuation weights and IPAdic/Mozc dictionary assets.
+#   <out>/configs/    product configs + the punctuation models (punct_ja_conv.bin, punct_ja_gru.bin)
 #   <out>/csharp/     P/Invoke bindings
 #   <out>/lib/cmake/, lib/pkgconfig/   find_package(sherpa_embed_asr) / pkg-config
 #   <out>/examples/c/ minimal C consumer (WAV → SRT / JSON / text)
@@ -122,13 +121,14 @@ if [[ "$WITH_PYTHON" == 1 ]]; then
 fi
 
 mkdir -p "$OUT/configs" "$OUT/licenses" "$OUT/csharp" "$OUT/docs"
-cp "$ROOT"/configs/*.json "$OUT/configs/"
+cp "$ROOT"/configs/*.json "$ROOT/configs/punct_ja_conv.bin" "$ROOT/configs/punct_ja_gru.bin" "$OUT/configs/"
 # CPU ONNX Runtime only: OpenVINO EP libraries of a sherpa-onnx install are not packed
 rm -f "$OUT"/lib/libopenvino* "$OUT"/lib/onnxruntime_providers_openvino* "$OUT"/bin/openvino*.dll \
   "$OUT"/bin/onnxruntime_providers_openvino.dll "$OUT"/bin/tbb*.dll
 cp -a "$ROOT/licenses/." "$OUT/licenses/"
-# This default package excludes CC BY-SA model weights and IPAdic/Mozc-derived data.
-rm -f "$OUT/licenses/punct_ja_conv.NOTICE.txt" "$OUT/licenses/seibunka_ngram.NOTICE.txt" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt" "$OUT/licenses/punct_ja_cv.NOTICE.txt"
+# The punctuation models are CC BY-SA 4.0 (their notice stays); the 正文化 models and
+# IPAdic/Mozc-derived data are not in this package.
+rm -f "$OUT/licenses/seibunka_ngram.NOTICE.txt" "$OUT/licenses/mozc_dictionary_oss.NOTICE.txt" "$OUT/licenses/punct_ja_cv.NOTICE.txt"
 cp "$ROOT/LICENSE" "$OUT/LICENSE"
 cp -a "$ROOT/csharp/SherpaEmbedAsr" "$OUT/csharp/"
 cp "$ROOT/README.md" "$OUT/"
@@ -154,7 +154,7 @@ if [[ "$WITH_BENCH" == 1 ]]; then
   done
 fi
 mkdir -p "$OUT/testdata/fixtures"
-for f in sample_16k.wav mic_clip_5s.wav; do
+for f in README.md sample_16k.wav ja_synth_5s.wav; do
   [[ -f "$ROOT/testdata/fixtures/$f" ]] && cp "$ROOT/testdata/fixtures/$f" "$OUT/testdata/fixtures/"
 done
 
@@ -246,7 +246,7 @@ if [[ "$WITH_MODELS" == 1 && "$WITH_PYTHON" == 1 ]]; then
     --root "$OUT" --engine native "${EXPECT[@]}" || { echo "smoke_engine failed on $OUT" >&2; exit 1; }
 elif [[ "$WITH_MODELS" == 1 ]]; then
   # lib: no Python in the package — the bundled tool transcribes a fixture from outside the tree
-  SMOKE_OUT="$(cd / && env -u SHERPA_EMBED_ASR_LIB "$OUT/bin/asr_events_jsonl" "$OUT/testdata/fixtures/mic_clip_5s.wav" \
+  SMOKE_OUT="$(cd / && env -u SHERPA_EMBED_ASR_LIB "$OUT/bin/asr_events_jsonl" "$OUT/testdata/fixtures/ja_synth_5s.wav" \
     --options "emit_partials=0" 2>/dev/null)" || { echo "asr_events_jsonl failed on $OUT" >&2; exit 1; }
   grep -q '"type":"final"' <<<"$SMOKE_OUT" || { echo "no final from asr_events_jsonl on $OUT" >&2; exit 1; }
   echo "engine smoke (lib): $(grep -c '"type":"final"' <<<"$SMOKE_OUT") final(s)"

@@ -1,4 +1,4 @@
-# 実機テスト結果 2026-11-10 PC21T0075
+# 実機テスト結果 2026-11-10 PC-A
 - CPU / コア / RAM / OS: Intel(R) Core(TM) i5-10310U CPU @ 1.70GHz / 8 論理コア / 7.8 GB / Microsoft Windows 10 Enterprise LTSC
 - コミット: `0b48e6a Real-machine test instructions for Cursor (Windows) and benchmark/real_machine_check.py.`
 - llama.cpp: なし（`$env:LLAMA_CPP_ROOT` 未設定 → LFM 関連はスキップ）

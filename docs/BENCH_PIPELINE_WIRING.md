@@ -56,5 +56,5 @@ C:\py311\python.exe -m pytest benchmark/tests/test_pipeline_wiring.py
   benchmark/tests/test_mic_level_and_live_rtf.py -q
 ```
 
-`mic_clip_5s.wav` の EngineHost ファイル→ライブ スモークで、
+`ja_synth_5s.wav` の EngineHost ファイル→ライブ スモークで、
 ファイル途中テキスト・最終テキスト・ライブ非空・`emit_partials` 復元を確認。

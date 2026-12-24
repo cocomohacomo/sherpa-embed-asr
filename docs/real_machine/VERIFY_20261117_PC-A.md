@@ -1,4 +1,4 @@
-# 実機検証 2026-11-17 PC21T0075（0.16.0 以降）
+# 実機検証 2026-11-17 PC-A（0.16.0 以降）
 - CPU / RAM / OS: Intel(R) Core(TM) i5-10310U CPU @ 1.70GHz / 7.8 GB / Microsoft Windows 10 Enterprise LTSC
 - コミット: `8e4f2f6 Cursor verification prompt for the real machine (0.16.0 and later)`（`origin/claude/eloquent-cerf-jy68w7` tip。`docs/CURSOR_VERIFY.md` あり。main の `31b1bdb` の直後）
 - sherpa-onnx: `D:/DX/sherpa-embed-asr/third_party/sherpa-onnx/install-openvino`
@@ -12,7 +12,7 @@
 | 1 モデル | OK | int8 デコーダ / campplus_split / kana_kanji（10,738,195）あり。`benchmark_out/package/logs/1.log` |
 | 2 作成 | OK | zip **234,028,881** bytes、sha256 `fd79bb6b351d1f44681792587198ee108ad18eae096db44806313d8e80e09cc3`。staged **381,540,894**。kana_kanji_check identical、encoder opt あり、engine smoke ok、bundle `0.16.0` OK。`2.log` / `2_meta.log` |
 | 3 中身 | OK | llama/lfm/分割前 CAM++/fp32 デコーダなし。kana **7,305,031**。HOMOPHONE/POSTPROCESS/MULTILINGUAL/AsrTextCore.cs あり。`import sherpa_onnx` → ModuleNotFoundError。`3.log` |
-| 4 展開後 | ほぼ OK | bundle OK、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]）、数字 OK、`[0.0, 20.0]`、ch_0/ch_1、先頭に「研修のため」。**homophone_evidence()** は ctypes OverflowError（64-bit ハンドル、argtypes 未設定）。`4.log` |
+| 4 展開後 | ほぼ OK | bundle OK、llm-context/2、テキストコア（夫婦喧嘩・[内輪/うちわ/団扇/other]）、数字 OK、`[0.0, 20.0]`、ch_0/ch_1、先頭に「（冒頭の句）」。**homophone_evidence()** は ctypes OverflowError（64-bit ハンドル、argtypes 未設定）。`4.log` |
 
 ## V1 会議データ
 OK。JVNV から meet00〜meet09（.wav/.rttm/.json）。`benchmark_out/verify/logs/V1.log`
@@ -51,7 +51,7 @@ WAV: meet00、`--speed 1`、DLL は `SHERPA_EMBED_ASR_ROOT=$P`。
 
 | 項目 | 結果 | 備考 |
 |---|---|---|
-| A 冒頭の欠落 | OK | `head_drop_12s.wav` に「研修のため、不在です。」あり |
+| A 冒頭の欠落 | OK | `head_drop_12s.wav` に「（冒頭の句）。」あり |
 | B 最初の文字まで（秒） | 概算のみ | 12s ファイル完了 ~8.4s（RTF 0.67）。画面 1 文字のストップウォッチ目視は未。途中表示は V3/F で確認 |
 | C 伸び方 | 実装・ライブで確認 | JS に reveal pace あり。ライブで partial テキスト更新を確認 |
 | D 引っかかり | 未（GUI） | API 負荷中の体感は未測定 |

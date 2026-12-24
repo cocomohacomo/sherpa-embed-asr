@@ -285,6 +285,20 @@ std::vector<double> OnlineSpeakerClusterer::CentredSimilarities(const std::vecto
   return out;
 }
 
+int OnlineSpeakerClusterer::UnsettledMatch(const std::vector<float>& sims,
+                                           const std::vector<double>& centred) const {
+  if (opt_.unsettled_similarity <= 0.f) return -1;
+  const float floor = std::min(opt_.unsettled_similarity, opt_.similarity_threshold);
+  const double centred_floor = std::min(opt_.live_center_sticky, opt_.live_center_threshold);
+  int best = -1;
+  for (size_t i = 0; i < prototypes_.size(); ++i) {
+    if (prototypes_[i].weight >= opt_.min_new_speaker_sec || sims[i] < floor) continue;
+    if (!centred.empty() && centred[i] < centred_floor) continue;
+    if (best < 0 || sims[i] > sims[static_cast<size_t>(best)]) best = static_cast<int>(i);
+  }
+  return best;
+}
+
 int OnlineSpeakerClusterer::IndexOf(const std::string& id) const {
   for (size_t i = 0; i < prototypes_.size(); ++i)
     if (prototypes_[i].spk_id == id) return static_cast<int>(i);
@@ -524,6 +538,8 @@ std::string OnlineSpeakerClusterer::AssignEmbedding(const std::vector<float>& in
       if (seed || ok) return UpdateProto(li, emb, t1, dur);
     }
   }
+  const int young = UnsettledMatch(sims, centred);
+  if (young >= 0) return UpdateProto(young, emb, t1, dur);
   /* python expected_speakers: past it, a further voice needs a longer piece */
   if (opt_.expected_speakers > 0 && best_i >= 0 &&
       static_cast<int32_t>(prototypes_.size()) >= opt_.expected_speakers && dur < opt_.extra_speaker_min_sec)

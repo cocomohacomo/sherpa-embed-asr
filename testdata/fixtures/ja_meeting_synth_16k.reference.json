@@ -1,93 +1,47 @@
 {
   "turns": [
     {
-      "start": 0.0,
-      "end": 5.5,
-      "speaker": "A"
+      "start": 0.3,
+      "end": 6.658,
+      "speaker": "A",
+      "text": "それでは定例会議を始めます。最初に、先週の作業の報告をお願いします。"
     },
     {
-      "start": 6.2,
-      "end": 10.45,
-      "speaker": "B"
+      "start": 7.358,
+      "end": 12.816,
+      "speaker": "B",
+      "text": "先週は新しい機能の設計を進めて、試験の計画を作りました。"
     },
     {
-      "start": 11.149999999999999,
-      "end": 14.999937499999998,
-      "speaker": "A"
+      "start": 13.516,
+      "end": 17.702,
+      "speaker": "A",
+      "text": "わかりました。次に、予算の状況を教えてください。"
     },
     {
-      "start": 15.699937499999997,
-      "end": 19.749937499999998,
-      "speaker": "C"
+      "start": 18.402,
+      "end": 23.344,
+      "speaker": "C",
+      "text": "予算は計画のとおりで、今月の残りは全体の三割ほどです。"
     },
     {
-      "start": 20.449937499999997,
-      "end": 24.199937499999997,
-      "speaker": "B"
+      "start": 24.044,
+      "end": 28.83,
+      "speaker": "B",
+      "text": "試験の機材を一台追加したいので、あとで相談させてください。"
     },
     {
-      "start": 24.899937499999997,
-      "end": 28.199937499999997,
-      "speaker": "A"
+      "start": 29.53,
+      "end": 32.817,
+      "speaker": "A",
+      "text": "では、その件は来週の会議で決めましょう。"
     }
   ],
   "meta": {
-    "kind": "ja_meeting_synth",
-    "source": "D:\\DX\\sherpa-embed-asr\\testdata\\fixtures\\mic_clip_5s.wav",
-    "wav": "D:\\DX\\sherpa-embed-asr\\testdata\\fixtures\\ja_meeting_synth_16k.wav",
-    "rttm": "D:\\DX\\sherpa-embed-asr\\testdata\\fixtures\\ja_meeting_synth_16k.rttm",
+    "kind": "ja_meeting_synth_16k",
     "sample_rate": 16000,
-    "duration_sec": 28.8999375,
+    "duration_sec": 33.117125,
     "n_turns": 6,
-    "n_speakers": 3,
-    "gap_sec": 0.7,
-    "repeats": 2,
-    "speakers": {
-      "A": {
-        "pitch": 1.0,
-        "gain": 1.0
-      },
-      "B": {
-        "pitch": 0.78,
-        "gain": 0.88
-      },
-      "C": {
-        "pitch": 1.18,
-        "gain": 0.92
-      }
-    },
-    "turns": [
-      {
-        "start": 0.0,
-        "end": 5.5,
-        "speaker": "A"
-      },
-      {
-        "start": 6.2,
-        "end": 10.45,
-        "speaker": "B"
-      },
-      {
-        "start": 11.149999999999999,
-        "end": 14.999937499999998,
-        "speaker": "A"
-      },
-      {
-        "start": 15.699937499999997,
-        "end": 19.749937499999998,
-        "speaker": "C"
-      },
-      {
-        "start": 20.449937499999997,
-        "end": 24.199937499999997,
-        "speaker": "B"
-      },
-      {
-        "start": 24.899937499999997,
-        "end": 28.199937499999997,
-        "speaker": "A"
-      }
-    ],
-    "note": "Synthetic meeting-like fixture for Phase 9. Real JA meeting WAV+RTTM should be user-provided (not committed). Suite IngCrowd samples are CC BY-NC — local path compare only, never redistribute."
+    "source": "scripts/make_synth_fixtures.py (Open JTalk, CC BY 3.0 voices)"
   }
 }

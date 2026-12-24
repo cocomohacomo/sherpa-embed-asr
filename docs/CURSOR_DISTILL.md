@@ -138,7 +138,7 @@ python scripts/distill/evaluate.py \
 
 ### 6-0. 2 回目の試運転の前に（2026-11-12 の 1 回目の結果を受けて）
 
-1 回目（[real_machine/DISTILL_RESULT_20261112_hacomo-DAIV-DQZ510.md](real_machine/DISTILL_RESULT_20261112_hacomo-DAIV-DQZ510.md)）は、
+1 回目（[real_machine/DISTILL_RESULT_20261112_GPU-PC.md](real_machine/DISTILL_RESULT_20261112_GPU-PC.md)）は、
 学習率 3e-4 / 1e-4 のどちらも step 850 で損失が NaN になった。学習率で変わらないので、fp16（autocast）か特定のバッチが原因とみて、`train.py` を直した:
 
 - **fp16 は既定で使わない**（`--amp` で使う）。CAM++ の統計プーリングの平方根が fp16 で負になりうる。GTX 1060（Pascal）は fp16 がむしろ遅い。

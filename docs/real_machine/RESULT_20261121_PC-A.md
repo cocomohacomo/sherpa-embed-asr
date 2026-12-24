@@ -1,4 +1,4 @@
-﻿# 実機テスト結果 2026-11-21 PC21T0075
+﻿# 実機テスト結果 2026-11-21 PC-A
 - CPU / コア / RAM / OS: Intel(R) Core(TM) i5-10310U @ 1.70GHz / 8 スレッド / 7.8 GB / Windows 10 Enterprise LTSC (10.0.17763)
 - コミット: `96e74d3 0.18.0: FP32 ASR decoder by default ...`（ブランチ `claude/modest-hypatia-939e4o`）
 - llama.cpp: なし

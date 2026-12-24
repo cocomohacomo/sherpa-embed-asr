@@ -27,7 +27,7 @@ EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 SEG = REPO / "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
 ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
 WAVS = [
-    REPO / "testdata/fixtures/mic_clip_5s.wav",
+    REPO / "testdata/fixtures/ja_synth_5s.wav",
     REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs/1.wav",
     REPO / "testdata/fixtures/multi_spk_synth_16k.wav",
 ]

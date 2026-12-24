@@ -60,12 +60,12 @@ CPU に戻す:
 
 ```powershell
 $env:SHERPA_ONNX_OPENVINO = '1'
-python -m sherpa_embed_asr.harness .\testdata\fixtures\mic_clip_5s.wav `
+python -m sherpa_embed_asr.harness .\testdata\fixtures\ja_synth_5s.wav `
   --root . --provider 'openvino:configs\openvino-cpu.config'
 # metrics の fell_back_to_cpu が false、ログに Fallback to cpu が出ないこと
 
 # GPU (UHD) 例
-python -m sherpa_embed_asr.harness .\testdata\fixtures\mic_clip_5s.wav `
+python -m sherpa_embed_asr.harness .\testdata\fixtures\ja_synth_5s.wav `
   --root . --provider 'openvino:configs\openvino-gpu.config'
 ```
 

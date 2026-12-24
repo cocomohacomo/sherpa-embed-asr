@@ -132,7 +132,7 @@ for cmd in asr-bench.cmd asr-bench-console.cmd asr-bench-web.cmd ベンチマー
   [[ -f "$ROOT/$cmd" ]] && cp "$ROOT/$cmd" "$OUT/"
 done
 mkdir -p "$OUT/testdata/fixtures"
-for f in sample_16k.wav mic_clip_5s.wav; do
+for f in README.md sample_16k.wav ja_synth_5s.wav; do
   [[ -f "$ROOT/testdata/fixtures/$f" ]] && cp "$ROOT/testdata/fixtures/$f" "$OUT/testdata/fixtures/"
 done
 cat > "$OUT/BENCH_README.md" <<'EOF'

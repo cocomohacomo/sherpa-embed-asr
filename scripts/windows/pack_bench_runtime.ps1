@@ -59,7 +59,7 @@ foreach ($cmd in @(
 $fixSrc = Join-Path $Root "testdata\fixtures"
 $fixDst = Join-Path $Out "testdata\fixtures"
 New-Item -ItemType Directory -Force -Path $fixDst | Out-Null
-foreach ($wav in @("sample_16k.wav", "mic_clip_5s.wav")) {
+foreach ($wav in @("README.md", "sample_16k.wav", "ja_synth_5s.wav")) {
     $p = Join-Path $fixSrc $wav
     if (Test-Path $p) { Copy-Item $p (Join-Path $fixDst $wav) -Force }
 }
@@ -80,7 +80,7 @@ foreach ($wav in @("sample_16k.wav", "mic_clip_5s.wav")) {
     "同梱の ``python\python.exe`` で動きます。システム Python は不要です。",
     "認識エンジンは C++ ライブラリ（``bin\sherpa_embed_asr.dll``）。``--engine python``（参照実装）は sherpa-onnx の wheel が別途必要（同梱しない）。",
     "動作確認（画面なし）: ``python\python.exe benchmark\smoke_engine.py``",
-    "サンプル音声: ``testdata\fixtures\mic_clip_5s.wav``",
+    "サンプル音声: ``testdata\fixtures\ja_synth_5s.wav``",
     "",
     "正文化（既定 ON、文字 n-gram）・文脈補正（LFM2.5-230M）・語の再投入・欠落ガードは「環境」タブの「テキスト処理」で切り替え。",
     "文字起こしは「正文 / 原文」を切り替えて表示し、コピー / TXT / SRT で保存できます。",

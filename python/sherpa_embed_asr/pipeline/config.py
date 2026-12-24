@@ -100,6 +100,7 @@ class AsrHarnessConfig:
     # folds clusters with less than relabel_absorb_share of the session's
     # speech into the nearest larger one.
     diarization_min_new_speaker_sec: float
+    diarization_unsettled_similarity: float
     diarization_expected_speakers: int
     diarization_extra_speaker_min_sec: float
     diarization_relabel_absorb_share: float
@@ -367,6 +368,7 @@ class AsrHarnessConfig:
             relabel_micro_threshold=self.diarization_relabel_micro_threshold,
             live_relabel_sec=self.diarization_live_relabel_sec,
             min_new_speaker_sec=self.diarization_min_new_speaker_sec,
+            unsettled_similarity=self.diarization_unsettled_similarity,
             expected_speakers=self.diarization_expected_speakers,
             extra_speaker_min_sec=self.diarization_extra_speaker_min_sec,
             relabel_absorb_share=self.diarization_relabel_absorb_share,

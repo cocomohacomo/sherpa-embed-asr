@@ -1,6 +1,6 @@
-# CAM++ 蒸留 結果（2026-11-12、hacomo-DAIV-DQZ510）
+# CAM++ 蒸留 結果（2026-11-12、GPU-PC）
 
-GPU 機 `hacomo-DAIV-DQZ510` で `docs/CURSOR_DISTILL.md`（コミット `bf6143e`）の §0〜§6-1 まで実行した。試運転は既定の学習率と `--lr 1e-4` の 2 回とも step 850 で損失が NaN になった。手順書の表は「`--lr 1e-4` でも nan が続くなら止まって報告」なので、本番（§6-2）・書き出し・学習後の評価（§7）・持ち帰り tar.gz（§8）には進んでいない。学習スクリプトは変更していない。
+GPU 機 `GPU-PC` で `docs/CURSOR_DISTILL.md`（コミット `bf6143e`）の §0〜§6-1 まで実行した。試運転は既定の学習率と `--lr 1e-4` の 2 回とも step 850 で損失が NaN になった。手順書の表は「`--lr 1e-4` でも nan が続くなら止まって報告」なので、本番（§6-2）・書き出し・学習後の評価（§7）・持ち帰り tar.gz（§8）には進んでいない。学習スクリプトは変更していない。
 
 このファイルが Claude への引き継ぎである。ログ本体はリポジトリに入れていない。GPU 機のログは `runs/logs/6_trial.log`。
 
@@ -13,7 +13,7 @@ GPU 機 `hacomo-DAIV-DQZ510` で `docs/CURSOR_DISTILL.md`（コミット `bf6143
 | OS / Python / torch / CUDA | Ubuntu 26.04.1。システムの `python3` は 3.14.4 のため、手順書の 3.10〜3.13 に合わせ uv の CPython 3.12.14 で `.venv` を作った。torch 2.6.0+cu124（`pip install torch --index-url https://download.pytorch.org/whl/cu124`）。`torch.cuda.is_available()` は True。512×512 の matmul は GPU 上で完了した。cu124 ホイールに sm_60 カーネルがあり、sm_61 で動いた |
 | ディスク | 終了時点の空き 約 75GB（使用率 83%）。`/` と `/home` は同一ディスク。`/data` は無い |
 | コミット | `bf6143e9b94c6cdae367bc6193e2ce6fd368c2f1`（ブランチ `claude/modest-hypatia-939e4o`） |
-| 作業場所 | `/home/hacomo/Projects/train-CAM++/sherpa-embed-asr` |
+| 作業場所 | `/home/<user>/Projects/train-CAM++/sherpa-embed-asr` |
 
 `train.py` は CUDA のとき `torch.autocast(..., dtype=torch.float16)` と `GradScaler` を使う（`amp = dev.type == "cuda"`）。開発機の CPU スモークはこの経路を通らない。
 
@@ -21,7 +21,7 @@ GPU 機 `hacomo-DAIV-DQZ510` で `docs/CURSOR_DISTILL.md`（コミット `bf6143
 
 | | 値 |
 |---|---|
-| 学習 | ReazonSpeech small（`reazon-research/reazonspeech`、`small`）。ゲート付き。アカウント `hacomo` の既存トークンで読めた。62047 行。壊れた 1 行（index 58004、`00a/cd6fd726264c3.flac`、flac decoder）を除き 62046 ファイル、6.6GB。置き場は `/home/hacomo/Projects/train-CAM++/data/reazon_small` |
+| 学習 | ReazonSpeech small（`reazon-research/reazonspeech`、`small`）。ゲート付き。既存トークンで読めた。62047 行。壊れた 1 行（index 58004、`00a/cd6fd726264c3.flac`、flac decoder）を除き 62046 ファイル、6.6GB。置き場は `/home/<user>/Projects/train-CAM++/data/reazon_small` |
 | manifest | `python scripts/distill/make_manifest.py` の出力: `train 52405, valid 539, skipped 9102, 96.3 h -> .cache/distill/data`。`train.py` は 3 秒未満（`ctx_sec * 0.75`）を落とすので、ログの学習発話数は 44028。検証は 539 のまま。雑音ファイルは 0（`--noise-dir` なし、合成雑音） |
 | 検証 | JVS 100 話者 / 800 発話（`scripts/prepare_jvs_spk.py --max-speakers 100`） |
 | 最終評価 | JVNV ok 149 / 160（`scripts/fetch_jvnv_manifest.py`）。学習後の student 評価は未実施 |

@@ -71,28 +71,33 @@ def main() -> int:
             "silero_vad.LICENSE.txt", "pyannote_segmentation3.LICENSE.txt",
             "3dspeaker.NOTICE.txt",
             "whisper-diarization-suite.NOTICE.txt",
+            "punct_ja_conv.NOTICE.txt",  # CC BY-SA 4.0: credit, license and changes
         )
         for name in package_required:
             if not (package / "licenses" / name).is_file():
-                errors.append(f"staged permissive package is missing licenses/{name}")
+                errors.append(f"staged package is missing licenses/{name}")
         forbidden_assets = (
-            "configs/punct_ja_cv.tsv", "configs/punct_ja_conv.bin", "configs/punct_ja_gru.bin",
+            "configs/punct_ja_cv.tsv",
             "configs/seibunka_ngram.bin", "configs/seibunka_keep.tsv",
             "configs/seibunka_ranker.bin", "models/seibunka/kana_kanji.tsv",
         )
         for name in forbidden_assets:
             if (package / name).exists():
-                errors.append(f"permissive package contains restricted asset: {name}")
+                errors.append(f"default package contains restricted asset: {name}")
         config_path = package / "configs/asr_default.json"
         if config_path.is_file():
             import json
             config = json.loads(config_path.read_text(encoding="utf-8"))
-            if config.get("punctuation") != "rule":
-                errors.append("permissive package must use built-in rule punctuation (no external model)")
+            if config.get("punctuation", "model") == "model":  # the schema's default
+                for key, name in (("punct_model_path", "configs/punct_ja_conv.bin"),
+                                  ("punct_nn_model_path", "configs/punct_ja_gru.bin")):
+                    name = config.get(key, name)
+                    if not name or not (package / name).is_file():
+                        errors.append(f"punctuation model {key}={name!r} is not in the package")
             if config.get("seibunka", {}).get("enabled") is not False:
-                errors.append("permissive package must disable seibunka")
+                errors.append("default package must disable seibunka")
         else:
-            errors.append("permissive package is missing configs/asr_default.json")
+            errors.append("default package is missing configs/asr_default.json")
         if not (package / "LICENSE").is_file():
             errors.append("staged package is missing root LICENSE")
         if not (package / "licenses/THIRD_PARTY_NOTICES.md").is_file():
@@ -103,7 +108,7 @@ def main() -> int:
         for error in errors:
             print(f" - {error}", file=sys.stderr)
         return 1
-    print(f"LICENSE AUDIT: PASS ({len(REQUIRED_LICENSES)} source license/notice files; permissive package profile enforced when staged)")
+    print(f"LICENSE AUDIT: PASS ({len(REQUIRED_LICENSES)} source license/notice files; default package profile enforced when staged)")
     return 0
 
 

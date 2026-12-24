@@ -25,7 +25,7 @@ from native_build import has_sherpa, library, load_library
 REPO = Path(__file__).resolve().parents[2]
 ASR = REPO / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/tokens.txt"
 EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
-WAV = REPO / "testdata/fixtures/mic_clip_5s.wav"
+WAV = REPO / "testdata/fixtures/ja_synth_5s.wav"
 WAV2 = REPO / "testdata/fixtures/ja_meeting_synth_16k.wav"
 HAVE_LIB = library() is not None
 HAVE_EMB = HAVE_LIB and has_sherpa() and EMB.is_file() and WAV.is_file()

@@ -26,7 +26,7 @@ os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
 _WAV = _ROOT / "testdata" / "fixtures" / "multi_spk_synth_16k.wav"
-_FALLBACK = _ROOT / "testdata" / "fixtures" / "mic_clip_5s.wav"
+_FALLBACK = _ROOT / "testdata" / "fixtures" / "ja_synth_5s.wav"
 
 
 @pytest.mark.skipif(
@@ -60,7 +60,7 @@ def test_file_path_emits_speaker_when_diarization_on() -> None:
         assert str(seg.speaker).startswith("spk_"), seg.speaker
 
 
-@pytest.mark.skipif(not _FALLBACK.is_file(), reason="mic_clip missing")
+@pytest.mark.skipif(not _FALLBACK.is_file(), reason="fixture wav missing")
 def test_default_off_keeps_asr_only() -> None:
     try:
         from sherpa_embed_asr.dll_guard import ensure_native_isolation

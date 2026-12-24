@@ -43,6 +43,25 @@ class StickyGapTests(unittest.TestCase):
         # assign() ignores pcm when embedder is set; pass dummy.
         return clusterer.assign(np.zeros(1600, dtype=np.float32), t0, t1)
 
+    def test_a_voice_known_from_one_word_takes_the_next_long_piece(self) -> None:
+        """unsettled_similarity: below the usual threshold, only while the
+        speaker has less than min_new_speaker_sec of speech."""
+        base, near, far = np.eye(8, dtype=np.float32)[:3]
+        near, far = base * 0.45 + near * 0.893, base * 0.2 + far * 0.98  # cosines 0.45, 0.2
+        kw = dict(min_new_speaker_sec=2.0, unsettled_similarity=0.4)
+        for first_sec, piece, want in (
+            (0.6, near, "spk_0"),  # the opening word, then the same voice
+            (0.6, far, "spk_1"),  # ... then another voice
+            (3.0, near, "spk_1"),  # a settled speaker: the usual threshold
+        ):
+            with self.subTest(first_sec=first_sec, want=want):
+                c = self._clusterer(**kw)
+                self._feed(c, base, 0.0, first_sec)
+                self.assertEqual(self._feed(c, piece, first_sec + 0.6, first_sec + 4.0), want)
+        c = self._clusterer(**{**kw, "unsettled_similarity": 0.0})  # off
+        self._feed(c, base, 0.0, 0.6)
+        self.assertEqual(self._feed(c, near, 1.2, 4.6), "spk_1")
+
     def test_sticky_reuses_last_within_gap(self) -> None:
         """Near-match below main threshold still sticks within gap."""
         clusterer = self._clusterer(

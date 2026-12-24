@@ -131,7 +131,7 @@ print('no key file:', not (d / 'keys').exists())               # Windows は鍵�
 
 ```powershell
 $J = "C:\tmp\日本語の フォルダ"; mkdir -Force $J | Out-Null
-Copy-Item D:\DX\sherpa-embed-asr\testdata\fixtures\mic_clip_5s.wav "$J\録音.wav"
+Copy-Item D:\DX\sherpa-embed-asr\testdata\fixtures\ja_synth_5s.wav "$J\録音.wav"
 Copy-Item D:\DX\sherpa-embed-asr\configs\calibration\sherpa-campp-zh-host-default.json "$J\較正.json"
 python -c @"
 import sys, json; sys.path.insert(0, r'D:\DX\sherpa-embed-asr\python')
@@ -164,7 +164,7 @@ dotnet new console -o $C -n SeaCheck 2>&1 | Select-Object -Last 1
 dotnet add $C reference D:\DX\sherpa-embed-asr\csharp\SherpaEmbedAsr\SherpaEmbedAsr.csproj 2>&1 | Select-Object -Last 1
 @'
 using SherpaEmbedAsr;
-var wav = @"D:\DX\sherpa-embed-asr\testdata\fixtures\mic_clip_5s.wav";
+var wav = @"D:\DX\sherpa-embed-asr\testdata\fixtures\ja_synth_5s.wav";
 var a = AudioFile.Decode(wav);
 Console.WriteLine($"decode {a.Format} {a.SampleRate} {a.Channels} {a.Frames}");
 try { AudioFile.Decode(@"C:\tmp\none.wav"); } catch (AsrException e) { Console.WriteLine($"missing {e.Code}"); }

@@ -27,7 +27,7 @@ for _p in (_BENCH, _PY, _ROOT):
 os.environ.setdefault("SHERPA_EMBED_ASR_ROOT", str(_ROOT))
 os.environ.setdefault("WDS_INSTALL_ROOT", str(_ROOT))
 
-_WAV = _ROOT / "testdata" / "fixtures" / "mic_clip_5s.wav"
+_WAV = _ROOT / "testdata" / "fixtures" / "ja_synth_5s.wav"
 
 
 @pytest.mark.skipif(not _WAV.is_file(), reason="fixture wav missing")

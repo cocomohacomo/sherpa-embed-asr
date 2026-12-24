@@ -99,7 +99,7 @@ Bash: `ASR_FETCH_EMBEDDING=1 ./scripts/fetch_models.sh`
 | `testdata/fixtures/multi_spk_synth_16k.wav` | 2 話者合成（ピッチ差 + 無音ギャップ） |
 | `testdata/fixtures/multi_spk_synth_16k.rttm` | 参照 SPEAKER 行 |
 | `testdata/fixtures/multi_spk_synth_16k.reference.json` | suite 互換 `turns[]` |
-| `scripts/make_multispeaker_fixture.py` | 再生成（`--repeats` / `--gap-sec`） |
+| `scripts/make_synth_fixtures.py` | 再生成（合成音声） |
 | `scripts/suite_reference_to_rttm.py` | ローカル suite `reference.json` → RTTM |
 
 公開 JA 対話が無い場合の **配線用合成**。本番 DER は:
@@ -128,7 +128,7 @@ $env:ASR_FETCH_EMBEDDING = '1'
 .\scripts\windows\fetch_models.ps1
 
 C:\py311\python.exe -m pip install -e .\python
-C:\py311\python.exe scripts\make_multispeaker_fixture.py --root . --repeats 1
+C:\py311\python.exe scripts\make_synth_fixtures.py --voices <声モデルのフォルダ>
 
 C:\py311\python.exe -m sherpa_embed_asr.der_eval `
   --wav testdata\fixtures\multi_spk_synth_16k.wav `
@@ -204,7 +204,7 @@ CC BY-NC 参照のみ（結果 JSON は `benchmark_out/`、WAV は同梱しな�
 
 ## 回帰
 
-- diarization OFF 既定のまま `mic_clip_5s` / CER ゲートが通ること
+- diarization OFF 既定のまま `ja_synth_5s` / CER ゲートが通ること
 - `benchmark/tests/test_zipformer_live_after_file.py` 等の既存ライブ回帰を壊さないこと
 - `python/tests/test_der.py` が suite ミラー採点を守ること
 

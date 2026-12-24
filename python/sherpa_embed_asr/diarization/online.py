@@ -168,6 +168,9 @@ class OnlineSpeakerClusterer(
 
         if short:
             return self._touch_proto(best_i, t1), None
+        young = self._unsettled_match(sims, centred)
+        if young >= 0:
+            return self._update_proto(young, emb, t1, dur), None
         # Expected speaker count (a prior, not a cap): past it, a further
         # voice needs a longer piece; shorter ones go to the nearest voice.
         if (
@@ -178,6 +181,24 @@ class OnlineSpeakerClusterer(
         ):
             return self._touch_proto(best_i, t1), None
         return self._new_speaker(emb, t1, dur), None
+
+    def _unsettled_match(self, sims: np.ndarray, centred: Optional[np.ndarray]) -> int:
+        """The nearest speaker known from less than ``min_new_speaker_sec``
+        of speech, when close enough for such a short sample; else -1."""
+        cfg = self.config
+        if cfg.unsettled_similarity <= 0:
+            return -1
+        floor = min(cfg.unsettled_similarity, cfg.similarity_threshold)
+        centred_floor = min(cfg.live_center_sticky, cfg.live_center_threshold)
+        best = -1
+        for i, p in enumerate(self._prototypes):
+            if p.weight >= cfg.min_new_speaker_sec or float(sims[i]) < floor:
+                continue
+            if centred is not None and float(centred[i]) < centred_floor:
+                continue
+            if best < 0 or sims[i] > sims[best]:
+                best = i
+        return best
 
     def _centred_similarities(self, emb: np.ndarray) -> Optional[np.ndarray]:
         """Cosines to the prototypes after removing the session mean, or None

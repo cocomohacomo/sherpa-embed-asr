@@ -554,7 +554,7 @@ static void TestSessionAudioSaveWhileAppending() {
   std::thread feeder([&] {
     /* Extent() is taken again for each save, and this thread appends the
      * whole time. A tight loop on a slow CPU grows the buffer faster than
-     * the save can copy it (PC21T0075: std::bad_alloc, previously an
+     * the save can copy it (PC-A: std::bad_alloc, previously an
      * uncaught terminate / 0xc0000409). A short pause keeps the overlap
      * and bounds the audio. */
     while (run) {

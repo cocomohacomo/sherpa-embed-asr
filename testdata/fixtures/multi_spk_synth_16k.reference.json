@@ -1,49 +1,29 @@
 {
   "turns": [
     {
-      "start": 0.0,
-      "end": 5.0,
-      "speaker": "A"
+      "start": 0.3,
+      "end": 4.897,
+      "speaker": "A",
+      "text": "資料の準備はできていますか。来週の月曜日までに必要です。"
     },
     {
-      "start": 5.6,
-      "end": 10.6,
-      "speaker": "B"
+      "start": 5.497,
+      "end": 10.075,
+      "speaker": "B",
+      "text": "はい、昨日までに全部まとめて、共有フォルダに入れてあります。"
     },
     {
-      "start": 11.2,
-      "end": 12.866624999999999,
-      "speaker": "A"
+      "start": 10.675,
+      "end": 13.692,
+      "speaker": "A",
+      "text": "ありがとうございます。あとで確認します。"
     }
   ],
   "meta": {
-    "source": "D:\\DX\\sherpa-embed-asr\\testdata\\fixtures\\mic_clip_5s.wav",
-    "wav": "D:\\DX\\sherpa-embed-asr\\testdata\\fixtures\\multi_spk_synth_16k.wav",
-    "rttm": "D:\\DX\\sherpa-embed-asr\\testdata\\fixtures\\multi_spk_synth_16k.rttm",
+    "kind": "multi_spk_synth_16k",
     "sample_rate": 16000,
-    "duration_sec": 12.866625,
+    "duration_sec": 13.992375,
     "n_turns": 3,
-    "gap_sec": 0.6,
-    "pitch_ratio": 0.78,
-    "b_gain": 0.85,
-    "repeats": 2,
-    "turns": [
-      {
-        "start": 0.0,
-        "end": 5.0,
-        "speaker": "A"
-      },
-      {
-        "start": 5.6,
-        "end": 10.6,
-        "speaker": "B"
-      },
-      {
-        "start": 11.2,
-        "end": 12.866624999999999,
-        "speaker": "A"
-      }
-    ],
-    "note": "Synthetic wiring fixture only. For product DER use real JA meeting WAV+RTTM or suite samples locally (CC BY-NC, do not redistribute)."
+    "source": "scripts/make_synth_fixtures.py (Open JTalk, CC BY 3.0 voices)"
   }
 }

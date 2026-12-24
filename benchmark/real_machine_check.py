@@ -25,7 +25,7 @@ the DER (speech-trimmed reference, 0.25 s collar, after the meeting relabel).
 
 Audio: ``--wav``, else the model's test_wavs (5 JVNV-free ReazonSpeech clips, 50 s)
 joined with 0.8 s pauses and repeated ``--repeat`` times (one session), else
-testdata/fixtures/mic_clip_5s.wav.
+testdata/fixtures/ja_synth_5s.wav.
 
     python benchmark/real_machine_check.py --out benchmark_out/real_machine
     python\\python.exe benchmark\\real_machine_check.py --root . --out real_machine   (package)
@@ -152,7 +152,7 @@ def load_audio(root: Path, wav: Path | None, repeat: int, sr: int):  # noqa: ANN
         return read_wav_mono(wav, sr), wav.name
     clips = sorted((root / "models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/test_wavs").glob("*.wav"))
     if not clips:
-        w = root / "testdata/fixtures/mic_clip_5s.wav"
+        w = root / "testdata/fixtures/ja_synth_5s.wav"
         return read_wav_mono(w, sr), w.name
     gap = np.zeros(int(0.8 * sr), dtype=np.float32)
     parts = []
