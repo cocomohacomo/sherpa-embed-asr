@@ -207,16 +207,23 @@ bool Pbkdf2(const std::string& pass, const unsigned char* salt, uint32_t iters, 
                            static_cast<int>(iters), EVP_sha256(), static_cast<int>(kKey), key) == 1;
 }
 
-/* the 256-bit master key; created (0600, O_EXCL) when create */
-bool MasterKey(const SealKey& k, bool create, unsigned char* key, std::string* err) {
-  const std::string& path = k.key_file;
-  if (path.empty()) return Fail(err, "no key file for the " + What(k), ASR_ERR_ACCESS_DENIED);
-  struct stat st {};
-  if (::stat(path.c_str(), &st) == 0) {
-    if ((st.st_mode & 077) != 0) return Fail(err, "key file " + path + " is readable by others (chmod 600)", ASR_ERR_ACCESS_DENIED);
-    if (st.st_uid != ::geteuid()) return Fail(err, "key file " + path + " belongs to another user", ASR_ERR_ACCESS_DENIED);
-    const int fd = ::open(path.c_str(), O_RDONLY);
-    if (fd < 0) return Fail(err, "cannot open " + path);
+/* 1 read, 0 no such file, -1 refused or damaged (*err) */
+int ReadMasterKey(const std::string& path, unsigned char* key, std::string* err) {
+  const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    if (errno == ENOENT) return 0;
+    Fail(err, "cannot open " + path);
+    return -1;
+  }
+  struct stat st {}; /* of the file that is read, not of the name */
+  bool ok = false;
+  if (::fstat(fd, &st) != 0) {
+    Fail(err, "cannot open " + path);
+  } else if ((st.st_mode & 077) != 0) {
+    Fail(err, "key file " + path + " is readable by others (chmod 600)", ASR_ERR_ACCESS_DENIED);
+  } else if (st.st_uid != ::geteuid()) {
+    Fail(err, "key file " + path + " belongs to another user", ASR_ERR_ACCESS_DENIED);
+  } else {
     size_t got = 0;
     while (got < kKey) {
       const ssize_t r = ::read(fd, key + got, kKey - got);
@@ -224,28 +231,35 @@ bool MasterKey(const SealKey& k, bool create, unsigned char* key, std::string* e
       if (r <= 0) break;
       got += static_cast<size_t>(r);
     }
-    ::close(fd);
-    return got == kKey ? true : Fail(err, "key file " + path + " is damaged", ASR_ERR_FORMAT);
+    ok = got == kKey;
+    if (!ok) Fail(err, "key file " + path + " is damaged", ASR_ERR_FORMAT);
   }
+  ::close(fd);
+  return ok ? 1 : -1;
+}
+
+/* the 256-bit master key; made on the first use when create. The file appears
+ * whole or not at all (written aside, then renamed), and under a lock: two
+ * programs' first uses end up with the same key */
+bool MasterKey(const SealKey& k, bool create, unsigned char* key, std::string* err) {
+  const std::string& path = k.key_file;
+  if (path.empty()) return Fail(err, "no key file for the " + What(k), ASR_ERR_ACCESS_DENIED);
+  int r = ReadMasterKey(path, key, err);
+  if (r != 0) return r > 0;
   if (!create) return Fail(err, "key file " + path + " is missing", ASR_ERR_ACCESS_DENIED);
-  const size_t slash = path.find_last_of('/');
-  if (slash != std::string::npos && slash > 0 && !EnsureDirectory(path.substr(0, slash), err)) return false;
-  if (!Random(key, kKey)) return Fail(err, "no random source");
-  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
-  if (fd < 0) return Fail(err, "cannot create " + path, ASR_ERR_IO);
-  size_t off = 0;
-  bool ok = true;
-  while (ok && off < kKey) { /* short writes / signals: never a partial key */
-    const ssize_t w = ::write(fd, key + off, kKey - off);
-    if (w < 0 && errno == EINTR) continue;
-    if (w <= 0) ok = false;
-    else off += static_cast<size_t>(w);
+  FileLock lock;
+  if (!lock.Acquire(path, 5000, err)) {
+    NoteErrorCode(ASR_ERR_IO);
+    return false;
   }
-  while (ok && ::fsync(fd) != 0)
-    if (errno != EINTR) ok = false;
-  ok = (::close(fd) == 0) && ok;
-  if (!ok) ::unlink(path.c_str()); /* our own new file: a later run creates it again */
-  return ok ? true : Fail(err, "cannot write " + path);
+  r = ReadMasterKey(path, key, err); /* made by another program meanwhile */
+  if (r != 0) return r > 0;
+  if (!Random(key, kKey)) return Fail(err, "no random source");
+  std::string bytes(reinterpret_cast<const char*>(key), kKey);
+  const bool ok = WritePrivateFileAtomic(path, bytes, err);
+  WipeString(&bytes);
+  if (!ok) NoteErrorCode(ASR_ERR_IO);
+  return ok;
 }
 
 bool WrapDevice(const char* magic, const SealKey& k, const unsigned char* dk, uint8_t* source,

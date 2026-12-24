@@ -56,6 +56,8 @@ class LiveTranscriber:
         try:
             for chunk in self.capture:
                 self.session.push(chunk)
+            if not self.capture.stopping:  # the device stayed away: nothing more will come
+                self._notify("capture_end", "the audio device did not come back")
         except BaseException as exc:  # noqa: BLE001
             self.capture_error = exc
             self._notify("capture_end", f"{type(exc).__name__}: {exc}")

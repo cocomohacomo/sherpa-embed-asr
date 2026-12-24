@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from unittest import mock
@@ -102,6 +103,21 @@ class HostInfoTests(unittest.TestCase):
         self.assertIn("platform", info)
         self.assertIn("onnxruntime_providers", info)
         self.assertEqual(info["gates"]["rtf_max"], 1.2)
+
+
+class SuiteRootTests(unittest.TestCase):
+    def test_unset_root_is_reported_not_the_current_folder(self) -> None:
+        from sherpa_embed_asr import compare_suite as cs
+
+        env = {k: v for k, v in os.environ.items() if k != "WHISPER_DIARIZATION_SUITE_ROOT"}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(cs, "run_zipformer", return_value={"backend": "x"}), \
+                mock.patch.object(cs, "run_suite_baseline") as suite:
+            out = Path(tmp) / "c.json"
+            self.assertEqual(cs.main(["a.wav", "--out", str(out)]), 0)
+            rows = json.loads(out.read_text(encoding="utf-8"))
+        suite.assert_not_called()
+        self.assertIn("--suite-root", rows[1]["reason"])
 
 
 if __name__ == "__main__":

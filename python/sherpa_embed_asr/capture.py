@@ -65,6 +65,11 @@ class ReconnectingCapture:
     def stop(self) -> None:
         self._stop.set()
 
+    @property
+    def stopping(self) -> bool:
+        """:meth:`stop` was called (the end is not the device's)."""
+        return self._stop.is_set()
+
     def rearm(self) -> None:
         """Allow iterating again after :meth:`stop`."""
         self._stop.clear()

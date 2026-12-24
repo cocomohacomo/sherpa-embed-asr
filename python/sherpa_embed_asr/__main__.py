@@ -4,6 +4,7 @@ transcribe audio files with the simple API (docs/PYTHON_API.md)."""
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import Optional
@@ -23,6 +24,13 @@ def main(argv: Optional[list[str]] = None) -> int:
                    help="more settings (docs/CONFIG.md), repeatable")
     a = p.parse_args(argv)
 
+    many = len(a.audio) > 1 or (a.out is not None and a.out.is_dir())
+    outs = [a.out / (Path(path).stem + "." + a.format) if many else a.out for path in a.audio] if a.out else []
+    names = [os.path.normcase(o) for o in outs]
+    twice = [str(o) for o, n in zip(outs, names) if names.count(n) > 1]
+    if twice:  # before the models load: a result would overwrite another one
+        p.error(f"several inputs would write {twice[0]}: rename them or run them one by one")
+
     from .api import Transcriber
 
     options = {}
@@ -36,14 +44,14 @@ def main(argv: Optional[list[str]] = None) -> int:
               "json": lambda t: t.to_json(indent=1) + "\n"}[a.format]
     with Transcriber(diarization=a.diarization, num_speakers=a.speakers, language=a.language,
                      hotwords=hot or None, partials=False, root=a.root, options=options) as asr:
-        for path in a.audio:
+        for i, path in enumerate(a.audio):
             text = render(asr.transcribe(path))
             if a.out is None:
                 if len(a.audio) > 1:
                     sys.stdout.write(f"# {path}\n")
                 sys.stdout.write(text)
                 continue
-            out = a.out / (Path(path).stem + "." + a.format) if len(a.audio) > 1 or a.out.is_dir() else a.out
+            out = outs[i]
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(text, encoding="utf-8")
             print(f"{path} -> {out}", file=sys.stderr)

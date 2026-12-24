@@ -45,6 +45,7 @@ from typing import Any, Callable, Iterable, Iterator, Optional, Union
 
 import numpy as np
 
+from .transcript import _cue_text
 from .audio_io import Resampler  # noqa: F401  (public: sherpa_embed_asr.api.Resampler)
 
 SAMPLE_RATE = 16000
@@ -120,7 +121,7 @@ class Transcript:
             n += 1
             if numbered:
                 out.append(f"{n}\n")
-            text = f"{s.label}: {s.text}" if s.label else s.text
+            text = _cue_text(f"{s.label}: {s.text}" if s.label else s.text, vtt=not numbered)
             out.append(f"{fmt(s.start)} --> {fmt(max(s.end, s.start))}\n{text}\n\n")
         return "".join(out)
 
@@ -187,10 +188,11 @@ def to_float32(samples: AudioLike) -> np.ndarray:
 
 def _scale_int(x: np.ndarray, dtype: np.dtype) -> np.ndarray:
     dt = np.dtype(dtype)
+    if dt != np.uint8 and (dt.kind != "i" or dt.itemsize > 4):
+        # a list of Python ints is int64: its full scale is unknown, and a guess gives near silence
+        raise ValueError(f"{dt} samples: give int16 / int32 / uint8 or float samples")
     if dt == np.uint8:
         return ((np.asarray(x, dtype=np.float32) - 128.0) / 128.0).astype(np.float32)
-    if not np.issubdtype(dt, np.integer):
-        return np.asarray(x, dtype=np.float32)
     full = float(1 << (8 * dt.itemsize - 1))
     return (np.asarray(x, dtype=np.float64) / full).astype(np.float32)
 

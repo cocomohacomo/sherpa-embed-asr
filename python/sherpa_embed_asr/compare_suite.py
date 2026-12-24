@@ -351,9 +351,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--suite-root",
         type=Path,
-        default=Path(
-            os.environ.get("WHISPER_DIARIZATION_SUITE_ROOT", "")
-        ),
+        # None when unset: Path("") is the current folder, not "no suite"
+        default=os.environ.get("WHISPER_DIARIZATION_SUITE_ROOT") or None,
     )
     parser.add_argument(
         "--provider",
@@ -413,7 +412,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.skip_suite:
         suite_root = args.suite_root
-        if not str(suite_root):
+        if suite_root is None:
             rows.append(
                 {
                     "backend": "whisper-diarization-suite",
@@ -463,10 +462,9 @@ def main(argv: list[str] | None = None) -> int:
     from .host_info import collect_host_info
 
     host_path = args.host_info_out or (args.out.parent / "host_info.json")
-    suite_for_info = args.suite_root if str(args.suite_root) else None
     info = collect_host_info(
         asr_root=args.root,
-        suite_root=suite_for_info if suite_for_info else None,
+        suite_root=args.suite_root,
     )
     host_path.parent.mkdir(parents=True, exist_ok=True)
     host_path.write_text(

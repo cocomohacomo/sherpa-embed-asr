@@ -663,9 +663,17 @@ bool IdentifyingClusterer::CommitShared(const std::function<bool(oed::Store&, st
    * store's lock as the base (pending labels keep the old rule: written over) */
   const bool clean = impl_->store().Revision() == impl_->saved_rev;
   const std::set<std::string> before = EnrolledIds();
-  bool refreshed = false;
-  const bool ok = impl_->db.Commit(change, err, clean, &refreshed, keep_unsaved, ran);
-  if (ok || refreshed) impl_->saved_rev = impl_->store().Revision();
+  bool refreshed = false, changed = false;
+  uint64_t base = 0; /* the revision as read, before the change */
+  const bool ok = impl_->db.Commit(
+      [&](oed::Store& st, std::string* e) {
+        base = st.Revision();
+        changed = true;
+        return change(st, e);
+      },
+      err, clean, &refreshed, keep_unsaved, ran);
+  if (ok) impl_->saved_rev = impl_->store().Revision();
+  else if (refreshed) impl_->saved_rev = changed ? base : impl_->store().Revision(); /* a kept change stays pending */
   if (refreshed) { /* as SyncStore: the prototypes follow the store as read */
     ForgetSeeded(before);
     SeedEnrolled();

@@ -80,6 +80,7 @@ DIAGNOSTIC_CODES = {
     "record_failed": "recording unwritable; recording stopped",
     "session_failed": "worker raised; see StreamingSession.stop()",
     "capture_disconnected": "audio device lost; reconnecting",
+    "capture_end": "capture ended: the device did not come back, or failed",
     "capture_reconnected": "audio device restored",
     "callback_failed": "user callback raised; ignored",
     "polish_retired": "polish_level is ignored (no in-process LLM); use llm_context",

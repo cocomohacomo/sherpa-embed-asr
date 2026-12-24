@@ -186,6 +186,95 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(sum(x.size for x in eng.received), 3200)
 
 
+    def test_a_device_that_stays_away_is_reported(self) -> None:
+        events: list = []
+        live = LiveTranscriber(_Engine(), opener=lambda: iter([np.ones(1600, np.float32)]),
+                               reconnect_seconds=0, on_event=events.append)
+        live.start()
+        live._thread.join(5)
+        live.stop()
+        codes = [e["text"] for e in events if e.get("type") == "metrics"]
+        self.assertEqual(codes, ["capture_disconnected", "capture_end"])
+
+    def test_processed_seconds_start_again_with_the_session(self) -> None:
+        s = StreamingSession(_Engine())
+        for _ in range(2):  # processed_seconds is where a salvage file starts on the session axis
+            s.start()
+            s.push(np.zeros(16000, np.float32))
+            s.stop()
+            self.assertEqual(s.status().processed_seconds, 1.0)
+
+
+class ApiInputTests(unittest.TestCase):
+    def test_vtt_text_cannot_break_the_file(self) -> None:
+        from sherpa_embed_asr.api import Segment, Transcript
+
+        tr = Transcript([Segment(0.0, 1.0, "R&D <甲>\n\n乙")])
+        self.assertEqual(tr.to_vtt(), "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nR&amp;D &lt;甲&gt; 乙\n\n")
+        self.assertEqual(tr.to_srt(), "1\n00:00:00,000 --> 00:00:01,000\nR&D <甲> 乙\n\n")
+
+    def test_samples_of_unknown_scale_are_refused(self) -> None:
+        from sherpa_embed_asr.api import to_float32
+
+        for bad in ([0, 16384, -32768], np.zeros(4, np.uint16)):  # int64 gave near silence, uint16 0..2
+            with self.assertRaisesRegex(ValueError, "int16"):
+                to_float32(bad)
+        np.testing.assert_array_equal(to_float32(np.array([0, 16384, -32768], ">i2")), [0.0, 0.5, -1.0])
+
+
+class CallbackReentryTests(unittest.TestCase):
+    """A call from on_event while another thread waits in flush() must fail, not hang."""
+
+    def test_the_work_lock_refuses_its_own_callback(self) -> None:
+        import threading
+
+        from sherpa_embed_asr.errors import NativeError
+        from sherpa_embed_asr.native_engine import _WorkLock
+
+        lock, other, got = _WorkLock(), _WorkLock(), []
+
+        def worker() -> None:
+            with lock.callback():
+                with other:  # another engine's lock is no business of this callback
+                    pass
+                try:
+                    with lock:
+                        got.append("entered")
+                except NativeError as exc:
+                    got.append(exc.code_name)
+
+        with lock:  # flush() on this thread, the event on the worker's
+            t = threading.Thread(target=worker, daemon=True)
+            t.start()
+            t.join(5)
+            self.assertFalse(t.is_alive())
+        self.assertEqual(got, ["ASR_ERR_BUSY"])
+        self.assertFalse(lock.in_callback)
+
+    def test_python_finalizer_drain_from_an_event(self) -> None:
+        from types import SimpleNamespace
+
+        from sherpa_embed_asr.pipeline.jobs import _ParallelFinalizer, _UtteranceJob
+
+        got: list = []
+
+        def emit(_job) -> None:  # noqa: ANN001
+            for call in (fin.drain, fin.close):
+                try:
+                    call()
+                except RuntimeError as exc:
+                    got.append(str(exc)[:11])
+
+        eng = SimpleNamespace(
+            config=SimpleNamespace(sample_rate=16000, asr_unit="piece"), _analyze_job=lambda _j: None,
+            _label_job=lambda _j: None, _segment_decode=lambda _j: False, _emit_job=emit)
+        fin = _ParallelFinalizer(eng, 2)
+        fin.submit(_UtteranceJob(1, np.zeros(1600, np.float32), 0.0, 0, 1600))
+        fin.drain()
+        fin.close()
+        self.assertEqual(got, ["not allowed"] * 2)
+
+
 class InstallRootTests(unittest.TestCase):
     def test_env_root_is_used_by_the_native_helpers(self) -> None:
         from sherpa_embed_asr.install_root import default_root
