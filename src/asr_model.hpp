@@ -59,9 +59,7 @@ struct DecodeSpec {
   float blank_penalty = 0.f; /* greedy only: the beam is not short of characters */
   bool debug = false;
   /* experiments, native only */
-  double length_norm = 1.0;   /* final choice: score / length^this */
-  double token_penalty = 0.0; /* off every token but blank */
-  double logit_scale = 1.0;
+  double length_norm = 1.0;   /* final choice: score / length^this (sherpa-onnx: 1; docs/ASR_SEARCH.md) */
   bool native = true; /* transducer.hpp when it can run the model */
 };
 

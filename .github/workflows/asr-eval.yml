@@ -7,7 +7,7 @@ on:
     inputs:
       variants:
         description: "name=key=value,key=value;name2=..."
-        default: "new=;sherpa=asr_native_decode=0"
+        default: "new=;ln1=asr_length_norm=1;sherpa=asr_native_decode=0"
       seed:
         description: "which utterances"
         default: "1"
@@ -30,7 +30,7 @@ jobs:
     env:
       PYTHONPATH: python
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
-      VARIANTS: ${{ inputs.variants || 'new=;ln0=asr_length_norm=0;ln0p4=asr_length_norm=0,max_active_paths=4;ln0tp05=asr_length_norm=0,asr_token_penalty=0.5;ln0tp1=asr_length_norm=0,asr_token_penalty=1;ln0p4tp05=asr_length_norm=0,max_active_paths=4,asr_token_penalty=0.5' }}
+      VARIANTS: ${{ inputs.variants || 'new=;ln1=asr_length_norm=1;sherpa=asr_native_decode=0;greedy=asr_beam_search=0' }}
       SEED: ${{ inputs.seed || '1' }}
     steps:
       - uses: actions/checkout@v4

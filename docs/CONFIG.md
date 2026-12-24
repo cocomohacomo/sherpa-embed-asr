@@ -231,6 +231,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `max_active_paths` | max_active_paths | max_active_paths | `8` |
 | `asr.beam_search` | asr_beam_search | asr_beam_search | `true` |
 | `asr.native_decode` | — | asr_native_decode | `true` |
+| `asr.length_norm` | — | asr_length_norm | `0.0` |
 | `asr.blank_penalty` | — | asr_blank_penalty | `0.3` |
 | `debug` | debug | AsrConfig.debug | `false` |
 | `llm.context` | llm_context | llm_context | `false` |

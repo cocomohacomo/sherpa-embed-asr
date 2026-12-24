@@ -2,6 +2,13 @@
 
 ## 0.20.0 の変更（0.18.0 から。0.19.0 の「LLM を既定で同梱」は取りやめ）
 
+- **認識を速くし、誤りを減らした**（[ASR_SEARCH.md](ASR_SEARCH.md)）: 認識モデルを onnxruntime で直接動かす（`asr_native_decode`、既定 `true`）。
+  開発機で全体の処理時間が 3〜4 割、CPU 時間が 3〜5 割減った。候補の選び方を変え（`asr_length_norm`、既定 0）、
+  CER は別の発話で 16.81 → 16.15%。`asr_native_decode=0` で元の認識器に戻る
+- **ユーザーが直した文が元に戻らない**: 編集の後に届いた正文化が、書き出しの文を上書きしていた。SRT / VTT は 1 つの字幕を 1 行にし、
+  VTT の `&` `<` `>` を書き換える
+- **複数チャンネルの入力で、壊れた標本（NaN / Inf）が後まで残らない**: 回り込みの除去と音源分離の内部に残り、以後の言葉が抜けていた
+- **欠落を補った確定の文字時刻がずれない**: 継ぎ目で重なった文字を、本文からだけ削っていた
 - **話者分離**（[DIAR_OVERCOUNT.md](DIAR_OVERCOUNT.md)）: 3 人の会議が 2 人になる・1 人が何人にも割れる問題を減らした。
   オプション `diarization_warmup_similarity`・`diarization_unsettled_similarity`・`diarization_live_raw_join`・
   `diarization_relabel_raw_merge`・`diarization_relabel_new_similarity`・`diarization_relabel_alike_share`・

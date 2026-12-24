@@ -670,9 +670,6 @@ void Transducer::Decode(const float* audio, int32_t n, const DecodeSpec& spec, c
       for (int32_t r = 0; r < rows; ++r) {
         float* logit = search.logits.data() + static_cast<size_t>(r) * vocab;
         if (spec.blank_penalty > 0.f) logit[0] -= spec.blank_penalty;
-        if (spec.token_penalty != 0.0) logit[0] += static_cast<float>(spec.token_penalty);
-        if (spec.logit_scale != 1.0)
-          for (size_t k = 0; k < vocab; ++k) logit[k] *= static_cast<float>(spec.logit_scale);
         const float offset = LogSumExp(logit, vocab);
         const float base = static_cast<float>(cur[static_cast<size_t>(r)].score);
         /* the logit a token of this row needs to get in */

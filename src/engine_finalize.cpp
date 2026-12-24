@@ -83,8 +83,6 @@ std::shared_ptr<const AsrRecognizer> Engine::Impl::CreateAsr(const std::string& 
   spec.blank_penalty = static_cast<float>(opt.asr_blank_penalty); /* greedy only (docs/COVERAGE.md §12) */
   spec.native = opt.asr_native_decode;
   spec.length_norm = opt.asr_length_norm;
-  spec.token_penalty = opt.asr_token_penalty;
-  spec.logit_scale = opt.asr_logit_scale;
   return AsrRecognizer::Create(asr_files, spec);
 }
 
@@ -102,6 +100,7 @@ std::shared_ptr<const AsrRecognizer> Engine::Impl::VerifyRecognizer() {
     spec.max_active_paths = 4;
     spec.hotwords_score = opt.correction_hotword_score;
     spec.native = opt.asr_native_decode;
+    spec.length_norm = opt.asr_length_norm;
     if (const auto main = Asr(nullptr)) verify_recognizer = main->With(spec); /* the loaded model, another search */
     if (!verify_recognizer) verify_recognizer = AsrRecognizer::Create(asr_files, spec);
     std::lock_guard<std::mutex> lock(asr_mu);
