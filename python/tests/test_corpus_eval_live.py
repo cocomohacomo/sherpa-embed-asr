@@ -72,7 +72,7 @@ class ShortTextFilterTests(unittest.TestCase):
         self.assertEqual(self._final_texts("うん", [-1.1, -0.9], short_text_min_logprob=None), ["うん"])
 
     def test_default_threshold(self) -> None:
-        self.assertAlmostEqual(AsrHarnessConfig().short_text_min_logprob, -0.5)
+        self.assertAlmostEqual(AsrHarnessConfig().short_text_min_logprob, -0.35)
 
 
 class PartialDutyTests(unittest.TestCase):

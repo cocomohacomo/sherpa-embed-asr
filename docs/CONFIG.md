@@ -181,7 +181,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `partial_clock` | partial_clock | partial_clock | `wall` |
 | `partial_growth` | partial_growth | partial_growth | `0.0` |
 | `partial_max_duty` | partial_max_duty | partial_max_duty | `0.3` |
-| `short_text_min_logprob` | short_text_min_logprob | short_text_min_logprob | `-0.5` |
+| `short_text_min_logprob` | short_text_min_logprob | short_text_min_logprob | `-0.35` |
 | `short_text_max_chars` | short_text_max_chars | short_text_max_chars | `3` |
 | `asr_lead_pad_sec` | asr_lead_pad_sec | asr_lead_pad_sec | `0.3` |
 | `asr_redecode_min_cps` | — | asr_redecode_min_cps | `0.0` |
