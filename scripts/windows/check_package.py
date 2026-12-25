@@ -115,7 +115,7 @@ def decode(path):
     x, n, ch, sr = ctypes.POINTER(ctypes.c_float)(), ctypes.c_int64(), ctypes.c_int32(), ctypes.c_int32()
     fmt, err = ctypes.create_string_buffer(16), ctypes.create_string_buffer(256)
     rc = L.asr_audio_decode_file(path.encode(), ctypes.byref(x), ctypes.byref(n), ctypes.byref(ch), ctypes.byref(sr), fmt, 16, err, 256)
-    print(path, rc, fmt.value, n.value, ch.value, sr.value, err.value)
+    print(ascii(path), rc, fmt.value, n.value, ch.value, sr.value, err.value)
     if rc != 0:
         sys.exit(1)
     step = sr.value // 20 * ch.value
