@@ -2,7 +2,7 @@
 # state | stop | save <新しい.vdoc> | events | tone | mon <csv>
 param([string]$Act, [string]$Arg)
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$app = Get-Process desktop-asr -EA Stop | Select-Object -First 1
+$ErrorActionPreference = 'Stop'; $app = Get-Process desktop-asr -EA Stop | Select-Object -First 1
 $D = "$env:LOCALAPPDATA\app.desktop-asr.desktop"
 function Now { (Get-Date).ToString('HH:mm:ss.f') }
 if ($Act -in 'state', 'stop', 'save') {
@@ -10,7 +10,8 @@ if ($Act -in 'state', 'stop', 'save') {
   $AE = [Windows.Automation.AutomationElement]; $T = [Windows.Automation.TreeScope]; $PC = [Windows.Automation.PropertyCondition]
   function Buttons { $r = $AE::FromHandle($app.MainWindowHandle); $c = New-Object Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [Windows.Automation.ControlType]::Button); $r.FindAll($T::Descendants, $c) }
   function Btn($re) { for ($i = 0; $i -lt 40; $i++) { $b = @(Buttons | Where-Object { $_.Current.Name -match $re }); if ($b.Count) { return $b[0] }; Start-Sleep -Milliseconds 300 }; return $null }
-  function Press($e) { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+  function Press($e) { $o = $null # 押した状態を持つボタン (録音) は Toggle になる
+    if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$o)) { $o.Invoke() } elseif ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$o)) { $o.Toggle() } else { "STOP 押せない: $(($e.GetSupportedPatterns() | ForEach-Object ProgrammaticName) -join ',')"; exit 2 } }
   function Title { $app.Refresh(); $app.MainWindowTitle }
 }
 switch ($Act) {
@@ -21,7 +22,7 @@ switch ($Act) {
   'stop' {
     $b = Btn '^録音を止める'; if (!$b) { 'STOP 録音を止めるボタンが無い'; exit 2 }
     $w = [Diagnostics.Stopwatch]::StartNew(); "$(Now) 止める: $(Title)"; Press $b
-    while ((Title) -match '録音中' -and $w.Elapsed.TotalSeconds -lt 300) { Start-Sleep -Milliseconds 100 }
+    while ((Title) -match '録音中' -and $w.Elapsed.TotalSeconds -lt 90) { Start-Sleep -Milliseconds 100 }
     "$(Now) 録音中の表示が消えるまで $($w.ElapsedMilliseconds) ms: $(Title)"
   }
   'save' {
