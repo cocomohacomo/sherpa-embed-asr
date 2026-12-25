@@ -111,7 +111,7 @@
     {"key": "partial_clock", "json": ["partial_clock"], "native": "partial_clock", "default": "wall", "runtime": true},
     {"key": "partial_growth", "json": ["partial_growth"], "native": "partial_growth", "default": 0.0, "runtime": true},
     {"key": "partial_max_duty", "json": ["partial_max_duty"], "native": "partial_max_duty", "default": 0.3, "runtime": true},
-    {"key": "short_text_min_logprob", "json": ["short_text_min_logprob"], "native": "short_text_min_logprob", "default": -0.5},
+    {"key": "short_text_min_logprob", "json": ["short_text_min_logprob"], "native": "short_text_min_logprob", "default": -0.35},
     {"key": "short_text_max_chars", "json": ["short_text_max_chars"], "native": "short_text_max_chars", "default": 3, "cxx": "short_text_max_chars", "cxx_type": "int32"},
     {"key": "asr_lead_pad_sec", "json": ["asr_lead_pad_sec"], "native": "asr_lead_pad_sec", "default": 0.3},
     {"key": "asr_redecode_min_cps", "json": ["asr_redecode_min_cps"], "native": "asr_redecode_min_cps", "default": 0.0, "python": false, "cxx": "asr_redecode_min_cps", "cxx_type": "double"},

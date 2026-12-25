@@ -35,6 +35,7 @@ short_text_min_logprob=none` ＋ 句読点モデル `period_threshold=1 period_p
 - **句読点「。」**: `period_threshold` 1 → 5、`period_pause_weight` 16 → 8（Python / C++）。
   話し言葉では文中の間（ポーズ）に「。」が入っていた（誤りの大半が文中）。適合率 55% → 77%、JSUT でも悪化なし。
 - **短い低確信度の結果を捨てる**: `short_text_min_logprob=-0.5`（3 文字以下でトークン対数確率の平均が −0.5 未満）。
+  2026-12-25 から既定は −0.35（[ASR_SEARCH.md](ASR_SEARCH.md)）。
   雑音・無音を「うん」「あ」と聞いたものが消え、断片が半分以下。−0.3 は本物の短い返事を消す分が増える。
   C++ は sherpa-onnx の C API に `ys_log_probs` がある版でだけ有効（CMake が自動判別）。
 - 文字の無い確定は出さない（Python / C++）。
