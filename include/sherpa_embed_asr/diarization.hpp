@@ -246,6 +246,9 @@ class OnlineSpeakerClusterer {
   /** Load embedding / segmentation models named in the options. */
   bool LoadModels(std::string* warning);
   bool EmbeddingLoaded() const;
+  /** Which speaker model answers Embed() (src/speaker_model_id.hpp): its
+   * embedding of a fixed sound. One embedding of 3 s per call. */
+  std::string EmbeddingModelId() const;
   bool SegmentationLoaded() const { return segmenter_.Loaded(); }
   /** Where the voice turns to another speaker (segmentation-3.0, one
    * speaker before and after), snapped to the quietest 20 ms nearby;
@@ -537,6 +540,8 @@ class OnlineSpeakerClusterer {
    * live_center is off / not warmed up / dimension mismatch */
   std::vector<double> CentredSimilarities(const std::vector<float>& emb) const;
   std::unique_ptr<Extractor> extractor_;
+  /* LoadModels is done: a holder of voiceprints checks they are this model's */
+  virtual void OnModelsLoaded(std::string* /*warning*/) {}
   struct TrunkEmbedder;
   std::unique_ptr<TrunkEmbedder> trunk_;
   PyannoteSegmenter segmenter_;

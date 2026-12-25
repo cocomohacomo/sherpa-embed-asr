@@ -11,6 +11,7 @@
 #include "oed/store.hpp"
 #include "byte_io.hpp"
 #include "secure_store.hpp"
+#include "speaker_model_id.hpp"
 #include "voiceprint_db.hpp"
 
 #include <algorithm>
@@ -174,6 +175,21 @@ IdentifyingClusterer::IdentifyingClusterer(DiarizationOptions dia,
 }
 
 IdentifyingClusterer::~IdentifyingClusterer() = default;
+
+void IdentifyingClusterer::OnModelsLoaded(std::string* warning) {
+  if (!impl_) return;
+  const std::set<std::string> before = EnrolledIds();
+  const bool pending = impl_->store().Revision() != impl_->saved_rev;
+  std::string note;
+  const std::string why = impl_->db.UseModel(EmbeddingModelId(), &note);
+  if (warning && !note.empty()) *warning += "voiceprint_model: " + note + "; ";
+  if (why.empty()) return;
+  if (warning) *warning += (pending ? "voiceprint_bundle: " : "voiceprint_store: ") + why + "; ";
+  impl_->saved_rev = impl_->store().Revision();
+  ForgetSeeded(before);
+  if (prototypes_.empty()) dim_ = 0; /* it was the other model's */
+  impl_->session = std::make_unique<oed::LabelingSession>(&impl_->store(), impl_->cfg);
+}
 
 void IdentifyingClusterer::Reset() {
   OnlineSpeakerClusterer::Reset();
@@ -769,7 +785,7 @@ std::string IdentifyingClusterer::ExportVoiceprintBytes(std::string* err) const 
 
 bool IdentifyingClusterer::ProbeVoiceprintBytes(const std::string& bytes, std::string* err) const {
   oed::Store loaded;
-  return loaded.LoadBytes(bytes, err);
+  return loaded.LoadBytes(bytes, err) && (!impl_ || AdmitSpeakerModel(&loaded, impl_->db.Model(), err));
 }
 
 bool IdentifyingClusterer::ImportVoiceprintBytes(const std::string& bytes, std::string* err) {
@@ -784,7 +800,7 @@ bool IdentifyingClusterer::ImportVoiceprintBytes(const std::string& bytes, std::
     return false;
   }
   oed::Store loaded;
-  if (!loaded.LoadBytes(bytes, err)) return false;
+  if (!loaded.LoadBytes(bytes, err) || !AdmitSpeakerModel(&loaded, impl_->db.Model(), err)) return false;
   auto ids_of = [](const oed::Store& store) {
     std::set<std::string> ids;
     for (const auto& profile : store.Profiles()) ids.insert(profile.id);

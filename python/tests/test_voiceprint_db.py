@@ -322,6 +322,72 @@ class EngineSharesTheStoreTests(unittest.TestCase):
                 lib.asr_engine_destroy(h)
 
 
+    def test_voiceprints_of_another_model_are_not_compared(self) -> None:
+        """docs/VOICEPRINT_DB.md §7: the store tells which speaker model made it."""
+        from sherpa_embed_asr.errors import NativeError
+        from sherpa_embed_asr.native_engine import _AsrConfig
+        from sherpa_embed_asr.voiceprint_db import VoiceprintDb
+
+        lib = _engine_lib()
+        lib.asr_engine_init_warnings.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32]
+        store = self.dir / "voiceprints.oed"
+        opts = {"user_dir": str(self.dir), "voiceprint_encrypt": "0"}
+        buf = ctypes.create_string_buffer(1 << 16)
+
+        def engine() -> tuple[int, str]:
+            cfg = _AsrConfig()
+            lib.asr_config_init_defaults(ctypes.byref(cfg))
+            cfg.enable_diarization = 1
+            h = lib.asr_engine_create_ex(
+                ctypes.byref(cfg), (f"root={REPO};user_dir={self.dir};voiceprint_encrypt=0;diarization_backend=native;"
+                                    "voiceprint_store=voiceprints.oed;emit_partials=0").encode())
+            self.assertTrue(h)
+            lib.asr_engine_init_warnings(h, buf, len(buf))
+            return h, buf.value.decode()
+
+        def count(h: int) -> int:
+            lib.asr_engine_voiceprint_profiles(h, buf, len(buf))
+            return len(json.loads(buf.value))
+
+        with VoiceprintDb(options=opts, root=REPO) as db:
+            db.enroll_file("p1", WAV, "一")
+        good = store.read_bytes()
+        at = good.index(b"emb1:")
+        size = int.from_bytes(good[at - 4:at], "little")
+        mark = good[at:at + size]
+        # the split and the whole CAM++ are one model
+        with VoiceprintDb(options={**opts, "embed_backend": "host"}, root=REPO) as db:
+            db.enroll_file("p1", WAV, "一")
+        # a store from before the marks was made with the shipped model
+        store.write_bytes(good[:at - 4] + (8).to_bytes(4, "little") + b"campplus" + good[at + size:])
+        h, warn = engine()
+        try:
+            self.assertEqual(count(h), 1)
+            self.assertNotIn("voiceprint", warn)
+        finally:
+            lib.asr_engine_destroy(h)
+        # another model's
+        other = good.replace(mark, b"emb1:" + b"7f81" * ((size - 5) // 4))
+        store.write_bytes(other)
+        h, warn = engine()
+        try:
+            self.assertIn("another speaker model", warn)
+            self.assertEqual(count(h), 0)
+            self.assertNotEqual(lib.asr_engine_voiceprint_reload(h), 0)
+            with VoiceprintDb(options=opts, root=REPO) as db:
+                with self.assertRaises(NativeError) as cm:
+                    db.enroll_file("p2", WAV, "二")
+                self.assertEqual(cm.exception.code_name, "ASR_ERR_ACCESS_DENIED")
+                self.assertIn("another speaker model", str(cm.exception))
+                self.assertEqual(store.read_bytes(), other)  # left as it is
+                self.assertEqual([r["id"] for r in db.list()], ["p1"])  # still listed, so it can be deleted
+                db.delete("p1")
+                db.enroll_file("p2", WAV, "二")
+            self.assertEqual(lib.asr_engine_voiceprint_reload(h), 0)
+            self.assertEqual(count(h), 1)
+        finally:
+            lib.asr_engine_destroy(h)
+
     @unittest.skipUnless(HAVE_EMB, "speaker model / sherpa-onnx not available")
     def test_settings_import_is_all_or_nothing(self) -> None:
         # a pack whose voiceprints this engine refuses to write (its store is
