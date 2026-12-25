@@ -166,6 +166,10 @@ std::shared_ptr<const AsrRecognizer> AsrRecognizer::With(const DecodeSpec& spec)
   return r;
 }
 
+void AsrRecognizer::ReleaseMemory() const {
+  if (model_) model_->ReleaseMemory();
+}
+
 bool AsrRecognizer::Decode(const float* audio, int32_t n, const std::string& hotwords, RawDecode* out) const {
   *out = RawDecode{};
   const auto w0 = std::chrono::steady_clock::now();

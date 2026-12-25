@@ -93,6 +93,9 @@ class AsrRecognizer {
    * none). False when no stream could be made. */
   bool Decode(const float* audio, int32_t n, const std::string& hotwords, RawDecode* out) const;
 
+  /* Transducer::ReleaseMemory; nothing with sherpa-onnx's recognizer, which has no such call. */
+  void ReleaseMemory() const;
+
   bool Native() const { return model_ != nullptr; }
 
  private:

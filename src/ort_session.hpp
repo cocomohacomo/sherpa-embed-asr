@@ -27,6 +27,7 @@ inline void OrtRelease(const OrtApi* api, OrtEnv* p) { api->ReleaseEnv(p); }
 inline void OrtRelease(const OrtApi* api, OrtSession* p) { api->ReleaseSession(p); }
 inline void OrtRelease(const OrtApi* api, OrtSessionOptions* p) { api->ReleaseSessionOptions(p); }
 inline void OrtRelease(const OrtApi* api, OrtCustomOpDomain* p) { api->ReleaseCustomOpDomain(p); }
+inline void OrtRelease(const OrtApi* api, OrtRunOptions* p) { api->ReleaseRunOptions(p); }
 inline void OrtRelease(const OrtApi* api, OrtMemoryInfo* p) { api->ReleaseMemoryInfo(p); }
 inline void OrtRelease(const OrtApi* api, OrtValue* p) { api->ReleaseValue(p); }
 inline void OrtRelease(const OrtApi* api, OrtTypeInfo* p) { api->ReleaseTypeInfo(p); }
@@ -120,8 +121,10 @@ class OrtModel {
   int64_t MetaInt(const char* key) const;
 
   /** All inputs → all outputs, in the model's order. An output that is nullptr is made by
-   * onnxruntime and is the caller's. Any number of threads at once. */
-  void Run(const OrtValue* const* inputs, OrtValue** outputs) const;
+   * onnxruntime and is the caller's. Any number of threads at once.
+   * free_arena: after the run the session gives the memory it does not use back to the system
+   * (it keeps the most its runs ever needed otherwise). */
+  void Run(const OrtValue* const* inputs, OrtValue** outputs, bool free_arena = false) const;
   /** The same for a model with one input and one output. */
   OrtHandle<OrtValue> Run(const OrtValue* input) const;
 
