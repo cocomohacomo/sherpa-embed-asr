@@ -32,7 +32,7 @@ def hotword_phrase(term: str) -> str:
     """
     if any(c.isascii() and c.isalnum() for c in term):
         return " ".join(c for c in term if not c.isspace())
-    return term
+    return "".join(" " if c.isspace() else c for c in term)  # one phrase per line
 
 
 def _new_transcript():  # noqa: ANN202

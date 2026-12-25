@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
   std::mt19937 rng(1);
   size_t edits = 0, chars = 0, noise_differ = 0, noise_edits = 0, noise_times = 0;
   size_t pieces = 0, differ = 0, times = 0;
-  std::vector<std::string> texts;
+  std::vector<RawDecode> firsts;
   for (size_t a = 0; a + 1600 <= x.size(); a += step) {
     const int32_t n = static_cast<int32_t>(std::min(step, x.size() - a));
     RawDecode p, q;
@@ -142,7 +142,7 @@ int main(int argc, char** argv) {
     chars += Utf8ToU32(q.text).size();
     if (a > 0 || x.size() <= step) wall[0] += p.wall, wall[1] += q.wall; /* the first run warms up */
     ++pieces;
-    texts.push_back(p.text);
+    firsts.push_back(p);
     if (p.text != q.text) {
       ++differ;
       if (!quiet) std::printf("%7.1f s native: %s\n          sherpa: %s\n", static_cast<double>(a) / kAsrSampleRate, p.text.c_str(), q.text.c_str());
@@ -167,11 +167,14 @@ int main(int argc, char** argv) {
   for (int k = 0; k < parallel; ++k)
     pool.emplace_back([&, k] {
       const auto rec = mine->With(spec);
-      for (size_t i = 0; i < texts.size(); ++i) {
-        const size_t p = (i + static_cast<size_t>(k)) % texts.size();
-        RawDecode d;
-        rec->Decode(x.data() + p * step, static_cast<int32_t>(std::min(step, x.size() - p * step)), hot, &d);
-        if (d.text != texts[p]) ++bad;
+      for (size_t i = 0; i < firsts.size(); ++i) {
+        const size_t p = (i + static_cast<size_t>(k)) % firsts.size();
+        /* the second time from the kept encoder output: the same to the last bit */
+        for (const Encoding use : {Encoding::kKeep, Encoding::kReuse}) {
+          RawDecode d;
+          rec->Decode(x.data() + p * step, static_cast<int32_t>(std::min(step, x.size() - p * step)), hot, &d, use);
+          if (d.text != firsts[p].text || d.times != firsts[p].times || d.logprobs != firsts[p].logprobs) ++bad;
+        }
       }
     });
   for (auto& t : pool) t.join();

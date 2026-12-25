@@ -45,6 +45,9 @@ OrtHandle<OrtSessionOptions> OrtOptions(const OrtApi* api, int32_t threads) {
   /* The pool's threads spin between two operators, not on after the run: this decode's search and
    * the other decodes need the cores. A shorter spin (spin_duration_us) is faster on a file and
    * slower for live partials: measured, left alone (docs/ASR_SEARCH.md). */
+  /* onnxruntime keeps a memory plan for every input length it has seen and asks the arena for one
+   * block per plan. Utterances rarely have the same length: 55-70 MB more, and no faster. */
+  OrtCheck(api, api->DisableMemPattern(o.get()));
   if (threads > 1) OrtCheck(api, api->AddSessionConfigEntry(o.get(), "session.force_spinning_stop", "1"));
   return o;
 }

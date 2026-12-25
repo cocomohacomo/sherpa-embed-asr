@@ -555,7 +555,13 @@ std::u32string HotwordPhrase(const std::u32string& term) {
   bool ascii_alnum = false;
   for (char32_t c : term)
     if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) ascii_alnum = true;
-  if (!ascii_alnum) return term;
+  if (!ascii_alnum) {
+    /* one phrase per line: a line break inside a term (a quoted CSV cell) is a space */
+    std::u32string line = term;
+    for (char32_t& c : line)
+      if (IsSpace(c)) c = U' ';
+    return line;
+  }
   std::u32string out;
   for (char32_t c : term) {
     if (IsSpace(c)) continue;

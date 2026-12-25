@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <unordered_set>
 
 #include "sherpa_embed_asr/ngram_scorer.hpp"
 #include "sherpa_embed_asr/textpost.hpp"
@@ -172,14 +173,17 @@ std::string HomophoneSession::AddFinal(int64_t final_id, const SeibunkaOutput& n
   }
   std::map<int64_t, HomophoneUpdate> updates;
   Settle(&updates); /* earlier picks decide what they can; the rest stays pending */
-  /* bounded memory: finals far back with nothing pending are dropped */
+  /* bounded memory: the oldest final with nothing pending goes (one that waits for a pick stays: it
+   * must not keep all the others) */
   if (texts_.size() > 4096) {
-    const int64_t oldest = texts_.begin()->first;
-    if (std::none_of(items_.begin(), items_.end(), [&](const Item& i) { return i.final_id == oldest && i.pending; })) {
-      items_.erase(std::remove_if(items_.begin(), items_.end(), [&](const Item& i) { return i.final_id == oldest; }),
-                   items_.end());
-      texts_.erase(texts_.begin());
-    }
+    std::unordered_set<int64_t> waiting;
+    for (const Item& i : items_)
+      if (i.pending) waiting.insert(i.final_id);
+    for (auto old = texts_.begin(); old != texts_.end() && old->first != final_id; ++old)
+      if (!waiting.count(old->first)) {
+        Forget(old->first);
+        break;
+      }
   }
   return U32ToUtf8(texts_[final_id]);
 }
