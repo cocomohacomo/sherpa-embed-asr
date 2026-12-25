@@ -45,6 +45,10 @@ export function* journal(f) { // ブロックごとに Float32Array (インタ�
   while (p + 20 <= L) { readSync(fd, k, 0, 20, p); if (k.toString("latin1", 0, 4) !== "BLK1") throw new Error("ブロック " + p); const n = k.readUInt32LE(4), first = Number(k.readBigUInt64LE(8)); if (first !== want) throw new Error(`飛び ${want}→${first}`); const len = n * ch * 4; if (p + 20 + len > L) break; const b = Buffer.alloc(len); readSync(fd, b, 0, len, p + 20); yield new Float32Array(b.buffer, b.byteOffset, n * ch); want += n; p += 20 + len; }
   closeSync(fd); if (p !== L) console.log("末尾の半端", L - p);
 }
+if (process.argv[2] === "text") { // node v7j.mjs text <doc> <from> <to>: 発話を時刻つきで出す (質の評価用)
+  const [f, a, b] = process.argv.slice(3), z = zip(f), g = (n) => JSON.parse(z.get(n).get("utf8")), r = g("project.json").sampleRate, S = g("transcript/transcript.json").segments, k = {}; for (const s of S) for (const x of s.speakers ?? []) k[x.speaker] = (k[x.speaker] ?? 0) + 1;
+  console.log("話者ごとの発話数", Object.values(k).sort((x, y) => y - x).join(","), "項目", Object.keys(S[0]).join(",")); for (const s of S) if (s.start / r >= +a && s.start / r < +b) console.log((s.start / r).toFixed(1) + "-" + (s.end / r).toFixed(1), s.text); process.exit(0);
+}
 const [doc, jrn, rec] = process.argv.slice(2), t0 = Date.now(), Z = zip(doc), J = (z, n) => JSON.parse(z.get(n).get("utf8")), pr = J(Z, "project.json"), tr = J(Z, "transcript/transcript.json");
 console.log("中身", JSON.stringify([...Z].map(([n, v]) => [n, v.size]))); console.log("音声", JSON.stringify(pr.audio), "rate", pr.sampleRate);
 const raw = Z.get(pr.audio.path).get(); console.log("SHA-256 一致", createHash("sha256").update(raw).digest("hex") === pr.audio.sha256);
