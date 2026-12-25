@@ -5,7 +5,7 @@ import { appendFileSync, createReadStream, existsSync, mkdirSync, readFileSync, 
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const R = dirname(fileURLToPath(import.meta.url)), [RUN, SHA, V, AFTER] = process.argv.slice(2), REPO = "cocomohacomo/desktop-asr-app";
-const dl = join(R, "release-" + V), ex = join(R, "zip-" + V), LOG = join(R, "logs", `get-${V}.txt`);
+let dl = join(R, "release-" + V); const ex = join(R, "zip-" + V), LOG = join(R, "logs", `get-${V}.txt`);
 if ([dl, ex, LOG].some(existsSync)) { console.log("STOP 既にある"); process.exit(2); }
 const say = (...a) => appendFileSync(LOG, `[${new Date().toISOString().slice(11, 19)}Z] ${a.join(" ")}\n`), stop = (m) => { say("STOP", m); process.exit(2); };
 const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
@@ -20,7 +20,8 @@ for (let i = 0, last = "", err = 0; ; i++) {
   if (v) { err = 0; if (v.headSha !== SHA) stop("headSha " + v.headSha); const s = v.status + "/" + v.conclusion; if (s !== last) say((last = s)); if (v.status === "completed") { if (v.conclusion !== "success") stop("ビルド失敗"); break; } }
   await new Promise((r) => setTimeout(r, 30000));
 }
-mkdirSync(dl); const g = run("gh", ["run", "download", RUN, "-R", REPO, "-n", "desktop-asr-windows-x64", "-D", dl]); if (g.status !== 0) stop("取得失敗 " + g.stderr);
+// 回線が切れることがあるので、別のフォルダーへ最大 5 回取り直す
+for (let k = 1; ; k++) { const d = k === 1 ? dl : dl + "-" + k; mkdirSync(d); const g = run("gh", ["run", "download", RUN, "-R", REPO, "-n", "desktop-asr-windows-x64", "-D", d]); if (g.status === 0) { dl = d; break; } if (k === 5) stop("取得失敗 " + g.stderr); say("やり直し", k, String(g.stderr).trim().slice(-160)); await new Promise((r) => setTimeout(r, 20000)); }
 say("取得完了"); const got = walk(dl), sums = got.find((f) => basename(f) === "SHA256SUMS.txt"); if (!sums) stop("SHA256SUMS.txt が無い");
 const want = readFileSync(sums, "utf8").trim().split(/\r?\n/).map((l) => l.match(/^([0-9a-f]{64}) [ *](.+)$/i)); if (want.length < 2 || want.some((m) => !m)) stop("SHA256SUMS の形式");
 for (const m of want) { const n = basename(m[2]), f = got.filter((x) => basename(x) === n), h = f.length === 1 ? await sha(f[0]) : "?"; say(h === m[1].toLowerCase() ? "一致" : "不一致", n, h); if (h !== m[1].toLowerCase()) stop("ハッシュ"); }
