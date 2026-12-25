@@ -168,6 +168,7 @@ int main(int argc, char** argv) {
     pool.emplace_back([&, k] {
       const auto rec = mine->With(spec);
       for (size_t i = 0; i < firsts.size(); ++i) {
+        if (k == 0) rec->ReleaseMemory(); /* beside the other threads' decodes: no result may change */
         const size_t p = (i + static_cast<size_t>(k)) % firsts.size();
         /* the second time from the kept encoder output: the same to the last bit */
         for (const Encoding use : {Encoding::kKeep, Encoding::kReuse}) {

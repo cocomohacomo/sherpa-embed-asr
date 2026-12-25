@@ -614,7 +614,14 @@ bool Engine::Flush() {
     EmitTurns(impl_->merger.CloseOpen());
     if (diarizer_ && impl_->opt.relabel_on_flush) Relabel();
   }
-  return Reset() && ok;
+  const bool reset = Reset();
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  /* the stream is over: what its longest pieces needed goes back to the system */
+  if (const auto rec = impl_->Asr(nullptr)) rec->ReleaseMemory();
+  for (const auto& l : impl_->langs)
+    if (l.rec) l.rec->ReleaseMemory();
+#endif
+  return reset && ok;
 }
 
 bool Engine::Reset() {

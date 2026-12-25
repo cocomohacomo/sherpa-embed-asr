@@ -161,8 +161,13 @@ int64_t OrtModel::MetaInt(const char* key) const {
   return n;
 }
 
-void OrtModel::Run(const OrtValue* const* inputs, OrtValue** outputs) const {
-  OrtCheck(api_, api_->Run(session_.get(), nullptr, in_ptr_.data(), inputs, in_ptr_.size(), out_ptr_.data(), out_ptr_.size(),
+void OrtModel::Run(const OrtValue* const* inputs, OrtValue** outputs, bool free_arena) const {
+  OrtHandle<OrtRunOptions> options;
+  if (free_arena) {
+    OrtCheck(api_, api_->CreateRunOptions(options.Out(api_)));
+    OrtCheck(api_, api_->AddRunConfigEntry(options.get(), "memory.enable_memory_arena_shrinkage", "cpu:0"));
+  }
+  OrtCheck(api_, api_->Run(session_.get(), options.get(), in_ptr_.data(), inputs, in_ptr_.size(), out_ptr_.data(), out_ptr_.size(),
                            outputs));
 }
 

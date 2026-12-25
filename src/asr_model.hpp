@@ -99,6 +99,9 @@ class AsrRecognizer {
   bool Decode(const float* audio, int32_t n, const std::string& hotwords, RawDecode* out,
               Encoding use = Encoding::kOnce) const;
 
+  /* Transducer::ReleaseMemory; nothing with sherpa-onnx's recognizer, which has no such call. */
+  void ReleaseMemory() const;
+
   bool Native() const { return model_ != nullptr; }
 
  private:

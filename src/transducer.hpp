@@ -37,6 +37,10 @@ class Transducer {
   void Decode(const float* audio, int32_t n, const DecodeSpec& spec, const std::string& hotwords, RawDecode* out,
               Encoding use = Encoding::kOnce) const;
 
+  /** Give the memory the encoder's longest pieces needed back to the system (onnxruntime keeps it
+   * otherwise). Between decodes or beside them; costs one decode of half a second of silence. */
+  void ReleaseMemory() const;
+
   /** Activations fused in the encoder (0: it runs as exported). */
   int FusedActivations() const;
 
