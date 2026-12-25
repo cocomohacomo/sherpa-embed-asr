@@ -51,7 +51,7 @@ if (process.argv[2] === "text") { // node v7j.mjs text <doc> <from> <to>: 発話
 }
 const [doc, jrn, rec] = process.argv.slice(2), t0 = Date.now(), Z = zip(doc), J = (z, n) => JSON.parse(z.get(n).get("utf8")), pr = J(Z, "project.json"), tr = J(Z, "transcript/transcript.json");
 console.log("中身", JSON.stringify([...Z].map(([n, v]) => [n, v.size]))); console.log("音声", JSON.stringify(pr.audio), "rate", pr.sampleRate);
-const raw = Z.get(pr.audio.path).get(); console.log("SHA-256 一致", createHash("sha256").update(raw).digest("hex") === pr.audio.sha256);
+const raw = Z.get(pr.audio.entry ?? pr.audio.path).get(), sha = createHash("sha256").update(raw).digest("hex"); console.log("SHA-256", sha, "manifest にある", (Z.get("manifest.json")?.get("utf8").toString("utf8") ?? "").includes(sha));
 const G = journal(jrn), H = G.next().value; let cur = null, ci = 0, N = 0, diff = 0, bad = 0, over = 0; const rate = H.rate, sec = []; let e = 0, z = 0;
 for (const f of flac(raw)) { const n = f[0].length; if (f.length !== H.ch) throw new Error("ch"); for (let i = 0; i < n; i++) { for (let c = 0; c < H.ch; c++) { while (!cur || ci >= cur.length) { const g = G.next(); if (g.done) throw new Error("録音ファイルの方が短い " + N); cur = g.value; ci = 0; } const v = cur[ci++], d = Math.abs(f[c][i] / 32768 - v); if (d > diff) diff = d; if (d > 1 / 32768 + 1e-9) bad++; if (Math.abs(v) >= 1) over++; e += v * v; if (v !== 0) z++; } if (++N % rate === 0) { sec.push([e, z]); e = z = 0; } } }
 let rest = cur ? cur.length - ci : 0; for (const g of G) rest += g.length;
