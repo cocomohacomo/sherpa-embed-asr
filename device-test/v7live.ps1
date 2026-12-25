@@ -37,15 +37,21 @@ switch ($Act) {
     }
     if (!$dlg) { 'STOP 保存先の画面が出ない'; exit 2 }
     "$(Now) 画面: $($dlg.Current.Name)"
-    $c = New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1001')), (New-Object Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)))
-    $e = $null; for ($i = 0; $i -lt 20 -and !$e; $i++) { $e = $dlg.FindFirst($T::Descendants, $c); if (!$e) { Start-Sleep -Milliseconds 500 } }
-    if (!$e) { 'STOP ファイル名の欄が無い'; $dlg.FindAll($T::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current } | Where-Object { $_.ControlType.ProgrammaticName -match 'Edit|Combo|Button' } | Select-Object -First 30 | ForEach-Object { "$($_.ControlType.ProgrammaticName) id=$($_.AutomationId) $($_.ClassName)" }; exit 2 }
-    $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Arg); Start-Sleep -Milliseconds 500
-    if ($e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne $Arg) { 'STOP ファイル名を入れられない'; exit 2 }
-    $c = New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1')), (New-Object Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))
-    $ok = $dlg.FindFirst($T::Descendants, $c); if (!$ok) { 'STOP 保存ボタンが無い'; exit 2 }
-    $w = [Diagnostics.Stopwatch]::StartNew(); "$(Now) 保存を開始"; Press $ok
-    while ($w.Elapsed.TotalSeconds -lt 540) { Start-Sleep -Milliseconds 250; if (Test-Path -LiteralPath $Arg) { break } }
+    Add-Type -TypeDefinition @'
+using System;using System.Text;using System.Collections.Generic;using System.Runtime.InteropServices;
+public class DW{delegate bool CB(IntPtr h,IntPtr l);[DllImport("user32.dll")]static extern bool EnumChildWindows(IntPtr h,CB c,IntPtr l);[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr h,StringBuilder s,int n);[DllImport("user32.dll")]static extern int GetDlgCtrlID(IntPtr h);[DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")]static extern IntPtr GetParent(IntPtr h);
+[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,string l);[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr SendMessage(IntPtr h,int m,IntPtr w,StringBuilder l);[DllImport("user32.dll")]static extern bool PostMessage(IntPtr h,int m,IntPtr w,IntPtr l);
+public static string Cls(IntPtr h){var s=new StringBuilder(256);GetClassName(h,s,256);return s.ToString();}
+public static List<string> All(IntPtr d){var r=new List<string>();EnumChildWindows(d,(h,l)=>{r.Add(h.ToInt64()+"|"+Cls(h)+"|"+GetDlgCtrlID(h)+"|"+IsWindowVisible(h)+"|"+Cls(GetParent(h)));return true;},IntPtr.Zero);return r;}
+public static string Set(long h,string t){SendMessage((IntPtr)h,0xC,IntPtr.Zero,t);var s=new StringBuilder(1000);SendMessage((IntPtr)h,0xD,(IntPtr)1000,s);return s.ToString();}
+public static void Click(long h){PostMessage((IntPtr)h,0xF5,IntPtr.Zero,IntPtr.Zero);}}
+'@
+    $all = @([DW]::All([IntPtr]$dlg.Current.NativeWindowHandle))
+    $e = @($all | Where-Object { $_ -match '^\d+\|Edit\|\d+\|True\|ComboBox$' }); $k = @($all | Where-Object { $_ -match '^\d+\|Button\|1\|True\|' })
+    if ($e.Count -ne 1 -or $k.Count -ne 1) { "STOP 欄 $($e.Count) ボタン $($k.Count)"; $all; exit 2 }
+    $got = [DW]::Set([long]($e[0] -split '\|')[0], $Arg); if ($got -ne $Arg) { "STOP ファイル名を入れられない"; exit 2 }; Start-Sleep -Milliseconds 500
+    $w = [Diagnostics.Stopwatch]::StartNew(); "$(Now) 保存を開始"; [DW]::Click([long]($k[0] -split '\|')[0])
+    while ($w.Elapsed.TotalSeconds -lt 540) { Start-Sleep -Milliseconds 250; if ((Get-Item -LiteralPath $Arg -EA 0).Length -gt 0) { break } }
     "$(Now) ファイルが現れるまで $([Math]::Round($w.Elapsed.TotalSeconds,1)) 秒 存在 $(Test-Path -LiteralPath $Arg)"; Start-Sleep 5
     "$(Now) $(Title)"; Get-Item -LiteralPath $Arg -EA 0 | Select-Object Length, LastWriteTime | Format-Table
   }
