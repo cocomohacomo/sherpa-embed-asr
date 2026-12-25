@@ -13,7 +13,7 @@ const sha = (f) => new Promise((ok, ng) => { const h = createHash("sha256"); cre
 const run = (c, a, env) => spawnSync(c, a, { encoding: "utf8", windowsHide: true, timeout: 90 * 60000, env: { ...process.env, ...env } });
 say("待ち", RUN, AFTER ?? "");
 // 進行中の試験に回線と CPU を使わせない: logs\<AFTER>.txt が終わるまで待つ
-while (AFTER && !(existsSync(`logs/${AFTER}.txt`) && /\] (全部終わり|STOP)/.test(readFileSync(`logs/${AFTER}.txt`, "utf8")))) await new Promise((r) => setTimeout(r, 15000));
+while (AFTER && !(existsSync(`logs/${AFTER}.txt`) && /\] (全部終わり|完了|STOP)/.test(readFileSync(`logs/${AFTER}.txt`, "utf8")))) await new Promise((r) => setTimeout(r, 15000));
 for (let i = 0, last = "", err = 0; ; i++) {
   if (i > 240) stop("120 分待っても終わらない");
   let v; try { v = JSON.parse(run("gh", ["run", "view", RUN, "-R", REPO, "--json", "status,conclusion,headSha"]).stdout); } catch { if (++err > 10) stop("gh に失敗"); }

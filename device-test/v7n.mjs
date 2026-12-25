@@ -1,6 +1,7 @@
 // 共有フォルダー (SMB) に置いた文書・音声・動画・アプリでの確認 (PR 177)。Windows が元から持つ管理共有を通して、この作業フォルダーだけを使う
 // 文書だけ共有: node v7n.mjs <zip> <回>      アプリごと共有: node \\127.0.0.1\D$\...\v7n.mjs <zip> <回> APP
-import { copyFileSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { A, DATA, EXE, META, R, WD, asrRunning, btn, check, click, close, editSeg, finish, has, importWav, join, kill, launch, notice, notices, opened, path, readDoc, recognize, saved, segs, seen, shot, sleep, stateIs, step, until, walk } from "./v7lib.mjs";
 const unc = (p) => (p.startsWith("\\\\") ? p : "\\\\127.0.0.1\\" + p[0] + "$" + p.slice(2)), SD = unc(WD), W = (n) => join(SD, n), norm = (t) => (t ?? "").replace(/\s+/g, "");
 const miss = (d) => META.turns.filter((t) => !d.segs.some((s) => s.start < t.end - 0.5 && s.end > t.start + 0.5)).map((t) => t.start);
@@ -29,6 +30,10 @@ if (process.argv[4] !== "APP") {
     const wav = put(join(A, "conv.wav"), "復旧.wav"), doc = W("復旧.vdoc"); await launch(); await importWav(wav, doc); await click("文字起こし（"); const got = await until(async () => { const s = await segs(); return s.length >= 3 ? s : null; }, 300000, "3 件", 60); r.running = await asrRunning(); await kill();
     await launch(doc); await opened(doc); await click("復旧する", 30000); await click("復旧を開始"); r.result = await notice(/^asrRecovery(Completed|Failed)$/, 120000); check({ "強制終了のとき認識中": r.running, "復旧できる": r.result.code === "asrRecoveryCompleted" });
     await saved(); const d = readDoc(doc); check({ "見えていた本文が戻る": got.every((x) => d.segs.some((s) => norm(s.text) === norm(x.text))) }); await recognize(600000, "続きから文字起こし"); await saved(); const e = readDoc(doc); r.n = e.segs.length; r.miss = miss(e); check({ "続けて最後まで": !r.miss.length, "二重にならない": e.segs.every((s, i) => !i || s.start >= e.segs[i - 1].end - 0.001) });
+  });
+  await step("APPSHARE", async (r) => { // アプリごと共有から動かす: 台本を共有のパスから動かし直す
+    const [zip, tag] = process.argv.slice(2), c = spawnSync(process.execPath, [unc(join(R, "v7n.mjs")), zip, tag + "-app", "APP"], { cwd: R, encoding: "utf8", windowsHide: true, timeout: 15 * 60000 }); r.status = c.status; r.err = c.stderr?.slice(-500);
+    const j = JSON.parse(readFileSync(join(R, "logs", tag + "-app.json"), "utf8")); r.app = j.steps.APP; r.checks = j.checks.APP; check({ "共有に置いたアプリで通しで使える": c.status === 0 && j.steps.APP?.ok === true });
   });
 } else await step("APP", async (r) => { r.exe = EXE; check({ "アプリも共有から動かす": EXE.startsWith("\\\\") }); await flow(r, put(join(A, "conv.wav"), "会議.wav"), "会議"); r.data = walk(DATA).length; });
 await finish();
