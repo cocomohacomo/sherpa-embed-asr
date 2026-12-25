@@ -52,6 +52,14 @@ class VoiceprintDb {
   oed::Store& Store() { return store_; }
   const oed::Store& Store() const { return store_; }
 
+  /* The speaker model in use (speaker_model_id.hpp), known once it is loaded.
+   * From here on voiceprints of another model are never compared: this store
+   * is emptied, and a file with such voiceprints is locked (left as it is)
+   * until they are deleted. Checked again on every Refresh. "" = fine, or the
+   * reason. *note: it cannot be told. */
+  std::string UseModel(const std::string& id, std::string* note = nullptr);
+  const std::string& Model() const { return model_; }
+
   /* Replace the whole store (settings pack import) and unlock. */
   void Replace(oed::Store store);
   void SetLocked(bool locked, const std::string& why);
@@ -93,9 +101,11 @@ class VoiceprintDb {
   std::string Stamp() const;
   static const char* const kStampUnreadable; /* Stamp() of a file that exists but cannot be read */
   bool SaveUnlocked(const std::string& dest, std::string* err);
+  std::string CheckModel(std::string* note);
 
   oed::Store store_;
   std::string model_key_, model_id_;
+  std::string model_; /* UseModel; "" = not checked */
   std::string path_;
   SecureStoreOptions opt_;
   bool locked_ = false;

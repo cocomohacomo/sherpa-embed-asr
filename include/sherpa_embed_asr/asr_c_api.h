@@ -601,8 +601,9 @@ ASR_API int asr_engine_enroll_speaker(AsrEngine* engine, const float* samples,
  *   user_dir, voiceprint_encrypt, voiceprint_key_file  as the engine
  *   root, embedding_model, embed_backend, trunk_model, head_model
  *                       the speaker model for enroll (the engine's; loaded
- *                       on the first enroll). Use the engine's model: a store
- *                       enrolled with another model does not match.
+ *                       on the first enroll). Use the engine's model: enroll into
+ *                       a store of another model is ASR_ERR_ACCESS_DENIED (list
+ *                       and delete work); an engine does not use such a store.
  * open returns NULL only when out of memory. A store file that exists but
  * cannot be opened (another user / PC, a missing key, altered) is shown empty
  * and is never overwritten: asr_voiceprint_db_status says

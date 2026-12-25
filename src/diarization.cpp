@@ -9,6 +9,7 @@
 #include "diarization_internal.hpp"
 #include "path_util.hpp"
 #include "sherpa_runtime.hpp"
+#include "speaker_model_id.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -115,7 +116,13 @@ bool OnlineSpeakerClusterer::LoadModels(std::string* warning) {
       if (warning) *warning += "segmentation_missing: " + err + "; ";
     }
   }
+  OnModelsLoaded(warning);
   return ok;
+}
+
+std::string OnlineSpeakerClusterer::EmbeddingModelId() const {
+  const std::vector<float> x = SpeakerProbeSound(opt_.sample_rate);
+  return SpeakerModelId(Embed(x.data(), static_cast<int32_t>(x.size())));
 }
 
 bool OnlineSpeakerClusterer::EmbeddingLoaded() const {

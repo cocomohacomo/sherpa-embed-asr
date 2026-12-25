@@ -18,6 +18,7 @@
 #include "sherpa_embed_asr/asr_c_api.h"
 #include "sherpa_embed_asr/diarization.hpp"
 #include "sherpa_embed_asr/install_root.hpp"
+#include "speaker_model_id.hpp"
 #include "user_dir.hpp"
 #include "voiceprint_db.hpp"
 
@@ -35,6 +36,7 @@ struct AsrVoiceprintDb {
   std::unique_ptr<OnlineSpeakerClusterer> embedder;
   bool embed_tried = false;
   std::string embed_error;
+  std::string model_id; /* the loaded model: only its voiceprints are added to */
   std::string note; /* why the last call failed (or the open warning) */
 };
 
@@ -58,7 +60,7 @@ int Fail(AsrVoiceprintDb* d, const std::string& why, int32_t code) {
 
 /* the code a failed write noted (crypto, IO), or one from the text */
 int32_t CodeFor(const std::string& why) {
-  if (why.find("could not be opened") != std::string::npos) {
+  if (why.find("could not be opened") != std::string::npos || why.find("another speaker model") != std::string::npos) {
     ClearErrorCode();
     return ASR_ERR_ACCESS_DENIED;
   }
@@ -93,8 +95,10 @@ bool Embedder(AsrVoiceprintDb* d) {
     auto e = std::make_unique<OnlineSpeakerClusterer>(d->dia);
     std::string warn;
     e->LoadModels(&warn);
-    if (e->EmbeddingLoaded()) d->embedder = std::move(e);
-    else d->embed_error = "speaker embedding model not loaded: " + (warn.empty() ? d->dia.embedding_model : warn);
+    if (e->EmbeddingLoaded()) {
+      d->model_id = e->EmbeddingModelId();
+      d->embedder = std::move(e);
+    } else d->embed_error = "speaker embedding model not loaded: " + (warn.empty() ? d->dia.embedding_model : warn);
   }
   return d->embedder != nullptr;
 }
@@ -128,7 +132,8 @@ int Enroll(AsrVoiceprintDb* d, const float* samples, int64_t n, int32_t rate, co
                     [e](const float* p, int32_t k) { return e->Embed(p, k); }, &err);
   if (wins.empty()) return Fail(d, err, ASR_ERR_INVALID_ARGUMENT);
   const std::string sid = id, display = name ? name : "";
-  const int rc = Change(d, [&](oed::Store& st, std::string*) {
+  const int rc = Change(d, [&](oed::Store& st, std::string* why) {
+    if (!AdmitSpeakerModel(&st, d->model_id, why)) return false;
     for (const auto& w : wins)
       st.AddUserSample(sid, std::vector<double>(w.emb.begin(), w.emb.end()), w.seconds, "enroll", 1.0, "default",
                        display, "app-enroll");

@@ -43,6 +43,8 @@ class Store {
 
   const std::string& ModelKey() const { return model_key_; }
   const std::string& ModelId() const { return model_id_; }
+  /** sherpa-embed-asr: marks the store with the speaker model in use (src/speaker_model_id.hpp). */
+  void SetModelId(std::string id) { model_id_ = std::move(id); }
   const std::vector<Profile>& Profiles() const { return profiles_; }
   const Profile* Find(const std::string& id) const;
   uint64_t Revision() const { return rev_; }

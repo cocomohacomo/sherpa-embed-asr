@@ -3,6 +3,7 @@
  * @brief The voiceprint store on disk (voiceprint_db.hpp).
  */
 #include "voiceprint_db.hpp"
+#include "speaker_model_id.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -154,6 +155,22 @@ std::string VoiceprintDb::WriteRefusal() const {
   return "the voiceprint store could not be opened (" + lock_error_ + "); not overwriting it";
 }
 
+std::string VoiceprintDb::UseModel(const std::string& id, std::string* note) {
+  model_ = id;
+  return locked_ ? std::string() : CheckModel(note);
+}
+
+std::string VoiceprintDb::CheckModel(std::string* note) {
+  std::string why;
+  if (AdmitSpeakerModel(&store_, model_, &why, note)) return {};
+  store_ = oed::Store(model_key_, model_);
+  if (!path_.empty() && !stamp_.empty()) { /* a file: not ours to write over */
+    locked_ = true;
+    lock_error_ = why;
+  }
+  return why;
+}
+
 void VoiceprintDb::Replace(oed::Store store) {
   store_ = std::move(store);
   locked_ = false;
@@ -217,6 +234,7 @@ bool VoiceprintDb::Refresh(std::string* err) {
       return false;
   }
   stamp_ = now;
+  (void)CheckModel(nullptr);
   return true;
 }
 

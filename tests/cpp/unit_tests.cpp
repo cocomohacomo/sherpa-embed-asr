@@ -32,6 +32,7 @@
 #include "aux_iva.hpp"
 #include "fft.hpp"
 #include "secure_store.hpp"
+#include "speaker_model_id.hpp"
 #include "voiceprint_db.hpp"
 #include "oed/store.hpp"
 #include "sherpa_embed_asr/finalize_queue.hpp"
@@ -2037,6 +2038,64 @@ static void TestVoiceprintDbConcurrentCommit() {
   fs::remove_all(dir, ec);
 }
 
+/* Voiceprints are only used with the speaker model that made them (docs/VOICEPRINT_DB.md §7). */
+static void TestVoiceprintModel() {
+  namespace fs = std::filesystem;
+  std::vector<float> a(192), b(192);
+  for (size_t i = 0; i < a.size(); ++i) {
+    a[i] = std::sin(static_cast<float>(i) * 1.7f);
+    b[i] = std::cos(static_cast<float>(i) * 0.9f);
+  }
+  const std::string ida = SpeakerModelId(a), idb = SpeakerModelId(b), shipped = ShippedSpeakerModelId();
+  std::vector<float> near = a;
+  for (size_t i = 0; i < near.size(); ++i) near[i] += 0.02f * b[i];
+  CHECK(SpeakerModelId(std::vector<float>(192, 0.f)).empty());
+  CHECK(CompareSpeakerModels(ida, SpeakerModelId(near)) == ModelMatch::kSame);
+  CHECK(CompareSpeakerModels(ida, idb) == ModelMatch::kOther);
+  CHECK(CompareSpeakerModels(ida, SpeakerModelId({1.f, 0.f})) == ModelMatch::kOther); /* another size */
+  /* names from before the ids: the shipped CAM++ */
+  CHECK(CompareSpeakerModels("campplus", shipped) == ModelMatch::kSame);
+  CHECK(CompareSpeakerModels("3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx@28281138", shipped) == ModelMatch::kSame);
+  CHECK(CompareSpeakerModels("campplus", ida) == ModelMatch::kOther);
+  CHECK(CompareSpeakerModels("3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx@1", shipped) == ModelMatch::kOther);
+  CHECK(CompareSpeakerModels("my model", ida) == ModelMatch::kUnknown);
+  CHECK(SpeakerProbeSound(16000).size() == 48000);
+
+  const fs::path dir = "vp-model-unit-test";
+  std::error_code ec;
+  fs::remove_all(dir, ec);
+  fs::create_directories(dir);
+  const std::string path = (dir / "voiceprints.oed").string();
+  SecureStoreOptions opt;
+  opt.encrypt = false;
+  std::string err;
+  auto add = [](oed::Store& st, std::string*) {
+    st.AddUserSample("p", std::vector<double>(192, 0.1), 2.0, "enroll", 1.0, "default", "P", "unit");
+    return true;
+  };
+  VoiceprintDb first;
+  first.Open(path, opt, nullptr);
+  CHECK(first.UseModel(ida).empty());
+  CHECK(first.Commit(add, &err));
+  VoiceprintDb other; /* the model was changed: nothing to compare with, the file stays */
+  other.Open(path, opt, nullptr);
+  CHECK(other.Store().Profiles().size() == 1);
+  CHECK(!other.UseModel(idb).empty());
+  CHECK(other.Locked() && other.Store().Profiles().empty());
+  CHECK(!other.Commit(add, &err) && err.find("another speaker model") != std::string::npos);
+  VoiceprintDb same;
+  same.Open(path, opt, nullptr);
+  CHECK(same.UseModel(SpeakerModelId(near)).empty() && !same.Locked() && same.Store().Profiles().size() == 1);
+  CHECK(same.Store().ModelId() == ida); /* the mark does not drift */
+  /* deleted by another holder: the store is free for the new model */
+  CHECK(same.Commit([](oed::Store& st, std::string*) { return st.Delete("p"); }, &err));
+  CHECK(other.Refresh(&err) && !other.Locked());
+  CHECK(other.Commit(add, &err));
+  /* and now the first model's holder is the one that must not use it */
+  CHECK(first.Refresh(&err) && first.Locked() && first.Store().Profiles().empty());
+  fs::remove_all(dir, ec);
+}
+
 /* AddMatVec: the same floats as the plain row loop, also past the 4-column blocks */
 static void TestDenseMatVec() {
   for (size_t cols : {1u, 3u, 4u, 7u, 9u}) {
@@ -2252,6 +2311,7 @@ int main() {
   Run("TestDeviceKeyFirstUseConcurrent", TestDeviceKeyFirstUseConcurrent);
 #endif
   Run("TestVoiceprintDbConcurrentCommit", TestVoiceprintDbConcurrentCommit);
+  Run("TestVoiceprintModel", TestVoiceprintModel);
   Run("TestSampleBuffer", TestSampleBuffer);
   Run("TestAtomicWritePreservesDestinationOnReplaceFailure", TestAtomicWritePreservesDestinationOnReplaceFailure);
   Run("TestAtomicWriteConcurrent", TestAtomicWriteConcurrent);

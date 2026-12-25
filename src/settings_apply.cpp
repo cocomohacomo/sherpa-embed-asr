@@ -60,7 +60,8 @@ struct Undo {
 }  // namespace
 
 int32_t VoiceprintCode(const std::string& why) {
-  return why.find("not enabled") != std::string::npos || why.find("no voiceprint store") != std::string::npos
+  return why.find("not enabled") != std::string::npos || why.find("no voiceprint store") != std::string::npos ||
+                 why.find("another speaker model") != std::string::npos
              ? ASR_ERR_UNSUPPORTED
              : ASR_ERR_FORMAT;
 }
