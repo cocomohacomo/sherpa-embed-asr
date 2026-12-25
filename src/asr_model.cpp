@@ -170,11 +170,11 @@ void AsrRecognizer::ReleaseMemory() const {
   if (model_) model_->ReleaseMemory();
 }
 
-bool AsrRecognizer::Decode(const float* audio, int32_t n, const std::string& hotwords, RawDecode* out) const {
+bool AsrRecognizer::Decode(const float* audio, int32_t n, const std::string& hotwords, RawDecode* out, Encoding use) const {
   *out = RawDecode{};
   const auto w0 = std::chrono::steady_clock::now();
   bool ok = true;
-  if (model_) model_->Decode(audio, n, spec_, hotwords, out);
+  if (model_) model_->Decode(audio, n, spec_, hotwords, out, use);
   else ok = DecodeSherpa(sherpa_, audio, n, hotwords, out);
   out->wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - w0).count();
   return ok;

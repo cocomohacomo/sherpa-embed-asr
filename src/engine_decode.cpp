@@ -400,7 +400,8 @@ std::string Engine::RunAsrOnce(const float* audio, int32_t n, double lead_sec_op
   }
   if (!rec) throw std::runtime_error("no speech recognizer");
   RawDecode d;
-  if (!rec->Decode(audio, n, hot, &d)) throw std::runtime_error("the speech recognizer could not decode this audio");
+  const bool again = impl_->verify_wanted && !tl_partial_decode; /* Redecode may ask for it */
+  if (!rec->Decode(audio, n, hot, &d, again ? Encoding::kKeep : Encoding::kOnce)) throw std::runtime_error("the speech recognizer could not decode this audio");
   *wall_sec = d.wall;
   std::string text = d.text;
   const size_t count = d.times.size();
@@ -505,7 +506,7 @@ std::vector<AsrToken> Engine::Redecode(const std::vector<float>& audio, const st
   /* no hotwords: a plain beam search (the light correction hears the
    * flagged final again without candidates: docs/LIGHT_CORRECTION.md) */
   RawDecode d;
-  if (!rec->Decode(x.data(), static_cast<int32_t>(x.size()), hot, &d)) return {};
+  if (!rec->Decode(x.data(), static_cast<int32_t>(x.size()), hot, &d, Encoding::kReuse)) return {};
   std::vector<AsrToken> out;
   for (size_t i = 0; i < d.tokens.size(); ++i) {
     AsrToken t;

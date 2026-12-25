@@ -9,6 +9,10 @@
 #include <functional>
 #include <thread>
 
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
+
 #include "engine_impl.hpp"
 #include "file_io.hpp"
 #include "path_util.hpp"
@@ -41,6 +45,14 @@ bool OptionKeySet(const std::string& opts, const std::string& key) {
 [[maybe_unused]] bool CorrectionAskedForRetiredLlm(const std::string& lm, const std::string& user_opts) {
   if (lm == "llm" || lm == "lfm") return true;
   return OptionKeySet(user_opts, "correction_model") || OptionKeySet(user_opts, "correction_model_path");
+}
+
+/* The models are read, converted and packed: what that took is free again, in holes the C library
+ * keeps (35-50 MB with glibc; Windows gives large blocks back by itself). */
+[[maybe_unused]] void ReturnFreedMemory() {
+#if defined(__GLIBC__)
+  malloc_trim(0);
+#endif
 }
 
 double SecondsSince(std::chrono::steady_clock::time_point t) {
@@ -358,6 +370,7 @@ bool Engine::InitModels([[maybe_unused]] Startup* s) {
   text.Wait();
   s->warn += dia_warn;
   if (want_text) CheckCorrection(text_ok, text_why, s);
+  ReturnFreedMemory();
   return true;
 #endif
 }

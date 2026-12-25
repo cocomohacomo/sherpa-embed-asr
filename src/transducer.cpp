@@ -250,6 +250,25 @@ struct Transducer::Impl {
   mutable float hot_score = 0.f;
   mutable std::shared_ptr<const HotwordGraph> hot_graph;
 
+  /* The prediction network's output is a function of the last `context` tokens alone, and speech
+   * repeats itself: shared by all decodes. Forgotten as a whole when full (2 MB at 512 floats). */
+  static constexpr size_t kPredictionsMax = 1024;
+  mutable std::mutex predictions_mu;
+  mutable std::unordered_map<std::string, std::vector<float>> predictions;
+
+  bool Predicted(const std::string& key, std::vector<float>* out) const {
+    std::lock_guard<std::mutex> lock(predictions_mu);
+    const auto it = predictions.find(key);
+    if (it == predictions.end()) return false;
+    *out = it->second;
+    return true;
+  }
+  void KeepPrediction(const std::string& key, const std::vector<float>& value) const {
+    std::lock_guard<std::mutex> lock(predictions_mu);
+    if (predictions.size() >= kPredictionsMax) predictions.clear();
+    predictions.emplace(key, value);
+  }
+
   std::shared_ptr<const HotwordGraph> Hotwords(const std::string& lines, float default_score) const {
     {
       std::lock_guard<std::mutex> lock(hot_mu);
@@ -292,6 +311,34 @@ struct Transducer::Impl {
     return graph;
   }
 
+  /* what the encoder made of one piece of audio */
+  struct Encoded {
+    uint64_t audio = 0; /* HashAudio */
+    std::vector<float> data;
+    int64_t frames = 0;
+  };
+  static constexpr size_t kEncodedMax = size_t{4} << 20; /* bytes: about 80 s of speech */
+  mutable std::mutex encoded_mu;
+  mutable std::deque<std::shared_ptr<const Encoded>> encoded;
+
+  std::shared_ptr<const Encoded> FindEncoded(uint64_t audio) const {
+    std::lock_guard<std::mutex> lock(encoded_mu);
+    for (const auto& e : encoded)
+      if (e->audio == audio) return e;
+    return nullptr;
+  }
+  void KeepEncoded(uint64_t audio, const float* data, int64_t frames) const {
+    auto e = std::make_shared<Encoded>();
+    e->audio = audio;
+    e->data.assign(data, data + frames * enc_dim);
+    e->frames = frames;
+    std::lock_guard<std::mutex> lock(encoded_mu);
+    encoded.push_back(std::move(e));
+    size_t bytes = 0;
+    for (const auto& x : encoded) bytes += x->data.size() * sizeof(float);
+    for (; bytes > kEncodedMax; encoded.pop_front()) bytes -= encoded.front()->data.size() * sizeof(float);
+  }
+
   struct Search;
 };
 
@@ -305,7 +352,7 @@ struct Transducer::Impl::Search {
   std::vector<int64_t> ctx;
   std::vector<float> ctx_out;
   OrtValue *ctx_in, *ctx_res;
-  std::unordered_map<std::string, std::vector<float>> cache; /* context -> the prediction network's output */
+  std::unordered_map<std::string, std::vector<float>> cache; /* this decode's predictions: their addresses stay */
 
   Search(const Impl& impl, int32_t rows)
       : m(impl), rows_max(rows), tensors(impl.api), enc(static_cast<size_t>(rows * impl.enc_dim)),
@@ -324,9 +371,12 @@ struct Transducer::Impl::Search {
     const std::string key(reinterpret_cast<const char*>(context.data()), context.size() * sizeof(int64_t));
     auto it = cache.find(key);
     if (it == cache.end()) {
-      std::copy(context.begin(), context.end(), ctx.begin());
-      OrtValue* out = ctx_res;
-      m.decoder.Run(&ctx_in, &out);
+      if (!m.Predicted(key, &ctx_out)) {
+        std::copy(context.begin(), context.end(), ctx.begin());
+        OrtValue* out = ctx_res;
+        m.decoder.Run(&ctx_in, &out);
+        m.KeepPrediction(key, ctx_out);
+      }
       it = cache.emplace(key, ctx_out).first;
     }
     return it->second.data();
@@ -362,13 +412,25 @@ struct Path {
   double score = 0.0;
   const HotwordState* hot = nullptr;
   const float* prediction = nullptr;
+  int32_t row = 0; /* of the joiner's batch: paths that end in the same tokens share one */
 };
 
 struct Candidate {
   float score;
-  int32_t row, token;
+  int32_t path, token;
   float logprob;
 };
+
+/* FNV-1a over the samples' bits and their number */
+uint64_t HashAudio(const float* x, int32_t n) {
+  uint64_t h = 14695981039346656037ull ^ static_cast<uint64_t>(n);
+  for (int32_t i = 0; i < n; ++i) {
+    uint32_t bits;
+    std::memcpy(&bits, x + i, 4);
+    h = (h ^ bits) * 1099511628211ull;
+  }
+  return h;
+}
 
 double LogAdd(double x, double y) {
   if (x < y) std::swap(x, y);
@@ -435,27 +497,40 @@ void Transducer::ReleaseMemory() const {
   } catch (const std::exception&) {
     /* the memory stays, as before: no decode depends on it */
   }
+  std::lock_guard<std::mutex> lock(m.encoded_mu);
+  m.encoded.clear();
 }
 
-void Transducer::Decode(const float* audio, int32_t n, const DecodeSpec& spec, const std::string& hotwords, RawDecode* out) const {
+void Transducer::Decode(const float* audio, int32_t n, const DecodeSpec& spec, const std::string& hotwords, RawDecode* out,
+                        Encoding use) const {
   const Impl& m = *impl_;
   *out = RawDecode{};
-  int32_t frames = 0;
-  const std::vector<float> x = m.fbank.Compute(audio, n, &frames);
-  if (frames <= 0) return;
-
-  const int64_t length = frames;
-  OrtTensors io(m.api);
-  const OrtValue* in[2] = {io.Of(x.data(), {1, frames, kAsrFeatureDim}), io.Of(&length, {1})};
-  OrtValue* res[2] = {nullptr, nullptr};
-  m.encoder.Run(in, res);
+  if (!audio || n <= 0) return;
+  const uint64_t key = use == Encoding::kOnce ? 0 : HashAudio(audio, n);
+  const std::shared_ptr<const Impl::Encoded> kept = use == Encoding::kReuse ? m.FindEncoded(key) : nullptr;
   OrtHandle<OrtValue> encoded, encoded_length;
-  *encoded.Out(m.api) = res[0];
-  *encoded_length.Out(m.api) = res[1];
-  const OrtView e = ViewOf(m.api, encoded.get());
-  const float* enc = static_cast<const float*>(e.data);
-  const int64_t T = std::min(*static_cast<const int64_t*>(ViewOf(m.api, encoded_length.get()).data),
-                             static_cast<int64_t>(e.count) / m.enc_dim);
+  const float* enc = nullptr;
+  int64_t T = 0;
+  if (kept) {
+    enc = kept->data.data();
+    T = kept->frames;
+  } else {
+    int32_t frames = 0;
+    const std::vector<float> x = m.fbank.Compute(audio, n, &frames);
+    if (frames <= 0) return;
+    const int64_t length = frames;
+    OrtTensors io(m.api);
+    const OrtValue* in[2] = {io.Of(x.data(), {1, frames, kAsrFeatureDim}), io.Of(&length, {1})};
+    OrtValue* res[2] = {nullptr, nullptr};
+    m.encoder.Run(in, res);
+    *encoded.Out(m.api) = res[0];
+    *encoded_length.Out(m.api) = res[1];
+    const OrtView e = ViewOf(m.api, encoded.get());
+    enc = static_cast<const float*>(e.data);
+    T = std::max<int64_t>(0, std::min(*static_cast<const int64_t*>(ViewOf(m.api, encoded_length.get()).data),
+                                      static_cast<int64_t>(e.count) / m.enc_dim));
+    if (use == Encoding::kKeep) m.KeepEncoded(key, enc, T);
+  }
 
   const int32_t rows_max = spec.beam ? std::max(1, spec.max_active_paths) : 1;
   Impl::Search search(m, rows_max);
@@ -493,23 +568,36 @@ void Transducer::Decode(const float* audio, int32_t n, const DecodeSpec& spec, c
     cur[0].hot = graph.Root();
     cur[0].prediction = search.Predict(start);
     std::vector<Candidate> top;
+    std::vector<const float*> batch;
+    std::vector<float> offsets;
     const size_t keep = static_cast<size_t>(rows_max);
     for (int32_t t = 0; t < T; ++t) {
-      const int32_t rows = static_cast<int32_t>(cur.size());
-      for (int32_t r = 0; r < rows; ++r) search.SetRow(r, cur[static_cast<size_t>(r)].prediction);
-      search.Join(enc + static_cast<size_t>(t) * static_cast<size_t>(m.enc_dim), rows);
-      top.clear(); /* the best `keep`, best first */
-      for (int32_t r = 0; r < rows; ++r) {
-        float* logit = search.logits.data() + static_cast<size_t>(r) * vocab;
+      batch.clear(); /* one row per different prediction: a quarter fewer than paths */
+      for (Path& p : cur) {
+        const auto at = std::find(batch.begin(), batch.end(), p.prediction);
+        p.row = static_cast<int32_t>(at - batch.begin());
+        if (at != batch.end()) continue;
+        search.SetRow(p.row, p.prediction);
+        batch.push_back(p.prediction);
+      }
+      search.Join(enc + static_cast<size_t>(t) * static_cast<size_t>(m.enc_dim), static_cast<int32_t>(batch.size()));
+      offsets.resize(batch.size());
+      for (size_t r = 0; r < batch.size(); ++r) {
+        float* logit = search.logits.data() + r * vocab;
         if (spec.blank_penalty > 0.f) logit[0] -= spec.blank_penalty;
-        const float offset = LogSumExp(logit, vocab);
-        const float base = static_cast<float>(cur[static_cast<size_t>(r)].score);
-        /* the logit a token of this row needs to get in */
+        offsets[r] = LogSumExp(logit, vocab);
+      }
+      top.clear(); /* the best `keep`, best first */
+      for (size_t i = 0; i < cur.size(); ++i) {
+        const float* logit = search.logits.data() + static_cast<size_t>(cur[i].row) * vocab;
+        const float offset = offsets[static_cast<size_t>(cur[i].row)];
+        const float base = static_cast<float>(cur[i].score);
+        /* the logit a token of this path needs to get in */
         auto floor = [&] { return top.size() < keep ? -INFINITY : top.back().score - base + offset - 1e-3f; };
         float need = floor();
         for (size_t k = NextAbove(logit, 0, vocab, need); k < vocab; k = NextAbove(logit, k + 1, vocab, need)) {
           const float lp = logit[k] - offset;
-          const Candidate c{lp + base, r, static_cast<int32_t>(k), lp};
+          const Candidate c{lp + base, static_cast<int32_t>(i), static_cast<int32_t>(k), lp};
           if (top.size() == keep) {
             if (!(c.score > top.back().score)) continue;
             top.pop_back();
@@ -521,7 +609,7 @@ void Transducer::Decode(const float* audio, int32_t n, const DecodeSpec& spec, c
       if (top.empty()) continue; /* not a number anywhere: nothing to choose from */
       next.clear();
       for (const Candidate& c : top) {
-        const Path& from = cur[static_cast<size_t>(c.row)];
+        const Path& from = cur[static_cast<size_t>(c.path)];
         const bool text = is_text(c.token);
         int32_t sequence = from.sequence;
         if (text) {
@@ -587,7 +675,7 @@ std::shared_ptr<const Transducer> Transducer::Load(const TransducerFiles&, int32
   if (why) *why = "built without onnxruntime access (SHERPA_EMBED_ASR_WITH_TRUNK)";
   return nullptr;
 }
-void Transducer::Decode(const float*, int32_t, const DecodeSpec&, const std::string&, RawDecode* out) const { *out = RawDecode{}; }
+void Transducer::Decode(const float*, int32_t, const DecodeSpec&, const std::string&, RawDecode* out, Encoding) const { *out = RawDecode{}; }
 
 #endif
 

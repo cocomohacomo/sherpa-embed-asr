@@ -1545,6 +1545,15 @@ static void TestHomophoneSession() {
   h.AddFinal(7, final_of("げんかの話", 0, 3, "げんか"));
   CHECK(h.Text(5) == "喧嘩はやめよう" && h.Text(6) == "また喧嘩した" && h.Text(7) == "喧嘩の話");
   CHECK(h.Pending().empty());
+  /* a final that waits for a pick does not keep every later one in memory */
+  h.Clear();
+  h.AddFinal(0, final_of("げんかの話", 0, 3, "げんか"));
+  SeibunkaOutput plain;
+  plain.text = "はい";
+  for (int64_t i = 1; i <= 4200; ++i) h.AddFinal(i, plain);
+  CHECK(h.Text(0) == "げんかの話" && h.Text(1).empty() && h.Text(4200) == "はい" && h.Pending().size() == 1);
+  /* a term with a line break is still one hotword line */
+  CHECK(TermDictionaryNative::HotwordLine(U"会議\n室", 2.0, 4.0, {U'会', U'議', U'室'}) == "会議 室 :2");
 }
 
 /* Symbols kept around the punctuation model; wrong commas out (docs/POSTPROCESS.md). */

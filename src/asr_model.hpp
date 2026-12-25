@@ -73,6 +73,11 @@ struct RawDecode {
   double wall = 0.0;
 };
 
+/* Will the same audio be decoded again (the correction hears a doubtful final once more)? The encoder is
+ * nearly all of a decode: kKeep holds its output for a while (4 MB in all), kReuse takes it when it is
+ * still there. The result is the same either way. */
+enum class Encoding { kOnce, kKeep, kReuse };
+
 #if SHERPA_EMBED_ASR_HAS_SHERPA
 class Transducer;
 
@@ -91,7 +96,8 @@ class AsrRecognizer {
 
   /* Decode 16 kHz mono audio once (hotwords: "phrase :score" lines, "" =
    * none). False when no stream could be made. */
-  bool Decode(const float* audio, int32_t n, const std::string& hotwords, RawDecode* out) const;
+  bool Decode(const float* audio, int32_t n, const std::string& hotwords, RawDecode* out,
+              Encoding use = Encoding::kOnce) const;
 
   /* Transducer::ReleaseMemory; nothing with sherpa-onnx's recognizer, which has no such call. */
   void ReleaseMemory() const;
