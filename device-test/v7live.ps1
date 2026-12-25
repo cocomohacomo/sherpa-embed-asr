@@ -27,17 +27,19 @@ switch ($Act) {
   }
   'save' {
     if (!$Arg.EndsWith('.vdoc') -or (Test-Path -LiteralPath $Arg)) { "STOP 保存先が不正か既にある $Arg"; exit 2 }
-    $b = Btn '^保存（'; if (!$b -or !$b.Current.IsEnabled) { 'STOP 保存ボタンが無いか押せない'; exit 2 }
-    Press $b; $dlg = $null
-    for ($i = 0; $i -lt 100 -and !$dlg; $i++) {
-      Start-Sleep -Milliseconds 200
+    function Dlg { # 前に出したままの画面があればそれを使う
       $c = New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $app.Id)), (New-Object Windows.Automation.PropertyCondition($AE::ClassNameProperty, '#32770')))
-      $dlg = $AE::RootElement.FindFirst($T::Children, $c); if (!$dlg) { $dlg = $AE::FromHandle($app.MainWindowHandle).FindFirst($T::Children, $c) }
+      $x = $AE::RootElement.FindFirst($T::Children, $c); if (!$x) { $x = $AE::FromHandle($app.MainWindowHandle).FindFirst($T::Children, $c) }; $x }
+    $dlg = Dlg
+    if (!$dlg) {
+      $b = Btn '^保存（'; if (!$b -or !$b.Current.IsEnabled) { 'STOP 保存ボタンが無いか押せない'; exit 2 }; Press $b
+      for ($i = 0; $i -lt 100 -and !$dlg; $i++) { Start-Sleep -Milliseconds 200; $dlg = Dlg }
     }
     if (!$dlg) { 'STOP 保存先の画面が出ない'; exit 2 }
     "$(Now) 画面: $($dlg.Current.Name)"
     $c = New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1001')), (New-Object Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [Windows.Automation.ControlType]::Edit)))
-    $e = $dlg.FindFirst($T::Descendants, $c); if (!$e) { 'STOP ファイル名の欄が無い'; exit 2 }
+    $e = $null; for ($i = 0; $i -lt 20 -and !$e; $i++) { $e = $dlg.FindFirst($T::Descendants, $c); if (!$e) { Start-Sleep -Milliseconds 500 } }
+    if (!$e) { 'STOP ファイル名の欄が無い'; $dlg.FindAll($T::Descendants, [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current } | Where-Object { $_.ControlType.ProgrammaticName -match 'Edit|Combo|Button' } | Select-Object -First 30 | ForEach-Object { "$($_.ControlType.ProgrammaticName) id=$($_.AutomationId) $($_.ClassName)" }; exit 2 }
     $e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Arg); Start-Sleep -Milliseconds 500
     if ($e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value -ne $Arg) { 'STOP ファイル名を入れられない'; exit 2 }
     $c = New-Object Windows.Automation.AndCondition((New-Object Windows.Automation.PropertyCondition($AE::AutomationIdProperty, '1')), (New-Object Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [Windows.Automation.ControlType]::Button)))
