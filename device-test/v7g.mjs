@@ -31,7 +31,7 @@ await step("OLDVP", async (r) => {
   await launch(); await library();
   for (const [k, m] of want) {
     for (const f of readdirSync(from).filter((f) => f.startsWith(m.id + "."))) if (!existsSync(join(BK, f))) copyFileSync(join(from, f), join(BK, f), constants.COPYFILE_EXCL);
-    await jsel(`[...document.querySelectorAll('section[aria-label="登録済みの話者"] button')].find(b=>b.innerText.trim()==='削除')`); await sleep(2500); const gone = await list();
+    await jsel(`[...document.querySelectorAll('section[aria-label="登録済みの話者"] button')].find(b=>b.innerText.trim()==='削除')`); const t0 = Date.now(); await until(async () => !(await list()).length, 30000, "削除の反映", 50).catch(() => 0); (r.deleteMs ??= []).push(Date.now() - t0); await sleep(1500); const gone = await list();
     const count = () => ev(`document.querySelectorAll('section[aria-label="声紋のバックアップ一覧"] li').length`), t = Date.now(); await until(async () => (await count()) === metas().length, 30000, "一覧の更新", 50).catch(() => 0); const waitMs = Date.now() - t, at = metas().findIndex((x) => x.id === m.id), n = metas().length, shown = await count(); r["pick_" + k] = { at, n, shown, waitMs, id: m.id }; if (at < 0 || n !== shown) { check({ [k + ": 一覧に出る"]: false }); break; }
     await jsel(`document.querySelectorAll('section[aria-label="声紋のバックアップ一覧"] li')[${at}].querySelector('button')`); if (m === pass) { await dialog(PASS); await key("Enter"); } await sleep(5000); const l = await list(); r["back_" + k] = { gone, l, n: await notices() }; await shot("oldvp-" + (m === pass ? "pass" : "pc")); check({ [k + ": 前の版のバックアップから戻る"]: gone.length === 0 && l.length === 1 && l[0].includes(NAME) }); await dismiss(); if (!l.length) break;
   }
