@@ -1352,6 +1352,10 @@ static void TestSeibunkaRules() {
   /* fillers: interjection-only sentences go, demonstratives stay */
   CHECK(RemoveFillers(u8"まあ。あの森に行った。") == u8"あの森に行った。");
   CHECK(RemoveFillers(u8"えっ、本当？") == u8"本当？");
+  CHECK(RemoveFillers(u8"そうですね。えーと。") == u8"そうですね。");
+  CHECK(RemoveFillers(u8"合計になります。まあ。次です。") == u8"合計になります。次です。");
+  CHECK(RemoveFillers(u8"本当ですか？えー、はい。") == u8"本当ですか？はい。");
+  CHECK(RemoveFillers(u8"会議を、えーと。") == u8"会議を。");
   CHECK(RemoveFillers(u8"えーと会議は3時から。") == u8"会議は3時から。");
   CHECK(RemoveFillers(u8"お茶を飲む。") == u8"お茶を飲む。");      /* お + word: not a filler */
   CHECK(RemoveFillers(u8"おっと、危ない。") == u8"危ない。");

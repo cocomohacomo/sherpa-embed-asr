@@ -14,6 +14,7 @@ class SeibunkaRuleTests(unittest.TestCase):
         self.assertEqual(apply_rules("えーと会議は三時から。"), "会議は3時から。")
         self.assertEqual(apply_rules("会議は、えー、3時から。"), "会議は、3時から。")    # clause level
         self.assertEqual(apply_rules("そうですね、えー。"), "そうですね。")
+        self.assertEqual(apply_rules("合計になります。まあ。次です。"), "合計になります。次です。")  # no 。。
         self.assertEqual(apply_rules("ハハハ、それはいい。"), "それはいい。")
         self.assertEqual(apply_rules("よっしゃ。勝った。"), "勝った。")
         self.assertEqual(apply_rules("おい、何だ。"), "おい、何だ。")                    # a call: kept

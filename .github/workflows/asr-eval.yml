@@ -11,6 +11,9 @@ on:
       seed:
         description: "which utterances"
         default: "1"
+      gap:
+        description: "silence between utterances, MIN MAX in seconds (0.05 0.3: speech without a break)"
+        default: "0 1.5"
   push:
     paths:
       - ".github/workflows/asr-eval.yml"
@@ -32,6 +35,7 @@ jobs:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       VARIANTS: ${{ inputs.variants || 'new=;ln1=asr_length_norm=1;sherpa=asr_native_decode=0;greedy=asr_beam_search=0' }}
       SEED: ${{ inputs.seed || '1' }}
+      GAP: ${{ inputs.gap || '0 1.5' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -56,7 +60,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/eval/asr
-          key: asr-eval-${{ matrix.source }}-${{ inputs.seed || '1' }}-${{ hashFiles('scripts/eval_asr_sets.py') }}
+          key: asr-eval-${{ matrix.source }}-${{ inputs.seed || '1' }}-${{ inputs.gap || '0 1.5' }}-${{ hashFiles('scripts/eval_asr_sets.py') }}
 
       - name: Fetch the speech
         if: steps.speech.outputs.cache-hit != 'true'
@@ -68,7 +72,7 @@ jobs:
             read) python scripts/fetch_eval_ds_server.py --dataset japanese-asr/ja_asr.jsut_basic5000 --n 200 --seed "$SEED" --out $D; M=$D/manifest.jsonl ;;
             acted) python scripts/fetch_jvnv_manifest.py --per-speaker 50 --seed "$SEED" --out $D; M=$D/manifest.json ;;
           esac
-          python scripts/eval_asr_sets.py make --out .cache/eval/asr --source "${{ matrix.source }}=$M"
+          python scripts/eval_asr_sets.py make --out .cache/eval/asr --gap $GAP --source "${{ matrix.source }}=$M"
 
       - name: CER
         run: python scripts/eval_asr_sets.py run --in .cache/eval/asr --variants "$VARIANTS" --jobs 3 --report asr_eval.json

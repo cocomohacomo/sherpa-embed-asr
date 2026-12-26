@@ -67,7 +67,7 @@ def remove_fillers(text: str) -> str:
             end = mark.lstrip("、")
             if end:
                 out = out.rstrip("、")
-                if out:
+                if out and out[-1] not in "、。？！":  # 。まあ。 -> 。
                     out += end
             continue
         head = next((f for f in FILLERS if f in LONG_FILLERS and len(body) > len(f) and body.startswith(f)), None)

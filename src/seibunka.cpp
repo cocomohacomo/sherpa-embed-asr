@@ -360,7 +360,8 @@ std::string RemoveFillers(const std::string& text) {
       while (e < mark.size() && mark[e] == U'、') ++e;
       if (e < mark.size()) {
         while (!out.empty() && out.back() == U'、') out.pop_back();
-        if (!out.empty()) out += mark.substr(e);
+        /* 。まあ。 -> 。 : what came before may have ended its own sentence */
+        if (!out.empty() && !ClauseMark(out.back())) out += mark.substr(e);
       }
       continue;
     }

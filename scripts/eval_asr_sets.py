@@ -5,7 +5,7 @@
     python scripts/eval_asr_sets.py run --in .cache/eval/asr --variants "new=;sherpa=asr_native_decode=0"
 
 ``make`` strings single utterances into meetings: broadcast speech and read speech
-(fetch_eval_ds_server.py) with gaps of 0-1.5 s at 0 to -18 dB, acted speech (JVNV), and copies of
+(fetch_eval_ds_server.py) with gaps of 0-1.5 s (--gap) at 0 to -18 dB, acted speech (JVNV), and copies of
 each in babble and in pink noise. ``run`` decodes them with asr_events_jsonl as fast as it goes
 (finals only) and prints substitutions / insertions / deletions per 100 characters of the human
 reference. The audio is fetched at run time and never stored in the repository.
@@ -69,7 +69,7 @@ def make(a: argparse.Namespace) -> int:
                 x = read(p)
                 x = x * (0.1 / max(1e-4, float(np.sqrt(np.mean(x ** 2))))) * 10 ** (rng.uniform(-18, 0) / 20)
                 turns.append({"start": round(t, 3), "end": round(t + x.size / SR, 3), "text": text})
-                gap = np.zeros(int(rng.uniform(0, 1.5) * SR), np.float32)
+                gap = np.zeros(int(rng.uniform(*a.gap) * SR), np.float32)
                 parts += [x, gap]
                 t += (x.size + gap.size) / SR
             x = np.concatenate([*parts, np.zeros(SR, np.float32)])
@@ -137,6 +137,8 @@ def main() -> int:
     m.add_argument("--source", action="append", default=[], metavar="NAME=MANIFEST", required=True)
     m.add_argument("--out", type=Path, required=True)
     m.add_argument("--per-file", type=int, default=25)
+    m.add_argument("--gap", type=float, nargs=2, default=(0.0, 1.5), metavar=("MIN", "MAX"),
+                   help="silence between utterances (s); 0.05 0.3 = one voice after the other without a pause the VAD ends on")
     r = sub.add_parser("run")
     r.add_argument("--in", dest="inp", type=Path, required=True)
     r.add_argument("--variants", default="new=")
