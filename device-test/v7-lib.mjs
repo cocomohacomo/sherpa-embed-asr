@@ -45,7 +45,7 @@ export function readDoc(f) {
 }
 
 // ---- 画面
-const FIND = `(q)=>{const v=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};const t=e=>(e.innerText||'').trim().replace(/\\s+/g,' ');const a=e=>e.getAttribute('aria-label')||e.title||'';
+const FIND = `(q)=>{const v=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0};const t=e=>(e.innerText||'').trim().replace(/\\s+/g,' ').replace(/^✓ ?/,'');const a=e=>e.getAttribute('aria-label')||e.title||'';
  const all=[...document.querySelectorAll('button,[role=button],[role=menuitem],[role=tab],[role=option],[role=radio],a,label,summary')].filter(v);
  const d=[...document.querySelectorAll('[role=dialog],[role=alertdialog]')].filter(v).pop();
  for(const s of d?[all.filter(e=>d.contains(e)),all]:[all]){const f=s.find(e=>t(e)===q)||s.find(e=>a(e)===q)||s.find(e=>a(e).startsWith(q))||s.find(e=>t(e).startsWith(q));if(f)return f}}`;
