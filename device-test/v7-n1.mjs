@@ -19,7 +19,7 @@ const long = (t, min = 24) => t.findIndex((x) => [...x].length >= min);
 const imeKey = (type = "rawKeyDown") => send("Input.dispatchKeyEvent", { type, key: "Process", code: "Enter", windowsVirtualKeyCode: 229 });
 
 // 話者識別の全体の既定を変える (今と違うときだけ押す)
-async function diarize(on) { await click("設定"); await sleep(900); await click("話者・辞書"); await sleep(700); const E = "[...document.querySelectorAll('[role=switch]')].find(e=>/全プロジェクト.*話者識別/.test(e.getAttribute('aria-label')))"; if ((await ev(`${E}.getAttribute('aria-checked')`)) !== String(on)) { await jsel(E); await sleep(900); } return ev(`${E}.getAttribute('aria-checked')`); }
+async function diarize(on) { await click("ホーム"); await sleep(800); await click("設定"); await sleep(900); await click("話者・辞書"); await sleep(700); const E = "[...document.querySelectorAll('[role=switch]')].find(e=>/全プロジェクト.*話者識別/.test(e.getAttribute('aria-label')))"; if ((await ev(`${E}.getAttribute('aria-checked')`)) !== String(on)) { await jsel(E); await sleep(900); } return ev(`${E}.getAttribute('aria-checked')`); }
 await step("SPKON", async (r) => { await launch(); await sleep(1500); r.on = await diarize(true); check({ "話者識別を既定のオンに戻す": r.on === "true" }); });
 await step("SPLIT", async (r) => { // 1-2・2-1・2-5
   const doc = await open("split.vdoc"), t0 = await texts(), a0 = norm(t0.join("")), i = long(t0), at = Math.floor(t0[i].length / 2); r.i = i;
@@ -84,7 +84,7 @@ await step("PASTE", async (r) => { // 6-5
 });
 for (const k of ["MEET", "MEETOFF"]) await step(k, async (r) => { // 5-2・5-5〜5-8 (マイクは短い時間だけ録る)
   const doc = W(k + ".vdoc"); await launch(); await sleep(1500); r.idle = minimize(true); r.idleBack = minimize(false);
-  if (k === "MEETOFF") { r.sw = await diarize(false); await click("ホーム"); await sleep(700); }
+  r.sw = await diarize(k === "MEET"); await click("ホーム"); await sleep(700);
   const b = await ready("Web会議", 40000); if (b.checked !== "true") await click("Web会議"); await sleep(2000); r.level = await ev("document.body.innerText.match(/音声あり|音が出ていません/g)"); play(CONV); await sleep(1000); const t = Date.now(); await click("録音を開始"); await until(() => btn("録音を止める"), 30000, "録音の開始", 50); await sleep(6000);
   r.windows = windows(); await attach(true); await sleep(14000); r.mini = await ev("({text:document.body.innerText.replace(/\\n+/g,' | ').slice(0,300),bg:getComputedStyle(document.documentElement).backgroundColor+getComputedStyle(document.body).backgroundColor,w:innerWidth,h:innerHeight,scroll:[...document.querySelectorAll('*')].filter(e=>e.scrollHeight>e.clientHeight+4&&/auto|scroll/.test(getComputedStyle(e).overflowY)).length,buttons:[...document.querySelectorAll('button')].map(b=>[b.getAttribute('aria-label'),b.disabled])})"); await shot("mini"); await attach(false);
   check({ "録音でミニウィンドウが出る": r.windows.includes("録音 —"), "確定した文が出る": /[ぁ-ん]{4}/.test(r.mini.text) }); r.recTitle = minimize(true); await sleep(500); r.recTitleBack = minimize(false); check({ "最小化した題が状態を示す": /^VDoc - 録音中/.test(r.recTitle) && /^VDoc - /.test(r.idle), "戻すと元の題になる": !/^VDoc - /.test(r.recTitleBack) && !/^VDoc - /.test(r.idleBack) });

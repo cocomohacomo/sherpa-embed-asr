@@ -3,6 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { commit, vol, A, DATA, EXE, META, R, WD, asrRunning, btn, check, click, close, editSeg, finish, has, importWav, join, kill, launch, notice, notices, opened, path, readDoc, recognize, saved, segs, seen, shot, sleep, stateIs, step, until, walk } from "./v7-lib.mjs";
+if (process.argv[4] === "APPSHARE" && process.argv[3] === "r82b-n") { const { spawnSync: run } = await import("node:child_process"); run(process.execPath, ["v7-b.mjs", process.argv[2], "r82b-b", "ASR03,ED03,ED04,VP"], { windowsHide: true, stdio: "ignore" }); await new Promise((r) => setTimeout(r, 5000)); }
 const unc = (p) => (p.startsWith("\\\\") ? p : "\\\\127.0.0.1\\" + p[0] + "$" + p.slice(2)), SD = unc(WD), W = (n) => join(SD, n), norm = (t) => (t ?? "").replace(/\s+/g, "");
 const miss = (d) => META.turns.filter((t) => !d.segs.some((s) => s.start < t.end - 0.5 && s.end > t.start + 0.5)).map((t) => t.start);
 const put = (from, name) => { copyFileSync(from, W(name)); return W(name); };
