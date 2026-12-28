@@ -12,7 +12,7 @@ for (const [k, wait] of [["R03a", 0], ["R03b", 1], ["R03c", 2]]) await step(k, a
   const t1 = await click("録音を止める"); if (wait) await until(async () => !(await btn("録音を止める")), 20000, "録音の停止", 10); if (wait === 2) await sleep(1000);
   r.killAfterMs = (await kill()) - t1; stopPlay(); const sec = (t1 - t0) / 1000; r.recSec = +sec.toFixed(2);
   await launch(); await sleep(2500); r.list = await recoveries(); await shot(k + "-list"); check({ 復旧の一覧に出る: r.list.length > 0 }); if (!r.list.length) { r.screen = await text(); return; }
-  await click("復旧して開く"); await until(() => btn("録音を始める") || btn("新しい文書で録音を始める"), 60000, "復旧した文書"); await sleep(2500); r.notices = await notices(); r.saveState = await saveState();
+  const jrn = r.list.map((x) => (x.match(/recording-\d+\.jrn/) ?? [])[0]).filter(Boolean).sort().pop(); await recovery(jrn, "復旧して開く"); await until(() => btn("録音を始める") || btn("新しい文書で録音を始める"), 60000, "復旧した文書"); await sleep(2500); r.notices = await notices(); r.saveState = await saveState();
   await click("保存（"); const doc = W(k + ".vdoc"); if (await until(() => ev("!!document.querySelector('[role=dialog] input')"), 6000, "保存先").catch(() => 0)) await path(doc); await stateIs("保存済み"); await sleep(500);
   const d = readDoc(doc); r.audioSec = d.audioSec; r.segs = d.segs.length; r.gap = +(sec - d.audioSec).toFixed(2); r.left = await recoveries(); check({ 停止までの音声が残る: d.audioSec > sec - 1.0 && d.audioSec < sec + 2 });
 });
