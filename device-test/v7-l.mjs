@@ -2,7 +2,7 @@
 import { A, DATA, WD, asrRunning, btn, caretAt, check, click, close, commit, dismiss, editSeg, ev, finish, join, jsel, launch, mem, minimize, notices, opened, path, play, readDoc, record, recoveries, saveState, say, seen, segs, shot, sleep, stateIs, statSync, step, stopPlay, until, vol, walk, windows } from "./v7-lib.mjs";
 import { spawnSync } from "node:child_process";
 // 録音の前に、直した台本だけを先に回す (BEFORE=0 で省く)
-if (process.env.BEFORE !== "0") for (const [f, only] of [["v7-u", "EDIT,REPL"], ["v7-n1", "MEET,MEETOFF"], ["v7-c", "ED15"], ["v7-n", "APPSHARE"]]) { say("先に", f, only); spawnSync(process.execPath, [f + ".mjs", process.argv[2], "r82b-" + f.slice(2), only], { windowsHide: true, stdio: "ignore" }); await sleep(5000); }
+if (process.env.BEFORE !== "0") for (const [f, only] of [["v7-u", "EDIT,REPL"], ["v7-n1", "MEET,MEETOFF"], ["v7-b", "ASR03,ED03,ED04"], ["v7-c", "ED15"], ["v7-n", "APPSHARE"]]) { say("先に", f, only); spawnSync(process.execPath, [f + ".mjs", process.argv[2], "r82b-" + f.slice(2), only], { windowsHide: true, stdio: "ignore" }); await sleep(5000); }
 const MIN = Number(process.env.REC_MIN ?? 195), DOC = join(WD, "long.vdoc"), GB = (n) => +(n / 1073741824).toFixed(3);
 const note = (r, k, t0) => { const m = mem(), rec = walk(join(DATA, "recordings")).reduce((s, f) => s + statSync(f).size, 0); const x = [k, Math.round((Date.now() - t0) / 1000), m.appMB, m.treeMB, m.threads, m.handles, m.cpuSec, GB(rec)]; r.mem.push(x); say("計測", x); };
 const frame = async () => { const t = Date.now(); await ev("new Promise(r=>setTimeout(()=>r(1),0))"); return Date.now() - t; };
