@@ -5,7 +5,7 @@ import { commit, vol, A, R, WD, btn, check, click, close, css, dismiss, ev, exis
 const W = (n) => join(WD, n), S = JSON.stringify, LONG = process.env.LONG ?? join(R, "work", "open-fix1", "long.vdoc"), CONV = join(A, "conv.wav");
 const texts = async () => (await segs()).map((s) => s.text), same = (a, b) => S(a) === S(b), slim = (d) => d.segs.map((s) => [s.id, s.start, s.end, s.speaker, s.text]);
 // 話者名と段落の区切りを含む、本文の欄の見た目
-const view = () => ev("(()=>{const s=document.querySelector('[data-segment]').closest('section'),hid=[...s.querySelectorAll('[title^=\"内部コード: \"]')];hid.forEach(e=>e.style.display='none');const t=s.innerText;hid.forEach(e=>e.style.display='');return t.replace(/[ \\t]+/g,' ').replace(/\\n+/g,'\\n').trim()})()");
+const view = () => ev(`(()=>{const c=document.querySelector('[data-segment]').closest('section').cloneNode(true);c.querySelectorAll('[title^="内部コード: "],textarea').forEach(e=>e.remove());return [...c.querySelectorAll('[data-paragraph]')].map(p=>p.textContent.replace(/\\s+/g,' ').trim()).join('\\n')||c.textContent})()`); // 画面の外は innerText に出ないので textContent で見る
 const diff = (a, b) => { if (a === b) return null; let i = 0; while (a[i] === b[i]) i++; let j = 0; while (j < Math.min(a.length, b.length) - i && a.at(-1 - j) === b.at(-1 - j)) j++; return [i, a.slice(Math.max(0, i - 30), a.length - j + 30).slice(0, 400), b.slice(Math.max(0, i - 30), b.length - j + 30).slice(0, 400)]; };
 const textOf = (k) => ev(`(()=>{const e=document.querySelectorAll('[data-segment]')[${k}].cloneNode(true);e.querySelectorAll('[data-nontext],button').forEach(x=>x.remove());return e.textContent})()`), count = () => ev("document.querySelectorAll('[data-segment]').length");
 // キャレットは発話の中の位置で決める。Home・End は表示上の行で動き、折り返しや前後の発話に入るため使わない
