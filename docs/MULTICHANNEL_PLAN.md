@@ -280,7 +280,7 @@
 | Python `push_pcm_channels(array(frames, channels))`、C# `PushPcmInterleaved(frames, channels)` | イベントに `channel`、`speaker`（= チャンネルの話者 id） |
 
 - チャンネル数はストリームの最初の呼び出しで決まり、reset / flush まで変えられない。1 チャンネルの `push_pcm` と混ぜるのも reset が必要（エラーになる）。
-- `input_mode` はエンジンを作り直さずに `asr_engine_set_options("input_mode=separate")`（Python `set_input_mode`）で変えられる。ストリームの間（flush / reset の後）だけで、途中は `ASR_ERR_BUSY`。短い区間の再認識は話し声が約 1 秒に満たないと `auto` では mix になるので、前に決まったモード（統計の `input_mode_used`）を指定する。`separate` の後の話者の一覧は、`reset_diarization` までチャンネルのまま。
+- `input_mode` はエンジンを作り直さずに `asr_engine_set_options("input_mode=separate")`（Python `set_input_mode`）で変えられる。`channel_xtc=0` も同じく変えられ、次のストリームから効く（呼び出し側で回り込みを除いた音を渡すとき）。ストリームの間（flush / reset の後）だけで、途中は `ASR_ERR_BUSY`。短い区間の再認識は話し声が約 1 秒に満たないと `auto` では mix になるので、前に決まったモード（統計の `input_mode_used`）を指定する。`separate` の後の話者の一覧は、`reset_diarization` までチャンネルのまま。
 - イベント・書き出し・確定文の修正・用語は今の API がそのまま使える。`separate` では話者分離は使わない（話者 = チャンネル）。
 - チャンネルの話者: `rename_speaker("ch_1", "佐藤")` で名前（確定・relabel イベントに出る）、`speakers_json` で一覧、TURN イベントはチャンネルをまたいで確定順にまとめる。`merge` / `move` はエラー（話者 = マイクなので）。
 - `input.channel_diarization=1`（話者分離 ON のとき）: チャンネルで重なりを分けたうえで、話者は声で決める（1 本のマイクを 2 人で使う場合）。

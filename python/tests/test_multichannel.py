@@ -354,6 +354,35 @@ class MultichannelTests(unittest.TestCase):
         finally:
             eng.close()
 
+    def test_channel_xtc_changes_between_streams(self) -> None:
+        """The host removed the echo itself: crosstalk cancellation goes off for the next stream."""
+        x = np.stack([self.ch0 + 0.3 * self.ch1, self.ch1 + 0.3 * self.ch0], axis=1)
+
+        def stream(eng, events: list) -> list[tuple]:
+            events.clear()
+            for i in range(0, x.shape[0], 1600):
+                eng.push_pcm_channels(x[i: i + 1600])
+            eng.flush()
+            return [(e["channel"], e["text"], e["t0"], e["t1"]) for e in _finals(events)]
+
+        want: dict[int, list] = {}
+        for xtc in (0, 1):
+            events: list = []
+            eng = _engine(events, f"input_mode=separate;channel_xtc={xtc}")
+            try:
+                want[xtc] = stream(eng, events)
+            finally:
+                eng.close()
+        self.assertNotEqual(want[0], want[1])
+        events = []
+        eng = _engine(events, "input_mode=separate")
+        try:
+            for xtc in (0, 1):
+                self.assertEqual(eng._lib.asr_engine_set_options(eng._handle, b"channel_xtc=%d" % xtc), 0)
+                self.assertEqual(stream(eng, events), want[xtc])
+        finally:
+            eng.close()
+
     def test_relabel_changed_only_sends_the_same_speakers_once(self) -> None:
         """relabel_changed_only=1: applied in order, the shorter batches end at
         the speakers of the full ones, and an unchanged piece is not sent again."""

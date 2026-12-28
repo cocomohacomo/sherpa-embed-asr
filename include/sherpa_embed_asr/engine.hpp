@@ -159,7 +159,8 @@ class Engine {
     return std::unique_lock<std::recursive_mutex>(work_mu_);
   }
   bool Reset();
-  /* asr_engine_set_options: the partial cadence; input_mode between streams. */
+  /* asr_engine_set_options: the partial cadence; input_mode between streams;
+   * channel_xtc from the next stream. */
   bool SetRuntimeOptions(const char* options);
   /** ASR_OK when input_mode may become @p mode now, else why not. */
   int32_t InputModeError(const std::string& mode) const;
