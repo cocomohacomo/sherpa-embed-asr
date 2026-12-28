@@ -32,7 +32,7 @@ if (process.argv[4] !== "APP") {
     await saved(); const d = readDoc(doc); check({ "見えていた本文が戻る": got.every((x) => d.segs.some((s) => norm(s.text) === norm(x.text))) }); await recognize(600000, "続きから文字起こし"); await saved(); const e = readDoc(doc); r.n = e.segs.length; r.miss = miss(e); check({ "続けて最後まで": !r.miss.length, "二重にならない": e.segs.every((s, i) => !i || s.start >= e.segs[i - 1].end - 0.001) });
   });
   await step("APPSHARE", async (r) => { // アプリごと共有から動かす: 台本を共有のパスから動かし直す
-    const [zip, tag] = process.argv.slice(2), c = spawnSync(process.execPath, [unc(join(R, "v7n.mjs")), zip, tag + "-app", "APP"], { cwd: R, encoding: "utf8", windowsHide: true, timeout: 15 * 60000 }); r.status = c.status; r.err = c.stderr?.slice(-500);
+    const [zip, tag] = process.argv.slice(2), c = spawnSync(process.execPath, [unc(join(R, "v7-n.mjs")), zip, tag + "-app", "APP"], { cwd: R, encoding: "utf8", windowsHide: true, timeout: 15 * 60000 }); r.status = c.status; r.err = c.stderr?.slice(-500);
     const j = JSON.parse(readFileSync(join(R, "logs", tag + "-app.json"), "utf8")); r.app = j.steps.APP; r.checks = j.checks.APP; check({ "共有に置いたアプリで通しで使える": c.status === 0 && j.steps.APP?.ok === true });
   });
 } else await step("APP", async (r) => { r.exe = EXE; check({ "アプリも共有から動かす": EXE.startsWith("\\\\") }); await flow(r, put(join(A, "conv.wav"), "会議.wav"), "会議"); r.data = walk(DATA).length; });
