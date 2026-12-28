@@ -98,10 +98,10 @@ async function start(exe, ...args) {
   app = a; c.on("exit", (code) => { a.gone = true; a.code = code; a.at = Date.now(); }); c.on("error", () => { a.gone = true; }); c.unref();
   await attach(); await until(() => ev("document.querySelectorAll('button').length>3"), 60000, "最初の画面"); say("起動", c.pid, ...args.map((x) => basename(x)));
 }
+const connect = async (page) => { const w = new WebSocket(page.webSocketDebuggerUrl); await new Promise((ok, ng) => { w.onopen = ok; w.onerror = () => ng(new Error("CDP に接続できない")); }); w.onmessage = (m) => { const d = JSON.parse(m.data); pend.get(d.id)?.(d); pend.delete(d.id); }; return w; };
+// 小窓と主の画面は題が同じなので、画面の役割 (data-window) で選ぶ
 export async function attach(mini = false) {
-  const page = await until(async () => (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).find((x) => x.type === "page" && x.url.startsWith("http://tauri.localhost") && x.title.startsWith("録音 —") === mini), 90000, "アプリの画面", 300);
-  ws?.close(); ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((ok, ng) => { ws.onopen = ok; ws.onerror = () => ng(new Error("CDP に接続できない")); });
-  ws.onmessage = (m) => { const d = JSON.parse(m.data); pend.get(d.id)?.(d); pend.delete(d.id); };
+  await until(async () => { for (const p of await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()) { if (p.type !== "page" || !p.url.startsWith("http://tauri.localhost")) continue; const w = await connect(p), before = ws; ws = w; const role = await ev("document.documentElement.dataset.window ?? null").catch(() => null); if (role === (mini ? "recorder" : "main")) { before?.close(); return true; } ws = before; w.close(); } return false; }, 90000, "アプリの画面", 300);
 }
 export const exited = async (ms = 20000) => { const end = Date.now() + ms; while (!app.gone && Date.now() < end) await sleep(100); return app.gone; };
 export async function kill() { const t = Date.now(); process.kill(app.pid, "SIGKILL"); const ok = await exited(10000); say("強制終了", app.pid, ok); if (!ok) throw new Error("強制終了できない"); await sleep(1500); return t; }
