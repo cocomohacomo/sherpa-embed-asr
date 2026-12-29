@@ -143,6 +143,11 @@ using namespace engine_detail;  // NOLINT
 struct StreamState {
   int64_t buffer_start = 0;
   int64_t vad_fed = 0;
+  /* FeedVad: muted windows in a row, the last ones not given to the VAD yet,
+   * and the samples it never got (added to its segment starts) */
+  int32_t vad_muted = 0;
+  int64_t vad_skipped = 0;
+  std::vector<float> vad_held;
   int64_t committed = 0;
   int64_t last_commit_try = 0;
   int64_t last_turn_try = 0;
@@ -186,6 +191,15 @@ struct ChannelGate {
   int64_t hist_from = 0;
   std::vector<float> hist_db;
   std::vector<uint8_t> hist_own;
+  std::vector<uint8_t> hist_open; /* 1 = something of the input passed */
+  /** Whether samples [a, b) are known to be the gate's dither only. */
+  bool Muted(int64_t a, int64_t b) const {
+    const int64_t f0 = a / kFrame - hist_from, f1 = (b + kFrame - 1) / kFrame - hist_from;
+    if (f0 < 0 || f1 > static_cast<int64_t>(hist_open.size())) return false;
+    for (int64_t f = f0; f < f1; ++f)
+      if (hist_open[static_cast<size_t>(f)]) return false;
+    return true;
+  }
   void Clear() { *this = ChannelGate{}; }
   /** Own-voice share over frames [a, b) among those above -55 dB; -1 = no such frame. */
   double Share(int64_t a, int64_t b) const {

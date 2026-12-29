@@ -228,6 +228,7 @@ EngineStats Engine::StatsSnapshot() const {
   out.punctuation_wall_sec += static_cast<double>(stats_text_post_us_.load()) / 1e6;
   out.input_repaired = stats_input_repaired_;
   out.vad_zero_padded = stats_vad_zero_padded_;
+  out.vad_skipped_sec = static_cast<double>(stats_vad_skipped_) / kSampleRate;
   out.span_head_lost = stats_span_head_lost_;
   out.mix_cancelled = stats_mix_cancelled_;
   out.session_audio_dropped = impl_->session_audio.Dropped();

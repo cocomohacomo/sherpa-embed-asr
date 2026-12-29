@@ -281,7 +281,8 @@ class Transcriber:
       num_speakers expected number of speakers when known (0 = find out).
       language     "ja" (default) or a configured language profile (docs/MULTILINGUAL.md).
       hotwords     terms to favour (names, jargon); see :meth:`set_hotwords`.
-      partials     interim ``partial`` events while streaming (files never decode them).
+      partials     interim ``partial`` events while streaming (off by default: they decode
+                   the open utterance again and again; files never decode them).
       on_event     callable(Event) for every event (may run on a worker thread).
       config       a configs/*.json path or dict to start from instead of the default.
       options      more settings: config keys (docs/CONFIG.md) or engine options,
@@ -298,7 +299,7 @@ class Transcriber:
         num_speakers: int = 0,
         language: Optional[str] = None,
         hotwords: Optional[Iterable[str]] = None,
-        partials: bool = True,
+        partials: bool = False,
         on_event: Optional[Callable[[Event], None]] = None,
         config: Optional[Union[str, Path, dict]] = None,
         options: Optional[dict[str, Any]] = None,

@@ -1,7 +1,6 @@
 {
   "provider_fallback": "cpu",
   "num_threads_asr": 1,
-  "emit_partials": false,
   "max_speech_sec": 15,
   "note": "Phase 5 low_mem: ~3.8 GB laptop (i5-10310U). 1 ASR thread, small diarization soft_cap if enabled later.",
   "diarization": {

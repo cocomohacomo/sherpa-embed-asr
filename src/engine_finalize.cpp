@@ -168,7 +168,10 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
     const double t_core = job_.offset + audio_t0 + c0 / sr; /* session time (A3) */
     const auto dia_t0 = std::chrono::steady_clock::now();
     try {
-      const auto labeled = dia->LabelSegment(audio.data() + c0, c1 - c0, t_core);
+      /* the turn-cut search embedded windows of this channel at these positions */
+      const int64_t at = static_cast<int64_t>(std::llround(audio_t0 * sr)) + c0;
+      const auto labeled =
+          dia->LabelSegment(audio.data() + c0, c1 - c0, t_core, EmbedCache::At(job_.channel, at));
       stats_.diarization_wall_sec +=
           std::chrono::duration<double>(std::chrono::steady_clock::now() - dia_t0).count();
       count = dia->SpeakerCount();

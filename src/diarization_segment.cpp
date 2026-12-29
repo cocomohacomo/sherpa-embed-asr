@@ -332,12 +332,13 @@ std::vector<SpeakerPiece> OnlineSpeakerClusterer::ApplySegmentation(
 }
 
 std::vector<SpeakerPiece> OnlineSpeakerClusterer::LabelSegment(const float* audio,
-                                                               int32_t n, double t0) {
+                                                               int32_t n, double t0,
+                                                               int64_t cache_origin) {
   std::vector<SpeakerPiece> out;
   created_.clear();
   if (!audio || n <= 0) return out;
   const int32_t sr = opt_.sample_rate;
-  const int64_t origin = static_cast<int64_t>(std::llround(t0 * sr));
+  const int64_t origin = cache_origin >= 0 ? cache_origin : static_cast<int64_t>(std::llround(t0 * sr));
   PruneEmbedCache(origin);
   std::vector<std::pair<int32_t, int32_t>> spans;
   std::vector<std::vector<float>> embs;

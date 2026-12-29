@@ -275,7 +275,7 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   early_commit_quiet_rel=0.5  asr_lead_pad_sec=0.3
  *   change_detection=1 seg_overlap=1 seg_aizuchi=1
  *   absorb_backchannel=1 backchannel_seconds=1 max_gap_seconds=3
- *   max_turn_seconds=60 emit_partials=1
+ *   max_turn_seconds=60 emit_partials=1 (interim text; default 0)
  *   diarization_backend=host|native|oed  (oed = native alias; default host)
  *   voiceprint_bundle=<OEDBNDL1> voiceprint_store=<OEDSTOR2>
  *   voiceprint_policy=strict voiceprint_pin_identified=1
@@ -446,7 +446,7 @@ ASR_API int asr_engine_reset(AsrEngine* engine);
  *  on the thread that pushes. After separate the speakers stay the channels'
  *  until asr_engine_reset_diarization. channel_xtc=0 | 1 may change too and takes
  *  effect from the next stream (off when the caller already removed the echo).
- *  channel_fixed_speakers=N likewise: with channel_diarization=1 the first N
+ *  channel_fixed_speakers=N likewise: with channel_diarization=1 (default) the first N
  *  channels keep their channel as the speaker (no voice work on them).
  *  Any other key: -1, nothing changes, last_error says which. 0 on success. */
 ASR_API int asr_engine_set_options(AsrEngine* engine, const char* options);

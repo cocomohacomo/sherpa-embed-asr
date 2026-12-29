@@ -120,12 +120,15 @@ const char* TypeName(AsrEventType t) {
   return "unknown";
 }
 
+bool g_channels = false; /* the file has several: finals tell theirs */
+
 void OnEvent(const AsrEvent* e, void*) {
   if (e->type == ASR_EVENT_METRICS || e->type == ASR_EVENT_PARTIAL) return;
   /* another language's final (docs/MULTILINGUAL.md); Japanese lines unchanged */
   std::string lang;
   if (e->type == ASR_EVENT_FINAL && e->language && std::string(e->language) != "ja")
     lang = std::string(",\"language\":") + Esc(e->language);
+  if (e->type == ASR_EVENT_FINAL && g_channels) lang += ",\"channel\":" + std::to_string(e->channel);
   std::printf("{\"type\":\"%s\",\"t0\":%.4f,\"t1\":%.4f,\"speech_t0\":%.4f,\"speech_t1\":%.4f,"
               "\"text\":%s,\"raw_text\":%s,\"spk_id\":%s,\"other_spk_id\":%s,\"turn_index\":%d,"
               "\"overlapped\":%d,\"backchannel\":%d,\"speaker_count\":%d%s}\n",
@@ -174,6 +177,7 @@ int main(int argc, char** argv) {
   asr_engine_set_callback(eng, OnEvent, nullptr);
   const char* err = asr_engine_last_error(eng);
   if (err && *err) std::fprintf(stderr, "last_error: %s\n", err);
+  g_channels = nch > 1;
   if (nch > 1) {
     /* several channels (docs/MULTICHANNEL_PLAN.md): interleaved frames; the
      * option input_mode decides mix / separate / auto */

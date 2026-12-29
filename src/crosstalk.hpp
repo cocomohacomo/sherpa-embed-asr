@@ -36,6 +36,8 @@ class CrosstalkCanceller {
  public:
   void Init(int32_t channels, int32_t taps = 32, float mu = 0.3f, float margin_db = 6.f);
   bool Active() const { return C_ > 1; }
+  /* tests: the portable loops on a machine with AVX2 */
+  void SetPortable(bool on) { portable_ = on; }
   void Clear();
   /* in[c]: n samples; out[c] gets the samples that are ready appended */
   void Push(const float* const* in, int32_t n, std::vector<std::vector<float>>* out);
@@ -63,7 +65,8 @@ class CrosstalkCanceller {
   /* W: [((target * (C-1) + ref index) * taps + tap) * kBins + bin] */
   std::vector<float> wre_, wim_;
   /* per hop: each reference's power over the taps (NLMS step), the error */
-  std::vector<float> pow_, ere_, eim_, db_;
+  std::vector<float> pow_, step_, ere_, eim_, db_;
+  bool portable_ = false;
   std::vector<uint8_t> own_flag_, explained_;
   OwnVoiceDetector own_; /* adaptation guard on the raw levels per hop */
   int64_t hops_ = 0;

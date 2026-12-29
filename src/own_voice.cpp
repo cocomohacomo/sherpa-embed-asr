@@ -59,13 +59,16 @@ void OwnVoiceDetector::Update(const float* raw_db, float margin_db, uint8_t* own
        * such, the gate then asks k's own voice to stand out of its noise */
       const float heard = db[k] > floor_[k] + 3.f ? db[k] : floor_[k];
       const float d = std::min(0.f, heard - db[top]);
+      bool renew = false; /* the quantile, every 20 samples (0.2 s of speech) */
       if (v.size() < kLeakHist) {
         v.push_back(d);
+        renew = v.size() >= 100 && v.size() % 20 == 0;
       } else {
         v[leak_pos_[k][top]] = d;
         leak_pos_[k][top] = (leak_pos_[k][top] + 1) % kLeakHist;
+        renew = leak_pos_[k][top] % 20 == 0;
       }
-      if (v.size() >= 100 && v.size() % 20 == 0) {
+      if (renew) {
         std::vector<float> m = v;
         const size_t q = m.size() / 5;
         std::nth_element(m.begin(), m.begin() + static_cast<std::ptrdiff_t>(q), m.end());

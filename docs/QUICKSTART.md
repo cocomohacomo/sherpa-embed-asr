@@ -117,7 +117,7 @@ asr_engine_destroy(e);
   - `live_relabel_sec=30`
   - `asr_unit=segment`
   - `turn_commit=1`
-  - `emit_partials=1`
+  - `emit_partials=1`: 話している途中の文字も `ASR_EVENT_PARTIAL` で出す（既定は 0 = 確定だけ。CPU が増える）
 
 ## 会議中の修正・話者ごとのマイク（C API）
 

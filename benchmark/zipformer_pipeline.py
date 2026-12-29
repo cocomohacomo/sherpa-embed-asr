@@ -259,6 +259,7 @@ def other_language_models(root: Path | None = None) -> list[tuple[str, str]]:
 # (else the channels are mixed, as before); env ASR_INPUT_MODE.
 INPUT_MODES = ("auto", "mix", "separate", "array")
 INPUT_MODE_DEFAULT = "auto"
+_ON = ("1", "true", "yes", "on")
 
 
 def resolve_text_options(given: dict | None = None) -> dict[str, Any]:
@@ -717,9 +718,9 @@ class ZipformerRealtimePipeline:
         # capped by partial_max_duty, and skipped while finals wait — measured
         # on 2 cores in real time: the screen's longest still stretch 6.4 ->
         # 1.9 s, final latency unchanged (scripts/eval_display_gaps.py).
-        # ASR_LIVE_PARTIALS=0 turns them off (finals only, as before).
+        # Off by default (finals only: less CPU); ASR_LIVE_PARTIALS=1 shows them.
         # Idempotent: EngineHost + LiveTranscriber may both call prepare_live.
-        live_partials = os.environ.get("ASR_LIVE_PARTIALS", "").strip().lower() not in ("0", "false", "no", "off")
+        live_partials = os.environ.get("ASR_LIVE_PARTIALS", "").strip().lower() in _ON
         cfg = getattr(engine, "config", None)
         if cfg is not None and hasattr(cfg, "emit_partials"):
             if not getattr(self, "_live_partials_armed", False):
@@ -1084,8 +1085,9 @@ class ZipformerRealtimePipeline:
         if int(meta.get("source_channels", 1)) > 1:
             st = engine.input_status() if pcm.ndim == 2 and hasattr(engine, "input_status") else {}
             if st.get("mode") == "separate":
+                by_channel = not any(s.speaker and not s.speaker.startswith("ch_") for s in segments)
                 warnings.append(f"{pcm.shape[1]} チャンネルを話者ごとのマイクとして文字起こししました"
-                                f"（話者 = チャンネル、docs/MULTICHANNEL_PLAN.md）")
+                                f"（話者{' = チャンネル' if by_channel else 'は声で判定'}、docs/MULTICHANNEL_PLAN.md）")
             elif st.get("mode") == "array":
                 warnings.append(f"{pcm.shape[1]} チャンネルを 1 台の機器の近いマイクとして音源分離してから文字起こししました"
                                 f"（話者は声で判定、docs/MULTICHANNEL_PLAN.md §1e）")
@@ -1730,11 +1732,11 @@ _FILE_PARTIAL_GROWTH = 1.0
 def _file_partial_overrides(ui_listening: bool) -> dict[str, Any]:
     """Engine config for a file run.
 
-    No listener → no partials (they are UI-only). ``ASR_BENCH_FILE_PARTIALS=0``
-    turns them off even with a UI (pure final-decode RTF).
+    Finals only by default (pure final-decode RTF). ``ASR_BENCH_FILE_PARTIALS=1``
+    shows partials when a UI listens (without a listener they never run).
     """
     env = os.environ.get("ASR_BENCH_FILE_PARTIALS", "").strip().lower()
-    if not ui_listening or env in ("0", "false", "no", "off"):
+    if not ui_listening or env not in _ON:
         return {"emit_partials": False}
     return {
         "emit_partials": True,

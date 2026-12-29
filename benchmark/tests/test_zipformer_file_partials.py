@@ -74,6 +74,8 @@ def test_file_partial_overrides_bounded_schedule(monkeypatch: pytest.MonkeyPatch
     from zipformer_pipeline import _file_partial_overrides
 
     monkeypatch.delenv("ASR_BENCH_FILE_PARTIALS", raising=False)
+    assert _file_partial_overrides(True) == {"emit_partials": False}  # off by default
+    monkeypatch.setenv("ASR_BENCH_FILE_PARTIALS", "1")
     assert _file_partial_overrides(False) == {"emit_partials": False}
     ui = _file_partial_overrides(True)
     assert ui["emit_partials"] is True
@@ -88,13 +90,14 @@ _TEST_WAVS = _MODEL.parent / "test_wavs"
 
 @pytest.mark.skipif(not _MODEL.is_file(), reason="zipformer model missing")
 @pytest.mark.skipif(not (_TEST_WAVS / "1.wav").is_file(), reason="model test_wavs missing")
-def test_file_partials_do_not_redecode_every_chunk(tmp_path: Path) -> None:
+def test_file_partials_do_not_redecode_every_chunk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Regression: wall-clock partials made file RTF O(utterance^2).
 
     Continuous speech (no pauses) → long open utterances. Partials must
     follow the geometric schedule (a few per final), not one per chunk,
     and a run without a UI listener must not decode partials at all.
     """
+    monkeypatch.setenv("ASR_BENCH_FILE_PARTIALS", "1")  # off by default
     import numpy as np
     from sherpa_embed_asr.audio_io import read_audio, write_wav
 

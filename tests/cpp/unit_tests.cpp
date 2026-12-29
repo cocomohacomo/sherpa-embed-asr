@@ -637,6 +637,25 @@ static void TestSeparatorsChunkInvariant() {
     CHECK(a == ref_iva);
     CHECK(b == ref_ct);
   }
+  /* someone speaks in channel 1 only, leaking into 0: the filters adapt,
+   * and the AVX2 loops give the portable ones' bits */
+  for (int i = 0; i < n; ++i) {
+    const bool on = (i / 8000) % 2 == 1;
+    x[1][static_cast<size_t>(i)] = on ? 0.4f * std::sin(0.013f * i) * std::sin(0.0007f * i) : 1e-4f * std::sin(0.3f * i);
+    x[0][static_cast<size_t>(i)] = 0.1f * (i > 30 ? x[1][static_cast<size_t>(i - 30)] : 0.f) + 1e-4f * std::sin(0.2f * i);
+  }
+  CrosstalkCanceller fast, plain;
+  fast.Init(2);
+  plain.Init(2);
+  plain.SetPortable(true);
+  const auto f = run(fast, 1600), p = run(plain, 1600);
+  CHECK(f == p);
+  double before = 0.0, after = 0.0; /* it did adapt: the last leak is weaker */
+  for (int i = n - 8000; i < n; ++i) {
+    before += x[0][static_cast<size_t>(i)] * x[0][static_cast<size_t>(i)];
+    after += f[0][static_cast<size_t>(i)] * f[0][static_cast<size_t>(i)];
+  }
+  CHECK(after < 0.5 * before);
 }
 
 static void TestSessionAudioSaveExtent() {
@@ -903,6 +922,18 @@ static void TestEmbedCache() {
   CHECK(c.Calls() == 4 && c.Hits() == 1);
   c.Clear();
   CHECK(c.Size() == 0);
+  /* two input channels at the same position: each its own voice */
+  const auto at = [](int32_t ch, int64_t s) { return EmbedCache::At(ch, s); };
+  CHECK(at(-1, 7) == 7 && at(0, 7) == 7 && at(1, 7) != 7);
+  c.Put({at(0, 100), 10}, {1.f}, 8);
+  c.Put({at(1, 100), 10}, {2.f}, 8);
+  CHECK(c.Find({at(0, 100), 10}, &out) && out[0] == 1.f);
+  CHECK(c.Find({at(1, 100), 10}, &out) && out[0] == 2.f);
+  c.Prune(at(1, 200)); /* channel 1 labelled up to 200: channel 0's windows stay */
+  CHECK(c.Find({at(0, 100), 10}, &out) && !c.Find({at(1, 100), 10}, &out));
+  c.Put({at(1, 50), 10}, {3.f}, 8);
+  c.Put({at(1, 300), 10}, {4.f}, 2); /* full: the oldest position goes, whichever channel */
+  CHECK(c.Find({at(0, 100), 10}, &out) && !c.Find({at(1, 50), 10}, &out));
 }
 
 static FinalJob Job(int id) {

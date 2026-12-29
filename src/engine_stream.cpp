@@ -266,7 +266,7 @@ void Engine::MaybeTurnCommit(ChannelState& ch, int64_t end) {
   const int32_t cut = diarizer_->FindTurnCut(
       audio.data(), n, static_cast<int32_t>(win), static_cast<int32_t>(n - win - guard),
       static_cast<int32_t>(win), impl_->opt.turn_commit_threshold, impl_->opt.turn_commit_pause_sec,
-      static_cast<int32_t>(std::max<int64_t>(after, std::numeric_limits<int32_t>::min())), start,
+      static_cast<int32_t>(std::max<int64_t>(after, std::numeric_limits<int32_t>::min())), EmbedCache::At(ch.index, start),
       &checked, &p_lo, &p_hi);
   ch.turn_checked = start + checked;
   if (cut < 0) return;
@@ -334,6 +334,39 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
 #endif
 }
 
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+/* One VAD window (ch.vad_fed is its start). input_mode=separate mutes a
+ * channel while someone else speaks (GateFrames): only the gate's dither is
+ * left. After kSettle such windows without speech the VAD is not run on
+ * them; when the gate opens again it first gets the last kLead of them, so
+ * its state and its segment starts (which reach back two windows and the
+ * minimum speech) see the same audio as without the skip. The windows never
+ * fed are added to the segment starts (ch.vad_skipped). */
+void Engine::FeedVad(ChannelState& ch, const float* win) {
+  constexpr int32_t kSettle = 32; /* 1 s */
+  const size_t lead = static_cast<size_t>(kVadWindow) *
+                      (4 + static_cast<size_t>(std::max(0.f, impl_->opt.vad_min_speech) * static_cast<float>(kSampleRate) / kVadWindow + 1.f));
+  const bool muted = ch.index >= 0 && ch.gate.Muted(ch.vad_fed, ch.vad_fed + kVadWindow);
+  ch.vad_muted = muted ? std::min(ch.vad_muted + 1, kSettle + 1) : 0;
+  if (ch.vad_muted > kSettle && !ch.speech_started && SherpaOnnxVoiceActivityDetectorDetected(ch.vad) == 0 &&
+      SherpaOnnxVoiceActivityDetectorEmpty(ch.vad)) {
+    ch.vad_held.insert(ch.vad_held.end(), win, win + kVadWindow);
+    if (ch.vad_held.size() >= 2 * lead) { /* dropped in blocks, not one move per window */
+      const size_t drop = ch.vad_held.size() - lead;
+      ch.vad_held.erase(ch.vad_held.begin(), ch.vad_held.begin() + static_cast<std::ptrdiff_t>(drop));
+      ch.vad_skipped += static_cast<int64_t>(drop);
+      stats_vad_skipped_ += static_cast<int64_t>(drop);
+    }
+    return;
+  }
+  if (!ch.vad_held.empty()) {
+    SherpaOnnxVoiceActivityDetectorAcceptWaveform(ch.vad, ch.vad_held.data(), static_cast<int32_t>(ch.vad_held.size()));
+    ch.vad_held.clear();
+  }
+  SherpaOnnxVoiceActivityDetectorAcceptWaveform(ch.vad, win, kVadWindow);
+}
+#endif
+
 /* One input channel: its conditioner, ring, VAD and commit policies
  * (docs/MULTICHANNEL_PLAN.md stage 1; a single microphone is channel 0). */
 bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_samples) {
@@ -391,20 +424,20 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
   size_t vad_used = 0; /* split mode: consumed from vad_pending */
   while (ch.vad_fed + kVadWindow <= end) {
     if (ch.vad_split && ch.conditioner.Enabled()) {
-      SherpaOnnxVoiceActivityDetectorAcceptWaveform(ch.vad, ch.vad_pending.data() + vad_used, kVadWindow);
+      FeedVad(ch, ch.vad_pending.data() + vad_used);
       vad_used += kVadWindow;
     } else {
       size_t got = 0;
       const float* win = ch.ring.View(ch.vad_fed, ch.vad_fed + kVadWindow, &got);
       if (got == static_cast<size_t>(kVadWindow)) {
-        SherpaOnnxVoiceActivityDetectorAcceptWaveform(ch.vad, win, kVadWindow);
+        FeedVad(ch, win);
       } else {
         /* not all held (cannot happen while the ring keeps seconds): the VAD
          * always reads a whole window */
         ++stats_vad_zero_padded_; /* audited: stats_json vad_zero_padded */
         std::vector<float> pad(static_cast<size_t>(kVadWindow), 0.f);
         if (got) std::copy(win, win + got, pad.begin());
-        SherpaOnnxVoiceActivityDetectorAcceptWaveform(ch.vad, pad.data(), kVadWindow);
+        FeedVad(ch, pad.data());
       }
     }
     const bool detected = SherpaOnnxVoiceActivityDetectorDetected(ch.vad) != 0;
@@ -458,7 +491,7 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
   while (!SherpaOnnxVoiceActivityDetectorEmpty(ch.vad)) {
     const SherpaOnnxSpeechSegment* seg = SherpaOnnxVoiceActivityDetectorFront(ch.vad);
     std::vector<float> raw(seg->samples, seg->samples + seg->n);
-    int64_t core_start = seg->start;
+    int64_t core_start = seg->start + ch.vad_skipped;
     const int64_t core_end = core_start + seg->n;
     SherpaOnnxDestroySpeechSegment(seg);
     SherpaOnnxVoiceActivityDetectorPop(ch.vad);

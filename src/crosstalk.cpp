@@ -4,12 +4,83 @@
  */
 #include "crosstalk.hpp"
 
+#include "cpu_features.hpp"
+
 #include <algorithm>
 #include <cmath>
+
+#if defined(__x86_64__) || defined(_M_X64)
+#define SEA_X64 1
+#include <immintrin.h>
+/* avx2 without fma: the same roundings as the portable loops */
+#if defined(_MSC_VER)
+#define SEA_AVX2
+#else
+#define SEA_AVX2 __attribute__((target("avx2")))
+#endif
+#endif
 
 namespace sherpa_embed_asr {
 
 namespace {
+/* The canceller's loops over the bins of one tap; the AVX2 versions give the
+ * same bits as the portable ones (checked by the unit tests). */
+/* p += |x|^2 */
+void AddPowerPortable(const float* xr, const float* xi, float* p, size_t n, size_t b = 0) {
+  for (; b < n; ++b) p[b] += xr[b] * xr[b] + xi[b] * xi[b];
+}
+/* e -= w x */
+void SubFilteredPortable(const float* wr, const float* wi, const float* xr, const float* xi, float* er, float* ei,
+                         size_t n, size_t b = 0) {
+  for (; b < n; ++b) {
+    er[b] -= wr[b] * xr[b] - wi[b] * xi[b];
+    ei[b] -= wr[b] * xi[b] + wi[b] * xr[b];
+  }
+}
+/* w += g conj(x) e */
+void AdaptPortable(const float* g, const float* xr, const float* xi, const float* er, const float* ei, float* wr,
+                   float* wi, size_t n, size_t b = 0) {
+  for (; b < n; ++b) {
+    wr[b] += g[b] * (xr[b] * er[b] + xi[b] * ei[b]);
+    wi[b] += g[b] * (xr[b] * ei[b] - xi[b] * er[b]);
+  }
+}
+
+#if defined(SEA_X64)
+SEA_AVX2 void AddPowerAvx2(const float* xr, const float* xi, float* p, size_t n) {
+  size_t b = 0;
+  for (; b + 8 <= n; b += 8) {
+    const __m256 r = _mm256_loadu_ps(xr + b), i = _mm256_loadu_ps(xi + b);
+    _mm256_storeu_ps(p + b, _mm256_add_ps(_mm256_loadu_ps(p + b), _mm256_add_ps(_mm256_mul_ps(r, r), _mm256_mul_ps(i, i))));
+  }
+  AddPowerPortable(xr, xi, p, n, b);
+}
+SEA_AVX2 void SubFilteredAvx2(const float* wr, const float* wi, const float* xr, const float* xi, float* er, float* ei,
+                              size_t n) {
+  size_t b = 0;
+  for (; b + 8 <= n; b += 8) {
+    const __m256 a = _mm256_loadu_ps(wr + b), c = _mm256_loadu_ps(wi + b);
+    const __m256 r = _mm256_loadu_ps(xr + b), i = _mm256_loadu_ps(xi + b);
+    _mm256_storeu_ps(er + b, _mm256_sub_ps(_mm256_loadu_ps(er + b), _mm256_sub_ps(_mm256_mul_ps(a, r), _mm256_mul_ps(c, i))));
+    _mm256_storeu_ps(ei + b, _mm256_sub_ps(_mm256_loadu_ps(ei + b), _mm256_add_ps(_mm256_mul_ps(a, i), _mm256_mul_ps(c, r))));
+  }
+  SubFilteredPortable(wr, wi, xr, xi, er, ei, n, b);
+}
+SEA_AVX2 void AdaptAvx2(const float* g, const float* xr, const float* xi, const float* er, const float* ei, float* wr,
+                        float* wi, size_t n) {
+  size_t b = 0;
+  for (; b + 8 <= n; b += 8) {
+    const __m256 r = _mm256_loadu_ps(xr + b), i = _mm256_loadu_ps(xi + b), m = _mm256_loadu_ps(g + b);
+    const __m256 u = _mm256_loadu_ps(er + b), v = _mm256_loadu_ps(ei + b);
+    _mm256_storeu_ps(wr + b, _mm256_add_ps(_mm256_loadu_ps(wr + b),
+                                           _mm256_mul_ps(m, _mm256_add_ps(_mm256_mul_ps(r, u), _mm256_mul_ps(i, v)))));
+    _mm256_storeu_ps(wi + b, _mm256_add_ps(_mm256_loadu_ps(wi + b),
+                                           _mm256_mul_ps(m, _mm256_sub_ps(_mm256_mul_ps(r, v), _mm256_mul_ps(i, u)))));
+  }
+  AdaptPortable(g, xr, xi, er, ei, wr, wi, n, b);
+}
+#endif
+
 /* bit-reversal order and twiddles exp(-2 pi i k / n), k < n/2, per size
  * (the canceller 512, AuxIVA 2048, the auto analysis 512), per thread */
 struct FftPlan {
@@ -87,6 +158,7 @@ void CrosstalkCanceller::Clear() {
   wre_.assign(C * R * T * B, 0.f);
   wim_.assign(C * R * T * B, 0.f);
   pow_.assign(C * B, 0.f);
+  step_.assign(B, 0.f);
   ere_.assign(B, 0.f);
   eim_.assign(B, 0.f);
   db_.assign(C, 0.f);
@@ -140,6 +212,9 @@ void CrosstalkCanceller::Drain(std::vector<std::vector<float>>* out) {
 void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
   const size_t C = static_cast<size_t>(C_);
   const size_t T = static_cast<size_t>(taps_), B = static_cast<size_t>(kBins);
+#if defined(SEA_X64)
+  const bool avx2 = CpuHasAvx2() && !portable_;
+#endif
   /* raw levels of this hop (adaptation guard) */
   for (size_t c = 0; c < C; ++c) {
     auto& buf = in_buf_[c];
@@ -174,7 +249,13 @@ void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
       for (size_t l = 0; l < T; ++l) {
         const float* hr = &hre_[(k * T + l) * B];
         const float* hi = &him_[(k * T + l) * B];
-        for (size_t b = 0; b < B; ++b) p[b] += hr[b] * hr[b] + hi[b] * hi[b];
+#if defined(SEA_X64)
+        if (avx2) {
+          AddPowerAvx2(hr, hi, p, B);
+          continue;
+        }
+#endif
+        AddPowerPortable(hr, hi, p, B);
       }
     }
   }
@@ -192,10 +273,13 @@ void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
         const float* xi = &him_[(k * T + tap) * B];
         const float* wr = &wre_[(((j * (C - 1)) + r) * T + l) * B];
         const float* wi = &wim_[(((j * (C - 1)) + r) * T + l) * B];
-        for (size_t b = 0; b < B; ++b) { /* e -= w * x */
-          er[b] -= wr[b] * xr[b] - wi[b] * xi[b];
-          ei[b] -= wr[b] * xi[b] + wi[b] * xr[b];
+#if defined(SEA_X64)
+        if (avx2) {
+          SubFilteredAvx2(wr, wi, xr, xi, er, ei, B);
+          continue;
         }
+#endif
+        SubFilteredPortable(wr, wi, xr, xi, er, ei, B);
       }
       ++r;
     }
@@ -204,18 +288,21 @@ void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
       for (size_t k = 0; k < C; ++k) {
         if (k == j) continue;
         if (own_flag_[k]) {
-          const float* p = &pow_[k * B];
+          float* g = step_.data(); /* mu / p: the same for every tap */
+          for (size_t b = 0; b < B; ++b) g[b] = mu_ / pow_[k * B + b];
           for (size_t l = 0; l < T; ++l) {
             const size_t tap = (static_cast<size_t>(hist_pos_) + T - l) % T;
             const float* xr = &hre_[(k * T + tap) * B];
             const float* xi = &him_[(k * T + tap) * B];
             float* wr = &wre_[(((j * (C - 1)) + r) * T + l) * B];
             float* wi = &wim_[(((j * (C - 1)) + r) * T + l) * B];
-            for (size_t b = 0; b < B; ++b) { /* w += mu conj(x) e / p */
-              const float g = mu_ / p[b];
-              wr[b] += g * (xr[b] * er[b] + xi[b] * ei[b]);
-              wi[b] += g * (xr[b] * ei[b] - xi[b] * er[b]);
+#if defined(SEA_X64)
+            if (avx2) {
+              AdaptAvx2(g, xr, xi, er, ei, wr, wi, B);
+              continue;
             }
+#endif
+            AdaptPortable(g, xr, xi, er, ei, wr, wi, B);
           }
         }
         ++r;

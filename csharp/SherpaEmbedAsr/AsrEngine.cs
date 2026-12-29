@@ -14,6 +14,7 @@ public sealed class AsrEngine : IDisposable
     private bool _disposed;
 
     public event EventHandler<AsrEventArgs>? EventReceived;
+    /// <summary>Interim text of the open utterance; only with the option emit_partials=1 (off by default).</summary>
     public event EventHandler<AsrEventArgs>? Partial;
     public event EventHandler<AsrEventArgs>? Final;
     [Obsolete("In-process polish is retired; never raised. Use llm_context (docs/LLM_INTERFACE.md).")]

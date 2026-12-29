@@ -180,10 +180,17 @@ struct SpeakerIdentity {
  * Thread-safe: the turn-cut search runs on the push thread while the
  * finalization worker labels the previous utterance (parallel_workers != 1).
  * Keys are stream positions, so the cache must be cleared whenever the stream
- * clock restarts (Engine::Reset).
+ * clock restarts (Engine::Reset). Several input channels share the clock but
+ * not the audio: At() puts the channel above the position, and Prune drops
+ * windows of the pruned channel only.
  */
 class EmbedCache {
  public:
+  static constexpr int kChannelShift = 48; /* positions: 2^48 samples = 557 years */
+  /** The key position of a sample of an input channel (single channel: 0). */
+  static int64_t At(int32_t channel, int64_t sample) {
+    return static_cast<int64_t>(channel < 0 ? 0 : channel) * (int64_t{1} << kChannelShift) + sample;
+  }
   struct Key {
     int64_t abs_start = 0;
     int32_t n = 0;
@@ -205,13 +212,21 @@ class EmbedCache {
   void CountCall() { calls_.fetch_add(1, std::memory_order_relaxed); }
   void Put(const Key& key, const std::vector<float>& emb, int32_t cap) {
     std::lock_guard<std::mutex> lk(mu_);
-    while (!map_.empty() && static_cast<int32_t>(map_.size()) >= std::max(1, cap)) map_.erase(map_.begin());
+    while (!map_.empty() && static_cast<int32_t>(map_.size()) >= std::max(1, cap)) { /* the oldest of all channels */
+      auto old = map_.begin();
+      for (auto it = map_.begin(); it != map_.end();) {
+        if (Sample(it->first) < Sample(old->first)) old = it;
+        it = map_.lower_bound({it->first.abs_start - Sample(it->first) + (int64_t{1} << kChannelShift), 0});
+      }
+      map_.erase(old);
+    }
     map_[key] = emb;
   }
-  /** Drop windows that end at or before keep_after_abs. */
+  /** Drop windows of keep_after_abs's channel that end at or before it. */
   void Prune(int64_t keep_after_abs) {
     std::lock_guard<std::mutex> lk(mu_);
-    for (auto it = map_.begin(); it != map_.end();)
+    const int64_t channel_from = keep_after_abs - (keep_after_abs & ((int64_t{1} << kChannelShift) - 1));
+    for (auto it = map_.lower_bound({channel_from, 0}); it != map_.end() && it->first.abs_start < keep_after_abs;)
       it = it->first.abs_start + it->first.n <= keep_after_abs ? map_.erase(it) : std::next(it);
   }
   void Clear() {
@@ -230,6 +245,7 @@ class EmbedCache {
   int64_t Hits() const { return hits_.load(std::memory_order_relaxed); }
 
  private:
+  static int64_t Sample(const Key& k) { return k.abs_start & ((int64_t{1} << kChannelShift) - 1); }
   mutable std::mutex mu_;
   std::map<Key, std::vector<float>> map_;
   std::atomic<int64_t> calls_{0};
@@ -261,9 +277,13 @@ class OnlineSpeakerClusterer {
     return static_cast<int32_t>(prototypes_.size());
   }
 
-  /** Split at speaker changes, label pieces, attach overlaps / aizuchi. */
+  /** Split at speaker changes, label pieces, attach overlaps / aizuchi.
+   *  cache_origin: EmbedCache position of samples[0], the same clock as
+   *  FindTurnCut's stream_origin (t0 may be on the session's clock, which
+   *  runs on across streams); < 0 = t0 in samples. */
   std::vector<SpeakerPiece> LabelSegment(const float* samples,
-                                         int32_t num_samples, double t0);
+                                         int32_t num_samples, double t0,
+                                         int64_t cache_origin = -1);
 
   const DiarizationOptions& Options() const { return opt_; }
 
@@ -273,7 +293,7 @@ class OnlineSpeakerClusterer {
    * (change_window_sec / change_hop_sec, ≤2 left/right) have cosine
    * < threshold → quietest frame of that pause; else -1. *checked = last
    * pause centre examined (or after); *pause_lo / *pause_hi = the pause.
-   * stream_origin = absolute sample index of audio[0] (ring position) so
+   * stream_origin = EmbedCache position of audio[0] (channel, ring position) so
    * those hop windows hit LabelSegment/Plan's embed cache (Phase 23).
    */
   int32_t FindTurnCut(const float* audio, int32_t n, int32_t lo, int32_t hi,

@@ -88,7 +88,7 @@ def test_prepare_live_rebinds_on_event_and_restores_partials(monkeypatch: pytest
         del ev
 
     eng.on_event = _file_cb
-    monkeypatch.delenv("ASR_LIVE_PARTIALS", raising=False)
+    monkeypatch.setenv("ASR_LIVE_PARTIALS", "1")
     pipe.prepare_live()
     assert eng.on_event == pipe._on_live_event
     # live partials on, on the wall clock (docs/REALTIME_FEEDBACK.md §6)
@@ -107,12 +107,15 @@ def test_prepare_live_rebinds_on_event_and_restores_partials(monkeypatch: pytest
     pipe.finalize_live_stats()
     assert eng.config.emit_partials is True
 
-    # ASR_LIVE_PARTIALS=0: finals only, as before; the setting comes back after
-    monkeypatch.setenv("ASR_LIVE_PARTIALS", "0")
-    pipe.prepare_live()
-    assert eng.config.emit_partials is False
-    pipe.finalize_live_stats()
-    assert eng.config.emit_partials is True
+    # finals only by default; the setting comes back after
+    for value in (None, "0"):
+        monkeypatch.delenv("ASR_LIVE_PARTIALS", raising=False)
+        if value is not None:
+            monkeypatch.setenv("ASR_LIVE_PARTIALS", value)
+        pipe.prepare_live()
+        assert eng.config.emit_partials is False
+        pipe.finalize_live_stats()
+        assert eng.config.emit_partials is True
 
 
 def test_transcribe_file_restores_live_on_event(monkeypatch: pytest.MonkeyPatch) -> None:

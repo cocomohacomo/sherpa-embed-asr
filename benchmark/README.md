@@ -105,11 +105,11 @@ C:\py311\python.exe -m pip install sounddevice
 - 対応例: **WAV / FLAC / OGG / MP3 / M4A / AAC / AIFF / CAF**（C++ ライブラリの `asr_audio_decode_file`。M4A・AAC・MP4・WMA は Windows の Media Foundation。他の OS では PATH の `ffmpeg` を使い、無ければ WAV / FLAC / MP3 などに変換）。LGPL / GPL のデコーダは同梱しない
 - サンプリングレートは **任意**（内部で **16 kHz モノラル**へリサンプル・ダウンミックス）
 - 旧実装の「16 kHz WAV のみ」制約は撤廃
-- 処理中は **途中テキスト（partial）と確定区間（final）** を `/api/state`・Web/コンソール/ウィンドウへ逐次表示（完了後の最終結果は従来どおり）
+- 処理中は **確定区間（final）** を（`ASR_BENCH_FILE_PARTIALS=1` なら途中テキスト（partial）も） `/api/state`・Web/コンソール/ウィンドウへ逐次表示（完了後の最終結果は従来どおり）
   - partial は**音声時計 3 秒・前回の 2 倍の長さになるまで待つ**幾何スケジュールで更新します（確定デコードの約 1 倍以内に抑制）。
     以前は壁時計 0.2 秒ごとに発話全体を再デコードしており、ファイル入力（実時間より高速）では O(発話長²) になって
     遅い PC で RTF が数倍に悪化していました。工程表の「途中表示（partial）」に partial の所要時間と回数が出ます。
-  - `ASR_BENCH_FILE_PARTIALS=0` で partial を止め、確定デコードのみの RTF を測れます。
+  - 既定では partial を出しません（確定デコードのみの RTF）。リアルタイムは `ASR_LIVE_PARTIALS=1` で途中表示を出します。
 
 ## 用語辞書（Phase 18）
 

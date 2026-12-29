@@ -31,7 +31,6 @@ dotnet run --project csharp/AsrDemo -c Release -- `
 | `num_threads_asr` | 2 | **1** |
 | `max_speech_sec` | 20 | **15** |
 | `polish_level` | off | **off** (LLM stays lazy; RSS ceiling if enabled) |
-| `emit_partials` (Python) | true | **false** |
 | diarization `soft_cap` / `speaker_memory` | 32 / 50 | **8 / 8** |
 
 - JSON: `configs/asr_low_mem.json`

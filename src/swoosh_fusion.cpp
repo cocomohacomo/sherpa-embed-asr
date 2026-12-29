@@ -12,6 +12,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "cpu_features.hpp"
 #include "path_util.hpp"
 
 #if SHERPA_EMBED_ASR_HAS_TRUNK
@@ -34,7 +35,6 @@
 #define SEA_X64 1
 #include <immintrin.h>
 #if defined(_MSC_VER)
-#include <intrin.h>
 #define SEA_AVX2
 #else
 #define SEA_AVX2 __attribute__((target("avx2,fma")))
@@ -92,24 +92,6 @@ float SumExpPortable(const float* x, size_t n, float m) {
 }
 
 #if defined(SEA_X64)
-bool HasAvx2() {
-#if defined(_MSC_VER)
-  static const bool yes = [] {
-    int r[4];
-    __cpuid(r, 0);
-    if (r[0] < 7) return false;
-    __cpuid(r, 1);
-    const bool fma = (r[2] & (1 << 12)) != 0, osxsave = (r[2] & (1 << 27)) != 0;
-    if (!fma || !osxsave || (_xgetbv(0) & 6) != 6) return false;
-    __cpuidex(r, 7, 0);
-    return (r[1] & (1 << 5)) != 0;
-  }();
-#else
-  static const bool yes = __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
-#endif
-  return yes;
-}
-
 SEA_AVX2 inline __m256 ExpNeg8(__m256 v) {
   v = _mm256_max_ps(v, _mm256_set1_ps(kExpMin));
   const __m256 n = _mm256_round_ps(_mm256_mul_ps(v, _mm256_set1_ps(kLog2e)), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
@@ -474,7 +456,7 @@ bool MatchSwoosh(const Graph& g, int log, Match* m) {
 
 void Swoosh(const float* x, float* y, size_t n, const SwooshParams& p) {
 #if defined(SEA_X64)
-  if (HasAvx2()) return SwooshAvx2(x, y, n, p);
+  if (CpuHasAvx2()) return SwooshAvx2(x, y, n, p);
 #endif
   SwooshPortable(x, y, n, p);
 }
@@ -482,7 +464,7 @@ void Swoosh(const float* x, float* y, size_t n, const SwooshParams& p) {
 float LogSumExp(const float* x, size_t n) {
   if (!n) return -std::numeric_limits<float>::infinity();
 #if defined(SEA_X64)
-  if (HasAvx2()) {
+  if (CpuHasAvx2()) {
     const float m = MaxAvx2(x, n);
     return m + std::log(SumExpAvx2(x, n, m));
   }
@@ -493,7 +475,7 @@ float LogSumExp(const float* x, size_t n) {
 
 size_t NextAbove(const float* x, size_t i, size_t n, float limit) {
 #if defined(SEA_X64)
-  if (HasAvx2()) return NextAboveAvx2(x, i, n, limit);
+  if (CpuHasAvx2()) return NextAboveAvx2(x, i, n, limit);
 #endif
   while (i < n && !(x[i] > limit)) ++i;
   return i;

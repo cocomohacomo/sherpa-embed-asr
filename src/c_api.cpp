@@ -508,6 +508,7 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
   count("head_restores", s.head_restores);
   count("input_repaired", s.input_repaired);
   count("vad_zero_padded", s.vad_zero_padded);
+  num("vad_skipped_sec", s.vad_skipped_sec, 3);
   fix("span_head_lost_sec", static_cast<double>(s.span_head_lost) / 16000.0, 3);
   fix("mix_cancelled_sec", static_cast<double>(s.mix_cancelled) / 16000.0, 3);
   count("session_audio_dropped", s.session_audio_dropped);

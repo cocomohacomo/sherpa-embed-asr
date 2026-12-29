@@ -1,6 +1,6 @@
 """Bench: multichannel files (docs/MULTICHANNEL_PLAN.md stage 4) — one
-microphone per speaker is transcribed per channel (speaker = channel), a
-stereo recording of one place is mixed as before."""
+microphone per speaker is transcribed per channel (speakers by voice, the
+channel without diarization), a stereo recording of one place is mixed as before."""
 
 from __future__ import annotations
 
@@ -67,11 +67,12 @@ def test_file_with_one_microphone_per_speaker(tmp_path: Path) -> None:
                                      text_options={"input_mode": "auto"})
     pipe.start_warmup().result(timeout=180)
     res = pipe.transcribe_file(path)
+    # by voice in both channels, channel 0 (the host's microphone) too
     speakers = {s.speaker for s in res.segments}
-    assert speakers == {"ch_0", "ch_1"}, speakers
-    assert any("話者ごとのマイク" in w for w in res.warnings), res.warnings
-    b = "".join(s.text for s in res.segments if s.speaker == "ch_1")
-    assert "看板" in b and "傘" in b, b
+    assert len(speakers) == 2 and not any(s.startswith("ch_") for s in speakers), speakers
+    assert any("話者ごとのマイク" in w and "声で判定" in w for w in res.warnings), res.warnings
+    by = {k: "".join(s.text for s in res.segments if s.speaker == k) for k in speakers}
+    assert any("看板" in b and "傘" in b and "気象" not in b for b in by.values()), by
     # a stereo recording of one place: mixed, speakers from diarization as before
     mono = _two_mics().mean(axis=1)
     path2 = tmp_path / "stereo.wav"

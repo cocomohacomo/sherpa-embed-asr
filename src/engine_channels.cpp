@@ -462,10 +462,12 @@ void Engine::GateFrames() {
       if (g.hist_db.size() >= 12000) { /* 2 minutes of history for the share check */
         g.hist_db.erase(g.hist_db.begin(), g.hist_db.begin() + 6000);
         g.hist_own.erase(g.hist_own.begin(), g.hist_own.begin() + 6000);
+        g.hist_open.erase(g.hist_open.begin(), g.hist_open.begin() + 6000);
         g.hist_from += 6000;
       }
       g.hist_db.push_back(db[k]);
       g.hist_own.push_back(own ? 1 : 0);
+      g.hist_open.push_back(target > 0.f || g.gain > 0.f ? 1 : 0);
       ++g.frames;
       auto& out = impl_->gated[k];
       const float* x = g.pending.data() + f * F;

@@ -56,6 +56,7 @@ struct EngineStats {
   int64_t session_audio_dropped = 0; /* session audio samples not kept (past what a saved session holds, ~35 h at 16 kHz) */
   int64_t span_head_lost = 0;
   int64_t mix_cancelled = 0;       /* input_mode=mix samples whose channels cancelled out (opposite phase) */      /* samples of an utterance's core trimmed off a final: the ring no longer held them (should stay 0) */
+  double vad_skipped_sec = 0.0;    /* input_mode=separate: muted audio of all channels the VAD was not run on */
   int64_t vad_zero_padded = 0;     /* VAD windows padded with zeros: audio trimmed before the VAD read it (should stay 0) */
   int64_t input_repaired = 0;      /* pushed chunks with NaN / Inf / samples beyond +-1, repaired */       /* dropped heads decoded alone (asr_head_gap_sec) */
   double correction_wall_sec = 0.0; /* worker wall, off the ASR path */
@@ -322,6 +323,7 @@ class Engine {
   std::unique_ptr<CorrectionRuntime> correction_;
   int64_t correction_id_ = 0;
   std::atomic<int64_t> stats_vad_zero_padded_{0};
+  std::atomic<int64_t> stats_vad_skipped_{0};
   std::atomic<int64_t> stats_span_head_lost_{0};
   std::atomic<int64_t> stats_mix_cancelled_{0};
   std::atomic<int64_t> stats_input_repaired_{0}; /* pushed chunks with NaN / Inf / beyond +-1 */
@@ -455,6 +457,7 @@ class Engine {
   void MaybeEarlyCommit(ChannelState& ch, int64_t end);
   /* Forced VAD cut at max_speech_sec (python _limit_vad_segment). */
   void LimitVadSegment(ChannelState& ch, bool detected);
+  void FeedVad(ChannelState& ch, const float* win);
   bool PushChannel(ChannelState& ch, const float* samples, int32_t num_samples);
   void FlushChannel(ChannelState& ch, double sr);
   bool SetupChannels(int32_t n_ch, bool xtc);

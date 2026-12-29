@@ -3,6 +3,7 @@ with input_mode=mix (today's path) and separate (one microphone per speaker)."""
 
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -270,11 +271,12 @@ class MultichannelTests(unittest.TestCase):
         self.assertTrue(any(t["kind"] == "closed" for t in turns))
 
     def test_channel_diarization_labels_by_voice(self) -> None:
-        """channel_diarization=1: the channels still split the overlap, the
-        speaker ids come from diarization (a microphone shared by two)."""
+        """With diarization the default is speakers by voice in every channel, the
+        host's own microphone (channel 0) too: the channels still split the
+        overlap. channel_diarization=0: the channel is the speaker."""
         x = np.stack([self.ch0, self.ch1], axis=1)
         events: list = []
-        eng = _engine(events, "input_mode=separate;channel_diarization=1", "configs/asr_diarization.json")
+        eng = _engine(events, "input_mode=separate", "configs/asr_diarization.json")
         try:
             for i in range(0, x.shape[0], 1600):
                 eng.push_pcm_channels(x[i: i + 1600])
@@ -283,8 +285,43 @@ class MultichannelTests(unittest.TestCase):
             eng.close()
         finals = _finals(events)
         self.assertTrue(finals)
+        off: list = []
+        eng = _engine(off, "input_mode=separate;channel_diarization=0", "configs/asr_diarization.json")
+        try:
+            eng.push_pcm_channels(x)
+            eng.flush()
+        finally:
+            eng.close()
+        self.assertEqual({e["speaker"] for e in _finals(off)}, {"ch_0", "ch_1"})
         self.assertTrue(all(e.get("speaker", "").startswith("spk_") for e in finals), [e.get("speaker") for e in finals])
         self.assertEqual({e["channel"] for e in finals}, {0, 1})
+
+    def test_vad_rests_on_a_muted_channel(self) -> None:
+        """While one side talks for long the other channel is muted and its VAD
+        rests; a voice after that is still found whole, at its time."""
+        rest = np.zeros(12 * 16000, np.float32)
+        ch0 = np.concatenate([self.ch0, rest, self.ch0])
+        ch1 = np.concatenate([np.zeros_like(self.ch0), rest, np.zeros_like(self.ch0)])
+        events: list = []
+        eng = _engine(events, "input_mode=separate")
+        try:
+            for i in range(0, ch0.size, 1600):
+                eng.push_pcm_channels(np.stack([ch0, ch1], axis=1)[i: i + 1600])
+            skipped = json.loads(eng._read_text(eng._lib.asr_engine_stats_json))["vad_skipped_sec"]
+            eng.flush()
+        finally:
+            eng.close()
+        self.assertGreater(skipped, 0.6 * ch1.size / 16000)  # channel 1 all along, channel 0 in the rest
+        shift = (self.ch0.size + rest.size) / 16000
+        first = [e for e in _finals(events) if e["t0"] < shift - 1]
+        again = [e for e in _finals(events) if e["t0"] >= shift - 1]
+        self.assertTrue(first)
+        # the same words (the gate's dither differs: a near-tie may flip), from the same start
+        from sherpa_embed_asr.cer import character_error_ops
+
+        said = ["".join(_plain(e["text"]) for e in part) for part in (first, again)]
+        self.assertLess(character_error_ops(*said).cer, 0.12, said)
+        self.assertAlmostEqual(first[0]["t0"] + shift, again[0]["t0"], delta=0.2)
 
     def test_fixed_channel_among_speakers_by_voice(self) -> None:
         """channel_fixed_speakers=1: the first channel (the host's microphone) keeps its channel as

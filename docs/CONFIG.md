@@ -64,7 +64,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 待ち行列の発話を先に認識し、確定用ワーカー 1 本が順序どおりに話者付けと出力をする（0 = 自動、コア数 − 1、最大 4）。
 `asr_pool_threads` はそのときの認識器の ORT スレッド数。既定 0 = 自動: 途中経過あり（`emit_partials`）ならコア数 / 2
 （4 コアで途中経過 77 ms = プール導入前と同等、e2e RTF 0.031）、途中経過なし（ファイル処理）ならコア数 / ワーカー数
-（e2e RTF 0.025）。いずれも 1〜`num_threads_asr`。1 以上を書くとその値（docs/REFACTOR_REPORT.md B1）。
+（既定、e2e RTF 0.025）。作るときの設定で決まるので、途中で `emit_partials=1` にするなら最初から 1 で作る。いずれも 1〜`num_threads_asr`。1 以上を書くとその値（docs/REFACTOR_REPORT.md B1）。
 
 ## 設定の一覧
 `—` はその言語に無い設定。真偽は `true` / `false`、`null` は無効（例: 短文フィルタ off）。
@@ -167,7 +167,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `storage.session_audio` | — | session_audio | `false` |
 | `storage.session_audio_max_hours` | — | session_audio_max_hours | `12.0` |
 | `polish_level` | polish_level | AsrConfig.polish_level | `off` |
-| `emit_partials` | emit_partials | emit_partials | `true` |
+| `emit_partials` | emit_partials | emit_partials | `false` |
 | `early_commit_sec` | early_commit_sec | early_commit_sec | `8.0` |
 | `early_commit_guard_sec` | early_commit_guard_sec | early_commit_guard_sec | `1.0` |
 | `early_commit_quiet_db` | early_commit_quiet_db | early_commit_quiet_db | `35.0` |
@@ -275,7 +275,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `input.channel_hold_sec` | — | channel_hold_sec | `0.15` |
 | `input.channel_min_share` | — | channel_min_share | `0.2` |
 | `input.channel_xtc` | — | channel_xtc | `true` |
-| `input.channel_diarization` | — | channel_diarization | `false` |
+| `input.channel_diarization` | — | channel_diarization | `true` |
 | `input.channel_fixed_speakers` | — | channel_fixed_speakers | `0` |
 | `input.auto_array` | — | input_auto_array | `true` |
 | `input.channel_speakers` | — | channel_speakers | `""` |

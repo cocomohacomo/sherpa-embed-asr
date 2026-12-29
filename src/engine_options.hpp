@@ -159,7 +159,7 @@ struct EngineOptionsNative {
   double channel_min_share{};  /* drop a final with less own voice than this */
   std::string channel_speakers{}; /* comma-separated speaker ids (default ch_0, ch_1, ...) */
   bool input_auto_array{true};    /* auto: two microphones of one device -> input_mode=array (AuxIVA) */
-  bool channel_diarization{};    /* separate: speakers by voice (diarization), not by channel */
+  bool channel_diarization{};    /* separate, diarization on: speakers by voice (0: the channel is the speaker) */
   /* ... but the first N channels keep their channel as the speaker: no voice work on them, and
    * their voices stay out of the others' speakers (channel 0 = the host's own microphone). May
    * change from the next stream on */

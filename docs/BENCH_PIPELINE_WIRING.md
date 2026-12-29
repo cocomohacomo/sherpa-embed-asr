@@ -23,7 +23,7 @@ Web / GUI / Console の途中表示 → 完了時 `job.run`。
 停止時 `flush` + `finalize_live_stats`（`emit_partials` をファイル用に復元）。
 
 ライブ中は `emit_partials=False`（キャプチャスレッドの RTF 悪化防止）。
-途中テキストはファイル経路のみ。ライブは final 区間のみ。
+途中テキストはどちらの経路も既定で出さない（ファイル `ASR_BENCH_FILE_PARTIALS=1`、ライブ `ASR_LIVE_PARTIALS=1`）。
 
 ### 共有状態
 

@@ -106,7 +106,7 @@ with Transcriber(diarization=True) as asr:
 | `num_speakers` | `0` | Expected number of speakers, if known |
 | `language` | `ja` | Language profile ([MULTILINGUAL.md](MULTILINGUAL.md)) |
 | `hotwords` | – | Terms to favour (people's names, jargon). Can be changed later with `set_hotwords()` |
-| `partials` | `True` | Interim text while streaming. `transcribe()` always turns it off |
+| `partials` | `False` | Interim text while streaming (costs CPU: the open utterance is decoded again and again). `transcribe()` always turns it off |
 | `config` | – | A `configs/*.json` path or a dict to use instead of the default |
 | `options` | – | Other settings as a dict. Config keys are converted to the right type (`"0"` → False). Any other key is passed to the engine as an option ([CONFIG.md](CONFIG.md)) |
 | `root` / `library` | auto | Install root / library path |
