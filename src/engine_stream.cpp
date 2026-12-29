@@ -338,21 +338,21 @@ bool Engine::PushPcm(const float* samples, int32_t num_samples) {
 /* One VAD window (ch.vad_fed is its start). input_mode=separate mutes a
  * channel while someone else speaks (GateFrames): only the gate's dither is
  * left. After kSettle such windows without speech the VAD is not run on
- * them; when the gate opens again it first gets the last kLead of them, so
- * its state and its segment starts (which reach back two windows and the
- * minimum speech) see the same audio as without the skip. The windows never
- * fed are added to the segment starts (ch.vad_skipped). */
+ * them; when the gate opens again it first gets the last kLead of them. Its
+ * segment starts reach back only two windows and the minimum speech, but its
+ * state depends on more: after 0.3 s or 1 s of them the leftovers of the other
+ * speaker gave more short finals than without the skip, after 3 s not. The
+ * windows never fed are added to the segment starts (ch.vad_skipped). */
 void Engine::FeedVad(ChannelState& ch, const float* win) {
-  constexpr int32_t kSettle = 32; /* 1 s */
-  const size_t lead = static_cast<size_t>(kVadWindow) *
-                      (4 + static_cast<size_t>(std::max(0.f, impl_->opt.vad_min_speech) * static_cast<float>(kSampleRate) / kVadWindow + 1.f));
+  constexpr int32_t kSettle = 32;                                 /* 1 s */
+  constexpr size_t kLead = 96 * static_cast<size_t>(kVadWindow); /* 3 s */
   const bool muted = ch.index >= 0 && ch.gate.Muted(ch.vad_fed, ch.vad_fed + kVadWindow);
   ch.vad_muted = muted ? std::min(ch.vad_muted + 1, kSettle + 1) : 0;
   if (ch.vad_muted > kSettle && !ch.speech_started && SherpaOnnxVoiceActivityDetectorDetected(ch.vad) == 0 &&
       SherpaOnnxVoiceActivityDetectorEmpty(ch.vad)) {
     ch.vad_held.insert(ch.vad_held.end(), win, win + kVadWindow);
-    if (ch.vad_held.size() >= 2 * lead) { /* dropped in blocks, not one move per window */
-      const size_t drop = ch.vad_held.size() - lead;
+    if (ch.vad_held.size() >= 2 * kLead) { /* dropped in blocks, not one move per window */
+      const size_t drop = ch.vad_held.size() - kLead;
       ch.vad_held.erase(ch.vad_held.begin(), ch.vad_held.begin() + static_cast<std::ptrdiff_t>(drop));
       ch.vad_skipped += static_cast<int64_t>(drop);
       stats_vad_skipped_ += static_cast<int64_t>(drop);
