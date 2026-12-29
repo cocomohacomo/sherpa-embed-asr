@@ -553,7 +553,7 @@ public sealed class AsrEngine : IDisposable
 
     /// <summary>Change the partial cadence at run time ("emit_partials=0;partial_interval_sec=0.3").
     /// Only emit_partials / partial_interval_sec / partial_clock / partial_max_duty /
-    /// partial_growth may change, between streams (after a flush or reset) input_mode, and channel_xtc from the next stream;
+    /// partial_growth may change, between streams (after a flush or reset) input_mode, and channel_xtc and channel_fixed_speakers from the next stream;
     /// any other key throws and nothing changes.</summary>
     public void SetOptions(string options)
     {

@@ -179,7 +179,13 @@ int32_t Engine::RenameSpeaker(const char* speaker_id, const char* display_name) 
     /* a channel speaker (spoken, or a channel of this stream not yet heard) */
     bool channel = impl_->channel_speakers.Has(speaker_id);
     for (const auto& c : impl_->channels)
-      if (c->index >= 0 && c->speaker == speaker_id) channel = true;
+      if (c->index >= 0 && c->speaker == speaker_id) {
+        if (c->fixed_speaker && SpeakersByVoice()) {
+          SetLastError("a channel of channel_fixed_speakers has no name here: the host names it", ASR_ERR_UNSUPPORTED);
+          return -1;
+        }
+        channel = true;
+      }
     if (channel) {
       const auto segs = impl_->channel_speakers.Rename(speaker_id, display_name ? display_name : "");
       if (segs.empty()) return 0;

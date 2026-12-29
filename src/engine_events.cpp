@@ -68,7 +68,12 @@ bool Engine::SpeakersByVoice() const {
   return (impl_->opt.channel_diarization || impl_->by_voice) && diarizer_;
 }
 
-bool Engine::ChannelSpeakerJob() const { return job_.channel >= 0 && !SpeakersByVoice(); }
+bool Engine::ChannelSpeakerJob() const {
+  if (job_.channel < 0) return false;
+  if (!SpeakersByVoice()) return true;
+  return job_.channel < static_cast<int32_t>(impl_->channels.size()) &&
+         impl_->Ch(static_cast<size_t>(job_.channel)).fixed_speaker;
+}
 
 int32_t Engine::EmitRelabel(const std::vector<RelabelSegment>& segs, bool final_batch) {
   return EmitRelabel(segs, final_batch ? "final" : "live");

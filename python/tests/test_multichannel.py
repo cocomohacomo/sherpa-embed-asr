@@ -286,6 +286,37 @@ class MultichannelTests(unittest.TestCase):
         self.assertTrue(all(e.get("speaker", "").startswith("spk_") for e in finals), [e.get("speaker") for e in finals])
         self.assertEqual({e["channel"] for e in finals}, {0, 1})
 
+    def test_fixed_channel_among_speakers_by_voice(self) -> None:
+        """channel_fixed_speakers=1: the first channel (the host's microphone) keeps its channel as
+        the speaker, the others are labelled by voice; it can change for the next stream."""
+        x = np.stack([self.ch0, self.ch1], axis=1)
+        events: list = []
+        eng = _engine(events, "input_mode=separate;channel_diarization=1", "configs/asr_diarization.json")
+
+        def speakers() -> dict[int, set]:
+            events.clear()
+            for i in range(0, x.shape[0], 1600):
+                eng.push_pcm_channels(x[i: i + 1600])
+            eng.flush()
+            got: dict[int, set] = {}
+            for e in _finals(events):
+                got.setdefault(e["channel"], set()).add(e["speaker"])
+            return got
+
+        try:
+            self.assertEqual(eng._lib.asr_engine_set_options(eng._handle, b"channel_fixed_speakers=1"), 0)
+            fixed = speakers()
+            self.assertEqual(fixed[0], {"ch_0"})
+            self.assertTrue(all(s.startswith("spk_") for s in fixed[1]), fixed)
+            listed = {s["id"] for s in eng.speakers()}
+            self.assertTrue(listed and all(s.startswith("spk_") for s in listed), listed)
+            self.assertFalse([e for e in events if e["type"] == "speaker_relabel" and "ch_0" in str(e)])
+            self.assertEqual(eng._lib.asr_engine_set_options(eng._handle, b"channel_fixed_speakers=0"), 0)
+            by_voice = speakers()
+            self.assertTrue(all(s.startswith("spk_") for s in by_voice[0] | by_voice[1]), by_voice)
+        finally:
+            eng.close()
+
     def test_default_speaker_ids_and_count_change(self) -> None:
         x = np.stack([self.ch0, self.ch1], axis=1)
         events: list = []

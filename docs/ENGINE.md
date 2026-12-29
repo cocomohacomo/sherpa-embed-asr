@@ -26,7 +26,7 @@
   既定と違うものは `engine_ready` イベントの `native_ignored` に出す。
 - イベントは Python エンジンと同じ形（final / partial / speaker / turn / overlap / speaker_relabel）。
   C++ が区間ごとに出す振り直しは 1 つの `speaker_relabel` にまとめ、確定の `overlap_ranges` も埋める。
-- C ABI に追加: `asr_engine_set_options`（変えられるのは途中経過の設定、ストリームの間の `input_mode`、次のストリームから効く `channel_xtc` だけ。ベンチはライブ録音で
+- C ABI に追加: `asr_engine_set_options`（変えられるのは途中経過の設定、ストリームの間の `input_mode`、次のストリームから効く `channel_xtc`・`channel_fixed_speakers` だけ。ベンチはライブ録音で
   途中経過を止め、ファイルで戻す）、`asr_engine_stats_json`（ASR・話者分離・句読点の処理時間）。
 - Windows: native では、ベンチ起動時の `sherpa_onnx` wheel の onnxruntime の先読み（`dll_guard`）をしない。
   `sherpa_embed_asr.dll` が同じフォルダの sherpa-onnx / onnxruntime を読む（同名 DLL は先に読んだ方が勝つため）。

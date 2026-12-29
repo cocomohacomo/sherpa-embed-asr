@@ -446,6 +446,8 @@ ASR_API int asr_engine_reset(AsrEngine* engine);
  *  on the thread that pushes. After separate the speakers stay the channels'
  *  until asr_engine_reset_diarization. channel_xtc=0 | 1 may change too and takes
  *  effect from the next stream (off when the caller already removed the echo).
+ *  channel_fixed_speakers=N likewise: with channel_diarization=1 the first N
+ *  channels keep their channel as the speaker (no voice work on them).
  *  Any other key: -1, nothing changes, last_error says which. 0 on success. */
 ASR_API int asr_engine_set_options(AsrEngine* engine, const char* options);
 
