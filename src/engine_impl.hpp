@@ -223,6 +223,7 @@ struct ChannelState : StreamState {
    * and speaker id; -1 = the single-channel path (no channel speaker) */
   int32_t index = -1;
   std::string speaker;
+  bool fixed_speaker = false; /* the speaker is the channel even with channel_diarization */
   ChannelGate gate;
   ChannelState() = default;
   ChannelState(const ChannelState&) = delete;

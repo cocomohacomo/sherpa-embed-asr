@@ -173,7 +173,8 @@ void Engine::KeepFinal(const FinalDraft& f, const AsrEvent& ev) {
     for (size_t i = 0; i < plain.size(); ++i) seg.chars.push_back({plain[i], job_.offset + f.char_times[i]});
   }
   transcript_.AddFinal(std::move(seg));
-  if (ChannelSpeakerJob() && !f.in.speaker.empty()) impl_->channel_speakers.AddFinal(f.in.speaker, t0, t1);
+  /* a fixed channel among speakers by voice is not in the list: the list is the voices' */
+  if (ChannelSpeakerJob() && !SpeakersByVoice() && !f.in.speaker.empty()) impl_->channel_speakers.AddFinal(f.in.speaker, t0, t1);
 }
 
 /* off the ASR path: 正文化, the n-gram and the re-decode run on the text worker */

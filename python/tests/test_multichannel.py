@@ -286,6 +286,37 @@ class MultichannelTests(unittest.TestCase):
         self.assertTrue(all(e.get("speaker", "").startswith("spk_") for e in finals), [e.get("speaker") for e in finals])
         self.assertEqual({e["channel"] for e in finals}, {0, 1})
 
+    def test_fixed_channel_among_speakers_by_voice(self) -> None:
+        """channel_fixed_speakers=1: the first channel (the host's microphone) keeps its channel as
+        the speaker, the others are labelled by voice; it can change for the next stream."""
+        x = np.stack([self.ch0, self.ch1], axis=1)
+        events: list = []
+        eng = _engine(events, "input_mode=separate;channel_diarization=1", "configs/asr_diarization.json")
+
+        def speakers() -> dict[int, set]:
+            events.clear()
+            for i in range(0, x.shape[0], 1600):
+                eng.push_pcm_channels(x[i: i + 1600])
+            eng.flush()
+            got: dict[int, set] = {}
+            for e in _finals(events):
+                got.setdefault(e["channel"], set()).add(e["speaker"])
+            return got
+
+        try:
+            self.assertEqual(eng._lib.asr_engine_set_options(eng._handle, b"channel_fixed_speakers=1"), 0)
+            fixed = speakers()
+            self.assertEqual(fixed[0], {"ch_0"})
+            self.assertTrue(all(s.startswith("spk_") for s in fixed[1]), fixed)
+            listed = {s["id"] for s in eng.speakers()}
+            self.assertTrue(listed and all(s.startswith("spk_") for s in listed), listed)
+            self.assertFalse([e for e in events if e["type"] == "speaker_relabel" and "ch_0" in str(e)])
+            self.assertEqual(eng._lib.asr_engine_set_options(eng._handle, b"channel_fixed_speakers=0"), 0)
+            by_voice = speakers()
+            self.assertTrue(all(s.startswith("spk_") for s in by_voice[0] | by_voice[1]), by_voice)
+        finally:
+            eng.close()
+
     def test_default_speaker_ids_and_count_change(self) -> None:
         x = np.stack([self.ch0, self.ch1], axis=1)
         events: list = []
@@ -351,6 +382,35 @@ class MultichannelTests(unittest.TestCase):
         try:
             self.assertEqual([(e["channel"], e["text"]) for e in stream(eng, fresh)],
                              [(e["channel"], e["text"]) for e in got])
+        finally:
+            eng.close()
+
+    def test_channel_xtc_changes_between_streams(self) -> None:
+        """The host removed the echo itself: crosstalk cancellation goes off for the next stream."""
+        x = np.stack([self.ch0 + 0.3 * self.ch1, self.ch1 + 0.3 * self.ch0], axis=1)
+
+        def stream(eng, events: list) -> list[tuple]:
+            events.clear()
+            for i in range(0, x.shape[0], 1600):
+                eng.push_pcm_channels(x[i: i + 1600])
+            eng.flush()
+            return [(e["channel"], e["text"], e["t0"], e["t1"]) for e in _finals(events)]
+
+        want: dict[int, list] = {}
+        for xtc in (0, 1):
+            events: list = []
+            eng = _engine(events, f"input_mode=separate;channel_xtc={xtc}")
+            try:
+                want[xtc] = stream(eng, events)
+            finally:
+                eng.close()
+        self.assertNotEqual(want[0], want[1])
+        events = []
+        eng = _engine(events, "input_mode=separate")
+        try:
+            for xtc in (0, 1):
+                self.assertEqual(eng._lib.asr_engine_set_options(eng._handle, b"channel_xtc=%d" % xtc), 0)
+                self.assertEqual(stream(eng, events), want[xtc])
         finally:
             eng.close()
 

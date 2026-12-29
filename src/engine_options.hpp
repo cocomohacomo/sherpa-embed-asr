@@ -160,6 +160,10 @@ struct EngineOptionsNative {
   std::string channel_speakers{}; /* comma-separated speaker ids (default ch_0, ch_1, ...) */
   bool input_auto_array{true};    /* auto: two microphones of one device -> input_mode=array (AuxIVA) */
   bool channel_diarization{};    /* separate: speakers by voice (diarization), not by channel */
+  /* ... but the first N channels keep their channel as the speaker: no voice work on them, and
+   * their voices stay out of the others' speakers (channel 0 = the host's own microphone). May
+   * change from the next stream on */
+  int32_t channel_fixed_speakers{};
   bool channel_xtc{};            /* cross-talk cancellation before the gate (crosstalk.hpp) */
   /* "ngram" (the only scorer, docs/LIGHT_CORRECTION.md). "llm" / "lfm" (the
    * retired in-process LLM) run the n-gram with a correction_llm_retired warning */

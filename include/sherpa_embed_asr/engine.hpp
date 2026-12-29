@@ -159,7 +159,8 @@ class Engine {
     return std::unique_lock<std::recursive_mutex>(work_mu_);
   }
   bool Reset();
-  /* asr_engine_set_options: the partial cadence; input_mode between streams. */
+  /* asr_engine_set_options: the partial cadence; input_mode between streams;
+   * channel_xtc and channel_fixed_speakers from the next stream. */
   bool SetRuntimeOptions(const char* options);
   /** ASR_OK when input_mode may become @p mode now, else why not. */
   int32_t InputModeError(const std::string& mode) const;
@@ -296,7 +297,8 @@ class Engine {
     double lost_head_sec = 0.0; /* FinalJob::lost_head_sec, carried onto the final */
   };
   JobContext job_;
-  /* the job's speaker is its channel (separate mode without channel_diarization) */
+  /* the job's speaker is its channel (separate mode without channel_diarization, or
+   * a channel of channel_fixed_speakers) */
   bool ChannelSpeakerJob() const;
   void OpenStream(int32_t first_samples);
   /* t0_unix / t1_unix from the event's stream times, then the event's

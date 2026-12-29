@@ -191,6 +191,7 @@ bool Engine::SetupChannels(int32_t n_ch, [[maybe_unused]] bool xtc) {
     c.speaker = k < static_cast<int32_t>(names.size()) && !names[static_cast<size_t>(k)].empty()
                     ? names[static_cast<size_t>(k)]
                     : "ch_" + std::to_string(k);
+    c.fixed_speaker = false;
     c.gate.Clear();
   }
   impl_->gated.assign(static_cast<size_t>(n_ch), {});
@@ -351,6 +352,9 @@ bool Engine::PushChannelsAs(int mode, const float* const* channels, int32_t n_ch
       return false;
     }
     if (!SetupChannels(n_ch, mode == 1 && impl_->opt.channel_xtc)) return false;
+    if (mode == 1)
+      for (int32_t k = 0; k < std::min(n_ch, impl_->opt.channel_fixed_speakers); ++k)
+        impl_->Ch(static_cast<size_t>(k)).fixed_speaker = true;
     if (mode == 2) {
       impl_->iva.Init();
       impl_->iva_out.assign(2, {});
