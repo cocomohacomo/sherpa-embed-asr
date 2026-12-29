@@ -649,6 +649,11 @@ static void TestSeparatorsChunkInvariant() {
   plain.Init(2);
   plain.SetPortable(true);
   const auto f = run(fast, 1600), p = run(plain, 1600);
+  double worst = 0.0;
+  for (size_t c = 0; c < 2; ++c)
+    for (size_t i = 0; i < f[c].size() && i < p[c].size(); ++i)
+      worst = std::max(worst, std::fabs(static_cast<double>(f[c][i]) - p[c][i]));
+  if (f != p) std::fprintf(stderr, "crosstalk: AVX2 and portable differ by up to %g\n", worst);
   CHECK(f == p);
   double before = 0.0, after = 0.0; /* it did adapt: the last leak is weaker */
   for (int i = n - 8000; i < n; ++i) {
