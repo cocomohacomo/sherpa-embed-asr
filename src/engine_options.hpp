@@ -68,6 +68,7 @@ struct EngineOptionsNative {
    * 0 = off (docs/COVERAGE.md) */
   double vad_rescue_db{-45.0};
   double vad_rescue_sec{0.3};
+  double vad_rescue_threshold{0.1}; /* gaps with sound: the VAD again at this threshold; 0 = off */
   double vad_rescue_snr_db{12.0}; /* ... and this much over the room's noise floor */
   /* JSONL of every segmentation and drop decision (docs/COVERAGE.md):
    * VAD segments, finalization jobs and why they were cut, decodes and what

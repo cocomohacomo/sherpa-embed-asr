@@ -56,7 +56,8 @@ FinalContext& CurrentFinal() {
 
 std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
                            std::vector<float>* char_times, std::vector<AsrToken>* tokens, bool partial,
-                           std::string* lang, bool cut_start, const std::vector<float>* before) {
+                           std::string* lang, bool cut_start, const std::vector<float>* before,
+                           bool faint) {
   if (lang) lang->clear();
   tl_partial_decode = partial;
   if (!before && audio == CurrentFinal().audio && n == CurrentFinal().n) before = CurrentFinal().before;
@@ -79,7 +80,7 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
   /* two speakers in one final: the decoder follows one voice and drops the
    * other's phrase; each speaker's piece is decoded on its own (COVERAGE.md) */
   const double split_sec = impl_->opt.asr_speaker_split_sec;
-  if (!partial && !tl_speaker_piece && split_sec > 0.0 && diarizer_ && diarizer_->SegmentationLoaded() &&
+  if (!partial && !faint && !tl_speaker_piece && split_sec > 0.0 && diarizer_ && diarizer_->SegmentationLoaded() &&
       n >= static_cast<int32_t>(2 * split_sec * kSampleRate)) {
     /* heard with the voice before the final as context: a final's own few
      * seconds rarely show the change (the segmentation model needs context) */
@@ -131,6 +132,13 @@ std::string Engine::RunAsr(const float* audio, int32_t n, double* wall_sec,
       if (impl_->langs[i].lang == chosen) last_lang_idx_ = static_cast<int>(i);
     if (lang) *lang = chosen;
     if (!chosen.empty()) return text; /* another language: its own text, no Japanese guards */
+  }
+  if (faint && (static_cast<size_t>(ShortTextLength(text)) < kFaintMinChars || mean_lp < kFaintMinLogprob)) {
+    if (Auditing())
+      Audit("drop", "\"why\":\"faint\",\"logprob\":" + FormatFixed(mean_lp, 3) + ",\"text\":" + JsonQuote(text));
+    if (char_times) char_times->clear();
+    if (tokens) tokens->clear();
+    return {};
   }
   if (!partial) RestoreDroppedHead(audio, n, first, 0, &text, char_times, tokens, wall_sec);
   /* Deletion guard (docs/CER_TARGET.md): the decoder can drop a whole

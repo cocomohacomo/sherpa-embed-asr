@@ -31,6 +31,7 @@ namespace sherpa_embed_asr {
 struct PreDecode {
   std::shared_ptr<const std::vector<float>> audio;
   bool cut_start = false; /* the audio starts at a commit cut (in speech) */
+  bool faint = false;     /* FinalJob::faint */
   std::shared_ptr<const std::vector<float>> before; /* audio just before (asr_speaker_split_sec) */
   DecodedUtterance whole;
   std::exception_ptr error;
@@ -53,6 +54,7 @@ struct FinalJob {
   /* starts right at an early / sentence commit cut, without pre-roll: the
    * decoder drops a first phrase that starts at once (asr_cut_lead_sec) */
   bool cut_start = false;
+  bool faint = false; /* found by the second look (Engine::FaintVoice): only clear text counts */
   double time_offset = 0.0; /* session time of the stream's sample 0 */
   int32_t channel = -1;
   double lost_head_sec = 0.0; /* the utterance's start the ring no longer held */      /* input_mode=separate: the channel (speaker); -1 = single */

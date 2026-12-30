@@ -260,8 +260,23 @@ FinalContext& CurrentFinal();
 /* RMS of the loudest 20 ms frame (is there sound at all) */
 double LoudestFrameRms(const float* audio, int32_t n);
 
+/* seconds without a VAD segment before the gap is looked at (Engine::RescueGap) */
+inline constexpr double kFaintScanSec = 8.0;
+inline constexpr double kFaintMinSec = 1.5; /* shorter ones are the end of the utterance before, or noise */
+/* What the recognizer makes of music and noise alone is one or two characters
+ * or a set phrase it is not sure of (mean log-probability -0.86 and lower);
+ * speech read through the music is longer and surer (docs/BGM.md). */
+inline constexpr size_t kFaintMinChars = 5;
+inline constexpr double kFaintMinLogprob = -0.7;
+inline constexpr double kFaintPieceSec = 7.0; /* a voice still open there is decoded in pieces */
+
 struct Engine::Impl {
   Impl() { channels.push_back(std::make_unique<ChannelState>()); }
+  ~Impl() {
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+    if (faint_vad) SherpaOnnxDestroyVoiceActivityDetector(faint_vad);
+#endif
+  }
   std::vector<std::unique_ptr<ChannelState>> channels;
   /* what Init gave channel 0, for the channels input_mode=separate adds */
   bool separate = false;            /* channels set up by the first PushChannels */
@@ -297,6 +312,7 @@ struct Engine::Impl {
   std::string vad_model_native; /* NativeModelPath(vad_path): vad_config points into it */
   SherpaOnnxVadModelConfig vad_config{};
   float vad_buffer_sec = 30.f;
+  const SherpaOnnxVoiceActivityDetector* faint_vad = nullptr; /* Engine::FaintVoice, on first use */
 #endif
   /** A channel's VAD (new), ring and conditioner as Init configured them. */
   bool InitChannel(ChannelState& c);

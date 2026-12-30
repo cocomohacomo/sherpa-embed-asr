@@ -296,6 +296,7 @@ class Engine {
     double offset = 0.0;  /* time_offset_ of its stream: stream time -> session time */
     int32_t channel = -1; /* input_mode=separate: its channel; -1 = single-channel path */
     double lost_head_sec = 0.0; /* FinalJob::lost_head_sec, carried onto the final */
+    bool faint = false; /* FinalJob::faint */
   };
   JobContext job_;
   /* the job's speaker is its channel (separate mode without channel_diarization, or
@@ -387,10 +388,11 @@ class Engine {
    * pause — no forced sentence-end mark (python _finalize_span cut_end). */
   void FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end, int64_t pad_start,
                     int64_t pad_end, const std::vector<float>* fallback,
-                    bool cut_end = false, const char* why = "vad");
+                    bool cut_end = false, const char* why = "vad", bool faint = false);
   /* Coverage (docs/COVERAGE.md): audio between the last job and ``upto`` with
    * sound the VAD did not take becomes jobs of its own (vad_rescue_db). */
-  void RescueGap(ChannelState& ch, int64_t upto);
+  void RescueGap(ChannelState& ch, int64_t upto, bool open);
+  std::vector<std::pair<int64_t, int64_t>> FaintVoice(ChannelState& ch, int64_t g0, int64_t g1, bool* talking);
   void FinalizeAudio(const std::vector<float>& audio, double audio_t0,
                      double speech_t0, double speech_t1, bool cut_end = false,
                      PreDecode* pre = nullptr, bool cut_start = false,
@@ -430,7 +432,7 @@ class Engine {
   std::string RunAsr(const float* audio, int32_t n, double* wall_sec,
                      std::vector<float>* char_times = nullptr,
                      std::vector<AsrToken>* tokens = nullptr, bool partial = false, std::string* lang = nullptr,
-                     bool cut_start = false, const std::vector<float>* before = nullptr);
+                     bool cut_start = false, const std::vector<float>* before = nullptr, bool faint = false);
   /* One decode with lead_sec / tail_sec of zeros around the audio;
    * *max_gap = longest stretch without a token (s, from the audio start);
    * *first_token = time of the first token in the audio (s). */

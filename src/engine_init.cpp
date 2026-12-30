@@ -204,13 +204,14 @@ void Engine::InitWorkers() {
       [this](PreDecode& p) {
         p.whole.text = RunAsr(p.audio->data(), static_cast<int32_t>(p.audio->size()), &p.whole.wall, &p.whole.times,
                               WantTokens() ? &p.whole.tokens : nullptr, false, &p.whole.lang, p.cut_start,
-                              p.before.get());
+                              p.before.get(), p.faint);
       },
       [this](FinalJob& job) {
         auto lock = WorkLock();
         job_.offset = job.time_offset;
         job_.channel = job.channel;
         job_.lost_head_sec = job.lost_head_sec;
+        job_.faint = job.faint;
         FinalizeAudio(*job.audio, job.audio_t0, job.speech_t0, job.speech_t1, job.cut_end, job.pre.get(),
                       job.cut_start, job.before.get());
       });

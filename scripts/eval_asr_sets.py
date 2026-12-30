@@ -6,7 +6,9 @@
 
 ``make`` strings single utterances into meetings: broadcast speech and read speech
 (fetch_eval_ds_server.py) with gaps of 0-1.5 s (--gap) at 0 to -18 dB, acted speech (JVNV), and copies of
-each in babble and in pink noise. ``run`` decodes them with asr_events_jsonl as fast as it goes
+each in babble and in pink noise; with --music (a directory of 16 kHz mono wav files) also under
+music 5 dB below and 5 dB above the speech's mean level, and the music alone (``nospeech``: every
+character is a false one; docs/BGM.md). ``run`` decodes them with asr_events_jsonl as fast as it goes
 (finals only) and prints substitutions / insertions / deletions per 100 characters of the human
 reference. The audio is fetched at run time and never stored in the repository.
 """
@@ -61,6 +63,7 @@ def make(a: argparse.Namespace) -> int:
         rows = json.loads(text) if text.lstrip().startswith("[") else [json.loads(x) for x in text.splitlines()]
         sources[name] = [(Path(man).parent / r["wav"], r["text"]) for r in rows if r.get("ok", True)]
     babble = np.concatenate([read(p) for p, _ in next(iter(sources.values()))[:60]])
+    music = [x / np.sqrt(np.mean(x ** 2)) for x in map(read, sorted(a.music.glob("*.wav")))] if a.music else []
     for name, rows in sources.items():
         rows = [rows[i] for i in rng.permutation(len(rows))]
         for f, at in enumerate(range(0, len(rows), a.per_file)):
@@ -80,6 +83,11 @@ def make(a: argparse.Namespace) -> int:
             talk = sum(np.roll(babble, k * j)[np.arange(x.size) % babble.size] for j in range(1, 7))
             write(a.out / f"{name}-babble" / f"{name}{f:02d}.wav", x + talk * level * 10 ** (-12 / 20) / np.sqrt(np.mean(talk ** 2)), turns)
             write(a.out / f"{name}-noise" / f"{name}{f:02d}.wav", x + pink(x.size, rng) * level * 10 ** (-8 / 20), turns)
+            for snr in (5, -5) if music else ():
+                m = np.resize(music[f % len(music)], x.size) * level * 10 ** (-snr / 20)
+                write(a.out / f"{name}-music{snr:+d}" / f"{name}{f:02d}.wav", x + m, turns)
+    for f, m in enumerate(music):
+        write(a.out / "nospeech" / f"music{f:02d}.wav", m[: 90 * SR] * 0.06, [])
     return 0
 
 
@@ -123,6 +131,9 @@ def run(a: argparse.Namespace) -> int:
     for s in sorted({k[0] for k in acc}, key=lambda x: (x == "ALL", x)):
         for v, _ in variants:
             n, su, i, d, sec, wall = acc[(s, v)]
+            if not n:
+                print(f"{s:18s} {v:14s} {int(i)} false characters in {sec:.0f} s")
+                continue
             print(f"{s:18s} {v:14s} {int(n):6d} {100 * (su + i + d) / n:6.2f}% {100 * su / n:6.2f} {100 * i / n:6.2f} {100 * d / n:6.2f}"
                   + (f"   {sec:.0f} s, wall/audio {wall / sec:.3f} with {a.jobs} jobs" if s == "ALL" else ""))
     if a.report:
@@ -139,6 +150,7 @@ def main() -> int:
     m.add_argument("--per-file", type=int, default=25)
     m.add_argument("--gap", type=float, nargs=2, default=(0.0, 1.5), metavar=("MIN", "MAX"),
                    help="silence between utterances (s); 0.05 0.3 = one voice after the other without a pause the VAD ends on")
+    m.add_argument("--music", type=Path, help="directory of 16 kHz mono music (wav): the music conditions")
     r = sub.add_parser("run")
     r.add_argument("--in", dest="inp", type=Path, required=True)
     r.add_argument("--variants", default="new=")

@@ -57,9 +57,9 @@ const float* RepairSamples(const float* samples, int32_t n, std::vector<float>* 
 }
 
 void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end, int64_t pad_start,
-                          int64_t pad_end, const std::vector<float>* fallback, bool cut_end, const char* why) {
+                          int64_t pad_end, const std::vector<float>* fallback, bool cut_end, const char* why, bool faint) {
   const double sr = kSampleRate;
-  RescueGap(ch, pad_start);
+  RescueGap(ch, pad_start, false);
   if (Auditing()) {
     /* audio between the last job and this one that has sound: in no final */
     const int64_t g0 = std::max(ch.covered, ch.ring.Start()), g1 = std::min(pad_start, ch.ring.End());
@@ -135,6 +135,7 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
     job_.offset = time_offset_;
     job_.channel = ch.index;
     job_.lost_head_sec = lost_head;
+    job_.faint = faint;
     FinalizeAudio(audio, pad_start / sr, core_start / sr, speech_t1, cut_end, nullptr, cut_start, before.get());
     return;
   }
@@ -145,6 +146,7 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
   job.speech_t0 = core_start / sr;
   job.speech_t1 = speech_t1;
   job.lost_head_sec = lost_head;
+  job.faint = faint;
   job.cut_end = cut_end;
   job.cut_start = cut_start;
   job.before = std::move(before);
@@ -154,7 +156,44 @@ void Engine::FinalizeSpan(ChannelState& ch, int64_t core_start, int64_t core_end
   queue_.Submit(std::move(job), impl_->opt.segment_decode || !diarizer_);
 }
 
-void Engine::RescueGap(ChannelState& ch, int64_t upto) {
+/* Voice the VAD did not take in [g0, g1): the same model asked again at a
+ * lower threshold. Under music or loud noise the first pass (its threshold is
+ * set for clean segment edges) leaves whole utterances out that the
+ * recognizer can read. Only called on gaps with sound, so ordinary input does
+ * not pay for it. *talking: the last one has not ended at g1. */
+std::vector<std::pair<int64_t, int64_t>> Engine::FaintVoice([[maybe_unused]] ChannelState& ch,
+                                                            [[maybe_unused]] int64_t g0, [[maybe_unused]] int64_t g1,
+                                                            [[maybe_unused]] bool* talking) {
+  std::vector<std::pair<int64_t, int64_t>> out;
+#if SHERPA_EMBED_ASR_HAS_SHERPA
+  if (!impl_->faint_vad) { /* on first use: most sessions never need it */
+    SherpaOnnxVadModelConfig c = impl_->vad_config;
+    c.silero_vad.threshold = static_cast<float>(impl_->opt.vad_rescue_threshold);
+    impl_->faint_vad = SherpaOnnxCreateVoiceActivityDetector(&c, impl_->vad_buffer_sec);
+    if (!impl_->faint_vad) return out;
+  }
+  const SherpaOnnxVoiceActivityDetector* vad = impl_->faint_vad;
+  SherpaOnnxVoiceActivityDetectorReset(vad);
+  /* a second of what came before: the model starts without a state */
+  const int64_t from = std::max(ch.ring.Start(), g0 - kSampleRate);
+  const std::vector<float> x = ch.ring.Slice(from, g1);
+  /* window by window: the detector decides once per call */
+  for (size_t i = 0; i + static_cast<size_t>(kVadWindow) <= x.size(); i += static_cast<size_t>(kVadWindow))
+    SherpaOnnxVoiceActivityDetectorAcceptWaveform(vad, x.data() + i, kVadWindow);
+  *talking = SherpaOnnxVoiceActivityDetectorDetected(vad) != 0;
+  SherpaOnnxVoiceActivityDetectorFlush(vad);
+  while (!SherpaOnnxVoiceActivityDetectorEmpty(vad)) {
+    const SherpaOnnxSpeechSegment* seg = SherpaOnnxVoiceActivityDetectorFront(vad);
+    const int64_t a = std::max(g0, from + seg->start), b = std::min(g1, from + seg->start + seg->n);
+    SherpaOnnxDestroySpeechSegment(seg);
+    SherpaOnnxVoiceActivityDetectorPop(vad);
+    if (b > a) out.emplace_back(a, b);
+  }
+#endif
+  return out;
+}
+
+void Engine::RescueGap(ChannelState& ch, int64_t upto, bool open) {
   const double db = impl_->opt.vad_rescue_db;
   /* one microphone per speaker: the gate decides, others' voices leak in */
   if (db >= 0.0 || ch.rescuing || ch.index >= 0) return;
@@ -164,48 +203,110 @@ void Engine::RescueGap(ChannelState& ch, int64_t upto) {
   if (g1 - g0 < min_len) return;
   const std::vector<float> gap = ch.ring.Slice(g0, g1);
   const int32_t fr = static_cast<int32_t>(0.02 * sr);
+  auto frame_rms = [fr](const std::vector<float>& x) {
+    std::vector<double> r;
+    r.reserve(x.size() / static_cast<size_t>(fr));
+    for (size_t i = 0; i + static_cast<size_t>(fr) <= x.size(); i += static_cast<size_t>(fr)) {
+      double e = 0.0;
+      for (int32_t k = 0; k < fr; ++k) e += static_cast<double>(x[i + k]) * x[i + k];
+      r.push_back(std::sqrt(e / fr));
+    }
+    return r;
+  };
   /* loud enough in itself and against the room: the noise floor is the 20th
    * percentile of 20 ms frames over the last 10 s (a noisy room is not speech) */
   double floor = 0.0;
   {
     const int64_t h0 = std::max(ch.ring.Start(), g1 - static_cast<int64_t>(10.0 * sr));
-    const std::vector<float> hist = ch.ring.Slice(h0, g1);
-    std::vector<double> fr_rms;
-    for (size_t i = 0; i + static_cast<size_t>(fr) <= hist.size(); i += static_cast<size_t>(fr)) {
-      double e = 0.0;
-      for (int32_t k = 0; k < fr; ++k) e += static_cast<double>(hist[i + k]) * hist[i + k];
-      fr_rms.push_back(std::sqrt(e / fr));
-    }
+    std::vector<double> fr_rms = frame_rms(ch.ring.Slice(h0, g1));
     if (!fr_rms.empty()) {
       std::nth_element(fr_rms.begin(), fr_rms.begin() + static_cast<std::ptrdiff_t>(fr_rms.size() / 5), fr_rms.end());
       floor = fr_rms[fr_rms.size() / 5];
     }
   }
-  const double thr = std::max(std::pow(10.0, db / 20.0), floor * std::pow(10.0, impl_->opt.vad_rescue_snr_db / 20.0));
-  const int32_t nf = static_cast<int32_t>(gap.size()) / fr;
+  const double sound = std::pow(10.0, db / 20.0);
+  const double thr = std::max(sound, floor * std::pow(10.0, impl_->opt.vad_rescue_snr_db / 20.0));
+  const std::vector<double> rms = frame_rms(gap);
+  const int32_t nf = static_cast<int32_t>(rms.size());
   const int32_t bridge = 10; /* 0.2 s of quiet inside a run */
-  const int64_t pad = static_cast<int64_t>(0.2 * sr);
+  struct Run {
+    int64_t first, second;
+    int64_t loud; /* samples of it well over the floor: heard without the second look */
+    bool operator<(const Run& o) const { return first < o.first; }
+  };
+  std::vector<Run> runs;
   for (int32_t f = 0; f < nf;) {
-    auto loud = [&](int32_t k) {
-      double e = 0.0;
-      for (int32_t i = 0; i < fr; ++i) e += static_cast<double>(gap[k * fr + i]) * gap[k * fr + i];
-      return std::sqrt(e / fr) >= thr;
-    };
-    if (!loud(f)) { ++f; continue; }
+    if (rms[static_cast<size_t>(f)] < thr) { ++f; continue; }
     int32_t a = f, b = f + 1, quiet = 0;
     for (int32_t g = f + 1; g < nf; ++g) {
-      if (loud(g)) { b = g + 1; quiet = 0; }
+      if (rms[static_cast<size_t>(g)] >= thr) { b = g + 1; quiet = 0; }
       else if (++quiet > bridge) break;
     }
     f = b + 1;
     const int64_t ca = g0 + static_cast<int64_t>(a) * fr, cb = g0 + static_cast<int64_t>(b) * fr;
-    if (cb - ca < min_len) continue;
-    struct Rescuing { /* off again also when the decode throws */
-      bool& on;
-      explicit Rescuing(bool& flag) : on(flag) { on = true; }
-      ~Rescuing() { on = false; }
-    } rescuing(ch.rescuing);
-    FinalizeSpan(ch, ca, cb, std::max(g0, ca - pad), std::min(g1, cb + pad), nullptr, false, "rescue");
+    if (cb - ca >= min_len) runs.push_back({ca, cb, cb - ca});
+  }
+  bool talking = false;
+  const int64_t loud = std::count_if(rms.begin(), rms.end(), [&](double r) { return r >= sound; });
+  if (impl_->opt.vad_rescue_threshold > 0.0 && loud * fr >= std::max<int64_t>(min_len, (g1 - g0) / 4)) {
+    for (const auto& v : FaintVoice(ch, g0, g1, &talking))
+      if (v.second - v.first >= std::max(min_len, static_cast<int64_t>(kFaintMinSec * sr)))
+        runs.push_back({v.first, v.second, 0});
+    std::sort(runs.begin(), runs.end());
+    size_t k = 0; /* overlapping ones: one span */
+    for (size_t i = 1; i < runs.size(); ++i) {
+      if (runs[i].first <= runs[k].second) {
+        runs[k].second = std::max(runs[k].second, runs[i].second);
+        runs[k].loud += runs[i].loud;
+      } else {
+        runs[++k] = runs[i];
+      }
+    }
+    if (!runs.empty()) runs.erase(runs.begin() + static_cast<std::ptrdiff_t>(k) + 1, runs.end());
+  }
+  int64_t next = g1; /* open: where the next look starts */
+  bool cut = false;
+  if (open) {
+    next = g1 - static_cast<int64_t>(0.5 * sr); /* a start the VAD is not sure of yet */
+    if (!runs.empty() && (talking || runs.back().second > next)) {
+      auto& last = runs.back(); /* may still go on: left for the next look ... */
+      if (g1 - last.first < static_cast<int64_t>(kFaintPieceSec * sr)) {
+        next = std::min(next, std::max(g0, last.first - static_cast<int64_t>(0.2 * sr)));
+        runs.pop_back();
+      } else {
+        /* ... but music can hold it open for good: a piece now, cut where the
+         * last seconds are quietest (0.2 s) */
+        const int32_t w = 10, hi = nf - 25, lo = std::max(0, nf - 150);
+        double best = 1e30;
+        int32_t at = hi;
+        for (int32_t f = lo; f + w <= hi; ++f) {
+          double e = 0.0;
+          for (int32_t k = 0; k < w; ++k) e += rms[static_cast<size_t>(f + k)] * rms[static_cast<size_t>(f + k)];
+          if (e < best) { best = e; at = f + w / 2; }
+        }
+        next = g0 + static_cast<int64_t>(at) * fr;
+        last.second = next;
+        cut = true;
+      }
+    }
+  }
+  const int64_t pad = static_cast<int64_t>(0.2 * sr);
+  struct Rescuing { /* off again also when the decode throws */
+    bool& on;
+    explicit Rescuing(bool& flag) : on(flag) { on = true; }
+    ~Rescuing() { on = false; }
+  } rescuing(ch.rescuing);
+  for (size_t i = 0; i < runs.size(); ++i) {
+    const int64_t from = runs[i].first, to = runs[i].second;
+    const bool faint = runs[i].loud * 2 < to - from;
+    const bool last_cut = cut && i + 1 == runs.size();
+    FinalizeSpan(ch, from, to, std::max(std::max(g0, ch.covered), from - pad),
+                 last_cut ? to : std::min(open ? next : g1, to + pad), nullptr, last_cut,
+                 faint ? "faint" : "rescue", faint);
+  }
+  if (open) {
+    ch.covered = std::max(ch.covered, next);
+    if (!runs.empty()) ch.committed = std::max(ch.committed, next); /* no later final reads it again */
   }
 }
 
@@ -454,6 +555,10 @@ bool Engine::PushChannel(ChannelState& ch, const float* samples, int32_t num_sam
     const int64_t keep = std::max<int64_t>(10 * kVadWindow,
                                            static_cast<int64_t>((impl_->opt.speech_pad_sec + 0.5) * sr));
     ch.buffer_start = std::max(ch.buffer_start, end - keep);
+    /* long without a segment: look now, not when the next one comes (the
+     * ring forgets, and a live host waits for the text) */
+    if (impl_->opt.vad_rescue_threshold > 0.0 && end - ch.covered >= static_cast<int64_t>(kFaintScanSec * sr))
+      RescueGap(ch, end, true);
   } else {
     MaybeEarlyCommit(ch, end);
     MaybeTurnCommit(ch, end);
@@ -622,7 +727,7 @@ void Engine::FlushChannel(ChannelState& ch, double sr) {
   }
 #endif
   const int64_t end = ch.ring.End();
-  if (!ch.speech_started) RescueGap(ch, end); /* sound after the last job, never taken by the VAD */
+  if (!ch.speech_started) RescueGap(ch, end, false); /* sound after the last job, never taken by the VAD */
   if (ch.speech_started && end > ch.buffer_start) {
     const int64_t pad = static_cast<int64_t>(impl_->opt.speech_pad_sec * sr);
     const int64_t start = ch.buffer_start;

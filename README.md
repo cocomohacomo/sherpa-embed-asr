@@ -35,6 +35,7 @@ Realtime **Japanese** ASR **embedded library**: Silero VAD + sherpa-onnx Zipform
 - **同音異義語の選択と動的マスク推定**: 確定文に [原価/喧嘩/other] を示し、選択を証拠に会議全体を再推定。C++ テキストコアの Python ラッパー ([docs/HOMOPHONE.md](docs/HOMOPHONE.md))
 - **後処理の最適化**: 句読点の前後の処理（記号・字幕の括弧・語の途中の読点）、小数点・慣用表現の数字 ([docs/POSTPROCESS.md](docs/POSTPROCESS.md))
 - **リファクタ R2〜R5・ASR プール**: e2e RTF −28%（DER / CER 同一）、改善・悪化の判定 ([docs/REFACTOR_REPORT.md](docs/REFACTOR_REPORT.md))、文脈補正の方式検討 ([docs/CONTEXT_CORRECTION.md](docs/CONTEXT_CORRECTION.md))
+- **BGM の下の音声**: VAD が見逃した区間を低い閾値でもう一度調べて文字にする ([docs/BGM.md](docs/BGM.md))
 - **ASR 経路の計画**: Zipformer 既定。デノイズ前処理と SenseVoice 換装は評価で除外、cpCER・声紋登録・ホットワード反映・確定ワーカー複数化 ([docs/ASR_PATH_PLAN.md](docs/ASR_PATH_PLAN.md))
 
 ## Quick start

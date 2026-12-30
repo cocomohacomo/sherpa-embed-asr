@@ -122,6 +122,7 @@
     {"key": "vad_rescue_db", "json": ["vad.rescue_db"], "native": "vad_rescue_db", "default": -45.0, "python": false, "cxx": "vad_rescue_db", "cxx_type": "double"},
     {"key": "vad_rescue_sec", "json": ["vad.rescue_sec"], "native": "vad_rescue_sec", "default": 0.3, "python": false, "cxx": "vad_rescue_sec", "cxx_type": "double"},
     {"key": "vad_rescue_snr_db", "json": ["vad.rescue_snr_db"], "native": "vad_rescue_snr_db", "default": 12.0, "python": false, "cxx": "vad_rescue_snr_db", "cxx_type": "double"},
+    {"key": "vad_rescue_threshold", "json": ["vad.rescue_threshold"], "native": "vad_rescue_threshold", "default": 0.1, "python": false, "cxx": "vad_rescue_threshold", "cxx_type": "double"},
     {"key": "audit_log", "json": ["audit_log"], "native": "audit_log", "default": "", "python": false, "cxx": "audit_log", "cxx_type": "string"},
     {"key": "asr_cut_lead_sec", "json": ["asr_cut_lead_sec"], "native": "asr_cut_lead_sec", "default": 1.0, "python": false, "cxx": "asr_cut_lead_sec", "cxx_type": "double"},
     {"key": "language", "json": ["language"], "native": "language", "default": "ja", "python": false, "cxx": "language", "cxx_type": "string"},

@@ -127,6 +127,22 @@ void Engine::FinalizeAudio(const std::vector<float>& audio, double audio_t0, dou
                                       ? impl_->Ch(static_cast<size_t>(job_.channel)).speaker
                                       : std::string();
   const int32_t n = static_cast<int32_t>(audio.size());
+  PreDecode heard;
+  if (job_.faint) { /* text first: music must not reach the speakers */
+    if (!pre) {
+      Decoded& w = heard.whole;
+      w.text = RunAsr(audio.data(), n, &w.wall, &w.times, WantTokens() ? &w.tokens : nullptr, false, &w.lang,
+                      cut_start, before, true);
+      heard.done = true;
+      pre = &heard;
+    }
+    const Decoded& w = pre->Wait();
+    if (TrimAscii(w.text).empty()) {
+      stats_.audio_sec_total += static_cast<double>(n) / sr;
+      stats_.wall_sec_total += w.wall;
+      return;
+    }
+  }
   int32_t c0 = std::min(n, std::max(0, static_cast<int32_t>(std::lround((speech_t0 - audio_t0) * sr))));
   int32_t c1 = std::min(n, std::max(c0, static_cast<int32_t>(std::lround((speech_t1 - audio_t0) * sr))));
   if (c1 <= c0) {

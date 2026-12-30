@@ -192,6 +192,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `vad.rescue_db` | — | vad_rescue_db | `-45.0` |
 | `vad.rescue_sec` | — | vad_rescue_sec | `0.3` |
 | `vad.rescue_snr_db` | — | vad_rescue_snr_db | `12.0` |
+| `vad.rescue_threshold` | — | vad_rescue_threshold | `0.1` |
 | `audit_log` | — | audit_log | `""` |
 | `asr_cut_lead_sec` | — | asr_cut_lead_sec | `1.0` |
 | `language` | — | language | `ja` |

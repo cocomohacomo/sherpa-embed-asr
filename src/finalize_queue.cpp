@@ -73,6 +73,7 @@ void FinalizeQueue::Submit(FinalJob job, bool predecode) {
     pre = std::make_shared<PreDecode>();
     pre->audio = job.audio;
     pre->cut_start = job.cut_start;
+    pre->faint = job.faint;
     pre->before = job.before;
   }
   const int64_t samples = job.audio ? static_cast<int64_t>(job.audio->size()) : 0;

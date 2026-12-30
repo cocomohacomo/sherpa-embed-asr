@@ -1,6 +1,6 @@
 name: asr-eval
 # CER of the C++ engine on Japanese speech fetched at run time (never stored in the repository):
-# broadcast (ReazonSpeech test), read (JSUT), acted (JVNV), clean, in babble and in noise.
+# broadcast (ReazonSpeech test), read (JSUT), acted (JVNV), clean, in babble, in noise and under music.
 # docs/ASR_SEARCH.md
 on:
   workflow_dispatch:
@@ -60,7 +60,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/eval/asr
-          key: asr-eval-${{ matrix.source }}-${{ inputs.seed || '1' }}-${{ inputs.gap || '0 1.5' }}-${{ hashFiles('scripts/eval_asr_sets.py') }}
+          key: asr-eval-${{ matrix.source }}-${{ inputs.seed || '1' }}-${{ inputs.gap || '0 1.5' }}-${{ hashFiles('scripts/eval_asr_sets.py', '.github/workflows/asr-eval.yml') }}
 
       - name: Fetch the speech
         if: steps.speech.outputs.cache-hit != 'true'
@@ -72,7 +72,23 @@ jobs:
             read) python scripts/fetch_eval_ds_server.py --dataset japanese-asr/ja_asr.jsut_basic5000 --n 200 --seed "$SEED" --out $D; M=$D/manifest.jsonl ;;
             acted) python scripts/fetch_jvnv_manifest.py --per-speaker 50 --seed "$SEED" --out $D; M=$D/manifest.json ;;
           esac
-          python scripts/eval_asr_sets.py make --out .cache/eval/asr --gap $GAP --source "${{ matrix.source }}=$M"
+          # openly licensed example recordings of librosa (github.com/librosa/data)
+          mkdir -p .cache/eval/music
+          i=0
+          while read -r f; do
+            i=$((i + 1))
+            curl -fsSL --retry 3 -o /tmp/m.ogg "https://raw.githubusercontent.com/librosa/data/main/audio/$f.ogg"
+            ffmpeg -nostdin -v error -y -i /tmp/m.ogg -ac 1 -ar 16000 -c:a pcm_s16le -bitexact ".cache/eval/music/$i.wav"
+          done <<'EOF'
+          147793__setuniman__sweet-waltz-0i-22mi
+          442789__lena-orsa__happy-music-pistachio-ice-cream-ragtime
+          Hungarian_Dance_number_5_-_Allegro_in_F_sharp_minor_(string_orchestra)
+          Kevin_MacLeod_-_P_I_Tchaikovsky_Dance_of_the_Sugar_Plum_Fairy
+          Kevin_MacLeod_-_Vibe_Ace
+          admiralbob77_-_Choice_-_Drum-bass
+          Karissa_Hobbs_-_Lets_Go_Fishin
+          EOF
+          python scripts/eval_asr_sets.py make --out .cache/eval/asr --music .cache/eval/music --gap $GAP --source "${{ matrix.source }}=$M"
 
       - name: CER
         run: python scripts/eval_asr_sets.py run --in .cache/eval/asr --variants "$VARIANTS" --jobs 3 --report asr_eval.json
