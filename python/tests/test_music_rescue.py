@@ -10,10 +10,10 @@ import wave
 from pathlib import Path
 
 import numpy as np
+from native_build import binary, has_sherpa
 
 from sherpa_embed_asr.cer import character_error_ops, normalize_for_cer
 from sherpa_embed_asr.install_root import asr_model_dir
-        from native_build import binary, has_sherpa
 
 REPO = Path(__file__).resolve().parents[2]
 SR = 16000
