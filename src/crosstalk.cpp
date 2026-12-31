@@ -292,7 +292,7 @@ void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
       }
     }
     if (!own_flag_[j] && explained_[j]) { /* nothing of channel j's own speaker in it */
-      r = 0;
+      size_t r = 0;
       for (size_t k = 0; k < C; ++k) {
         if (k == j) continue;
         if (own_flag_[k]) {
