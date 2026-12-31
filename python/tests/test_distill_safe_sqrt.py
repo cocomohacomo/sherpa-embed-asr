@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 torch = pytest.importorskip("torch")
+pytest.importorskip("torch.fx")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "distill"))
 from common import safe_sqrt  # noqa: E402
 
@@ -16,8 +17,17 @@ class OnnxSqrt(torch.nn.Module):  # the name onnx2torch gives the node
         return torch.sqrt(x)
 
 
+def traced():
+    """A graph with the node kept as a module, as onnx2torch makes it."""
+    root = torch.nn.Module()
+    root.sqrt = OnnxSqrt()
+    g = torch.fx.Graph()
+    g.output(g.call_module("sqrt", (g.placeholder("x"),)))
+    return torch.fx.GraphModule(root, g)
+
+
 def grad_of_std(guard: bool):
-    pool = torch.nn.Sequential(OnnxSqrt())
+    pool = traced()
     if guard:
         assert safe_sqrt(pool) == 1
     x = torch.ones(1, 2, 50)

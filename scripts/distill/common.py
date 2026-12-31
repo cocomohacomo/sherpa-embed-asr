@@ -96,24 +96,46 @@ def load_torch(onnx_path: str | Path):
     return convert(_infer(onnx.load(str(onnx_path))))
 
 
-def safe_sqrt(module, eps: float = 1e-10) -> int:
-    """Training only: every Sqrt of a converted model takes max(x, eps).
+def safe_sqrt(gm, eps: float = 1e-10) -> int:
+    """Training only: every Sqrt of a converted model takes max(x, eps), and what
+    leads to it runs in fp32 also under fp16 autocast.
 
     CAM++ pools with sqrt(variance). A channel that does not vary over a piece
     has variance 0 (gradient 1/0 = inf) or a rounding error below 0 (NaN), and
-    one such value in a batch makes the whole step unusable. The graph that is
-    exported is the original one (``write_back`` copies weights only). Returns
-    the number of nodes changed."""
+    one such value in a batch makes the whole step unusable; fp16 (smallest
+    step 6e-8, largest value 65504) makes both far more likely. The graph that
+    is exported is the original one (``write_back`` copies weights only).
+    Returns the number of nodes changed."""
     import types
 
     import torch
 
-    n = 0
-    for m in module.modules():
-        if type(m).__name__ == "OnnxSqrt":
-            m.forward = types.MethodType(lambda _self, x: torch.sqrt(torch.clamp(x, min=eps)), m)
-            n += 1
-    return n
+    mods = dict(gm.named_modules())
+
+    def kind(n):
+        return type(mods[n.target]).__name__ if n.op == "call_module" else n.op
+
+    arithmetic = ("ReduceMean", "OnnxReduce", "BinaryMath", "OnnxPow", "OnnxSqrt", "Mul", "Div", "Sub", "Pow")
+    n_sqrt, sources = 0, set()
+    for n in gm.graph.nodes:
+        if kind(n) != "OnnxSqrt":
+            continue
+        mods[n.target].forward = types.MethodType(lambda _self, x: torch.sqrt(torch.clamp(x, min=eps)), mods[n.target])
+        n_sqrt += 1
+        todo = list(n.all_input_nodes)
+        while todo:  # back through the variance to the layer that made the features
+            i = todo.pop()
+            if any(k in kind(i) for k in arithmetic):
+                todo += i.all_input_nodes
+            elif i.op == "call_module" and type(mods[i.target]).__name__ not in ("OnnxShape", "OnnxCast", "OnnxConstant"):
+                sources.add(i)
+    for i in sources:
+        with gm.graph.inserting_after(i):
+            up = gm.graph.call_method("float", (i,))
+        i.replace_all_uses_with(up, delete_user_cb=lambda u, up=up: u is not up)
+    if sources:
+        gm.recompile()
+    return n_sqrt
 
 
 def freeze_shapes(gm, x):
