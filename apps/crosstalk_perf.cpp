@@ -69,7 +69,7 @@ int main(int argc, char** argv) {
   const std::string mode = argv[1];
   const int channels = std::atoi(argv[2]);
   if ((mode != "one_active" && mode != "all_active") || channels < 2 || channels > 64 ||
-      (mode == "all_active" && channels > 16)) {
+      (mode == "all_active" && channels > 64)) {
     std::fprintf(stderr, "unsupported benchmark scenario\n");
     return 2;
   }
