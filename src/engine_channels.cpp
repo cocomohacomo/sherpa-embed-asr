@@ -399,10 +399,16 @@ bool Engine::PushChannelsAs(int mode, const float* const* channels, int32_t n_ch
       SetLastError("PushChannels: the stream started with push_pcm; reset or flush first", ASR_ERR_BUSY);
       return false;
     }
-    if (!SetupChannels(n_ch, mode == 1 && impl_->opt.channel_xtc)) return false;
-    if (mode == 1)
-      for (int32_t k = 0; k < std::min(n_ch, impl_->opt.channel_fixed_speakers); ++k)
-        impl_->Ch(static_cast<size_t>(k)).fixed_speaker = true;
+    /* StatsSnapshot takes WorkLock with try_to_lock before reading
+     * channels[0].conditioner. Serialize the vector growth with that read;
+     * the long-running per-channel push below remains outside this lock. */
+    {
+      auto channels_lock = WorkLock();
+      if (!SetupChannels(n_ch, mode == 1 && impl_->opt.channel_xtc)) return false;
+      if (mode == 1)
+        for (int32_t k = 0; k < std::min(n_ch, impl_->opt.channel_fixed_speakers); ++k)
+          impl_->Ch(static_cast<size_t>(k)).fixed_speaker = true;
+    }
     if (mode == 2) {
       impl_->iva.Init();
       impl_->iva_out.assign(2, {});
