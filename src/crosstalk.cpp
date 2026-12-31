@@ -145,7 +145,7 @@ void CrosstalkCanceller::Init(int32_t channels, int32_t taps, float mu, float ma
   Clear();
 }
 
-void CrosstalkCanceller::Clear() {
+void CrosstalkCanceller::Clear(bool preserve_filters) {
   const size_t C = static_cast<size_t>(std::max(0, C_));
   in_buf_.assign(C, std::vector<float>(kN, 0.f));
   pending_.assign(C, {});
@@ -155,8 +155,10 @@ void CrosstalkCanceller::Clear() {
   him_.assign(C * T * B, 0.f);
   hist_pos_ = 0;
   const size_t R = C > 0 ? C - 1 : 0;
-  wre_.assign(C * R * T * B, 0.f);
-  wim_.assign(C * R * T * B, 0.f);
+  if (!preserve_filters) {
+    wre_.assign(C * R * T * B, 0.f);
+    wim_.assign(C * R * T * B, 0.f);
+  }
   pow_.assign(C * B, 0.f);
   step_.assign(B, 0.f);
   ere_.assign(B, 0.f);
@@ -191,11 +193,9 @@ void CrosstalkCanceller::Flush(std::vector<std::vector<float>>* out) {
     const size_t keep = before[static_cast<size_t>(c)] + static_cast<size_t>(std::max(0, owed));
     if (o.size() > keep) o.resize(keep);
   }
-  /* the filters stay (same microphones in the next stream); the signal state restarts */
-  const auto wr = wre_, wi = wim_;
-  Clear();
-  wre_ = wr;
-  wim_ = wi;
+  /* Keep adaptive filters in place while resetting only signal state.
+   * Copying W here doubled its potentially large C*(C-1)*taps*bins footprint. */
+  Clear(true);
 }
 
 void CrosstalkCanceller::Drain(std::vector<std::vector<float>>* out) {
