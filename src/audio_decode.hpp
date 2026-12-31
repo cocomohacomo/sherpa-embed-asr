@@ -3,8 +3,8 @@
  * @brief Audio files to float samples (asr_audio_decode_file / _memory). Internal.
  *
  * WAV / W64 / RF64 / AIFF (dr_wav), FLAC (dr_flac), MP3 (dr_mp3), Ogg Vorbis
- * Whole-file PCM is capped at 1 GiB of interleaved float32 samples; use AudioFileReader
- * for longer recordings so decoded PCM is streamed instead of retained whole.
+ * Whole-file PCM is capped at 1 GiB of interleaved float32 samples; use the
+ * asr_audio_reader_* API for longer recordings so decoded PCM is streamed.
  * (stb_vorbis), CAF linear PCM (here); M4A / MP4 / AAC / WMA through Windows
  * Media Foundation (files only, Windows only). The kind comes from the bytes,
  * not the file name. No LGPL / GPL code (third_party/audio_decoders/README.md).
