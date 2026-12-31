@@ -145,6 +145,9 @@ bool StatsSafeAfterFailedInit(const fs::path& dir) {
   start.store(true, std::memory_order_release);
   for (int i = 0; i < 2000; ++i) ok = read_stats() && ok;
   setter.join();
+  char final_json[8192] = {};
+  const int final_n = asr_engine_stats_json(engine, final_json, sizeof(final_json));
+  ok = ok && final_n >= 0 && std::strstr(final_json, "\"diarization_active\":1");
   asr_engine_destroy(engine);
   return ok;
 }
