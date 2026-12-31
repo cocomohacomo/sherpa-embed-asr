@@ -265,24 +265,31 @@ void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
   for (size_t j = 0; j < C; ++j) {
     std::copy_n(&hre_[(j * T + static_cast<size_t>(hist_pos_)) * B], B, er);
     std::copy_n(&him_[(j * T + static_cast<size_t>(hist_pos_)) * B], B, ei);
-    size_t r = 0;
-    for (size_t k = 0; k < C; ++k) {
-      if (k == j) continue;
-      for (size_t l = 0; l < T; ++l) {
-        const size_t tap = (static_cast<size_t>(hist_pos_) + T - l) % T;
-        const float* xr = &hre_[(k * T + tap) * B];
-        const float* xi = &him_[(k * T + tap) * B];
-        const float* wr = &wre_[(((j * (C - 1)) + r) * T + l) * B];
-        const float* wi = &wim_[(((j * (C - 1)) + r) * T + l) * B];
+    /* A quiet target is copied straight through below. Do not calculate
+     * the C-1 adaptive filters only to throw their result away: for a
+     * microphone-per-speaker array this is the dominant O(C^2 * taps * bins)
+     * part of Frame(). Keeping the input spectrum in er/ei is bit-identical
+     * to the previous post-loop copy. */
+    if (!quiet_[j]) {
+      size_t r = 0;
+      for (size_t k = 0; k < C; ++k) {
+        if (k == j) continue;
+        for (size_t l = 0; l < T; ++l) {
+          const size_t tap = (static_cast<size_t>(hist_pos_) + T - l) % T;
+          const float* xr = &hre_[(k * T + tap) * B];
+          const float* xi = &him_[(k * T + tap) * B];
+          const float* wr = &wre_[(((j * (C - 1)) + r) * T + l) * B];
+          const float* wi = &wim_[(((j * (C - 1)) + r) * T + l) * B];
 #if defined(SEA_X64)
-        if (avx2) {
-          SubFilteredAvx2(wr, wi, xr, xi, er, ei, B);
-          continue;
-        }
+          if (avx2) {
+            SubFilteredAvx2(wr, wi, xr, xi, er, ei, B);
+            continue;
+          }
 #endif
-        SubFilteredPortable(wr, wi, xr, xi, er, ei, B);
+          SubFilteredPortable(wr, wi, xr, xi, er, ei, B);
+        }
+        ++r;
       }
-      ++r;
     }
     if (!own_flag_[j] && explained_[j]) { /* nothing of channel j's own speaker in it */
       r = 0;
