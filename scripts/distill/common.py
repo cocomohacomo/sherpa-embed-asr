@@ -96,6 +96,26 @@ def load_torch(onnx_path: str | Path):
     return convert(_infer(onnx.load(str(onnx_path))))
 
 
+def safe_sqrt(module, eps: float = 1e-10) -> int:
+    """Training only: every Sqrt of a converted model takes max(x, eps).
+
+    CAM++ pools with sqrt(variance). A channel that does not vary over a piece
+    has variance 0 (gradient 1/0 = inf) or a rounding error below 0 (NaN), and
+    one such value in a batch makes the whole step unusable. The graph that is
+    exported is the original one (``write_back`` copies weights only). Returns
+    the number of nodes changed."""
+    import types
+
+    import torch
+
+    n = 0
+    for m in module.modules():
+        if type(m).__name__ == "OnnxSqrt":
+            m.forward = types.MethodType(lambda _self, x: torch.sqrt(torch.clamp(x, min=eps)), m)
+            n += 1
+    return n
+
+
 def module_key(node_name: str) -> str:
     """onnx2torch names a node's module by its name without the leading '/'
     and with '.' replaced by '/'."""
