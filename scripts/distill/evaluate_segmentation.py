@@ -64,7 +64,9 @@ def window(rng, spk: dict, clips: dict) -> tuple[np.ndarray, np.ndarray, np.ndar
 
     def put(who: int, a: np.ndarray, at: int, brief: bool) -> None:
         a = a[: max(0, WIN - at)]
-        on = voiced(a) if len(a) else np.zeros(0, bool)
+        if len(a) < 400:
+            return
+        on = voiced(a)
         x[at: at + len(a)] += gain[names[who]] * a
         act[who, at: at + len(a)] |= on
         if brief:

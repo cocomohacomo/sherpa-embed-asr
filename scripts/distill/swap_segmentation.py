@@ -40,13 +40,14 @@ def main() -> int:
         probe.graph.output.append(onnx.helper.make_empty_tensor_value_info(filt))
         s = ort.InferenceSession(probe.SerializeToString(), providers=["CPUExecutionProvider"])
         have[filt] = s.run([filt], {s.get_inputs()[0].name: np.zeros((1, 1, 16000), np.float32)})[0]
-    for x, y in (("classifier.bias", "ortshared_1_1_7_0_token_109"),):
-        have.setdefault(y, have[x])
+    have.setdefault("ortshared_1_1_7_0_token_109", have["classifier.bias"])
     n = 0
     for t in base.graph.initializer:
         if not t.dims or t.data_type != onnx.TensorProto.FLOAT:
             continue
         new = have.get(t.name)
+        if new is None and t.name.startswith("ortshared_"):
+            continue  # a constant of the graph (epsilon, slope), not a weight
         if new is None or list(new.shape) != list(t.dims):
             raise SystemExit(f"no weights for {t.name} {list(t.dims)}")
         t.CopyFrom(nh.from_array(new.astype(np.float32), t.name))
