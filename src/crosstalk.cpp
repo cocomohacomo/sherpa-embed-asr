@@ -166,6 +166,7 @@ void CrosstalkCanceller::Clear(bool preserve_filters) {
   db_.assign(C, 0.f);
   own_flag_.assign(C, 0);
   explained_.assign(C, 0);
+  quiet_.assign(C, 0);
   own_.Init(C_, kEnv, 16000 / kHop);
   hops_ = 0;
   skip_ = kN - kHop;
@@ -225,7 +226,7 @@ void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
     for (int32_t i = kN - kHop; i < kN; ++i) e += static_cast<double>(buf[static_cast<size_t>(i)]) * buf[static_cast<size_t>(i)];
     db_[c] = static_cast<float>(10.0 * std::log10(e / kHop + 1e-12));
   }
-  own_.Update(db_.data(), delta_, own_flag_.data(), explained_.data());
+  own_.Update(db_.data(), delta_, own_flag_.data(), explained_.data(), quiet_.data());
   /* analysis */
   hist_pos_ = (hist_pos_ + 1) % taps_;
   for (size_t c = 0; c < C; ++c) {
@@ -307,6 +308,13 @@ void CrosstalkCanceller::Frame(std::vector<std::vector<float>>* out) {
         }
         ++r;
       }
+    }
+    /* nothing of the others arrives in a quiet channel, so there is nothing to
+     * take out: what an earlier overlap left in the filter would put their
+     * voices in (it learns nothing here and cannot forget it) */
+    if (quiet_[j]) {
+      std::copy_n(&hre_[(j * T + static_cast<size_t>(hist_pos_)) * B], B, er);
+      std::copy_n(&him_[(j * T + static_cast<size_t>(hist_pos_)) * B], B, ei);
     }
     /* synthesis: real spectrum back to the time domain, overlap-add */
     for (size_t b = 0; b < B; ++b) spec_[b] = {er[b], ei[b]};

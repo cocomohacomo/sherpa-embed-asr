@@ -24,7 +24,8 @@ void OwnVoiceDetector::Init(int32_t channels, int32_t env_frames, int32_t frames
   leak_pos_.assign(C, std::vector<size_t>(C, 0));
 }
 
-void OwnVoiceDetector::Update(const float* raw_db, float margin_db, uint8_t* own, uint8_t* explained) {
+void OwnVoiceDetector::Update(const float* raw_db, float margin_db, uint8_t* own, uint8_t* explained,
+                              uint8_t* quiet) {
   const size_t C = static_cast<size_t>(C_);
   const size_t floor_len = static_cast<size_t>(fps_) * 10;
   /* the noise floor from the raw levels; the decisions on the levels above it
@@ -84,7 +85,9 @@ void OwnVoiceDetector::Update(const float* raw_db, float margin_db, uint8_t* own
     /* nothing of the others heard above k's noise (a far or unused
      * microphone): a filter learned there turns noise into a gain, and the
      * others' voices came out of it louder than they went in */
-    if (explained) explained[k] = db[k] <= expect + 3.f && recent_max_[k] > floor_[k] ? 1 : 0;
+    const bool heard = recent_max_[k] > floor_[k];
+    if (explained) explained[k] = db[k] <= expect + 3.f && heard ? 1 : 0;
+    if (quiet) quiet[k] = heard ? 0 : 1;
   }
   ++frames_;
 }

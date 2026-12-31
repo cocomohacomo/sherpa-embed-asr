@@ -67,7 +67,7 @@ class CrosstalkCanceller {
   /* per hop: each reference's power over the taps (NLMS step), the error */
   std::vector<float> pow_, step_, ere_, eim_, db_;
   bool portable_ = false;
-  std::vector<uint8_t> own_flag_, explained_;
+  std::vector<uint8_t> own_flag_, explained_, quiet_;
   OwnVoiceDetector own_; /* adaptation guard on the raw levels per hop */
   int64_t hops_ = 0;
   int32_t skip_ = 0; /* warm-up output samples still to drop */

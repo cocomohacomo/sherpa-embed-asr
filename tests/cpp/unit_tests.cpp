@@ -1714,6 +1714,47 @@ static void TestCrosstalkUnusedMicrophone() {
   CHECK(worst <= 2 * before);
 }
 
+/* Two headsets with no cross-talk, the voices overlapping at the turns: the
+ * filter learns a little of the other voice there, and while its own speaker
+ * was silent the channel gave the other's words out of nothing. */
+static void TestCrosstalkSilentAfterOverlap() {
+  using sherpa_embed_asr::CrosstalkCanceller;
+  CrosstalkCanceller x;
+  x.Init(2);
+  const int turn = 16000 * 3, over = 6400, turns = 8, n = turn * turns + over;
+  std::vector<std::vector<float>> in(2, std::vector<float>(static_cast<size_t>(n), 0.f)), out(2);
+  uint32_t r = 7;
+  for (int t = 0; t < turns; ++t) {
+    double low = 0.0;
+    for (int i = 0; i < turn + over; ++i) { /* syllables of coloured noise over a voice's harmonics */
+      r = r * 1664525u + 1013904223u;
+      low = 0.8 * low + 0.2 * (static_cast<double>(r >> 8) / 16777216.0 - 0.5);
+      double s = low;
+      for (int h = 1; h <= 8; ++h) s += 0.2 * std::sin(2 * 3.14159265358979 * (110 + 70 * (t % 2) + t) * h * i / 16000.0) / h;
+      const double env = std::fabs(std::sin(3.14159265358979 * i / 3700.0)) * std::min(1.0, std::min(i, turn + over - i) / 800.0);
+      in[static_cast<size_t>(t % 2)][static_cast<size_t>(t * turn + i)] += static_cast<float>(0.3 * env * s);
+    }
+  }
+  const float* p[2] = {in[0].data(), in[1].data()};
+  x.Push(p, n, &out);
+  x.Flush(&out);
+  double worst = 0.0, voice = 0.0;
+  for (int t = 1; t < turns; ++t) { /* the other's turn, 0.6 s after this channel's voice ended */
+    const auto& silent = out[static_cast<size_t>((t + 1) % 2)];
+    const auto& talks = in[static_cast<size_t>(t % 2)];
+    double e = 0.0, v = 0.0;
+    for (int i = t * turn + over + 9600; i < (t + 1) * turn - 1600; ++i) {
+      e += static_cast<double>(silent[static_cast<size_t>(i)]) * silent[static_cast<size_t>(i)];
+      v += static_cast<double>(talks[static_cast<size_t>(i)]) * talks[static_cast<size_t>(i)];
+    }
+    worst = std::max(worst, e / v);
+    voice += v;
+  }
+  if (worst > 1e-6) std::fprintf(stderr, "silent channel: the other's voice at %.1f dB\n", 10 * std::log10(worst));
+  CHECK(voice > 0.0);
+  CHECK(worst <= 1e-6);
+}
+
 static void TestInputResampler() {
   using sherpa_embed_asr::InputResampler;
   for (const int32_t rate : {48000, 44100, 96000, 22050, 8000, 11025, 47999, 768000, 1000}) {
@@ -2548,6 +2589,7 @@ int main() {
   Run("TestHomophoneSession", TestHomophoneSession);
   Run("TestCrosstalkAlignment", TestCrosstalkAlignment);
   Run("TestCrosstalkUnusedMicrophone", TestCrosstalkUnusedMicrophone);
+  Run("TestCrosstalkSilentAfterOverlap", TestCrosstalkSilentAfterOverlap);
   Run("TestInputResampler", TestInputResampler);
   Run("TestMixPolarity", TestMixPolarity);
   Run("TestTermGraph", TestTermGraph);
