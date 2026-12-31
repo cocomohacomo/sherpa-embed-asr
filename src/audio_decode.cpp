@@ -40,7 +40,7 @@ namespace sherpa_embed_asr {
 namespace {
 
 constexpr uint64_t kMaxFile = 4ull << 30;
-constexpr uint64_t kMaxSamples = 1ull << 28; /* float32 samples (1 GiB): leave headroom for models and runtime */
+constexpr uint64_t kMaxSamples = 1ull << 28; /* interleaved float32 values: hard 1 GiB PCM size/capacity limit */
 constexpr size_t kChunk = 4096;              /* frames per read */
 constexpr int32_t kMaxChannels = 64;         /* as the engine's input (Engine::kMaxInputChannels) */
 constexpr int32_t kMinRate = 1000;           /* Hz: the rates audio is recorded at (telephony 8 kHz ...) */
