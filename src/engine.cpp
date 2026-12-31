@@ -200,25 +200,26 @@ int32_t Engine::DiarizationSpeakerCount() const {
 
 EngineStats Engine::StatsSnapshot() const {
   EngineStats out;
-  {
-    std::unique_lock<std::recursive_mutex> lk(work_mu_, std::try_to_lock);
-    if (lk.owns_lock()) {
-      out = stats_;
-    } else {
-      std::lock_guard<std::mutex> g(stats_mu_);
-      out = published_;
+  /* Keep WorkLock for the complete lifetime of every diarizer_ read. A
+   * try-lock miss uses the last published snapshot and must not inspect the
+   * mutable unique_ptr while the worker may create/reset it. */
+  std::unique_lock<std::recursive_mutex> work_lock(work_mu_, std::try_to_lock);
+  if (work_lock.owns_lock()) {
+    out = stats_;
+    if (diarizer_) {
+      out.embed_calls = diarizer_->EmbedCalls();
+      out.embed_cache_hits = diarizer_->EmbedCacheHits();
+      out.seg_calls = diarizer_->SegCalls();
+      out.seg_skips = diarizer_->SegSkips();
+      out.relabel_record_forced = diarizer_->RelabelRecordForced();
+      out.relabel_consensus_candidate_forced = diarizer_->RelabelConsensusCandidateForced();
+      out.relabel_consensus_skipped = diarizer_->RelabelConsensusSkipped();
+      out.diarization_active = 1;
     }
-  }
-  /* Diarizer counters are atomics written by the push thread (turn-cut
-   * search) and the finalization worker: read them live, never via stats_. */
-  if (diarizer_) {
-    out.embed_calls = diarizer_->EmbedCalls();
-    out.embed_cache_hits = diarizer_->EmbedCacheHits();
-    out.seg_calls = diarizer_->SegCalls();
-    out.seg_skips = diarizer_->SegSkips();
-    out.relabel_record_forced = diarizer_->RelabelRecordForced();
-    out.relabel_consensus_candidate_forced = diarizer_->RelabelConsensusCandidateForced();
-    out.relabel_consensus_skipped = diarizer_->RelabelConsensusSkipped();
+  } else {
+    std::lock_guard<std::mutex> g(stats_mu_);
+    out = published_;
+    out.diarization_active = speakers_pub_ > 0 ? 1 : 0;
   }
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   out.pool_asr_threads = impl_ && pool_size_ > 0 ? impl_->asr_threads : 0;
@@ -231,7 +232,7 @@ EngineStats Engine::StatsSnapshot() const {
   out.vad_skipped_sec = static_cast<double>(stats_vad_skipped_) / kSampleRate;
   out.span_head_lost = stats_span_head_lost_;
   out.mix_cancelled = stats_mix_cancelled_;
-  out.session_audio_dropped = impl_->session_audio.Dropped();
+  if (impl_) out.session_audio_dropped = impl_->session_audio.Dropped();
   if (correction_) {
     out.correction_pending = correction_->Pending();
     out.correction_applied = correction_->Applied();
@@ -247,7 +248,8 @@ EngineStats Engine::StatsSnapshot() const {
     out.text_latency_max_sec = correction_->LatencyMaxSec();
     out.text_latency_mean_sec = correction_->LatencyMeanSec();
   }
-  out.diarization_active = diarizer_ ? 1 : 0;
+  /* diarization_active was captured while WorkLock was held (or from the
+   * published speaker snapshot on contention). */
   if (impl_ && impl_->Ch(0).conditioner.Enabled()) {
     AudioConditioningStats a;
     {
@@ -275,7 +277,7 @@ EngineStats Engine::StatsSnapshot() const {
   out.init_text_sec = init_text_sec_;
   out.continuous_time = impl_ && impl_->opt.continuous_time ? 1 : 0;
   out.stream_offset_sec = time_offset_;
-  out.punct_model = impl_->opt.punctuation == 2 ? (impl_->punct.Loaded() ? impl_->punct.Kind() : "rule")
+  out.punct_model = !impl_ ? "off" : impl_->opt.punctuation == 2 ? (impl_->punct.Loaded() ? impl_->punct.Kind() : "rule")
                     : impl_->opt.punctuation == 1 ? "rule" : "off";
   return out;
 }
