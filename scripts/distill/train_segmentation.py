@@ -59,6 +59,7 @@ class Segmenter(torch.nn.Module):
     def __init__(self, dropout: float = 0.0) -> None:
         super().__init__()
         self.register_buffer("sinc", torch.zeros(80, 1, 251))
+        self.register_buffer("wav", torch.tensor([1.0, 0.0]))  # scale and offset of the normalised input
         self.conv = torch.nn.ModuleList([torch.nn.Conv1d(80, 60, 5), torch.nn.Conv1d(60, 60, 5)])
         self.norm = torch.nn.ModuleList([torch.nn.InstanceNorm1d(c, affine=True) for c in (80, 60, 60)])
         self.lstm = torch.nn.LSTM(60, 128, 4, batch_first=True, bidirectional=True, dropout=dropout)
@@ -66,7 +67,7 @@ class Segmenter(torch.nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x = x[:, None]
-        x = (x - x.mean(-1, keepdim=True)) / torch.sqrt(x.var(-1, keepdim=True, unbiased=False) + 1e-5)
+        x = (x - x.mean(-1, keepdim=True)) / torch.sqrt(x.var(-1, keepdim=True, unbiased=False) + 1e-5) * self.wav[0] + self.wav[1]
         x = F.conv1d(x, self.sinc, stride=10).abs()
         x = F.leaky_relu(self.norm[0](F.max_pool1d(x, 3)))
         for c, n in zip(self.conv, self.norm[1:]):
@@ -97,7 +98,9 @@ def load_segmenter(path: Path, dropout: float = 0.0) -> Segmenter:
     m = onnx.load(str(path))
     w = {i.name: nh.to_array(i) for i in m.graph.initializer}
     nm = _onnx_names(m)
-    sd = {"sinc": w[SINC]}
+    one = [nh.to_array(i) for i in m.graph.initializer  # as src/segmentation.cpp: the first two float scalars
+           if list(i.dims) == [1] and i.data_type == onnx.TensorProto.FLOAT]
+    sd = {"sinc": w[SINC], "wav": np.concatenate(one[:2])}
     for i in range(2):
         sd[f"conv.{i}.weight"], sd[f"conv.{i}.bias"] = w[f"sincnet.conv1d.{i + 1}.weight"], w[f"sincnet.conv1d.{i + 1}.bias"]
         sd[f"lin.{i}.weight"], sd[f"lin.{i}.bias"] = w[nm["mat"][i]].T, w[f"linear.{i}.bias"]
@@ -164,7 +167,8 @@ def prepare_ami(a) -> None:
                 name = f"{a.prefix}{p.stem}_{g}_{i}"
                 with wave.open(io.BytesIO(r["audio"]["bytes"]), "rb") as w:
                     if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (SR, 1, 2):
-                        raise SystemExit(f"{name}: not 16 kHz mono 16-bit")
+                        print(f"{name}: not 16 kHz mono 16-bit, skipped", flush=True)
+                        continue
                     pcm = w.readframes(w.getnframes())
                 (a.out / f"{name}.i16").write_bytes(pcm)
                 (a.out / f"{name}.json").write_text(json.dumps(
@@ -434,7 +438,7 @@ def export(a) -> None:
     with torch.no_grad():
         err = float(np.abs(s(torch.from_numpy(x)).numpy() - y).max())
     print(f"wrote {a.out}; torch vs onnx max|diff| {err:.2e}")
-    if err > 1e-2:
+    if err > 1e-3:
         raise SystemExit("export mismatch")
 
 
