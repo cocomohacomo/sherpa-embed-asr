@@ -206,6 +206,7 @@ EngineStats Engine::StatsSnapshot() const {
   std::unique_lock<std::recursive_mutex> work_lock(work_mu_, std::try_to_lock);
   if (work_lock.owns_lock()) {
     out = stats_;
+    out.diarization_active = diarizer_ ? 1 : 0;
     if (diarizer_) {
       out.embed_calls = diarizer_->EmbedCalls();
       out.embed_cache_hits = diarizer_->EmbedCacheHits();
@@ -214,12 +215,11 @@ EngineStats Engine::StatsSnapshot() const {
       out.relabel_record_forced = diarizer_->RelabelRecordForced();
       out.relabel_consensus_candidate_forced = diarizer_->RelabelConsensusCandidateForced();
       out.relabel_consensus_skipped = diarizer_->RelabelConsensusSkipped();
-      out.diarization_active = 1;
     }
   } else {
     std::lock_guard<std::mutex> g(stats_mu_);
     out = published_;
-    out.diarization_active = speakers_pub_ > 0 ? 1 : 0;
+    out.diarization_active = published_.diarization_active;
   }
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   out.pool_asr_threads = impl_ && pool_size_ > 0 ? impl_->asr_threads : 0;
@@ -250,7 +250,7 @@ EngineStats Engine::StatsSnapshot() const {
   }
   /* diarization_active was captured while WorkLock was held (or from the
    * published speaker snapshot on contention). */
-  if (impl_ && impl_->Ch(0).conditioner.Enabled()) {
+  if (impl_ && !impl_->channels.empty() && impl_->Ch(0).conditioner.Enabled()) {
     AudioConditioningStats a;
     {
       std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
@@ -285,6 +285,7 @@ EngineStats Engine::StatsSnapshot() const {
 void Engine::PublishStats() {
   std::lock_guard<std::mutex> g(stats_mu_);
   published_ = stats_;
+  published_.diarization_active = diarizer_ ? 1 : 0;
   speakers_pub_ = diarizer_ ? diarizer_->SpeakerCount() : 0;
 }
 
