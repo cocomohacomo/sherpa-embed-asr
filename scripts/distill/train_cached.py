@@ -208,14 +208,18 @@ def main() -> int:
                         e.append(stu(augment(x, g, a) if noisy else x))
                     c = torch.corrcoef(torch.stack([centred_sim(torch.cat(e))[off], tsim[off]]))[0, 1]
                     out[f"corr_{sec:g}s{'_aug' if noisy else ''}"] = round(float(c), 4)
-        if sep_items:
-            def embed(x):
-                with torch.no_grad():
-                    return stu(torch.from_numpy(np.asarray(x, np.float32))[None].to(dev))[0].cpu().numpy()
+        if sep_items:  # evaluate.py's measure, in batches (every piece has the same length)
+            from common import read_audio
 
-            for k, v in ev.evaluate(embed, sep_items, (1.5, 1.0), 200, cache).items():
-                out[f"sep_{k}"] = round(v["oracle"], 4)
-                out[f"sepfix_{k}"] = round(v["fixed"], 4)
+            spk = [q for _, q in sep_items]
+            for sec in (1.5, 1.0):
+                if sec not in cache:
+                    ps = [ev.pieces(read_audio(f), sec) for f, _ in sep_items]
+                    cache[sec] = torch.from_numpy(np.stack([np.pad(p, (0, int(sec * SR) - len(p)), mode="wrap") for p in ps]))
+                with torch.no_grad():
+                    e = torch.cat([stu(q.to(dev)) for q in cache[sec].split(100)]).cpu().numpy()
+                v = ev.separability(e, spk, ev.meetings(spk, 200))
+                out[f"sep_{sec:g}s"], out[f"sepfix_{sec:g}s"] = round(v["oracle"], 4), round(v["fixed"], 4)
         set_train(student, a.freeze_bn)
         return out
 
