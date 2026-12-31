@@ -79,7 +79,12 @@ class HotwordGraph {
 
   void Finish() {
     std::deque<HotwordState*> queue;
+    /* Add() can raise a shared prefix's token_score after descendants were
+     * inserted. Rebuild cumulative scores in parent-before-child order so
+     * phrase bonuses are independent of hotword insertion order. */
     for (auto& kv : root_->next) {
+      kv.second->node_score = kv.second->token_score;
+      kv.second->output_score = kv.second->is_end ? kv.second->node_score : 0.f;
       kv.second->fail = root_;
       queue.push_back(kv.second);
     }
@@ -87,6 +92,8 @@ class HotwordGraph {
       HotwordState* cur = queue.front();
       queue.pop_front();
       for (auto& kv : cur->next) {
+        kv.second->node_score = cur->node_score + kv.second->token_score;
+        kv.second->output_score = kv.second->is_end ? kv.second->node_score : 0.f;
         const HotwordState* fail = cur->fail;
         while (fail != root_ && !fail->Next(kv.first)) fail = fail->fail;
         if (const HotwordState* n = fail->Next(kv.first)) fail = n;
