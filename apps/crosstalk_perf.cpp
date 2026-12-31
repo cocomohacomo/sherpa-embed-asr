@@ -30,7 +30,8 @@ void Fill(const std::string& mode, int channels, int32_t offset, int32_t count,
       const double t = static_cast<double>(absolute) / kRate;
       const double base = 110.0 + 13.0 * c;
       const double phase = std::fmod(t, 0.8);
-      const double syllable = phase < 0.42 ? std::pow(std::sin(kPi * phase / 0.42), 2.0) : 0.0;
+      const double active_sec = mode == "all_active" ? 0.70 : 0.42;
+      const double syllable = phase < active_sec ? std::pow(std::sin(kPi * phase / active_sec), 2.0) : 0.0;
       const double voice =
           0.16 * syllable * (std::sin(2.0 * kPi * base * t) + 0.27 * std::sin(2.0 * kPi * (2.03 * base) * t));
       const bool warmup = offset < static_cast<int32_t>(0.8 * kRate);
