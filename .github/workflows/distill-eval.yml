@@ -35,6 +35,12 @@ jobs:
           - name: redimnet2-b6
             url: https://huggingface.co/Kong-77/ReDimNet2-B3-B6-ONNX/resolve/main/b6.onnx
             sha256: e517c13c1c99d6d60e0164ee99bc6c880711766f4fd55a456616c41f6adb8a38
+          - name: redimnet2-b0
+            size: b0
+          - name: redimnet2-b1
+            size: b1
+          - name: redimnet2-b2
+            size: b2
     env:
       PYTHONPATH: python
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -65,6 +71,9 @@ jobs:
           test -f .cache/eval/jvnv/manifest.json || python scripts/fetch_jvnv_manifest.py --per-speaker 40
           mkdir -p .cache/distill
           if [ -n "$URL" ]; then curl -fsSL --retry 3 -o .cache/distill/model.onnx "$URL"
+          elif [ -n "${{ matrix.size }}" ]; then
+            python -m pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+            python scripts/distill/export_redimnet2.py ${{ matrix.size }} --out .cache/distill/model.onnx
           else cp "${{ matrix.path }}" .cache/distill/model.onnx; fi
           if [ -n "$SHA256" ]; then echo "$SHA256  .cache/distill/model.onnx" | sha256sum -c; fi
 
