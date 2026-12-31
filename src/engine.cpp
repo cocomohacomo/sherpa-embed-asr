@@ -219,8 +219,9 @@ EngineStats Engine::StatsSnapshot() const {
   } else {
     std::lock_guard<std::mutex> g(stats_mu_);
     out = published_;
-    out.diarization_active = published_.diarization_active;
   }
+  /* Do not keep WorkLock while collecting independent atomic counters below. */
+  if (work_lock.owns_lock()) work_lock.unlock();
 #if SHERPA_EMBED_ASR_HAS_SHERPA
   out.pool_asr_threads = impl_ && pool_size_ > 0 ? impl_->asr_threads : 0;
 #endif
@@ -283,6 +284,8 @@ EngineStats Engine::StatsSnapshot() const {
 }
 
 void Engine::PublishStats() {
+  /* Establish the same lock order as readers: WorkLock, then stats_mu_. */
+  std::lock_guard<std::recursive_mutex> work(work_mu_);
   std::lock_guard<std::mutex> g(stats_mu_);
   published_ = stats_;
   published_.diarization_active = diarizer_ ? 1 : 0;
