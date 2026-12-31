@@ -29,10 +29,11 @@ void Fill(const std::string& mode, int channels, int32_t offset, int32_t count,
       const int32_t absolute = offset + i;
       const double t = static_cast<double>(absolute) / kRate;
       const double base = 110.0 + 13.0 * c;
-      const double env = 0.58 + 0.32 * std::sin(2.0 * kPi * 1.7 * t + c * 0.11);
+      const double phase = std::fmod(t, 0.8);
+      const double syllable = phase < 0.42 ? std::pow(std::sin(kPi * phase / 0.42), 2.0) : 0.0;
       const double voice =
-          0.16 * env * (std::sin(2.0 * kPi * base * t) + 0.27 * std::sin(2.0 * kPi * (2.03 * base) * t));
-      const bool warmup = offset < static_cast<int32_t>(0.6 * kRate);
+          0.16 * syllable * (std::sin(2.0 * kPi * base * t) + 0.27 * std::sin(2.0 * kPi * (2.03 * base) * t));
+      const bool warmup = offset < static_cast<int32_t>(0.8 * kRate);
       const bool audible = warmup ? true : (mode == "all_active" || c == 0);
       const double scale = warmup ? (c == 0 ? 1.0 : 0.12) : 1.0;
       const float noise = 0.0005f * Noise(&rng);
@@ -72,7 +73,7 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  constexpr int32_t kWarmup = static_cast<int32_t>(0.6 * kRate);
+  constexpr int32_t kWarmup = static_cast<int32_t>(0.8 * kRate);
   constexpr int32_t kMeasured = static_cast<int32_t>(1.6 * kRate);
   sherpa_embed_asr::CrosstalkCanceller canceller;
   canceller.Init(channels, 32, 0.3f, 6.f);
