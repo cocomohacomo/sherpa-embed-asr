@@ -27,7 +27,7 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import SR, load_torch, safe_sqrt  # noqa: E402
+from common import SR, freeze_shapes, load_torch, safe_sqrt  # noqa: E402
 from train import STUDENT, Rotation, centred_sim, set_train  # noqa: E402
 
 WIN = 64000
@@ -155,9 +155,14 @@ def main() -> int:
     def load(idx) -> torch.Tensor:
         return torch.from_numpy(wav[np.sort(idx)].astype(np.float32) / 32768).to(dev, non_blocking=True)
 
+    fast: dict = {}
+
     def stu(x):
+        f = fb(x)
+        if f.shape not in fast:
+            fast[f.shape] = freeze_shapes(student, f)
         with torch.autocast(dev.type, dtype=torch.float16, enabled=amp):
-            return student(fb(x)).float()
+            return fast[f.shape](f).float()
 
     def middle(x, sec):
         c = int(sec * SR)

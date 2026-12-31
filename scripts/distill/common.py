@@ -116,6 +116,67 @@ def safe_sqrt(module, eps: float = 1e-10) -> int:
     return n
 
 
+def freeze_shapes(gm, x):
+    """The same model for ONE input size, its shape arithmetic done in advance.
+
+    A traced export computes sizes with hundreds of small Shape / Gather /
+    Concat / Where nodes; on a GPU each one makes the CPU wait, and that took
+    longer than the network itself. This runs ``gm`` once on ``x``, keeps every
+    value that depends on the input's size only (on the CPU), and returns a
+    GraphModule without those nodes. Submodules and weights are SHARED with
+    ``gm``: training through either trains the same tensors."""
+    import torch
+    from torch import fx
+
+    static: dict = {}
+
+    class Run(fx.Interpreter):
+        def run_node(self, n):
+            v = super().run_node(n)
+            if n.op in ("placeholder", "output"):
+                return v
+            shape = n.op == "call_module" and type(self.module.get_submodule(n.target)).__name__ == "OnnxShape"
+            ins = n.all_input_nodes
+            if n.op == "get_attr":
+                fixed = torch.is_tensor(v) and not v.requires_grad and v.numel() <= 64
+            else:
+                fixed = bool(ins) and all(i in static for i in ins)
+                # a constant node of onnx2torch: a module called without inputs
+                fixed |= not ins and n.op == "call_module" and torch.is_tensor(v) and not v.requires_grad and v.numel() <= 64
+            if shape or fixed:
+                # sizes on the CPU, where they are read; float constants stay where they are used
+                static[n] = v if not torch.is_tensor(v) else v.detach() if v.is_floating_point() else v.detach().cpu()
+            return v
+
+    with torch.no_grad():
+        Run(gm).run(x)
+    graph = fx.Graph()
+    env: dict = {}
+    root = torch.nn.Module()
+    root.net = gm
+
+    def const(n):
+        if n not in env:
+            v = static[n]
+            if torch.is_tensor(v):
+                name = f"c{len(list(root.buffers(recurse=False)))}"
+                root.register_buffer(name, v, persistent=False)
+                env[n] = graph.get_attr(name)
+            else:
+                env[n] = v
+        return env[n]
+
+    with torch.no_grad():
+        for n in gm.graph.nodes:
+            if n in static:
+                continue
+            new = graph.node_copy(n, lambda i: const(i) if i in static else env[i])
+            if new.op in ("call_module", "get_attr"):
+                new.target = "net." + str(new.target)
+            env[n] = new
+    return fx.GraphModule(root, graph)
+
+
 def module_key(node_name: str) -> str:
     """onnx2torch names a node's module by its name without the leading '/'
     and with '.' replaced by '/'."""
