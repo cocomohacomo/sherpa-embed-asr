@@ -40,7 +40,7 @@ def main() -> int:
             parser.error(f"benchmark binary not found: {binary}")
 
     scenarios = [("one_active", c) for c in (2, 4, 8, 16, 32, 64)]
-    scenarios += [("all_active", c) for c in (2, 4, 8, 16)]
+    scenarios += [("all_active", c) for c in (2, 4, 8, 16, 32, 64)]
     rows = []
     failures = []
     for mode, channels in scenarios:
