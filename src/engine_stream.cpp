@@ -249,6 +249,7 @@ void Engine::RescueGap(ChannelState& ch, int64_t upto, bool open) {
   bool talking = false;
   const int64_t loud = std::count_if(rms.begin(), rms.end(), [&](double r) { return r >= sound; });
   if (impl_->opt.vad_rescue_threshold > 0.0 && loud * fr >= std::max<int64_t>(min_len, (g1 - g0) / 4)) {
+    const std::vector<Run> heard = runs;
     for (const auto& v : FaintVoice(ch, g0, g1, &talking))
       if (v.second - v.first >= std::max(min_len, static_cast<int64_t>(kFaintMinSec * sr)))
         runs.push_back({v.first, v.second, 0});
@@ -263,6 +264,18 @@ void Engine::RescueGap(ChannelState& ch, int64_t upto, bool open) {
       }
     }
     if (!runs.empty()) runs.erase(runs.begin() + static_cast<std::ptrdiff_t>(k) + 1, runs.end());
+    /* mostly loud: taken as it was without the second look. Its faint surroundings would
+     * make the decode longer without the check for clear text (room noise -> a greeting). */
+    std::vector<Run> kept;
+    for (const Run& r : runs) {
+      if (r.loud * 2 < r.second - r.first) {
+        kept.push_back(r);
+        continue;
+      }
+      for (const Run& h : heard)
+        if (h.first >= r.first && h.second <= r.second) kept.push_back(h);
+    }
+    runs.swap(kept);
   }
   int64_t next = g1; /* open: where the next look starts */
   bool cut = false;
