@@ -290,12 +290,29 @@ EngineStats Engine::StatsSnapshot() const {
 }
 
 void Engine::PublishStats() {
-  /* Establish the same lock order as readers: WorkLock, then stats_mu_. */
+  /* Establish the same lock order as readers: WorkLock, then audio_stats_mu_,
+   * then stats_mu_. The published snapshot must include conditioning too:
+   * a contended StatsSnapshot must not lose that field while the worker runs. */
   std::lock_guard<std::recursive_mutex> work(work_mu_);
+  EngineStats snapshot = stats_;
+  snapshot.diarization_active = diarizer_ ? 1 : 0;
+  const int32_t speakers = diarizer_ ? diarizer_->SpeakerCount() : 0;
+  if (impl_ && !impl_->channels.empty() && impl_->Ch(0).conditioner.Enabled()) {
+    AudioConditioningStats a;
+    {
+      std::lock_guard<std::mutex> audio(impl_->audio_stats_mu);
+      a = impl_->Ch(0).audio_stats;
+    }
+    snapshot.audio_conditioning = 1;
+    snapshot.audio_gain_db = a.gain_db;
+    snapshot.audio_speech_dbfs = a.speech_dbfs;
+    snapshot.audio_noise_dbfs = a.noise_dbfs;
+    snapshot.audio_hum_hz = a.hum_hz;
+    snapshot.audio_clipped = a.clipped;
+  }
   std::lock_guard<std::mutex> g(stats_mu_);
-  published_ = stats_;
-  published_.diarization_active = diarizer_ ? 1 : 0;
-  speakers_pub_ = diarizer_ ? diarizer_->SpeakerCount() : 0;
+  published_ = snapshot;
+  speakers_pub_ = speakers;
 }
 
 bool Engine::ExportTranscript(const std::string& fmt, std::string* out) const {
