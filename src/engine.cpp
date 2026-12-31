@@ -202,6 +202,18 @@ int32_t Engine::DiarizationSpeakerCount() const {
   return speakers_pub_;
 }
 
+/* the diarizer's own counters: atomics, read live also while the worker is busy
+ * (a reader must not see them go back) */
+static void DiarizerCounters(const OnlineSpeakerClusterer& d, EngineStats* out) {
+  out->embed_calls = d.EmbedCalls();
+  out->embed_cache_hits = d.EmbedCacheHits();
+  out->seg_calls = d.SegCalls();
+  out->seg_skips = d.SegSkips();
+  out->relabel_record_forced = d.RelabelRecordForced();
+  out->relabel_consensus_candidate_forced = d.RelabelConsensusCandidateForced();
+  out->relabel_consensus_skipped = d.RelabelConsensusSkipped();
+}
+
 EngineStats Engine::StatsSnapshot() const {
   EngineStats out;
   AudioConditioningStats conditioning;
@@ -218,18 +230,11 @@ EngineStats Engine::StatsSnapshot() const {
       conditioning = impl_->Ch(0).audio_stats;
       have_conditioning = true;
     }
-    if (diarizer_) {
-      out.embed_calls = diarizer_->EmbedCalls();
-      out.embed_cache_hits = diarizer_->EmbedCacheHits();
-      out.seg_calls = diarizer_->SegCalls();
-      out.seg_skips = diarizer_->SegSkips();
-      out.relabel_record_forced = diarizer_->RelabelRecordForced();
-      out.relabel_consensus_candidate_forced = diarizer_->RelabelConsensusCandidateForced();
-      out.relabel_consensus_skipped = diarizer_->RelabelConsensusSkipped();
-    }
+    if (diarizer_) DiarizerCounters(*diarizer_, &out);
   } else {
     std::lock_guard<std::mutex> g(stats_mu_);
     out = published_;
+    if (diarizer_pub_) DiarizerCounters(*diarizer_pub_, &out); /* atomics: live, as when idle */
   }
   /* Do not keep WorkLock while collecting independent atomic counters below. */
   if (work_lock.owns_lock()) work_lock.unlock();
@@ -312,6 +317,7 @@ void Engine::PublishStats() {
   }
   std::lock_guard<std::mutex> g(stats_mu_);
   published_ = snapshot;
+  diarizer_pub_ = diarizer_.get();
   speakers_pub_ = speakers;
 }
 

@@ -5,6 +5,7 @@ import io
 import struct
 import unittest
 import wave
+from pathlib import Path
 
 import numpy as np
 
@@ -118,6 +119,16 @@ class DecodeTruncationTests(unittest.TestCase):
         with self.assertRaises(audio_io.AudioDecodeError):
             audio_io.decode_audio(_caf(data_size=-1, cut=1))  # ends inside a frame
 
+
+class LongRecordingTests(unittest.TestCase):
+    def test_over_the_whole_file_limit_is_read_in_blocks(self) -> None:
+        """Past the library's 1 GiB limit decode_audio reads block by block: same samples."""
+        if not audio_io.native_decoder_available():
+            self.skipTest("native library missing")
+        wav = Path(__file__).resolve().parents[2] / "testdata" / "fixtures" / "ja_meeting_synth_16k.wav"
+        whole, long_ = audio_io.decode_audio(wav), audio_io._decode_long(wav)
+        self.assertEqual(whole[1:], long_[1:])
+        np.testing.assert_array_equal(whole[0], long_[0])
 
 if __name__ == "__main__":
     unittest.main()

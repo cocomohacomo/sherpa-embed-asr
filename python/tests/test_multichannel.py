@@ -240,6 +240,29 @@ class MultichannelTests(unittest.TestCase):
             eng.close()
         self.assertFalse(errors, errors)
 
+    def test_diarizer_counters_never_go_back(self) -> None:
+        """Stats read while the worker is inside a final: live counters, not 0 or an old value."""
+        eng = _engine([], "", "configs/asr_diarization.json")
+        stop = threading.Event()
+        seen: list[int] = []
+
+        def read_stats() -> None:
+            while not stop.is_set():
+                seen.append(json.loads(eng._read_text(eng._lib.asr_engine_stats_json))["embed_calls"])
+
+        reader = threading.Thread(target=read_stats)
+        reader.start()
+        try:
+            for i in range(0, self.ch0.size, 1600):
+                eng.push_pcm(self.ch0[i: i + 1600])
+            eng.flush()
+        finally:
+            stop.set()
+            reader.join()
+            eng.close()
+        self.assertGreater(max(seen), 0)
+        self.assertEqual(seen, sorted(seen))
+
     def test_auto_high_channel_count_stays_mix(self) -> None:
         """64 identical channels exercise the bounded auto-analysis path without allocating 64 VADs."""
         mono = self.ch0[: 4 * 16000]

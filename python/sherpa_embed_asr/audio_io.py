@@ -126,9 +126,32 @@ def decode_audio(source: "str | Path | bytes") -> tuple[np.ndarray, int, str]:
         text = err.value.decode("utf-8", "replace")
         if rc == -5:
             raise FileNotFoundError(text)
+        if "too long" in text and isinstance(source, (str, Path)) and hasattr(lib, "asr_audio_reader_open"):
+            return _decode_long(source)
         raise AudioDecodeError(text, rc, lib.asr_error_name(rc).decode("ascii"))
     data = _owned_samples(lib, out, int(frames.value) * int(ch.value))
     return data.reshape(-1, max(1, int(ch.value))), int(sr.value), fmt.value.decode("ascii")
+
+
+_MAX_LONG_SAMPLES = 1 << 31  # 8 GB of float32: beyond is not a meeting recording
+
+
+def _decode_long(path: "str | Path") -> tuple[np.ndarray, int, str]:
+    """A recording over the library's whole-file limit (1 GiB of samples), read
+    block by block into one array that grows in place."""
+    with AudioReader(path) as r:
+        limit = _MAX_LONG_SAMPLES // r.channels
+        data = np.empty((min(limit, max(r.frames, 1 << 20)), r.channels), dtype=np.float32)
+        n = 0
+        for b in r.blocks(1 << 16):
+            if n + len(b) > limit:
+                raise AudioDecodeError("audio too long", -7, "ASR_ERR_FORMAT")
+            if n + len(b) > len(data):
+                data.resize((min(limit, max(n + len(b), len(data) + len(data) // 4)), r.channels), refcheck=False)
+            data[n: n + len(b)] = b
+            n += len(b)
+        data.resize((n, r.channels), refcheck=False)
+        return data, r.sample_rate, r.format
 
 
 class AudioReader:

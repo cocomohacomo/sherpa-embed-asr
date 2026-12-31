@@ -1020,7 +1020,8 @@ bool Drain(Reader& r, DecodedAudio* out, std::string* err) {
     const int64_t got = r.Read(buf.data(), static_cast<int64_t>(kChunk), err);
     if (got < 0) return false;
     if (got == 0) break;
-    if (!Grow(out, static_cast<size_t>(got))) return Fail(err, "audio too long", ASR_ERR_FORMAT);
+    if (!Grow(out, static_cast<size_t>(got)))
+      return Fail(err, "audio too long to decode whole (over 1 GiB of samples): use asr_audio_reader_*", ASR_ERR_FORMAT);
     out->samples.append(buf.data(), static_cast<size_t>(got) * static_cast<size_t>(out->channels));
   }
   return Finish(out, err);

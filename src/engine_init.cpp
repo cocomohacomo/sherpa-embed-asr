@@ -131,6 +131,7 @@ bool Engine::Init(const AsrConfig& config_in, const char* options_in) {
   SetLastError(std::move(msg), ASR_OK); /* created: what is left are warnings */
   init_warnings_ = s.warn;
   init_total_sec_ = SecondsSince(t0);
+  PublishStats(); /* a reader during the first utterance */
   ready_ = true;
   AsrEvent ready{};
   ready.type = ASR_EVENT_METRICS;

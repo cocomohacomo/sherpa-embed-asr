@@ -317,7 +317,9 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
 bool Engine::DecideAutoInput(bool force) {
   if (impl_->auto_buf.empty() || impl_->auto_buf[0].empty()) return true;
   const size_t len = impl_->auto_buf[0].size();
-  if (!force && len < impl_->auto_checked + 2 * kSampleRate) return true; /* bounded analysis every 2 s */
+  /* every 0.5 s; every 2 s with many channels, where one look costs more */
+  const size_t every = impl_->auto_buf.size() <= 4 ? kSampleRate / 2 : 2 * kSampleRate;
+  if (!force && len < impl_->auto_checked + every) return true;
   impl_->auto_checked = len;
   double gap = 0.0, coh = 1.0, lag = 0.0;
   const int32_t speech = AnalyzeInput(impl_->auto_buf, &gap, &coh, &lag); /* 16 ms frames */

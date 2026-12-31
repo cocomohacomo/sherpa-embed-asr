@@ -736,8 +736,10 @@ ASR_API void asr_buffer_free(void* p);
  * channel count (*frames, *channels, *sample_rate), freed with asr_buffer_free.
  * format (may be NULL) gets "WAV" / "FLAC" / "MP3" / "OGG" / "AIFF" / "CAF" /
  * "AAC" / "WMA" ... Returns ASR_OK or an AsrErrorCode: ASR_ERR_NOT_FOUND,
- * ASR_ERR_IO, ASR_ERR_FORMAT (not audio / damaged), ASR_ERR_UNSUPPORTED (a
- * codec this platform cannot decode, e.g. AAC outside Windows, Ogg Opus). */
+ * ASR_ERR_IO, ASR_ERR_FORMAT (not audio / damaged / over 1 GiB of samples,
+ * about 46 min of 48 kHz stereo: read those with asr_audio_reader_*),
+ * ASR_ERR_UNSUPPORTED (a codec this platform cannot decode, e.g. AAC outside
+ * Windows, Ogg Opus). */
 ASR_API int asr_audio_decode_file(const char* path, float** samples, int64_t* frames, int32_t* channels,
                                   int32_t* sample_rate, char* format, int32_t format_len, char* err,
                                   int32_t err_len);

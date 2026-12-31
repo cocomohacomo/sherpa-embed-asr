@@ -316,6 +316,8 @@ class Engine {
   mutable std::recursive_mutex work_mu_;
   mutable std::mutex stats_mu_;
   EngineStats published_;      /* stats_ after the last utterance */
+  /* diarizer_ as published (under stats_mu_): made at Init or by SetDiarizationSoftCap, never replaced after */
+  const OnlineSpeakerClusterer* diarizer_pub_ = nullptr;
   int32_t speakers_pub_ = 0;   /* speaker count after the last utterance */
   void PublishStats();
   bool WorkerFailed();
