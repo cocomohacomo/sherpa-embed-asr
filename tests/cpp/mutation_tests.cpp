@@ -127,6 +127,10 @@ bool StatsSafeAfterFailedInit(const fs::path& dir) {
   cfg.model_dir = missing.c_str();
   AsrEngine* engine = asr_engine_create_ex(&cfg, "");
   if (!engine) return false;
+  if (asr_engine_is_ready(engine) != 0) {
+    asr_engine_destroy(engine);
+    return false; /* the test must exercise the post-failed-init path */
+  }
 
   auto read_stats = [&]() {
     char json[8192] = {};
