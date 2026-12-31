@@ -61,6 +61,10 @@ def pieces(x: np.ndarray, piece_sec: float) -> np.ndarray:
 
 
 class OrtEmbedder:
+    """An ONNX speaker model. Input ``x`` = the engine's fbank (3D-Speaker
+    exports); an input of rank 2 = the waveform itself (e.g. ReDimNet2, which
+    carries its own front end)."""
+
     def __init__(self, path: str, threads: int = 0) -> None:
         import onnxruntime as ort
 
@@ -70,11 +74,14 @@ class OrtEmbedder:
         prov = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
         self.s = ort.InferenceSession(path, so, providers=prov)
         self.seconds = 0.0
+        inp = self.s.get_inputs()[0]
+        self.input = inp.name
+        self.waveform = len(inp.shape) == 2
 
     def __call__(self, x: np.ndarray) -> np.ndarray:
-        f = fbank(x)[None]
+        f = np.asarray(x, dtype=np.float32)[None] if self.waveform else fbank(x)[None]
         t0 = time.perf_counter()
-        e = self.s.run(None, {"x": f})[0][0]
+        e = self.s.run(None, {self.input: f})[0][0]
         self.seconds += time.perf_counter() - t0
         return e
 

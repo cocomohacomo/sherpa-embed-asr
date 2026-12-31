@@ -56,9 +56,18 @@ def _decoder():
 
 
 def read_audio(path: str | Path) -> np.ndarray:
-    """Mono float32 at 16 kHz (resampled when needed)."""
-    x, sr, _fmt = _decoder()(path)
-    x = x.mean(axis=1)
+    """Mono float32 at 16 kHz (resampled when needed).
+
+    PCM WAV is read in Python, so a GPU runtime (Colab) and CI need no build of
+    the native library for it; everything else goes through that library."""
+    decode = _decoder()
+    if str(path).lower().endswith(".wav"):
+        from sherpa_embed_asr.audio_io import read_wav
+
+        x, sr = read_wav(path)
+    else:
+        x, sr, _fmt = decode(path)
+        x = x.mean(axis=1)
     if sr != SR:
         from math import gcd
 
@@ -85,6 +94,109 @@ def load_torch(onnx_path: str | Path):
 
     logging.getLogger().setLevel(logging.ERROR)
     return convert(_infer(onnx.load(str(onnx_path))))
+
+
+def safe_sqrt(gm, eps: float = 1e-10) -> int:
+    """Training only: every Sqrt of a converted model takes max(x, eps), and what
+    leads to it runs in fp32 also under fp16 autocast.
+
+    CAM++ pools with sqrt(variance). A channel that does not vary over a piece
+    has variance 0 (gradient 1/0 = inf) or a rounding error below 0 (NaN), and
+    one such value in a batch makes the whole step unusable; fp16 (smallest
+    step 6e-8, largest value 65504) makes both far more likely. The graph that
+    is exported is the original one (``write_back`` copies weights only).
+    Returns the number of nodes changed."""
+    import types
+
+    import torch
+
+    mods = dict(gm.named_modules())
+
+    def kind(n):
+        return type(mods[n.target]).__name__ if n.op == "call_module" else n.op
+
+    arithmetic = ("ReduceMean", "OnnxReduce", "BinaryMath", "OnnxPow", "OnnxSqrt", "Mul", "Div", "Sub", "Pow")
+    n_sqrt, sources = 0, set()
+    for n in gm.graph.nodes:
+        if kind(n) != "OnnxSqrt":
+            continue
+        mods[n.target].forward = types.MethodType(lambda _self, x: torch.sqrt(torch.clamp(x, min=eps)), mods[n.target])
+        n_sqrt += 1
+        todo = list(n.all_input_nodes)
+        while todo:  # back through the variance to the layer that made the features
+            i = todo.pop()
+            if any(k in kind(i) for k in arithmetic):
+                todo += i.all_input_nodes
+            elif i.op == "call_module" and type(mods[i.target]).__name__ not in ("OnnxShape", "OnnxCast", "OnnxConstant"):
+                sources.add(i)
+    for i in sources:
+        with gm.graph.inserting_after(i):
+            up = gm.graph.call_method("float", (i,))
+        i.replace_all_uses_with(up, delete_user_cb=lambda u, up=up: u is not up)
+    if sources:
+        gm.recompile()
+    return n_sqrt
+
+
+def freeze_shapes(gm, x):
+    """The same model for ONE input size, its shape arithmetic done in advance.
+
+    A traced export computes sizes with hundreds of small Shape / Gather /
+    Concat / Where nodes; on a GPU each one makes the CPU wait, and that took
+    longer than the network itself. This runs ``gm`` once on ``x``, keeps every
+    value that depends on the input's size only (on the CPU), and returns a
+    GraphModule without those nodes. Submodules and weights are SHARED with
+    ``gm``: training through either trains the same tensors."""
+    import torch
+    from torch import fx
+
+    static: dict = {}
+
+    class Run(fx.Interpreter):
+        def run_node(self, n):
+            v = super().run_node(n)
+            if n.op in ("placeholder", "output"):
+                return v
+            shape = n.op == "call_module" and type(self.module.get_submodule(n.target)).__name__ == "OnnxShape"
+            ins = n.all_input_nodes
+            if n.op == "get_attr":
+                fixed = torch.is_tensor(v) and not v.requires_grad and v.numel() <= 64
+            else:
+                fixed = bool(ins) and all(i in static for i in ins)
+                # a constant node of onnx2torch: a module called without inputs
+                fixed |= not ins and n.op == "call_module" and torch.is_tensor(v) and not v.requires_grad and v.numel() <= 64
+            if shape or fixed:
+                # sizes on the CPU, where they are read; float constants stay where they are used
+                static[n] = v if not torch.is_tensor(v) else v.detach() if v.is_floating_point() else v.detach().cpu()
+            return v
+
+    with torch.no_grad():
+        Run(gm).run(x)
+    graph = fx.Graph()
+    env: dict = {}
+    root = torch.nn.Module()
+    root.net = gm
+
+    def const(n):
+        if n not in env:
+            v = static[n]
+            if torch.is_tensor(v):
+                name = f"c{len(list(root.buffers(recurse=False)))}"
+                root.register_buffer(name, v, persistent=False)
+                env[n] = graph.get_attr(name)
+            else:
+                env[n] = v
+        return env[n]
+
+    with torch.no_grad():
+        for n in gm.graph.nodes:
+            if n in static:
+                continue
+            new = graph.node_copy(n, lambda i: const(i) if i in static else env[i])
+            if new.op in ("call_module", "get_attr"):
+                new.target = "net." + str(new.target)
+            env[n] = new
+    return fx.GraphModule(root, graph)
 
 
 def module_key(node_name: str) -> str:

@@ -52,7 +52,7 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import SR, fbank, load_torch, read_audio  # noqa: E402
+from common import SR, fbank, load_torch, read_audio, safe_sqrt  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 STUDENT = REPO / "models" / "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
@@ -327,6 +327,7 @@ def main() -> int:
     for p in teacher.parameters():
         p.requires_grad_(False)
     student = load_torch(a.student).to(dev)
+    print(f"safe sqrt in {safe_sqrt(student)} student nodes", flush=True)
     set_train(student, a.freeze_bn)
     loader = torch.utils.data.DataLoader(
         Windows(rows, a.ctx_sec, a.seed), batch_size=a.batch, shuffle=True, drop_last=True,
@@ -411,15 +412,19 @@ def main() -> int:
                 if bad_in_row >= a.max_bad_steps:
                     raise SystemExit(f"{bad_in_row} non-finite losses in a row; last good checkpoint: {last}")
                 continue
-            bad_in_row = 0
             scaler.scale(loss).backward()
             scaler.unscale_(opt)
             gn = torch.nn.utils.clip_grad_norm_(list(student.parameters()) + list(rot.parameters()), 5.0)
             if not torch.isfinite(gn):
+                # with fp16 a few of these are the scaler finding its scale
+                bad_in_row += 1
                 print(f"step {step}: non-finite gradient, step skipped", flush=True)
                 opt.zero_grad(set_to_none=True)
                 scaler.update()
+                if bad_in_row >= a.max_bad_steps:
+                    raise SystemExit(f"{bad_in_row} unusable steps in a row; last good checkpoint: {last}")
                 continue
+            bad_in_row = 0
             scaler.step(opt)
             scaler.update()
             if not all(torch.isfinite(p).all() for p in student.parameters()):

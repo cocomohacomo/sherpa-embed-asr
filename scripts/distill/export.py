@@ -30,12 +30,64 @@ REPO = Path(__file__).resolve().parents[2]
 BASE = REPO / "models" / "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 
 
+def centre(student, base: Path, data: Path, n: int = 3000) -> None:
+    """Take the mean voice out of the embedding, inside the model.
+
+    Neither loss sees a part common to every voice (the relational loss centres,
+    the rotation carries the teacher's mean along), so the cosine of two different
+    voices drifts up (median 0.58 where the shipped model has 0.35) and the
+    engine's thresholds on plain cosines (change points, new speakers) stop
+    working. The last layer is a BatchNorm without scale: its mean takes the shift.
+    """
+    import onnx
+    from onnx import numpy_helper
+
+    from train_cached import WIN, Fbank
+
+    wav = np.memmap(data / "windows.i16", np.int16, "r").reshape(-1, WIN)
+    idx = np.sort(np.random.default_rng(0).choice(len(wav), min(n, len(wav)), replace=False))
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    student.to(dev)
+    fb = Fbank().to(dev)
+
+    def embed():
+        with torch.no_grad():
+            return torch.cat([student(fb(torch.from_numpy(wav[idx[i: i + 50]].astype(np.float32) / 32768).to(dev)[:, 16000:48000]))
+                              for i in range(0, len(idx), 50)])
+
+    def pairs(e):
+        u = torch.nn.functional.normalize(e, dim=-1)
+        return float((u @ u.t())[torch.triu(torch.ones(len(u), len(u), device=u.device), 1) > 0].median())
+
+    e = embed()
+    # its statistics are loose tensors in the converted module (common.write_back)
+    # and stay as shipped in training: find them by value
+    stats = {t.name.rsplit(".", 1)[1]: numpy_helper.to_array(t) for t in onnx.load(str(base)).graph.initializer
+             if t.name.startswith("xvector.dense.nonlinear.batchnorm.")}
+    loose = [t for k, t in [*student.named_buffers(), *student.named_parameters()] if k.startswith("initializers.")]
+    mean, var = ([t for t in loose if np.array_equal(t.detach().cpu().numpy(), stats[k])]
+                 for k in ("running_mean", "running_var"))
+    if len(mean) != 1 or len(var) != 1:
+        raise SystemExit("the last BatchNorm's statistics were not found")
+    with torch.no_grad():
+        mean[0] += e.mean(0) * torch.sqrt(var[0] + 1e-5)
+    after = embed()
+    print(f"centred on {len(idx)} windows: |mean| {float(e.mean(0).norm()):.2f} -> {float(after.mean(0).norm()):.4f}, "
+          f"cosine of two voices (median) {pairs(e):.3f} -> {pairs(after):.3f}")
+    if float(after.mean(0).norm()) > 0.01 * float(e.mean(0).norm()):
+        raise SystemExit("the shift did not take")
+    student.cpu()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("checkpoint", type=Path)
     ap.add_argument("--base", type=Path, default=BASE)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--split-dir", type=Path, help="also write campplus_trunk/head.onnx here")
+    ap.add_argument("--teacher-name", default="ERes2NetV2", help="written into the model's metadata")
+    ap.add_argument("--centre-on", type=Path,
+                    help="cache_teacher.py's folder: subtract the mean embedding of its windows")
     a = ap.parse_args()
     import onnx
     import onnxruntime as ort
@@ -45,8 +97,10 @@ def main() -> int:
     student.load_state_dict(ck["student"])
     student.eval()
     step = ck.get("step", 0)
+    if a.centre_on:
+        centre(student, a.base, a.centre_on)
     n = write_back(a.base, student, a.out,
-                   comment=f"CAM++ zh-cn distilled from ERes2NetV2 on Japanese speech (step {step}); "
+                   comment=f"CAM++ zh-cn distilled from {a.teacher_name} on Japanese speech (step {step}); "
                            "sherpa-embed-asr scripts/distill")
     print(f"wrote {a.out} ({n} tensors)")
 
