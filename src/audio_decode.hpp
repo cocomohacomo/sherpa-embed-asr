@@ -38,6 +38,7 @@ class SampleBuffer {
   ~SampleBuffer() { std::free(p_); }
 
   size_t size() const { return n_; }
+  size_t capacity() const { return cap_; }
   bool empty() const { return n_ == 0; }
   const float* data() const { return p_; }
   float* data() { return p_; }
