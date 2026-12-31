@@ -189,6 +189,10 @@ void Engine::SetDiarizationSoftCap(int32_t max_prototypes) {
     diarizer_ = std::make_unique<OnlineSpeakerClusterer>(dopt);
   }
   diarizer_->SetSoftCap(max_prototypes);
+  /* SetDiarizationSoftCap can lazily create the clusterer. Publish that
+   * state so a concurrent StatsSnapshot try-lock miss does not report the
+   * pre-creation diarization_active value indefinitely. */
+  PublishStats();
 }
 
 int32_t Engine::DiarizationSpeakerCount() const {
