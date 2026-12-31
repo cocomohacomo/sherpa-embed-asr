@@ -38,7 +38,7 @@ class CrosstalkCanceller {
   bool Active() const { return C_ > 1; }
   /* tests: the portable loops on a machine with AVX2 */
   void SetPortable(bool on) { portable_ = on; }
-  void Clear();
+  void Clear(bool preserve_filters = false);
   /* in[c]: n samples; out[c] gets the samples that are ready appended */
   void Push(const float* const* in, int32_t n, std::vector<std::vector<float>>* out);
   /* the held tail (nfft - hop samples per channel) */
