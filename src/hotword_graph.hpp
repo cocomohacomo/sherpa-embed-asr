@@ -7,6 +7,7 @@
 #define SHERPA_EMBED_ASR_HOTWORD_GRAPH_HPP_
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <unordered_map>
@@ -35,7 +36,7 @@ class HotwordGraph {
 
   void Add(const std::vector<int32_t>& tokens, float score) {
     HotwordState* node = root_;
-    for (size_t j = 0; j < tokens.size(); ++j) {
+    for (std::size_t j = 0; j < tokens.size(); ++j) {
       const bool last = j + 1 == tokens.size();
       HotwordState*& next = node->next[tokens[j]];
       if (!next) {
