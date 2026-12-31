@@ -6,6 +6,7 @@
  *   sherpa_embed_asr_mutation_tests [rounds per seed file, default 300]
  */
 #include <chrono>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include <functional>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "archive.hpp"
@@ -115,6 +117,38 @@ void DecodeAudio(const std::string& bytes, const fs::path& file) {
   asr_audio_reader_close(r);
 }
 
+/* A failed create still returns an engine so the host can read its error.
+ * Stats must remain safe before Impl exists and while the diarizer is created
+ * concurrently by the soft-cap API. This is model-free and runs in mutation CI. */
+bool StatsSafeAfterFailedInit(const fs::path& dir) {
+  AsrConfig cfg{};
+  asr_config_init_defaults(&cfg);
+  const std::string missing = (dir / "intentionally_missing_asr_model").string();
+  cfg.model_dir = missing.c_str();
+  AsrEngine* engine = asr_engine_create_ex(&cfg, "");
+  if (!engine) return false;
+
+  auto read_stats = [&]() {
+    char json[8192] = {};
+    const int n = asr_engine_stats_json(engine, json, sizeof(json));
+    return n >= 0 && std::strstr(json, "\"session_audio_dropped\"") &&
+           std::strstr(json, "\"diarization_active\"") && std::strstr(json, "\"punct_model\"");
+  };
+  bool ok = read_stats(); /* after failed Init: Impl may still be null */
+
+  std::atomic<bool> start{false};
+  std::thread setter([&] {
+    while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
+    for (int i = 0; i < 2000; ++i)
+      asr_diarization_set_soft_cap(engine, 4 + (i % 12));
+  });
+  start.store(true, std::memory_order_release);
+  for (int i = 0; i < 2000; ++i) ok = read_stats() && ok;
+  setter.join();
+  asr_engine_destroy(engine);
+  return ok;
+}
+
 }  // namespace
 
 #ifndef _WIN32
@@ -156,6 +190,10 @@ int main(int argc, char** argv) {
   const int rounds = argc > 1 ? std::atoi(argv[1]) : 300;
   const fs::path dir = fs::temp_directory_path() / ("asr_mutation_" + std::to_string(std::random_device{}()));
   fs::create_directories(dir);
+  if (!StatsSafeAfterFailedInit(dir)) {
+    std::fprintf(stderr, "StatsSnapshot failed after failed init / concurrent diarizer setup\n");
+    return 1;
+  }
 #ifndef _WIN32
   if (sherpa_embed_asr::SecureStoreAvailable() && !PendingLabelSurvives(dir)) return 1;
 #endif
