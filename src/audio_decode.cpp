@@ -188,6 +188,7 @@ bool Grow(DecodedAudio* out, size_t frames) {
 
   const size_t required = held + frames * channels;
   const size_t capacity = out->samples.capacity();
+  if (capacity > limit) return false;
   if (required > capacity) {
     /* SampleBuffer::append grows by 1.5x + 4096. Reserve that growth here,
      * clamped to the PCM limit, so append cannot overshoot it on a final block. */
