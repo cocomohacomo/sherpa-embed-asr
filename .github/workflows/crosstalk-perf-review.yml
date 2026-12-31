@@ -1,0 +1,60 @@
+name: crosstalk-perf-review
+on:
+  push:
+    branches:
+      - "perf/xtc-quiet-bypass-*"
+    paths:
+      - "src/crosstalk.cpp"
+      - "src/own_voice.cpp"
+      - "src/crosstalk.hpp"
+      - "src/own_voice.hpp"
+      - "apps/crosstalk_perf.cpp"
+      - "scripts/compare_crosstalk_perf.py"
+      - ".github/workflows/crosstalk-perf-review.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crosstalk-perf-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  paired-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch main baseline
+        run: |
+          git fetch origin main
+          git worktree add /tmp/crosstalk-baseline origin/main
+          cp apps/crosstalk_perf.cpp /tmp/crosstalk-baseline/apps/crosstalk_perf.cpp
+
+      - name: Build baseline and candidate
+        run: |
+          CXXFLAGS="-std=c++17 -O3 -DNDEBUG -pthread -Iinclude -Isrc"
+          g++ $CXXFLAGS /tmp/crosstalk-baseline/apps/crosstalk_perf.cpp \
+            /tmp/crosstalk-baseline/src/crosstalk.cpp \
+            /tmp/crosstalk-baseline/src/own_voice.cpp \
+            /tmp/crosstalk-baseline/src/fft.cpp \
+            -o /tmp/crosstalk-baseline-bin
+          g++ $CXXFLAGS apps/crosstalk_perf.cpp src/crosstalk.cpp src/own_voice.cpp src/fft.cpp \
+            -o /tmp/crosstalk-candidate-bin
+
+      - name: Paired performance and bit-exact comparison
+        run: |
+          python scripts/compare_crosstalk_perf.py \
+            --baseline /tmp/crosstalk-baseline-bin \
+            --candidate /tmp/crosstalk-candidate-bin \
+            --repeats 3 --out crosstalk_perf.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crosstalk-perf-review
+          path: crosstalk_perf.json
+          if-no-files-found: ignore
