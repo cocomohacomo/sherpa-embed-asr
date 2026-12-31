@@ -43,39 +43,58 @@ float FrameDb(const float* x, int32_t n) {
  * channels: coherent. */
 int32_t AnalyzeInput(const std::vector<std::vector<float>>& x, double* gap_db, double* coh, double* lag_ms) {
   constexpr int32_t N = 512, H = 256;
+  constexpr size_t kMaxAnalysisFrames = 256;
+  constexpr size_t kMaxCoherencePairs = 16;
   const size_t C = x.size();
-  const int32_t frames = x.empty() ? 0 : (static_cast<int32_t>(x[0].size()) - N) / H + 1;
+  const int64_t total_frames = x.empty() || x[0].size() < N
+                                   ? 0
+                                   : static_cast<int64_t>((x[0].size() - N) / H + 1);
   *gap_db = 0.0;
   *coh = 1.0;
   *lag_ms = 0.0;
-  if (frames <= 0 || C < 2) return 0;
-  std::vector<std::vector<float>> db(C, std::vector<float>(static_cast<size_t>(frames)));
-  std::vector<float> mx(static_cast<size_t>(frames), -120.f);
-  for (size_t c = 0; c < C; ++c)
-    for (int32_t f = 0; f < frames; ++f) {
-      db[c][static_cast<size_t>(f)] = FrameDb(x[c].data() + static_cast<size_t>(f) * H, N);
-      mx[static_cast<size_t>(f)] = std::max(mx[static_cast<size_t>(f)], db[c][static_cast<size_t>(f)]);
+  if (total_frames <= 0 || C < 2) return 0;
+
+  /* Auto mode holds at most 20 seconds. Analyze a uniform sample of at most
+   * 256 frames, rather than rescanning every 16 ms frame on every check.
+   * stride restores the approximate full-stream speech-frame count. */
+  const int32_t stride = static_cast<int32_t>(
+      std::max<int64_t>(1, (total_frames + static_cast<int64_t>(kMaxAnalysisFrames) - 1) /
+                              static_cast<int64_t>(kMaxAnalysisFrames)));
+  std::vector<int32_t> sampled_frames;
+  sampled_frames.reserve(kMaxAnalysisFrames);
+  for (int64_t f = 0; f < total_frames; f += stride)
+    sampled_frames.push_back(static_cast<int32_t>(f));
+
+  const size_t F = sampled_frames.size();
+  std::vector<std::vector<float>> db(C, std::vector<float>(F));
+  std::vector<float> mx(F, -120.f);
+  for (size_t c = 0; c < C; ++c) {
+    for (size_t i = 0; i < F; ++i) {
+      const size_t at = static_cast<size_t>(sampled_frames[i]) * H;
+      db[c][i] = FrameDb(x[c].data() + at, N);
+      mx[i] = std::max(mx[i], db[c][i]);
     }
+  }
+
   std::vector<float> v = mx;
   std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 10), v.end());
   const float floor = v[v.size() / 10];
-  /* speech: the level above the noise floor (power minus the floor's) at
-   * least 6 dB over the floor -- a fan or air conditioning must not hide it
-   * (docs/MULTICHANNEL_PLAN.md §1d) */
   const double floor_p = std::pow(10.0, floor / 10.0);
-  std::vector<int32_t> speech;
-  for (int32_t f = 0; f < frames; ++f) {
-    const double excess = std::pow(10.0, mx[static_cast<size_t>(f)] / 10.0) - floor_p;
-    if (excess > floor_p * std::pow(10.0, 0.6) && mx[static_cast<size_t>(f)] > -60.f) speech.push_back(f);
-  }
-  if (speech.empty()) return 0;
+  std::vector<size_t> speech;
+  speech.reserve(F);
   std::vector<float> gaps;
+  gaps.reserve(F);
   std::vector<std::pair<size_t, size_t>> top2;
-  for (int32_t f : speech) {
+  top2.reserve(F);
+  std::vector<uint32_t> pair_counts(C * C, 0);
+  for (size_t i = 0; i < F; ++i) {
+    const double excess = std::pow(10.0, mx[i] / 10.0) - floor_p;
+    if (!(excess > floor_p * std::pow(10.0, 0.6) && mx[i] > -60.f)) continue;
+    speech.push_back(i);
     float a = -200.f, b = -200.f;
     size_t ia = 0, ib = 0;
     for (size_t c = 0; c < C; ++c) {
-      const float d = db[c][static_cast<size_t>(f)];
+      const float d = db[c][i];
       if (d > a) {
         b = a;
         ib = ia;
@@ -88,74 +107,103 @@ int32_t AnalyzeInput(const std::vector<std::vector<float>>& x, double* gap_db, d
     }
     gaps.push_back(a - b);
     top2.emplace_back(ia, ib);
+    ++pair_counts[ia * C + ib];
+    ++pair_counts[ib * C + ia];
   }
+  if (speech.empty()) return 0;
   std::nth_element(gaps.begin(), gaps.begin() + static_cast<std::ptrdiff_t>(gaps.size() / 2), gaps.end());
   *gap_db = gaps[gaps.size() / 2];
-  /* Welch coherence per pair over the speech frames */
+
+  /* Only channel pairs that repeatedly compete for the two loudest positions
+   * can influence the decision. Keeping the 16 most frequent pairs bounds
+   * cross-spectrum storage and work at high channel counts. */
+  struct PairCount {
+    size_t a, b;
+    uint32_t count;
+  };
+  std::vector<PairCount> candidates;
+  for (size_t a = 0; a < C; ++a)
+    for (size_t b = a + 1; b < C; ++b) {
+      const uint32_t n = pair_counts[a * C + b];
+      if (n) candidates.push_back({a, b, n});
+    }
+  const size_t pair_n = std::min(kMaxCoherencePairs, candidates.size());
+  std::partial_sort(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(pair_n), candidates.end(),
+                    [](const PairCount& a, const PairCount& b) { return a.count > b.count; });
+  candidates.resize(pair_n);
+
   constexpr int32_t B = N / 2 + 1;
   const int32_t lo = 200 * N / 16000, hi = 3000 * N / 16000;
   std::vector<float> win(N);
-  for (int32_t i = 0; i < N; ++i) win[static_cast<size_t>(i)] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * 3.14159265358979323846 * i / N));
+  for (int32_t i = 0; i < N; ++i)
+    win[static_cast<size_t>(i)] =
+        static_cast<float>(0.5 - 0.5 * std::cos(2.0 * 3.14159265358979323846 * i / N));
   std::vector<std::vector<std::complex<float>>> spec(C, std::vector<std::complex<float>>(N));
   std::vector<std::vector<double>> pxx(C, std::vector<double>(B, 0.0));
-  std::vector<std::vector<std::vector<std::complex<double>>>> pxy(
-      C, std::vector<std::vector<std::complex<double>>>(C, std::vector<std::complex<double>>(B)));
-  /* time difference of arrival (GCC-PHAT) between the loudest two channels:
-   * microphones at the speakers are a metre or so apart (several ms), a
-   * stereo recorder's or a laptop's within 30 cm (under 1 ms) */
+  std::vector<std::vector<std::complex<double>>> pxy(
+      candidates.size(), std::vector<std::complex<double>>(B, {0.0, 0.0}));
+
+  /* GCC-PHAT still uses each frame's loudest pair; coherence accumulates only
+   * for the bounded set of candidate pairs, over the same sampled speech set. */
   std::vector<float> lags;
   std::vector<std::complex<float>> cross(N);
   constexpr int32_t kMaxLag = 160; /* 10 ms */
   for (size_t si = 0; si < speech.size(); ++si) {
-    const int32_t f = speech[si];
+    const int32_t f = sampled_frames[speech[si]];
     for (size_t c = 0; c < C; ++c) {
+      const size_t at = static_cast<size_t>(f) * H;
       for (int32_t i = 0; i < N; ++i)
-        spec[c][static_cast<size_t>(i)] = {x[c][static_cast<size_t>(f) * H + static_cast<size_t>(i)] * win[static_cast<size_t>(i)], 0.f};
+        spec[c][static_cast<size_t>(i)] = {x[c][at + static_cast<size_t>(i)] * win[static_cast<size_t>(i)], 0.f};
       Fft(spec[c], false);
       for (int32_t b = lo; b <= hi; ++b) pxx[c][static_cast<size_t>(b)] += std::norm(spec[c][static_cast<size_t>(b)]);
     }
-    {
-      const auto& sa = spec[top2[si].first];
-      const auto& sb = spec[top2[si].second];
-      for (int32_t b = 0; b < N; ++b) {
-        const std::complex<float> r = sa[static_cast<size_t>(b)] * std::conj(sb[static_cast<size_t>(b)]);
-        const float m = std::abs(r);
-        cross[static_cast<size_t>(b)] = m > 1e-20f ? r / m : std::complex<float>(0.f, 0.f);
-      }
-      Fft(cross, true);
-      int32_t best_k = 0;
-      float best_v = -1.f, sum = 0.f;
-      for (int32_t k = -kMaxLag; k <= kMaxLag; ++k) {
-        const float v = cross[static_cast<size_t>((k + N) % N)].real();
-        sum += std::fabs(v);
-        if (v > best_v) {
-          best_v = v;
-          best_k = k;
-        }
-      }
-      if (best_v > 3.f * sum / (2 * kMaxLag + 1)) lags.push_back(std::fabs(static_cast<float>(best_k)));
+    const auto& sa = spec[top2[si].first];
+    const auto& sb = spec[top2[si].second];
+    for (int32_t b = 0; b < N; ++b) {
+      const std::complex<float> r = sa[static_cast<size_t>(b)] * std::conj(sb[static_cast<size_t>(b)]);
+      const float m = std::abs(r);
+      cross[static_cast<size_t>(b)] = m > 1e-20f ? r / m : std::complex<float>(0.f, 0.f);
     }
-    for (size_t a = 0; a < C; ++a)
-      for (size_t c = a + 1; c < C; ++c)
-        for (int32_t b = lo; b <= hi; ++b)
-          pxy[a][c][static_cast<size_t>(b)] += std::complex<double>(spec[a][static_cast<size_t>(b)]) *
-                                               std::conj(std::complex<double>(spec[c][static_cast<size_t>(b)]));
+    Fft(cross, true);
+    int32_t best_k = 0;
+    float best_v = -1.f, sum = 0.f;
+    for (int32_t k = -kMaxLag; k <= kMaxLag; ++k) {
+      const float value = cross[static_cast<size_t>((k + N) % N)].real();
+      sum += std::fabs(value);
+      if (value > best_v) {
+        best_v = value;
+        best_k = k;
+      }
+    }
+    if (best_v > 3.f * sum / (2 * kMaxLag + 1)) lags.push_back(std::fabs(static_cast<float>(best_k)));
+
+    for (size_t p = 0; p < candidates.size(); ++p) {
+      const auto& pair = candidates[p];
+      const auto& a = spec[pair.a];
+      const auto& b = spec[pair.b];
+      for (int32_t bin = lo; bin <= hi; ++bin)
+        pxy[p][static_cast<size_t>(bin)] +=
+            std::complex<double>(a[static_cast<size_t>(bin)]) *
+            std::conj(std::complex<double>(b[static_cast<size_t>(bin)]));
+    }
   }
+
   double best = 0.0;
-  for (size_t a = 0; a < C; ++a)
-    for (size_t c = a + 1; c < C; ++c) {
-      double m = 0.0;
-      for (int32_t b = lo; b <= hi; ++b)
-        m += std::norm(pxy[a][c][static_cast<size_t>(b)]) /
-             (pxx[a][static_cast<size_t>(b)] * pxx[c][static_cast<size_t>(b)] + 1e-30);
-      best = std::max(best, m / (hi - lo + 1));
-    }
+  for (size_t p = 0; p < candidates.size(); ++p) {
+    const auto& pair = candidates[p];
+    double mean = 0.0;
+    for (int32_t bin = lo; bin <= hi; ++bin)
+      mean += std::norm(pxy[p][static_cast<size_t>(bin)]) /
+              (pxx[pair.a][static_cast<size_t>(bin)] * pxx[pair.b][static_cast<size_t>(bin)] + 1e-30);
+    best = std::max(best, mean / (hi - lo + 1));
+  }
   *coh = best;
   if (!lags.empty()) {
     std::nth_element(lags.begin(), lags.begin() + static_cast<std::ptrdiff_t>(lags.size() / 2), lags.end());
     *lag_ms = lags[lags.size() / 2] / 16.0;
   }
-  return static_cast<int32_t>(speech.size());
+  return static_cast<int32_t>(std::min<int64_t>(
+      std::numeric_limits<int32_t>::max(), static_cast<int64_t>(speech.size()) * stride));
 }
 
 }  // namespace
@@ -264,7 +312,7 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
 bool Engine::DecideAutoInput(bool force) {
   if (impl_->auto_buf.empty() || impl_->auto_buf[0].empty()) return true;
   const size_t len = impl_->auto_buf[0].size();
-  if (!force && len < impl_->auto_checked + kSampleRate / 2) return true; /* check every 0.5 s */
+  if (!force && len < impl_->auto_checked + 2 * kSampleRate) return true; /* bounded analysis every 2 s */
   impl_->auto_checked = len;
   double gap = 0.0, coh = 1.0, lag = 0.0;
   const int32_t speech = AnalyzeInput(impl_->auto_buf, &gap, &coh, &lag); /* 16 ms frames */
