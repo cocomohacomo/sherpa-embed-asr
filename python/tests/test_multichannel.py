@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import unittest
 from pathlib import Path
 
@@ -208,6 +209,36 @@ class MultichannelTests(unittest.TestCase):
         # without diarization (speakers cannot be told by voice): the mean, as before
         st, _ = self._run_cfg(x, "input_mode=array", "configs/asr_default.json")
         self.assertEqual(st["mode"], "mix")
+
+    def test_stats_can_be_read_during_first_multichannel_setup(self) -> None:
+        """Concurrent stats reads must not race the first channels-vector allocation."""
+        x = np.stack([self.ch0[: 8 * 16000], self.ch1[: 8 * 16000]], axis=1)
+        events: list = []
+        eng = _engine(events, "input_mode=separate")
+        stop = threading.Event()
+        errors: list[str] = []
+
+        def read_stats() -> None:
+            while not stop.is_set():
+                try:
+                    stats = json.loads(eng._read_text(eng._lib.asr_engine_stats_json))
+                    self.assertIn("diarization_active", stats)
+                    self.assertIn("audio_conditioning", stats)
+                except Exception as exc:
+                    errors.append(str(exc))
+                    stop.set()
+
+        reader = threading.Thread(target=read_stats)
+        reader.start()
+        try:
+            for i in range(0, x.shape[0], 1600):
+                eng.push_pcm_channels(x[i: i + 1600])
+            eng.flush()
+        finally:
+            stop.set()
+            reader.join()
+            eng.close()
+        self.assertFalse(errors, errors)
 
     def test_auto_high_channel_count_stays_mix(self) -> None:
         """64 identical channels exercise the bounded auto-analysis path without allocating 64 VADs."""
