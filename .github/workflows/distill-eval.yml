@@ -1,0 +1,72 @@
+name: distill-eval
+# Which speaker models tell Japanese voices apart, and at what CPU cost: the
+# shipped CAM++, candidate teachers and candidate students (docs/DIAR_DISTILL.md).
+# JVNV (CC BY-SA 4.0) and the models are fetched at run time, never stored here.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "scripts/distill/evaluate.py"
+      - ".github/workflows/distill-eval.yml"
+
+concurrency:
+  group: distill-eval-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONPATH: python
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python dependencies
+        run: python -m pip install "numpy>=1.24,<2.3" scipy onnx pyarrow kaldi-native-fbank onnxruntime "sherpa-onnx==2.0.1"
+
+      - name: Models and text assets (cached)
+        uses: ./.github/actions/models
+
+      - name: Cache JVNV clips
+        uses: actions/cache@v4
+        with:
+          path: .cache/eval/jvnv
+          key: jvnv-40-v1
+
+      - name: Clips and candidate models
+        run: |
+          test -f .cache/eval/jvnv/manifest.json || python scripts/fetch_jvnv_manifest.py --per-speaker 40
+          mkdir -p .cache/distill && cd .cache/distill
+          K=https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models
+          H=https://huggingface.co
+          curl -fsSL --retry 3 -o eres2netv2.onnx $K/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx
+          curl -fsSL --retry 3 -o redimnet2_b3.onnx $H/Kong-77/ReDimNet2-B3-B6-ONNX/resolve/main/b3.onnx
+          curl -fsSL --retry 3 -o redimnet2_b6.onnx $H/Kong-77/ReDimNet2-B3-B6-ONNX/resolve/main/b6.onnx
+          printf '%s  %s\n' 26de1d50ef3d46343b6d5208f0334610f3d3ec034694da3be9a29e40227d6163 redimnet2_b3.onnx \
+            e517c13c1c99d6d60e0164ee99bc6c880711766f4fd55a456616c41f6adb8a38 redimnet2_b6.onnx | sha256sum -c
+
+      - name: Separability and CPU time (one thread)
+        run: |
+          python scripts/distill/evaluate.py --threads 1 --set jvnv=.cache/eval/jvnv/manifest.json \
+            --meetings 300 --pieces 0,3,2,1.5,1.0 \
+            --model campplus=models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx \
+            --model eres2netv2=.cache/distill/eres2netv2.onnx \
+            --model redimnet2-b3=.cache/distill/redimnet2_b3.onnx \
+            --model redimnet2-b6=.cache/distill/redimnet2_b6.onnx \
+            --out distill_eval.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: distill-eval
+          path: distill_eval.json
+          if-no-files-found: ignore
