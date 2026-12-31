@@ -209,6 +209,13 @@ class MultichannelTests(unittest.TestCase):
         st, _ = self._run_cfg(x, "input_mode=array", "configs/asr_default.json")
         self.assertEqual(st["mode"], "mix")
 
+    def test_auto_high_channel_count_stays_mix(self) -> None:
+        """64 identical channels exercise the bounded auto-analysis path without allocating 64 VADs."""
+        mono = self.ch0[: 4 * 16000]
+        x = np.repeat(mono[:, None], 64, axis=1)
+        st, _ = self._auto(x)
+        self.assertEqual(st["mode"], "mix", st)
+
     def test_auto_keeps_a_copied_channel_mixed_with_diarization(self) -> None:
         """One microphone on both channels (most "stereo" files): never array."""
         x = np.stack([self.ch0, self.ch0], axis=1)
