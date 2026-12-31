@@ -200,6 +200,8 @@ int32_t Engine::DiarizationSpeakerCount() const {
 
 EngineStats Engine::StatsSnapshot() const {
   EngineStats out;
+  AudioConditioningStats conditioning;
+  bool have_conditioning = false;
   /* Keep WorkLock for the complete lifetime of every diarizer_ read. A
    * try-lock miss uses the last published snapshot and must not inspect the
    * mutable unique_ptr while the worker may create/reset it. */
@@ -207,6 +209,11 @@ EngineStats Engine::StatsSnapshot() const {
   if (work_lock.owns_lock()) {
     out = stats_;
     out.diarization_active = diarizer_ ? 1 : 0;
+    if (impl_ && !impl_->channels.empty() && impl_->Ch(0).conditioner.Enabled()) {
+      std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
+      conditioning = impl_->Ch(0).audio_stats;
+      have_conditioning = true;
+    }
     if (diarizer_) {
       out.embed_calls = diarizer_->EmbedCalls();
       out.embed_cache_hits = diarizer_->EmbedCacheHits();
@@ -251,18 +258,13 @@ EngineStats Engine::StatsSnapshot() const {
   }
   /* diarization_active was captured while WorkLock was held (or from the
    * published speaker snapshot on contention). */
-  if (impl_ && !impl_->channels.empty() && impl_->Ch(0).conditioner.Enabled()) {
-    AudioConditioningStats a;
-    {
-      std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
-      a = impl_->Ch(0).audio_stats;
-    }
+  if (have_conditioning) {
     out.audio_conditioning = 1;
-    out.audio_gain_db = a.gain_db;
-    out.audio_speech_dbfs = a.speech_dbfs;
-    out.audio_noise_dbfs = a.noise_dbfs;
-    out.audio_hum_hz = a.hum_hz;
-    out.audio_clipped = a.clipped;
+    out.audio_gain_db = conditioning.gain_db;
+    out.audio_speech_dbfs = conditioning.speech_dbfs;
+    out.audio_noise_dbfs = conditioning.noise_dbfs;
+    out.audio_hum_hz = conditioning.hum_hz;
+    out.audio_clipped = conditioning.clipped;
   }
   if (impl_) {
     std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
