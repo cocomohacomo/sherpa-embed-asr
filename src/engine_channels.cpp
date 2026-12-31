@@ -35,12 +35,13 @@ float FrameDb(const float* x, int32_t n) {
   return static_cast<float>(10.0 * std::log10(e / std::max(1, n) + 1e-12));
 }
 
-/* input_mode=auto: on the speech frames of the held input, the level gap
- * between the loudest and the next channel (median, dB) and the coherence
- * of every channel pair (mean magnitude-squared coherence 200-3000 Hz; the
- * largest pair). One microphone per speaker: a large gap and incoherent
- * channels; a stereo recorder (XY / ORTF) or one microphone on two
- * channels: coherent. */
+/* input_mode=auto: on sampled speech frames of the held input, the level gap
+ * between the loudest and the next channel (median, dB), the delay of that
+ * top pair (GCC-PHAT median), and coherence (mean magnitude-squared coherence
+ * 200-3000 Hz) of the most frequent top-two channel pairs. The pair set is
+ * bounded to 16 at high channel counts. One microphone per speaker: a large
+ * gap and incoherent channels; a stereo recorder (XY / ORTF) or one
+ * microphone on two channels: coherent. */
 int32_t AnalyzeInput(const std::vector<std::vector<float>>& x, double* gap_db, double* coh, double* lag_ms) {
   constexpr int32_t N = 512, H = 256;
   constexpr size_t kMaxAnalysisFrames = 256;
@@ -129,7 +130,11 @@ int32_t AnalyzeInput(const std::vector<std::vector<float>>& x, double* gap_db, d
     }
   const size_t pair_n = std::min(kMaxCoherencePairs, candidates.size());
   std::partial_sort(candidates.begin(), candidates.begin() + static_cast<std::ptrdiff_t>(pair_n), candidates.end(),
-                    [](const PairCount& a, const PairCount& b) { return a.count > b.count; });
+                    [](const PairCount& a, const PairCount& b) {
+                      if (a.count != b.count) return a.count > b.count;
+                      if (a.a != b.a) return a.a < b.a;
+                      return a.b < b.b;
+                    });
   candidates.resize(pair_n);
 
   constexpr int32_t B = N / 2 + 1;
