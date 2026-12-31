@@ -173,7 +173,7 @@ def main() -> int:
             u, _, vt = torch.linalg.svd(s0.t() @ t, full_matrices=False)
             r = (u @ vt).float()
             print(f"{k}: cos {F.cosine_similarity(s0.float() @ r, t.float()).mean():.3f} after Procrustes", flush=True)
-            rots[k] = Rotation(r).to(dev)
+            rots[k] = Rotation(r.cpu()).to(dev)
     set_train(student, a.freeze_bn)
 
     groups = [{"params": [p], "scale": max(float(p.detach().pow(2).mean().sqrt()), 1e-6)}
