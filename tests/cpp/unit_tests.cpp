@@ -2401,7 +2401,7 @@ int main() {
   Run("TestTermsFromEdit", TestTermsFromEdit);
   Run("TestLearnTerms", TestLearnTerms);
   Run("TestHotwordGraphSharedPrefixOrder", TestHotwordGraphSharedPrefixOrder);
-    Run("TestPunctTidy", TestPunctTidy);
+  Run("TestPunctTidy", TestPunctTidy);
   Run("TestHomophoneSession", TestHomophoneSession);
   Run("TestCrosstalkAlignment", TestCrosstalkAlignment);
   Run("TestTermGraph", TestTermGraph);
