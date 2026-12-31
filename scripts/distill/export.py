@@ -36,6 +36,7 @@ def main() -> int:
     ap.add_argument("--base", type=Path, default=BASE)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--split-dir", type=Path, help="also write campplus_trunk/head.onnx here")
+    ap.add_argument("--teacher-name", default="ERes2NetV2", help="written into the model's metadata")
     a = ap.parse_args()
     import onnx
     import onnxruntime as ort
@@ -46,7 +47,7 @@ def main() -> int:
     student.eval()
     step = ck.get("step", 0)
     n = write_back(a.base, student, a.out,
-                   comment=f"CAM++ zh-cn distilled from ERes2NetV2 on Japanese speech (step {step}); "
+                   comment=f"CAM++ zh-cn distilled from {a.teacher_name} on Japanese speech (step {step}); "
                            "sherpa-embed-asr scripts/distill")
     print(f"wrote {a.out} ({n} tensors)")
 
