@@ -181,7 +181,21 @@ drmp3_bool32 Mp3Tell(void* u, drmp3_int64* c) {
 }
 
 bool Grow(DecodedAudio* out, size_t frames) {
-  return out->samples.size() + frames * static_cast<size_t>(out->channels) <= kMaxSamples;
+  const size_t limit = static_cast<size_t>(kMaxSamples);
+  const size_t held = out->samples.size();
+  const size_t channels = static_cast<size_t>(out->channels);
+  if (channels == 0 || held > limit || frames > (limit - held) / channels) return false;
+
+  const size_t required = held + frames * channels;
+  const size_t capacity = out->samples.capacity();
+  if (required > capacity) {
+    /* SampleBuffer::append grows by 1.5x + 4096. Reserve that growth here,
+     * clamped to the PCM limit, so append cannot overshoot it on a final block. */
+    const size_t slack = capacity / 2 + 4096;
+    const size_t grown = slack > limit - capacity ? limit : capacity + slack;
+    out->samples.reserve(std::max(required, grown));
+  }
+  return true;
 }
 
 /* WAV: the stated length up front, so the samples are not grown (and the
