@@ -107,6 +107,9 @@ def augment(y: torch.Tensor, g: torch.Generator, a) -> torch.Tensor:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", type=Path, required=True)
+    ap.add_argument("--more", type=Path, action="append", default=[],
+                    help="another cache_teacher.py folder, for training only (windows also in --data are left out)")
+    ap.add_argument("--init", type=Path, help="start from this checkpoint's student instead of the shipped model")
     ap.add_argument("--teachers", default="b6")
     ap.add_argument("--sep-set")
     ap.add_argument("--student", type=Path, default=STUDENT)
@@ -138,22 +141,46 @@ def main() -> int:
     torch.manual_seed(a.seed)
     rng = np.random.default_rng(a.seed)
     names = a.teachers.split(",")
-    n = json.loads((a.data / "windows.json").read_text())["n"]
-    for k in names:
-        n = min(n, int((a.data / f"teacher_{k}.done").read_text()))
-    n = min(n, a.rows) if a.rows else n
-    wav = np.memmap(a.data / "windows.i16", np.int16, "r")[: n * WIN].reshape(n, WIN)
-    tgt = {k: torch.from_numpy(np.load(a.data / f"teacher_{k}.npy", mmap_mode="r")[:n].copy()).to(dev) for k in names}
+
+    def folder(d: Path):
+        n = json.loads((d / "windows.json").read_text())["n"]
+        for k in names:
+            n = min(n, int((d / f"teacher_{k}.done").read_text()))
+        return np.memmap(d / "windows.i16", np.int16, "r")[: n * WIN].reshape(n, WIN), \
+            {k: np.load(d / f"teacher_{k}.npy", mmap_mode="r")[:n] for k in names}
+
+    parts = [folder(d) for d in [a.data, *a.more]]
+    if a.rows:
+        parts[0] = parts[0][0][: a.rows], {k: v[: a.rows] for k, v in parts[0][1].items()}
+    wavs, n = [w for w, _ in parts], len(parts[0][0])
+    first = np.cumsum([0] + [len(w) for w in wavs])
+    tgt = {k: torch.from_numpy(np.concatenate([t[k] for _, t in parts])).to(dev) for k in names}
+
+    def read(idx: np.ndarray) -> np.ndarray:
+        x = np.empty((len(idx), WIN), np.float32)
+        for w, lo, hi in zip(wavs, first[:-1], first[1:]):
+            m = np.where((idx >= lo) & (idx < hi))[0]
+            if len(m):
+                x[m] = w[idx[m] - lo]
+        return x / 32768
+
     order = np.random.default_rng(1234).permutation(n)
     vi, ti = np.sort(order[: a.valid_n]), order[a.valid_n:]
+    seen = {w.tobytes() for w in wavs[0][:, 30000:30400]} if a.more else set()
+    for w, lo in zip(wavs[1:], first[1:]):
+        new = [i for i, q in enumerate(w[:, 30000:30400]) if q.tobytes() not in seen]
+        print(f"{len(new)} of {len(w)} windows are new", flush=True)
+        ti = np.concatenate([ti, lo + np.array(new, dtype=np.int64)])
     fb = Fbank().to(dev)
     student = load_torch(a.student).to(dev)
+    if a.init:
+        student.load_state_dict(torch.load(a.init, map_location=dev, weights_only=True)["student"])
     print(f"train {len(ti)} windows, valid {len(vi)}, teachers {names}, safe sqrt {safe_sqrt(student)}, {dev}", flush=True)
     set_train(student, a.freeze_bn)
     amp = a.amp and dev.type == "cuda"
 
     def load(idx) -> torch.Tensor:
-        return torch.from_numpy(wav[np.sort(idx)].astype(np.float32) / 32768).to(dev, non_blocking=True)
+        return torch.from_numpy(read(np.sort(idx))).to(dev, non_blocking=True)
 
     fast: dict = {}
 
@@ -262,7 +289,7 @@ def main() -> int:
 
     def draw():
         idx = np.sort(rng.choice(ti, a.batch, replace=False))
-        return idx, wav[idx].astype(np.float32) / 32768
+        return idx, read(idx)
 
     nxt = ex.submit(draw)
     t0 = start = time.time()
