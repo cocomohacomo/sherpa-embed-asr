@@ -271,6 +271,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `audio.gain_scope` | — | audio_gain_scope | `vad` |
 | `audio.vad_hpf_hz` | — | audio_vad_hpf_hz | `0.0` |
 | `audio.asr_filter` | — | audio_asr_filter | `false` |
+| `input.sample_rate` | — | input_sample_rate | `0` |
 | `input.mode` | — | input_mode | `mix` |
 | `input.channel_gate_db` | — | channel_gate_db | `6.0` |
 | `input.channel_hold_sec` | — | channel_hold_sec | `0.15` |
@@ -278,7 +279,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `input.channel_xtc` | — | channel_xtc | `true` |
 | `input.channel_diarization` | — | channel_diarization | `true` |
 | `input.channel_fixed_speakers` | — | channel_fixed_speakers | `0` |
-| `input.auto_array` | — | input_auto_array | `true` |
+| `input.auto_array` | — | input_auto_array | `false` |
 | `input.channel_speakers` | — | channel_speakers | `""` |
 | `audio.notch` | — | audio_notch | `false` |
 | `correction.lm` | — | correction_lm | `ngram` |

@@ -38,15 +38,10 @@ internal static class Program
             Console.Error.WriteLine($"Failed to load 16-bit mono WAV: {wav}");
             return 1;
         }
-        if (sampleRate != 16000)
-        {
-            Console.Error.WriteLine($"Expected 16 kHz WAV, got {sampleRate}");
-            return 1;
-        }
-
         var options = lowMem
             ? AsrEngineOptions.CreateLowMem()
             : AsrEngineOptions.CreateDefaults();
+        options.SampleRate = sampleRate; // the engine converts it to 16 kHz
         if (!string.IsNullOrEmpty(provider))
         {
             options.Provider = provider;

@@ -494,6 +494,8 @@ ASR_API int asr_engine_stats_json(const AsrEngine* engine, char* out, int32_t ou
   num("audio_hum_hz", s.audio_hum_hz, 3);
   count("audio_clipped", s.audio_clipped);
   count("input_channels", s.input_channels);
+  count("input_inverted_channels", s.input_inverted);
+  count("input_sample_rate", s.input_sample_rate);
   str("input_mode_used", s.input_mode_used);
   num("input_level_diff_db", s.input_level_diff_db, 3);
   num("input_coherence", s.input_coherence, 3);

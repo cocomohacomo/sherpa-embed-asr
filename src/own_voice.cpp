@@ -81,7 +81,10 @@ void OwnVoiceDetector::Update(const float* raw_db, float margin_db, uint8_t* own
     for (size_t j = 0; j < C; ++j)
       if (j != k) expect = std::max(expect, recent_max_[j] + leak_[k][j]);
     own[k] = (db[k] >= expect + margin_db && db[k] > floor_[k] + kOwnDb) ? 1 : 0;
-    if (explained) explained[k] = db[k] <= expect + 3.f ? 1 : 0;
+    /* nothing of the others heard above k's noise (a far or unused
+     * microphone): a filter learned there turns noise into a gain, and the
+     * others' voices came out of it louder than they went in */
+    if (explained) explained[k] = db[k] <= expect + 3.f && recent_max_[k] > floor_[k] ? 1 : 0;
   }
   ++frames_;
 }

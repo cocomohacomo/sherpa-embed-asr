@@ -270,6 +270,45 @@ class MultichannelTests(unittest.TestCase):
         st, _ = self._auto(x)
         self.assertEqual(st["mode"], "mix", st)
 
+    def test_mix_turns_over_a_channel_in_opposite_phase(self) -> None:
+        """A balanced cable on a stereo input: the mean cancelled the voice, no text at all."""
+        noise = np.random.default_rng(3).normal(0, 3e-4, self.ch0.size).astype(np.float32)
+        one, _ = self._run_one(self.ch0)
+        st, finals = self._run_cfg(np.stack([self.ch0, noise - self.ch0], axis=1), "input_mode=mix", "configs/asr_default.json")
+        self.assertEqual(st["inverted_channels"], 1)
+        from sherpa_embed_asr.cer import character_error_ops
+
+        ops = character_error_ops(one, _plain("".join(e["text"] for e in finals)))
+        self.assertLessEqual(ops.sub + ops.ins + ops.delete, len(one) // 20)
+
+    def _run_one(self, x: np.ndarray) -> tuple[str, list[dict]]:
+        events: list = []
+        eng = _engine(events)
+        try:
+            for i in range(0, x.size, 1600):
+                eng.push_pcm(x[i: i + 1600])
+            eng.flush()
+        finally:
+            eng.close()
+        return _plain("".join(e["text"] for e in _finals(events))), _finals(events)
+
+    def test_auto_does_not_choose_the_array(self) -> None:
+        """One person before two microphones 10 cm apart (own reverberation in
+        each): auto took the array, which lost half the words. Mix."""
+        rng = np.random.default_rng(5)
+        n = 4800
+        tail = np.exp(-6.9 * np.arange(n) / n)
+        both = []
+        for lag in (0, 4):
+            h = rng.standard_normal(n) * tail * 0.08
+            h[lag] += 1.0
+            both.append(np.convolve(self.ch0, h)[: self.ch0.size])
+        x = np.stack(both, axis=1).astype(np.float32)
+        x *= 0.5 / np.abs(x).max()
+        st, _ = self._run_cfg(x, "input_mode=auto", "configs/asr_diarization.json")
+        self.assertLess(st["coherence"], 0.8)  # what the array was chosen by
+        self.assertEqual(st["mode"], "mix")
+
     def test_auto_keeps_a_copied_channel_mixed_with_diarization(self) -> None:
         """One microphone on both channels (most "stereo" files): never array."""
         x = np.stack([self.ch0, self.ch0], axis=1)

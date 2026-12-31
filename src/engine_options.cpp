@@ -230,6 +230,9 @@ std::string OptionRangeError(const EngineOptionsNative& o, const AsrConfig& c) {
   check("early_commit_force_factor", o.early_commit_force_factor, -1, 100);
   if (o.early_commit_sec > 0.0 && o.early_commit_force_factor > 0.0)
     check("early_commit_sec*early_commit_force_factor", o.early_commit_sec * o.early_commit_force_factor, 0, 600);
+  /* 0 (option) = the config's rate; 0 (config) = 16 kHz */
+  if (o.input_sample_rate != 0) check("input_sample_rate", o.input_sample_rate, 1000, 768000);
+  else if (c.sample_rate != 0) check("sample_rate", c.sample_rate, 1000, 768000);
   size_t langs = o.asr_languages.empty() ? 0 : 1;
   for (char ch : o.asr_languages) langs += ch == ',';
   check("asr_languages(count)", static_cast<double>(langs), 0, 8);
@@ -297,7 +300,9 @@ bool PrepareConfig(const AsrConfig& in, const char* options, PreparedConfig* out
       out->error = path + ": " + k + "=" + v + " is out of range";
       return false;
     }
-    if (k == "sample_rate") out->cfg.sample_rate = static_cast<int32_t>(d);
+    if (k == "sample_rate") { /* the host's device before the file: only the host knows what it pushes */
+      if (in.sample_rate == 0 || in.sample_rate == 16000) out->cfg.sample_rate = static_cast<int32_t>(d);
+    }
     else if (k == "num_threads_asr") out->cfg.num_threads_asr = static_cast<int32_t>(d);
     else if (k == "enable_diarization") out->cfg.enable_diarization = ParseBool(v) ? 1 : 0;
     else if (k == "max_speakers") out->cfg.max_speakers = static_cast<int32_t>(d);

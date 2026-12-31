@@ -425,6 +425,11 @@ void Engine::MaybeSentenceCommit(ChannelState& ch, int64_t end) {
 }
 
 bool Engine::PushPcm(const float* samples, int32_t num_samples) {
+  if (impl_ && impl_->resample_filter && samples && num_samples > 0) return PushResampled(&samples, 1, num_samples);
+  return PushPcm16k(samples, num_samples);
+}
+
+bool Engine::PushPcm16k(const float* samples, int32_t num_samples) {
   if (!impl_ || !samples || num_samples <= 0) {
     SetLastError("PushPcm: invalid state or empty input", ASR_ERR_INVALID_ARGUMENT);
     return false;
@@ -752,6 +757,7 @@ void Engine::FlushChannel(ChannelState& ch, double sr) {
 bool Engine::Flush() {
   if (!impl_) return false;
   const double sr = kSampleRate;
+  const bool tail = FlushResampled();
   if (impl_->opt.input_mode == "auto" && impl_->auto_mode.empty()) DecideAutoInput(true);
   FlushChannelInput();
   for (auto& c : impl_->channels) FlushChannel(*c, sr);
@@ -772,7 +778,7 @@ bool Engine::Flush() {
   for (const auto& l : impl_->langs)
     if (l.rec) l.rec->ReleaseMemory();
 #endif
-  return reset && ok;
+  return reset && ok && tail;
 }
 
 bool Engine::Reset() {
@@ -803,6 +809,8 @@ bool Engine::Reset() {
   impl_->auto_mode.clear(); /* the next stream may come from other microphones */
   impl_->auto_buf.clear();
   impl_->auto_checked = 0;
+  impl_->polarity.Clear();
+  impl_->resamplers.clear();
   for (auto& c : impl_->channels) {
     static_cast<StreamState&>(*c) = StreamState{};
     c->ring.Clear();

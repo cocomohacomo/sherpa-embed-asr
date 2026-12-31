@@ -103,10 +103,24 @@ def one(job: tuple[str, str, Path]) -> tuple[str, str, list[int], float, float]:
     from sherpa_embed_asr.cer import character_error_ops, normalize_for_cer
 
     variant, options, wav = job
+    src, tmp = wav, None
+    if m := re.search(r"(?:^|;)wav_rate=(\d+)", options):  # the same audio at another rate: the engine's own conversion
+        from fractions import Fraction
+
+        from scipy.signal import resample_poly
+
+        options, rate = options.replace(m.group(0), ""), int(m.group(1))
+        f = Fraction(rate, SR)
+        tmp = src = wav.with_name(f".{wav.stem}.{variant}.tmp")
+        with wave.open(str(src), "wb") as w:
+            w.setparams((1, 2, rate, 0, "NONE", ""))
+            w.writeframes((np.clip(resample_poly(read(wav), f.numerator, f.denominator), -1, 1) * 32767).astype("<i2").tobytes())
     t = time.time()
-    p = subprocess.run([str(tool()), str(wav), "--options", f"root={REPO};config={REPO / 'configs/asr_diarization.json'};emit_partials=0;{options}"],
+    p = subprocess.run([str(tool()), str(src), "--options", f"root={REPO};config={REPO / 'configs/asr_diarization.json'};emit_partials=0;{options}"],
                        capture_output=True, text=True, encoding="utf-8", check=True)
     wall = time.time() - t
+    if tmp:
+        tmp.unlink()
     if "unknown options ignored" in p.stderr + p.stdout:  # the variant would silently be the default
         raise SystemExit(f"{variant}: {next(x for x in (p.stderr + p.stdout).splitlines() if 'unknown options' in x)}")
     ev = [json.loads(x) for x in p.stdout.splitlines() if x.startswith("{")]
@@ -153,7 +167,7 @@ def main() -> int:
     m.add_argument("--music", type=Path, help="directory of 16 kHz mono music (wav): the music conditions")
     r = sub.add_parser("run")
     r.add_argument("--in", dest="inp", type=Path, required=True)
-    r.add_argument("--variants", default="new=")
+    r.add_argument("--variants", default="new=", help="name=key=value,key=value;name2=... ; wav_rate=48000: the audio pushed at that rate")
     r.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     r.add_argument("--report", type=Path)
     a = ap.parse_args()

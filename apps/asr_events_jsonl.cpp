@@ -169,10 +169,11 @@ int main(int argc, char** argv) {
   std::vector<float> pcm;
   int32_t sr = 0;
   uint16_t nch = 1;
-  if (!LoadWavPcm16Mono(argv[1], &pcm, &sr, &nch) || sr != 16000) {
-    std::cerr << "need 16 kHz 16-bit WAV\n";
+  if (!LoadWavPcm16Mono(argv[1], &pcm, &sr, &nch)) {
+    std::cerr << "need 16-bit PCM WAV\n";
     return 1;
   }
+  cfg.sample_rate = sr; /* converted by the engine */
   AsrEngine* eng = asr_engine_create_ex(&cfg, options.c_str());
   asr_engine_set_callback(eng, OnEvent, nullptr);
   const char* err = asr_engine_last_error(eng);

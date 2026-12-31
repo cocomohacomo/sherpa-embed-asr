@@ -119,7 +119,7 @@ typedef struct AsrConfig {
   const char* joiner_path;
   const char* provider;           /* "cpu" (only product value) */
   const char* openvino_config;    /* ignored; kept for struct layout */
-  int32_t sample_rate;            /* default 16000 */
+  int32_t sample_rate;            /* Hz of the audio the host pushes, default 16000 (see asr_engine_push_pcm) */
   int32_t num_threads_asr;        /* 1..2 recommended */
   int32_t enable_diarization;     /* embedding diarizer (see create_ex) */
   int32_t max_speakers;           /* 0 = unbounded soft-cap later */
@@ -351,8 +351,13 @@ ASR_API void asr_engine_set_callback(AsrEngine* engine,
                                      void* user_data);
 
 /**
- * Push mono PCM float samples in [-1, 1]. sample_rate must match config
- * (16 kHz) or be resampled by the caller. Returns 0 on success.
+ * Push mono PCM float samples in [-1, 1] at the input rate: option
+ * input_sample_rate (0 = AsrConfig.sample_rate, default 16000), 1000 to
+ * 768000 Hz (a rate set in AsrConfig comes before a config= file's). Another rate than 16 kHz is converted inside (low-pass, state
+ * kept between pushes, the last 1 ms at the flush), for every channel of
+ * the calls below too; the event times stay seconds of the pushed audio.
+ * The rate can change between streams: asr_engine_set_options(e,
+ * "input_sample_rate=48000"). Returns 0 on success.
  * Broken input does not fail the stream: NaN / Inf samples become 0 and
  * samples outside [-1, 1] are clipped (stats_json "input_repaired" counts
  * the chunks that needed it; a wrong scale such as int16 values as float
@@ -372,8 +377,10 @@ ASR_API int asr_engine_push_pcm(AsrEngine* engine,
 
 /**
  * Several time-aligned input channels (docs/MULTICHANNEL_PLAN.md), each
- * num_samples long (16 kHz mono float). Option input_mode:
- *   "mix" (default): their mean is pushed as one channel (= push_pcm).
+ * num_samples long (float, at the input rate). Option input_mode:
+ *   "mix" (default): their mean is pushed as one channel (= push_pcm). A
+ *     channel in opposite phase to channel 0 is turned over first (stats_json
+ *     input_inverted_channels).
  *   "separate": one microphone per speaker. Each channel passes only while
  *     it carries its own speaker (louder than the others by the gate), is
  *     transcribed on its own, and its finals carry spk_id = the channel's

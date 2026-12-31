@@ -29,6 +29,8 @@
 #include "asr_model.hpp"
 #include "text_format.hpp"
 #include "crosstalk.hpp"
+#include "input_resampler.hpp"
+#include "mix_polarity.hpp"
 #include "aux_iva.hpp"
 #include "fft.hpp"
 #include "secure_store.hpp"
@@ -1675,6 +1677,147 @@ static void TestLearnTerms() {
 /* The canceller keeps the time axis: with nothing to learn (no channel ever
  * carries a speaker above its floor) the output is the input, sample for
  * sample, also across odd push sizes and the flush. */
+/* A microphone nobody uses (only its own noise): the canceller must not learn
+ * from it. It turned the noise over a weak sound of the other channel into a
+ * gain, and the next loud voice came out of the unused channel. */
+static void TestCrosstalkUnusedMicrophone() {
+  using sherpa_embed_asr::CrosstalkCanceller;
+  CrosstalkCanceller x;
+  x.Init(2);
+  const int n = 16000 * 12;
+  std::vector<float> a(static_cast<size_t>(n)), b(static_cast<size_t>(n));
+  uint32_t r = 5;
+  auto noise = [&] {
+    r = r * 1664525u + 1013904223u;
+    return static_cast<float>(r >> 8) / 16777216.f - 0.5f;
+  };
+  for (int i = 0; i < n; ++i) { /* 0.6 s of voice, 0.4 s of pause; every other one 30 dB weaker */
+    const int part = i % 16000, turn = i / 16000;
+    const double env = part < 9600 ? std::sin(3.14159265358979 * part / 9600) * (turn % 2 ? 0.3 : 0.01) : 0.0;
+    double s = 0.0;
+    for (int h = 1; h <= 10; ++h) s += std::sin(2 * 3.14159265358979 * (110 + 15 * turn) * h * i / 16000.0) / h;
+    a[static_cast<size_t>(i)] = static_cast<float>(env * s) + 3e-4f * noise();
+    b[static_cast<size_t>(i)] = 3e-4f * noise();
+  }
+  std::vector<std::vector<float>> out(2);
+  const float* in[2] = {a.data(), b.data()};
+  x.Push(in, n, &out);
+  x.Flush(&out);
+  double before = 0.0, worst = 0.0;
+  for (const float v : b) before += static_cast<double>(v) * v / n;
+  for (size_t i = 0; i + 1600 <= out[1].size(); i += 1600) {
+    double e = 0.0;
+    for (size_t k = i; k < i + 1600; ++k) e += static_cast<double>(out[1][k]) * out[1][k] / 1600;
+    worst = std::max(worst, e);
+  }
+  if (worst > 2 * before) std::fprintf(stderr, "unused microphone: %.1f dB louder\n", 10 * std::log10(worst / before));
+  CHECK(worst <= 2 * before);
+}
+
+static void TestInputResampler() {
+  using sherpa_embed_asr::InputResampler;
+  for (const int32_t rate : {48000, 44100, 96000, 22050, 8000, 11025, 47999, 768000, 1000}) {
+    const auto f = InputResampler::Design(rate);
+    CHECK(f->rows.size() * sizeof(float) < (rate > 192000 ? 1u << 23 : 1u << 20)); /* no table of megabytes */
+    const double nyq = std::min(rate, 16000) / 2.0, tone = nyq * 0.4;
+    const int n = rate + rate / 7 + 13;
+    std::vector<float> x(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) x[static_cast<size_t>(i)] = 0.5f * static_cast<float>(std::sin(2 * 3.14159265358979 * tone * i / rate));
+    auto run = [&](int step, bool portable) {
+      InputResampler r(f);
+      r.SetPortable(portable);
+      std::vector<float> y;
+      for (int i = 0; i < n; i += step) r.Push(x.data() + i, std::min(step, n - i), &y);
+      r.Flush(&y);
+      return y;
+    };
+    const auto y = run(rate / 10, false);
+    /* every push size and either loop: the same bits; the length is the input's */
+    CHECK(y == run(rate / 10, true));
+    CHECK(y == run(37, false));
+    CHECK(y == run(n, false));
+    CHECK(static_cast<int64_t>(y.size()) == (static_cast<int64_t>(n) * 16000 + rate - 1) / rate);
+    /* no delay, no change of level: output i is the tone at i / 16000 s */
+    double worst = 0.0;
+    const size_t edge = static_cast<size_t>(20.0 * 16000 / std::min(rate, 16000));
+    for (size_t i = edge; i + edge < y.size(); ++i)
+      worst = std::max(worst, std::fabs(y[i] - 0.5 * std::sin(2 * 3.14159265358979 * tone * static_cast<double>(i) / 16000)));
+    if (worst > 1e-3) std::fprintf(stderr, "resampler %d Hz: off by %g\n", rate, worst);
+    CHECK(worst <= 1e-3);
+  }
+  /* what 16 kHz cannot hold does not come back as another tone */
+  for (const double tone : {9000.0, 12000.0, 15900.0, 20000.0}) {
+    InputResampler r(InputResampler::Design(48000));
+    std::vector<float> x(48000), y;
+    for (size_t i = 0; i < x.size(); ++i) x[i] = 0.5f * static_cast<float>(std::sin(2 * 3.14159265358979 * tone * static_cast<double>(i) / 48000));
+    r.Push(x.data(), static_cast<int32_t>(x.size()), &y);
+    double worst = 0.0;
+    for (size_t i = 100; i < y.size(); ++i) worst = std::max(worst, std::fabs(static_cast<double>(y[i])));
+    const double most = tone < 10000 ? 1.5e-3 : 0.5e-3; /* -50 dB next to the edge, -60 dB beyond */
+    if (worst > most) std::fprintf(stderr, "resampler alias of %g Hz: %g\n", tone, worst);
+    CHECK(worst <= most);
+  }
+}
+
+/* input_mode=mix: a channel in opposite phase is turned over; two voices or
+ * two microphones apart are not, and then the sum is the plain mean. */
+static void TestMixPolarity() {
+  using sherpa_embed_asr::MixPolarity;
+  const int n = 16000 * 3;
+  uint32_t r = 7;
+  auto noise = [&] {
+    r = r * 1664525u + 1013904223u;
+    return static_cast<float>(r >> 8) / 16777216.f - 0.5f;
+  };
+  std::vector<float> v(static_cast<size_t>(n)), w(static_cast<size_t>(n));
+  float a = 0.f, b = 0.f;
+  for (int i = 0; i < n; ++i) { /* a voiced-like signal: 125 Hz with harmonics and breath */
+    double s = 0.0;
+    for (int h = 1; h <= 12; ++h) s += std::sin(2 * 3.14159265358979 * 125 * h * i / 16000.0 + h) / h;
+    a = 0.7f * a + 0.3f * noise();
+    b = 0.7f * b + 0.3f * noise();
+    v[static_cast<size_t>(i)] = 0.08f * static_cast<float>(s) + 0.1f * a;
+    w[static_cast<size_t>(i)] = 0.3f * b;
+  }
+  auto run = [&](const std::vector<float>& x, const std::vector<float>& y, int step, int32_t* turned) {
+    MixPolarity m;
+    std::vector<float> out(static_cast<size_t>(n), 0.f);
+    for (int i = 0; i < n; i += step) {
+      const float* in[2] = {x.data() + i, y.data() + i};
+      m.Add(in, 2, std::min(step, n - i), 0.5f, out.data() + i);
+    }
+    *turned = m.Inverted();
+    return out;
+  };
+  std::vector<float> neg(v), late(v), half(v);
+  for (auto& s : neg) s = -s;
+  for (int i = n - 1; i >= 0; --i) late[static_cast<size_t>(i)] = i >= 64 ? v[static_cast<size_t>(i - 64)] : 0.f; /* 4 ms: half a period */
+  for (int i = n / 2; i < n; ++i) half[static_cast<size_t>(i)] = -half[static_cast<size_t>(i)];
+  int32_t turned = 0;
+  const auto fixed = run(v, neg, 1600, &turned);
+  CHECK(turned == 1);
+  CHECK(fixed == run(v, neg, 37, &turned));
+  for (int i = 8000; i < n; ++i) CHECK(std::fabs(fixed[static_cast<size_t>(i)] - v[static_cast<size_t>(i)]) < 1e-6f);
+  for (const auto* other : {&w, &late, &v}) {
+    const auto out = run(v, *other, 1600, &turned);
+    CHECK(turned == 0);
+    bool plain = true;
+    for (int i = 0; i < n; ++i) {
+      float want = 0.f;
+      want += v[static_cast<size_t>(i)] * 0.5f;
+      want += (*other)[static_cast<size_t>(i)] * 0.5f;
+      plain = plain && out[static_cast<size_t>(i)] == want;
+    }
+    CHECK(plain);
+  }
+  std::vector<float> back(neg); /* the wiring changes back: found again */
+  for (int i = n / 2; i < n; ++i) back[static_cast<size_t>(i)] = v[static_cast<size_t>(i)];
+  run(v, back, 1600, &turned);
+  CHECK(turned == 0);
+  run(v, half, 1600, &turned);
+  CHECK(turned == 1);
+}
+
 static void TestCrosstalkAlignment() {
   using sherpa_embed_asr::CrosstalkCanceller;
   CrosstalkCanceller x;
@@ -2404,6 +2547,9 @@ int main() {
   Run("TestPunctTidy", TestPunctTidy);
   Run("TestHomophoneSession", TestHomophoneSession);
   Run("TestCrosstalkAlignment", TestCrosstalkAlignment);
+  Run("TestCrosstalkUnusedMicrophone", TestCrosstalkUnusedMicrophone);
+  Run("TestInputResampler", TestInputResampler);
+  Run("TestMixPolarity", TestMixPolarity);
   Run("TestTermGraph", TestTermGraph);
   Run("TestSeibunkaRules", TestSeibunkaRules);
   Run("TestSeibunkaWordBounds", TestSeibunkaWordBounds);

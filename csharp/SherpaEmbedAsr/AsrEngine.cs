@@ -168,7 +168,9 @@ public sealed class AsrEngine : IDisposable
         }
     }
 
-    /// <summary>Push mono PCM float samples in [-1, 1] at config sample rate.</summary>
+    /// <summary>Push mono PCM float samples in [-1, 1] at <see cref="AsrEngineOptions.SampleRate"/>
+    /// (default 16000); the engine converts other rates. Between streams the rate can change:
+    /// <c>SetOptions("input_sample_rate=48000")</c>.</summary>
     public void PushPcm(ReadOnlySpan<float> samples)
     {
         ThrowIfDisposed();

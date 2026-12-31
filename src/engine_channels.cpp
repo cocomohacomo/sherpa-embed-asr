@@ -260,6 +260,70 @@ bool Engine::SetupChannels(int32_t n_ch, [[maybe_unused]] bool xtc) {
 #endif
 }
 
+int32_t Engine::InputRateError(int32_t rate) const {
+  if (rate != 0 && (rate < InputResampler::kMinRate || rate > InputResampler::kMaxRate)) return ASR_ERR_INVALID_ARGUMENT;
+  const bool open = stream_open_ || impl_->separate || !impl_->auto_buf.empty() || !impl_->resamplers.empty();
+  return open && rate != impl_->opt.input_sample_rate ? ASR_ERR_BUSY : ASR_OK;
+}
+
+/* Between streams (InputRateError), or at Init. 0: the config's. */
+bool Engine::SetInputRate(int32_t rate) {
+  if (rate == 0) rate = impl_->config.sample_rate;
+  if (rate == 0) rate = InputResampler::kOutRate;
+  if (rate == impl_->input_rate) return true;
+  impl_->input_rate = rate;
+  impl_->resample_filter = rate == InputResampler::kOutRate ? nullptr : InputResampler::Design(rate);
+  return true;
+}
+
+/* At most 1 s at a time: the 16 kHz copy stays small whatever the push. */
+bool Engine::PushResampled(const float* const* channels, int32_t n_ch, int32_t n) {
+  auto& rs = impl_->resamplers;
+  if (rs.empty()) {
+    rs.assign(static_cast<size_t>(n_ch), InputResampler(impl_->resample_filter));
+    impl_->resampled.assign(static_cast<size_t>(n_ch), {});
+    impl_->sanitized.resize(static_cast<size_t>(n_ch));
+  } else if (static_cast<int32_t>(rs.size()) != n_ch) {
+    SetLastError("push: the channel count changed (" + std::to_string(rs.size()) + " -> " + std::to_string(n_ch) +
+                     "); reset or flush first", ASR_ERR_BUSY);
+    return false;
+  }
+  std::vector<const float*> ptr(static_cast<size_t>(n_ch));
+  for (int64_t at = 0; at < n; at += impl_->input_rate) {
+    const int32_t m = static_cast<int32_t>(std::min<int64_t>(impl_->input_rate, n - at));
+    for (size_t k = 0; k < rs.size(); ++k) {
+      auto& out = impl_->resampled[k];
+      out.clear();
+      /* before the filter: a NaN would spread over its length */
+      rs[k].Push(RepairSamples(channels[k] + at, m, &impl_->sanitized[k], &stats_input_repaired_), m, &out);
+      for (float& v : out) v = std::max(-1.f, std::min(1.f, v)); /* a full-scale edge overshoots: not "repaired" */
+      ptr[k] = out.data();
+    }
+    const int32_t got = static_cast<int32_t>(impl_->resampled[0].size());
+    if (got == 0) continue; /* less than one 16 kHz sample yet */
+    if (!(n_ch == 1 ? PushPcm16k(ptr[0], got) : PushChannels16k(ptr.data(), n_ch, got))) return false;
+  }
+  return true;
+}
+
+/* Flush: the last half filter of every channel. */
+bool Engine::FlushResampled() {
+  auto& rs = impl_->resamplers;
+  if (rs.empty()) return true;
+  std::vector<const float*> ptr(rs.size());
+  for (size_t k = 0; k < rs.size(); ++k) {
+    auto& out = impl_->resampled[k];
+    out.clear();
+    rs[k].Flush(&out);
+    for (float& v : out) v = std::max(-1.f, std::min(1.f, v));
+    ptr[k] = out.data();
+  }
+  const int32_t n_ch = static_cast<int32_t>(rs.size()), got = static_cast<int32_t>(impl_->resampled[0].size());
+  rs.clear();
+  if (got == 0) return true;
+  return n_ch == 1 ? PushPcm16k(ptr[0], got) : PushChannels16k(ptr.data(), n_ch, got);
+}
+
 bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n) {
   if (!impl_ || !channels || n_ch <= 0 || n <= 0) {
     SetLastError("PushChannels: invalid state or empty input", ASR_ERR_INVALID_ARGUMENT);
@@ -275,7 +339,11 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
       SetLastError("PushChannels: null channel", ASR_ERR_INVALID_ARGUMENT);
       return false;
     }
-  if (n_ch == 1) return PushPcm(channels[0], n);
+  if (impl_->resample_filter) return PushResampled(channels, n_ch, n);
+  return n_ch == 1 ? PushPcm16k(channels[0], n) : PushChannels16k(channels, n_ch, n);
+}
+
+bool Engine::PushChannels16k(const float* const* channels, int32_t n_ch, int32_t n) {
   /* Each channel goes through PushChannel in turn: one huge push ran
    * channel 0 to its end before channel 1 started (finals out of order,
    * cross-channel turns and gates off), and input_mode=auto decided on
@@ -286,7 +354,7 @@ bool Engine::PushChannels(const float* const* channels, int32_t n_ch, int32_t n)
     std::vector<const float*> p(static_cast<size_t>(n_ch));
     for (int64_t at = 0; at < n; at += kFrame) { /* int64: no overflow near INT32_MAX */
       for (int32_t k = 0; k < n_ch; ++k) p[static_cast<size_t>(k)] = channels[k] + at;
-      if (!PushChannels(p.data(), n_ch, static_cast<int32_t>(std::min<int64_t>(kFrame, n - at)))) return false;
+      if (!PushChannels16k(p.data(), n_ch, static_cast<int32_t>(std::min<int64_t>(kFrame, n - at)))) return false;
     }
     return true;
   }
@@ -334,7 +402,9 @@ bool Engine::DecideAutoInput(bool force) {
    * not apart in level, but the pair is far from one signal (coherence
    * 200-3000 Hz: 0.35-0.70; 2 cm 0.87-0.93, where separating made it worse;
    * a channel copied to both sides ~1). Separated by AuxIVA when the
-   * speakers can be told by voice (diarization on); else the mean (§1e). */
+   * speakers can be told by voice (diarization on); else the mean (§1e).
+   * Only when asked for (input_auto_array): one person alone in front of
+   * such a pair looks the same here, and the array lost half the words (§4). */
   const bool array = !separate && speech >= 60 && impl_->auto_buf.size() == 2 && coh < 0.8 &&
                      impl_->opt.input_auto_array && diarizer_;
   const int mode = separate ? 1 : (array ? 2 : 0);
@@ -378,19 +448,21 @@ bool Engine::PushChannelsAs(int mode, const float* const* channels, int32_t n_ch
     const float w = 1.f / static_cast<float>(n_ch);
     double pc = 0.0, pm = 0.0;
     for (int32_t k = 0; k < n_ch; ++k)
-      for (int32_t i = 0; i < n; ++i) {
-        impl_->mix_buf[static_cast<size_t>(i)] += channels[k][i] * w;
-        pc += static_cast<double>(channels[k][i]) * channels[k][i];
-      }
+      for (int32_t i = 0; i < n; ++i) pc += static_cast<double>(channels[k][i]) * channels[k][i];
+    impl_->polarity.Add(channels, n_ch, n, w, impl_->mix_buf.data());
+    {
+      std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
+      impl_->input_inverted = impl_->polarity.Inverted();
+    }
     for (int32_t i = 0; i < n; ++i) pm += static_cast<double>(impl_->mix_buf[static_cast<size_t>(i)]) * impl_->mix_buf[static_cast<size_t>(i)];
     pc /= static_cast<double>(n_ch) * n;
     pm /= n;
-    /* the mean of channels in opposite phase cancels: well below even
+    /* channels that cancel in the mean and were not turned over: well below even
      * unrelated channels' mean (pc / n_ch) while the channels carry sound.
      * Counted (stats_json mix_cancelled_sec): use input_mode=separate or
      * fix the wiring */
     if (pc > 1e-5 && pm < pc / (4.0 * n_ch)) stats_mix_cancelled_ += n;
-    return PushPcm(impl_->mix_buf.data(), n);
+    return PushPcm16k(impl_->mix_buf.data(), n);
   }
 #if !SHERPA_EMBED_ASR_HAS_SHERPA
   SetLastError("Built without sherpa-onnx", ASR_ERR_UNSUPPORTED);

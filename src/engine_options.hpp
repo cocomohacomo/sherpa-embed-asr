@@ -154,12 +154,13 @@ struct EngineOptionsNative {
    * channel, today's path) | "separate" (one microphone per speaker) |
    * "auto" (decided on the first ~3 s of speech; unsure = mix). May change
    * between streams (SetRuntimeOptions, under audio_stats_mu) */
+  int32_t input_sample_rate{0};    /* Hz of the pushed audio; 0 = AsrConfig.sample_rate */
   std::string input_mode{};
   double channel_gate_db{};    /* own voice: this far above the leak expected from the others */
   double channel_hold_sec{};   /* gate held open after the own voice */
   double channel_min_share{};  /* drop a final with less own voice than this */
   std::string channel_speakers{}; /* comma-separated speaker ids (default ch_0, ch_1, ...) */
-  bool input_auto_array{true};    /* auto: two microphones of one device -> input_mode=array (AuxIVA) */
+  bool input_auto_array{false};   /* auto: two microphones of one device -> input_mode=array (AuxIVA) */
   bool channel_diarization{};    /* separate, diarization on: speakers by voice (0: the channel is the speaker) */
   /* ... but the first N channels keep their channel as the speaker: no voice work on them, and
    * their voices stay out of the others' speakers (channel 0 = the host's own microphone). May

@@ -131,10 +131,6 @@ int main(int argc, char** argv) {
     std::cerr << "Failed to load 16-bit mono WAV: " << wav << "\n";
     return 1;
   }
-  if (sr != 16000) {
-    std::cerr << "Expected 16 kHz WAV, got " << sr << "\n";
-    return 1;
-  }
 
   AsrConfig cfg;
   if (low_mem) {
@@ -145,6 +141,8 @@ int main(int argc, char** argv) {
   if (provider) {
     cfg.provider = provider;
   }
+
+  cfg.sample_rate = sr; /* converted by the engine */
 
   std::cout << "sherpa-embed-asr " << asr_version() << "\n";
   std::cout << "low_mem=" << (low_mem ? 1 : 0)
@@ -159,7 +157,7 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  constexpr int32_t kChunk = 1600; /* 100 ms */
+  const int32_t kChunk = std::max(1, sr / 10); /* 100 ms */
   for (size_t i = 0; i < pcm.size(); i += static_cast<size_t>(kChunk)) {
     const int32_t n = static_cast<int32_t>(
         std::min(pcm.size() - i, static_cast<size_t>(kChunk)));

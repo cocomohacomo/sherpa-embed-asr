@@ -560,14 +560,24 @@ class NativeStreamingAsr:
         self._check(self._lib.asr_engine_set_options(self._handle, f"input_mode={mode}".encode("utf-8")),
                     "set_input_mode")
 
+    def set_input_sample_rate(self, rate: int) -> None:
+        """Rate of the audio pushed from now on (push_pcm / push_pcm_channels);
+        the engine converts it to 16 kHz. 0 = the config's sample_rate. Between
+        streams only: after flush() or reset()."""
+        self._check(self._lib.asr_engine_set_options(self._handle, f"input_sample_rate={int(rate)}".encode("utf-8")),
+                    "set_input_sample_rate")
+
     def input_status(self) -> dict:
         """Multichannel input: channels, the mode in use ("" while input_mode=auto
-        is still listening) and what auto decided on (level gap dB, coherence)."""
+        is still listening) and what auto decided on (level gap dB, coherence);
+        channels turned over in the mix (opposite phase); the pushed audio's rate."""
         text = self._read_text(self._lib.asr_engine_stats_json) if getattr(self, "_handle", None) else None
         st = json.loads(text) if text else {}
         return {"channels": int(st.get("input_channels", 1)), "mode": st.get("input_mode_used", ""),
                 "level_diff_db": float(st.get("input_level_diff_db", 0.0)), "coherence": float(st.get("input_coherence", 0.0)),
-                "lag_ms": float(st.get("input_lag_ms", 0.0))}
+                "lag_ms": float(st.get("input_lag_ms", 0.0)),
+                "inverted_channels": int(st.get("input_inverted_channels", 0)),
+                "sample_rate": int(st.get("input_sample_rate", 16000))}
 
     def text_status(self) -> dict:
         """The text worker (正文化 / correction): active stages and finals still queued."""

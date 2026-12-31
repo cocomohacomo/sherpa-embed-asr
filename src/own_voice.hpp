@@ -33,8 +33,9 @@ class OwnVoiceDetector {
   void Init(int32_t channels, int32_t env_frames, int32_t frames_per_sec);
   int32_t Channels() const { return C_; }
   /* own[k]: channel k carries its speaker; explained[k] (optional): its
-   * level is no more than 3 dB above the leak expected from the others
-   * (safe to learn cross-talk into it) */
+   * level is no more than 3 dB above the leak expected from the others,
+   * and something was heard above its noise in the last env frames (there
+   * is cross-talk to learn, and only cross-talk) */
   void Update(const float* db, float margin_db, uint8_t* own, uint8_t* explained = nullptr);
   float Leak(int32_t k, int32_t j) const { return leak_[static_cast<size_t>(k)][static_cast<size_t>(j)]; }
 

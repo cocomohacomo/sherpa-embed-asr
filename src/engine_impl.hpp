@@ -17,6 +17,8 @@
 #include "stream_cuts.hpp"
 #include "aux_iva.hpp"
 #include "crosstalk.hpp"
+#include "input_resampler.hpp"
+#include "mix_polarity.hpp"
 #include "channel_speakers.hpp"
 #include "llm_context.hpp"
 #include "asr_model.hpp"
@@ -286,6 +288,13 @@ struct Engine::Impl {
   bool vad_split = false;           /* split mode: the VAD hears its own feed */
   int64_t ring_capacity = 0;
   std::vector<float> mix_buf;       /* input_mode=mix: the channels' mean */
+  MixPolarity polarity;             /* ... with the channels in opposite phase turned over */
+  /* pushed audio not at 16 kHz (option input_sample_rate): one converter per
+   * channel, made at the stream's first push */
+  int32_t input_rate = InputResampler::kOutRate;
+  std::shared_ptr<const InputResampler::Filter> resample_filter;
+  std::vector<InputResampler> resamplers;
+  std::vector<std::vector<float>> resampled;
   std::vector<std::vector<float>> gated; /* separate: gated output per channel, reused */
   /* input_mode=auto: the stream's first seconds, held until mix / separate
    * is decided (docs/MULTICHANNEL_PLAN.md stage 3), then replayed */
@@ -294,7 +303,7 @@ struct Engine::Impl {
   std::vector<std::vector<float>> sanitized; /* PushChannels: per channel, a repaired chunk */
   size_t auto_checked = 0;          /* buffer length at the last check */
   /* under audio_stats_mu (StatsSnapshot) */
-  int32_t input_channels = 1;
+  int32_t input_channels = 1, input_inverted = 0;
   const char* input_mode_used = "";
   double input_level_diff_db = 0.0, input_coherence = 0.0, input_lag_ms = 0.0;
   /* relabel_changed_only: the speaker and name last sent for a piece (WorkLock) */

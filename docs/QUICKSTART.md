@@ -82,7 +82,7 @@ bin/asr_bundle_check          # "bundle: OK" なら同梱物はそろってい�
 ```bash
 cmake -S examples/c -B /tmp/ex -DCMAKE_PREFIX_PATH="$PWD"
 cmake --build /tmp/ex
-/tmp/ex/transcribe meeting.wav srt > meeting.srt        # 16 kHz・モノラル・16 bit の WAV
+/tmp/ex/transcribe meeting.wav srt > meeting.srt        # モノラル・16 bit の WAV（サンプルレートは自由）
 ```
 
 または pkg-config で:
@@ -98,7 +98,7 @@ cc app.c $(pkg-config --cflags --libs sherpa-embed-asr) -o app
 AsrConfig cfg; asr_config_init_defaults(&cfg); cfg.enable_diarization = 1;
 AsrEngine* e = asr_engine_create_ex(&cfg, "emit_partials=0;dictionary=configs/terms.json");
 asr_engine_set_callback(e, on_event, NULL);       /* FINAL / SPEAKER / OVERLAP / TURN / RELABEL … */
-asr_engine_push_pcm(e, pcm, n);                   /* 16 kHz float、何回でも */
+asr_engine_push_pcm(e, pcm, n);                   /* float、何回でも（16 kHz 以外は cfg.sample_rate に。変換は中で行う） */
 asr_engine_flush(e);                              /* 会議の終わり: 区間を確定し、話者を全体で見直す */
 int len = asr_engine_export(e, "srt", NULL, 0);   /* 大きさを聞いてから */
 asr_engine_export(e, "srt", buf, len + 1);

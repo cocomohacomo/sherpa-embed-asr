@@ -77,6 +77,8 @@ struct EngineStats {
    * the mode in use ("" until input_mode=auto decided), the measures auto
    * decided on */
   int32_t input_channels = 1;
+  int32_t input_inverted = 0;       /* mix: channels turned over (opposite phase to channel 0) */
+  int32_t input_sample_rate = 16000; /* of the pushed audio */
   const char* input_mode_used = "";
   double input_level_diff_db = 0.0;
   double input_coherence = 0.0;
@@ -130,6 +132,8 @@ class Engine {
 
   bool Init(const AsrConfig& config, const char* options = nullptr);
   void SetCallback(AsrEventCallback callback, void* user_data);
+  /** Samples at the input rate (option input_sample_rate, else
+   *  AsrConfig.sample_rate); other rates than 16 kHz are converted here. */
   bool PushPcm(const float* samples, int32_t num_samples);
   /** n_ch time-aligned channels of n samples each (docs/MULTICHANNEL_PLAN.md).
    *  input_mode=mix (default): their mean goes through PushPcm. separate:
@@ -467,6 +471,15 @@ class Engine {
   bool SetupChannels(int32_t n_ch, bool xtc);
   /* mode: 0 mix, 1 separate (a microphone per speaker), 2 array (two
    * microphones a few cm apart: AuxIVA, then separate with speakers by voice) */
+  /* the same at 16 kHz (what the host's push becomes) */
+  bool PushPcm16k(const float* samples, int32_t num_samples);
+  bool PushChannels16k(const float* const* channels, int32_t n_ch, int32_t n);
+  /* channels at another rate: converted, then pushed as above */
+  bool PushResampled(const float* const* channels, int32_t n_ch, int32_t n);
+  bool FlushResampled();
+  /* 0 = the rate can be used now, else an AsrErrorCode */
+  int32_t InputRateError(int32_t rate) const;
+  bool SetInputRate(int32_t rate);
   bool PushChannelsAs(int mode, const float* const* channels, int32_t n_ch, int32_t n);
   bool SpeakersByVoice() const;
   bool DecideAutoInput(bool force);

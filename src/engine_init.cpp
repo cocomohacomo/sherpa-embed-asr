@@ -162,6 +162,7 @@ bool Engine::InitOptions(const AsrConfig& config_in, const char* options_in, Sta
     SetLastError("invalid options: " + bad, ASR_ERR_INVALID_ARGUMENT);
     return false;
   }
+  SetInputRate(impl_->opt.input_sample_rate);
   if (audit_) {
     std::fclose(audit_);
     audit_ = nullptr;

@@ -278,6 +278,8 @@ EngineStats Engine::StatsSnapshot() const {
   if (impl_) {
     std::lock_guard<std::mutex> lock(impl_->audio_stats_mu);
     out.input_channels = impl_->input_channels;
+    out.input_inverted = impl_->input_inverted;
+    out.input_sample_rate = impl_->input_rate;
     out.input_mode_used = impl_->input_mode_used;
     out.input_level_diff_db = impl_->input_level_diff_db;
     out.input_coherence = impl_->input_coherence;
@@ -350,6 +352,18 @@ bool Engine::SetRuntimeOptions(const char* options) {
       SetLastError("set_options: '" + key + "' cannot change at run time", ASR_ERR_UNSUPPORTED);
       return false;
     }
+    if (key == "input_sample_rate") {
+      double rate = 0.0;
+      if (!ParseNumber(TrimAscii(item.substr(item.find('=') + 1)), &rate)) rate = -1.0;
+      const int32_t hz = rate >= 0.0 && rate <= InputResampler::kMaxRate && rate == std::floor(rate)
+                             ? static_cast<int32_t>(rate) : -1;
+      if (const int32_t code = InputRateError(hz)) {
+        SetLastError(code == ASR_ERR_BUSY ? "set_options: input_sample_rate changes between streams; flush or reset first"
+                                          : "set_options: input_sample_rate is 0 (the config's) or 1000..768000 Hz",
+                     code);
+        return false;
+      }
+    }
     if (key == "input_mode") {
       const std::string mode = TrimAscii(item.substr(item.find('=') + 1));
       if (const int32_t code = InputModeError(mode)) {
@@ -363,7 +377,7 @@ bool Engine::SetRuntimeOptions(const char* options) {
   std::string unknown;
   std::lock_guard<std::mutex> lock(impl_->audio_stats_mu); /* input_mode is read by LlmSessionJson */
   ParseOptions(text.c_str(), &impl_->opt, &unknown);
-  return true;
+  return SetInputRate(impl_->opt.input_sample_rate);
 }
 
 std::string Engine::LlmSessionJson() const {

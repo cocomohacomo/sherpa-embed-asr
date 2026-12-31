@@ -84,7 +84,7 @@ Ogg は最終ページの EOS・ファイル終端一致・granule 位置との�
 | `inserted_silence_sec` | OS デコーダが報告した時間の欠落を無音で埋めた秒数（時間軸を保つため） |
 | `lost_head_sec` | エンジンが発話の先頭を保持できなかった秒数の合計（各 `Segment.lost_head_sec`） |
 | `span_head_lost_sec` | 同上のエンジン統計 |
-| `mix_cancelled_sec` | 複数チャンネルの平均で打ち消し合った秒数（`input_mode=separate` で回避） |
+| `mix_cancelled_sec` | 複数チャンネルの平均で打ち消し合った秒数（逆相のチャンネルは自動で直す。残りは `input_mode=separate` で回避） |
 | `input_repaired` | 修復した入力サンプル数（NaN など） |
 | `session_audio_dropped` | セッション音声の上限で保存しなかったサンプル数 |
 | `complete` | 上記（フレーム数を除く）がすべて 0。丸め前の値で判定（表示値は 3 桁に丸め） |

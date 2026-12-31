@@ -229,6 +229,7 @@ public sealed class AsrEngineOptions
     public string? Provider { get; set; }
     /// <summary>Ignored (OpenVINO is not on the product path); kept for the struct layout.</summary>
     public string? OpenvinoConfig { get; set; }
+    /// <summary>Hz of the audio pushed to the engine (converted to 16 kHz inside); default 16000.</summary>
     public int SampleRate { get; set; }
     public int NumThreadsAsr { get; set; }
     public bool EnableDiarization { get; set; }

@@ -1,7 +1,7 @@
 /*
  * transcribe.c — minimal C consumer of the sherpa-embed-asr C ABI.
  *
- *   transcribe <16kHz-mono-16bit.wav> [json|srt|vtt|txt] [--no-diarization]
+ *   transcribe <mono-16bit.wav> [json|srt|vtt|txt] [--no-diarization]
  *
  * Streams the WAV through the engine in 100 ms chunks (as a live capture
  * would), prints final lines with speaker and character timing to stderr,
@@ -16,7 +16,7 @@
 
 #include "sherpa_embed_asr/asr_c_api.h"
 
-static int read_wav(const char* path, float** pcm, int32_t* n) {
+static int read_wav(const char* path, float** pcm, int32_t* n, int32_t* sample_rate) {
   FILE* f = fopen(path, "rb");
   if (!f) return 0;
   char hdr[12];
@@ -39,7 +39,8 @@ static int read_wav(const char* path, float** pcm, int32_t* n) {
       bits = (uint16_t)(b[14] | b[15] << 8);
       fseek(f, (long)(size - 16 + (size & 1)), SEEK_CUR);
     } else if (!memcmp(id, "data", 4)) {
-      if (fmt != 1 || ch != 1 || bits != 16 || rate != 16000) break;
+      if (fmt != 1 || ch != 1 || bits != 16) break;
+      *sample_rate = (int32_t)rate;
       int16_t* raw = (int16_t*)malloc(size);
       if (!raw || fread(raw, 1, size, f) != size) {
         free(raw);
@@ -74,7 +75,7 @@ static void on_event(const AsrEvent* ev, void* user) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    fprintf(stderr, "usage: %s <16kHz mono 16-bit wav> [json|srt|vtt|txt] [--no-diarization]\n", argv[0]);
+    fprintf(stderr, "usage: %s <mono 16-bit wav> [json|srt|vtt|txt] [--no-diarization]\n", argv[0]);
     return 2;
   }
   const char* format = argc > 2 && argv[2][0] != '-' ? argv[2] : "srt";
@@ -82,15 +83,16 @@ int main(int argc, char** argv) {
   for (int i = 2; i < argc; ++i)
     if (!strcmp(argv[i], "--no-diarization")) diar = 0;
   float* pcm = NULL;
-  int32_t n = 0;
-  if (!read_wav(argv[1], &pcm, &n)) {
-    fprintf(stderr, "need a 16 kHz mono 16-bit PCM WAV: %s\n", argv[1]);
+  int32_t n = 0, rate = 16000;
+  if (!read_wav(argv[1], &pcm, &n, &rate)) {
+    fprintf(stderr, "need a mono 16-bit PCM WAV: %s\n", argv[1]);
     return 1;
   }
   fprintf(stderr, "sherpa-embed-asr %s (header %s)\n", asr_version(), ASR_VERSION_STRING);
   AsrConfig cfg;
   ASR_CONFIG_INIT(&cfg); /* version-safe: passes sizeof(AsrConfig) of this header */
   cfg.enable_diarization = diar;
+  cfg.sample_rate = rate; /* the engine converts other rates to 16 kHz */
   AsrEngine* eng = ASR_ENGINE_CREATE(&cfg, "emit_partials=0");
   if (!eng || !asr_engine_is_ready(eng)) {
     if (eng) {
@@ -104,8 +106,9 @@ int main(int argc, char** argv) {
     return 1;
   }
   asr_engine_set_callback(eng, on_event, NULL);
-  for (int32_t i = 0; i < n; i += 1600)
-    asr_engine_push_pcm(eng, pcm + i, n - i < 1600 ? n - i : 1600);
+  const int32_t chunk = rate / 10;
+  for (int32_t i = 0; i < n; i += chunk)
+    asr_engine_push_pcm(eng, pcm + i, n - i < chunk ? n - i : chunk);
   asr_engine_flush(eng);
   const int len = asr_engine_export(eng, format, NULL, 0);
   if (len < 0) {

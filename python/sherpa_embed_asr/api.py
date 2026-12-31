@@ -328,6 +328,8 @@ class Transcriber:
         self.engine = NativeStreamingAsr(cfg, on_event=self._on_raw, root=self.root, library=library,
                                          native_options=native)
         self.engine.init()
+        if int(cfg.sample_rate) != SAMPLE_RATE:  # this class converts (feed / transcribe): the engine gets 16 kHz
+            self.engine.set_input_sample_rate(SAMPLE_RATE)
         if hotwords:
             self.set_hotwords(list(hotwords))
 

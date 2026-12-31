@@ -85,6 +85,7 @@ add_library(sherpa_embed_asr_core OBJECT
   src/channel_speakers.cpp
   src/own_voice.cpp
   src/crosstalk.cpp
+  src/input_resampler.cpp
   src/engine_init.cpp
   src/engine_finalize.cpp
   src/engine_final.cpp
@@ -295,15 +296,15 @@ if(UNIX AND NOT APPLE)
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/sherpa_embed_asr.map)
 endif()
 
-# The canceller's AVX2 loops give the portable ones' bits: a compiler whose
+# The canceller's and the resampler's AVX2 loops give the portable ones' bits: a compiler whose
 # baseline has FMA must not fuse the products and sums of either.
 if(NOT MSVC)
-  set_source_files_properties(src/crosstalk.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+  set_source_files_properties(src/crosstalk.cpp src/input_resampler.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 # Model-free C++ unit tests (smoke CI; ctest).
 # Internal functions are not exported from the DLL: compile them in.
-add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/asr_model.cpp src/term_learner.cpp src/punct_tidy.cpp src/homophone.cpp src/crosstalk.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
+add_executable(sherpa_embed_asr_unit_tests tests/cpp/unit_tests.cpp src/asr_model.cpp src/term_learner.cpp src/punct_tidy.cpp src/homophone.cpp src/crosstalk.cpp src/input_resampler.cpp src/own_voice.cpp src/seibunka.cpp src/ngram_scorer.cpp src/term_graph.cpp src/audio_conditioning.cpp src/seibunka_ranker.cpp src/finalize_split.cpp src/finalize_queue.cpp src/stream_cuts.cpp src/correction_text.cpp src/textpost.cpp src/turns.cpp src/punct_loglinear.cpp
   src/secure_store.cpp src/voiceprint_db.cpp src/speaker_model_id.cpp src/secure_blob.cpp src/file_io.cpp src/user_dir.cpp src/aux_iva.cpp src/fft.cpp src/archive.cpp src/settings_apply.cpp src/session_audio.cpp src/speaker_book.cpp src/transcript.cpp third_party/oed/src/store.cpp
   src/segmentation.cpp src/config.cpp src/campplus_trunk.cpp src/diarization.cpp src/diarization_relabel.cpp src/diarization_recluster.cpp src/diarization_segment.cpp src/diarization_state.cpp src/diarization_turncut.cpp src/sherpa_runtime.cpp src/swoosh_fusion.cpp src/transducer.cpp)
 target_include_directories(sherpa_embed_asr_unit_tests PRIVATE src include third_party/oed/include "${CMAKE_CURRENT_BINARY_DIR}/generated")

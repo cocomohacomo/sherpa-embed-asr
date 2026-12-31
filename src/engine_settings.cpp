@@ -188,6 +188,7 @@ bool Engine::NoteImportedOptions(const std::string& options_json, std::string* w
     std::string key = key_in;
     const std::string native = NativeOptionName(key);
     if (!native.empty()) key = native;
+    if (key == "input_sample_rate") continue; /* the host's device's, not a setting to carry over */
     /* input_mode: not in the middle of a stream */
     if (!IsRuntimeOption(key) || (key == "input_mode" && InputModeError(TrimAscii(value.str)) != ASR_OK)) {
       if (deferred_n < 8) deferred += (deferred.empty() ? "" : ", ") + key_in;
