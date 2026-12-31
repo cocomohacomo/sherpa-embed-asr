@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - "scripts/distill/evaluate.py"
+      - "scripts/distill/common.py"
       - ".github/workflows/distill-eval.yml"
 
 concurrency:
@@ -20,6 +21,20 @@ jobs:
   models:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:  # one job per model: all of them at once, each timed on its own machine
+      fail-fast: false
+      matrix:
+        include:
+          - name: campplus
+            path: models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx
+          - name: eres2netv2
+            url: https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx
+          - name: redimnet2-b3
+            url: https://huggingface.co/Kong-77/ReDimNet2-B3-B6-ONNX/resolve/main/b3.onnx
+            sha256: 26de1d50ef3d46343b6d5208f0334610f3d3ec034694da3be9a29e40227d6163
+          - name: redimnet2-b6
+            url: https://huggingface.co/Kong-77/ReDimNet2-B3-B6-ONNX/resolve/main/b6.onnx
+            sha256: e517c13c1c99d6d60e0164ee99bc6c880711766f4fd55a456616c41f6adb8a38
     env:
       PYTHONPATH: python
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -42,31 +57,27 @@ jobs:
           path: .cache/eval/jvnv
           key: jvnv-40-v1
 
-      - name: Clips and candidate models
+      - name: Clips and the candidate model
+        env:
+          URL: ${{ matrix.url }}
+          SHA256: ${{ matrix.sha256 }}
         run: |
           test -f .cache/eval/jvnv/manifest.json || python scripts/fetch_jvnv_manifest.py --per-speaker 40
-          mkdir -p .cache/distill && cd .cache/distill
-          K=https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models
-          H=https://huggingface.co
-          curl -fsSL --retry 3 -o eres2netv2.onnx $K/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx
-          curl -fsSL --retry 3 -o redimnet2_b3.onnx $H/Kong-77/ReDimNet2-B3-B6-ONNX/resolve/main/b3.onnx
-          curl -fsSL --retry 3 -o redimnet2_b6.onnx $H/Kong-77/ReDimNet2-B3-B6-ONNX/resolve/main/b6.onnx
-          printf '%s  %s\n' 26de1d50ef3d46343b6d5208f0334610f3d3ec034694da3be9a29e40227d6163 redimnet2_b3.onnx \
-            e517c13c1c99d6d60e0164ee99bc6c880711766f4fd55a456616c41f6adb8a38 redimnet2_b6.onnx | sha256sum -c
+          mkdir -p .cache/distill
+          if [ -n "$URL" ]; then curl -fsSL --retry 3 -o .cache/distill/model.onnx "$URL"
+          else cp "${{ matrix.path }}" .cache/distill/model.onnx; fi
+          if [ -n "$SHA256" ]; then echo "$SHA256  .cache/distill/model.onnx" | sha256sum -c; fi
 
       - name: Separability and CPU time (one thread)
         run: |
+          lscpu | grep "Model name"
           python scripts/distill/evaluate.py --threads 1 --set jvnv=.cache/eval/jvnv/manifest.json \
             --meetings 300 --pieces 0,3,2,1.5,1.0 \
-            --model campplus=models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx \
-            --model eres2netv2=.cache/distill/eres2netv2.onnx \
-            --model redimnet2-b3=.cache/distill/redimnet2_b3.onnx \
-            --model redimnet2-b6=.cache/distill/redimnet2_b6.onnx \
-            --out distill_eval.json
+            --model ${{ matrix.name }}=.cache/distill/model.onnx --out distill_eval.json
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: distill-eval
+          name: distill-eval-${{ matrix.name }}
           path: distill_eval.json
           if-no-files-found: ignore

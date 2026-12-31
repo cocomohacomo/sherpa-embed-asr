@@ -56,9 +56,18 @@ def _decoder():
 
 
 def read_audio(path: str | Path) -> np.ndarray:
-    """Mono float32 at 16 kHz (resampled when needed)."""
-    x, sr, _fmt = _decoder()(path)
-    x = x.mean(axis=1)
+    """Mono float32 at 16 kHz (resampled when needed).
+
+    PCM WAV is read in Python, so a GPU runtime (Colab) and CI need no build of
+    the native library for it; everything else goes through that library."""
+    decode = _decoder()
+    if str(path).lower().endswith(".wav"):
+        from sherpa_embed_asr.audio_io import read_wav
+
+        x, sr = read_wav(path)
+    else:
+        x, sr, _fmt = decode(path)
+        x = x.mean(axis=1)
     if sr != SR:
         from math import gcd
 
