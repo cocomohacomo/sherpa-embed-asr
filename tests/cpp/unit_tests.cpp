@@ -60,6 +60,7 @@
 #include "sherpa_embed_asr/segmentation.hpp"
 #include "dense.hpp"
 #include "onnx_writer.hpp"
+#include "hotword_graph.hpp"
 #include "swoosh_fusion.hpp"
 
 using namespace sherpa_embed_asr;
@@ -1594,6 +1595,33 @@ static void TestHomophoneSession() {
 }
 
 /* Symbols kept around the punctuation model; wrong commas out (docs/POSTPROCESS.md). */
+static float HotwordScoreForOrder(bool high_prefix_first) {
+  HotwordGraph graph;
+  if (high_prefix_first) {
+    graph.Add({1, 6}, 5.f);       // A X: raises A's shared prefix score first
+    graph.Add({2, 4}, 5.f);       // B D: failure transition after A B
+    graph.Add({1, 2, 3}, 3.f);    // A B C
+  } else {
+    graph.Add({1, 2, 3}, 3.f);
+    graph.Add({2, 4}, 5.f);
+    graph.Add({1, 6}, 5.f);       // raises A after A B C already exists
+  }
+  graph.Finish();
+  const int32_t sequence[] = {1, 2, 4};  // A B then failure-link to B D
+  const HotwordState* state = graph.Root();
+  float total = 0.f;
+  for (int32_t token : sequence) total += graph.Step(&state, token);
+  return total;
+}
+
+static void TestHotwordGraphSharedPrefixOrder() {
+  const float early = HotwordScoreForOrder(false);
+  const float late = HotwordScoreForOrder(true);
+  CHECK(std::fabs(early - 10.f) < 1e-5f);
+  CHECK(std::fabs(late - 10.f) < 1e-5f);
+  CHECK(std::fabs(early - late) < 1e-5f);
+}
+
 static void TestPunctTidy() {
   using namespace sherpa_embed_asr;
   /* caption brackets go with their times; ⁉ is kept as ？ */
@@ -2372,7 +2400,8 @@ int main() {
   Run("TestConditioningSplit", TestConditioningSplit);
   Run("TestTermsFromEdit", TestTermsFromEdit);
   Run("TestLearnTerms", TestLearnTerms);
-  Run("TestPunctTidy", TestPunctTidy);
+  Run("TestHotwordGraphSharedPrefixOrder", TestHotwordGraphSharedPrefixOrder);
+    Run("TestPunctTidy", TestPunctTidy);
   Run("TestHomophoneSession", TestHomophoneSession);
   Run("TestCrosstalkAlignment", TestCrosstalkAlignment);
   Run("TestTermGraph", TestTermGraph);
