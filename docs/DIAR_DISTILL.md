@@ -8,6 +8,11 @@ GPU 機での実行指示（Cursor エージェント用）: [CURSOR_DISTILL.md]
 スクリプト: `scripts/distill/`（`train.py`、`evaluate.py`、`export.py`、`make_manifest.py`、`common.py`）。
 開発機（CPU）で全工程を小さく通して動作を確かめた（§6）。本番の学習は GPU 機で行う。
 
+**2027-01-01 の更新**: 先生を ReDimNet2-B6（MIT）に替え、先生の答えを先に計算しておく方式（`cache_teacher.py` → `train_cached.py`）で
+1回目を学習した。書き出しでは `export.py --centre-on` で平均の声を引く。区切り検出の追加学習は `train_segmentation.py`。
+結果はまだ採用に届かない: [real_machine/DISTILL_RESULT_20270101_COLAB.md](real_machine/DISTILL_RESULT_20270101_COLAB.md)。
+以下は最初の計画（先生は ERes2NetV2）。
+
 ## 1. 狙いと根拠
 
 | | CAM++（今） | ERes2NetV2（先生） |
