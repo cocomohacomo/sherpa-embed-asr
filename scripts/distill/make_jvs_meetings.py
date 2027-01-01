@@ -44,6 +44,9 @@ def main() -> int:
     ap.add_argument("--zip", type=Path, required=True)
     ap.add_argument("--out", type=Path, default=REPO / ".cache" / "eval")
     ap.add_argument("--seed", type=int, default=2027)
+    ap.add_argument("--voices", default="", help="only these voices, e.g. 51-100 (jvs051 to jvs100)")
+    ap.add_argument("--hold", type=int, default=0,
+                    help="keep this many read clips per voice out of the meetings, in <out>/enroll/<voice>/")
     a = ap.parse_args()
     z = zipfile.ZipFile(a.zip)
     files: dict[tuple[str, str], list[str]] = {}
@@ -52,9 +55,27 @@ def main() -> int:
         if n.endswith(".wav") and len(q) == 5:  # jvs_ver1/jvs001/parallel100/wav24kHz16bit/x.wav
             files.setdefault((q[1], q[2]), []).append(n)
     names = sorted({s for s, _ in files})
+    if a.voices:
+        lo, hi = (int(v) for v in a.voices.split("-"))
+        names = [s for s in names if lo <= int(s[3:]) <= hi]
     rng = np.random.default_rng(a.seed)
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
+
+        def copy(n: str, p: Path) -> None:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with wave.open(io.BytesIO(z.read(n))) as w:
+                x = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32) / 32768
+                write_wav(p, resample_linear(x, w.getframerate(), 16000), 16000)
+
+        if a.hold:
+            pick = np.random.default_rng(a.seed + 1)  # its own: the meetings' draw stays the same without --hold
+            for s in names:
+                fs = files[(s, "parallel100")]
+                held = {str(n) for n in pick.choice(fs, a.hold, replace=False)}
+                for n in sorted(held):
+                    copy(n, a.out / "enroll" / s / Path(n).name)
+                files[(s, "parallel100")] = [n for n in fs if n not in held]
 
         def clips(s: str, parts) -> list[dict]:
             out = []
@@ -63,10 +84,7 @@ def main() -> int:
                 for n in rng.choice(fs, min(k, len(fs)), replace=False) if fs else ():
                     p = t / s / f"{sub}_{Path(n).name}"
                     if not p.is_file():
-                        p.parent.mkdir(exist_ok=True)
-                        with wave.open(io.BytesIO(z.read(n))) as w:
-                            x = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32) / 32768
-                            write_wav(p, resample_linear(x, w.getframerate(), 16000), 16000)
+                        copy(n, p)
                     out.append({"wav": str(p), "spk": s, "text": ""})
             return out
 
