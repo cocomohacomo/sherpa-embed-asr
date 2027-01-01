@@ -24,7 +24,7 @@ REQUIRED_FILES = (
     "models/silero_vad.int8.onnx",
     *(f"{_default('model_dir')}/{f}" for f in ASR_MODEL_FILES),
     # speaker embedding: the split CAM++ (C++ default) or the whole model ("a|b": either)
-    "models/campplus_split/campplus_trunk.onnx|models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+    "models/campplus_split/campplus_trunk.onnx|models/campplus_ja_k2.onnx",
     "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
     "configs/punct_ja_conv.bin",
 )

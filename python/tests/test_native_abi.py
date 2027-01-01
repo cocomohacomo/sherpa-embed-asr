@@ -24,7 +24,7 @@ from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 BIN = binary("asr_events_jsonl") or REPO / "build" / "asr_events_jsonl"
-EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+EMB = REPO / "models/campplus_ja_k2.onnx"
 SEG = REPO / "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
 ASR = asr_model_dir(REPO) / "tokens.txt"
 WAVS = [

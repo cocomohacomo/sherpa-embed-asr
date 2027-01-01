@@ -40,7 +40,7 @@ READY = (
     library() is not None
     and has_sherpa()
     and (WAVS / "1.wav").is_file()
-    and (REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx").is_file()
+    and (REPO / "models/campplus_ja_k2.onnx").is_file()
     and importlib.util.find_spec("sherpa_onnx") is not None
 )
 # t0_unix / t1_unix: wall clock of the run (A3), native only and different per run

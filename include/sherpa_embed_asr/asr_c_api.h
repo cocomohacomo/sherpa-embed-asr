@@ -260,12 +260,12 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   vad_threshold=0.25 vad_min_silence=0.5 vad_min_speech=0.1
  *   early_commit_force_factor=1.5  pause_change_threshold=0 (off)
  *   speech_pad_sec=0.35  punctuation=model|rule|off  punct_model=<tsv>
- *   similarity_threshold=0.45 sticky_similarity=0.3 change_threshold=0.35
+ *   similarity_threshold=0.34 sticky_similarity=0.3 change_threshold=0.35
  *   sticky_max_sec=2
  *   asr_unit=segment|piece  relabel_on_flush=1  relabel_threshold=0.55
  *   relabel_changed_only=0
  *   relabel_micro_threshold=0.75  relabel_min_cluster_sec=15
- *   warmup_similarity=0.5 live_raw_join=0.7 relabel_raw_merge=0.8 relabel_new_similarity=0.5
+ *   warmup_similarity=0.44 live_raw_join=0.35 relabel_raw_merge=0.69 relabel_new_similarity=0.43
  *   live_relabel_sec=30 (0 = off)
  *   config=<configs/NAME.json>  (settings file via the shared schema; the other
  *   options override it; canonical python names are accepted too)
@@ -279,7 +279,7 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   diarization_backend=host|native|oed  (oed = native alias; default host)
  *   voiceprint_bundle=<OEDBNDL1> voiceprint_store=<OEDSTOR2>
  *   voiceprint_policy=strict voiceprint_pin_identified=1
- *   voiceprint_link_unverified=1 voiceprint_link_floor=0 voiceprint_create_store=1
+ *   voiceprint_link_unverified=1 voiceprint_link_floor=0.55 voiceprint_create_store=1
  */
 ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config,
                                         const char* options);

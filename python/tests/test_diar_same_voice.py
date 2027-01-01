@@ -19,7 +19,8 @@ REPO = Path(__file__).resolve().parents[2]
 BIN = binary("asr_events_jsonl")
 WAV = REPO / "testdata/fixtures/ja_meeting_synth_16k.wav"
 ASR = asr_model_dir(REPO) / "tokens.txt"
-EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+EMB = REPO / "models/campplus_ja_k2.onnx"
+COMMON = 0.4  # cosine of two voices: nearer than similarity_threshold, not as near as warmup_similarity
 OFF = dict(warmup_similarity=0.0, live_raw_join=0.0, relabel_raw_merge=0.0, relabel_new_similarity=0.0)
 
 
@@ -47,7 +48,7 @@ def _run(pieces: list[tuple[np.ndarray, float]], **over: float) -> tuple[list[st
 
 class SameVoiceRules(unittest.TestCase):
     def test_three_voices_in_a_short_meeting(self) -> None:
-        a, b, c = (_voice(0.47, k) for k in range(3))  # cosine 0.47 to each other
+        a, b, c = (_voice(COMMON, k) for k in range(3))
         turns = [(a, 4.0), (b, 5.0), (a, 4.0), (c, 5.0), (b, 5.0), (a, 3.0)]
         want = ["spk_0", "spk_1", "spk_0", "spk_2", "spk_1", "spk_0"]
         self.assertEqual(_run(turns), (want, want))
@@ -59,12 +60,12 @@ class SameVoiceRules(unittest.TestCase):
         self.assertEqual([final.index(x) for x in final], [0, 1, 0, 3, 1, 0])
 
     def test_one_person_in_many_moods(self) -> None:
-        turns = [(_voice(0.47, 0, 1 + k % 5, 0.28), 4.0) for k in range(15)]  # 0.72 between moods
+        turns = [(_voice(COMMON, 0, 1 + k % 5, 0.28), 4.0) for k in range(15)]  # 0.72 between moods
         self.assertEqual(set(sum(_run(turns), [])), {"spk_0"})
         self.assertGreater(len(set(_run(turns, **OFF)[0])), 1)
 
     def test_a_new_speaker_of_the_relabel_needs_speech_and_another_voice(self) -> None:
-        a, b = _voice(0.47, 0), _voice(0.47, 1)
+        a, b = _voice(COMMON, 0), _voice(COMMON, 1)
         near = a * 0.7 + b * 0.55  # between the two
         near = (near / np.linalg.norm(near)).astype(np.float32)
         for voice, sec, n in ((b, 5.0, 2), (b, 2.5, 1), (near, 5.0, 1)):
@@ -73,13 +74,14 @@ class SameVoiceRules(unittest.TestCase):
                 self.assertEqual(len(set(final)), n)
 
     def test_a_small_cluster_that_sounds_like_a_large_one_is_absorbed(self) -> None:
-        a, b, c = (_voice(0.47, k) for k in range(3))
-        mood = _voice(0.47, 0, 3, 0.5)  # a in another mood
+        a, b, c = (_voice(COMMON, k) for k in range(3))
+        mood = _voice(COMMON, 0, 3, 0.5)  # a in another mood
         self.assertGreater(float(mood @ a), 0.6)
         self.assertLess(float(mood @ a), 0.8)
         turns = [(a, 5.0), (b, 5.0), (c, 5.0)] * 4 + [(mood, 3.5), (a, 5.0), (b, 5.0), (mood, 3.5)]
         # thresholds at which clustering itself keeps the mood apart
-        apart = dict(live_raw_join=0.0, warmup_similarity=0.0, relabel_center_threshold=0.95, relabel_min_cluster_sec=3.0)
+        apart = dict(live_raw_join=0.0, warmup_similarity=0.0, relabel_center_threshold=0.95, relabel_min_cluster_sec=3.0,
+                     relabel_raw_merge=0.8)
         without = _run(turns, relabel_alike_share=0.0, **apart)[1]
         final = _run(turns, **apart)[1]
         self.assertEqual(len(set(without)), 4)

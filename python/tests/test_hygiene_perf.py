@@ -21,7 +21,7 @@ TOKENS = (
     asr_model_dir(REPO)
     / "tokens.txt"
 )
-EMB = REPO / "models" / "3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+EMB = REPO / "models" / "campplus_ja_k2.onnx"
 GATE = REPO / "scripts" / "eval_der_rtf_gate.py"
 CFG = REPO / "configs" / "asr_diarization_der.json"
 FIXTURES = REPO / "testdata" / "fixtures"

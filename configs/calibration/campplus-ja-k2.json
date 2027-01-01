@@ -1,0 +1,14 @@
+{
+ "beta": [
+  24.807,
+  12.197,
+  -14.509,
+  -9.62
+ ],
+ "model_id": "campplus_ja_k2.onnx@28281186",
+ "model_file": "campplus_ja_k2.onnx",
+ "fit": {
+  "data": "JVS, 50 speakers that are not in the evaluated meetings (scripts/distill/fit_calibration.py)",
+  "frontend": "the C++ engine's embeddings"
+ }
+}

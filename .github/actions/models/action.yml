@@ -22,5 +22,5 @@ runs:
       run: |
         ASR_FETCH_EMBEDDING=1 bash scripts/fetch_models.sh
         test -f models/campplus_split/campplus_trunk.onnx || python scripts/split_campplus_trunk.py \
-          --model models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx --out-dir models/campplus_split
+          --model models/campplus_ja_k2.onnx --out-dir models/campplus_split
         python scripts/fetch_text_assets.py

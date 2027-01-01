@@ -109,11 +109,11 @@ if (-not (Test-Path $AsrDir)) {
 
 # Phase 7: speaker embedding is opt-in ($env:ASR_FETCH_EMBEDDING = '1').
 # Override URL with $env:ASR_EMB_URL. Fingerprint fallback if missing.
-$EmbUrl = if ($env:ASR_EMB_URL) {
-    $env:ASR_EMB_URL
-} else {
-    "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
-}
+# CAM++ trained further on Japanese speech (docs/MODEL_LICENSES.md). The thresholds and the
+# calibration are chosen for this model: another one ($env:ASR_EMB_URL) is for comparisons.
+$EmbDefaultUrl = "https://github.com/cocomohacomo/sherpa-embed-asr/releases/download/speaker-model-campplus-ja-k2/campplus_ja_k2.onnx"
+$EmbDefaultSha256 = "7796f2a45a8987f58c49cad3f2278965cebb31c233f56a85535c01e1b22b1b7b"
+$EmbUrl = if ($env:ASR_EMB_URL) { $env:ASR_EMB_URL } else { $EmbDefaultUrl }
 $EmbName = Split-Path -Leaf $EmbUrl
 $FetchEmb = ($env:ASR_FETCH_EMBEDDING -eq '1') -or
     ($env:ASR_FETCH_EMBEDDING -eq 'true') -or
@@ -121,7 +121,17 @@ $FetchEmb = ($env:ASR_FETCH_EMBEDDING -eq '1') -or
 if ($FetchEmb) {
     if (-not (Test-Path $EmbName)) {
         Write-Host "Fetching speaker embedding (opt-in) $EmbName..."
-        Get-RemoteFile -Uri $EmbUrl -OutFile $EmbName
+        Get-RemoteFile -Uri $EmbUrl -OutFile "$EmbName.part"
+        if ($EmbUrl -eq $EmbDefaultUrl) {
+            $got = (Get-FileHash -Algorithm SHA256 "$EmbName.part").Hash
+            if ($got -ne $EmbDefaultSha256) {
+                Remove-Item "$EmbName.part"
+                throw "${EmbName}: sha256 $got, expected $EmbDefaultSha256"
+            }
+            # split from the model before this one
+            if (Test-Path "campplus_split") { Remove-Item -Recurse -Force "campplus_split" }
+        }
+        Move-Item "$EmbName.part" $EmbName
     } else {
         Write-Host "$EmbName present"
     }

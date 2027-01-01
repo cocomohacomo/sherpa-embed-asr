@@ -71,7 +71,7 @@ jobs:
           $env:ASR_FETCH_EMBEDDING = "1"
           .\scripts\windows\fetch_models.ps1
           if (-not (Test-Path models\campplus_split\campplus_trunk.onnx)) {
-            python scripts\split_campplus_trunk.py --model models\3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx --out-dir models\campplus_split
+            python scripts\split_campplus_trunk.py --model models\campplus_ja_k2.onnx --out-dir models\campplus_split
             if ($LASTEXITCODE -ne 0) { throw "split_campplus_trunk failed" }
           }
           $name = $env:SHERPA

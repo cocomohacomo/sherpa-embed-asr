@@ -28,9 +28,11 @@ def _run(cfg: DiarizationConfig, embs: list[np.ndarray]) -> list[str]:
 
 class LiveCenterTests(unittest.TestCase):
     def _cfg(self, on: bool, guards: bool = False) -> DiarizationConfig:
-        extra = {} if guards else dict(min_new_speaker_sec=0.6, expected_speakers=0)  # not about those
+        # the cases below are made for these thresholds; with guards: the product defaults
+        extra = {} if guards else dict(min_new_speaker_sec=0.6, expected_speakers=0, similarity_threshold=0.45,
+                                       warmup_similarity=0.5, live_raw_join=0.7)
         return DiarizationConfig(
-            enabled=True, similarity_threshold=0.45, live_center=on,
+            enabled=True, live_center=on,
             live_center_threshold=0.25, live_center_min_pieces=4, **extra,
         )
 

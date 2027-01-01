@@ -199,7 +199,7 @@ class LiveRelabelTests(unittest.TestCase):
 
 
 BIN = binary("asr_events_jsonl") or REPO / "build" / "asr_events_jsonl"
-EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+EMB = REPO / "models/campplus_ja_k2.onnx"
 ASR = asr_model_dir(REPO) / "tokens.txt"
 
 

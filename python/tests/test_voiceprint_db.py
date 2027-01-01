@@ -25,7 +25,7 @@ from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 ASR = asr_model_dir(REPO) / "tokens.txt"
-EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+EMB = REPO / "models/campplus_ja_k2.onnx"
 WAV = REPO / "testdata/fixtures/ja_synth_5s.wav"
 WAV2 = REPO / "testdata/fixtures/ja_meeting_synth_16k.wav"
 HAVE_LIB = library() is not None
@@ -358,12 +358,12 @@ class EngineSharesTheStoreTests(unittest.TestCase):
         # the split and the whole CAM++ are one model
         with VoiceprintDb(options={**opts, "embed_backend": "host"}, root=REPO) as db:
             db.enroll_file("p1", WAV, "一")
-        # a store from before the marks was made with the shipped model
+        # a store from before the marks was made with the model shipped then, not with this one
         store.write_bytes(good[:at - 4] + (8).to_bytes(4, "little") + b"campplus" + good[at + size:])
         h, warn = engine()
         try:
-            self.assertEqual(count(h), 1)
-            self.assertNotIn("voiceprint", warn)
+            self.assertEqual(count(h), 0)
+            self.assertIn("another speaker model", warn)
         finally:
             lib.asr_engine_destroy(h)
         # another model's

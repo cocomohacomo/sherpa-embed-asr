@@ -137,7 +137,7 @@ if (-not $NoModels) {
     Copy-Item "$M\silero_vad.int8.onnx" "$Out\models\"
     # speaker embedding: the split CAM++ (product default); the whole model only when the split is missing
     if (-not (Test-Path (Join-Path $M "campplus_split\campplus_trunk.onnx"))) {
-        Copy-Item "$M\3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$Out\models\"
+        Copy-Item "$M\campplus_ja_k2.onnx" "$Out\models\"
     }
     foreach ($f in @($AsrModelFiles + "README.md")) {
         Copy-Item "$M\$Asr\$f" "$Out\models\$Asr\"

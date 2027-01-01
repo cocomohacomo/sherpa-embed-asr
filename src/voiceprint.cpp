@@ -40,6 +40,9 @@ bool AnyNonZero(const std::vector<float>& v) {
   return false;
 }
 
+/* Calibration of the shipped speaker model (configs/calibration/campplus-ja-k2.json). */
+constexpr double kShippedBeta[4] = {24.807, 12.197, -14.509, -9.62};
+
 std::string JsonNum(double x) { return FormatGeneral(x, 6); } /* NaN -> null */
 
 bool LoadBetaJson(const std::string& path, double beta[4], std::string* err) {
@@ -127,6 +130,7 @@ IdentifyingClusterer::IdentifyingClusterer(DiarizationOptions dia,
    * user's machine cannot pick where biometric data is read or written. */
   impl_->cfg.policy = vp_.policy.empty() ? "strict" : vp_.policy;
   impl_->cfg.cluster = false;
+  std::copy_n(kShippedBeta, 4, impl_->cfg.calibrator.beta);
   impl_->cfg.session_id = "session";
 
   if (!vp_.bundle.empty()) {

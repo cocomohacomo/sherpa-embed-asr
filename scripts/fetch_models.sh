@@ -28,14 +28,23 @@ fi
 
 # Phase 7: speaker embedding is opt-in (ASR_FETCH_EMBEDDING=1).
 # Band-energy fingerprint remains the fallback when the file is missing.
-EMB_DEFAULT_URL="https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+# CAM++ trained further on Japanese speech (docs/MODEL_LICENSES.md). The thresholds and the
+# calibration are chosen for this model: another one (ASR_EMB_URL) is for comparisons.
+EMB_DEFAULT_URL="https://github.com/cocomohacomo/sherpa-embed-asr/releases/download/speaker-model-campplus-ja-k2/campplus_ja_k2.onnx"
+EMB_DEFAULT_SHA256="7796f2a45a8987f58c49cad3f2278965cebb31c233f56a85535c01e1b22b1b7b"
 EMB_URL="${ASR_EMB_URL:-$EMB_DEFAULT_URL}"
 EMB_NAME="$(basename "$EMB_URL")"
 FETCH_EMB="${ASR_FETCH_EMBEDDING:-0}"
 if [[ "$FETCH_EMB" == "1" || "$FETCH_EMB" == "true" || "$FETCH_EMB" == "yes" ]]; then
   if [[ ! -f "$EMB_NAME" ]]; then
     echo "Fetching speaker embedding (opt-in): $EMB_NAME"
-    curl -fL --retry 3 -o "$EMB_NAME" "$EMB_URL"
+    curl -fL --retry 3 -o "$EMB_NAME.part" "$EMB_URL"
+    if [[ "$EMB_URL" == "$EMB_DEFAULT_URL" ]]; then
+      GOT="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$EMB_NAME.part")"
+      [[ "$GOT" == "$EMB_DEFAULT_SHA256" ]] || { echo "$EMB_NAME: sha256 $GOT, expected $EMB_DEFAULT_SHA256" >&2; rm -f "$EMB_NAME.part"; exit 1; }
+      rm -rf campplus_split # split from the model before this one
+    fi
+    mv "$EMB_NAME.part" "$EMB_NAME"
   else
     echo "$EMB_NAME present"
   fi

@@ -32,7 +32,7 @@ Details, sources and what to keep when redistributing: `docs/MODEL_LICENSES.md`.
 | ReazonSpeech Zipformer `sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01` | reazon-research/reazonspeech-k2-v2, ONNX by k2-fsa | Apache-2.0 | `Apache-2.0.txt` |
 | Silero VAD v4 `silero_vad.int8.onnx` | snakers4/silero-vad, ONNX + INT8 by k2-fsa | MIT (© Silero Team) | `silero_vad.LICENSE.txt` |
 | pyannote segmentation-3.0 (sherpa-onnx export) | pyannote/segmentation-3.0 | MIT (© CNRS) | `pyannote_segmentation3.LICENSE.txt` |
-| 3D-Speaker CAM++ (`campplus_split/campplus_{trunk,head}.onnx`, split by this project; or the unsplit `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`) | iic/speech_campplus_sv_zh-cn_16k-common, ONNX by k2-fsa | Apache-2.0 | `3dspeaker.NOTICE.txt`, `Apache-2.0.txt` |
+| 3D-Speaker CAM++ (`campplus_split/campplus_{trunk,head}.onnx`, split by this project; or the unsplit `campplus_ja_k2.onnx`), **modified**: trained further here on Japanese speech | iic/speech_campplus_sv_zh-cn_16k-common, ONNX by k2-fsa | Apache-2.0 | `3dspeaker.NOTICE.txt`, `Apache-2.0.txt` |
 | 3D-Speaker ERes2NetV2 (optional, not shipped) | iic/speech_eres2netv2_sv_zh-cn_16k-common | Apache-2.0 | `3dspeaker.NOTICE.txt`, `Apache-2.0.txt` |
 | `configs/punct_ja_cv.tsv` (source-only optional; not included in default packages) | Common Voice 8.0 ja sentences | CC0-1.0 | `punct_ja_cv.NOTICE.txt` |
 | `configs/punct_ja_conv.bin`, `punct_ja_gru.bin` (in the packages) | trained here on nu-dialogue corpora + ja Wikipedia | CC BY-SA 4.0 | `punct_ja_conv.NOTICE.txt` |

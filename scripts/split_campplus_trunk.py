@@ -8,7 +8,7 @@ sherpa-onnx SpeakerEmbeddingExtractor). See docs/PHASE21_RTF_EMBED_CACHE.md.
 
 Usage:
   python scripts/split_campplus_trunk.py \\
-    --model models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx \\
+    --model models/campplus_ja_k2.onnx \\
     --out-dir models/campplus_split --check
 """
 
