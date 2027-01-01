@@ -108,10 +108,10 @@ class StickyGapTests(unittest.TestCase):
         self.assertEqual(clusterer.speaker_count, 1)
 
     def test_config_defaults(self) -> None:
-        # Component = product default (config_schema.json; CAM++ calibration
-        # 0.45 / 0.30 since Phase 14, Phase 8 ERes2Net used 0.35 / 0.20).
+        # Component = product default (config_schema.json; chosen for
+        # campplus_ja_k2.onnx; the model before it used 0.45 / 0.30).
         cfg = DiarizationConfig()
-        self.assertEqual((cfg.similarity_threshold, cfg.sticky_similarity), (0.45, 0.30))
+        self.assertEqual((cfg.similarity_threshold, cfg.sticky_similarity), (0.34, 0.30))
         self.assertLessEqual(cfg.sticky_similarity, cfg.similarity_threshold)
         self.assertGreaterEqual(cfg.speaker_gap_seconds, 2.0)
 

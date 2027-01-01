@@ -29,7 +29,7 @@ std::vector<float> Tone(float freq, float sec, int32_t sr) {
 int main(int argc, char** argv) {
   const char* emb =
       argc > 1 ? argv[1]
-               : "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx";
+               : "models/campplus_ja_k2.onnx";
   const char* seg =
       argc > 2 ? argv[2]
                : "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx";

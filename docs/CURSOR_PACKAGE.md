@@ -175,7 +175,7 @@ Select-String -Path dist\sherpa-embed-asr\licenses\*.md, dist\sherpa-embed-asr\l
 
 期待:
 
-- `models\` に分割前の `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx` が無く、`campplus_split\` がある
+- `models\` に分割前の `campplus_ja_k2.onnx` が無く、`campplus_split\` がある
 - ASR のデコーダは FP32 の `decoder-epoch-99-avg-1.onnx`（INT8 の `decoder-epoch-99-avg-1.int8.onnx` は無い）。エンコーダ・ジョイナーは INT8
 - `HOMOPHONE.md`・`POSTPROCESS.md`・`MULTILINGUAL.md`・`SETTINGS_PACK.md` が `docs\` にある（SETTINGS_PACK.md が無ければ報告に書く）
 - 英語など他の言語の Zipformer は入っていない（`models\` に `sherpa-onnx-zipformer-en-*` が無い）

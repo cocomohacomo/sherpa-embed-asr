@@ -26,7 +26,9 @@ jobs:
       matrix:
         include:
           - name: campplus
-            path: models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx
+            path: models/campplus_ja_k2.onnx  # shipped
+          - name: campplus-zh
+            url: https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx  # the model it was trained from
           - name: eres2netv2
             url: https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx
           - name: redimnet2-b3

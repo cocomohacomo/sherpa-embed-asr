@@ -67,7 +67,7 @@
     {"key": "diarization_asr_parallel", "json": ["diarization.asr_parallel"], "native": "diar_asr_parallel", "default": true, "cxx": "diar_asr_parallel", "cxx_type": "bool"},
     {"key": "turn_absorb_backchannel", "json": ["turns.absorb_backchannel"], "native": "absorb_backchannel", "default": true, "cxx": "turns.absorb_backchannel", "cxx_type": "bool"},
     {"key": "turn_backchannel_seconds", "json": ["turns.backchannel_seconds"], "native": "backchannel_seconds", "default": 1.0, "cxx": "turns.backchannel_seconds", "cxx_type": "double"},
-    {"key": "embedding_model", "json": ["diarization.embedding_model"], "native": "embedding_model", "default": "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx", "cxx": "embedding_model", "cxx_type": "string"},
+    {"key": "embedding_model", "json": ["diarization.embedding_model"], "native": "embedding_model", "default": "models/campplus_ja_k2.onnx", "cxx": "embedding_model", "cxx_type": "string"},
     {"key": "segmentation_model", "json": ["diarization.segmentation_model"], "native": "segmentation_model", "default": "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx", "cxx": "segmentation_model", "cxx_type": "string"},
     {"key": "diarization_seg_overlap", "json": ["diarization.seg_overlap"], "native": "seg_overlap", "default": true, "cxx": "dia.seg_overlap", "cxx_type": "bool"},
     {"key": "diarization_seg_aizuchi", "json": ["diarization.seg_aizuchi"], "native": "seg_aizuchi", "default": true, "cxx": "dia.seg_aizuchi", "cxx_type": "bool"},

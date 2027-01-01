@@ -7,9 +7,15 @@ Files
   models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx
       CAM++, from iic/speech_campplus_sv_zh-cn_16k-common
       (https://www.modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common). Unmodified.
+      The base of the next one; not shipped.
+  models/campplus_ja_k2.onnx
+      MODIFIED by sherpa-embed-asr: the CAM++ above trained further by distillation on Japanese
+      speech (scripts/distill/, docs/real_machine/DISTILL_RESULT_20270101_KAGGLE.md). Same graph,
+      other weights. Teacher: ReDimNet2-B6 (https://github.com/PalabraAI/redimnet2, MIT).
+      Its weights are not included.
   models/campplus_split/campplus_trunk.onnx, campplus_head.onnx   (shipped by default)
-      MODIFIED by sherpa-embed-asr: the CAM++ graph above split at the statistics-pooling
-      input into two graphs (scripts/split_campplus_trunk.py). Weights unchanged.
+      MODIFIED by sherpa-embed-asr: campplus_ja_k2.onnx split at the statistics-pooling
+      input into two graphs (scripts/split_campplus_trunk.py). Weights unchanged by the split.
   models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.int8.onnx   (optional, not shipped)
       MODIFIED by sherpa-embed-asr: INT8 dynamic quantization (scripts/quantize_campplus_int8.py).
   models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx   (optional, not shipped)

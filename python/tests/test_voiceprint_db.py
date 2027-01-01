@@ -25,7 +25,7 @@ from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 ASR = asr_model_dir(REPO) / "tokens.txt"
-EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+EMB = REPO / "models/campplus_ja_k2.onnx"
 WAV = REPO / "testdata/fixtures/ja_synth_5s.wav"
 WAV2 = REPO / "testdata/fixtures/ja_meeting_synth_16k.wav"
 HAVE_LIB = library() is not None

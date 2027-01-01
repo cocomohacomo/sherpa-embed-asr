@@ -14,7 +14,7 @@
 | `models/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/`（encoder / joiner int8、decoder fp32、tokens.txt） | 音声認識 | ReazonSpeech `reazon-research/reazonspeech-k2-v2`（Reazon Holdings）を k2-fsa が sherpa-onnx 形式で配布 | **Apache-2.0** | HF モデルカード `license: apache-2.0`、同梱 README の License 節 | `Apache-2.0.txt`、モデル同梱の `README.md` |
 | `models/silero_vad.int8.onnx` | 音声区間検出 | Silero VAD v4（Silero Team）。k2-fsa が 16 kHz 分岐のみ ONNX 化・INT8 量子化 | **MIT**（© 2020-present Silero Team） | ONNX メタデータ `license` / `comment`、上流 LICENSE | `silero_vad.LICENSE.txt` |
 | `models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx` | 重なり発話・相づち検出 | pyannote `segmentation-3.0`（CNRS）。k2-fsa が ONNX 化 | **MIT**（© 2022 CNRS） | HF モデルカード `license: mit`、モデル同梱 `LICENSE`、ONNX メタデータ | `pyannote_segmentation3.LICENSE.txt`、モデル同梱 `LICENSE` |
-| `models/campplus_split/campplus_{trunk,head}.onnx`（無い場合は `3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx`） | 話者埋め込み（話者分離・声紋） | 3D-Speaker CAM++ `iic/speech_campplus_sv_zh-cn_16k-common`（Alibaba / ModelScope）。k2-fsa が ONNX 化。trunk / head は本リポジトリの `scripts/split_campplus_trunk.py` で統計プーリング位置で 2 分割した**改変物** | **Apache-2.0** | 3D-Speaker リポジトリ LICENSE（Apache-2.0）、メンテナ回答（下記「3D-Speaker のモデル重み」）、ONNX メタデータの出典 URL | `3dspeaker.NOTICE.txt`、`Apache-2.0.txt` |
+| `models/campplus_split/campplus_{trunk,head}.onnx`（無い場合は `campplus_ja_k2.onnx`） | 話者埋め込み（話者分離・声紋） | 3D-Speaker CAM++ `iic/speech_campplus_sv_zh-cn_16k-common`（Alibaba / ModelScope）。k2-fsa が ONNX 化。本リポジトリで日本語の音声を使って蒸留し、重みを学習し直した**改変物**（下記「日本語で学習し直した CAM++」）。trunk / head は `scripts/split_campplus_trunk.py` で統計プーリング位置で 2 分割したもの | **Apache-2.0** | 3D-Speaker リポジトリ LICENSE（Apache-2.0）、メンテナ回答（下記「3D-Speaker のモデル重み」）、ONNX メタデータの出典 URL | `3dspeaker.NOTICE.txt`、`Apache-2.0.txt` |
 | `configs/punct_ja_conv.bin`, `configs/punct_ja_gru.bin` | 句読点付与（既定） | 本リポジトリで学習（nu-dialogue の対話コーパス、日本語 Wikipedia ほか） | **CC BY-SA 4.0** | 学習元のライセンス | `punct_ja_conv.NOTICE.txt` |
 | ルールベース句読点（`punctuation=rule`） | 句読点付与（モデルを使わない場合） | sherpa-embed-asr 本体 | **MIT** | 外部モデル・学習データを使用しない | — |
 
@@ -52,8 +52,8 @@
    CC BY-SA を避ける場合は `punctuation=rule` にして 2 ファイルを外す。正文化は無効で、`seibunka_*` は同梱しない。
    CC BY-SA を含まないテキストで学習し直す検討と結果は [PERMISSIVE_TEXT_MODELS.md](PERMISSIVE_TEXT_MODELS.md)。
 5. **学習データについての注意**: ReazonSpeech コーパス自体は CDLA-Sharing-1.0 で「著作権法 30 条の 4 の
-   目的に限る」条件付きだが、本ライブラリが配布するのはコーパスではなく Apache-2.0 で公開された学習済み
-   モデルのみ。コーパスは同梱しない。
+   目的に限る」条件付きだが、本ライブラリが配布するのはコーパスではなく、それで学習したモデル
+   （Apache-2.0 の Zipformer と、日本語で学習し直した CAM++）だけ。コーパスは同梱しない。
 
 ## 3D-Speaker のモデル重み（CAM++ / ERes2NetV2）
 
@@ -72,6 +72,15 @@
 
 本ライブラリが使う CAM++ / ERes2NetV2 はどちらも ModelScope 公開モデルなので Apache-2.0。
 帰属表示は `licenses/3dspeaker.NOTICE.txt` に入れている。
+
+### 日本語で学習し直した CAM++（`campplus_ja_k2.onnx`）
+
+- 出発点は 3D-Speaker の CAM++（Apache-2.0）。計算グラフは同じで、重みだけが違う。本リポジトリの
+  [Releases](https://github.com/cocomohacomo/sherpa-embed-asr/releases/tag/speaker-model-campplus-ja-k2) で Apache-2.0 として公開する。
+  sha256 `7796f2a45a8987f58c49cad3f2278965cebb31c233f56a85535c01e1b22b1b7b`（取得スクリプトが確かめる）。
+- 先生は ReDimNet2-B6（PalabraAI、MIT）。先生の重みは含まない。
+- 学習に使った音声は ReazonSpeech（`scripts/distill/kaggle_run.py`）。音声は含まない。コーパスの条件は上の「学習データについての注意」と同じ。
+- 学習と評価: [real_machine/DISTILL_RESULT_20270101_KAGGLE.md](real_machine/DISTILL_RESULT_20270101_KAGGLE.md)
 
 注意:
 - Apache-2.0 なのはモデルだけで、**3D-Speaker の音声コーパス（3D-Speaker dataset）は商用不可**（#19）。

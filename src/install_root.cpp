@@ -128,9 +128,9 @@ const std::vector<std::string>& BundleRequiredFiles() {
       asr + SchemaDefault("tokens"),
       /* speaker embedding: the split CAM++ (product default) or the whole model */
 #if SHERPA_EMBED_ASR_HAS_TRUNK
-      "models/campplus_split/campplus_trunk.onnx|models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+      "models/campplus_split/campplus_trunk.onnx|models/campplus_ja_k2.onnx",
 #else /* this build cannot run the split model */
-      "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx",
+      "models/campplus_ja_k2.onnx",
 #endif
       "models/sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
   };

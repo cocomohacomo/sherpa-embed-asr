@@ -21,7 +21,7 @@ from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 ASR = asr_model_dir(REPO) / "tokens.txt"
-EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+EMB = REPO / "models/campplus_ja_k2.onnx"
 WAV_A = REPO / "testdata/fixtures/ja_meeting_synth_16k.wav"
 WAV_B = REPO / "testdata/fixtures/multi_spk_synth_16k.wav"
 HAVE_MODELS = library() is not None and has_sherpa() and ASR.is_file()

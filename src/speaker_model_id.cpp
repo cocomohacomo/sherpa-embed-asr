@@ -43,7 +43,8 @@ double Cosine(const std::vector<int>& a, const std::vector<int>& b) {
   return aa > 0.0 && bb > 0.0 ? ab / std::sqrt(aa * bb) : 0.0;
 }
 
-/* Ids written before: "campplus" (every store), "<file>@<bytes>" (bundles). */
+/* Ids written before the "emb1:" ones: "campplus" (every store), "<file>@<bytes>" (bundles).
+ * All from the model shipped until 0.20, whatever ships now. */
 bool OldShippedName(const std::string& id) {
   return id.empty() || id == "campplus" || id.find("campplus_sv_zh-cn_16k-common") != std::string::npos;
 }

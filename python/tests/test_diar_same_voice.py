@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parents[2]
 BIN = binary("asr_events_jsonl")
 WAV = REPO / "testdata/fixtures/ja_meeting_synth_16k.wav"
 ASR = asr_model_dir(REPO) / "tokens.txt"
-EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+EMB = REPO / "models/campplus_ja_k2.onnx"
 OFF = dict(warmup_similarity=0.0, live_raw_join=0.0, relabel_raw_merge=0.0, relabel_new_similarity=0.0)
 
 

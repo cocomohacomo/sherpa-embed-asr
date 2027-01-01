@@ -173,7 +173,7 @@ class ParallelDeterminismTests(unittest.TestCase):
 @unittest.skipUnless(
     __import__("importlib.util").util.find_spec("sherpa_onnx") is not None
     and (asr_model_dir(REPO) / "tokens.txt").is_file()
-    and (REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx").is_file(),
+    and (REPO / "models/campplus_ja_k2.onnx").is_file(),
     "ASR / embedding models not fetched",
 )
 class RealModelDeterminismTests(unittest.TestCase):

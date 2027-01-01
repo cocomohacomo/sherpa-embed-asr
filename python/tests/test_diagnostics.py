@@ -22,7 +22,7 @@ from sherpa_embed_asr.install_root import asr_model_dir
 REPO = Path(__file__).resolve().parents[2]
 MODELS = (
     (asr_model_dir(REPO) / "tokens.txt").is_file()
-    and (REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx").is_file()
+    and (REPO / "models/campplus_ja_k2.onnx").is_file()
     and importlib.util.find_spec("sherpa_onnx") is not None
 )
 HAS_SCIPY = importlib.util.find_spec("scipy") is not None

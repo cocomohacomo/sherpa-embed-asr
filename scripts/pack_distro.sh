@@ -171,7 +171,7 @@ if [[ "$WITH_MODELS" == 1 ]]; then
   cp "$M/silero_vad.int8.onnx" "$OUT/models/"
   # speaker embedding: the split CAM++ (product default); the whole model only when the split is missing
   if [[ ! -f "$M/campplus_split/campplus_trunk.onnx" ]]; then
-    cp "$M/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$OUT/models/"
+    cp "$M/campplus_ja_k2.onnx" "$OUT/models/"
   fi
   # FP32 decoder (default since 0.18: the int8 one caused the deletions, docs/COVERAGE.md §9)
   for f in "${ASR_FILES[@]}" README.md; do

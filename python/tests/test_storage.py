@@ -15,7 +15,7 @@ from sherpa_embed_asr.install_root import asr_model_dir
 
 REPO = Path(__file__).resolve().parents[2]
 ASR = asr_model_dir(REPO) / "tokens.txt"
-EMB = REPO / "models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+EMB = REPO / "models/campplus_ja_k2.onnx"
 WAV = REPO / "testdata/fixtures/multi_spk_synth_16k.wav"
 OPTS = "parallel_workers=1;emit_partials=0;seibunka=0;correction_suggest=0"
 

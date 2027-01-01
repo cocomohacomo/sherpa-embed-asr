@@ -162,7 +162,7 @@ if [[ "$WITH_MODELS" == 1 ]]; then
     mkdir -p "$OUT/models/campplus_split"
     cp "$M/campplus_split/campplus_trunk.onnx" "$M/campplus_split/campplus_head.onnx" "$OUT/models/campplus_split/"
   else
-    cp "$M/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" "$OUT/models/"
+    cp "$M/campplus_ja_k2.onnx" "$OUT/models/"
   fi
   for f in "${ASR_FILES[@]}" README.md; do
     cp "$M/$ASR/$f" "$OUT/models/$ASR/"

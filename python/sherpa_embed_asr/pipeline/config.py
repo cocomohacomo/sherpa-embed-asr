@@ -420,16 +420,15 @@ class AsrHarnessConfig:
 
 
 def default_oed_calibration_path(root: Optional[Path] = None) -> Path:
-    """Product CAM++ host calibration (Vox-fitted).
+    """Calibration of the shipped speaker model (the C++ engine has the same numbers).
 
-    ``sherpa-campp-zh-host-ja.json`` is opt-in via ``OED_CALIBRATION``:
-    JVS read-aloud fit did not beat Vox on JVNV coverage / meeting
-    identified-rate (docs/PHASE20_DER_RTF_OED.md).
+    The ``sherpa-campp-zh-host-*.json`` files are for the 3D-Speaker model
+    shipped before it: opt-in via ``OED_CALIBRATION``.
     """
     if root is None:
         root = Path(__file__).resolve().parents[3]
     return Path(root) / "configs" / "calibration" / (
-        "sherpa-campp-zh-host-default.json"
+        "campplus-ja-k2.json"
     )
 
 
