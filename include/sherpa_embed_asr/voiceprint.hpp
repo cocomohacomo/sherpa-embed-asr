@@ -34,6 +34,7 @@ struct VoiceprintOptions {
   std::string policy = "strict";
   bool pin_identified = true;
   bool link_unverified = true;
+  float link_floor = 0.f;       /* link_unverified: only to an enrolled voice at least this close (cosine); 0 = any */
   bool create_store = true;
   bool identify_partner = true;
   float promote_min_sec = 4.f;

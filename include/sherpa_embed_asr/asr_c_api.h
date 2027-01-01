@@ -279,7 +279,7 @@ ASR_API AsrEngine* asr_engine_create(const AsrConfig* config);
  *   diarization_backend=host|native|oed  (oed = native alias; default host)
  *   voiceprint_bundle=<OEDBNDL1> voiceprint_store=<OEDSTOR2>
  *   voiceprint_policy=strict voiceprint_pin_identified=1
- *   voiceprint_link_unverified=1 voiceprint_create_store=1
+ *   voiceprint_link_unverified=1 voiceprint_link_floor=0 voiceprint_create_store=1
  */
 ASR_API AsrEngine* asr_engine_create_ex(const AsrConfig* config,
                                         const char* options);

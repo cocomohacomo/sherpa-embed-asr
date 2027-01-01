@@ -84,6 +84,7 @@
     {"key": "voiceprint_policy", "json": ["voiceprint.policy"], "native": "voiceprint_policy", "default": "strict", "cxx": "voiceprint_policy", "cxx_type": "string"},
     {"key": "voiceprint_pin_identified", "json": ["voiceprint.pin_identified"], "native": "voiceprint_pin_identified", "default": true, "cxx": "voiceprint_pin_identified", "cxx_type": "bool"},
     {"key": "voiceprint_link_unverified", "json": ["voiceprint.link_unverified"], "native": "voiceprint_link_unverified", "default": true, "cxx": "voiceprint_link_unverified", "cxx_type": "bool"},
+    {"key": "voiceprint_link_floor", "json": ["voiceprint.link_floor"], "native": "voiceprint_link_floor", "default": 0.0, "python": false, "cxx": "voiceprint_link_floor", "cxx_type": "float"},
     {"key": "voiceprint_promote_min_sec", "json": ["voiceprint.promote_min_sec"], "native": "voiceprint_promote_min_sec", "default": 4.0, "cxx": "voiceprint_promote_min_sec", "cxx_type": "float"},
     {"key": "voiceprint_promote_every_sec", "json": ["voiceprint.promote_every_sec"], "native": "voiceprint_promote_every_sec", "default": 5.0, "cxx": "voiceprint_promote_every_sec", "cxx_type": "float"},
     {"key": "voiceprint_closed_set", "json": ["voiceprint.closed_set"], "native": "voiceprint_closed_set", "default": false, "python": false, "cxx": "voiceprint_closed_set", "cxx_type": "bool"},

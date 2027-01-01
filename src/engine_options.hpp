@@ -272,6 +272,7 @@ struct EngineOptionsNative {
   std::string voiceprint_policy{};
   bool voiceprint_pin_identified{};
   bool voiceprint_link_unverified{};
+  float voiceprint_link_floor{};    /* an unverified piece joins an enrolled voice only from this cosine; 0 = any */
   bool voiceprint_create_store{};
   bool voiceprint_encrypt{true};  /* docs/VOICEPRINT_ENCRYPTION.md */
   std::string voiceprint_key_file{};
