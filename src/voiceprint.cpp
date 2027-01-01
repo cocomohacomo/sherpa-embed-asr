@@ -127,6 +127,10 @@ IdentifyingClusterer::IdentifyingClusterer(DiarizationOptions dia,
    * user's machine cannot pick where biometric data is read or written. */
   impl_->cfg.policy = vp_.policy.empty() ? "strict" : vp_.policy;
   impl_->cfg.cluster = false;
+  { /* trial: the calibration of the distilled model (docs/real_machine/DISTILL_RESULT_20270101_KAGGLE.md) */
+    const double fit[4] = {24.807, 12.197, -14.509, -9.62};
+    std::copy_n(fit, 4, impl_->cfg.calibrator.beta);
+  }
   impl_->cfg.session_id = "session";
 
   if (!vp_.bundle.empty()) {
