@@ -29,7 +29,6 @@ class VoiceprintContractTests(unittest.TestCase):
             "voiceprint_policy",
             "voiceprint_pin_identified",
             "voiceprint_link_unverified",
-            "voiceprint_link_floor",
             "voiceprint_promote_min_sec",
             "voiceprint_promote_every_sec",
             "voiceprint_create_store",
