@@ -318,6 +318,7 @@ void Engine::InitDiarizer(Startup* s) {
                                                    : impl_->opt.voiceprint_policy;
   vp.pin_identified = impl_->opt.voiceprint_pin_identified;
   vp.link_unverified = impl_->opt.voiceprint_link_unverified;
+  vp.link_floor = impl_->opt.voiceprint_link_floor;
   vp.create_store = impl_->opt.voiceprint_create_store;
   vp.encrypt = impl_->opt.voiceprint_encrypt;
   vp.key_file = UserPath(impl_->opt.voiceprint_key_file);

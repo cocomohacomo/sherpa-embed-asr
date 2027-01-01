@@ -154,6 +154,7 @@ Phase 20 の評価専用ノブ（schema の `"eval": true`。native は無視）
 | `voiceprint.policy` | voiceprint_policy | voiceprint_policy | `strict` |
 | `voiceprint.pin_identified` | voiceprint_pin_identified | voiceprint_pin_identified | `true` |
 | `voiceprint.link_unverified` | voiceprint_link_unverified | voiceprint_link_unverified | `true` |
+| `voiceprint.link_floor` | — | voiceprint_link_floor | `0.0` |
 | `voiceprint.promote_min_sec` | voiceprint_promote_min_sec | voiceprint_promote_min_sec | `4.0` |
 | `voiceprint.promote_every_sec` | voiceprint_promote_every_sec | voiceprint_promote_every_sec | `5.0` |
 | `voiceprint.closed_set` | — | voiceprint_closed_set | `false` |

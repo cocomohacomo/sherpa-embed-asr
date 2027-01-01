@@ -373,29 +373,39 @@ std::string IdentifyingClusterer::AssignEmbedding(const std::vector<float>& in,
       return id;
     }
   }
-  std::string spk;
-  if (vp_.link_unverified) {
-    spk = OnlineSpeakerClusterer::AssignEmbedding(in, t0, t1, allow_sticky);
-    if (enrolled.count(spk)) {
-      enrolled_uses_[spk] += 1;
-      if (have && d.status == "unknown") {
-        d.status = "unidentifiable";
-        d.reasons = {"cluster_conflict"};
-      }
-    }
-  } else {
-    std::vector<Prototype> keep;
+  /* which enrolled speakers an unverified piece may join by similarity alone:
+   * all (link_unverified), or only the ones at link_floor or nearer. The others
+   * are out of sight for this piece, so somebody who is not enrolled becomes a
+   * speaker of their own. Pieces too short for a new speaker keep them all. */
+  std::set<std::string> hidden;
+  if (!vp_.link_unverified) {
+    hidden = enrolled;
+  } else if (vp_.link_floor > 0.f && !in.empty() && t1 - t0 >= opt_.min_new_speaker_sec) {
+    std::vector<float> emb = in;
+    L2Normalize(&emb);
+    for (const auto& p : prototypes_)
+      if (enrolled.count(p.spk_id) && p.centroid.size() == emb.size() && Dot(emb, p.centroid) < vp_.link_floor)
+        hidden.insert(p.spk_id);
+  }
+  std::vector<Prototype> keep;
+  const std::string last = last_spk_;
+  if (!hidden.empty()) {
     std::vector<Prototype> rest;
-    for (auto& p : prototypes_) {
-      if (enrolled.count(p.spk_id)) keep.push_back(std::move(p));
-      else rest.push_back(std::move(p));
-    }
+    for (auto& p : prototypes_) (hidden.count(p.spk_id) ? keep : rest).push_back(std::move(p));
     prototypes_ = std::move(rest);
-    const std::string last = last_spk_;
-    if (enrolled.count(last_spk_)) last_spk_.clear();
-    spk = OnlineSpeakerClusterer::AssignEmbedding(in, t0, t1, allow_sticky);
+    if (hidden.count(last_spk_)) last_spk_.clear();
+  }
+  const std::string spk = OnlineSpeakerClusterer::AssignEmbedding(in, t0, t1, allow_sticky);
+  if (!hidden.empty()) {
     prototypes_.insert(prototypes_.begin(), keep.begin(), keep.end());
     if (last_spk_.empty()) last_spk_ = last;
+  }
+  if (vp_.link_unverified && enrolled.count(spk)) {
+    enrolled_uses_[spk] += 1;
+    if (have && d.status == "unknown") {
+      d.status = "unidentifiable";
+      d.reasons = {"cluster_conflict"};
+    }
   }
   SpeakerIdentity info;
   if (have) {
