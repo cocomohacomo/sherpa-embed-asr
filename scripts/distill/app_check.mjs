@@ -5,7 +5,8 @@
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-const [APP, ASR, WD, RTTM, ...WAVS] = process.argv.slice(2), J = JSON.stringify, PORT = 9347;
+const [APP, ASR, WD, RTTM, ...WAVS] = process.argv.slice(2), J = JSON.stringify, PORT = 9347, ENROLL = +(process.env.ENROLL ?? 1); // ENROLL: 一番長く話す人に登録する発話の数
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 if (existsSync(WD)) throw new Error("作業フォルダーが既にある");
 mkdirSync(join(WD, "data"), { recursive: true }); mkdirSync(join(WD, "rec"));
@@ -41,11 +42,12 @@ async function recognize(wav) {
   console.log(`${basename(wav)} #${n}: 長さ ${(d.audio.totalSamples / sr).toFixed(0)} 秒, 処理 ${wall.toFixed(1)} 秒, CPU ${(p.cpu - c0).toFixed(1)} 秒, 最大メモリ ${p.peak.toFixed(0)} MB, 発話 ${segs.length}, 文字 ${segs.reduce((a, s) => a + s.n, 0)}, 話者ごとの秒 ${J(by)}`);
   return { segs, sr };
 }
-async function enroll(displayName, from, to) {
-  const before = (await st("VoiceprintsChanged"))?.voiceprints.profiles.length ?? 0;
-  await run({ type: "EnrollVoiceprint", profileId: null, displayName, from, to });
-  const v = await until(async () => { const v = (await st("VoiceprintsChanged"))?.voiceprints; return v && !v.working && v.profiles.length > before ? v : null; }, 60000, "登録 " + displayName);
-  console.log("登録", displayName, to - from, "サンプル, 登録数", v.profiles.length, v.state.kind);
+const samples = (v) => (v?.profiles ?? []).reduce((a, p) => a + p.samples, 0);
+async function enroll(displayName, from, to, sr) { // 同じ名前なら、その人に声を足す
+  const old = (await st("VoiceprintsChanged"))?.voiceprints, before = samples(old);
+  await run({ type: "EnrollVoiceprint", profileId: old?.profiles.find((p) => p.displayName === displayName)?.id ?? null, displayName, from, to });
+  const v = await until(async () => { const v = (await st("VoiceprintsChanged"))?.voiceprints; return v && !v.working && samples(v) > before ? v : null; }, 20000, "登録 " + displayName);
+  console.log("登録", displayName, ((to - from) / sr).toFixed(1), "秒, 登録数", v.profiles.length, J(v.profiles.map((p) => [p.displayName, p.samples, +p.seconds.toFixed(1)])));
 }
 const same = (x, y, sr) => { let m = 0, t = 0; const g = (l, a) => l.find((s) => s.start / sr <= a && a < s.end / sr)?.spk; const end = Math.max(...x.map((s) => s.end)) / sr, out = {}; for (let a = 0.25; a < end; a += 0.5) { const p = g(x, a), q = g(y, a); if (!p || !q) continue; const k = p + " → " + q; out[k] = (out[k] ?? 0) + 0.5; } return Object.fromEntries(Object.entries(out).sort((a, b) => b[1] - a[1]).slice(0, 15)); };
 try {
@@ -62,13 +64,13 @@ try {
     const score = (r) => r.segs.map((s) => { const m = (s.start + s.end) / 2 / r.sr; return (ref.find((x) => x.s <= m && m <= x.e)?.spk ?? "?") + "=" + s.spk; }).join(", ");
     if (i === 0 && ref.length) {
       console.log("  正解=結果:", score(a));
-      for (const k of ["A", "B"]) { const x = ref.find((r) => r.spk === k); await enroll("登録" + k, Math.round(x.s * a.sr), Math.round(x.e * a.sr)); }
+      for (const k of ["A", "B"]) { const x = ref.find((r) => r.spk === k); await enroll("登録" + k, Math.round(x.s * a.sr), Math.round(x.e * a.sr), a.sr); }
       const b = await recognize(wav); console.log("  登録後 正解=結果:", score(b));
     } else {
       const tot = {}; for (const s of a.segs) if (s.spk !== "未割り当て" && !s.spk.startsWith("登録")) tot[s.spk] = (tot[s.spk] ?? 0) + s.end - s.start;
       const top = Object.entries(tot).sort((x, y) => y[1] - x[1])[0]?.[0]; if (!top) continue;
       const c = a.segs.filter((s) => s.spk === top && s.one && s.end - s.start >= 4 * a.sr).sort((x, y) => y.end - y.start - x.end + x.start);
-      let ok = false; for (const s of c.slice(0, 5)) { try { await enroll("登録X", s.start, Math.min(s.end, s.start + 30 * a.sr)); ok = true; break; } catch (e) { console.log("  登録できない区間:", e.message); } }
+      let ok = 0; for (const s of c.slice(0, 12)) { if (ok >= ENROLL) break; try { await enroll("登録X", s.start, Math.min(s.end, s.start + 30 * a.sr), a.sr); ok++; } catch (e) { console.log("  登録できない区間:", e.message); } }
       if (ok) { const b = await recognize(wav); console.log("  登録した人:", top, "/ 登録前 → 登録後 (秒):", J(same(a.segs, b.segs, a.sr))); }
     }
     await shot("doc" + i);
